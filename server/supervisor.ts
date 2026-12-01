@@ -34,7 +34,7 @@ export type SupervisorDeps = {
   calls: () => CallHooks;
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
-  subs?: { pump(agentId: string): Promise<void> };
+  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void> };
   settler?: { kick(): Promise<void> };
 };
 
@@ -338,7 +338,7 @@ export class Supervisor {
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
     await this.deps.agents.checkTriggers(agentId);
     this.deps.agents.syncWarm(agentId);
-    if (this.deps.subs) await this.deps.subs.pump(agentId);
+    if (this.deps.subs) void this.deps.subs.pump(agentId).catch(() => {});
   }
 
   private noticeDirect(agentId: string, threadId: string): void {
@@ -554,8 +554,11 @@ export class Supervisor {
         ...(text ? { activity_text: activityLine(text), activity_at: run.completedAt } : {}),
         watchdog_json: JSON.stringify({ ...watch, resumes: 0 }),
       });
+      const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId;
+      const note = finish ? "\n(Background job: Crew marked it done and archived its thread.)" : "";
       store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status });
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId }, summary: `sub-agent ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(text || "(no text)")}` });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId }, summary: `sub-agent ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(text || "(no text)")}` });
+      if (finish) await this.deps.subs!.finishBackground!(threadId);
       return;
     }
     if (run.status === "interrupted") {
@@ -670,7 +673,7 @@ export class Supervisor {
       title: sub.title,
       state: sub.state,
       runStatus: sub.state === "queued" ? null : sub.last_run_status,
-      activity: sub.activity_text,
+      activity: sub.state === "queued" ? TEXT.subStarting : sub.activity_text,
       activityAt: sub.activity_at,
       link: sub.link,
       branch: sub.branch,

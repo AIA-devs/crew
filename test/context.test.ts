@@ -5,7 +5,7 @@ import { afterEach, describe, test } from "node:test";
 import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } from "../server/protocol.ts";
-import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages } from "./helpers.ts";
+import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
@@ -269,7 +269,7 @@ describe("new contexts", () => {
     await app.actions.andreiText("alpha", "второе");
     app.fake.reply(alpha, "[[topic: t1]]\nответ два");
     await app.supervisor.poll();
-    await app.subs.start("alpha", { title: "Рассылка", brief: "b", task: "mailing" });
+    await startSub(app, "alpha", { title: "Рассылка", brief: "b", task: "mailing" });
     app.clock.advance(5 * MIN);
     for (let i = 0; i < 9; i += 1) app.agents.queue("alpha", `[Sub-agent s${i} «S${i}» · turn ended · completed]\nотчёт ${i}`, "subagent-event", { summary: `sub-agent s${i} «S${i}» ended a turn: отчёт ${i}` });
     await app.agents.kick("alpha");
@@ -655,7 +655,7 @@ describe("time stamps and last_andrei_at", () => {
     app.fake.reply(alpha, "[[topic: t]]\nok");
     await app.supervisor.poll();
     app.clock.advance(MIN);
-    const sub = (await app.subs.start("alpha", { title: "S", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "S", brief: "b" });
     app.fake.reply(sub, "отчёт");
     await app.supervisor.poll();
     assert.equal(app.store.agent("alpha")!.last_andrei_at, after);

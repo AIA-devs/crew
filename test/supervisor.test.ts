@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 import { RESUME_TEXT } from "../server/supervisor.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import { boot, Clock, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, Clock, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
   return app.store
@@ -19,8 +19,7 @@ function notices(app: TestApp, agentId: string): string[] {
 }
 
 async function sub(app: TestApp, agentId = "alpha", title = "Сделать рассылку"): Promise<string> {
-  const started = await app.subs.start(agentId, { title, brief: "Сделай рассылку." });
-  return started.threadId;
+  return startSub(app, agentId, { title, brief: "Сделай рассылку." });
 }
 
 describe("supervisor", () => {
@@ -301,7 +300,7 @@ describe("supervisor", () => {
     const fx = fixture();
     const first = makeApp({ fx, clock });
     const { alpha } = await boot(first);
-    const thread = (await first.subs.start("alpha", { title: "Старый", brief: "b" })).threadId;
+    const thread = await startSub(first, "alpha", { title: "Старый", brief: "b" });
     await first.stop();
     first.fake.close();
     app = makeApp({ fx, clock });

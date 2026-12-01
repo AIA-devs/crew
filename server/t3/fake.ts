@@ -30,6 +30,7 @@ export class FakeT3 implements T3 {
   failNextStart: string | null = null;
   failNextSend: string | null = null;
   failAfterStart: string | null = null;
+  startGate: Promise<void> | null = null;
   failAfterSend: string | null = null;
   projects = new Map<string, string>();
   now: () => Date;
@@ -178,6 +179,7 @@ export class FakeT3 implements T3 {
 
   async startThread(input: StartInput): Promise<StartResult> {
     this.calls.push({ kind: "start", input: { ...input } });
+    if (this.startGate) await this.startGate;
     if (this.failNextStart || this.cliError) {
       const message = this.failNextStart ?? this.cliError!;
       this.failNextStart = null;
@@ -308,9 +310,10 @@ export class FakeT3 implements T3 {
     return threadId;
   }
 
-  archive(threadId: string): void {
+  async archive(threadId: string): Promise<void> {
     const thread = this.threads.get(threadId);
-    if (thread) thread.archivedAt = this.iso();
+    if (!thread || thread.deletedAt) throw new Error(`thread.archive: Thread ${threadId} not found`);
+    thread.archivedAt = this.iso();
   }
 
   remove(threadId: string): void {

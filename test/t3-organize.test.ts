@@ -142,15 +142,16 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     assert.equal(seen[1]!.bearer, "tok2");
   });
 
-  test("it sends a message with a dispatch mode, steers into a running turn, restarts one and stops a thread, as T3's own app does", async () => {
+  test("it sends a message with a dispatch mode, steers into a running turn, restarts one, stops a thread and archives it, as T3's own app does", async () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
     await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m1", text: "привет", mode: { type: "queue_after_active" } });
     await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m2", text: "и ещё", mode: { type: "steer" } });
     await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m3", text: "нет, стоп", mode: { type: "restart_active", targetRunId: "run-1" } });
     await organizer.stop("crew:t1", "Andrei interrupted");
+    await organizer.archive("crew:t1");
     const payloads = seen.map(({ request }) => {
       const { commandId, ...rest } = request.payload;
-      assert.match(commandId, /^crew:(send|stop):/);
+      assert.match(commandId, /^crew:(send|stop|archive):/);
       return rest;
     });
     const base = { threadId: "crew:t1", attachments: [], createdBy: "user", creationSource: "server" };
@@ -159,6 +160,7 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
       { type: "message.dispatch", ...base, messageId: "crew:m2", text: "и ещё", dispatchMode: { type: "start_immediately" }, deliveryIntent: "steer" },
       { type: "message.dispatch", ...base, messageId: "crew:m3", text: "нет, стоп", dispatchMode: { type: "restart_active", targetRunId: "run-1" }, deliveryIntent: "restart" },
       { type: "thread.stop", threadId: "crew:t1", reason: "Andrei interrupted" },
+      { type: "thread.archive", threadId: "crew:t1" },
     ]);
     assert.equal(organizer.healthy, true);
   });

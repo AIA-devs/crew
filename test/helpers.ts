@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Config, loadConfig } from "../server/config.ts";
 import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
+import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import type { CallDeps, CallView } from "../server/voice/call.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
@@ -268,4 +269,11 @@ export function sentTo(app: { fake: FakeT3 }, threadId: string): string[] {
 
 export function userMessages(app: { fake: FakeT3 }, threadId: string): string[] {
   return app.fake.userMessages(threadId).map(unstamp);
+}
+
+export async function startSub(app: App, agentId: string, input: SubStartInput): Promise<string> {
+  const started = await app.subs.start(agentId, input);
+  const threadId = await started.started;
+  if (!threadId) throw new Error(`sub-agent «${input.title}» did not start`);
+  return threadId;
 }

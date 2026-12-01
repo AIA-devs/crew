@@ -64,6 +64,7 @@ export interface T3 {
   steer?(threadId: string, message: string): Promise<{ runId: string }>;
   stop?(threadId: string, reason: string): Promise<void>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
+  archive?(threadId: string): Promise<void>;
   prewarmSend?(threadId: string): void;
   dropWarmSend?(threadId?: string): void;
   health(): T3Health;

@@ -14,7 +14,7 @@ function metaOf(sub: SubView, tone: SubTone, now: number): string {
 }
 
 function activityOf(sub: SubView, tone: SubTone): string {
-  if (tone === "queued") return sub.activity || "Starts when a slot frees up";
+  if (tone === "queued") return sub.activity || "Starting";
   return sub.activity || SUB_LABEL[tone];
 }
 

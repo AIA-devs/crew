@@ -3,7 +3,7 @@ import { afterEach, describe, test } from "node:test";
 import { RESUME_TEXT } from "../server/supervisor.ts";
 import { T3ReadError } from "../server/t3/types.ts";
 import { TEXT } from "../server/texts.ts";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
   return app.store
@@ -180,7 +180,7 @@ describe("run handling", () => {
   test("T3's own /compact runs are ignored for super agents and sub-agents", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
     app.fake.reply(sub, "отчёт");
     await app.supervisor.poll();
     app.fake.reply(alpha, "(silent)");
@@ -211,7 +211,7 @@ describe("run handling", () => {
   test("the activity line is the newest reasoning or assistant text of the active run", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Думает", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Думает", brief: "b" });
     app.fake.think(sub, "Checking the mailing templates first\nthen the scheduler");
     await app.supervisor.poll();
     assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Checking the mailing templates first");
@@ -264,7 +264,7 @@ describe("delivery order", () => {
   test("sends to one sub-agent thread are serialized as well", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
     const original = app.fake.send.bind(app.fake);
     let inFlight = 0;
     let maxInFlight = 0;
@@ -286,7 +286,7 @@ describe("delivery order", () => {
   test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Гонка", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Гонка", brief: "b" });
     const interrupted = app.fake.interrupt(sub);
     const slow = gate();
     const original = app.fake.send.bind(app.fake);
@@ -310,7 +310,7 @@ describe("delivery order", () => {
   test("a failed resume is retried later, and a resume that reached T3 despite a CLI error is not repeated", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Повтор", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Повтор", brief: "b" });
     app.fake.interrupt(sub);
     app.fake.failNextSend = "connection refused";
     await app.supervisor.poll();
@@ -327,7 +327,7 @@ describe("delivery order", () => {
   test("a forward waiting for a retry is not forwarded twice", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Спрашивает", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Спрашивает", brief: "b" });
     app.fake.addRequest(sub, "user_input", { questions: ["Да?"] });
     app.fake.cliError = "connection refused";
     await app.supervisor.poll();

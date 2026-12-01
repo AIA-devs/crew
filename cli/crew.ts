@@ -10,8 +10,13 @@ const HELP = `crew: talk to Crew from a super agent thread
   crew close <qid> --answer <text>        close a card Andrei answered in conversation
   crew call --reason <text>               ring Andrei (blocked or urgent only), prints the call id
   crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>]
-                                          start a sub-agent (brief on stdin), prints <id> <link>, or <id> queued
-  crew sub send <id> <text>|-             message a sub-agent (Crew queues it if three are running)
+                                          start a sub-agent (brief on stdin); prints <id> starting at once;
+                                          the id works in every sub command, and a failed start comes back
+                                          as a [Sub-agent …] event
+  crew bg <text>|-                        quick background job from a call: a sub-agent in the project folder,
+                                          prints <id> starting «title»; its result comes back as an event,
+                                          then Crew marks it done and archives it
+  crew sub send <id> <text>|-             message a sub-agent (held until its thread has started)
   crew sub list                           your sub-agents: id, state, run status, last activity, title
   crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
   crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped
@@ -163,6 +168,11 @@ async function main(argv: string[]): Promise<string> {
       return call("status", {});
     case "sub":
       return sub(rest);
+    case "bg": {
+      const text = rest.length === 0 ? await readStdin("job text") : await textArg(rest, "job text");
+      if (!text.trim()) throw new CliError('usage: crew bg "<what to do>" (or the text on stdin)');
+      return call("bg", { text });
+    }
     default:
       throw new CliError(`unknown command ${command} (crew --help)`);
   }

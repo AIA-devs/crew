@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
-import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { BACKGROUND_LINE, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
+import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 describe("sub-agent naming", () => {
   test("slugify transliterates Russian and keeps it short", () => {
@@ -18,6 +18,13 @@ describe("sub-agent naming", () => {
     assert.equal(branchName("heartbit", "Новый экран", "x9k2"), "crew/heartbit/novyy-ekran-x9k2");
     assert.match(branchName("rvn", "Task"), /^crew\/rvn\/task-[a-z0-9]{4}$/);
     assert.match(randomSuffix(), /^[a-z0-9]{4}$/);
+  });
+
+  test("a background job's title is the first line of its text, cut at a word and kept in its language", () => {
+    assert.equal(backgroundTitle("Проверь логи рассылки."), "Проверь логи рассылки");
+    assert.equal(backgroundTitle("  Run the e2e tests\nand tell me what failed"), "Run the e2e tests");
+    assert.equal(backgroundTitle("Посмотри, почему падает сборка на ветке main после вчерашнего мержа"), "Посмотри, почему падает сборка на ветке main…");
+    assert.ok(backgroundTitle("x".repeat(200)).length <= 49);
   });
 
   test("model names map to slugs", () => {
@@ -63,6 +70,7 @@ describe("Subagents", () => {
     assert.equal(asked, join(app.fx.dir, "projects/alpha"));
     assert.equal(started.base, "feature/x");
     assert.equal(started.branch, "crew/alpha/novyy-ekran-q1w2");
+    const threadId = (await started.started)!;
     const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Новый экран");
     assert.ok(call && call.kind === "start");
     assert.equal(call.input.worktreeBase, "feature/x");
@@ -70,19 +78,64 @@ describe("Subagents", () => {
     assert.equal(call.input.model, "claude-opus-5-5");
     assert.equal(call.input.effort, "xhigh");
     assert.equal(call.input.message, "# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\nСделай экран входа.\n");
-    const row = app.store.sub(started.threadId)!;
+    const row = app.store.sub(threadId)!;
     assert.equal(row.state, "active");
     assert.equal(row.agent_id, "alpha");
-    assert.equal(row.link, app.fake.link(started.threadId));
+    assert.equal(row.link, app.fake.link(threadId));
     assert.ok(app.store.recentMessages("alpha", 20).some((m) => m.kind === "notice" && m.body.text === "Sub-agent “Новый экран” started"));
+  });
+
+  test("start answers at once with an id that works in send, show, list and done before and after T3 has started the thread", async () => {
+    app = makeApp();
+    await boot(app);
+    let open = () => {};
+    app.fake.startGate = new Promise<void>((resolve) => (open = resolve));
+    const started = await Promise.race([app.subs.start("alpha", { title: "Долгий старт", brief: "b" }), new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000))]);
+    assert.ok(started, "start did not wait for T3");
+    const id = started.threadId;
+    assert.match(id, /^pending-[a-z0-9]{8}$/);
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start" && c.input.title === "Долгий старт").length, 1, "T3 start is under way");
+    assert.equal(app.subs.statusOf(app.store.sub(id)!), "starting");
+    assert.match(app.subs.show("alpha", id).text, /\n\(not started yet: starting\)$/);
+    assert.equal(app.supervisor.subViews("alpha").find((view) => view.id === id)!.activity, "Starting");
+    assert.equal((await app.subs.send("alpha", id, "и ещё")).delivery, "queued");
+    const second = await app.subs.start("alpha", { title: "Второй", brief: "b" });
+    open();
+    await second.started;
+    assert.deepEqual(
+      app.fake.calls.filter((c) => c.kind === "start" && ["Долгий старт", "Второй"].includes(c.input.title)).map((c) => (c.kind === "start" ? c.input.title : "")),
+      ["Долгий старт", "Второй"],
+      "starts run one at a time in the order asked",
+    );
+    const real = (await started.started)!;
+    assert.notEqual(real, id);
+    assert.equal(app.subs.resolve("alpha", id).thread_id, real);
+    assert.equal(app.store.sub(real)!.state, "active");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, real), ["и ещё"]);
+    assert.match(app.subs.show("alpha", id).text, /«Долгий старт»/);
+    assert.equal(app.subs.mark("alpha", id, "done").thread_id, real);
+  });
+
+  test("a sub-agent stopped while T3 starts it stays stopped once the thread exists", async () => {
+    app = makeApp();
+    await boot(app);
+    let open = () => {};
+    app.fake.startGate = new Promise<void>((resolve) => (open = resolve));
+    const started = await app.subs.start("alpha", { title: "Отменённый", brief: "b" });
+    app.subs.mark("alpha", started.threadId, "stopped");
+    open();
+    const real = (await started.started)!;
+    assert.equal(app.store.sub(real)!.state, "stopped");
+    assert.equal(app.store.sub(real)!.link, app.fake.link(real));
   });
 
   test("start: --base wins, --no-worktree and worktrees:false start without a worktree", async () => {
     app = makeApp({ overrides: { gitHead: async () => assert.fail("must not ask git") } });
     await boot(app);
-    await app.subs.start("alpha", { title: "A", brief: "b", base: "release/1" });
-    await app.subs.start("alpha", { title: "B", brief: "b", noWorktree: true, model: "fable" });
-    await app.subs.start("beta", { title: "C", brief: "b" });
+    await startSub(app, "alpha", { title: "A", brief: "b", base: "release/1" });
+    await startSub(app, "alpha", { title: "B", brief: "b", noWorktree: true, model: "fable" });
+    await startSub(app, "beta", { title: "C", brief: "b" });
     const starts = app.fake.calls.filter((c) => c.kind === "start" && ["A", "B", "C"].includes(c.input.title));
     const [a, b, c] = starts.map((s) => (s.kind === "start" ? s.input : null));
     assert.equal(a!.worktreeBase, "release/1");
@@ -100,18 +153,80 @@ describe("Subagents", () => {
     await assert.rejects(app.subs.start("alpha", { title: "t", brief: "b" }), /cannot read the current branch .*not a git repository; pass --base <ref> or --no-worktree/);
   });
 
-  test("a T3 failure on start is a 502 user error and a banner", async () => {
+  test("a T3 failure on start reaches the super agent as a sub-agent event, marks it stopped and drops what was queued for it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    let open = () => {};
+    app.fake.startGate = new Promise<void>((resolve) => (open = resolve));
+    app.fake.failNextStart = "t3 thread start failed (exit 1): project not found";
+    const started = await app.subs.start("alpha", { title: "Сломанный", brief: "b" });
+    await app.subs.send("alpha", started.threadId, "потом это");
+    open();
+    assert.equal(await started.started, null);
+    assert.equal(app.store.sub(started.threadId)!.state, "stopped");
+    assert.equal(app.store.subQueue("alpha").length, 0);
+    assert.equal(app.store.events("subagent-start-failed").length, 1);
+    await app.agents.kick("alpha");
+    assert.equal(
+      sentTo(app, alpha).at(-1),
+      `[Sub-agent ${started.threadId} «Сломанный» · start failed]\nIt did not start: T3 could not start the sub-agent: t3 thread start failed (exit 1): project not found\nCrew marked it stopped and dropped 1 message(s) queued for it. Start it again when T3 works again.`,
+    );
+  });
+
+  test("crew bg: no worktree, default model, a title from the text, the brief plus the background line; its first result is forwarded, then it is done and archived", async () => {
+    app = makeApp({ overrides: { gitHead: async () => assert.fail("must not ask git") } });
+    const { alpha } = await boot(app);
+    const job = "Проверь, что сборка на main зелёная, и скажи итог одной фразой.";
+    const started = await app.subs.background("alpha", job);
+    assert.match(started.threadId, /^pending-/);
+    assert.equal(started.title, "Проверь, что сборка на main зелёная, и скажи…");
+    const real = (await started.started)!;
+    const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === started.title);
+    assert.ok(call && call.kind === "start");
+    assert.equal(call.input.worktreeBase, undefined);
+    assert.equal(call.input.branch, undefined);
+    assert.equal(call.input.model, "claude-opus-5-5");
+    assert.equal(call.input.message, `# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\n${job}\n\n${BACKGROUND_LINE}\n`);
+    assert.equal(app.store.sub(real)!.bg, 1);
+    app.fake.reply(real, "Сборка зелёная.");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${real} «${started.title}» · turn ended · completed]\nСборка зелёная.\n(Background job: Crew marked it done and archived its thread.)`);
+    assert.equal(app.store.sub(real)!.state, "done");
+    assert.ok(app.fake.thread(real)!.archivedAt);
+    assert.equal(app.store.events("subagent-archived").length, 1);
+    await assert.rejects(app.subs.background("alpha", "   "), /say what to do/);
+  });
+
+  test("a background job that was sent more work stays open until its latest turn ends", async () => {
     app = makeApp();
     await boot(app);
-    app.fake.failNextStart = "t3 thread start failed (exit 1): project not found";
-    await assert.rejects(app.subs.start("alpha", { title: "t", brief: "b" }), (error: Error & { status?: number }) => error.status === 502 && /project not found/.test(error.message));
-    assert.equal(app.hub.bannerFrame().text, "T3 isn’t starting new threads right now.");
+    const real = (await (await app.subs.background("alpha", "Посчитай строки в server/")).started)!;
+    await app.subs.send("alpha", real, "и в test/ тоже");
+    app.fake.reply(real, "1200 строк.");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(real)!.state, "active");
+    assert.equal(app.fake.thread(real)!.archivedAt, null);
+    app.fake.reply(real, "И 900 в test/.");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(real)!.state, "done");
+    assert.ok(app.fake.thread(real)!.archivedAt);
+  });
+
+  test("a regular sub-agent is neither marked done nor archived when its turn ends", async () => {
+    app = makeApp();
+    await boot(app);
+    const real = await startSub(app, "alpha", { title: "Обычный", brief: "b", noWorktree: true });
+    app.fake.reply(real, "готово");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(real)!.state, "active");
+    assert.equal(app.fake.thread(real)!.archivedAt, null);
   });
 
   test("resolve by unique prefix, send, show, done, stop", async () => {
     app = makeApp();
     await boot(app);
-    const { threadId } = await app.subs.start("alpha", { title: "Тесты", brief: "b" });
+    const threadId = await startSub(app, "alpha", { title: "Тесты", brief: "b" });
     assert.equal(app.subs.resolve("alpha", threadId.slice(0, 8)).thread_id, threadId);
     assert.throws(() => app.subs.resolve("alpha", "zzzzzzzz"), /no sub-agent zzzzzzzz/);
     assert.throws(() => app.subs.resolve("beta", threadId), /no sub-agent/);
@@ -132,7 +247,7 @@ describe("Subagents", () => {
   test("show cuts long messages at 1500 characters", async () => {
     app = makeApp();
     await boot(app);
-    const { threadId } = await app.subs.start("alpha", { title: "Длинный", brief: "b" });
+    const threadId = await startSub(app, "alpha", { title: "Длинный", brief: "b" });
     app.fake.reply(threadId, "я".repeat(3000));
     const shown = app.subs.show("alpha", threadId, 1);
     assert.equal(shown.text.split("\n")[2]!.length, 1501);
@@ -142,10 +257,10 @@ describe("Subagents", () => {
     app = makeApp();
     await boot(app);
     for (let i = 0; i < 12; i += 1) {
-      const { threadId } = await app.subs.start("alpha", { title: `old ${i}`, brief: "b" });
+      const threadId = await startSub(app, "alpha", { title: `old ${i}`, brief: "b" });
       app.subs.mark("alpha", threadId, "done");
     }
-    await app.subs.start("alpha", { title: "live", brief: "b" });
+    await startSub(app, "alpha", { title: "live", brief: "b" });
     const listed = app.subs.listed("alpha");
     assert.equal(listed[0]!.title, "live");
     assert.equal(listed.length, 11);

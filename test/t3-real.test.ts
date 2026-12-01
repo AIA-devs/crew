@@ -132,6 +132,12 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     assert.deepEqual(threadCli(), [], "no CLI resend");
   });
 
+  test("steer sends his words into the running turn the way T3's own app does", async () => {
+    const steered = await t3.steer("th-5", "[Andrei · call]\nи ещё");
+    assert.deepEqual(commands.map((c) => [c.type, c.text, c.dispatchMode, c.deliveryIntent]), [["message.dispatch", "[Andrei · call]\nи ещё", { type: "start_immediately" }, "steer"]]);
+    assert.equal(steered.runId, "run:th-5:1");
+  });
+
   test("restart replaces the running turn with new words; stop ends the thread's run", async () => {
     const restarted = await t3.restart("th-4", "run:th-4:0", "[Andrei · call]\nнет, подожди");
     await t3.stop("th-4", "Andrei interrupted");

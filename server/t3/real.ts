@@ -264,16 +264,12 @@ export class RealT3 implements T3 {
     return { runId: run.runId };
   }
 
-  async steer(threadId: string, message: string): Promise<{ runId: string }> {
-    const messageId = `crew:${randomUUID()}`;
-    await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "steer" } });
-    const run = await this.runFor(threadId, messageId);
-    if (!run) throw new T3OrganizeError("message.dispatch: no run for the steered message");
-    return { runId: run.runId };
-  }
-
   stop(threadId: string, reason: string): Promise<void> {
     return this.organizer.stop(threadId, reason);
+  }
+
+  archive(threadId: string): Promise<void> {
+    return this.organizer.archive(threadId);
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {

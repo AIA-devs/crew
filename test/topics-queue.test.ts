@@ -6,7 +6,7 @@ import { afterEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { Store } from "../server/store.ts";
 import { CallManager } from "../server/voice/call.ts";
-import { boot, fakeVoice, makeApp, sentTo, type TestApp, tempDir } from "./helpers.ts";
+import { boot, fakeVoice, makeApp, sentTo, type TestApp, tempDir, startSub } from "./helpers.ts";
 
 describe("topics", () => {
   let app: TestApp;
@@ -119,7 +119,7 @@ describe("the cap of three running sub-agents", () => {
 
   async function three(): Promise<string[]> {
     const ids: string[] = [];
-    for (const title of ["Один", "Два", "Три"]) ids.push((await app.subs.start("alpha", { title, brief: "b", task: title.toLowerCase() })).threadId);
+    for (const title of ["Один", "Два", "Три"]) ids.push(await startSub(app, "alpha", { title, brief: "b", task: title.toLowerCase() }));
     return ids;
   }
 
@@ -129,11 +129,9 @@ describe("the cap of three running sub-agents", () => {
     const [, , three_] = await three();
     app.fake.reply(three_!, "жду");
     await app.supervisor.poll();
-    const four = await app.subs.start("alpha", { title: "Четыре", brief: "бриф четыре", task: "four" });
-    const five = await app.subs.start("alpha", { title: "Пять", brief: "b", task: "five" });
-    assert.equal(four.queued, false);
-    assert.doesNotMatch(four.threadId, /^pending-/);
-    assert.equal(app.store.sub(five.threadId)!.state, "active");
+    await startSub(app, "alpha", { title: "Четыре", brief: "бриф четыре", task: "four" });
+    const five = await startSub(app, "alpha", { title: "Пять", brief: "b", task: "five" });
+    assert.equal(app.store.sub(five)!.state, "active");
     assert.equal(app.subs.runningCount("alpha"), 4);
     assert.equal(app.fake.calls.filter((c) => c.kind === "start" && ["Четыре", "Пять"].includes(c.input.title)).length, 2);
     const sent = await app.subs.send("alpha", three_!, "продолжай");
@@ -150,10 +148,11 @@ describe("the cap of three running sub-agents", () => {
     const placeholder = "pending-old1";
     app.store.addSub({ thread_id: placeholder, agent_id: "alpha", title: "Четыре", project_root: projectRoot, branch: null, link: "", model: "claude-opus-5-5", state: "queued", task: "four" });
     app.store.enqueueSub("alpha", placeholder, "start", { title: "Четыре", model: "claude-opus-5-5", base: null, branch: null, message: "бриф четыре", task: "four", projectRoot });
-    assert.match(app.subs.subLine(app.store.sub(placeholder)!), /· Четыре · queued · queued · task four · \(not started yet\)$/);
+    assert.match(app.subs.subLine(app.store.sub(placeholder)!), /· Четыре · queued · starting · task four · \(not started yet\)$/);
     const sent = await app.subs.send("alpha", placeholder, "сначала прочитай README");
     assert.equal(sent.delivery, "queued");
     await app.supervisor.poll();
+    await app.subs.idle("alpha");
     const started = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Четыре");
     assert.ok(started && started.kind === "start");
     const real = app.store.subs("alpha").find((sub) => sub.title === "Четыре")!;
@@ -161,6 +160,7 @@ describe("the cap of three running sub-agents", () => {
     assert.equal(real.state, "active");
     assert.equal(app.subs.resolve("alpha", placeholder).thread_id, real.thread_id);
     await app.supervisor.poll();
+    await app.subs.idle("alpha");
     assert.deepEqual(sentTo(app, real.thread_id), ["сначала прочитай README"], "queued sends follow the start");
     assert.equal(app.store.subQueue("alpha").length, 0);
   });
@@ -179,9 +179,10 @@ describe("the cap of three running sub-agents", () => {
       return ((await response.json()) as { text: string }).text;
     };
     const start = await cli("sub/start", { title: "Четвёртый", brief: "b", task: "four" });
-    assert.match(start, /^\S+ https:\/\/\S+$/);
-    assert.doesNotMatch(start, /queued|pending-/);
-    const id = start.split(" ")[0]!;
+    assert.match(start, /^pending-[a-z0-9]{8} starting$/);
+    assert.doesNotMatch(start, /queued/);
+    await app.subs.idle("alpha");
+    const id = app.subs.resolve("alpha", start.split(" ")[0]!).thread_id;
     assert.equal(await cli("sub/send", { id, text: "x" }), `delivered to ${id}`);
     const list = await cli("sub/list", {});
     assert.match(list, new RegExp(`${id} · active · running · task four · .*«Четвёртый»`));

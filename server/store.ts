@@ -53,6 +53,7 @@ export type SubRow = {
   watchdog_json: string | null;
   task: string | null;
   alias: string | null;
+  bg: number;
 };
 
 export type QueueRow = { id: number; agent_id: string; thread_id: string | null; kind: "start" | "send"; payload: Record<string, unknown>; created_at: string };
@@ -141,6 +142,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["messages", "topic", "ALTER TABLE messages ADD COLUMN topic TEXT"],
   ["subagents", "task", "ALTER TABLE subagents ADD COLUMN task TEXT"],
   ["subagents", "alias", "ALTER TABLE subagents ADD COLUMN alias TEXT"],
+  ["subagents", "bg", "ALTER TABLE subagents ADD COLUMN bg INTEGER NOT NULL DEFAULT 0"],
   ["agents", "stale", "ALTER TABLE agents ADD COLUMN stale INTEGER NOT NULL DEFAULT 0"],
   ["agents", "last_real_turn_at", "ALTER TABLE agents ADD COLUMN last_real_turn_at TEXT"],
   ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
@@ -433,11 +435,11 @@ export class Store {
     this.db.prepare("DELETE FROM client_frames WHERE created_at < ?").run(before);
   }
 
-  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias"> & Partial<SubRow>): SubRow {
+  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg"> & Partial<SubRow>): SubRow {
     const now = this.now();
     this.db
       .prepare(
-        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         row.thread_id,
@@ -458,6 +460,7 @@ export class Store {
         null,
         row.task ?? null,
         row.alias ?? null,
+        row.bg ?? 0,
       );
     return this.sub(row.thread_id)!;
   }

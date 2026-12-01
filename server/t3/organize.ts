@@ -74,6 +74,10 @@ export class T3Organizer {
     );
   }
 
+  archive(threadId: string): Promise<void> {
+    return this.serial(() => this.dispatch({ type: "thread.archive", commandId: `crew:archive:${randomUUID()}`, threadId }));
+  }
+
   stop(threadId: string, reason: string): Promise<void> {
     return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
   }
