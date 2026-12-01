@@ -27,7 +27,7 @@ enum Signal {
 }
 
 final class AudioSegmenterTests: XCTestCase {
-    let options = SegmenterOptions.normal
+    let options = SegmenterOptions(positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250, redemptionMs: 1100)
 
     func run(_ segmenter: Segmenter, _ probabilities: [Double]) -> (events: [SegmentEvent], at: [Int]) {
         var events: [SegmentEvent] = []
@@ -92,6 +92,7 @@ final class AudioSegmenterTests: XCTestCase {
         segmenter.setOptions(raised)
         XCTAssertEqual(run(segmenter, repeated(0.7, 30) + repeated(0, 40)).events, [])
         XCTAssertEqual(run(segmenter, repeated(0.9, 30) + repeated(0, 40)).events.map(\.name), ["start", "real-start", "end"])
+        raised.redemptionMs = 600
         XCTAssertEqual(SegmenterOptions.whilePlaying, raised)
     }
 
@@ -110,7 +111,9 @@ final class AudioSegmenterTests: XCTestCase {
     func testTheWebRulesInFrames() {
         XCTAssertEqual(SpeechAudio.frameMs, 32)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.minSpeechMs), 7)
-        XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.redemptionMs), 34)
+        XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.redemptionMs), 18)
+        XCTAssertEqual(SegmenterOptions.normal.redemptionMs, 600)
+        XCTAssertEqual(SegmenterOptions.whilePlaying.redemptionMs, 600)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.preSpeechPadMs), 12)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.maxSpeechMs), 1875)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.whilePlaying.minSpeechMs), 7)
@@ -336,7 +339,7 @@ final class AudioPipelineTests: XCTestCase {
         XCTAssertEqual(harness.seen.starts, 1)
         XCTAssertEqual(harness.seen.utterances.count, 1)
         let frames = harness.seen.utterances[0].count / SpeechAudio.frameSamples
-        XCTAssertGreaterThanOrEqual(frames, 40 + 34)
+        XCTAssertGreaterThanOrEqual(frames, 40 + SpeechAudio.frames(ms: SegmenterOptions.normal.redemptionMs) - 1)
         XCTAssertLessThanOrEqual(frames, 12 + 40 + 40)
         XCTAssertTrue(harness.seen.diag.contains { $0.hasPrefix("utterance n=1 seconds=") })
         XCTAssertEqual(harness.pipeline.utterances, 1)
