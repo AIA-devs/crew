@@ -79,7 +79,7 @@ describe("supervisor", () => {
     app.fake.reply(alpha, "частичный текст", "failed");
     await app.supervisor.poll();
     assert.deepEqual(texts(app, "alpha"), []);
-    assert.ok(notices(app, "alpha").some((t) => /ошибкой/.test(t)));
+    assert.ok(notices(app, "alpha").some((t) => /turn failed/.test(t)));
   });
 
   test("interrupted run after a restart re-sends Andrei's message once; a deliberate stop does not", async () => {
@@ -97,7 +97,7 @@ describe("supervisor", () => {
     app.fake.interrupt(alpha, "Stopped by user");
     await app.supervisor.poll();
     assert.equal(sentTo(app, alpha).length, sent.length + 1);
-    assert.ok(notices(app, "alpha").some((t) => t === "Ход агента остановлен вручную в T3."));
+    assert.ok(notices(app, "alpha").some((t) => t === "The agent’s turn was stopped by hand in T3."));
   });
 
   test("sub-agent turn end is forwarded to its super agent with the header", async () => {
@@ -198,7 +198,7 @@ describe("supervisor", () => {
     };
     app.fake.dbError = "database is locked";
     await app.supervisor.poll();
-    assert.ok(frames.some((f) => f.t === "banner" && f.text === "Crew не может прочитать данные T3, статусы агентов могут отставать."));
+    assert.ok(frames.some((f) => f.t === "banner" && f.text === "Crew can’t read T3 data, agent statuses may lag behind."));
     assert.equal(app.store.events("t3-db-error").length, 1);
     await app.supervisor.poll();
     assert.equal(app.store.events("t3-db-error").length, 1);
@@ -216,11 +216,11 @@ describe("supervisor", () => {
     app.fake.failNextSend = "t3 thread send failed (exit 1): connection refused";
     const { result } = await app.actions.andreiText("alpha", "Проверка");
     assert.deepEqual(result, { ok: true, runId: null, queued: true }, "a message waiting for a retry counts as queued");
-    assert.ok(notices(app, "alpha").includes("Сообщение пока не дошло до агента. Crew отправит его ещё раз."));
+    assert.ok(notices(app, "alpha").includes("The message hasn’t reached the agent yet. Crew will send it again."));
     assert.equal(notices(app, "alpha").some((t) => /connection refused|exit 1/.test(t)), false);
     assert.ok(app.store.events("send-failed").some((e) => /connection refused/.test(JSON.stringify(e.detail))));
     assert.equal(app.store.outbox("alpha").length, 1);
-    assert.equal(app.hub.bannerFrame().text, "T3 сейчас не принимает сообщения. Crew повторит отправку.");
+    assert.equal(app.hub.bannerFrame().text, "T3 isn’t accepting messages right now. Crew will retry.");
     await app.supervisor.poll();
     assert.equal(sentTo(app, alpha).length, 1, "the failed attempt only");
     const second = await app.actions.andreiText("alpha", "Второе");

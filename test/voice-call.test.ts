@@ -398,7 +398,7 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(sentBefore, ["Первое."]);
     assert.deepEqual(h.stops().map((entry) => entry.msg), [{ t: "call.stopAudio", callId: call.id }]);
     assert.equal(h.phases().at(-1), "listening");
-    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. Третье. Четвёртое. … (прервано)");
+    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. Третье. Четвёртое. … (interrupted)");
     await h.manager.utterance(call.id, speech("Стоп, другое"), "audio/wav");
     assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\n(he interrupted your previous answer)\nСтоп, другое\n${CALL_LINE}`);
     await h.manager.agentReply(call.id, "Слушаю внимательно.");
@@ -415,8 +415,8 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.agentReply(call.id, "Новостей пока нет, сборка ещё идёт.");
     await h.manager.settled(call.id);
     h.manager.bargeIn(call.id);
-    assert.equal(h.transcript(call.id).at(-1)![1], "Новостей пока нет, сборка ещё идёт. … (прервано)");
-    assert.equal(h.lastSave()!.transcript.at(-1)!.text, "Новостей пока нет, сборка ещё идёт. … (прервано)");
+    assert.equal(h.transcript(call.id).at(-1)![1], "Новостей пока нет, сборка ещё идёт. … (interrupted)");
+    assert.equal(h.lastSave()!.transcript.at(-1)!.text, "Новостей пока нет, сборка ещё идёт. … (interrupted)");
   });
 
   test("barge-in also drops a reply queued behind the one being spoken", async () => {
@@ -434,7 +434,7 @@ describe("CallManager: Andrei calls", () => {
     voice.release();
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Ответ один."]);
-    assert.deepEqual(h.transcript(call.id).slice(-2).map(([, text]) => text), ["Ответ один. Ещё одно. И третье. … (прервано)", "Ответ два. … (прервано)"]);
+    assert.deepEqual(h.transcript(call.id).slice(-2).map(([, text]) => text), ["Ответ один. Ещё одно. И третье. … (interrupted)", "Ответ два. … (interrupted)"]);
     assert.equal(h.phases().at(-1), "listening");
   });
 
@@ -553,7 +553,7 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.agentReply(call.id, "Первое. Второе. Третье.");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Первое."]);
-    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-tts", "Голос агента сейчас недоступен."]]);
+    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-tts", "The agent’s voice is unavailable right now."]]);
     assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. Третье.");
     assert.equal(h.phases().at(-1), "listening");
     assert.equal(h.agent().length, agentBefore);
@@ -575,7 +575,7 @@ describe("CallManager: Andrei calls", () => {
     };
     await h.manager.utterance(call.id, Buffer.from("RIFF"), "audio/wav");
     await h.manager.settled(call.id);
-    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-stt", "Не получается распознать речь в звонке."]]);
+    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-stt", "Speech isn’t being recognized in this call."]]);
     assert.equal(h.said().at(-1), "Sorry, I didn't catch that. Please say it again.");
     assert.equal(h.calls().length, 1);
     assert.equal(h.manager.get(call.id)!.status, "active");
@@ -929,7 +929,7 @@ describe("CallManager: streamed speech", () => {
     assert.deepEqual(h.replies(), ["Первое.#1"]);
     assert.ok(voice.streams.every((stream) => stream.signal?.aborted));
     assert.deepEqual(h.stops().map((entry) => entry.msg), [{ t: "call.stopAudio", callId: call.id }]);
-    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. … (прервано)");
+    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. … (interrupted)");
     assert.equal(h.phases().at(-1), "listening");
     await h.manager.utterance(call.id, speech("Другое"), "audio/wav");
     assert.match(h.calls().at(-1)!.text, /\(he interrupted your previous answer\)/);
@@ -968,7 +968,7 @@ describe("CallManager: streamed speech", () => {
     voice.stream("Первое.")!.fail(new Error("connection reset"));
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Первое.#1"]);
-    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-tts", "Голос агента сейчас недоступен."]]);
+    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-tts", "The agent’s voice is unavailable right now."]]);
     assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе.");
     assert.equal(h.phases().at(-1), "listening");
     assert.ok(voice.stream("Второе.")!.signal?.aborted);

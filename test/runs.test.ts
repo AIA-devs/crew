@@ -85,7 +85,7 @@ describe("run handling", () => {
     await app.supervisor.poll();
     for (const runId of [compactAgent, compactSub, skipped]) assert.equal(app.store.isProcessed(runId), true);
     assert.equal(sentTo(app, alpha).length, before, "nothing forwarded");
-    assert.deepEqual(notices(app, "alpha").filter((t) => /прерван|ошибк/.test(t)), []);
+    assert.deepEqual(notices(app, "alpha").filter((t) => /interrupted|failed/.test(t)), []);
     assert.equal(app.store.events("compact-ignored").length, 3);
   });
 
@@ -95,7 +95,7 @@ describe("run handling", () => {
     await app.actions.andreiText("alpha", "Сделай отчёт");
     app.fake.reply(alpha, null, "cancelled");
     await app.supervisor.poll();
-    assert.ok(notices(app, "alpha").includes("Ход агента отменён. Crew отправил последнее сообщение ещё раз."));
+    assert.ok(notices(app, "alpha").includes("The agent’s turn was cancelled. Crew sent the last message again."));
     assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nСделай отчёт", "[Andrei · text]\nСделай отчёт"]);
     app.fake.reply(alpha, null, "cancelled");
     await app.supervisor.poll();

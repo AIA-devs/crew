@@ -13,18 +13,19 @@ function texts(): string[] {
   const out: string[] = [...Object.values(INTAKE_ERRORS)];
   for (const value of Object.values(TEXT)) {
     if (typeof value === "string") out.push(value);
-    else out.push((value as (a: never, b: never) => string)("Имя" as never, "user_input" as never));
+    else out.push((value as (a: never, b: never) => string)("Name" as never, "user_input" as never));
   }
   out.push(TEXT.resent(true), TEXT.blocked("RVN", "command"), TEXT.missedCall(""));
   return out;
 }
 
 describe("human texts", () => {
-  test("every notice, banner and intake error is Russian without technical words", () => {
+  test("every notice, banner and intake error is short plain English without technical words", () => {
     for (const text of texts()) {
-      const bare = text.replace(/Crew|T3|ElevenLabs|RVN/g, "");
-      assert.doesNotMatch(bare, /[A-Za-z]{3,}|exit \d|--/, text);
-      assert.match(text, /[А-Яа-яЁё]/, text);
+      assert.doesNotMatch(text, /[А-Яа-яЁё]/, text);
+      assert.doesNotMatch(text, /exit \d|--|Error|undefined|null|\bthread start\b|\bstderr\b/, text);
+      assert.match(text, /[A-Za-z]{3,}/, text);
+      assert.ok(text.length <= 90, text);
     }
   });
 
@@ -32,7 +33,8 @@ describe("human texts", () => {
     assert.equal(humanError("no question q999"), INTAKE_ERRORS.noQuestion);
     assert.equal(humanError("unknown agent x"), INTAKE_ERRORS.unknownAgent);
     assert.equal(humanError("t3 thread start failed (exit 1): --provider and --model go together"), TEXT.actionFailed);
-    assert.equal(humanError("Пустое сообщение."), "Пустое сообщение.");
+    assert.equal(humanError("The message is empty."), "The message is empty.");
+    assert.equal(humanError("ElevenLabs key not found: set ELEVENLABS_API_KEY"), TEXT.actionFailed);
   });
 });
 
@@ -56,8 +58,8 @@ describe("attention", () => {
     assert.deepEqual(
       blocked.map((m) => m.body),
       [
-        { text: "Alpha ждёт ответа в T3: вопрос", t3Request: { kind: "user_input", link: app.fake.link(alpha) } },
-        { text: "Alpha ждёт ответа в T3: подтверждение команды", t3Request: { kind: "command", link: app.fake.link(alpha) } },
+        { text: "Alpha is waiting in T3: a question", t3Request: { kind: "user_input", link: app.fake.link(alpha) } },
+        { text: "Alpha is waiting in T3: a command to approve", t3Request: { kind: "command", link: app.fake.link(alpha) } },
       ],
     );
     await app.supervisor.poll();

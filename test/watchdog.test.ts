@@ -142,7 +142,7 @@ describe("watchdog", () => {
     app.fake.dbError = "unable to open database file";
     const findings = await app.watchdog.pass();
     assert.deepEqual(findings.map((f) => f.kind), ["t3-db"]);
-    assert.equal(app.hub.bannerFrame().text, "Crew не может прочитать данные T3, статусы агентов могут отставать.");
+    assert.equal(app.hub.bannerFrame().text, "Crew can’t read T3 data, agent statuses may lag behind.");
     const logged = app.store.events("watchdog")[0]!.detail as { findings: { kind: string }[] };
     assert.equal(logged.findings[0]!.kind, "t3-db");
     app.fake.dbError = null;
@@ -156,7 +156,7 @@ describe("watchdog", () => {
     app.fake.cliError = "spawn t3 ENOENT";
     const findings = await app.watchdog.pass();
     assert.ok(findings.some((f) => f.kind === "t3-cli"));
-    assert.equal(app.hub.bannerFrame().text, "T3 не отвечает на команды Crew.");
+    assert.equal(app.hub.bannerFrame().text, "T3 isn’t answering Crew’s commands.");
   });
 
   test("every pass writes an events row", async () => {

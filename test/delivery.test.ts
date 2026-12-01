@@ -63,8 +63,8 @@ describe("intake: acks and duplicate frames", () => {
     assert.equal(plain.ack, null);
     await plain.run();
     assert.equal(sentTo(app, alpha).length, 1);
-    assert.deepEqual(app.actions.intake({ t: "send", agentId: "nobody", text: "x", clientId: "c-2" }).ack, { t: "ack", clientId: "c-2", error: "Нет такого агента." });
-    assert.deepEqual(app.actions.intake({ t: "send", agentId: "alpha", text: "  ", clientId: "c-3" }).ack, { t: "ack", clientId: "c-3", error: "Пустое сообщение." });
+    assert.deepEqual(app.actions.intake({ t: "send", agentId: "nobody", text: "x", clientId: "c-2" }).ack, { t: "ack", clientId: "c-2", error: "No such agent." });
+    assert.deepEqual(app.actions.intake({ t: "send", agentId: "alpha", text: "  ", clientId: "c-3" }).ack, { t: "ack", clientId: "c-3", error: "The message is empty." });
   });
 
   test("an answer to an already answered card is acked and ignored", async () => {
@@ -116,11 +116,11 @@ describe("intake: acks and duplicate frames", () => {
     await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-2" }, Buffer.from("FAKE:x")).run();
     const notice = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "notice").at(-1)!;
     assert.equal(notice.body.clientId, "v-2");
-    assert.equal(notice.body.text, "Не получилось распознать голосовое сообщение. Попробуй ещё раз.");
+    assert.equal(notice.body.text, "Couldn’t recognize the voice message. Try again.");
     assert.ok(app.store.events("transcribe-failed").some((e) => /stt unavailable/.test(JSON.stringify(e.detail))), "the detail stays in events");
     const dup = app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-1" }, Buffer.from("FAKE:голосом"));
     assert.equal(dup.duplicate, true);
-    assert.deepEqual(app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-3" }, null).ack, { t: "ack", clientId: "v-3", error: "Запись пустая." });
+    assert.deepEqual(app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-3" }, null).ack, { t: "ack", clientId: "v-3", error: "The recording is empty." });
   });
 
   test("a voice answer to an already answered card becomes a normal voice message", async () => {

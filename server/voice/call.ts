@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
 import { stripTopic } from "../protocol.ts";
+import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
 
@@ -66,7 +67,7 @@ const PLAYING_SLACK_MS = 1500;
 const CALL_LINE = "(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)";
 const JUST_CALLED = "(he just called you)";
 const INTERRUPTED = "(he interrupted your previous answer)";
-const CUT_MARK = " … (прервано)";
+const CUT_MARK = TEXT.callCut;
 const GREETING: Record<string, string> = { ru: "Да, слушаю.", en: "Yes, I'm listening." };
 const APOLOGY: Record<string, string> = { ru: "Не расслышал, повтори, пожалуйста.", en: "Sorry, I didn't catch that. Please say it again." };
 const DETAILS: Record<string, string> = { ru: "Подробности в чате.", en: "Details are in the chat." };
@@ -335,7 +336,7 @@ export class CallManager {
     if (!outcome.heard) {
       const message = outcome.error?.message ?? "unknown error";
       console.error(`call ${live.view.id}: transcription failed: ${message}`);
-      this.setBanner("voice-stt", "Не получается распознать речь в звонке.");
+      this.setBanner("voice-stt", TEXT.speechNotRecognized);
       const language = phraseLanguage(live.language);
       this.say(live, { kind: "apology", text: APOLOGY[language]!, language, fixed: true }).catch((error: Error) => this.fail(live, "apologise", error));
       return;
@@ -528,7 +529,7 @@ export class CallManager {
           if (live.view.status !== "active") return "done";
           if (!pulled.chunk && pulled.error) {
             console.error(`call ${live.view.id}: speech failed: ${pulled.error.message}`);
-            this.setBanner("voice-tts", "Голос агента сейчас недоступен.");
+            this.setBanner("voice-tts", TEXT.agentVoiceDown);
             return "failed";
           }
           if (!pulled.chunk) break;
