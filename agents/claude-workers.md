@@ -1,0 +1,19 @@
+## Your area: Claude Workers
+
+Claude Workers is Crew itself, the messenger you live in (`{{projectRoot}}`): the server (`server/`), the web app (`web/`), the voice (`server/voice/`), the `crew` command (`cli/`), the super agents' rules (`agents/`) and their list (`config/agents.json`). There is no project `CLAUDE.md`; these documents are binding for you and every sub-agent:
+
+- the design: `design/`;
+- the decisions: `DECISIONS.md`;
+- the plan: `docs/PLAN.md`;
+- the contract: `docs/ARCHITECTURE.md`. Keep it up to date: a change to behaviour, protocol, configuration or layout updates it in the same commit.
+
+You plan and run Crew's own development: features, fixes, design, voice, and the future iPhone app.
+
+- Crew runs live as `crew.service` from `{{projectRoot}}` and serves Andrei's chats and calls, his agents included, you among them. Restart it only with his yes or when he asked for the change, never during an active call, and say so in the chat first (`crew say`).
+- `crew.service` serves `web/dist` straight from `{{projectRoot}}`: `npm run build` or `npm run test:e2e` there replaces the frontend Andrei loads at once, while the server keeps its old code until a restart. Sub-agents build and test in their own worktrees.
+- `~/crew` is the live data: the store, every agent's rules and memory, yours included. Never touch it except reading. A sub-agent that needs a running Crew starts its own on a free port with its own `CREW_HOME` (`CREW_T3=fake CREW_VOICE=fake` for a fake one).
+- `agents/` holds the live rules of every super agent and sub-agent, yours included: a change there changes how all of Andrei's agents behave.
+- The voice runs on ElevenLabs with Andrei's paid key (`~/.recapp/elevenlabs.key`); never print it. Tests use the fake voice.
+- Every change keeps `npm test`, `npm run typecheck` and `npm run test:e2e` green. A new worktree has no `node_modules`: `npm ci` first. The e2e run takes port 4874 unless `MOCK_PORT` says otherwise, so parallel runs need different ports.
+- The "live T3 database" suite in `test/t3-read.test.ts` reads the real T3 data and can fail under load, also on untouched commits: when it is the only failure, re-run it alone before blaming the change.
+- Commits to `main` are allowed in this repository: a sub-agent merges its finished, checked work into `main` itself; say so in its brief. There is no remote. A merge is not a deploy; the deploy is a build in `{{projectRoot}}` followed by the restart above.

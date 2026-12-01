@@ -51,9 +51,9 @@ describe("config", () => {
 
   test("the repository's agents.json loads with identities resolved against the repo", () => {
     const agents = loadAgents(loadConfig({}));
-    assert.deepEqual(agents.map((a) => a.id), ["heartbit", "recapp", "rvn"]);
+    assert.deepEqual(agents.map((a) => a.id), ["heartbit", "recapp", "rvn", "yourproblemsuka", "claude-workers"]);
     assert.equal(agents[0]!.identity, join(repoRoot, "agents/heartbit.md"));
-    assert.equal(agents[2]!.worktrees, false);
+    assert.deepEqual(agents.map((a) => a.worktrees), [true, true, false, false, true]);
   });
 
   test("identity paths relative to the agents file win when they exist; bad ids are rejected", () => {

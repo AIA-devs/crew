@@ -29,7 +29,7 @@ Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, por
                                                                       forwarded by Crew to their super agent
 ```
 
-- **Super agents** are permanent. Each has a folder `~/crew/agents/<id>/` (outside every repository) with `RULES.md` (identity + shared rules, rendered by Crew) and `memory/`. Its Claude session is a T3 thread in the area's existing T3 project (HeartBit, recapp, RVN). The thread is disposable: when the context is refreshed, Crew starts a new thread whose first message rebuilds the context from the rules, the memory files and the recent chat.
+- **Super agents** are permanent. Each has a folder `~/crew/agents/<id>/` (outside every repository) with `RULES.md` (identity + shared rules, rendered by Crew) and `memory/`. Its Claude session is a T3 thread in the area's existing T3 project (HeartBit, recapp, RVN, yourproblemsuka-ai, Claude Workers). The thread is disposable: when the context is refreshed, Crew starts a new thread whose first message rebuilds the context from the rules, the memory files and the recent chat.
 - **Sub-agents** are T3 threads started by Crew in the area's project, in a new git worktree where the project is a git repository.
 - **Crew server** is the glue: it owns the chat history Andrei sees, routes his messages to the right thread, detects when threads finish turns, forwards sub-agent results to the super agent, runs calls, refreshes contexts and runs the watchdog.
 
@@ -106,8 +106,10 @@ test/e2e/                 Playwright tests
 ```json
 [
   { "id": "heartbit", "name": "HeartBit", "projectRoot": "/home/orchestrator/projects/heartbit", "identity": "agents/heartbit.md", "worktrees": true },
-  { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "agents/recapp.md", "worktrees": true },
-  { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "agents/rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"] }
+  { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "agents/recapp.md", "worktrees": true, "connectors": ["Figma"] },
+  { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "agents/rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"] },
+  { "id": "yourproblemsuka", "name": "Yourproblemsuka", "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai", "identity": "agents/yourproblemsuka.md", "worktrees": false },
+  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": "/home/orchestrator/projects/claude-workers", "identity": "agents/claude-workers.md", "worktrees": true }
 ]
 ```
 

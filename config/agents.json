@@ -26,5 +26,19 @@
       "Slack",
       "Figma"
     ]
+  },
+  {
+    "id": "yourproblemsuka",
+    "name": "Yourproblemsuka",
+    "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai",
+    "identity": "agents/yourproblemsuka.md",
+    "worktrees": false
+  },
+  {
+    "id": "claude-workers",
+    "name": "Claude Workers",
+    "projectRoot": "/home/orchestrator/projects/claude-workers",
+    "identity": "agents/claude-workers.md",
+    "worktrees": true
   }
 ]
