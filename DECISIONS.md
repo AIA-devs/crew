@@ -7,7 +7,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | Topic | Decision |
 |---|---|
 | Name | Crew |
-| Channel | Desktop web first, phone later. Telegram dropped. |
+| Channel | Desktop web first, then the native iPhone app. Telegram dropped. |
 | HTTPS | Through Tailscale. He enabled HTTPS certificates; Crew is served at `https://claude-box.tail44dc01.ts.net:8443` (`tailscale serve --https=8443` → `http://127.0.0.1:4830`). |
 | Super agents | HeartBit, RECAPP and RVN from the start, each in the existing T3 project of its area, not in new projects. |
 | Sub-agents | T3 threads (visible in T3, worktrees for free). |
@@ -34,6 +34,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | Super agent start cost (2026-12-01) | A plain Claude Code start in a project folder is ~46k tokens, ~25k of them a coordinator never uses (the Artifact tool ~11.5k, bundled and claude.ai skills ~6k, connectors, Workflow, rarely needed tools). `config/super-agent.settings.json` turns them off, connectors included (sub-agents keep theirs); measured 45.8k → 21.0k in the RVN folder; a real T3 thread in the RVN folder with RVN's rules as its first message: 58.7k on `claudeAgent`, 32.9k on `claudeCrew`. It applies only through a T3 provider instance whose launch arguments are `--settings <repo>/config/super-agent.settings.json`, named in `CREW_PROVIDER`. Andrei said yes: the instance `claudeCrew` («Claude · Crew») was added to T3 and `deploy/crew.service` sets `CREW_PROVIDER=claudeCrew`. Sub-agents and his own threads stay on `claudeAgent`. |
 | Replies (2026-12-01) | Like Telegram: a double click (a swipe left on a touch screen) on his or the agent's message quotes it in the composer; the sent message shows the quote and leads back to the original; the agent gets the quote as one line before his text. Details: `docs/ARCHITECTURE.md` 6 and 14. |
 | Rules from Claudopus (2026-12-01) | Taken into the agent rules. Sub-agents: change everything that goes with a change together; what the task needs to work where he uses it is part of the task; a screenshot counts only once looked at; a new test fails without the change; question the approach after two or three failed fixes; check free memory before heavy jobs. Super agents: a fresh sub-agent after repeated failed fixes; no «Позже» options on cards. Declined: a fresh-agent review of every change, and a rule to keep the rules through compaction. |
+| iPhone app (2026-12-01) | Native Swift/SwiftUI app with CallKit and PushKit; no PWA. He pays for the Apple Developer Program (99 USD a year). Code in the private repository `AIA-devs/crew` on GitHub; builds through Xcode Cloud to TestFlight, his Mac optional as a build host. Notifications show the start of the message (the text passes through Apple). Until the paid account is active, a first version he installs from his Mac with Xcode and a free Apple ID (7-day signing, no push, no calls while closed). Plan and status: `docs/IPHONE.md`; his guide: `docs/IPHONE-GUIDE-RU.md`. |
 
 ## v0 choices made during the build
 
@@ -75,7 +76,7 @@ The lab itself used about 190 M input tokens (96% from cache) and 1.9 M output, 
 1. **Speech recognition upgrades:** Scribe realtime streaming (words while he speaks), Gemini transcription (cheaper), local GigaAM-v4, Apple on-device recognition in a native app.
 2. **Call latency:** a Claude turn takes seconds (2 to 4 s for a plain answer, much more with tool calls; a new context about a minute). Options: effort medium for super agents, a fast model that keeps the conversation going, streaming speech as the answer is written.
 3. **Echo:** on laptop speakers the agent can hear itself; the browser's echo cancellation and Crew's echo guard help, headphones are safer. Needs a real check on his Mac.
-4. **Phone:** the same page works in a phone browser over Tailscale, but notifications and incoming calls while the page is closed need web push (an installed PWA on iOS) or a native app.
+4. **Phone:** decided 2026-12-01: a native iPhone app (see "iPhone app" above). Until it ships, the page works in a phone browser over Tailscale without notifications while closed.
 5. **Secrets for sub-agents:** a T3 secret request appears in T3, not in Crew. Decide how he hands a token to a sub-agent from Crew.
 6. **Usage visibility:** show the weekly Claude limit and Extra usage in Crew. Set a monthly cap on Extra usage in claude.ai.
 7. **Dependency on T3 internals:** Crew reads T3's private database schema (T3 0.1.10) and settles threads through T3's private WebSocket command API. A T3 update may change either.

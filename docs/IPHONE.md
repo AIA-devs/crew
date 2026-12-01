@@ -1,6 +1,6 @@
 # Crew for iPhone: research and plan
 
-Written 2026-12-01. Status: proposal, waiting for Andrei's answers (end of this file).
+Written 2026-12-01. Andrei's answers are in section 8; M0 is done (section 7).
 
 ## 1. What the app must do
 
@@ -67,19 +67,22 @@ claude-box is Linux; iOS apps build only on macOS with Xcode.
 
 ## 7. Milestones
 
-| | What | Agent time | Needs Andrei |
-|---|---|---|---|
-| M0 | Server: device registry, APNs sender, push policy, auth for the app; iOS project skeleton and Swift protocol client tested on Linux | 2 days | nothing (can start now) |
-| M1 | App: agent list, chats, Markdown, cards, notifications with Yes/Answer, voice messages; first TestFlight build | 4–5 days | account, keys, Xcode Cloud setup |
-| M2 | Calls: outgoing; incoming over PushKit + CallKit with the app closed and the phone locked; native audio (voice processing, VAD, streamed playback), AirPods, screen off | 4–5 days | tries calls on his phone |
-| M3 | Reply to a message, sub-agents panel, voices, dark theme, offline cache, RVN without Telegram | 2–3 days | daily use, feedback |
+M1 is split so that Andrei has the app on his phone before the paid account is active.
 
-About 2.5–3 weeks of calendar time. The slow part is the round trip through his phone: agents cannot see the iPhone screen, so every call and notification test is his try plus a short note, unless his Mac is available as a build host (simulator screenshots; CallKit and VoIP pushes still need the real phone).
+| | What | Status |
+|---|---|---|
+| M0 | Server: `devices` table, `device.register` and `presence` frames, APNs sender (HTTP/2, ES256 JWT), push policy (alerts for messages, cards and missed calls with the start of the text, badge, VoIP push on ring), presence sent by the web page. iOS: `ios/CrewKit` (models, frames, reducer, outbox with ack and resend, connection) tested on Linux against frames captured from a fake-mode server; `ios/Crew.xcodeproj` generated with XcodeGen; SwiftUI skeleton (agent list, chat, send) | Done 2026-12-01. The app target has not been compiled yet (no Mac here) |
+| M1a | Free Apple ID build, installed from his Mac with Xcode: chats with replies to messages, Markdown, cards (Yes, options, free text), voice messages (record, play), outgoing calls while the app is open, sub-agents list, dark theme, offline cache of the last messages. No entitlements, so a Personal Team can sign it | Next |
+| M1b | After the paid account: push entitlements, alert notifications with Yes / Answer actions, badge, APNs key on the server, Xcode Cloud workflow to TestFlight | Waits for the account |
+| M2 | Calls with the app closed or the phone locked: PushKit + CallKit, native audio (voice processing, VAD, streamed playback), AirPods, screen off | After M1b |
+| M3 | Voices, polish from daily use, RVN without Telegram | After M2 |
 
-## 8. Questions for Andrei
+The slow part is the round trip through his phone: agents cannot see the iPhone screen. Every build he installs is a check of something we could not compile or run here.
 
-1. **Native or hybrid?** Recommendation: native SwiftUI.
-2. **Apple Developer Program, 99 USD a year**, on his Apple ID. Recommendation: yes, it is the only way to get calls with the app closed.
-3. **Builds:** a private GitHub repository for Crew plus Xcode Cloud (recommended), and optionally his Mac as a build host?
-4. **Notification text through Apple:** a short preview of the message (like Telegram, recommended) or only "New message from RVN"?
-5. **A quick PWA with web push in the meantime** (about 2 days, notifications for messages and cards on the phone, no calls)? Recommendation: no, M1 comes about a week after the account is active.
+## 8. Andrei's answers (2026-12-01, call at 21:30)
+
+1. Native Swift/SwiftUI: yes.
+2. Apple Developer Program, 99 USD a year: yes, he pays; step-by-step guide in Russian: `docs/IPHONE-GUIDE-RU.md`.
+3. Private repository `AIA-devs/crew` on GitHub (created, `main` pushed); Xcode Cloud builds; his Mac optional.
+4. Notifications show the start of the message: yes.
+5. No PWA. Instead the free Apple ID build first (M1a).
