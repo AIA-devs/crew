@@ -1,0 +1,131 @@
+{
+  "t": "voices",
+  "voices": [
+    {
+      "id": "SAz9YHcvj6GT2YYXdXww",
+      "name": "River",
+      "gender": "neutral",
+      "description": "Relaxed, calm and neutral; an American premade voice that also speaks Russian. RECAPP's voice.",
+      "preview": "/voices/SAz9YHcvj6GT2YYXdXww/preview"
+    },
+    {
+      "id": "rQOBu7YxCDxGiFdTm28w",
+      "name": "Artem Lebedev",
+      "gender": "male",
+      "description": "Rich, calm and commanding Russian podcast voice; middle-aged.",
+      "preview": "/voices/rQOBu7YxCDxGiFdTm28w/preview"
+    },
+    {
+      "id": "Jbte7ht1CqapnZvc4KpK",
+      "name": "Kari",
+      "gender": "female",
+      "description": "Young, warm and thoughtful; clear and natural Russian.",
+      "preview": "/voices/Jbte7ht1CqapnZvc4KpK/preview"
+    },
+    {
+      "id": "ymDCYd8puC7gYjxIamPt",
+      "name": "Marina",
+      "gender": "female",
+      "description": "Soft, gentle and warm with rich intonation; middle-aged.",
+      "preview": "/voices/ymDCYd8puC7gYjxIamPt/preview"
+    },
+    {
+      "id": "EDpEYNf6XIeKYRzYcx4I",
+      "name": "Mariia",
+      "gender": "female",
+      "description": "Measured, calm and friendly; a professional host, about 30.",
+      "preview": "/voices/EDpEYNf6XIeKYRzYcx4I/preview"
+    },
+    {
+      "id": "t6lBrEl93uCiLR1Lgm8v",
+      "name": "Alisa",
+      "gender": "female",
+      "description": "Young, natural and friendly with neutral pronunciation.",
+      "preview": "/voices/t6lBrEl93uCiLR1Lgm8v/preview"
+    },
+    {
+      "id": "YjESejviApN7SHrbfnA2",
+      "name": "Nastya",
+      "gender": "female",
+      "description": "Young and casual, conversational.",
+      "preview": "/voices/YjESejviApN7SHrbfnA2/preview"
+    },
+    {
+      "id": "AB9XsbSA4eLG12t2myjN",
+      "name": "Larisa",
+      "gender": "female",
+      "description": "Young, upbeat and confident, with social-media energy.",
+      "preview": "/voices/AB9XsbSA4eLG12t2myjN/preview"
+    },
+    {
+      "id": "0ArNnoIAWKlT4WweaVMY",
+      "name": "Elena Gromova",
+      "gender": "female",
+      "description": "Warm and confident, a natural talk-show voice; middle-aged.",
+      "preview": "/voices/0ArNnoIAWKlT4WweaVMY/preview"
+    },
+    {
+      "id": "d60rsXo2p0OwikDR5bS7",
+      "name": "Olga Orlova",
+      "gender": "female",
+      "description": "Clear, calm and serious; middle-aged.",
+      "preview": "/voices/d60rsXo2p0OwikDR5bS7/preview"
+    },
+    {
+      "id": "KzqxCy7zSSePwgb1Cz0Q",
+      "name": "Liza",
+      "gender": "female",
+      "description": "Empathetic and conversational; middle-aged, Moscow.",
+      "preview": "/voices/KzqxCy7zSSePwgb1Cz0Q/preview"
+    },
+    {
+      "id": "3EuKHIEZbSzrHGNmdYsx",
+      "name": "Nikolay",
+      "gender": "male",
+      "description": "Confident and clear; the most used Russian library voice.",
+      "preview": "/voices/3EuKHIEZbSzrHGNmdYsx/preview"
+    },
+    {
+      "id": "6YjFofyVXU1ASguf2hTJ",
+      "name": "Maxim",
+      "gender": "male",
+      "description": "Calm and authentic, not announcer-like; made for voice agents.",
+      "preview": "/voices/6YjFofyVXU1ASguf2hTJ/preview"
+    },
+    {
+      "id": "UIaC9QMb6UP5hfzy6uOD",
+      "name": "Leonid",
+      "gender": "male",
+      "description": "Warm and articulate, between professional and casual.",
+      "preview": "/voices/UIaC9QMb6UP5hfzy6uOD/preview"
+    },
+    {
+      "id": "qJBO8ZmKp4te7NTtYgzz",
+      "name": "Egor T",
+      "gender": "male",
+      "description": "Soothing and friendly; made for chats and assistants.",
+      "preview": "/voices/qJBO8ZmKp4te7NTtYgzz/preview"
+    },
+    {
+      "id": "MWyJiWDobXN8FX3CJTdE",
+      "name": "Oleg",
+      "gender": "male",
+      "description": "Young, calm, pleasant and clear.",
+      "preview": "/voices/MWyJiWDobXN8FX3CJTdE/preview"
+    },
+    {
+      "id": "kwajW3Xh5svCeKU5ky2S",
+      "name": "Dmitry",
+      "gender": "male",
+      "description": "Young, cheerful and energetic.",
+      "preview": "/voices/kwajW3Xh5svCeKU5ky2S/preview"
+    },
+    {
+      "id": "ogi2DyUAKJb7CEdqqvlU",
+      "name": "Stanislav",
+      "gender": "male",
+      "description": "Deep, empathetic and warm storyteller; middle-aged, Moscow.",
+      "preview": "/voices/ogi2DyUAKJb7CEdqqvlU/preview"
+    }
+  ]
+}

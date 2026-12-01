@@ -1,0 +1,364 @@
+import Foundation
+
+public struct CrewSnapshot: Hashable, Sendable {
+    public var state: CrewState
+    public var outbox: [OutboxItem]
+
+    public init(state: CrewState = CrewState(), outbox: [OutboxItem] = []) {
+        self.state = state
+        self.outbox = outbox
+    }
+}
+
+public enum CrewEvent: Sendable {
+    case changed(CrewSnapshot)
+    case frame(ServerFrame)
+    case audio(CallAudioHeader, Data)
+    case stopAudio(callId: String)
+    case moved(callId: String)
+}
+
+public struct ConnectionSettings: Hashable, Sendable {
+    public var retryBase: TimeInterval = 0.5
+    public var retryCap: TimeInterval = 10
+    public var tickInterval: TimeInterval = 1
+    public var silenceLimit: TimeInterval = 60
+    public var ackTimeout: TimeInterval = 45
+    public var connectTimeout: TimeInterval = 15
+
+    public init() {}
+}
+
+public actor CrewConnection {
+    public typealias TransportFactory = @Sendable (URL) -> any WebSocketTransport
+
+    public nonisolated let events: AsyncStream<CrewEvent>
+    private let continuation: AsyncStream<CrewEvent>.Continuation
+    private let factory: TransportFactory
+    private let settings: ConnectionSettings
+    private let now: @Sendable () -> Date
+
+    public private(set) var url: URL
+    public private(set) var state = CrewState()
+    public private(set) var outbox = Outbox()
+    private var liveness: Liveness
+    private var backoff: Backoff
+    private var transport: (any WebSocketTransport)?
+    private var writer: AsyncStream<TransportMessage>.Continuation?
+    private var isOpen = false
+    private var running = false
+    private var generation = 0
+    private var loopTask: Task<Void, Never>?
+    private var tickTask: Task<Void, Never>?
+    private var waitTask: Task<Void, Never>?
+    private var expectBinary: CallAudioHeader?
+    private var registration: DeviceRegistration?
+    private var presence: (visible: Bool, agentId: String?)?
+
+    public init(url: URL = URLSessionWebSocketTransport.defaultURL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
+        self.url = url
+        self.settings = settings
+        self.now = now
+        let timeout = settings.connectTimeout
+        self.factory = factory ?? { URLSessionWebSocketTransport(url: $0, openTimeout: timeout) }
+        self.liveness = Liveness(silenceLimit: settings.silenceLimit)
+        self.backoff = Backoff(base: settings.retryBase, cap: settings.retryCap)
+        var outbox = Outbox()
+        outbox.ackTimeout = settings.ackTimeout
+        self.outbox = outbox
+        let (stream, continuation) = AsyncStream.makeStream(of: CrewEvent.self, bufferingPolicy: .bufferingNewest(256))
+        self.events = stream
+        self.continuation = continuation
+    }
+
+    deinit {
+        continuation.finish()
+    }
+
+    public var snapshot: CrewSnapshot {
+        CrewSnapshot(state: state, outbox: outbox.items)
+    }
+
+    public func start() {
+        guard !running else { return }
+        running = true
+        generation += 1
+        let gen = generation
+        loopTask = Task { await self.runLoop(gen) }
+        let interval = settings.tickInterval
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                guard let self else { return }
+                await self.tick()
+            }
+        }
+    }
+
+    public func stop() {
+        running = false
+        generation += 1
+        loopTask?.cancel()
+        tickTask?.cancel()
+        waitTask?.cancel()
+        loopTask = nil
+        tickTask = nil
+        dropTransport()
+        state.connection = .offline
+        publish()
+    }
+
+    public func setURL(_ url: URL) {
+        guard url != self.url else { return }
+        self.url = url
+        let wasRunning = running
+        stop()
+        state = CrewState()
+        if wasRunning { start() }
+    }
+
+    public func reconnectNow() {
+        guard running, !isOpen else { return }
+        backoff.reset()
+        waitTask?.cancel()
+    }
+
+    public func forceReconnect() {
+        guard running else { return }
+        backoff.reset()
+        dropTransport()
+        waitTask?.cancel()
+    }
+
+    @discardableResult
+    public func sendText(agentId: String, text: String) -> String {
+        let item = outbox.addText(agentId: agentId, text: text, now: now())
+        transmit([item.clientId])
+        publish()
+        return item.clientId
+    }
+
+    @discardableResult
+    public func answer(agentId: String, questionId: String, value: String) -> String {
+        let item = outbox.addAnswer(agentId: agentId, questionId: questionId, value: value, now: now())
+        transmit([item.clientId])
+        publish()
+        return item.clientId
+    }
+
+    @discardableResult
+    public func sendVoice(agentId: String, mime: String, data: Data, questionId: String? = nil) -> String {
+        let item = outbox.addVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, now: now())
+        transmit([item.clientId])
+        publish()
+        return item.clientId
+    }
+
+    public func retry(clientId: String) {
+        guard let item = outbox.retry(clientId: clientId, now: now()) else { return }
+        transmit([item.clientId])
+        publish()
+    }
+
+    public func discard(clientId: String) {
+        outbox.remove(clientId: clientId)
+        publish()
+    }
+
+    public func markRead(agentId: String) {
+        _ = rawSend(.read(agentId: agentId))
+    }
+
+    public func setVoice(agentId: String, voiceId: String) -> Bool {
+        rawSend(.agentVoice(agentId: agentId, voiceId: voiceId))
+    }
+
+    public func sendCallFrame(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
+        rawSend(frame, binary: binary)
+    }
+
+    public func register(_ device: DeviceRegistration) {
+        registration = device
+        _ = rawSend(.deviceRegister(device))
+    }
+
+    public func setPresence(visible: Bool, agentId: String?) {
+        presence = (visible, agentId)
+        _ = rawSend(.presence(visible: visible, agentId: agentId))
+    }
+
+    public func receive(_ message: TransportMessage) {
+        liveness.received(now: now())
+        switch message {
+        case .text(let text):
+            guard let frame = ServerFrame.decode(text) else { return }
+            handle(frame)
+        case .data(let data):
+            let header = expectBinary
+            expectBinary = nil
+            if let header { continuation.yield(.audio(header, data)) }
+        }
+    }
+
+    private func runLoop(_ gen: Int) async {
+        while running && gen == generation && !Task.isCancelled {
+            if !isOpen {
+                setConnection(backoff.attempt >= 2 ? .offline : .connecting)
+            }
+            let transport = factory(url)
+            self.transport = transport
+            do {
+                try await transport.connect()
+            } catch {
+                transport.close()
+                if self.transport === transport { self.transport = nil }
+                guard gen == generation else { return }
+                await waitBeforeRetry()
+                continue
+            }
+            guard gen == generation, running, self.transport === transport else {
+                transport.close()
+                return
+            }
+            opened(transport)
+            while gen == generation, self.transport === transport {
+                do {
+                    let message = try await transport.receive()
+                    guard gen == generation, self.transport === transport else { break }
+                    receive(message)
+                } catch {
+                    break
+                }
+            }
+            if self.transport === transport {
+                dropTransport()
+            }
+            guard gen == generation, running else { return }
+            await waitBeforeRetry()
+        }
+    }
+
+    private func waitBeforeRetry() async {
+        let delay = backoff.next()
+        if backoff.attempt > 2 { setConnection(.offline) } else { setConnection(.connecting) }
+        let task = Task<Void, Never> {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+        }
+        waitTask = task
+        await task.value
+        waitTask = nil
+    }
+
+    private func opened(_ transport: any WebSocketTransport) {
+        let (stream, writer) = AsyncStream.makeStream(of: TransportMessage.self, bufferingPolicy: .unbounded)
+        self.writer = writer
+        Task {
+            for await message in stream {
+                do {
+                    try await transport.send(message)
+                } catch {
+                    transport.close()
+                    break
+                }
+            }
+        }
+        isOpen = true
+        expectBinary = nil
+        backoff.reset()
+        liveness.opened(now: now())
+        state.connection = .open
+        if let registration { _ = rawSend(.deviceRegister(registration)) }
+        if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId)) }
+        let resend = outbox.prepareResend(now: now())
+        transmit(resend.map(\.clientId))
+        publish()
+    }
+
+    private func dropTransport() {
+        writer?.finish()
+        writer = nil
+        transport?.close()
+        transport = nil
+        isOpen = false
+        expectBinary = nil
+        liveness.closed()
+    }
+
+    private func rawSend(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
+        guard isOpen, let writer else { return false }
+        writer.yield(.text(frame.encoded()))
+        if let binary { writer.yield(.data(binary)) }
+        return true
+    }
+
+    private func transmit(_ clientIds: [String]) {
+        guard isOpen else { return }
+        var sent: [String] = []
+        for clientId in clientIds {
+            guard let item = outbox.item(clientId) else { continue }
+            if !rawSend(item.frame, binary: item.binary) { break }
+            sent.append(clientId)
+        }
+        if !sent.isEmpty { outbox.markSent(sent, now: now()) }
+    }
+
+    func tick() {
+        let current = now()
+        if isOpen && liveness.isDead(now: current) {
+            forceReconnect()
+        }
+        let before = outbox
+        outbox.tick(now: current)
+        if outbox != before { publish() }
+    }
+
+    private func handle(_ frame: ServerFrame) {
+        switch frame {
+        case .ping:
+            _ = rawSend(.pong)
+            return
+        case .callAudio(let header):
+            expectBinary = header
+            return
+        case .callStopAudio(let callId):
+            continuation.yield(.stopAudio(callId: callId))
+            return
+        case .callMoved(let callId):
+            continuation.yield(.moved(callId: callId))
+            return
+        case .ack(let clientId, _, let error):
+            let item = outbox.item(clientId)
+            let answered = item.flatMap { item in item.questionId.map { state.isAnswered(agentId: item.agentId, questionId: $0) } } ?? false
+            outbox.ack(clientId: clientId, error: error, answered: answered, now: now())
+            continuation.yield(.frame(frame))
+            publish()
+            return
+        case .unknown:
+            return
+        default:
+            break
+        }
+        state.apply(frame)
+        switch frame {
+        case .snapshot(_, let lists):
+            let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
+            outbox.settle(with: all)
+        case .message(let message):
+            outbox.settle(with: [message])
+        default:
+            break
+        }
+        continuation.yield(.frame(frame))
+        publish()
+    }
+
+    private func setConnection(_ status: ConnectionStatus) {
+        guard state.connection != status else { return }
+        state.connection = status
+        publish()
+    }
+
+    private func publish() {
+        continuation.yield(.changed(snapshot))
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "t": "message",
+  "message": {
+    "id": 1,
+    "agentId": "rvn",
+    "role": "andrei",
+    "kind": "text",
+    "body": {
+      "text": "Привет! Как дела с **выгрузкой**?",
+      "via": "text",
+      "clientId": "fixture-send-1"
+    },
+    "createdAt": "2026-12-01T17:54:58.686Z",
+    "topic": null
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "t": "message",
+  "message": {
+    "id": 2,
+    "agentId": "rvn",
+    "role": "system",
+    "kind": "notice",
+    "body": {
+      "text": "Context refreshed from memory"
+    },
+    "createdAt": "2026-12-01T17:54:58.900Z",
+    "topic": null
+  }
+}

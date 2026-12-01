@@ -1,0 +1,20 @@
+{
+  "t": "message",
+  "message": {
+    "id": 6,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "call",
+    "body": {
+      "callId": "cmx4zyrzd2b2e83",
+      "direction": "out",
+      "status": "ringing",
+      "reason": "Нужно решение по выгрузке",
+      "startedAt": "2026-12-01T17:55:01.034Z",
+      "endedAt": null,
+      "transcript": []
+    },
+    "createdAt": "2026-12-01T17:55:01.034Z",
+    "topic": null
+  }
+}
