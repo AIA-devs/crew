@@ -16,6 +16,7 @@ export class FakeT3 implements T3 {
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
   readonly tokens = new Map<string, { used: number; max: number }>();
+  readonly firstTokens = new Map<string, number>();
   readonly cacheExpiry = new Map<string, string | null>();
   cacheTtlMs = 3_600_000;
   readonly calls: FakeCall[] = [];
@@ -121,6 +122,11 @@ export class FakeT3 implements T3 {
     this.readCheck();
     const value = this.tokens.get(threadId);
     return value ? { ...value } : null;
+  }
+
+  firstContextTokens(threadId: string): number | null {
+    this.readCheck();
+    return this.firstTokens.get(threadId) ?? null;
   }
 
   cacheExpiresAt(threadId: string): string | null {
@@ -342,6 +348,7 @@ export class FakeT3 implements T3 {
 
   setTokens(threadId: string, used: number, max = 1_000_000): void {
     this.tokens.set(threadId, { used, max });
+    if (!this.firstTokens.has(threadId)) this.firstTokens.set(threadId, used);
   }
 
   addRequest(threadId: string, kind: string, payload: unknown): string {

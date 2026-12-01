@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
-import type { Store, SubRow } from "./store.ts";
+import type { EventRow, Store, SubRow } from "./store.ts";
 import { MAX_RUNNING, type Subagents } from "./subagents.ts";
 import { renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -96,6 +96,13 @@ function short(text: string | null, max: number): string {
   if (!text) return "";
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function startLine(event: EventRow | null, threadId: string | null): string {
+  const detail = (event?.detail ?? null) as { threadId?: string; tokens?: number; budget?: number } | null;
+  if (!detail || !threadId || detail.threadId !== threadId || typeof detail.tokens !== "number") return "not measured yet";
+  const budget = Number(detail.budget ?? 0);
+  return `${detail.tokens} tokens (${detail.tokens > budget ? "over" : "within"} the ${budget} budget)`;
 }
 
 function cutText(text: string, max: number): string {
@@ -215,6 +222,7 @@ export class Api {
         tokens = deps.t3.contextTokens(row.current_thread_id);
       } catch {}
     }
+    const start = deps.store.lastEvent(agentId, "context-start");
     const questions = deps.store.openQuestions(agentId);
     const subs = deps.subs.listed(agentId);
     const active = subs.filter((sub) => sub.state === "active" || sub.state === "queued");
@@ -228,6 +236,7 @@ export class Api {
     const lines = [
       `${agent.name} (${agent.id}) · ${view.status} · model ${view.model}`,
       `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
+      `start: ${startLine(start, row.current_thread_id)}`,
       `Thread: ${row.current_thread_id ?? "-"}`,
       `Open questions: ${questions.length}`,
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),

@@ -17,6 +17,10 @@ export const CREW_MESSAGES = {
     'Effort: T3 starts this thread at effort xhigh; Andrei wants you at medium. In this turn, before your answer, load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure") and call it with no threadId and modelSelection {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}. If the message below is a live call, do it in the [Andrei · call ended] turn instead.',
   archivePrevious: (threadId: string) =>
     `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the [Andrei · call ended] turn instead.`,
+  indexOver: (lines: number, chars: number, maxLines: number, maxChars: number) =>
+    `(index.md is ${lines} lines and ${chars} characters, over the budget of ${maxLines} lines and ${maxChars} characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)`,
+  moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
+  moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   duringCall: "[Crew · arrived during the call] Answer him first; if one of these says work is done, add one short spoken sentence about it.",
 } as const;
 

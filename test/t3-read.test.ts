@@ -115,6 +115,11 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.contextTokens("none"), null);
   });
 
+  test("the start cost is the usage of the first provider turn", () => {
+    assert.equal(reader.firstContextTokens("t1"), 120000);
+    assert.equal(reader.firstContextTokens("none"), null);
+  });
+
   test("last activity, pending requests, project lookup and interrupt reason", () => {
     assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:00.000Z", text: "Пишу тесты" });
     assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);

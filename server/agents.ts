@@ -26,6 +26,9 @@ export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
 export const SINCE_CHARS = 260;
 export const TAIL_CHARS = 700;
+export const INDEX_MAX_LINES = 60;
+export const INDEX_MAX_CHARS = 5000;
+export const LIST_MAX_LINES = 10;
 export const REFRESH_NOTICE = TEXT.refreshed;
 
 export const INDEX_TEMPLATE = [
@@ -74,6 +77,25 @@ const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice"
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
 type ItemOutcome = "delivered" | "retry";
+
+export function budgetIndex(text: string): string {
+  const lines = text.split("\n");
+  if (lines.length <= INDEX_MAX_LINES && text.length <= INDEX_MAX_CHARS) return text;
+  const kept: string[] = [];
+  let chars = 0;
+  for (const line of lines.slice(0, INDEX_MAX_LINES)) {
+    if (chars + line.length + 1 > INDEX_MAX_CHARS) break;
+    kept.push(line);
+    chars += line.length + 1;
+  }
+  return [...kept, CREW_MESSAGES.indexOver(lines.length, text.length, INDEX_MAX_LINES, INDEX_MAX_CHARS)].join("\n");
+}
+
+function newest(lines: string[], none: string, more: (count: number) => string): string {
+  if (lines.length === 0) return none;
+  if (lines.length <= LIST_MAX_LINES) return lines.join("\n");
+  return [more(lines.length - LIST_MAX_LINES), ...lines.slice(-LIST_MAX_LINES)].join("\n");
+}
 
 function cut(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -568,7 +590,7 @@ export class Agents {
     const events = this.deps.store.eventsSince(agentId, "forwarded", row.last_andrei_at);
     const lines = events
       .filter((event) => !exclude.has(Number((event.detail as { outboxId?: number })?.outboxId)))
-      .map((event) => `${this.stamp(new Date(event.at))} · ${String((event.detail as { line?: string })?.line ?? "")}`);
+      .map((event) => `${this.stamp(new Date(event.at))} · ${cut(String((event.detail as { line?: string })?.line ?? ""), SINCE_CHARS + 140)}`);
     return lines.slice(-SINCE_LINES);
   }
 
@@ -581,7 +603,7 @@ export class Agents {
     const pendingAnswers = new Set(queued.filter((item) => item.source === "answer").map((item) => String(item.payload.questionId)));
     let index = "";
     try {
-      index = readFileSync(join(this.memoryDir(agentId), "index.md"), "utf8").trim();
+      index = budgetIndex(readFileSync(join(this.memoryDir(agentId), "index.md"), "utf8").trim());
     } catch {
       index = "(index.md is missing)";
     }
@@ -617,9 +639,9 @@ export class Agents {
       index,
       ...migration,
       "## Sub-agents now",
-      subs.length > 0 ? subs.join("\n") : "(none)",
+      newest(subs, "(none)", CREW_MESSAGES.moreSubs),
       "## Open questions to Andrei",
-      questions.length > 0 ? questions.join("\n") : "(none)",
+      newest(questions, "(none)", CREW_MESSAGES.moreQuestions),
       "## What reached you since Andrei's last message",
       since.length > 0 ? since.join("\n") : "(nothing)",
       "## The last messages of your chat with Andrei",

@@ -15,7 +15,7 @@ function texts(): string[] {
     if (typeof value === "string") out.push(value);
     else out.push((value as (a: never, b: never) => string)("Name" as never, "user_input" as never));
   }
-  out.push(TEXT.resent(true), TEXT.blocked("RVN", "command"), TEXT.missedCall(""));
+  out.push(TEXT.resent(true), TEXT.blocked("RVN", "command"), TEXT.missedCall(""), TEXT.startOver("Yourproblemsuka", 74_000, 70_000));
   return out;
 }
 

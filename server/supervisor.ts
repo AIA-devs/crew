@@ -76,6 +76,7 @@ export class Supervisor {
   private readonly lastOrdinal = new Map<string, number>();
   private readonly agentActive = new Map<string, boolean>();
   private readonly tokens = new Map<string, number | null>();
+  private readonly startRecorded = new Map<string, string>();
   private readonly sentViews = new Map<string, string>();
   private readonly resuming = new Set<string>();
   private readonly blocked = new Map<string, number>();
@@ -258,6 +259,7 @@ export class Supervisor {
       const latest = this.deps.t3.latestRun(threadId);
       this.agentActive.set(agentId, (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(threadId) > 0);
       this.tokens.set(agentId, this.deps.t3.contextTokens(threadId)?.used ?? null);
+      this.recordStart(agentId, threadId);
       this.noticeAgentRequests(agentId, threadId);
     } else {
       this.agentActive.set(agentId, false);
@@ -267,6 +269,24 @@ export class Supervisor {
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
     await this.deps.agents.checkTriggers(agentId);
     if (this.deps.subs) await this.deps.subs.pump(agentId);
+  }
+
+  private recordStart(agentId: string, threadId: string): void {
+    if (this.startRecorded.get(agentId) === threadId) return;
+    const store = this.deps.store;
+    const last = store.lastEvent(agentId, "context-start");
+    if ((last?.detail as { threadId?: string } | null)?.threadId === threadId) {
+      this.startRecorded.set(agentId, threadId);
+      return;
+    }
+    const first = this.deps.t3.runs(threadId, 0)[0];
+    if (!first || !isTerminal(first.status)) return;
+    const tokens = this.deps.t3.firstContextTokens(threadId);
+    if (tokens === null) return;
+    const budget = this.deps.cfg.startWarnTokens;
+    store.addEvent("context-start", agentId, { threadId, tokens, budget });
+    this.startRecorded.set(agentId, threadId);
+    if (tokens > budget) this.deps.chat.post(agentId, "system", "notice", { text: TEXT.startOver(this.deps.agents.config(agentId).name, tokens, budget) });
   }
 
   private noticeAgentRequests(agentId: string, threadId: string): void {

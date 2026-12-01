@@ -39,6 +39,10 @@ export class RealT3 implements T3 {
     return this.reader.contextTokens(threadId);
   }
 
+  firstContextTokens(threadId: string): number | null {
+    return this.reader.firstContextTokens(threadId);
+  }
+
   cacheExpiresAt(threadId: string): string | null {
     return this.reader.cacheExpiresAt(threadId);
   }

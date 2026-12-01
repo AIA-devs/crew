@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { INDEX_TEMPLATE } from "../server/agents.ts";
+import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } from "../server/protocol.ts";
 import { boot, BOOT_INPUT, Clock, makeApp, sentTo, type TestApp, unstamp, userMessages } from "./helpers.ts";
@@ -181,6 +181,55 @@ describe("new contexts", () => {
       ],
     );
     assert.equal(app.store.agent("alpha")!.last_real_turn_at, run.completedAt ?? app.fake.runs(thread)[0]!.completedAt);
+  });
+
+  test("the bootstrap keeps index.md, open questions and sub-agents to their budget", async () => {
+    app = makeApp();
+    const memory = join(app.fx.home, "agents", "alpha", "memory");
+    writeFileSync(join(memory, "index.md"), Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n"));
+    for (let i = 1; i <= 12; i += 1) app.actions.ask("alpha", { task: `Задача ${i}`, context: "", question: `Вопрос ${i}?`, recommendation: "Да", ifNoAnswer: "" });
+    await app.actions.andreiText("alpha", "привет");
+    const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.match(first, /\nline 60\n\(index\.md is 80 lines and \d+ characters, over the budget of 60 lines and 5000 characters, so the rest is cut here\. Read the whole file and shorten it to the budget in this turn\.\)\n/);
+    assert.doesNotMatch(first, /line 61/);
+    assert.match(first, /\n## Open questions to Andrei\n\(2 older open questions are not shown here; crew status lists them all\)\nq\d+ · Задача 3 · /);
+    assert.doesNotMatch(first, /Задача 2 ·/);
+    assert.match(first, /Задача 12 · Вопрос 12\?\n## What reached you/);
+  });
+
+  test("a long index.md is cut by characters, and a short one is pasted whole", async () => {
+    app = makeApp();
+    const memory = join(app.fx.home, "agents", "alpha", "memory");
+    writeFileSync(join(memory, "index.md"), Array.from({ length: 10 }, (_, i) => `${i + 1}:${"x".repeat(900)}`).join("\n"));
+    await app.actions.andreiText("alpha", "привет");
+    const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.match(first, /\n5:x+\n\(index\.md is 10 lines and \d+ characters, over the budget/);
+    assert.doesNotMatch(first, /\n6:x/);
+    assert.equal(budgetIndex("# Index\n\n## Now\nshort"), "# Index\n\n## Now\nshort");
+  });
+
+  test("the start cost of a new context is recorded once, and one above the budget leaves a notice", async () => {
+    app = makeApp();
+    await app.actions.andreiText("alpha", "привет");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    await app.supervisor.poll();
+    assert.equal(app.store.events("context-start").length, 0, "nothing before the first turn ends");
+    app.fake.setTokens(thread, 74_000);
+    app.fake.reply(thread, "[[topic: general]]\nпривет");
+    await app.supervisor.poll();
+    app.fake.setTokens(thread, 90_000);
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.events("context-start").map((e) => e.detail), [{ threadId: thread, tokens: 74_000, budget: 70_000 }]);
+    const notices = app.store.recentMessages("alpha", 20).filter((m) => m.kind === "notice").map((m) => m.body.text);
+    assert.ok(notices.includes("Alpha started a new context at 74k tokens, above the 70k budget."), JSON.stringify(notices));
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "снова");
+    const next = app.store.agent("alpha")!.current_thread_id!;
+    app.fake.setTokens(next, 55_000);
+    app.fake.reply(next, "[[topic: general]]\nок");
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.events("context-start").map((e) => (e.detail as { tokens: number }).tokens), [55_000, 74_000]);
+    assert.equal(app.store.recentMessages("alpha", 40).filter((m) => m.kind === "notice" && String(m.body.text).includes("above the")).length, 1);
   });
 
   test("a call utterance can be the carried input: it is answered in the bootstrap turn and spoken", async () => {

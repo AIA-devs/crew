@@ -29,6 +29,7 @@ export type Config = {
   pollMs: number;
   capTokens: number;
   idleDropTokens: number;
+  startWarnTokens: number;
   keepWarmMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
@@ -85,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollMs: int(env.CREW_POLL_MS, 1500),
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
+    startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),

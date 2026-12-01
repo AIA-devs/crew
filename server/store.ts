@@ -549,6 +549,11 @@ export class Store {
     this.db.prepare("INSERT INTO events(at, kind, agent_id, detail_json) VALUES (?, ?, ?, ?)").run(this.now(), kind, agentId, JSON.stringify(detail ?? null));
   }
 
+  lastEvent(agentId: string, kind: string): EventRow | null {
+    const row = this.db.prepare("SELECT * FROM events WHERE agent_id = ? AND kind = ? ORDER BY id DESC LIMIT 1").get(agentId, kind);
+    return row ? { id: Number(row.id), at: String(row.at), kind: String(row.kind), agentId: String(row.agent_id), detail: parse(row.detail_json) } : null;
+  }
+
   events(kind?: string, limit = 100): EventRow[] {
     const rows = kind
       ? this.db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?").all(kind, limit)

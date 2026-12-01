@@ -164,6 +164,13 @@ describe("crew CLI", () => {
     assert.ok(startCall && startCall.kind === "start" && startCall.input.worktreeBase === undefined);
   });
 
+  test("status shows the start cost of the context once its first turn is measured", async () => {
+    assert.match((await crew(["status"], { env })).stdout, /\ncontext: [^\n]+\nstart: not measured yet\n/);
+    app.fake.setTokens(alpha, 64_000);
+    await app.supervisor.poll();
+    assert.match((await crew(["status"], { env })).stdout, /\nstart: 64000 tokens \(within the 70000 budget\)\n/);
+  });
+
   test("model and reset", async () => {
     assert.equal((await crew(["model", "fable"], { env })).stdout, "model for future contexts: claude-fable-5-2\n");
     assert.equal(app.store.agent("alpha")!.model, "claude-fable-5-2");
@@ -181,7 +188,8 @@ describe("crew CLI", () => {
     const lines = run.stdout.trim().split("\n");
     assert.match(lines[0]!, /^Alpha \(alpha\) · \S+ · model claude-fable-5-2$/);
     assert.equal(lines[1], "context: 123456 tokens (cap 300000)");
-    assert.equal(lines[2], `Thread: ${alpha}`);
+    assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
+    assert.equal(lines[3], `Thread: ${alpha}`);
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
     assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 1 finished/);
     assert.equal(lines.at(-1), "Context refresh: drop requested (тема закрыта)");

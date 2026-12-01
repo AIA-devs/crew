@@ -94,6 +94,7 @@ test/e2e/                 Playwright tests
 | sttModel | `CREW_STT_MODEL` | `scribe_v3` |
 | pollMs | `CREW_POLL_MS` | `1500` |
 | capTokens | `CREW_CAP_TOKENS` | `300000`: a context this large is refreshed even while warm (after a prepare turn) |
+| startWarnTokens | `CREW_START_WARN_TOKENS` | `70000`: a new context whose first turn is larger leaves a notice in the agent's chat (8.1, start cost) |
 | idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `200000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
 | keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
 | keepAliveEveryMs | `CREW_KEEPALIVE_MS` | `3000000` (50 min between keep-alive messages; must stay below the cache lifetime) |
@@ -248,14 +249,14 @@ The first message of the new thread:
 <full text of CREW_HOME/agents/<id>/RULES.md>
 
 ## index.md, as it is now
-<content of memory/index.md>
+<content of memory/index.md, at most 60 lines and 5000 characters; a longer file is cut there and followed by the line "(index.md is <n> lines and <c> characters, over the budget of 60 lines and 5000 characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)">
 <the migration line, while v0 files exist (section 3)>
 ## Sub-agents now
-<one line per sub-agent that is active or queued: id · title · state · running | idle, waits for a message | queued · task <slug> · link>
+<one line per sub-agent that is active or queued: id · title · state · running | idle, waits for a message | queued · task <slug> · link>; the newest 10, after the line "(<n> older sub-agents are not shown here; crew status lists them all)" when there are more>
 ## Open questions to Andrei
-<id · task · question>
+<id · task · question>; the newest 10, after the line "(<n> older open questions are not shown here; crew status lists them all)" when there are more>
 ## What reached you since Andrei's last message
-<one line per sub-agent event or watchdog finding queued since agents.last_andrei_at (events of kind "forwarded"), "time · summary" with at most 260 characters of text, the newest 8, oldest first; "(nothing)" if none; inputs still waiting in the outbox, including the carried one, are not listed>
+<one line per sub-agent event or watchdog finding queued since agents.last_andrei_at (events of kind "forwarded"), "time · summary", the summary cut at 400 characters, the newest 8, oldest first; "(nothing)" if none; inputs still waiting in the outbox, including the carried one, are not listed>
 ## The last messages of your chat with Andrei
 <the last tailMessages messages as "time · Andrei|you: text", each cut at 700 characters, questions and calls summarised; notices, texts spoken in a call and messages still waiting in the outbox are left out>
 
@@ -266,6 +267,7 @@ Now handle this message in this same turn:
 
 - The carried input is the oldest deliverable outbox item (a run of waiting events is merged as in 8.5). The `sends` row of the first run gets the carried input's source, call id and payload, so the supervisor treats its final text exactly like the answer to that input; in a call it is spoken.
 - Title of the thread: `<Name> · Crew` (the same for every context; old threads are archived); model from `agents.model` (default `claude-opus-5-5`); recorded in `agent_threads`, `current_thread_id` switched, `stale = 0`, `notice` "Контекст обновлён из памяти". Inputs that arrive while the first run is active are sent to it with `send` as usual (T3 queues them as next turns).
+- Start cost. When the first run of the agent's current thread has ended and T3 has the usage of its first provider turn (`usedTokens` of the earliest provider turn with usage), the supervisor writes one `events` row of kind `context-start` with `{ threadId, tokens, budget }` (`budget` is `startWarnTokens`). Above the budget it also posts the notice "<Name> started a new context at <tokens/1000>k tokens, above the <budget/1000>k budget." in the agent's chat. `crew status` shows it (section 9).
 - If `t3 thread start` fails, the input stays queued and the start is retried after a minute with the same title; a thread with that title created by the failed call in the last 10 minutes is adopted instead of starting another.
 
 ### 8.2 When a context is dropped
@@ -315,7 +317,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 | `crew recall <slug> [--messages N]` | The last N (default 12, at most 50) chat messages of this agent with `messages.topic = <slug>`, oldest first, as `time · Andrei|you: text`, each cut at 1500 characters; `no chat messages filed under "<slug>"` when there are none. |
 | `crew model opus\|fable` | Records the model for this agent's future threads (and the agent switches its current thread itself with the T3 tool `t3_thread_configure`). |
 | `crew reset --reason <text>` | Drops this context after the run (`stale = 1`); the next input starts a new one. Reserved by the rules for a context that has gone wrong. |
-| `crew status` | Status and model, the line `context: <used> tokens (cap <capTokens>)`, open questions, sub-agents, and whether a drop is pending. |
+| `crew status` | Status and model, the lines `context: <used> tokens (cap <capTokens>)` and `start: <tokens> tokens (within|over the <budget> budget)` (or `start: not measured yet` until the current thread's first turn is measured), open questions, sub-agents, and whether a drop is pending. |
 
 The API is the same set of endpoints, JSON in and out, under `/api/cli/`.
 

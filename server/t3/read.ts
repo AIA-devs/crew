@@ -188,6 +188,15 @@ export class T3Reader {
     return { used: Number(row.used), max: Number(row.max ?? 0) };
   }
 
+  firstContextTokens(threadId: string): number | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? AND json_extract(payload_json, '$.tokenUsage.usedTokens') IS NOT NULL ORDER BY COALESCE(started_at, completed_at) ASC, ordinal ASC LIMIT 1",
+      ).get(threadId),
+    );
+    return row && row.used != null ? Number(row.used) : null;
+  }
+
   cacheExpiresAt(threadId: string): string | null {
     const row = this.query((sql) =>
       sql(

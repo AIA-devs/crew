@@ -32,6 +32,7 @@ export interface T3 {
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   contextTokens(threadId: string): { used: number; max: number } | null;
+  firstContextTokens(threadId: string): number | null;
   cacheExpiresAt(threadId: string): string | null;
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];

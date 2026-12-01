@@ -22,6 +22,7 @@ export const TEXT = {
   subStopped: (title: string) => `Sub-agent “${title}” stopped`,
   subActive: (title: string) => `Sub-agent “${title}” is active again`,
   blocked: (name: string, kind: string) => `${name} is waiting in T3: ${kind === "user_input" ? "a question" : kind === "command" ? "a command to approve" : "an action"}`,
+  startOver: (name: string, tokens: number, budget: number) => `${name} started a new context at ${Math.round(tokens / 1000)}k tokens, above the ${Math.round(budget / 1000)}k budget.`,
   missedCall: (reason: string) => (reason ? `Missed call. Reason: ${reason}` : "Missed call."),
   closedByAgent: "Closed by the agent: answered in the chat.",
   speechNotRecognized: "Speech isn’t being recognized in this call.",
