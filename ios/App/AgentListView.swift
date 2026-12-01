@@ -62,6 +62,12 @@ struct AgentListView: View {
                 SettingsView()
             }
         }
+        .onChange(of: model.calls.chatRequest) { _, request in
+            if let request {
+                path = [request.agentId]
+                model.calls.chatRequest = nil
+            }
+        }
     }
 }
 
