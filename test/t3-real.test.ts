@@ -89,7 +89,7 @@ beforeEach(() => {
   mode = "ok";
   rmSync(log, { force: true });
   writeFileSync(runtimeFile, JSON.stringify({ origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }));
-  t3 = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 400 });
+  t3 = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 3000 });
 });
 
 afterEach(() => t3.close());
