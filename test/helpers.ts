@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Config, loadConfig } from "../server/config.ts";
 import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
+import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import type { CallDeps, CallView } from "../server/voice/call.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
@@ -129,10 +130,10 @@ export class StubCalls implements CallLike {
     }
   }
 
-  async utterance(callId: string, audio: Buffer, mime: string): Promise<void> {
+  async utterance(callId: string, audio: Buffer, mime: string, opts?: { steer?: boolean }): Promise<void> {
     this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}`);
     const call = this.calls.get(callId);
-    if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId);
+    if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId, opts);
   }
 
   bargeIn(callId: string): void {
@@ -149,6 +150,26 @@ export class StubCalls implements CallLike {
 
   async agentReply(callId: string, text: string): Promise<void> {
     this.replies.push({ callId, text });
+  }
+
+  readonly interims: { callId: string; text: string }[] = [];
+  readonly says: { callId: string; text: string }[] = [];
+  quietNow = false;
+
+  agentInterim(callId: string, text: string): void {
+    this.interims.push({ callId, text });
+  }
+
+  agentSays(callId: string, text: string): void {
+    this.says.push({ callId, text });
+  }
+
+  quiet(agentId: string): boolean {
+    return this.quietNow && this.activeCall(agentId)?.status === "active";
+  }
+
+  hearing(callId: string): void {
+    this.log.push(`hearing ${callId}`);
   }
 
   activeCall(agentId: string): CallView | null {
@@ -248,4 +269,11 @@ export function sentTo(app: { fake: FakeT3 }, threadId: string): string[] {
 
 export function userMessages(app: { fake: FakeT3 }, threadId: string): string[] {
   return app.fake.userMessages(threadId).map(unstamp);
+}
+
+export async function startSub(app: App, agentId: string, input: SubStartInput): Promise<string> {
+  const started = await app.subs.start(agentId, input);
+  const threadId = await started.started;
+  if (!threadId) throw new Error(`sub-agent «${input.title}» did not start`);
+  return threadId;
 }

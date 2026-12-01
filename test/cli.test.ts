@@ -42,7 +42,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew model opus|fable", "crew reset --reason", "crew status"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -126,8 +126,11 @@ describe("crew CLI", () => {
   test("sub start, list, show, send, done", async () => {
     const start = await crew(["sub", "start", "--title", "Экран входа", "--task", "login-screen", "--model", "fable"], { env, input: "Сделай экран входа по макету." });
     assert.equal(start.code, 0, start.stderr);
-    const [id, link] = start.stdout.trim().split(" ");
-    assert.equal(link, app.fake.link(id!));
+    assert.match(start.stdout, /^pending-[a-z0-9]{8} starting\n$/);
+    const placeholder = start.stdout.split(" ")[0]!;
+    await app.subs.idle("alpha");
+    const id = app.subs.resolve("alpha", placeholder).thread_id;
+    assert.equal(app.store.sub(id)!.link, app.fake.link(id));
     const startCall = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Экран входа");
     assert.ok(startCall && startCall.kind === "start");
     assert.equal(startCall.input.branch, "crew/alpha/ekran-vhoda-ab12");
@@ -147,6 +150,7 @@ describe("crew CLI", () => {
     const show = await crew(["sub", "show", id!.slice(0, 8), "--messages", "1"], { env });
     assert.match(show.stdout, /--- assistant · .*\nЧитаю макет\n$/);
 
+    assert.match((await crew(["sub", "show", placeholder], { env })).stdout, new RegExp(`^${id} · active · `));
     const send = await crew(["sub", "send", id!, "-"], { env, input: "Добавь кнопку «Забыл пароль»" });
     assert.equal(send.stdout, `delivered to ${id}\n`);
     assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»"]);
@@ -160,8 +164,28 @@ describe("crew CLI", () => {
   test("sub start --no-worktree for a worktree agent", async () => {
     const run = await crew(["sub", "start", "--title", "Без дерева", "--no-worktree"], { env, input: "brief" });
     assert.equal(run.code, 0);
+    await app.subs.idle("alpha");
     const startCall = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Без дерева");
     assert.ok(startCall && startCall.kind === "start" && startCall.input.worktreeBase === undefined);
+  });
+
+  test("bg starts a background job from an argument or stdin and prints its id and title at once", async () => {
+    const run = await crew(["bg", "Проверь", "логи", "рассылки"], { env });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /^pending-[a-z0-9]{8} starting «Проверь логи рассылки»\n$/);
+    const placeholder = run.stdout.split(" ")[0]!;
+    await app.subs.idle("alpha");
+    const row = app.subs.resolve("alpha", placeholder);
+    assert.equal(row.bg, 1);
+    const startCall = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Проверь логи рассылки");
+    assert.ok(startCall && startCall.kind === "start" && startCall.input.worktreeBase === undefined);
+    const piped = await crew(["bg"], { env, input: "Run the unit tests\nand report failures" });
+    assert.match(piped.stdout, /^pending-[a-z0-9]{8} starting «Run the unit tests»\n$/);
+    await app.subs.idle("alpha");
+    const empty = await crew(["bg"], { env, input: "  " });
+    assert.equal(empty.code, 1);
+    assert.equal(empty.stderr, 'crew: usage: crew bg "<what to do>" (or the text on stdin)\n');
+    for (const id of [placeholder, piped.stdout.split(" ")[0]!]) app.subs.mark("alpha", id, "stopped");
   });
 
   test("status shows the start cost of the context once its first turn is measured", async () => {
@@ -191,7 +215,7 @@ describe("crew CLI", () => {
     assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
     assert.equal(lines[3], `Thread: ${alpha}`);
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
-    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 1 finished/);
+    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 3 finished/);
     assert.equal(lines.at(-1), "Context refresh: drop requested (тема закрыта)");
   });
 

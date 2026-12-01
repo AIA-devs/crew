@@ -76,6 +76,7 @@ export type CallActions = {
   end(callId: string): void;
   utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
   bargeIn(callId: string): void;
+  hearing?(callId: string): void;
   get(callId: string): { agentId: string } | null;
   clientBound?(callId: string): void;
   clientGone?(callId: string): void;
@@ -92,6 +93,8 @@ export type WsDeps = {
   log(kind: string, agentId: string | null, detail: unknown): void;
   webVersion?(): string | null;
   voices?(): VoiceView[];
+  speechRate?(): number;
+  setSpeechRate?(rate: unknown): void;
   setVoice?(agentId: string, voiceId: string): void;
   deviceRegistered?(device: DeviceRow): void;
   now?(): number;
@@ -107,10 +110,11 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> } {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number } {
   const messages: Record<string, Message[]> = {};
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
-  return { t: "snapshot", agents: deps.views(), messages };
+  const rate = deps.speechRate?.();
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }) };
 }
 
 export class WsServer {
@@ -273,6 +277,9 @@ export class WsServer {
       case "agent.voice":
         this.deps.setVoice?.(agentId, str(frame.voiceId));
         return;
+      case "settings.speechRate":
+        this.deps.setSpeechRate?.(frame.rate);
+        return;
       case "call.accept":
         this.bind(callId, socket);
         await this.deps.calls().accept(callId);
@@ -292,6 +299,10 @@ export class WsServer {
       case "call.bargein":
         this.bind(callId, socket);
         this.deps.calls().bargeIn(callId);
+        return;
+      case "call.hearing":
+        this.bind(callId, socket);
+        this.deps.calls().hearing?.(callId);
         return;
       case "call.diag": {
         const owner = agentId || this.deps.calls().get(callId)?.agentId || null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
 
@@ -76,8 +76,8 @@ describe("archived, deleted and missing threads", () => {
   test("a sub-agent whose thread is archived or deleted is stopped and its super agent is told once", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    const a = (await app.subs.start("alpha", { title: "Архивная", brief: "b" })).threadId;
-    const b = (await app.subs.start("alpha", { title: "Удалённая", brief: "b" })).threadId;
+    const a = await startSub(app, "alpha", { title: "Архивная", brief: "b" });
+    const b = await startSub(app, "alpha", { title: "Удалённая", brief: "b" });
     app.fake.archive(a);
     app.fake.remove(b);
     await app.supervisor.poll();
@@ -203,10 +203,12 @@ describe("CLI failures after T3 acted", () => {
     app = makeApp();
     await boot(app);
     app.fake.failAfterStart = "t3 thread start failed (exit 1): timeout";
-    await assert.rejects(app.subs.start("alpha", { title: "Повтор", brief: "b" }), /timeout/);
-    const started = await app.subs.start("alpha", { title: "Повтор", brief: "b" });
+    const failed = await app.subs.start("alpha", { title: "Повтор", brief: "b" });
+    assert.equal(await failed.started, null);
+    assert.equal(app.store.sub(failed.threadId)!.state, "stopped");
+    const threadId = await startSub(app, "alpha", { title: "Повтор", brief: "b" });
     assert.equal(app.fake.calls.filter((c) => c.kind === "start" && c.input.title === "Повтор").length, 1);
-    assert.equal(app.store.sub(started.threadId)!.state, "active");
+    assert.equal(app.store.sub(threadId)!.state, "active");
     assert.ok(app.store.events("subagent-adopted").length === 1);
   });
 });

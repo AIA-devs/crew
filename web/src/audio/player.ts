@@ -1,11 +1,24 @@
 import { sharedContext } from "./context.ts";
 import { tapPlayback } from "./level.ts";
 import { setPlaying, setSounding } from "./playback.ts";
+import { stretchBuffer } from "./stretch.ts";
 
 export type EnqueueOptions = { greeting?: boolean };
-export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 
-export function createPlayer(): Player {
+export const DUCKED_GAIN = 0.15;
+export type PlayerOptions = { rate?: () => number };
+
+function faster(context: AudioContext, buffer: AudioBuffer, rate: number): AudioBuffer {
+  try {
+    return stretchBuffer(context, buffer, rate);
+  } catch (error) {
+    console.error("could not speed up audio", error);
+    return buffer;
+  }
+}
+
+export function createPlayer(options: PlayerOptions = {}): Player {
   const self = {};
   const idleListeners: (() => void)[] = [];
   const sources = new Set<AudioBufferSourceNode>();
@@ -16,10 +29,20 @@ export function createPlayer(): Player {
   let pendingQuiet = 0;
   let nextStart = 0;
   let output: GainNode | null = null;
+  let ducked = false;
+
+  const setGain = (on: boolean) => {
+    ducked = on;
+    if (!output) return;
+    const now = output.context.currentTime;
+    output.gain.cancelScheduledValues(now);
+    output.gain.setTargetAtTime(on ? DUCKED_GAIN : 1, now, 0.015);
+  };
 
   const destination = (context: AudioContext): GainNode => {
     if (!output || output.context !== context) {
       output = context.createGain();
+      output.gain.value = ducked ? DUCKED_GAIN : 1;
       output.connect(context.destination);
       tapPlayback(context, output);
     }
@@ -90,7 +113,7 @@ export function createPlayer(): Player {
           const buffer = await decoded;
           pending -= 1;
           if (greeting) pendingQuiet -= 1;
-          if (mine === generation && buffer) play(context, buffer, greeting);
+          if (mine === generation && buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting);
           else settle();
         })
         .catch((error: unknown) => {
@@ -98,7 +121,18 @@ export function createPlayer(): Player {
           settle();
         });
     },
+    duck(on: boolean) {
+      setGain(on);
+    },
+    holdFor(seconds: number) {
+      try {
+        nextStart = Math.max(nextStart, sharedContext().currentTime + seconds);
+      } catch {
+        return;
+      }
+    },
     stopAll() {
+      if (ducked) setGain(false);
       generation += 1;
       nextStart = 0;
       for (const source of [...sources]) {

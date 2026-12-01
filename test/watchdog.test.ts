@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 import { RESUME_TEXT } from "../server/supervisor.ts";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
 
 async function sub(app: TestApp, title: string): Promise<string> {
-  return (await app.subs.start("alpha", { title, brief: "Бриф." })).threadId;
+  return await startSub(app, "alpha", { title, brief: "Бриф." });
 }
 
 function watchdogMessages(app: TestApp, thread: string): string[] {

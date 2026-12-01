@@ -4,7 +4,7 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { EventRow, Store, SubRow } from "./store.ts";
-import type { Subagents } from "./subagents.ts";
+import type { StartResult, Subagents } from "./subagents.ts";
 import { renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
@@ -163,9 +163,9 @@ export class Api {
           brief: str(body.brief),
           task: body.task ? str(body.task) : null,
         });
-        const text = `${started.threadId} ${started.link}`;
-        return { text, ...started };
+        return this.startReply(started);
       },
+      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text))),
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
         return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
@@ -198,6 +198,11 @@ export class Api {
       },
       status: (agentId) => this.status(agentId),
     };
+  }
+
+  private startReply(started: StartResult): Result {
+    const text = `${started.threadId} starting${started.background ? ` «${started.title}»` : ""}`;
+    return { text, threadId: started.threadId, title: started.title, branch: started.branch, base: started.base, background: started.background };
   }
 
   private subJson(row: SubRow): Record<string, unknown> {
@@ -385,7 +390,7 @@ export class Api {
           result = { runId: fake.compact(threadOf(), str(body.status) || "completed", body.reason ? str(body.reason) : null) };
           break;
         case "archive":
-          fake.archive(threadOf());
+          await fake.archive(threadOf());
           result = {};
           break;
         case "delete-thread":

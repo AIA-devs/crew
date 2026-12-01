@@ -1,21 +1,30 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { T3Cli } from "./cli.ts";
-import { T3Organizer } from "./organize.ts";
+import { T3Organizer, T3OrganizeError, T3RefusedError } from "./organize.ts";
 import { T3Reader } from "./read.ts";
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { type ModelSelection, sameSelection, type StartInput, type StartResult, type T3, type T3Health, type T3Message, type T3Request, type T3Run, type T3Thread, wantedSelection } from "./types.ts";
+
+const SEND_WAIT_MS = 3_000;
+const SEND_POLL_MS = 50;
 
 export class RealT3 implements T3 {
   readonly reader: T3Reader;
   readonly cli: T3Cli;
   readonly organizer: T3Organizer;
   private readonly settingsFile: string;
+  private readonly worktreesDir: string;
+  runWaitMs = 10_000;
 
-  constructor(opts: { db: string; bin: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number }) {
+  constructor(opts: { db: string; bin: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
     this.cli = new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs });
     this.settingsFile = join(dirname(opts.db), "settings.json");
-    this.organizer = new T3Organizer({ cli: new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile: opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json") });
+    this.worktreesDir = opts.worktreesDir ?? join(dirname(dirname(opts.db)), "worktrees");
+    this.organizer = new T3Organizer({ cli: new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile: opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json"), timeoutMs: opts.organizeTimeoutMs });
   }
 
   thread(threadId: string): T3Thread | null {
@@ -104,10 +113,95 @@ export class RealT3 implements T3 {
 
   async startThread(input: StartInput): Promise<StartResult> {
     const wanted = wantedSelection(input);
+    let projectId: string | null = null;
+    try {
+      projectId = wanted ? this.reader.projectIdForRoot(input.projectRoot) : null;
+    } catch {}
+    let createError: string | undefined;
+    if (wanted && projectId) {
+      try {
+        return await this.createAndSend(input, wanted, projectId);
+      } catch (error) {
+        createError = `thread.create: ${(error as Error).message}`;
+      }
+    }
+    const fallback = await this.startWithCli(input, wanted);
+    return createError ? { ...fallback, selectionError: [createError, fallback.selectionError].filter(Boolean).join("; ") } : fallback;
+  }
+
+  private async createAndSend(input: StartInput, wanted: ModelSelection, projectId: string): Promise<StartResult> {
+    const threadId = `crew:${randomUUID()}`;
+    const messageId = `crew:${randomUUID()}`;
+    const worktree = input.worktreeBase && input.branch ? await this.addWorktree(input.projectRoot, input.worktreeBase, input.branch) : null;
+    let created = false;
+    try {
+      await this.organizer.createThread({ threadId, projectId, title: input.title, modelSelection: wanted, branch: input.branch && worktree ? input.branch : null, worktreePath: worktree });
+      created = true;
+    } catch (error) {
+      created = this.exists(threadId);
+      if (!created) {
+        if (worktree) await this.removeWorktree(input.projectRoot, worktree, input.branch!);
+        throw error;
+      }
+    }
+    let runId: string | null = null;
+    try {
+      await this.organizer.sendMessage({ threadId, messageId, text: input.message, mode: { type: "start_immediately" } });
+      runId = await this.runFor(threadId, messageId);
+    } catch {
+      runId = await this.runFor(threadId, messageId);
+      if (runId === null) runId = (await this.cli.send(threadId, input.message)).runId;
+    }
+    return { threadId, runId: runId ?? "", link: this.reader.link(threadId) };
+  }
+
+  private exists(threadId: string): boolean {
+    try {
+      return this.reader.thread(threadId) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  private async runFor(threadId: string, messageId: string): Promise<string | null> {
+    for (let waited = 0; waited <= this.runWaitMs; waited += 100) {
+      try {
+        const found = this.reader.runForMessage(threadId, messageId);
+        if (found) return found.runId;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return null;
+  }
+
+  private async addWorktree(projectRoot: string, base: string, branch: string): Promise<string> {
+    let prefix = "";
+    for (const character of branch.replace(/\//g, "-")) {
+      if (Buffer.byteLength(prefix + character) > 23) break;
+      prefix += character;
+    }
+    let path = join(this.worktreesDir, basename(projectRoot), `${prefix}-${randomBytes(8).toString("hex")}`);
+    while (existsSync(path)) path = `${path}-2`;
+    await git(projectRoot, ["branch", "--", branch, base]);
+    try {
+      await git(projectRoot, ["worktree", "add", "--", path, branch]);
+    } catch (error) {
+      await git(projectRoot, ["branch", "-D", "--", branch]).catch(() => {});
+      throw error;
+    }
+    return path;
+  }
+
+  private async removeWorktree(projectRoot: string, path: string, branch: string): Promise<void> {
+    await git(projectRoot, ["worktree", "remove", "--force", "--", path]).catch(() => {});
+    await git(projectRoot, ["branch", "-D", "--", branch]).catch(() => {});
+  }
+
+  private async startWithCli(input: StartInput, wanted: ModelSelection | null): Promise<StartResult> {
     const viaDefault = wanted !== null && sameSelection(wanted, this.defaultSelection(input.projectRoot));
     const result = await this.cli.startThread(viaDefault ? { ...input, model: undefined, provider: undefined } : input);
     let selectionError: string | undefined;
-    if (wanted) {
+    if (wanted && !viaDefault) {
       try {
         await this.organizer.setModelSelection(result.threadId, wanted);
       } catch (error) {
@@ -123,8 +217,59 @@ export class RealT3 implements T3 {
     return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId), ...(selectionError ? { selectionError } : {}) };
   }
 
-  send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+  private async runStatusFor(threadId: string, messageId: string): Promise<{ runId: string; status: string } | null> {
+    for (let waited = 0; waited <= SEND_WAIT_MS; waited += SEND_POLL_MS) {
+      try {
+        const found = this.reader.runForMessage(threadId, messageId);
+        if (found) return found;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, SEND_POLL_MS));
+    }
+    return null;
+  }
+
+  async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+    const messageId = `crew:${randomUUID()}`;
+    const delivered = (run: { runId: string; status: string }) => ({ runId: run.runId, delivery: run.status === "queued" ? "queued" : "started" });
+    let accepted = false;
+    try {
+      await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" } });
+      accepted = true;
+      const run = await this.runStatusFor(threadId, messageId);
+      if (run) return delivered(run);
+      throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
+    } catch (error) {
+      if (accepted) throw error;
+      if (!(error instanceof T3RefusedError)) {
+        const run = await this.runStatusFor(threadId, messageId);
+        if (run) return delivered(run);
+      }
+    }
     return this.cli.send(threadId, message);
+  }
+
+  async steer(threadId: string, message: string): Promise<{ runId: string }> {
+    const messageId = `crew:${randomUUID()}`;
+    await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "steer" } });
+    const run = await this.runStatusFor(threadId, messageId);
+    if (!run) throw new T3OrganizeError("message.dispatch: no run for the steered message");
+    return { runId: run.runId };
+  }
+
+  async restart(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }> {
+    const messageId = `crew:${randomUUID()}`;
+    await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "restart_active", targetRunId } });
+    const run = await this.runStatusFor(threadId, messageId);
+    if (!run) throw new T3OrganizeError(`message.dispatch: no run for the restart of ${targetRunId}`);
+    return { runId: run.runId };
+  }
+
+  stop(threadId: string, reason: string): Promise<void> {
+    return this.organizer.stop(threadId, reason);
+  }
+
+  archive(threadId: string): Promise<void> {
+    return this.organizer.archive(threadId);
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
@@ -132,6 +277,10 @@ export class RealT3 implements T3 {
   }
 
   prewarmSend(threadId: string): void {
+    if (this.organizer.healthy) {
+      this.cli.dropWarm(threadId);
+      return;
+    }
     this.cli.prewarm(threadId);
   }
 
@@ -148,4 +297,10 @@ export class RealT3 implements T3 {
     this.cli.dropWarm();
     this.reader.close();
   }
+}
+
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, args: string[]): Promise<void> {
+  await execFileAsync("git", ["-C", cwd, ...args], { timeout: 120_000 });
 }

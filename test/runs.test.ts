@@ -3,7 +3,7 @@ import { afterEach, describe, test } from "node:test";
 import { RESUME_TEXT } from "../server/supervisor.ts";
 import { T3ReadError } from "../server/t3/types.ts";
 import { TEXT } from "../server/texts.ts";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
   return app.store
@@ -78,6 +78,89 @@ describe("run handling", () => {
     assert.deepEqual(texts(app, "beta"), ["ответ бете"]);
   });
 
+  test("in a call, text the agent writes before its tools is spoken during the turn, and not again at its end", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nзапусти проверку"), "audio/wav");
+    app.fake.narrate(alpha, "[[topic: checks]]\nДа, запускаю в фоне.");
+    await app.supervisor.pollCalls();
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims, [{ callId: call.id, text: "[[topic: checks]]\nДа, запускаю в фоне." }], "spoken once while the turn runs");
+    app.fake.reply(alpha, "Запустил, скажу, когда будет готово.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Запустил, скажу, когда будет готово." }]);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nок"), "audio/wav");
+    app.fake.narrate(alpha, "Хорошо.");
+    await app.supervisor.pollCalls();
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" }, "a final text already spoken is not said twice");
+    assert.deepEqual(texts(app, "alpha").at(-1), "Хорошо.");
+  });
+
+  test("his words during a running call turn are steered into it; T3's placeholder run is closed quietly", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
+    const first = app.fake.activeRun(alpha)!.runId;
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", { steer: true });
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [first]);
+    assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе\n/);
+    assert.equal(app.fake.activeRun(alpha)!.runId, first, "the running turn goes on with his new words");
+    assert.equal(app.store.events("steer").length, 1);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "(silent)" }], "the placeholder answers nothing");
+    app.fake.reply(alpha, "Отвечаю на оба.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Отвечаю на оба." });
+    assert.ok(!notices(app, "alpha").some((text) => /прерван|остановлен|повтор|resent|interrupted/i.test(text)), "no notice and no resend for the placeholder");
+    assert.equal(app.fake.sentTo(alpha).length, 2, "each of his words was sent once");
+    assert.equal(app.store.events("resend").length, 0);
+  });
+
+  test("steer words after the turn already ended are an ordinary send", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
+    app.fake.reply(alpha, "Ответ.");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", { steer: true });
+    assert.equal(app.store.events("steer").length, 0);
+    assert.deepEqual(app.fake.steered, []);
+  });
+
+  test("a sub-agent result during a call is told as soon as the call is quiet, and spoken", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Проверка» · turn ended · completed]\nвсё зелёное", "subagent-event", { summary: "s1 done" });
+    assert.equal(app.fake.sentTo(alpha).length, 0, "held while he may be talking");
+    app.stub.quietNow = true;
+    await app.supervisor.pollCalls();
+    const sent = app.fake.sentTo(alpha);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!, /^\[Crew · during the call, he is on the line and silent\][^\n]*\n\n\[Sub-agent s1 «Проверка»/);
+    const run = app.fake.activeRun(alpha)!;
+    assert.deepEqual([app.store.send(run.runId)?.source, app.store.send(run.runId)?.call_id], ["subagent-event", call.id]);
+    app.fake.reply(alpha, "[[topic: checks]]\nКстати, проверка прошла, всё зелёное.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.says, [{ callId: call.id, text: "Кстати, проверка прошла, всё зелёное." }]);
+    assert.deepEqual(app.stub.replies, []);
+  });
+
+  test("a goodbye marker stays out of the chat but reaches the call", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвсё, пока"), "audio/wav");
+    app.fake.reply(alpha, "[[topic: general]]\nПока, удачи!\n[[hangup]]");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(texts(app, "alpha").at(-1), "Пока, удачи!");
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Пока, удачи!\n[[hangup]]" }]);
+  });
+
   test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
     app = makeApp();
     const { beta } = await boot(app);
@@ -97,7 +180,7 @@ describe("run handling", () => {
   test("T3's own /compact runs are ignored for super agents and sub-agents", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
     app.fake.reply(sub, "отчёт");
     await app.supervisor.poll();
     app.fake.reply(alpha, "(silent)");
@@ -128,7 +211,7 @@ describe("run handling", () => {
   test("the activity line is the newest reasoning or assistant text of the active run", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Думает", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Думает", brief: "b" });
     app.fake.think(sub, "Checking the mailing templates first\nthen the scheduler");
     await app.supervisor.poll();
     assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Checking the mailing templates first");
@@ -181,7 +264,7 @@ describe("delivery order", () => {
   test("sends to one sub-agent thread are serialized as well", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
     const original = app.fake.send.bind(app.fake);
     let inFlight = 0;
     let maxInFlight = 0;
@@ -203,7 +286,7 @@ describe("delivery order", () => {
   test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Гонка", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Гонка", brief: "b" });
     const interrupted = app.fake.interrupt(sub);
     const slow = gate();
     const original = app.fake.send.bind(app.fake);
@@ -227,7 +310,7 @@ describe("delivery order", () => {
   test("a failed resume is retried later, and a resume that reached T3 despite a CLI error is not repeated", async () => {
     app = makeApp();
     await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Повтор", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Повтор", brief: "b" });
     app.fake.interrupt(sub);
     app.fake.failNextSend = "connection refused";
     await app.supervisor.poll();
@@ -244,7 +327,7 @@ describe("delivery order", () => {
   test("a forward waiting for a retry is not forwarded twice", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    const sub = (await app.subs.start("alpha", { title: "Спрашивает", brief: "b" })).threadId;
+    const sub = await startSub(app, "alpha", { title: "Спрашивает", brief: "b" });
     app.fake.addRequest(sub, "user_input", { questions: ["Да?"] });
     app.fake.cliError = "connection refused";
     await app.supervisor.poll();

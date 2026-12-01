@@ -47,8 +47,9 @@ type Crew = {
   mute(muted: boolean): void;
   stopCall(): void;
   liveTracks(): number;
-  player(clips: string[], stopAfterMs: number | null): Promise<{ playingRightAway: boolean; playingAfterStop?: boolean; idle: number; idleAfterMs: number[]; doneAfterMs?: number; started: { duration: number; when: number; at: number }[]; playingAtEnd: boolean }>;
+  player(clips: string[], stopAfterMs: number | null, rate?: number): Promise<{ playingRightAway: boolean; playingAfterStop?: boolean; idle: number; idleAfterMs: number[]; doneAfterMs?: number; started: { duration: number; when: number; at: number; hz: number }[]; playingAtEnd: boolean }>;
   ringtone(ringMs: number): Promise<{ during: number; afterStop: number }>;
+  intro(clip: string): Promise<{ seconds: number; tones: number; soundingRightAway: boolean; greetingDelay: number | null; clicks: number[] }>;
   voiceMessage(recordMs: number): Promise<{ size: number; mime: string; head: number[]; data: string; liveTracks: number }>;
   cancelledVoiceMessage(): Promise<{ liveTracks: number }>;
 };
@@ -239,6 +240,29 @@ test("the player plays streamed 24 kHz WAV chunks back to back without gaps", as
   sizes.forEach((size, index) => expect(result.started[index]!.duration).toBeCloseTo(size / 2 / 24_000, 3));
   for (let index = 1; index < sizes.length; index += 1) expect(result.started[index]!.when).toBeCloseTo(result.started[index - 1]!.when + result.started[index - 1]!.duration, 4);
   expect(result.playingAtEnd).toBe(false);
+});
+
+test("at speech rate 1.5 the player plays streamed chunks 1.5x faster at the same pitch, still back to back", async () => {
+  const seconds = 1.6;
+  const tone = Buffer.alloc(24_000 * 2 * seconds);
+  for (let index = 0; index < tone.length / 2; index += 1) tone.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * index) / 24_000) * 8000), index * 2);
+  const sizes = [4_800, 12_000, 12_000, 12_000, 12_000, 12_000, tone.length - 64_800];
+  const chunks: string[] = [];
+  let at = 0;
+  for (const size of sizes) {
+    chunks.push(pcmToWav(tone.subarray(at, at + size), 24_000).toString("base64"));
+    at += size;
+  }
+  const plain = await page.evaluate((clips) => window.crew.player(clips, null), chunks);
+  const fast = await page.evaluate((clips) => window.crew.player(clips, null, 1.5), chunks);
+  const played = (result: typeof fast) => result.started.slice(0, sizes.length).reduce((sum, start) => sum + start.duration, 0);
+  expect(played(plain)).toBeCloseTo(seconds, 2);
+  expect(played(fast) / (seconds / 1.5)).toBeGreaterThan(0.95);
+  expect(played(fast) / (seconds / 1.5)).toBeLessThan(1.05);
+  for (const start of fast.started.slice(1, sizes.length)) expect(Math.abs(start.hz / 220 - 1)).toBeLessThan(0.05);
+  for (let index = 1; index < sizes.length; index += 1) expect(fast.started[index]!.when).toBeCloseTo(fast.started[index - 1]!.when + fast.started[index - 1]!.duration, 4);
+  expect(fast.doneAfterMs!).toBeLessThan(plain.doneAfterMs! - 400);
+  expect(fast.playingAtEnd).toBe(false);
 });
 
 test("stopAll silences the player at once", async () => {
@@ -434,6 +458,19 @@ test("a call whose microphone stream has no audio track fails and leaves nothing
   } finally {
     await failing.close();
   }
+});
+
+test("calling an agent plays a second of ringback and a pick-up click, then the greeting", async () => {
+  const clip = Buffer.concat([silentMp3(), silentMp3(), silentMp3()]).toString("base64");
+  const result = await page.evaluate((c) => window.crew.intro(c), clip);
+  expect(result.seconds).toBeGreaterThanOrEqual(1.3);
+  expect(result.tones).toBe(1);
+  expect(result.soundingRightAway, "the intro guards the microphone against its own tone").toBe(true);
+  expect(result.clicks.length).toBe(1);
+  expect(result.clicks[0]!).toBeGreaterThan(1.0);
+  expect(result.greetingDelay).not.toBeNull();
+  expect(result.greetingDelay!).toBeGreaterThanOrEqual(1.25);
+  expect(result.greetingDelay!).toBeLessThan(1.6);
 });
 
 test("the ringtone repeats until stopped and then goes quiet", async () => {

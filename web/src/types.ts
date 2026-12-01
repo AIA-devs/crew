@@ -92,8 +92,9 @@ export type Message = {
 export type Phase = "listening" | "thinking" | "speaking";
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number }
   | { t: "voices"; voices: VoiceView[] }
+  | { t: "settings"; speechRate: number }
   | { t: "agent"; agent: AgentView }
   | { t: "message"; message: Message }
   | { t: "call"; call: CallView }
@@ -116,9 +117,11 @@ export type ClientFrame =
   | { t: "call.end"; callId: string }
   | { t: "call.utterance"; callId: string; mime: string }
   | { t: "call.bargein"; callId: string }
+  | { t: "call.hearing"; callId: string }
   | { t: "call.diag"; agentId: string; callId: string; event: string; detail: string }
   | { t: "diag"; agentId: string; event: string; detail: string }
   | { t: "read"; agentId: string }
   | { t: "agent.voice"; agentId: string; voiceId: string }
   | { t: "presence"; visible: boolean; agentId: string | null }
+  | { t: "settings.speechRate"; rate: number }
   | { t: "pong" };

@@ -53,6 +53,7 @@ export type SubRow = {
   watchdog_json: string | null;
   task: string | null;
   alias: string | null;
+  bg: number;
 };
 
 export type QueueRow = { id: number; agent_id: string; thread_id: string | null; kind: "start" | "send"; payload: Record<string, unknown>; created_at: string };
@@ -126,6 +127,7 @@ CREATE TABLE IF NOT EXISTS subagent_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, 
 CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, id);
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
 CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -141,6 +143,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["messages", "topic", "ALTER TABLE messages ADD COLUMN topic TEXT"],
   ["subagents", "task", "ALTER TABLE subagents ADD COLUMN task TEXT"],
   ["subagents", "alias", "ALTER TABLE subagents ADD COLUMN alias TEXT"],
+  ["subagents", "bg", "ALTER TABLE subagents ADD COLUMN bg INTEGER NOT NULL DEFAULT 0"],
   ["agents", "stale", "ALTER TABLE agents ADD COLUMN stale INTEGER NOT NULL DEFAULT 0"],
   ["agents", "last_real_turn_at", "ALTER TABLE agents ADD COLUMN last_real_turn_at TEXT"],
   ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
@@ -433,11 +436,11 @@ export class Store {
     this.db.prepare("DELETE FROM client_frames WHERE created_at < ?").run(before);
   }
 
-  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias"> & Partial<SubRow>): SubRow {
+  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg"> & Partial<SubRow>): SubRow {
     const now = this.now();
     this.db
       .prepare(
-        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         row.thread_id,
@@ -458,6 +461,7 @@ export class Store {
         null,
         row.task ?? null,
         row.alias ?? null,
+        row.bg ?? 0,
       );
     return this.sub(row.thread_id)!;
   }
@@ -655,6 +659,17 @@ export class Store {
   maxMessageId(): number {
     const row = this.db.prepare("SELECT MAX(id) AS id FROM messages").get();
     return Number(row?.id ?? 0);
+  }
+
+  setting(key: string): unknown {
+    const row = this.db.prepare("SELECT value_json FROM settings WHERE key = ?").get(key);
+    return row ? parse(row.value_json) : null;
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db
+      .prepare("INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
+      .run(key, JSON.stringify(value ?? null), this.now());
   }
 
   heartbeat(): void {

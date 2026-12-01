@@ -30,6 +30,7 @@ export class FakeT3 implements T3 {
   failNextStart: string | null = null;
   failNextSend: string | null = null;
   failAfterStart: string | null = null;
+  startGate: Promise<void> | null = null;
   failAfterSend: string | null = null;
   projects = new Map<string, string>();
   now: () => Date;
@@ -178,6 +179,7 @@ export class FakeT3 implements T3 {
 
   async startThread(input: StartInput): Promise<StartResult> {
     this.calls.push({ kind: "start", input: { ...input } });
+    if (this.startGate) await this.startGate;
     if (this.failNextStart || this.cliError) {
       const message = this.failNextStart ?? this.cliError!;
       this.failNextStart = null;
@@ -191,6 +193,43 @@ export class FakeT3 implements T3 {
       throw new Error(message);
     }
     return { threadId, runId, link: this.link(threadId) };
+  }
+
+  async restart(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }> {
+    if (this.failNextSend) {
+      const error = this.failNextSend;
+      this.failNextSend = null;
+      throw new Error(error);
+    }
+    this.calls.push({ kind: "send", threadId, message });
+    const run = this.activeRun(threadId);
+    if (run && run.runId === targetRunId) this.finishRun(run, null, "interrupted", null);
+    return { runId: this.enqueueRun(threadId, message) };
+  }
+
+  readonly steered: { threadId: string; message: string; into: string | null }[] = [];
+
+  async steer(threadId: string, message: string): Promise<{ runId: string }> {
+    if (this.failNextSend) {
+      const error = this.failNextSend;
+      this.failNextSend = null;
+      throw new Error(error);
+    }
+    const active = this.activeRun(threadId);
+    this.calls.push({ kind: "send", threadId, message });
+    this.steered.push({ threadId, message, into: active?.runId ?? null });
+    if (!active) return { runId: this.enqueueRun(threadId, message) };
+    const runs = this.runList.get(threadId)!;
+    const ordinal = runs.length + 1;
+    const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
+    runs.push({ runId, threadId, ordinal, status: "cancelled", requestedAt: this.iso(), completedAt: this.iso(), interruptReason: null });
+    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: active.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
+    return { runId };
+  }
+
+  async stop(threadId: string, reason: string): Promise<void> {
+    const run = this.activeRun(threadId);
+    if (run) this.finishRun(run, null, "interrupted", reason);
   }
 
   prewarmSend(threadId: string): void {
@@ -271,9 +310,10 @@ export class FakeT3 implements T3 {
     return threadId;
   }
 
-  archive(threadId: string): void {
+  async archive(threadId: string): Promise<void> {
     const thread = this.threads.get(threadId);
-    if (thread) thread.archivedAt = this.iso();
+    if (!thread || thread.deletedAt) throw new Error(`thread.archive: Thread ${threadId} not found`);
+    thread.archivedAt = this.iso();
   }
 
   remove(threadId: string): void {

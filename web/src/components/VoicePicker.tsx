@@ -12,7 +12,7 @@ const CONFIRM_MS = 6000;
 
 let langChoice: PreviewLang = "ru";
 
-function PlayButton({ voice, lang, small }: { voice: VoiceView; lang: PreviewLang; small?: boolean }) {
+function PlayButton({ voice, lang, small, rate, label }: { voice: VoiceView; lang: PreviewLang; small?: boolean; rate?: number; label?: string }) {
   const preview = usePreview();
   const session = useSyncExternalStore(calls.subscribe, calls.getState);
   const mine = preview?.voiceId === voice.id && preview.lang === lang ? preview.phase : null;
@@ -22,11 +22,11 @@ function PlayButton({ voice, lang, small }: { voice: VoiceView; lang: PreviewLan
       className={cls("play-btn", small && "small", mine && `is-${mine}`)}
       onClick={(e) => {
         e.stopPropagation();
-        previews.toggle(voice.id, voice.preview, lang);
+        previews.toggle(voice.id, voice.preview, lang, rate);
       }}
       disabled={!!session}
       aria-pressed={!!mine}
-      aria-label={mine ? `Stop the ${voice.name} sample` : `Play the ${voice.name} sample${lang === "en" ? " in English" : ""}`}
+      aria-label={mine ? `Stop the ${voice.name} sample` : (label ?? `Play the ${voice.name} sample${lang === "en" ? " in English" : ""}`)}
       title={session ? "Not available during a call" : mine ? "Stop" : "Play a sample"}
     >
       <svg className="play-ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -39,6 +39,10 @@ function PlayButton({ voice, lang, small }: { voice: VoiceView; lang: PreviewLan
       </span>
     </button>
   );
+}
+
+export function RateSample({ voice, rate, label }: { voice: VoiceView; rate: number; label: string }) {
+  return <PlayButton voice={voice} lang={langChoice} rate={rate} small label={label} />;
 }
 
 function useVoiceChoice(agent: AgentView) {

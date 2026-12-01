@@ -53,7 +53,18 @@ export function gitHead(root: string): Promise<string> {
   return git(["rev-parse", "--abbrev-ref", "HEAD"]).then((ref) => (ref === "HEAD" ? git(["rev-parse", "HEAD"]) : ref));
 }
 
-export type SubStartInput = { title: string; model?: string | null; noWorktree?: boolean; base?: string | null; brief: string; task?: string | null };
+export type SubStartInput = { title: string; model?: string | null; noWorktree?: boolean; base?: string | null; brief: string; task?: string | null; background?: boolean };
+
+export const BACKGROUND_LINE = "This is a background job Andrei asked for during a live call with your super agent: do it, then end your turn with a short result for the super agent. Do not ask questions unless you are blocked.";
+
+export function backgroundTitle(text: string): string {
+  const line = text.trim().split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const flat = line.replace(/\s+/g, " ").replace(/[\s.,;:!?…-]+$/u, "");
+  if (flat.length <= 48) return flat;
+  const cut = flat.slice(0, 48);
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= 24 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/u, "")}…`;
+}
 
 export type SubsDeps = {
   store: Store;
@@ -74,14 +85,15 @@ function cut(text: string, max: number): string {
 export const START_ADOPT_MS = 10 * 60 * 1000;
 export const SUBAGENT_EFFORT = "xhigh";
 
-type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string };
+type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean };
 
-export type StartResult = { threadId: string; link: string | null; branch: string | null; base: string | null; queued: boolean };
+export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
 export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "queued" };
 
 export class Subagents {
   private readonly deps: SubsDeps;
   private readonly failedStarts = new Map<string, number>();
+  private readonly pumps = new Map<string, { again: boolean; done: Promise<void> }>();
 
   constructor(deps: SubsDeps) {
     this.deps = deps;
@@ -111,7 +123,7 @@ export class Subagents {
   }
 
   statusOf(sub: SubRow): string {
-    if (sub.state === "queued") return "queued";
+    if (sub.state === "queued") return "starting";
     if (this.isRunning(sub)) return "running";
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
     return "idle, waits for a message";
@@ -149,22 +161,82 @@ export class Subagents {
       branch = branchName(agentId, title, (this.deps.randomSuffix ?? randomSuffix)());
     }
     const task = input.task?.trim() || null;
-    return { title, model, base, branch, message: this.briefText(agentId, brief), task, projectRoot: agent.projectRoot };
+    return { title, model, base, branch, message: this.briefText(agentId, brief), task, projectRoot: agent.projectRoot, background: input.background === true };
   }
 
   async start(agentId: string, input: SubStartInput): Promise<StartResult> {
     const prepared = await this.prepare(agentId, input);
-    const started = await this.startNow(agentId, prepared, null);
-    return { threadId: started.threadId, link: started.link, branch: prepared.branch, base: prepared.base, queued: false };
+    const placeholder = `pending-${(this.deps.randomSuffix ?? randomSuffix)()}${randomSuffix()}`;
+    this.deps.store.tx(() => {
+      this.deps.store.addSub({
+        thread_id: placeholder,
+        agent_id: agentId,
+        title: prepared.title,
+        project_root: prepared.projectRoot,
+        branch: prepared.branch,
+        link: "",
+        model: prepared.model,
+        state: "queued",
+        task: prepared.task,
+        bg: prepared.background ? 1 : 0,
+      });
+      this.deps.store.enqueueSub(agentId, placeholder, "start", prepared as unknown as Record<string, unknown>);
+    });
+    this.deps.onChange(agentId);
+    const started = this.pump(agentId)
+      .catch(() => {})
+      .then(() => this.idle(agentId))
+      .then(() => this.deps.store.subByAlias(placeholder)?.thread_id ?? null)
+      .catch(() => null);
+    return { threadId: placeholder, title: prepared.title, branch: prepared.branch, base: prepared.base, background: prepared.background === true, started };
   }
 
-  private async startNow(agentId: string, p: Prepared, placeholder: string | null): Promise<{ threadId: string; link: string }> {
+  background(agentId: string, text: string): Promise<StartResult> {
+    const job = (text ?? "").trim();
+    if (!job) return Promise.reject(new UserError('say what to do: crew bg "<what to do>"'));
+    return this.start(agentId, { title: backgroundTitle(job) || "Background job", brief: `${job}\n\n${BACKGROUND_LINE}`, noWorktree: true, model: null, background: true });
+  }
+
+  async finishBackground(threadId: string): Promise<void> {
+    const sub = this.deps.store.sub(threadId);
+    if (!sub || !sub.bg || sub.state !== "active") return;
+    this.mark(sub.agent_id, threadId, "done");
+    if (!this.deps.t3.archive) return;
+    try {
+      await this.deps.t3.archive(threadId);
+      this.deps.store.addEvent("subagent-archived", sub.agent_id, { threadId });
+    } catch (error) {
+      this.deps.store.addEvent("archive-failed", sub.agent_id, { threadId, error: errorText(error) });
+    }
+  }
+
+  private async failStart(agentId: string, placeholder: string, p: Prepared, error: unknown): Promise<void> {
+    const store = this.deps.store;
+    const sub = store.sub(placeholder);
+    if (!sub) return;
+    const dropped = store.queuedFor(placeholder);
+    if (sub.state === "queued") store.updateSub(placeholder, { state: "stopped", last_run_status: "failed" });
+    store.dropSubQueue(placeholder);
+    const reason = errorText(error);
+    const text = [
+      `[Sub-agent ${placeholder} «${p.title}» · start failed]`,
+      `It did not start: ${reason}`,
+      `Crew marked it stopped${dropped > 0 ? ` and dropped ${dropped} message(s) queued for it` : ""}. Start it again when T3 works again.`,
+    ].join("\n");
+    this.deps.onChange(agentId);
+    await this.deps.agents.sendToAgent(agentId, text, "subagent-event", { payload: { subThreadId: placeholder, startFailed: true }, summary: `sub-agent ${placeholder} «${p.title}» did not start: ${cut(reason, 200)}` });
+  }
+
+  private async startNow(agentId: string, p: Prepared, placeholder: string): Promise<{ threadId: string; link: string }> {
     const key = `${agentId}\n${p.title}`;
     const failedAt = this.failedStarts.get(key);
     let started: T3StartResult | null = null;
     let branch = p.branch;
     if (failedAt && this.now() - failedAt < START_ADOPT_MS) {
-      const found = this.deps.t3.findThread({ projectRoot: p.projectRoot, title: p.title, since: new Date(failedAt - 60_000).toISOString() });
+      let found: ReturnType<T3["findThread"]> = null;
+      try {
+        found = this.deps.t3.findThread({ projectRoot: p.projectRoot, title: p.title, since: new Date(failedAt - 60_000).toISOString() });
+      } catch {}
       if (found && !found.archivedAt && !this.deps.store.sub(found.threadId) && !this.deps.store.agentForThread(found.threadId)) {
         started = { threadId: found.threadId, runId: this.deps.t3.runs(found.threadId, 0)[0]?.runId ?? "", link: found.link };
         branch = found.branch ?? branch;
@@ -193,24 +265,9 @@ export class Subagents {
     this.failedStarts.delete(key);
     this.deps.banner("t3cli", "info", null);
     const fresh = started;
-    if (placeholder) {
-      this.deps.store.renameSub(placeholder, fresh.threadId);
-      this.deps.store.updateSub(fresh.threadId, { state: "active", link: fresh.link, branch, last_run_id: fresh.runId || null, last_run_status: "running" });
-    } else {
-      this.deps.store.addSub({
-        thread_id: fresh.threadId,
-        agent_id: agentId,
-        title: p.title,
-        project_root: p.projectRoot,
-        branch,
-        link: fresh.link,
-        model: p.model,
-        state: "active",
-        last_run_id: fresh.runId || null,
-        last_run_status: "running",
-        task: p.task,
-      });
-    }
+    const waiting = this.deps.store.sub(placeholder)?.state === "queued";
+    this.deps.store.renameSub(placeholder, fresh.threadId);
+    this.deps.store.updateSub(fresh.threadId, { ...(waiting ? { state: "active" as const } : {}), link: fresh.link, branch, last_run_id: fresh.runId || null, last_run_status: "running" });
     this.deps.store.addEvent("subagent-start", agentId, { threadId: fresh.threadId, title: p.title, branch, base: p.base, model: p.model, task: p.task, from: placeholder });
     this.deps.chat.notice(agentId, TEXT.subStarted(p.title));
     this.deps.onChange(agentId);
@@ -279,48 +336,69 @@ export class Subagents {
   }
 
   pump(agentId: string): Promise<void> {
-    return this.deps.agents.chain(`subq:${agentId}`, async () => {
-      const store = this.deps.store;
-      if (store.subQueue(agentId).length === 0) return;
-      const sendTargets = [...new Set(store.subQueue(agentId).filter((row) => row.kind === "send").map((row) => row.thread_id!))];
-      for (const target of sendTargets) {
-        const sub = store.sub(target);
-        if (sub && sub.state === "active" && this.isRunning(sub)) {
-          try {
-            await this.deliverQueued(agentId, target);
-          } catch {
-            return;
-          }
-        }
+    const busy = this.pumps.get(agentId);
+    if (busy) {
+      busy.again = true;
+      return Promise.resolve();
+    }
+    const state = { again: false, done: Promise.resolve() };
+    this.pumps.set(agentId, state);
+    state.done = (async () => {
+      try {
+        do {
+          state.again = false;
+          await this.pumpOnce(agentId);
+        } while (state.again);
+      } finally {
+        this.pumps.delete(agentId);
       }
-      for (;;) {
-        const rows = store.subQueue(agentId);
-        const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && store.sub(r.thread_id)?.state !== "queued"));
-        if (!row) return;
+    })();
+    return state.done;
+  }
+
+  idle(agentId: string): Promise<void> {
+    return this.pumps.get(agentId)?.done.catch(() => {}) ?? Promise.resolve();
+  }
+
+  private async pumpOnce(agentId: string): Promise<void> {
+    const store = this.deps.store;
+    if (store.subQueue(agentId).length === 0) return;
+    const sendTargets = [...new Set(store.subQueue(agentId).filter((row) => row.kind === "send").map((row) => row.thread_id!))];
+    for (const target of sendTargets) {
+      const sub = store.sub(target);
+      if (sub && sub.state === "active" && this.isRunning(sub)) {
         try {
-          if (row.kind === "start") {
-            const placeholder = row.thread_id;
-            const sub = placeholder ? store.sub(placeholder) : null;
-            if (!sub || sub.state !== "queued") {
-              store.dequeueSub([row.id]);
-              continue;
-            }
-            store.dequeueSub([row.id]);
-            try {
-              await this.startNow(agentId, row.payload as unknown as Prepared, placeholder);
-            } catch (error) {
-              store.enqueueSub(agentId, placeholder, "start", row.payload);
-              throw error;
-            }
-          } else {
-            await this.deliverQueued(agentId, row.thread_id!);
-          }
-        } catch (error) {
-          store.addEvent("subagent-queue-failed", agentId, { rowId: row.id, kind: row.kind, error: errorText(error) });
+          await this.deliverQueued(agentId, target);
+        } catch {
           return;
         }
       }
-    });
+    }
+    for (;;) {
+      const rows = store.subQueue(agentId);
+      const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && store.sub(r.thread_id)?.state !== "queued"));
+      if (!row) return;
+      if (row.kind === "start") {
+        const placeholder = row.thread_id;
+        const sub = placeholder ? store.sub(placeholder) : null;
+        store.dequeueSub([row.id]);
+        if (!placeholder || !sub || sub.state !== "queued") continue;
+        const prepared = row.payload as unknown as Prepared;
+        try {
+          await this.startNow(agentId, prepared, placeholder);
+        } catch (error) {
+          store.addEvent("subagent-queue-failed", agentId, { rowId: row.id, kind: row.kind, error: errorText(error) });
+          await this.failStart(agentId, placeholder, prepared, error);
+        }
+        continue;
+      }
+      try {
+        await this.deliverQueued(agentId, row.thread_id!);
+      } catch (error) {
+        store.addEvent("subagent-queue-failed", agentId, { rowId: row.id, kind: row.kind, error: errorText(error) });
+        return;
+      }
+    }
   }
 
   listed(agentId: string): SubRow[] {
@@ -333,7 +411,7 @@ export class Subagents {
   show(agentId: string, id: string, count = 6): { sub: SubRow; text: string } {
     const sub = this.resolve(agentId, id);
     const header = `${sub.thread_id} · ${sub.state} · ${sub.last_run_status ?? "-"} · «${sub.title}»`;
-    if (sub.state === "queued") return { sub, text: `${header}\n(not started yet: Crew starts it with its next check)` };
+    if (sub.state === "queued") return { sub, text: `${header}\n(not started yet: starting)` };
     const limit = Math.max(1, Math.min(50, Math.trunc(count) || 6));
     const messages = this.deps.t3.messages(sub.thread_id, { limit });
     const blocks = messages.map((m) => `--- ${m.role} · ${m.createdAt.slice(0, 16).replace("T", " ")}\n${cut(m.text.trim(), 1500)}`);

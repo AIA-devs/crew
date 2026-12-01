@@ -1,3 +1,4 @@
+import { clampSpeechRate } from "./audio/stretch.ts";
 import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, VoiceView } from "./types.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -23,6 +24,7 @@ export type State = {
   ready: boolean;
   agents: AgentView[];
   voices: VoiceView[];
+  speechRate: number;
   messages: Record<string, Message[]>;
   calls: Record<string, CallView>;
   phases: Record<string, Phase>;
@@ -177,6 +179,7 @@ export class CrewClient {
     ready: false,
     agents: [],
     voices: [],
+    speechRate: 1,
     messages: {},
     calls: {},
     phases: {},
@@ -492,6 +495,10 @@ export class CrewClient {
     this.rawSend({ t: "presence", visible, agentId });
   }
 
+  setSpeechRate(rate: number): boolean {
+    return this.rawSend({ t: "settings.speechRate", rate: clampSpeechRate(rate) });
+  }
+
   markRead(agentId: string): void {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
   }
@@ -578,7 +585,10 @@ export class CrewClient {
   private handle(frame: ServerFrame): void {
     switch (frame.t) {
       case "snapshot":
-        this.applySnapshot(frame.agents ?? [], frame.messages ?? {});
+        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate));
+        return;
+      case "settings":
+        this.set({ speechRate: clampSpeechRate(frame.speechRate) });
         return;
       case "voices":
         this.set({ voices: Array.isArray(frame.voices) ? frame.voices.filter((v) => v && typeof v.id === "string") : [] });
@@ -625,7 +635,7 @@ export class CrewClient {
     }
   }
 
-  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>): void {
+  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number): void {
     const msgs: Record<string, Message[]> = {};
     const calls: Record<string, CallView> = {};
     for (const [agentId, list] of Object.entries(messages)) {
@@ -641,7 +651,7 @@ export class CrewClient {
     const known = new Set<number>();
     for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
     const prevCalls = this.state.calls;
-    this.set({ ready: true, agents, messages: msgs, calls, phases: {} });
+    this.set({ ready: true, agents, messages: msgs, calls, phases: {}, speechRate });
     const all = Object.values(msgs).flat();
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
     for (const c of Object.values(calls)) {

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { loadAgents, loadConfig, repoRoot } from "../server/config.ts";
+import { loadAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
 import { fakeReply } from "../server/main.ts";
 import { Store } from "../server/store.ts";
 import { Clock, tempDir } from "./helpers.ts";
@@ -25,6 +25,7 @@ describe("config", () => {
     assert.equal(cfg.ttsModel, "eleven_v4_turbo");
     assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
+    assert.equal(cfg.speechRate, 1.5);
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.callPollMs, 250);
     assert.equal(cfg.effortTurn, true);
@@ -50,6 +51,11 @@ describe("config", () => {
     assert.deepEqual([loadConfig({ CREW_CALL_POLL_MS: "100", CREW_EFFORT_TURN: "0" })].map((c) => [c.callPollMs, c.effortTurn])[0], [100, false]);
     const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
     assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
+    assert.deepEqual(["1.25", "1", "2", "0.5", "3", "fast", ""].map((value) => loadConfig({ CREW_SPEECH_RATE: value }).speechRate), [1.25, 1, 2, 1, 2, 1.5, 1.5]);
+  });
+
+  test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {
+    assert.deepEqual([1.3, 1, 2, 0.5, 3, Number.NaN, Number.POSITIVE_INFINITY, "1.5", null, undefined].map(validSpeechRate), [1.3, 1, 2, 1, 2, null, null, null, null, null]);
   });
 
   test("the repository's agents.json loads with identities resolved against the repo", () => {
@@ -113,9 +119,13 @@ describe("store", () => {
     assert.equal(store.agentForThread("t1"), "a");
     assert.equal(store.agentForThread("t2"), "a");
     assert.equal(store.agentForThread("t3"), null);
+    assert.equal(store.setting("speechRate"), null);
+    store.setSetting("speechRate", 1.4);
+    store.setSetting("speechRate", 1.8);
     store.close();
     const reopened = new Store(path, clock.now);
     assert.equal(reopened.agent("a")!.current_thread_id, "t2");
+    assert.equal(reopened.setting("speechRate"), 1.8);
     reopened.close();
   });
 });

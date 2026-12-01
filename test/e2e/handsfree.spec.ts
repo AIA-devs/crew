@@ -14,6 +14,7 @@ test("speech becomes utterance frames and speaking over the agent barges in", as
   await expect(call.locator(".call-phase-label")).toHaveText("listening");
   const utter = await expectFrame(request, { t: "call.utterance", mime: "audio/wav" }, 45_000);
   expect(utter.binarySize).toBeGreaterThan(1000);
+  await expectFrame(request, { t: "call.hearing", callId: utter.callId as string }, 5_000);
   await expect(call.locator(".call-transcript")).toContainText("тестовая фраза");
   await expect(call.locator(".call-phase-label")).toHaveText("thinking");
   await request.post("/__mock/broadcast", { data: { t: "call.phase", callId: utter.callId, phase: "speaking" } });
