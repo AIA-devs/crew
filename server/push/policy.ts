@@ -1,0 +1,180 @@
+import type { DeviceEnv, DeviceInput, Message } from "../store.ts";
+import { TEXT } from "../texts.ts";
+import type { CallView } from "../voice/call.ts";
+
+export const PREVIEW_MAX = 180;
+export const QUESTION_CATEGORY = "QUESTION";
+
+export type Presence = { visible: boolean; agentId: string | null };
+
+export type AlertPayload = {
+  aps: { alert: { title: string; body: string }; sound: "default"; "thread-id": string; category?: string; badge?: number };
+  agentId: string;
+  messageId: number | null;
+  questionId?: string;
+  callId?: string;
+};
+
+export type VoipPayload = { callId: string; agentId: string; agentName: string; reason: string };
+
+export type PushPlan =
+  | { type: "alert"; purpose: "message" | "question" | "missed-call"; agentId: string; collapseId: string | null; suppressible: boolean; payload: AlertPayload }
+  | { type: "voip"; purpose: "ring"; agentId: string; payload: VoipPayload };
+
+export type PlanContext = {
+  agentName(agentId: string): string;
+  isNewMessage(messageId: number): boolean;
+  previousCallStatus(callId: string): CallView["status"] | null;
+  callMessageId(callId: string): number | null;
+};
+
+export type BadgeInput = { unread: number; attention: number; overlap: number };
+
+export function plainText(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}[-+*]\s+/gm, "")
+    .replace(/^\s{0,3}\d+[.)]\s+/gm, "")
+    .replace(/[*_~#>|]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function preview(text: string, max = PREVIEW_MAX): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
+export function notifiable(message: Message): boolean {
+  if (message.role !== "agent") return false;
+  if (message.kind === "question") return message.body?.status !== "answered";
+  if (message.kind !== "text") return false;
+  const via = message.body?.via;
+  if (via === "call" || via === "event") return false;
+  return typeof message.body?.text === "string" && message.body.text.trim() !== "";
+}
+
+export function messageAlert(message: Message, agentName: string): PushPlan | null {
+  if (!notifiable(message)) return null;
+  const base = { sound: "default" as const, "thread-id": message.agentId };
+  if (message.kind === "question") {
+    const questionId = String(message.body?.questionId ?? "");
+    const question = preview(String(message.body?.question ?? "")) || preview(String(message.body?.task ?? ""));
+    return {
+      type: "alert",
+      purpose: "question",
+      agentId: message.agentId,
+      collapseId: null,
+      suppressible: true,
+      payload: { aps: { alert: { title: agentName, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId },
+    };
+  }
+  const body = preview(plainText(String(message.body.text))) || "New message";
+  return {
+    type: "alert",
+    purpose: "message",
+    agentId: message.agentId,
+    collapseId: null,
+    suppressible: true,
+    payload: { aps: { alert: { title: agentName, body }, ...base }, agentId: message.agentId, messageId: message.id },
+  };
+}
+
+export function missedCallAlert(call: CallView, messageId: number | null, agentName: string): PushPlan {
+  return {
+    type: "alert",
+    purpose: "missed-call",
+    agentId: call.agentId,
+    collapseId: `call-${call.id}`.slice(0, 64),
+    suppressible: false,
+    payload: {
+      aps: { alert: { title: agentName, body: preview(TEXT.missedCall((call.reason ?? "").trim())) }, sound: "default", "thread-id": call.agentId },
+      agentId: call.agentId,
+      messageId,
+      callId: call.id,
+    },
+  };
+}
+
+export function ringPush(call: CallView, agentName: string): PushPlan {
+  return { type: "voip", purpose: "ring", agentId: call.agentId, payload: { callId: call.id, agentId: call.agentId, agentName, reason: call.reason ?? "" } };
+}
+
+export function planFrame(frame: unknown, ctx: PlanContext): PushPlan[] {
+  if (!frame || typeof frame !== "object") return [];
+  const f = frame as { t?: unknown; message?: Message; call?: CallView };
+  if (f.t === "message" && f.message && typeof f.message.id === "number") {
+    if (!ctx.isNewMessage(f.message.id)) return [];
+    const plan = messageAlert(f.message, ctx.agentName(f.message.agentId));
+    return plan ? [plan] : [];
+  }
+  if (f.t === "call" && f.call && typeof f.call.id === "string") {
+    const call = f.call;
+    const before = ctx.previousCallStatus(call.id);
+    if (call.direction !== "out" || before === call.status) return [];
+    if (call.status === "ringing") return [ringPush(call, ctx.agentName(call.agentId))];
+    if (call.status === "missed") return [missedCallAlert(call, ctx.callMessageId(call.id), ctx.agentName(call.agentId))];
+  }
+  return [];
+}
+
+export function suppressed(plan: PushPlan, presences: Iterable<Presence>): boolean {
+  if (plan.type !== "alert" || !plan.suppressible) return false;
+  for (const presence of presences) if (presence.visible) return true;
+  return false;
+}
+
+export function agentBadge(input: BadgeInput): number {
+  return Math.max(0, input.attention + input.unread - input.overlap, input.attention);
+}
+
+export function badgeTotal(inputs: BadgeInput[]): number {
+  return inputs.reduce((sum, input) => sum + agentBadge(input), 0);
+}
+
+export function withBadge(payload: AlertPayload, badge: number): AlertPayload {
+  return { ...payload, aps: { ...payload.aps, badge } };
+}
+
+export function badgePayload(badge: number): { aps: { badge: number } } {
+  return { aps: { badge } };
+}
+
+const HEX = /^[0-9a-fA-F]{16,400}$/;
+
+function shortString(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= max ? trimmed : null;
+}
+
+export function parseDeviceFrame(frame: Record<string, unknown>): DeviceInput | null {
+  const deviceId = shortString(frame.deviceId, 200);
+  const bundleId = shortString(frame.bundleId, 200);
+  if (!deviceId || !bundleId || frame.platform !== "ios") return null;
+  if (frame.env !== "sandbox" && frame.env !== "production") return null;
+  const env: DeviceEnv = frame.env;
+  const input: DeviceInput = { deviceId, platform: "ios", env, bundleId };
+  for (const key of ["apnsToken", "voipToken"] as const) {
+    const value = frame[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || !HEX.test(value)) return null;
+    input[key] = value.toLowerCase();
+  }
+  if (frame.appVersion !== undefined && frame.appVersion !== null) {
+    const appVersion = shortString(frame.appVersion, 64);
+    if (!appVersion) return null;
+    input.appVersion = appVersion;
+  }
+  return input;
+}
+
+export function parsePresence(frame: Record<string, unknown>): Presence | null {
+  if (typeof frame.visible !== "boolean") return null;
+  if (frame.agentId !== null && frame.agentId !== undefined && typeof frame.agentId !== "string") return null;
+  const agentId = typeof frame.agentId === "string" && frame.agentId.length <= 200 ? frame.agentId : null;
+  return { visible: frame.visible, agentId };
+}

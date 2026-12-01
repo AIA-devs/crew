@@ -342,3 +342,113 @@ describe("WebSocket delivery guarantees", () => {
     assert.equal(app.store.findCall(callId)!.body.status, "ended");
   });
 });
+
+describe("WebSocket frames of the iPhone app", () => {
+  let app: TestApp;
+  const clients: Client[] = [];
+  afterEach(async () => {
+    for (const c of clients.splice(0)) c.close();
+    await app?.cleanup();
+  });
+
+  let port = 0;
+  async function open(): Promise<Client> {
+    if (!port || !app.server.listening) port = await app.listen();
+    const c = new Client(port);
+    clients.push(c);
+    await c.open();
+    await c.find((f) => f.t === "snapshot");
+    return c;
+  }
+
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const V = "c".repeat(64);
+
+  test("device.register upserts by deviceId, keeps tokens it does not carry, and moves a token held by another device", async () => {
+    app = makeApp();
+    const c = await open();
+    c.send({ t: "device.register", deviceId: "phone-1", platform: "ios", env: "sandbox", bundleId: "dev.aiadevs.crew", apnsToken: A.toUpperCase(), voipToken: V, appVersion: "1.0 (3)" });
+    await waitFor(() => app.store.device("phone-1"));
+    const first = app.store.device("phone-1")!;
+    assert.equal(first.apnsToken, A);
+    assert.equal(first.voipToken, V);
+    assert.equal(first.env, "sandbox");
+    assert.equal(first.appVersion, "1.0 (3)");
+    assert.ok(first.createdAt && first.updatedAt);
+    c.send({ t: "device.register", deviceId: "phone-1", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew" });
+    await waitFor(() => app.store.device("phone-1")!.env === "production");
+    assert.equal(app.store.device("phone-1")!.apnsToken, A);
+    assert.equal(app.store.device("phone-1")!.voipToken, V);
+    c.send({ t: "device.register", deviceId: "phone-2", platform: "ios", env: "sandbox", bundleId: "dev.aiadevs.crew", apnsToken: A });
+    await waitFor(() => app.store.device("phone-2"));
+    assert.equal(app.store.device("phone-1")!.apnsToken, null);
+    assert.equal(app.store.device("phone-1")!.voipToken, V);
+    assert.equal(app.store.device("phone-2")!.apnsToken, A);
+    c.send({ t: "device.register", deviceId: "phone-3", platform: "ios", env: "sandbox", bundleId: "dev.aiadevs.crew" });
+    await waitFor(() => app.store.device("phone-3"));
+    assert.equal(app.store.device("phone-3")!.apnsToken, null);
+    assert.equal(app.store.devices().length, 3);
+    const logged = app.store.events("device-registered");
+    assert.equal(logged.length, 4);
+    assert.equal(JSON.stringify(logged).includes(A), false);
+  });
+
+  test("bad device.register frames are ignored and the socket stays usable", async () => {
+    app = makeApp();
+    const c = await open();
+    const good = { t: "device.register", deviceId: "p", platform: "ios", env: "sandbox", bundleId: "dev.aiadevs.crew" };
+    const bad = [
+      { ...good, deviceId: "" },
+      { ...good, deviceId: 5 },
+      { ...good, platform: "android" },
+      { ...good, env: "staging" },
+      { ...good, bundleId: "" },
+      { ...good, apnsToken: "not-hex-token-zz" },
+      { ...good, apnsToken: "abc" },
+      { ...good, voipToken: 1234 },
+      { ...good, appVersion: 7 },
+    ];
+    for (const frame of bad) c.send(frame);
+    c.send({ t: "read", agentId: "alpha" });
+    c.send({ ...good, deviceId: "after" });
+    await waitFor(() => app.store.device("after"));
+    assert.deepEqual(app.store.devices().map((d) => d.deviceId), ["after"]);
+    assert.equal(app.store.events("ws-rejected").filter((e) => (e.detail as { frame: string }).frame === "device.register").length, bad.length);
+    assert.equal(c.closed, false);
+  });
+
+  test("presence is kept per socket, validated, and cleared when the socket closes", async () => {
+    app = makeApp();
+    const one = await open();
+    const two = await open();
+    one.send({ t: "presence", visible: true, agentId: "alpha" });
+    two.send({ t: "presence", visible: false, agentId: null });
+    await waitFor(() => app.hub.presences().length === 2);
+    assert.deepEqual(app.hub.presences().sort((a, b) => Number(b.visible) - Number(a.visible)), [
+      { visible: true, agentId: "alpha" },
+      { visible: false, agentId: null },
+    ]);
+    two.send({ t: "presence", visible: "yes", agentId: null });
+    two.send({ t: "presence", visible: true, agentId: 5 });
+    one.send({ t: "presence", visible: false, agentId: "beta" });
+    await waitFor(() => app.hub.presences().some((p) => p.agentId === "beta"));
+    assert.equal(app.hub.presences().filter((p) => p.visible).length, 0);
+    one.close();
+    await waitFor(() => app.hub.presences().length === 1);
+    assert.deepEqual(app.hub.presences(), [{ visible: false, agentId: null }]);
+  });
+
+  test("a native client without an Origin header can connect", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const { WebSocket: NodeWs } = await import("ws");
+    const socket = new NodeWs(`ws://127.0.0.1:${port}/ws`);
+    const first = await new Promise<string>((resolve, reject) => {
+      socket.once("message", (data) => resolve(String(data)));
+      socket.once("error", reject);
+    });
+    assert.equal(JSON.parse(first).t, "snapshot");
+    socket.close();
+  });
+});
