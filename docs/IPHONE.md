@@ -73,7 +73,7 @@ M1 is split so that Andrei has the app on his phone before the paid account is a
 |---|---|---|
 | M0 | Server: `devices` table, `device.register` and `presence` frames, APNs sender (HTTP/2, ES256 JWT), push policy (alerts for messages, cards and missed calls with the start of the text, badge, VoIP push on ring), presence sent by the web page. iOS: `ios/CrewKit` (models, frames, reducer, outbox with ack and resend, connection) tested on Linux against frames captured from a fake-mode server; `ios/Crew.xcodeproj` generated with XcodeGen; SwiftUI skeleton (agent list, chat, send) | Done 2026-12-01. The app target has not been compiled yet (no Mac here) |
 | M1a | Free Apple ID build, installed from his Mac with Xcode: chats with replies to messages, Markdown, cards (Yes, options, free text, voice), voice messages, calls while the app is open (outgoing, incoming ring in the app, screen may lock mid-call; AVAudioEngine with Apple voice processing, energy VAD with the web's rules), agent sheet with sub-agents, light and dark theme, offline cache of the last messages. No entitlements, so a Personal Team can sign it | Built 2026-12-01; CrewKit tested on Linux (also with Swift 6.2, Xcode 26's compiler); the app layer reviewed but not compiled. Waits for main on GitHub and his first Xcode build |
-| M1b | After the paid account: push entitlements, alert notifications with Yes / Answer actions, badge, APNs key on the server, Xcode Cloud workflow to TestFlight | Waits for the account |
+| M1b | After the paid account: push entitlements, alert notifications with Yes / Answer actions, badge, APNs key on the server, Xcode Cloud workflow to TestFlight | Prepared 2026-12-01: app side (token registration, QUESTION and MESSAGE actions answered in the background, tap opens the chat) behind a signing switch in `ios/Config/Crew.xcconfig` (`CREW_TEAM_ID`, `CREW_ENTITLEMENTS`); server `crew devices`, `crew push-test`, `scripts/install-apple-key.ts`, `deploy/crew-apns.conf.example`, `scripts/asc.ts`. Switch-on steps below. Andrei enrolled 2026-12-01, activation pending |
 | M2 | Calls with the app closed or the phone locked: PushKit + CallKit, native audio (voice processing, VAD, streamed playback), AirPods, screen off | After M1b |
 | M3 | Voices, polish from daily use, RVN without Telegram | After M2 |
 
@@ -86,3 +86,12 @@ The slow part is the round trip through his phone: agents cannot see the iPhone 
 3. Private repository `AIA-devs/crew` on GitHub (created, `main` pushed); Xcode Cloud builds; his Mac optional.
 4. Notifications show the start of the message: yes.
 5. No PWA. Instead the free Apple ID build first (M1a).
+
+## 9. Switching push on after activation
+
+1. Andrei: guide section 3 А and Б (APNs key, App Store Connect key, Key IDs, Team ID, Issuer ID).
+2. Keys arrive through secret requests (file delivery); install each with `node --no-warnings scripts/install-apple-key.ts apns <keyId> <file>` and `… asc <keyId> <file>`.
+3. Commit `CREW_TEAM_ID = <Team ID>` and `CREW_ENTITLEMENTS = Config/Crew.entitlements` in `ios/Config/Crew.xcconfig`; push main (GitHub Actions checks the build).
+4. Coordinator: install the drop-in from `deploy/crew-apns.conf.example` with the real ids, `systemctl --user daemon-reload`, restart crew.service; `crew devices` shows push on.
+5. Andrei: guide section 3 В and Г (Xcode Cloud workflow, TestFlight install, allow notifications).
+6. `crew devices` shows his iPhone with a production APNs token; `crew push-test` → 200 and he confirms the notification; then a card answered with Yes from the lock screen.
