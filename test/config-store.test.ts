@@ -30,6 +30,9 @@ describe("config", () => {
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.callPollMs, 250);
     assert.equal(cfg.callFreshTokens, 80000);
+    assert.equal(cfg.callEffort, "medium");
+    assert.equal(loadConfig({ CREW_CALL_EFFORT: "low" }).callEffort, "low");
+    assert.equal(loadConfig({ CREW_CALL_EFFORT: "fast" }).callEffort, "medium");
     assert.equal(cfg.effortTurn, true);
     assert.equal(cfg.capTokens, 300000);
     assert.equal(cfg.idleDropTokens, 200000);

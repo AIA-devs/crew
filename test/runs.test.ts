@@ -161,8 +161,17 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Пока, удачи!\n[[hangup]]" }]);
   });
 
-  test("call turns run at effort low and everything else at medium, set on every message; Fable is left alone", async () => {
+  test("call turns run at medium by default, like the chat, with the effort set on every message", async () => {
     app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
+    const sent = app.fake.selections.find((entry) => entry.threadId === alpha && entry.message.includes("как дела?"))!;
+    assert.equal(sent.modelSelection?.options?.[0]?.value, "medium");
+  });
+
+  test("with CREW_CALL_EFFORT=low call turns run at low and everything else at medium; Fable is left alone", async () => {
+    app = makeApp({ env: { CREW_CALL_EFFORT: "low" } });
     const { alpha } = await boot(app);
     const effortOf = (needle: string) => app.fake.selections.filter((entry) => entry.threadId === alpha && entry.message.includes(needle)).map((entry) => entry.modelSelection?.options?.[0]?.value ?? null);
     await app.actions.andreiText("alpha", "текст до звонка");

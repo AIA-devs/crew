@@ -24,7 +24,6 @@ export const ADOPT_WINDOW_MS = 10 * 60 * 1000;
 export const RECHECK_AFTER_FAILURES = 3;
 export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
-export const CALL_EFFORT = "low";
 export const CALL_PREP_MAX_MS = 120_000;
 export const CALL_PREP_POLL_MS = 250;
 export const CHAT_EFFORT = "medium";
@@ -657,7 +656,7 @@ export class Agents {
   selectionFor(agentId: string, source: string, callId: string | null): ModelSelection | null {
     const model = this.row(agentId).model || DEFAULT_MODEL;
     if (model !== DEFAULT_MODEL) return null;
-    const effort = callId !== null && source !== "call-control" ? CALL_EFFORT : CHAT_EFFORT;
+    const effort = callId !== null && source !== "call-control" ? this.deps.cfg.callEffort : CHAT_EFFORT;
     return { instanceId: this.provider(), model, options: [{ id: "effort", value: effort }] };
   }
 
