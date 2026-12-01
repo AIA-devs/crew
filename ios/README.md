@@ -66,7 +66,7 @@ Live round trip against a fake-mode server:
 
 ```sh
 node ios/CrewKit/Scripts/capture-fixtures.mjs --serve
-CREW_LIVE_URL=ws://127.0.0.1:<port>/ws LD_LIBRARY_PATH=~/.local/share/curl-ws/lib swift test --filter LiveTests
+CREW_LIVE_URL=ws://127.0.0.1:<port>/ws LD_LIBRARY_PATH=~/.local/share/curl-ws/lib swift test --filter Live
 ```
 
 The Linux `URLSessionWebSocketTask` needs a libcurl with WebSocket support. Ubuntu 24.04's libcurl 8.5 has none ("WebSockets not supported by libcurl"), so the live tests load the curl 8.11.1 build in `~/.local/share/curl-ws` (plain `ws://` only, no TLS). On iOS the transport uses Apple's own implementation.
