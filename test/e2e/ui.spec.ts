@@ -68,7 +68,7 @@ test.describe("desktop", () => {
     await expect(page).toHaveTitle("(2) Crew");
   });
 
-  test("the left panel opens, collapses to a rail or hides, the right panel shows or hides, and the choice survives a reload", async ({ page }) => {
+  test("the panels are driven by their own buttons, a saved hidden left panel comes back from the chat header, and the choice survives a reload", async ({ page }) => {
     test.setTimeout(90_000);
     await open(page, "#/rvn");
     const app = page.locator(".app");
@@ -93,15 +93,12 @@ test.describe("desktop", () => {
     await expect(app).toHaveAttribute("data-left", "open");
     await expect.poll(() => width(page, ".left")).toBe(320);
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    await page.getByRole("radiogroup", { name: "Agents panel", exact: true }).getByRole("radio", { name: "Hidden" }).click();
-    await expect(app).toHaveAttribute("data-left", "hidden");
-    await expect.poll(() => width(page, ".left")).toBe(0);
-    await page.keyboard.press("Escape");
-    const show = page.getByRole("button", { name: "Show agents panel" });
-    await expect(show).toBeVisible();
+    await page.evaluate(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "hidden", right: "open", theme: "system" })));
     await page.reload();
     await expect(app).toHaveAttribute("data-left", "hidden");
+    await expect.poll(() => width(page, ".left")).toBe(0);
+    const show = page.getByRole("button", { name: "Show agents panel" });
+    await expect(show).toBeVisible();
     await show.click();
     await expect(app).toHaveAttribute("data-left", "open");
     await expect.poll(() => width(page, ".left")).toBe(320);
@@ -121,10 +118,14 @@ test.describe("desktop", () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("crew.ui") ?? "{}"))).toEqual({ left: "open", right: "open", theme: "system" });
   });
 
-  test("the theme can be forced from the settings and stays after a reload", async ({ page }) => {
+  test("the settings hold only the theme, which can be forced and stays after a reload", async ({ page }) => {
     await open(page, "#/rvn");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings.getByRole("radiogroup")).toHaveCount(1);
+    await expect(settings.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
+    await expect(settings).not.toContainText(/Agents panel|Sub-agents panel|Rail|Hidden|Shown/);
     await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Dark" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.reload();

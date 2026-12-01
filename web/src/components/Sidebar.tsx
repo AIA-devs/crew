@@ -187,13 +187,7 @@ const THEMES: { value: Theme; label: string; icon: ReactNode }[] = [
   { value: "dark", label: "Dark", icon: <MoonIcon size={15} /> }
 ];
 
-const LEFTS: { value: LeftPanel; label: string }[] = [
-  { value: "open", label: "Open" },
-  { value: "rail", label: "Rail" },
-  { value: "hidden", label: "Hidden" }
-];
-
-export function SettingsButton({ phone, className }: { phone: boolean; className?: string }) {
+export function SettingsButton({ className }: { className?: string }) {
   const prefs = usePrefs();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -230,30 +224,6 @@ export function SettingsButton({ phone, className }: { phone: boolean; className
               ))}
             </div>
           </div>
-          {!phone && (
-            <>
-              <div className="settings-group">
-                <span className="settings-label">Agents panel</span>
-                <div className="segmented" role="radiogroup" aria-label="Agents panel">
-                  {LEFTS.map((t) => (
-                    <button key={t.value} type="button" role="radio" aria-checked={prefs.left === t.value} className={cls(prefs.left === t.value && "is-on")} onClick={() => setPrefs({ left: t.value })}>
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="settings-group">
-                <span className="settings-label">Sub-agents panel</span>
-                <div className="segmented" role="radiogroup" aria-label="Sub-agents panel">
-                  {(["open", "hidden"] as const).map((v) => (
-                    <button key={v} type="button" role="radio" aria-checked={prefs.right === v} className={cls(prefs.right === v && "is-on")} onClick={() => setPrefs({ right: v })}>
-                      {v === "open" ? "Shown" : "Hidden"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
         </div>
       )}
     </div>
@@ -316,7 +286,7 @@ export function Sidebar({
       <aside className="sidebar sidebar-phone" aria-label="Crew">
         <div className="phone-top">
           <ConnIndicator conn={conn} />
-          <SettingsButton phone />
+          <SettingsButton />
         </div>
         <h1 className="phone-title">
           <CrewLogo kind="lockup" height={34} />
@@ -348,7 +318,7 @@ export function Sidebar({
         {list}
         <footer className="sidebar-foot">
           <ConnIndicator conn={conn} />
-          <SettingsButton phone={false} />
+          <SettingsButton />
           <button type="button" className="icon-btn expand-btn" onClick={() => setPrefs({ left: "open" })} aria-label="Expand agents panel" title="Expand agents panel" tabIndex={rail ? 0 : -1}>
             <PanelLeftIcon size={18} />
           </button>
