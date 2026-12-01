@@ -13,7 +13,7 @@ export type PipelineHooks = {
   diag(event: string, detail: string): void;
 };
 
-const SHARED = { redemptionMs: 1100, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
+const SHARED = { redemptionMs: 600, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
 export const NORMAL: SegmenterOptions = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250, ...SHARED };
 export const WHILE_PLAYING: SegmenterOptions = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 250, ...SHARED };
 export const PACE_WINDOW = 32;

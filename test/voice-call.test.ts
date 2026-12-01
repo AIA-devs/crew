@@ -357,6 +357,20 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), ["Готова, отчёты смотрю."]);
   });
 
+  test("when he speaks while the agent thinks the screen says listening, and thinking again once his words are sent", async () => {
+    const h = harness();
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что с рассылкой?"), "audio/wav");
+    assert.equal(h.phases().at(-1), "thinking");
+    h.manager.hearing(call.id);
+    assert.equal(h.phases().at(-1), "listening", "he is talking, so the agent is shown listening");
+    await h.manager.utterance(call.id, speech("И ещё про отчёты"), "audio/wav");
+    assert.equal(h.phases().at(-1), "thinking");
+    h.manager.hearing(call.id);
+    await h.manager.utterance(call.id, speech("м"), "audio/wav");
+    assert.equal(h.phases().at(-1), "thinking", "a blip that was not speech returns to thinking");
+  });
+
   test("speech that turns out to be nothing releases what was held", async () => {
     const h = harness();
     const call = await h.begin();
