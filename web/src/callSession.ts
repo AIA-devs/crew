@@ -5,7 +5,7 @@ import { toast } from "./toast.ts";
 import type { CallView } from "./types.ts";
 import { joinWavs } from "./wavJoin.ts";
 
-type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 type Capture = { stop(): void; setMuted(muted: boolean): void };
 
 export type Session = {
@@ -29,6 +29,7 @@ const silentPlayer: Player = {
   enqueue() {},
   stopAll() {},
   duck() {},
+  holdFor() {},
   isPlaying() {
     return false;
   },
@@ -80,6 +81,7 @@ class CallSessions {
   private pendingEnds = new Set<string>();
   private endsSent = new Set<string>();
   private greetingOpen = false;
+  private intro: { stop(): void } | null = null;
   private greetingPlayed = false;
   private reconnectedAt = 0;
   private dropped = false;
@@ -202,11 +204,18 @@ class CallSessions {
   start(agentId: string): void {
     if (this.session) return;
     this.unlock();
-    this.ensurePlayer();
+    const player = this.ensurePlayer();
     const clientId = newClientId();
     if (!client.callFrame({ t: "call.start", agentId, clientId })) {
       toast("No connection to the server, the call didn’t start");
       return;
+    }
+    try {
+      const intro = audio.playCallIntro();
+      this.intro = intro;
+      player.holdFor(intro.seconds);
+    } catch (err) {
+      console.error(err);
     }
     this.startClientId = clientId;
     this.begin(agentId, null);
@@ -493,6 +502,8 @@ class CallSessions {
       console.error(err);
     }
     this.capture = null;
+    this.intro?.stop();
+    this.intro = null;
     try {
       this.player?.stopAll();
     } catch (err) {

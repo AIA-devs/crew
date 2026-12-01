@@ -49,6 +49,7 @@ type Crew = {
   liveTracks(): number;
   player(clips: string[], stopAfterMs: number | null, rate?: number): Promise<{ playingRightAway: boolean; playingAfterStop?: boolean; idle: number; idleAfterMs: number[]; doneAfterMs?: number; started: { duration: number; when: number; at: number; hz: number }[]; playingAtEnd: boolean }>;
   ringtone(ringMs: number): Promise<{ during: number; afterStop: number }>;
+  intro(clip: string): Promise<{ seconds: number; tones: number; soundingRightAway: boolean; greetingDelay: number | null; clicks: number[] }>;
   voiceMessage(recordMs: number): Promise<{ size: number; mime: string; head: number[]; data: string; liveTracks: number }>;
   cancelledVoiceMessage(): Promise<{ liveTracks: number }>;
 };
@@ -457,6 +458,19 @@ test("a call whose microphone stream has no audio track fails and leaves nothing
   } finally {
     await failing.close();
   }
+});
+
+test("calling an agent plays a second of ringback and a pick-up click, then the greeting", async () => {
+  const clip = Buffer.concat([silentMp3(), silentMp3(), silentMp3()]).toString("base64");
+  const result = await page.evaluate((c) => window.crew.intro(c), clip);
+  expect(result.seconds).toBeGreaterThanOrEqual(1.3);
+  expect(result.tones).toBe(1);
+  expect(result.soundingRightAway, "the intro guards the microphone against its own tone").toBe(true);
+  expect(result.clicks.length).toBe(1);
+  expect(result.clicks[0]!).toBeGreaterThan(1.0);
+  expect(result.greetingDelay).not.toBeNull();
+  expect(result.greetingDelay!).toBeGreaterThanOrEqual(1.25);
+  expect(result.greetingDelay!).toBeLessThan(1.6);
 });
 
 test("the ringtone repeats until stopped and then goes quiet", async () => {

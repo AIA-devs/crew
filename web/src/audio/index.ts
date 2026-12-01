@@ -4,7 +4,7 @@ import { unlockAudio as unlock } from "./context.ts";
 import { playbackLevel as level } from "./level.ts";
 import { createPlayer as player } from "./player.ts";
 import { startVoiceMessage as record } from "./recorder.ts";
-import { startRingtone as ring } from "./ringtone.ts";
+import { playCallIntro as intro, startRingtone as ring } from "./ringtone.ts";
 
 export type { CallAudio, CallAudioOptions, Stall } from "./capture.ts";
 
@@ -16,7 +16,7 @@ export function prewarmCallAudio(): Promise<void> {
   return prewarm();
 }
 
-export function createPlayer(opts: { rate?: () => number } = {}): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
+export function createPlayer(opts: { rate?: () => number } = {}): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
   return player(opts);
 }
 
@@ -34,6 +34,10 @@ export function playbackLevel(): number {
 
 export function startRingtone(): { stop(): void } {
   return ring();
+}
+
+export function playCallIntro(): { seconds: number; stop(): void } {
+  return intro();
 }
 
 export function unlockAudio(): void {

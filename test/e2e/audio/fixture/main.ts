@@ -1,5 +1,5 @@
-import { createPlayer, prewarmCallAudio, startCallAudio, startRingtone, startVoiceMessage, unlockAudio } from "../../../../web/src/audio/index.ts";
-import { playbackActive } from "../../../../web/src/audio/playback.ts";
+import { createPlayer, playCallIntro, prewarmCallAudio, startCallAudio, startRingtone, startVoiceMessage, unlockAudio } from "../../../../web/src/audio/index.ts";
+import { echoGuard, playbackActive } from "../../../../web/src/audio/playback.ts";
 
 type Started = { duration: number; when: number; at: number; hz: number };
 
@@ -171,6 +171,22 @@ const crew = {
     player.enqueue(fromBase64(clips[0]!));
     while (player.isPlaying() && performance.now() - t0 < 15000) await sleep(20);
     return { playingRightAway, idle, idleAfterMs: idleAt.map((at) => at - t0), doneAfterMs, started: [...started], playingAtEnd: player.isPlaying() };
+  },
+  async intro(clip: string) {
+    unlockAudio();
+    started.length = 0;
+    const before = oscillators;
+    const player = createPlayer();
+    const intro = playCallIntro();
+    player.holdFor(intro.seconds);
+    const soundingRightAway = echoGuard(0).any;
+    player.enqueue(fromBase64(clip), { greeting: true });
+    const t0 = performance.now();
+    while (started.length < 3 && performance.now() - t0 < 5000) await sleep(20);
+    const greeting = started.find((entry) => entry.duration > 0.2) ?? null;
+    const tones = oscillators - before;
+    await sleep(1800);
+    return { seconds: intro.seconds, tones, soundingRightAway, greetingDelay: greeting ? greeting.when - greeting.at : null, clicks: started.filter((entry) => entry.duration < 0.2).map((entry) => entry.when - entry.at) };
   },
   async ringtone(ringMs: number) {
     unlockAudio();
