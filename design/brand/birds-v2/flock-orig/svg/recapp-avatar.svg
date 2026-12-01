@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16.2 7.1 93.6 93.6" role="img" aria-label="RECAPP">
+<defs><clipPath id="fl-recapp-c-av"><circle cx="58" cy="68" r="34"/></clipPath><clipPath id="fl-recapp-d-av"><circle cx="60" cy="60" r="60"/></clipPath></defs>
+
+<g class="fig"><g class="feet" stroke="#FFB21E" stroke-width="3.6" stroke-linecap="round" fill="none"><path d="M51 99 v7 M47.5 106.5 h7"/><path d="M64 99 v7 M60.5 106.5 h7"/></g><g class="pose"><g class="loop">
+<g class="crest"><path d="M57 38 C 55 26, 60 18, 70 15" fill="none" stroke="#0B8F84" stroke-width="5" stroke-linecap="round"/><g class="rec"><circle cx="71" cy="14" r="7.5" fill="#FF3B30"/><circle cx="68.6" cy="11.6" r="2.3" fill="#FFFFFF" fill-opacity=".9"/></g></g>
+<path class="tail" d="M31 76 L9 67 C 8 76, 10 85, 15 92 L32 88 Z" fill="#0B8F84" stroke="#0B8F84" stroke-width="3" stroke-linejoin="round"/>
+<circle class="body" cx="58" cy="68" r="34" fill="#14B8A6"/>
+<g clip-path="url(#fl-recapp-c-av)"><ellipse cx="74" cy="92" rx="30" ry="24" fill="#C2F2EA"/></g>
+<path class="wing" d="M64 68 C 52 56, 30 62, 21 95 C 38 94, 52 90, 60 83 C 66 78, 67 72, 64 68 Z" fill="#0B8F84"/>
+<g class="thinkdots" fill="#0B8F84"><circle cx="98" cy="36" r="2.6" opacity="0"/><circle cx="105" cy="27" r="3.2" opacity="0"/><circle cx="112.5" cy="17" r="3.8" opacity="0"/></g>
+<g class="beak"><path d="M87 55 L105 62 L87 64 Z" fill="#FFB21E" stroke="#FFB21E" stroke-width="2.4" stroke-linejoin="round"/><path class="jaw" d="M87 64 L101 64 L87 70 Z" fill="#F08C00" stroke="#F08C00" stroke-width="2.4" stroke-linejoin="round"/></g>
+<g class="eye"><circle cx="75" cy="56" r="10.5" fill="#FFFFFF"/><g class="pupil"><circle cx="77.5" cy="56.5" r="6" fill="#16162A"/><circle cx="79.6" cy="54" r="2.1" fill="#FFFFFF"/></g></g>
+</g></g></g>
+</svg>

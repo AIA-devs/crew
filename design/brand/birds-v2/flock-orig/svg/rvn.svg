@@ -1,0 +1,14 @@
+<svg class="crew fl" data-agent="rvn" viewBox="0 0 120 120"  xmlns="http://www.w3.org/2000/svg" role="img" aria-label="RVN" style="--d:0s">
+<defs><clipPath id="fl-rvn-c"><circle cx="58" cy="68" r="34"/></clipPath><clipPath id="fl-rvn-d"><circle cx="60" cy="60" r="60"/></clipPath></defs>
+
+<g class="fig"><g class="feet" stroke="#FFB21E" stroke-width="3.6" stroke-linecap="round" fill="none"><path d="M51 99 v7 M47.5 106.5 h7"/><path d="M64 99 v7 M60.5 106.5 h7"/></g><g class="pose"><g class="loop">
+<g class="crest"><path d="M50 40 L50 17 C 43 25, 39 33, 38 40 Z" fill="#1D5BD6" stroke="#1D5BD6" stroke-width="2" stroke-linejoin="round"/><path d="M56 40 L56 6 C 66 15, 74 27, 78 40 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/><path d="M56 40 L56 6" stroke="#1D5BD6" stroke-width="2.4" stroke-linecap="round"/></g>
+<path class="tail" d="M31 76 L9 67 C 8 76, 10 85, 15 92 L32 88 Z" fill="#1D5BD6" stroke="#1D5BD6" stroke-width="3" stroke-linejoin="round"/>
+<circle class="body" cx="58" cy="68" r="34" fill="#3B82F6"/>
+<g clip-path="url(#fl-rvn-c)"><ellipse cx="74" cy="92" rx="30" ry="24" fill="#D3E4FF"/></g>
+<path class="wing" d="M64 68 C 52 56, 30 62, 21 95 C 38 94, 52 90, 60 83 C 66 78, 67 72, 64 68 Z" fill="#1D5BD6"/>
+<g class="thinkdots" fill="#1D5BD6"><circle cx="98" cy="36" r="2.6" opacity="0"/><circle cx="105" cy="27" r="3.2" opacity="0"/><circle cx="112.5" cy="17" r="3.8" opacity="0"/></g>
+<g class="beak"><path d="M87 55 L105 62 L87 64 Z" fill="#FFB21E" stroke="#FFB21E" stroke-width="2.4" stroke-linejoin="round"/><path class="jaw" d="M87 64 L101 64 L87 70 Z" fill="#F08C00" stroke="#F08C00" stroke-width="2.4" stroke-linejoin="round"/></g>
+<g class="eye"><circle cx="75" cy="56" r="10.5" fill="#FFFFFF"/><g class="pupil"><circle cx="77.5" cy="56.5" r="6" fill="#16162A"/><circle cx="79.6" cy="54" r="2.1" fill="#FFFFFF"/></g></g>
+</g></g></g>
+</svg>

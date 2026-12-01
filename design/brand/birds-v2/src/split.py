@@ -9,11 +9,16 @@ AGENTS = ['heartbit', 'recapp', 'rvn']
 
 STYLES = {
     'geo': {'src': '06-geo.svg', 'recolor': {'rgb(0,0,0)': {'heartbit': '#9A2C45', 'recapp': '#0B7F8A', 'rvn': '#2235A8'}}},
-    'sticker': {'src': '03-sticker.svg', 'backing': {'cut': 'rgb(0,0,0)', 'width': 118}},
+    'geo-tri': {'src': '09-geo-tri.svg'},
+    'geo-dome': {'src': '10-geo-dome.svg', 'cuts': [2072, 3688]},
     'vinyl': {'src': '07-vinyl.svg'},
-    'pixel': {'src': '05-pixel.svg'},
+    'vinyl-tri': {'src': '11-vinyl-tri.svg'},
+    'vinyl-chibi': {'src': '12-vinyl-chibi.svg'},
     'glow': {'src': '08-glow.svg'},
-    'origami': {'src': '04-origami.svg'},
+    'glow-tri': {'src': '13-glow-tri.svg'},
+    'glow-drop': {'src': '14-glow-drop.svg'},
+    'flock-hd': {'src': '15-flock-hd.svg', 'band': [0, 850], 'drop': ['rgb(206,206,225)', 'rgb(205,207,219)', 'rgb(93,89,98)']},
+    'flock-hd-tri': {'src': '15-flock-hd.svg', 'band': [850, 99999], 'drop': ['rgb(206,206,225)', 'rgb(205,207,219)', 'rgb(93,89,98)']},
 }
 
 
@@ -70,6 +75,13 @@ def run(key, cfg):
         if bb is None:
             continue
         if bb[2] - bb[0] > .9 * vb[2] and bb[3] - bb[1] > .9 * vb[3]:
+            continue
+        if (bb[2] - bb[0] > .6 * vb[2] and bb[3] - bb[1] < .08 * vb[3]) or (bb[2] - bb[0] > .2 * vb[2] and bb[3] - bb[1] < .03 * vb[3]):
+            continue
+        if el.get('fill') in cfg.get('drop', []):
+            continue
+        band = cfg.get('band')
+        if band and not band[0] <= (bb[1] + bb[3]) / 2 < band[1]:
             continue
         items.append({'i': i, 'el': el, 'bb': bb})
     groups = clusters(items, 3, cfg.get('cuts'))

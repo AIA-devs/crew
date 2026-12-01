@@ -6,39 +6,25 @@ export const AGENTS = {
 export const IDS = ['heartbit', 'recapp', 'rvn'];
 
 export const STYLES = {
-  geo: {
-    n: 1, title: 'Geo', src: '06-geo.svg', faces: 'left',
-    line: 'Bauhaus-simple: a circle body, two pill eyes, a triangle beak, a teardrop wing. The crest is the biggest shape on the bird.',
-    av: { k: 0.92, foot: 0.08, cx: -0.1 },
+  'flock-orig': {
+    n: 'A', title: 'Flock, original', faces: 'right',
+    line: 'The first birds from the splash and the icon, hand-made vector. For reference.',
+    av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
-  'geo-rig': {
-    n: '1 · redrawn', title: 'Geo, redrawn', rig: true, faces: 'left',
-    line: 'Geo traced by hand on top of the Recraft drawing: clean shapes, separate parts (crest, body, wing, eyes, two-part beak). This one is animated.',
+  'flock-hd': {
+    n: 'B', title: 'Flock, polished', faces: 'right',
+    line: 'Recraft redrew the same birds from the original: same colours and crests, cleaner shapes, a feathered wing, a real sail with a jib.',
+    av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
-  sticker: {
-    n: 2, title: 'Sticker', src: '03-sticker.svg', faces: 'left',
-    line: 'Cartoon sticker: navy ink outline, white die-cut edge, big side-glancing eyes. The white edge keeps it readable on any background.',
-    av: { k: 0.92, foot: 0.08, cx: -0.04 },
+  'flock-hd-tri': {
+    n: 'C', title: 'Flock, triangle', faces: 'right',
+    line: 'The same polished birds with a soft rounded triangle body; the crest sits on the point.',
+    av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
-  vinyl: {
-    n: 3, title: 'Vinyl', src: '07-vinyl.svg', faces: 'front',
-    line: 'Glossy designer-toy look in soft vector gradients. Faces you straight on, like a companion on a call.',
-    av: { k: 0.9, foot: 0.06, cx: 0 },
-  },
-  pixel: {
-    n: 4, title: 'Pixel', src: '05-pixel.svg', faces: 'right',
-    line: '16-bit sprites on a pixel grid with a dark outline. The whole flock speaks HeartBit’s language.',
-    av: { k: 0.9, foot: 0.07, cx: 0.03 },
-  },
-  glow: {
-    n: 5, title: 'Glow', src: '08-glow.svg', faces: 'front',
-    line: 'Birds made of light: aurora gradients, a bright rim, a minimal face. Made for dark screens.',
-    av: { k: 0.94, foot: 0.04, cx: 0 },
-  },
-  origami: {
-    n: 6, title: 'Origami', src: '04-origami.svg', faces: 'front',
-    line: 'Folded-paper facets in three tones; the crests are folded too (a paper boat for RVN).',
-    av: { k: 0.9, foot: 0.12, cx: -0.04 },
+  'flock-tri-hand': {
+    n: 'D', title: 'Flock, triangle by hand', faces: 'right',
+    line: 'My quick triangle sketch of the original that Recraft got as a reference. Closest to the original look.',
+    av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
 };
 

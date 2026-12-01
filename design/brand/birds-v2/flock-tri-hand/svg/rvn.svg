@@ -1,0 +1,11 @@
+<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+<defs><clipPath id="tc-rvn"><polygon points="60,20 12,108 108,108"/></clipPath></defs>
+<g stroke="#FFB21E" stroke-width="3.6" stroke-linecap="round" fill="none"><path d="M50 106 v8 M46.5 114 h7"/><path d="M66 106 v8 M62.5 114 h7"/></g>
+<g transform="translate(0 -6)"><g class="crest"><path d="M50 40 L50 17 C 43 25, 39 33, 38 40 Z" fill="#1D5BD6" stroke="#1D5BD6" stroke-width="2" stroke-linejoin="round"/><path d="M56 40 L56 6 C 66 15, 74 27, 78 40 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/><path d="M56 40 L56 6" stroke="#1D5BD6" stroke-width="2.4" stroke-linecap="round"/></g></g>
+<path d="M27 82 L6 72 C 5 81, 7 90, 12 97 L29 93 Z" fill="#1D5BD6" stroke="#1D5BD6" stroke-width="3" stroke-linejoin="round"/>
+<polygon points="60,30 22,100 98,100" fill="#3B82F6" stroke="#3B82F6" stroke-width="16" stroke-linejoin="round"/>
+<g clip-path="url(#tc-rvn)"><ellipse cx="76" cy="98" rx="30" ry="20" fill="#D3E4FF"/></g>
+<path d="M60 74 C 48 62, 28 70, 20 101 C 36 100, 50 96, 57 89 C 63 84, 63 78, 60 74 Z" fill="#1D5BD6"/>
+<path d="M88 64 L106 70 L88 72 Z" fill="#FFB21E" stroke="#FFB21E" stroke-width="2.4" stroke-linejoin="round"/><path d="M88 72 L102 72 L88 78 Z" fill="#F08C00" stroke="#F08C00" stroke-width="2.4" stroke-linejoin="round"/>
+<circle cx="72" cy="62" r="9.5" fill="#FFFFFF"/><circle cx="74.3" cy="62.5" r="5.5" fill="#16162A"/><circle cx="76.2" cy="60.2" r="1.9" fill="#FFFFFF"/>
+</svg>
