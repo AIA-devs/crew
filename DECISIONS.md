@@ -30,6 +30,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | Connectors | Per project (Claude Code cannot do it per thread): RVN keeps Slack and Figma, RECAPP keeps Figma, HeartBit keeps all for now. Set in `config/agents.json`. |
 | Thread names | `<Name> · Crew`, no date; a new context archives the thread it replaces. |
 | «Набери», archiving sub-agents | Several questions, or one that needs a conversation: one short «набери» naming the topics, the questions kept in memory; in his call the agent leads, one question at a time, and acts on each answer at once. One simple decision stays a card. Finished or stopped sub-agents: `crew sub done`/`stop`, then their T3 thread is archived. |
+| Rules from Claudopus (2026-12-01) | Taken into the agent rules. Sub-agents: change everything that goes with a change together; what the task needs to work where he uses it is part of the task; a screenshot counts only once looked at; a new test fails without the change; question the approach after two or three failed fixes; check free memory before heavy jobs. Super agents: a fresh sub-agent after repeated failed fixes; no «Позже» options on cards. Declined: a fresh-agent review of every change, and a rule to keep the rules through compaction. |
 
 ## v0 choices made during the build
 
