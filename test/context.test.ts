@@ -169,7 +169,7 @@ describe("new contexts", () => {
     assert.doesNotMatch(first, /Old memory files/);
     const run = app.fake.runs(thread)[0]!;
     assert.equal(app.store.send(run.runId)?.source, "andrei-text");
-    assert.ok(app.store.recentMessages("alpha", 10).some((m) => m.kind === "notice" && m.body.text === "Контекст обновлён из памяти"));
+    assert.ok(app.store.recentMessages("alpha", 10).some((m) => m.kind === "notice" && m.body.text === "Context refreshed from memory"));
     app.fake.reply(thread, "[[topic: mailing]]\nВ пятницу, как договорились.");
     await app.supervisor.poll();
     const shown = app.store.recentMessages("alpha", 20).filter((m) => m.kind === "text");
@@ -383,7 +383,7 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     const fresh = app.store.agent("alpha")!.current_thread_id!;
     assert.notEqual(fresh, alpha);
     assert.ok(userMessages(app, fresh)[0]!.endsWith("Now handle this message in this same turn:\n\n[Andrei · text]\nпока ты записываешь"));
-    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "notice" && /ошибк/.test(m.body.text)).length, 0, "the archived checkpoint is not an error");
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "notice" && /failed|Couldn’t/.test(m.body.text)).length, 0, "the archived checkpoint is not an error");
     assert.ok(app.store.events("checkpoint-ended").some((e) => (e.detail as { archived: boolean }).archived === true));
     app.fake.reply(fresh, "[[topic: t]]\nпонял");
     await app.supervisor.poll();

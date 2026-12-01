@@ -158,7 +158,7 @@ describe("voices per agent", () => {
     assert.equal(app.store.agent("alpha")!.voice_id, target);
     assert.deepEqual(app.store.events("voice")[0]!.detail, { voiceId: target });
     client.send({ t: "agent.voice", agentId: "alpha", voiceId: "no-such-voice" });
-    const notice = await client.find((frame) => frame.t === "message" && frame.message.kind === "notice" && frame.message.body.text === "Нет такого голоса.");
+    const notice = await client.find((frame) => frame.t === "message" && frame.message.kind === "notice" && frame.message.body.text === "No such voice.");
     assert.equal(notice.message.agentId, "alpha");
     assert.equal(app.store.agent("alpha")!.voice_id, target);
     watcher.socket.close();

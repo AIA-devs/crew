@@ -1,4 +1,4 @@
-const MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -33,11 +33,11 @@ export function dayLabel(iso: string, now: number): string {
   const t = parseTime(iso);
   if (t === null) return "";
   const diff = Math.round((startOfDay(now) - startOfDay(t)) / 86400000);
-  if (diff === 0) return "Сегодня";
-  if (diff === 1) return "Вчера";
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
   const d = new Date(t);
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}${sameYear ? "" : ` ${d.getFullYear()}`}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}${sameYear ? "" : `, ${d.getFullYear()}`}`;
 }
 
 export function duration(ms: number): string {
@@ -52,11 +52,22 @@ export function relativeShort(iso: string | null | undefined, now: number): stri
   const t = parseTime(iso);
   if (t === null) return "";
   const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 45) return "сейчас";
+  if (s < 45) return "now";
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} мин`;
+  if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} ч`;
+  if (h < 24) return `${h} h`;
   const d = new Date(t);
-  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+  return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
+}
+
+export function listTime(iso: string | null | undefined, now: number): string {
+  const t = parseTime(iso);
+  if (t === null) return "";
+  const diff = Math.round((startOfDay(now) - startOfDay(t)) / 86400000);
+  if (diff <= 0) return clock(iso as string);
+  if (diff === 1) return "Yesterday";
+  const d = new Date(t);
+  if (diff < 7) return d.toLocaleDateString("en-US", { weekday: "short" });
+  return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
 }

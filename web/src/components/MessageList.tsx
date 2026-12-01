@@ -1,108 +1,148 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { Session } from "../callSession.ts";
 import { callFromBody, type Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
-import type { AgentView, CallView, Message, TextBody } from "../types.ts";
-import { cls, t3Link } from "../util.ts";
+import type { AgentView, CallView, Message, Phase, TextBody } from "../types.ts";
+import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
-import { ChevronIcon, MicIcon, PhoneInIcon, PhoneOutIcon } from "./icons.tsx";
+import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, SparkleIcon } from "./icons.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
-function callStatusText(c: CallView, now: number): string {
+const PHASE_WORD: Record<Phase, string> = { listening: "is listening", thinking: "is thinking", speaking: "is speaking" };
+
+function callTitle(c: CallView): string {
+  if (c.status === "active" || c.status === "ringing") return c.status === "ringing" ? (c.direction === "in" ? "Calling…" : "Ringing") : "Call in progress";
+  if (c.status === "missed") return "Missed call";
+  if (c.status === "declined") return "Declined call";
+  return c.direction === "in" ? "Outgoing call" : "Incoming call";
+}
+
+function callStatus(c: CallView, now: number): string {
+  const start = parseTime(c.startedAt);
   switch (c.status) {
     case "ringing":
-      return "звонит…";
+      return "ringing…";
     case "active":
-      return "идёт сейчас";
+      return start !== null ? duration(now - start) : "now";
     case "missed":
-      return "пропущен";
     case "declined":
-      return "отклонён";
+      return clock(c.startedAt);
     default: {
-      const start = parseTime(c.startedAt);
       const end = parseTime(c.endedAt) ?? (start !== null ? now : null);
-      return start !== null && end !== null ? duration(end - start) : "завершён";
+      return start !== null && end !== null ? duration(end - start) : "ended";
     }
   }
 }
 
-function CallRow({ message, call, agentName, now }: { message: Message; call: CallView; agentName: string; now: number }) {
+function CallRow({ message, call, agentName, phase, now, enter }: { message: Message; call: CallView; agentName: string; phase: Phase | undefined; now: number; enter: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const live = call.status === "active" || call.status === "ringing";
+  const liveNow = useLiveNow(live, now);
   useEffect(() => {
-    if (open) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (open) box.current?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, [open]);
   const mine = call.direction === "in";
   const expandable = call.transcript.length > 0 || !!call.reason;
   const bad = call.status === "missed" || call.status === "declined";
+  const extra = live ? (phase ? `${agentName} ${PHASE_WORD[phase]}` : "") : bad ? (call.reason ?? "") : call.transcript.length > 0 ? "transcript" : "";
   return (
-    <div className={cls("row", mine ? "row-me" : "row-agent")} data-message={message.id}>
-      <div ref={box} className={cls("callrow", `callrow-${call.status}`, open && "is-open")} data-call={call.id}>
-        <button
-          type="button"
-          className="callrow-head"
-          onClick={() => expandable && setOpen((v) => !v)}
-          aria-expanded={expandable ? open : undefined}
-          disabled={!expandable}
-        >
-          <span className={cls("callrow-icon", bad && "is-bad")}>{mine ? <PhoneOutIcon size={18} /> : <PhoneInIcon size={18} />}</span>
+    <div className={cls("row", mine && !bad ? "row-me" : "row-agent", enter)} data-message={message.id}>
+      <div ref={box} className={cls("callrow", `callrow-${call.status}`, open && "is-open", live && "is-live")} data-call={call.id}>
+        <button type="button" className="callrow-head" onClick={() => expandable && setOpen((v) => !v)} aria-expanded={expandable ? open : undefined} disabled={!expandable}>
+          <span className={cls("callrow-icon", bad && "is-bad")}>{live ? <PhoneIcon size={18} /> : mine ? <PhoneOutIcon size={18} /> : <PhoneInIcon size={18} />}</span>
           <span className="callrow-text">
-            <span className="callrow-label">{mine ? "Исходящий звонок" : "Входящий звонок"}</span>
-            <span className={cls("callrow-status", bad && "is-bad")}>{callStatusText(call, now)}</span>
+            <span className="callrow-label">{callTitle(call)}</span>
+            <span className="callrow-meta">
+              <span className="callrow-status">{callStatus(call, liveNow)}</span>
+              {extra && <span className="callrow-extra"> · {extra}</span>}
+            </span>
           </span>
-          <time className="callrow-time" dateTime={call.startedAt}>
-            {clock(call.startedAt)}
-          </time>
-          {expandable && <ChevronIcon size={16} className="callrow-chev" />}
+          {expandable && <ChevronDownIcon size={16} className="callrow-chev" />}
         </button>
-        {open && (
-          <div className="callrow-body">
-            {call.reason && (
-              <p className="callrow-reason">
-                <span>Повод:</span> {call.reason}
-              </p>
-            )}
-            {call.transcript.map((l, i) => (
-              <p key={i} className={cls("tline", `tline-${l.who}`)}>
-                <span className="tline-who">{l.who === "andrei" ? "Ты" : agentName}</span>
-                <span className="tline-text">{l.text}</span>
-              </p>
-            ))}
-          </div>
-        )}
+        <div className="callrow-body-wrap" aria-hidden={!open}>
+          {open && (
+            <div className="callrow-body">
+              {call.reason && (
+                <p className="callrow-reason">
+                  <span>Reason:</span> {call.reason}
+                </p>
+              )}
+              {call.transcript.map((l, i) => (
+                <p key={i} className={cls("tline", `tline-${l.who}`)}>
+                  <span className="tline-who">{l.who === "andrei" ? "You" : agentName}</span>
+                  <span className="tline-text">{l.text}</span>
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function Notice({ message }: { message: Message }) {
+function useLiveNow(live: boolean, now: number): number {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const id = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [live]);
+  return live ? Math.max(tick, now) : now;
+}
+
+function Notice({ message, enter }: { message: Message; enter: string }) {
   const link = t3Link(message);
   return (
-    <div className={cls("notice", link !== null && "notice-t3")} data-message={message.id}>
+    <div className={cls("notice", link !== null && "notice-t3", enter)} data-message={message.id}>
+      {link !== null ? <AlertIcon size={12} strokeWidth={2} /> : <SparkleIcon size={12} />}
       <span className="notice-text">{linkify(String(message.body?.text ?? ""), `n${message.id}`)}</span>
       {link && (
         <a className="notice-btn" href={link} target="_blank" rel="noopener noreferrer">
-          Открыть в T3
+          Open in T3
         </a>
       )}
     </div>
   );
 }
 
-function TextBubble({ message }: { message: Message }) {
+const WAVE = [6, 10, 14, 8, 18, 22, 12, 16, 24, 20, 10, 14, 26, 18, 12, 8, 16, 22, 14, 10, 18, 12, 8, 14, 20, 16, 10, 6, 12, 8, 14, 10];
+
+function wave(seed: string, n: number): number[] {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  const shift = h % WAVE.length;
+  return Array.from({ length: n }, (_, i) => WAVE[(i + shift) % WAVE.length]);
+}
+
+function VoiceHead({ seed, label }: { seed: string; label: ReactNode }) {
+  return (
+    <span className="voice-head">
+      <span className="voice-icon" aria-hidden="true">
+        <MicIcon size={16} strokeWidth={2} />
+      </span>
+      <span className="voice-wave" aria-hidden="true">
+        {wave(seed, 28).map((h, i) => (
+          <i key={i} style={{ height: h }} />
+        ))}
+      </span>
+      <span className="via">{label}</span>
+    </span>
+  );
+}
+
+function TextBubble({ message, enter }: { message: Message; enter: string }) {
   const b = (message.body ?? { text: "" }) as TextBody;
   const mine = message.role === "andrei";
+  const voice = b.via === "voice";
   return (
-    <div className={cls("row", mine ? "row-me" : "row-agent")} data-message={message.id}>
-      <div className={cls("bubble", mine ? "bubble-me" : "bubble-agent")}>
-        {b.via === "voice" && (
-          <span className="via">
-            <MicIcon size={13} />
-            голосовое
-          </span>
-        )}
-        {mine ? <div className="plain">{b.text}</div> : <Markdown text={b.text ?? ""} />}
-        <time className="meta" dateTime={message.createdAt}>
+    <div className={cls("row", mine ? "row-me" : "row-agent", enter)} data-message={message.id}>
+      <div className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice")} title={clock(message.createdAt)}>
+        {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
+        {mine ? <div className={cls("plain", voice && "voice-text")}>{voice ? `«${b.text}»` : b.text}</div> : <Markdown text={b.text ?? ""} />}
+        <time className="meta sr-only" dateTime={message.createdAt}>
           {clock(message.createdAt)}
         </time>
       </div>
@@ -111,28 +151,21 @@ function TextBubble({ message }: { message: Message }) {
 }
 
 function pendingStatus(item: Outgoing, online: boolean): string {
-  if (item.ackedAt !== null) return item.kind === "voice" ? "распознаю…" : "доставлено";
-  if (item.sentAt === null && !online) return "ждёт связи…";
-  return "отправляется…";
+  if (item.ackedAt !== null) return item.kind === "voice" ? "recognizing…" : "delivered";
+  if (item.sentAt === null && !online) return "waiting for connection…";
+  return "sending…";
 }
 
-function PendingBubble({ item, online, onRetry }: { item: Outgoing; online: boolean; onRetry: (clientId: string) => void }) {
+function PendingBubble({ item, online, onRetry, enter }: { item: Outgoing; online: boolean; onRetry: (clientId: string) => void; enter: string }) {
   return (
-    <div className="row row-me" data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
-      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed")}>
-        {item.kind === "voice" ? (
-          <span className="via">
-            <MicIcon size={13} />
-            голосовое
-          </span>
-        ) : (
-          <div className="plain">{item.text}</div>
-        )}
+    <div className={cls("row row-me", enter)} data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
+      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice")}>
+        {item.kind === "voice" ? <VoiceHead seed={item.clientId} label="Voice" /> : <div className="plain">{item.text}</div>}
         {item.failed ? (
           <span className="meta meta-failed" role="alert">
-            {item.error ? `не доставлено: ${item.error}` : "не доставлено"} ·{" "}
+            {item.error ? `not delivered: ${item.error}` : "not delivered"} ·{" "}
             <button type="button" className="link-btn" onClick={() => onRetry(item.clientId)}>
-              Повторить
+              Retry
             </button>
           </span>
         ) : (
@@ -143,12 +176,39 @@ function PendingBubble({ item, online, onRetry }: { item: Outgoing; online: bool
   );
 }
 
+function Typing({ leaving }: { leaving: boolean }) {
+  return (
+    <div className={cls("row row-agent typing-row", leaving && "is-leaving")} aria-hidden="true">
+      <div className="typing">
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
+
+const TYPING_WINDOW = 10 * 60 * 1000;
+
+function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], inCall: boolean, now: number): boolean {
+  if (agent.status !== "working" || inCall) return false;
+  if (pending.some((p) => !p.failed)) return pending.some((p) => p.ackedAt !== null && p.kind === "text");
+  const last = shown[shown.length - 1];
+  if (!last) return false;
+  const fromAndrei = (last.role === "andrei" && last.kind === "text") || (last.kind === "question" && last.body?.status === "answered");
+  if (!fromAndrei) return false;
+  const at = parseTime(last.kind === "question" ? (last.body?.answeredAt ?? last.createdAt) : last.createdAt);
+  return at !== null && now - at < TYPING_WINDOW;
+}
+
 export function MessageList({
   agent,
   messages,
   outbox,
   calls,
   online,
+  session,
+  phase,
   onAnswer,
   onVoiceAnswer,
   onRetry,
@@ -160,6 +220,8 @@ export function MessageList({
   outbox: Outgoing[];
   calls: Record<string, CallView>;
   online: boolean;
+  session: Session | null;
+  phase: Phase | undefined;
   onAnswer: (questionId: string, value: string) => void;
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
   onRetry: (clientId: string) => void;
@@ -174,6 +236,7 @@ export function MessageList({
   };
   const shown = messages.filter((m) => !(m.kind === "text" && m.body?.via === "call"));
   const ref = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastAgent = useRef<string | null>(null);
   const seenMax = useRef(0);
@@ -182,12 +245,71 @@ export function MessageList({
   const last = messages[messages.length - 1];
   const lastSig = last ? `${last.id}:${JSON.stringify(last.body).length}` : "";
   const maxId = shown.reduce((n, m) => Math.max(n, m.id), 0);
+  const inCall = !!session && session.agentId === agent.id;
+  const typingWanted = wantsTyping(agent, shown, pending, inCall, Date.now());
+  const [typingLeaving, setTypingLeaving] = useState(false);
+  const [typingShown, setTypingShown] = useState(typingWanted);
+  useEffect(() => {
+    if (typingWanted) {
+      setTypingShown(true);
+      setTypingLeaving(false);
+      return;
+    }
+    if (!typingShown) return;
+    setTypingLeaving(true);
+    const t = setTimeout(() => {
+      setTypingShown(false);
+      setTypingLeaving(false);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [typingWanted]);
+
+  const born = useRef(new Map<string, number>());
+  const armedFor = useRef<string | null>(null);
+  const renderAt = performance.now();
+  const enter = (key: string, quiet = false): string => {
+    if (armedFor.current !== agent.id) return "";
+    let at = born.current.get(key);
+    if (at === undefined) {
+      at = quiet ? -Infinity : renderAt;
+      born.current.set(key, at);
+    }
+    return renderAt - at < 450 ? "msg-enter" : "";
+  };
 
   const topOf = (el: HTMLElement, id: number): number | null => {
-    const node = el.querySelector(`[data-message="${id}"]`);
+    const node = el.querySelector<HTMLElement>(`[data-message="${id}"]`);
     if (!node) return null;
-    return node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12;
+    let top = 0;
+    for (let n: HTMLElement | null = node; n && n !== el; n = n.offsetParent as HTMLElement | null) top += n.offsetTop;
+    return top - 12;
   };
+
+  const slide = () => {
+    const box = inner.current;
+    if (!box || prefersReducedMotion()) return;
+    const fresh = Array.from(box.querySelectorAll<HTMLElement>(":scope > .msg-enter"));
+    if (fresh.length === 0) return;
+    const h = fresh.reduce((n, el) => n + el.getBoundingClientRect().height + 8, 0);
+    if (h <= 0 || h > 600) return;
+    box.style.transition = "none";
+    box.style.transform = `translateY(${h}px)`;
+    void box.getBoundingClientRect();
+    box.style.transition = "transform 240ms var(--ease-enter)";
+    box.style.transform = "";
+  };
+
+  useLayoutEffect(() => {
+    if (armedFor.current !== agent.id) {
+      armedFor.current = agent.id;
+      born.current = new Map();
+      for (const m of shown) {
+        born.current.set(`m${m.id}`, -Infinity);
+        born.current.set(`d${dayKey(m.createdAt)}`, -Infinity);
+      }
+      for (const p of pending) born.current.set(`p${p.clientId}`, -Infinity);
+    }
+  });
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -209,6 +331,7 @@ export function MessageList({
       stick.current = true;
       setUnseen(null);
       el.scrollTop = bottom();
+      slide();
       return;
     }
     const firstOther = fresh.find((m) => m.role !== "andrei");
@@ -218,12 +341,30 @@ export function MessageList({
         return;
       }
       const top = topOf(el, firstOther.id);
-      el.scrollTop = top === null ? bottom() : Math.min(bottom(), Math.max(0, top));
+      const target = top === null ? bottom() : Math.min(bottom(), Math.max(0, top));
+      el.scrollTop = target;
       stick.current = el.scrollTop >= bottom() - 4;
+      if (stick.current) slide();
       return;
     }
-    if (stick.current) el.scrollTop = bottom();
-  }, [agent.id, maxId, lastSig, pending.length, scrollRequest]);
+    if (stick.current) {
+      el.scrollTop = bottom();
+      slide();
+    }
+  }, [agent.id, maxId, lastSig, pending.length, scrollRequest, typingShown]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const next = el.clientHeight;
+      if (next !== height && stick.current) el.scrollTop = el.scrollHeight - next;
+      height = next;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const onScroll = () => {
     const el = ref.current;
@@ -253,18 +394,21 @@ export function MessageList({
     if (dk !== lastDay) {
       lastDay = dk;
       items.push(
-        <div key={`d${dk}`} className="day-sep">
+        <div key={`d${dk}`} className={cls("day-sep", enter(`d${dk}`))}>
           <span>{dayLabel(m.createdAt, now)}</span>
         </div>
       );
     }
+    const key = `m${m.id}`;
+    const quiet = m.role === "andrei" && typeof m.body?.clientId === "string";
     if (m.kind === "notice" || m.role === "system") {
-      items.push(<Notice key={m.id} message={m} />);
+      items.push(<Notice key={m.id} message={m} enter={enter(key)} />);
     } else if (m.kind === "question") {
       items.push(
-        <div key={m.id} className="row row-card" data-message={m.id}>
+        <div key={m.id} className={cls("row row-card", enter(key))} data-message={m.id}>
           <QuestionCard
             message={m}
+            agentName={agent.name}
             pending={cardPending(m.body?.questionId)}
             online={online}
             onAnswer={(v) => onAnswer(m.body.questionId, v)}
@@ -276,31 +420,33 @@ export function MessageList({
     } else if (m.kind === "call") {
       const fromBody = callFromBody(m);
       const c = fromBody ? (calls[fromBody.id] ?? fromBody) : null;
-      if (c) items.push(<CallRow key={m.id} message={m} call={c} agentName={agent.name} now={now} />);
+      if (c) items.push(<CallRow key={m.id} message={m} call={c} agentName={agent.name} phase={session?.callId === c.id ? phase : undefined} now={now} enter={enter(key)} />);
     } else {
-      items.push(<TextBubble key={m.id} message={m} />);
+      items.push(<TextBubble key={m.id} message={m} enter={enter(key, quiet)} />);
     }
   }
-  for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} online={online} onRetry={onRetry} />);
+  for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} online={online} onRetry={onRetry} enter={enter(`p${p.clientId}`)} />);
+  if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} />);
 
   return (
     <div className="messages-wrap">
-      <div className="messages" ref={ref} onScroll={onScroll} role="log" aria-live="polite" aria-label={`Переписка с ${agent.name}`}>
+      <div className="messages" ref={ref} onScroll={onScroll} role="log" aria-live="polite" aria-label={`Conversation with ${agent.name}`}>
         {shown.length === 0 && pending.length === 0 ? (
           <div className="chat-intro">
-            <Avatar id={agent.id} name={agent.name} size={64} />
+            <Avatar id={agent.id} name={agent.name} size={72} />
             <p className="chat-intro-name">{agent.name}</p>
-            <p>Здесь будет переписка. Напиши, запиши голосовое или позвони.</p>
+            <p>Nothing here yet. Write, record a voice message or call.</p>
           </div>
         ) : (
-          <div className="messages-inner">{items}</div>
+          <div className="messages-inner" ref={inner}>
+            {items}
+          </div>
         )}
       </div>
-      {unseen !== null && (
-        <button type="button" className="jump-new" onClick={jump}>
-          ↓ новые сообщения
-        </button>
-      )}
+      <button type="button" className={cls("jump-new", unseen !== null && "is-on")} onClick={jump} aria-label="New messages" tabIndex={unseen !== null ? 0 : -1} aria-hidden={unseen === null}>
+        New messages
+        <ChevronDownIcon size={16} />
+      </button>
     </div>
   );
 }

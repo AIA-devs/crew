@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null };
-type AgentView = { id: string; name: string; status: string; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+type AgentView = { id: string; name: string; status: string; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
+type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
@@ -32,6 +33,13 @@ const TYPES: Record<string, string> = {
 };
 
 const T3 = "https://app.t3.codes/threads/env-mock";
+
+const VOICES: VoiceView[] = [
+  { id: "v-river", name: "River", gender: "neutral", description: "Relaxed, calm and neutral; speaks Russian too.", preview: "/voices/v-river/preview" },
+  { id: "v-artem", name: "Artem Lebedev", gender: "male", description: "Rich, calm and commanding Russian podcast voice.", preview: "/voices/v-artem/preview" },
+  { id: "v-kari", name: "Kari", gender: "female", description: "Young, warm and thoughtful; clear and natural Russian.", preview: "/voices/v-kari/preview" },
+  { id: "v-marina", name: "Marina", gender: "female", description: "Soft, gentle and warm with rich intonation.", preview: "/voices/v-marina/preview" }
+];
 
 function ago(minutes: number): string {
   return new Date(Date.now() - minutes * 60000).toISOString();
@@ -79,6 +87,7 @@ let bound = new Map<string, WebSocket>();
 let missedUnseen = new Map<string, number>();
 let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
+let previewLog: string[] = [];
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -113,6 +122,7 @@ function reset(): void {
   missedUnseen = new Map();
   t3Pending = new Map();
   stale = { ids: [], until: 0 };
+  previewLog = [];
   messages = [];
   calls = new Map();
   frames = [];
@@ -126,6 +136,7 @@ function reset(): void {
       attention: 2,
       contextTokens: 84210,
       model: "claude-opus-5-5",
+      voiceId: "v-river",
       link: `${T3}/rvn-main`,
       subagents: [
         { id: "t-rvn-1", title: "Миграция отчётов на новый API", state: "active", runStatus: "running", activity: "Прогоняю тесты отчётов после переноса эндпоинтов", activityAt: ago(3), link: `${T3}/t-rvn-1`, branch: "crew/rvn/reports-a1b2" },
@@ -143,17 +154,18 @@ function reset(): void {
       attention: 0,
       contextTokens: 31800,
       model: "claude-opus-5-5",
+      voiceId: "v-artem",
       link: `${T3}/hb-main`,
       subagents: [
         { id: "t-hb-1", title: "Экран онбординга", state: "active", runStatus: "running", activity: "Собираю экран выбора целей, осталось два состояния", activityAt: ago(1), link: `${T3}/t-hb-1`, branch: "crew/heartbit/onboarding-x9k2" },
         { id: "t-hb-2", title: "Пуш-уведомления iOS", state: "active", runStatus: "failed", activity: "Сборка упала: нет профиля подписи", activityAt: ago(42), link: `${T3}/t-hb-2`, branch: "crew/heartbit/push-77aa" }
       ]
     },
-    { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", link: `${T3}/recapp-main`, subagents: [] },
-    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", link: null, subagents: [] }
+    { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", voiceId: "v-kari", link: `${T3}/recapp-main`, subagents: [] },
+    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", voiceId: "v-marina", link: null, subagents: [] }
   ];
 
-  msg("rvn", "system", "notice", { text: "Контекст обновлён из памяти" }, 26 * 60);
+  msg("rvn", "system", "notice", { text: "Context refreshed from memory" }, 26 * 60);
   msg("rvn", "andrei", "text", { text: "Проверь, что с отчётами для бухгалтерии, и запусти миграцию, если всё готово", via: "voice" }, 25 * 60 + 50);
   msg(
     "rvn",
@@ -171,7 +183,7 @@ function reset(): void {
     ["andrei", "Хорошо, вечером покажи разницу в выгрузках."],
     ["agent", "Договорились, напишу, когда будет готово."]
   ]);
-  msg("rvn", "system", "notice", { text: "Саб-агент «Письмо клиенту по счёту» запущен" }, 120);
+  msg("rvn", "system", "notice", { text: "Sub-agent “Письмо клиенту по счёту” started" }, 120);
   msg(
     "rvn",
     "agent",
@@ -242,7 +254,7 @@ function reset(): void {
   callMsg("heartbit", "out", "declined", 30, 0, "Хотел показать экран онбординга", []);
   msg("heartbit", "agent", "text", { text: "Ок, позже. Продолжаю с пустым состоянием.", via: "text" }, 29);
 
-  msg("life", "system", "notice", { text: "Обновляю память — вернусь через минуту" }, 2);
+  msg("life", "system", "notice", { text: "Refreshing memory, back in a minute" }, 2);
 }
 
 reset();
@@ -407,7 +419,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       if (clientId) ack(ws, clientId);
       later(300, () => {
         if (config.voiceFail) {
-          post(agentId, "system", "notice", { text: "Голосовое сообщение не распознано: пустая запись", clientId: clientId || undefined });
+          post(agentId, "system", "notice", { text: "Couldn’t recognize the voice message. Try again.", clientId: clientId || undefined });
           return;
         }
         const text = transcribe(bytes);
@@ -418,6 +430,18 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
         }
         post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined });
       });
+      return;
+    }
+    case "agent.voice": {
+      const agent = agentById(agentId);
+      const voiceId = String(frame.voiceId ?? "");
+      if (!agent) return;
+      if (!VOICES.some((v) => v.id === voiceId)) {
+        post(agentId, "system", "notice", { text: "No such voice." });
+        return;
+      }
+      if (agent.voiceId === voiceId) return;
+      updateAgent(agentId, { voiceId });
       return;
     }
     case "read":
@@ -446,7 +470,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       if (!existing) phase(c.id, "listening");
       if (!existing && !ringing && config.ttsDown) {
         phase(c.id, "speaking");
-        broadcast({ t: "banner", level: "error", text: "Голос агента сейчас недоступен." });
+        broadcast({ t: "banner", level: "error", text: "The agent’s voice is unavailable right now." });
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
         phase(c.id, "listening");
@@ -522,6 +546,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
 
 async function control(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   if (path === "/__mock/frames") return json(res, 200, frames);
+  if (path === "/__mock/previews") return json(res, 200, previewLog);
   if (path === "/__mock/ignored") return json(res, 200, ignored);
   if (req.method !== "POST") return json(res, 405, { error: "POST only" });
   const body = await readBody(req);
@@ -545,7 +570,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
         c.endedAt = new Date().toISOString();
         missedUnseen.set(c.agentId, (missedUnseen.get(c.agentId) ?? 0) + 1);
         saveCall(c);
-        if (c.reason) post(c.agentId, "agent", "text", { text: `Не дозвонился: ${c.reason}`, via: "event", urgent: true });
+        if (c.reason) post(c.agentId, "agent", "text", { text: `Missed call. Reason: ${c.reason}`, via: "event", urgent: true });
         updateAgent(c.agentId, { status: "waiting-for-you" });
       });
       return json(res, 200, c);
@@ -583,7 +608,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       const name = agentById(agentId)?.name ?? agentId;
       t3Pending.set(agentId, (t3Pending.get(agentId) ?? 0) + 1);
       const m = post(agentId, "system", "notice", {
-        text: body.text ?? `${name} ждёт ответа в T3: вопрос`,
+        text: body.text ?? `${name} is waiting in T3: a question`,
         t3Request: { kind: body.kind ?? "user_input", link: body.link ?? `${T3}/${agentId}-main` }
       });
       refresh(agentId);
@@ -651,6 +676,14 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/healthz") return json(res, 200, { ok: true });
+  const voice = /^\/voices\/([^/]+)\/preview$/.exec(path);
+  if (voice) {
+    const known = VOICES.some((v) => v.id === voice[1]);
+    previewLog.push(`${voice[1]}:${url.searchParams.get("lang") ?? "ru"}`);
+    res.writeHead(known ? 200 : 404, { "content-type": known ? "audio/mpeg" : "text/plain", "cache-control": "no-store" });
+    res.end(known ? silenceMp3(1200) : "unknown voice");
+    return;
+  }
   void serveStatic(res, path);
 });
 
@@ -669,6 +702,7 @@ server.on("upgrade", (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => {
     clients.add(ws);
     send(ws, snapshot());
+    send(ws, { t: "voices", voices: VOICES });
     if (Date.now() < stale.until) {
       for (const id of stale.ids) {
         const c = calls.get(id);

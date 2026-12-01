@@ -1,3 +1,4 @@
+import { meterStream } from "./level.ts";
 import { closeMicrophone, openMicrophone } from "./microphone.ts";
 
 export type VoiceMessage = { stop(): Promise<{ data: ArrayBuffer; mime: string }>; cancel(): void };
@@ -9,7 +10,7 @@ function pickMime(): string | undefined {
   return PREFERRED.find((mime) => MediaRecorder.isTypeSupported(mime));
 }
 
-export async function startVoiceMessage(): Promise<VoiceMessage> {
+export async function startVoiceMessage(opts: { onLevel?: (level: number) => void } = {}): Promise<VoiceMessage> {
   const wanted = pickMime();
   const stream = await openMicrophone();
   let recorder: MediaRecorder;
@@ -24,11 +25,13 @@ export async function startVoiceMessage(): Promise<VoiceMessage> {
     if (event.data.size > 0) chunks.push(event.data);
   };
   recorder.start(250);
+  const stopMeter = opts.onLevel ? meterStream(stream, opts.onLevel) : () => {};
   let finished = false;
   return {
     stop() {
       if (finished) return Promise.reject(new Error("The voice message is already finished"));
       finished = true;
+      stopMeter();
       return new Promise((resolve, reject) => {
         recorder.onstop = async () => {
           closeMicrophone(stream);
@@ -51,6 +54,7 @@ export async function startVoiceMessage(): Promise<VoiceMessage> {
     cancel() {
       if (finished) return;
       finished = true;
+      stopMeter();
       recorder.ondataavailable = null;
       recorder.onstop = null;
       if (recorder.state !== "inactive") recorder.stop();

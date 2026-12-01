@@ -1,39 +1,42 @@
 export const TEXT = {
-  refreshed: "Контекст обновлён из памяти",
-  refreshFailed: "Не получилось обновить контекст агента. Crew попробует ещё раз.",
-  refreshFailedBanner: (name: string) => `${name}: не получается обновить контекст, Crew пробует снова.`,
-  notDeliveredYet: "Сообщение пока не дошло до агента. Crew отправит его ещё раз.",
-  notDelivered: "Сообщение так и не дошло до агента. Отправь его ещё раз.",
-  t3Unreadable: "Crew не может прочитать данные T3, статусы агентов могут отставать.",
-  t3NotAccepting: "T3 сейчас не принимает сообщения. Crew повторит отправку.",
-  t3NotStarting: "T3 сейчас не запускает новые треды.",
-  t3NotAnswering: "T3 не отвечает на команды Crew.",
-  runFailed: "Ход агента оборвался с ошибкой.",
-  runInterrupted: "Ход агента прерван.",
-  runStopped: "Ход агента остановлен вручную в T3.",
-  resent: (cancelled: boolean) => `Ход агента ${cancelled ? "отменён" : "прерван"}. Crew отправил последнее сообщение ещё раз.`,
-  voiceNotRecognized: "Не получилось распознать голосовое сообщение. Попробуй ещё раз.",
-  voiceSilent: "В голосовом сообщении не слышно речи.",
-  voiceKeyMissing: "Голос недоступен: на сервере нет ключа ElevenLabs.",
-  actionFailed: "Не получилось выполнить действие. Попробуй ещё раз.",
-  subStarted: (title: string) => `Запущен саб-агент «${title}»`,
-  subQueued: (title: string) => `Саб-агент «${title}» ждёт очереди: уже работают три.`,
-  subDone: (title: string) => `Саб-агент «${title}» завершён`,
-  subStopped: (title: string) => `Саб-агент «${title}» остановлен`,
-  subActive: (title: string) => `Саб-агент «${title}» снова активен`,
-  blocked: (name: string, kind: string) => `${name} ждёт ответа в T3: ${kind === "user_input" ? "вопрос" : kind === "command" ? "подтверждение команды" : "действие"}`,
-  missedCall: (reason: string) => (reason ? `Пропущенный звонок. Причина: ${reason}` : "Пропущенный звонок."),
-  closedByAgent: "Закрыто агентом: ответ получен в чате.",
+  refreshed: "Context refreshed from memory",
+  refreshFailed: "Couldn’t refresh the agent’s context. Crew will try again.",
+  refreshFailedBanner: (name: string) => `${name}: can’t refresh the context, Crew keeps trying.`,
+  notDeliveredYet: "The message hasn’t reached the agent yet. Crew will send it again.",
+  notDelivered: "The message never reached the agent. Send it again.",
+  t3Unreadable: "Crew can’t read T3 data, agent statuses may lag behind.",
+  t3NotAccepting: "T3 isn’t accepting messages right now. Crew will retry.",
+  t3NotStarting: "T3 isn’t starting new threads right now.",
+  t3NotAnswering: "T3 isn’t answering Crew’s commands.",
+  runFailed: "The agent’s turn failed.",
+  runInterrupted: "The agent’s turn was interrupted.",
+  runStopped: "The agent’s turn was stopped by hand in T3.",
+  resent: (cancelled: boolean) => `The agent’s turn was ${cancelled ? "cancelled" : "interrupted"}. Crew sent the last message again.`,
+  voiceNotRecognized: "Couldn’t recognize the voice message. Try again.",
+  voiceSilent: "No speech in the voice message.",
+  voiceKeyMissing: "Voice is unavailable: the server has no ElevenLabs key.",
+  actionFailed: "Something went wrong. Try again.",
+  subStarted: (title: string) => `Sub-agent “${title}” started`,
+  subQueued: (title: string) => `Sub-agent “${title}” queued: three are already running.`,
+  subDone: (title: string) => `Sub-agent “${title}” finished`,
+  subStopped: (title: string) => `Sub-agent “${title}” stopped`,
+  subActive: (title: string) => `Sub-agent “${title}” is active again`,
+  blocked: (name: string, kind: string) => `${name} is waiting in T3: ${kind === "user_input" ? "a question" : kind === "command" ? "a command to approve" : "an action"}`,
+  missedCall: (reason: string) => (reason ? `Missed call. Reason: ${reason}` : "Missed call."),
+  closedByAgent: "Closed by the agent: answered in the chat.",
+  speechNotRecognized: "Speech isn’t being recognized in this call.",
+  agentVoiceDown: "The agent’s voice is unavailable right now.",
+  callCut: " … (interrupted)",
 } as const;
 
 export const INTAKE_ERRORS = {
-  unknownAgent: "Нет такого агента.",
-  emptyMessage: "Пустое сообщение.",
-  noQuestion: "Этот вопрос не найден.",
-  emptyAnswer: "Пустой ответ.",
-  noAudio: "Запись пустая.",
-  noCalls: "Звонки сейчас недоступны.",
-  unknownVoice: "Нет такого голоса.",
+  unknownAgent: "No such agent.",
+  emptyMessage: "The message is empty.",
+  noQuestion: "This question wasn’t found.",
+  emptyAnswer: "The answer is empty.",
+  noAudio: "The recording is empty.",
+  noCalls: "Calls aren’t available right now.",
+  unknownVoice: "No such voice.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [
@@ -44,8 +47,10 @@ const KNOWN: [RegExp, string][] = [
   [/^empty answer/, INTAKE_ERRORS.emptyAnswer],
 ];
 
+const HUMAN = new Set<string>([...Object.values(INTAKE_ERRORS), ...(Object.values(TEXT) as unknown[]).filter((value): value is string => typeof value === "string")]);
+
 export function humanError(message: string): string {
-  if (/[а-яё]/i.test(message) && !/[a-z]{4,}/.test(message.replace(/Crew|T3/g, ""))) return message;
+  if (HUMAN.has(message)) return message;
   for (const [pattern, text] of KNOWN) if (pattern.test(message)) return text;
   return TEXT.actionFailed;
 }

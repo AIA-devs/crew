@@ -73,7 +73,7 @@ describe("Subagents", () => {
     assert.equal(row.state, "active");
     assert.equal(row.agent_id, "alpha");
     assert.equal(row.link, app.fake.link(started.threadId));
-    assert.ok(app.store.recentMessages("alpha", 20).some((m) => m.kind === "notice" && m.body.text === "Запущен саб-агент «Новый экран»"));
+    assert.ok(app.store.recentMessages("alpha", 20).some((m) => m.kind === "notice" && m.body.text === "Sub-agent “Новый экран” started"));
   });
 
   test("start: --base wins, --no-worktree and worktrees:false start without a worktree", async () => {
@@ -104,7 +104,7 @@ describe("Subagents", () => {
     await boot(app);
     app.fake.failNextStart = "t3 thread start failed (exit 1): project not found";
     await assert.rejects(app.subs.start("alpha", { title: "t", brief: "b" }), (error: Error & { status?: number }) => error.status === 502 && /project not found/.test(error.message));
-    assert.equal(app.hub.bannerFrame().text, "T3 сейчас не запускает новые треды.");
+    assert.equal(app.hub.bannerFrame().text, "T3 isn’t starting new threads right now.");
   });
 
   test("resolve by unique prefix, send, show, done, stop", async () => {

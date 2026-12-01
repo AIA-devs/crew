@@ -4,29 +4,75 @@ import { duration } from "../time.ts";
 import { useNow } from "../useNow.ts";
 import { cls } from "../util.ts";
 import { recorder, useRecorder } from "../voiceRecorder.ts";
-import { CloseIcon, MicIcon, PhoneIcon, SendIcon } from "./icons.tsx";
+import { ArrowUpIcon, CloseIcon, MicIcon, PhoneIcon } from "./icons.tsx";
 
 const drafts = new Map<string, string>();
+let focusHandled = 0;
+const BARS = 90;
 
 export function RecTimer({ since }: { since: number | null }) {
   const now = useNow(250);
   return <span className="rec-time">{since === null ? "0:00" : duration(now - since)}</span>;
 }
 
+export function LevelBars({ active, count = BARS }: { active: boolean; count?: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const bars = Array.from(el.children) as HTMLElement[];
+    const reset = () => {
+      for (const b of bars) {
+        b.style.height = "";
+        b.classList.remove("on");
+      }
+    };
+    if (!active) {
+      reset();
+      return;
+    }
+    const heights: number[] = bars.map(() => 0);
+    const off = recorder.subscribeLevel((level) => {
+      heights.shift();
+      heights.push(Math.max(3, Math.round(3 + level * 21)));
+      for (let i = 0; i < bars.length; i++) {
+        const h = heights[i];
+        bars[i].style.height = h ? `${h}px` : "";
+        bars[i].classList.toggle("on", h > 0);
+      }
+    });
+    return () => {
+      off();
+      reset();
+    };
+  }, [active]);
+  return (
+    <div className="levels" ref={box} aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <i key={i} />
+      ))}
+    </div>
+  );
+}
+
 export function Composer({
   agentId,
   agentName,
+  showCall,
   callDisabled,
+  focusRequest,
   onSend,
   onVoice,
   onCall
 }: {
   agentId: string;
   agentName: string;
+  showCall: boolean;
   callDisabled: boolean;
+  focusRequest: number;
   onSend: (text: string) => void;
   onVoice: (data: ArrayBuffer, mime: string) => void;
-  onCall: () => void;
+  onCall: (from: Element | null) => void;
 }) {
   const [text, setTextState] = useState(() => drafts.get(agentId) ?? "");
   const rec = useRecorder();
@@ -47,9 +93,15 @@ export function Composer({
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [text, mine]);
+  }, [text]);
 
   useEffect(() => () => recorder.cancel(owner), [owner]);
+
+  useEffect(() => {
+    if (focusRequest <= focusHandled) return;
+    focusHandled = focusRequest;
+    ta.current?.focus();
+  }, [focusRequest]);
 
   const send = () => {
     const t = text.trim();
@@ -69,61 +121,86 @@ export function Composer({
   };
 
   const hasText = text.trim().length > 0;
+  const phone = !showCall;
+
+  const micButton = (
+    <button
+      type="button"
+      className={cls("round-btn", phone ? "mic-btn soft" : "mic-btn")}
+      onClick={startRec}
+      disabled={!!session || !!mine}
+      aria-label="Record a voice message"
+      title="Record a voice message"
+      tabIndex={hasText || mine ? -1 : 0}
+    >
+      <MicIcon size={20} strokeWidth={phone ? 2 : 1.8} />
+    </button>
+  );
+  const sendButton = (
+    <button type="button" className="round-btn send-btn" onClick={send} aria-label="Send" title="Send (Enter)" tabIndex={hasText && !mine ? 0 : -1}>
+      <ArrowUpIcon size={18} />
+    </button>
+  );
 
   return (
-    <div className={cls("composer", mine && "is-recording")}>
-      {mine ? (
-        <div className="recording" role="status">
-          <button type="button" className="icon-btn" onClick={() => recorder.cancel(owner)} aria-label="Отменить запись" title="Отменить">
-            <CloseIcon />
-          </button>
-          <span className="rec-dot" aria-hidden="true" />
-          <RecTimer since={mine.since} />
-          <span className="rec-hint">{mine.since === null ? "Включаю микрофон…" : "Идёт запись · нажми ещё раз, чтобы отправить"}</span>
+    <div className="composer-wrap">
+      <div className={cls("composer", mine && "is-recording", hasText && "has-text", phone && "composer-phone")} data-state={mine ? "rec" : hasText ? "text" : "empty"}>
+        <div className="field">
+          <div className="lay lay-empty" inert={!!mine}>
+            <textarea
+              ref={ta}
+              className="composer-input"
+              rows={1}
+              value={text}
+              placeholder={phone ? "Message" : `Message ${agentName}`}
+              aria-label={`Message ${agentName}`}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            {!phone && (
+              <span className="swap">
+                {micButton}
+                {sendButton}
+              </span>
+            )}
+          </div>
+          <div className="lay lay-rec recording" role="status" aria-hidden={!mine} inert={!mine}>
+            <button type="button" className="round-btn cancel-btn" onClick={() => recorder.cancel(owner)} aria-label="Cancel recording" title="Cancel">
+              <CloseIcon size={16} />
+            </button>
+            <span className="rec-dot" aria-hidden="true" />
+            <RecTimer since={mine?.since ?? null} />
+            {mine?.since === null && <span className="rec-hint">Turning on the microphone…</span>}
+            <LevelBars active={!!mine && mine.since !== null} />
+            <button type="button" className="round-btn send-btn" onClick={() => void stopRec()} disabled={!mine || mine.since === null} aria-label="Send voice message" title="Send voice message">
+              <ArrowUpIcon size={18} />
+            </button>
+          </div>
         </div>
-      ) : (
-        <textarea
-          ref={ta}
-          className="composer-input"
-          rows={1}
-          value={text}
-          placeholder={`Сообщение для ${agentName}`}
-          aria-label={`Сообщение для ${agentName}`}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-      )}
-      {hasText && !mine ? (
-        <button type="button" className="action-btn send-btn" onClick={send} aria-label="Отправить" title="Отправить (Enter)">
-          <SendIcon />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={cls("action-btn mic-btn", mine && "is-recording")}
-          onClick={mine ? () => void stopRec() : startRec}
-          disabled={!!session || (!!mine && mine.since === null)}
-          aria-label={mine ? "Отправить голосовое" : "Записать голосовое"}
-          title={mine ? "Отправить голосовое" : "Записать голосовое"}
-        >
-          {mine ? <SendIcon /> : <MicIcon />}
-        </button>
-      )}
-      <button
-        type="button"
-        className="call-btn"
-        onClick={onCall}
-        disabled={callDisabled || !!rec}
-        aria-label={`Позвонить ${agentName}`}
-        title={rec ? "Сначала закончи запись голосового" : `Позвонить ${agentName}`}
-      >
-        <PhoneIcon />
-      </button>
+        {phone && (
+          <span className="swap swap-out">
+            {micButton}
+            {sendButton}
+          </span>
+        )}
+        {showCall && (
+          <button
+            type="button"
+            className="call-btn"
+            onClick={(e) => onCall(e.currentTarget)}
+            disabled={callDisabled || !!rec}
+            aria-label={`Call ${agentName}`}
+            title={rec ? "Finish the voice message first" : `Call ${agentName}`}
+          >
+            <PhoneIcon size={20} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

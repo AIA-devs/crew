@@ -40,12 +40,12 @@ test("a short word said over the greeting is heard as a normal utterance and sto
   test.setTimeout(90_000);
   await request.post("/__mock/config", { data: { callReplies: false, greetingMs: 40000 } });
   await open(page, "#/rvn");
-  await page.getByRole("button", { name: "Позвонить RVN" }).click();
-  const dialog = page.getByRole("dialog", { name: "Звонок: RVN" });
-  await expect(dialog.locator(".call-phase-label")).toHaveText("говорю");
+  await page.getByRole("button", { name: "Call RVN" }).click();
+  const dialog = page.getByRole("dialog", { name: "Call with RVN" });
+  await expect(dialog.locator(".call-phase-label")).toHaveText("speaking");
   const utter = await expectFrame(request, { t: "call.utterance", mime: "audio/wav" }, 40_000);
   expect(utter.binarySize).toBeGreaterThan(8000);
   await expectFrame(request, { t: "call.bargein", callId: utter.callId as string }, 5_000);
   await expect(dialog.locator(".call-transcript")).toContainText("тестовая фраза");
-  await dialog.getByRole("button", { name: "Завершить звонок" }).click();
+  await dialog.getByRole("button", { name: "End call" }).click();
 });

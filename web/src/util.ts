@@ -5,31 +5,46 @@ export function cls(...parts: (string | false | null | undefined)[]): string {
 }
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
-  idle: "тихо",
-  working: "работает",
-  "waiting-for-you": "ждёт тебя",
-  refreshing: "обновляет память",
-  error: "ошибка"
+  idle: "idle",
+  working: "working",
+  "waiting-for-you": "waiting for you",
+  refreshing: "refreshing memory",
+  error: "error"
 };
 
 export function statusLabel(status: string): string {
   return (STATUS_LABEL as Record<string, string>)[status] ?? status;
 }
 
-export function plural(n: number, one: string, few: string, many: string): string {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
-export type SubTone = "run" | "idle" | "fail" | "warn" | "done" | "stopped" | "queued";
+export type Dot = "wait" | "work" | "quiet" | "call" | "error" | "refresh";
 
-export function subTone(s: SubView): SubTone {
+export function agentDot(a: AgentView, inCall: boolean): Dot {
+  if (inCall) return "call";
+  switch (a.status) {
+    case "waiting-for-you":
+      return "wait";
+    case "working":
+      return "work";
+    case "error":
+      return "error";
+    case "refreshing":
+      return "refresh";
+    default:
+      return "quiet";
+  }
+}
+
+export type SubTone = "wait" | "run" | "idle" | "fail" | "warn" | "done" | "stopped" | "queued";
+
+export function subTone(s: SubView, waiting = false): SubTone {
   if (s.state === "done") return "done";
   if (s.state === "stopped") return "stopped";
   if (s.state === "queued") return "queued";
+  if (waiting) return "wait";
   const r = s.runStatus;
   if (!r || r === "completed") return "idle";
   if (r === "failed") return "fail";
@@ -38,14 +53,31 @@ export function subTone(s: SubView): SubTone {
 }
 
 export const SUB_LABEL: Record<SubTone, string> = {
-  run: "работает",
-  idle: "ждёт",
-  fail: "ошибка",
-  warn: "прерван",
-  done: "готово",
-  stopped: "остановлен",
-  queued: "в очереди"
+  wait: "needs you",
+  run: "working",
+  idle: "idle",
+  fail: "failed",
+  warn: "interrupted",
+  done: "done",
+  stopped: "stopped",
+  queued: "queued"
 };
+
+function norm(s: unknown): string {
+  return typeof s === "string" ? s.trim().toLowerCase().replace(/\s+/g, " ") : "";
+}
+
+export function waitingSubs(agent: AgentView, messages: Message[]): Set<string> {
+  const open = messages.filter((m) => m.kind === "question" && m.body?.status === "open");
+  const out = new Set<string>();
+  if (open.length === 0) return out;
+  for (const s of agent.subagents ?? []) {
+    if (s.state !== "active") continue;
+    const hit = open.some((m) => (m.topic && s.task && m.topic === s.task) || (norm(m.body?.task) !== "" && norm(m.body?.task) === norm(s.title)));
+    if (hit) out.add(s.id);
+  }
+  return out;
+}
 
 export function safeUrl(url: string | null | undefined): string | undefined {
   return url && /^https?:\/\//i.test(url) ? url : undefined;
@@ -73,8 +105,8 @@ export function modelLabel(model: string): string {
 
 export function tokensLabel(n: number | null): string | null {
   if (n === null || n === undefined) return null;
-  if (n >= 1000) return `${Math.round(n / 1000)} тыс. токенов`;
-  return `${n} токенов`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k tokens`;
+  return `${n} tokens`;
 }
 
 export function attentionOf(a: AgentView): number {
@@ -88,7 +120,7 @@ export function t3Link(m: Message): string | null {
   return safeUrl(typeof r.link === "string" ? r.link : null) ?? "";
 }
 
-const CALL_BANNER = /голос|речь|распозна|звонк/i;
+const CALL_BANNER = /voice|speech|recogni|\bcalls?\b|голос|речь|распозна|звонк/i;
 
 export function splitBanner(text: string): { call: string[]; other: string[] } {
   const parts = text
@@ -96,4 +128,13 @@ export function splitBanner(text: string): { call: string[]; other: string[] } {
     .map((p) => p.trim())
     .filter(Boolean);
   return { call: parts.filter((p) => CALL_BANNER.test(p)), other: parts.filter((p) => !CALL_BANNER.test(p)) };
+}
+
+export function isYesAnswer(answer: string | undefined): boolean {
+  const a = (answer ?? "").trim();
+  return !a || /^yes$/i.test(a) || /^да\s*[—-]\s*принимаю рекомендацию/i.test(a) || /^yes\s*[—-]\s*(i )?accept/i.test(a);
+}
+
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

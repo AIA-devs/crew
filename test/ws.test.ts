@@ -207,7 +207,7 @@ describe("WebSocket protocol", () => {
     assert.deepEqual(banner, { t: "banner", level: "error", text: "База T3 не читается: locked" });
     client.send({ t: "send", agentId: "nobody", text: "x" });
     client.send({ t: "answer", agentId: "alpha", questionId: "q999", value: "yes" });
-    await client.find((f) => f.t === "message" && f.message.kind === "notice" && f.message.body.text === "Этот вопрос не найден.");
+    await client.find((f) => f.t === "message" && f.message.kind === "notice" && f.message.body.text === "This question wasn’t found.");
     app.hub.setBanner("t3db", "error", null);
     await client.find((f) => f.t === "banner" && f.text === "");
   });

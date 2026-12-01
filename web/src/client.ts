@@ -1,4 +1,4 @@
-import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ServerFrame } from "./types.ts";
+import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ServerFrame, VoiceView } from "./types.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
@@ -21,6 +21,7 @@ export type State = {
   conn: ConnState;
   ready: boolean;
   agents: AgentView[];
+  voices: VoiceView[];
   messages: Record<string, Message[]>;
   calls: Record<string, CallView>;
   phases: Record<string, Phase>;
@@ -174,6 +175,7 @@ export class CrewClient {
     conn: "connecting",
     ready: false,
     agents: [],
+    voices: [],
     messages: {},
     calls: {},
     phases: {},
@@ -477,6 +479,10 @@ export class CrewClient {
     this.add(fresh, { frame, binary: payload.binary }, true);
   }
 
+  setVoice(agentId: string, voiceId: string): boolean {
+    return this.rawSend({ t: "agent.voice", agentId, voiceId });
+  }
+
   markRead(agentId: string): void {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
   }
@@ -560,6 +566,9 @@ export class CrewClient {
     switch (frame.t) {
       case "snapshot":
         this.applySnapshot(frame.agents ?? [], frame.messages ?? {});
+        return;
+      case "voices":
+        this.set({ voices: Array.isArray(frame.voices) ? frame.voices.filter((v) => v && typeof v.id === "string") : [] });
         return;
       case "version":
         this.newerWeb = frame.web !== ownBundle() && ownBundle() !== null ? frame.web : null;

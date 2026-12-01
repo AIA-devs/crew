@@ -6,7 +6,7 @@ trackPage(test);
 test.use({ viewport: { width: 1280, height: 860 } });
 
 async function say(page: Page, agentName: string, text: string): Promise<void> {
-  const input = page.getByRole("textbox", { name: `Сообщение для ${agentName}` });
+  const input = page.getByRole("textbox", { name: `Message ${agentName}` });
   await input.fill(text);
   await input.press("Enter");
 }
@@ -31,7 +31,7 @@ test("a message sent over a dead socket stays visible and is re-sent and acked a
   expect((await frames(request)).some((f) => f.t === "send" && f.clientId !== lost?.clientId)).toBe(false);
 });
 
-test("without an ack for 45 s the bubble keeps the text with «не доставлено · Повторить», and Повторить delivers it", async ({ page, request }) => {
+test("without an ack for 45 s the bubble keeps the text with «not delivered · Retry», and Retry delivers it", async ({ page, request }) => {
   await page.clock.install();
   await open(page, "#/heartbit");
   await request.post("/__mock/config", { data: { dropNext: 1 } });
@@ -42,24 +42,24 @@ test("without an ack for 45 s the bubble keeps the text with «не достав
   await page.clock.fastForward("00:46");
   await expect(bubble).toHaveAttribute("data-state", "failed");
   await expect(bubble).toContainText("Потерянное сообщение");
-  await expect(bubble).toContainText("не доставлено");
+  await expect(bubble).toContainText("not delivered");
   await shot(page, "desktop-light-failed");
-  await bubble.getByRole("button", { name: "Повторить" }).click();
+  await bubble.getByRole("button", { name: "Retry" }).click();
   const lost = (await ignoredFrames(request)).find((f) => f.t === "send");
   await expectFrame(request, { t: "send", clientId: lost?.clientId as string });
   await expect(page.locator("[data-pending]")).toHaveCount(0);
   await expect(page.locator(".bubble-me").last()).toContainText("Потерянное сообщение");
 });
 
-test("an ack with an error marks the message undelivered and Повторить re-sends it under a new clientId", async ({ page, request }) => {
+test("an ack with an error marks the message undelivered and Retry re-sends it under a new clientId", async ({ page, request }) => {
   await open(page, "#/heartbit");
   await request.post("/__mock/config", { data: { rejectNext: "агент перезапускается" } });
   await say(page, "HeartBit", "Отклонённое сообщение");
   const bubble = page.locator("[data-pending]");
   await expect(bubble).toHaveAttribute("data-state", "failed");
-  await expect(bubble).toContainText("не доставлено: агент перезапускается");
+  await expect(bubble).toContainText("not delivered: агент перезапускается");
   const first = await expectFrame(request, { t: "send", text: "Отклонённое сообщение" });
-  await bubble.getByRole("button", { name: "Повторить" }).click();
+  await bubble.getByRole("button", { name: "Retry" }).click();
   await expect(page.locator("[data-pending]")).toHaveCount(0);
   await expect(page.locator(".bubble-me").last()).toContainText("Отклонённое сообщение");
   const sends = (await frames(request)).filter((f) => f.t === "send");
@@ -72,9 +72,9 @@ test("a message typed offline survives a reload and is delivered once when the c
   await request.post("/__mock/offline", { data: { on: true } });
   await expect(page.locator(".conn")).not.toHaveAttribute("data-conn", "open");
   await say(page, "HeartBit", "Написал без связи");
-  await expect(page.locator("[data-pending]")).toContainText("ждёт связи");
+  await expect(page.locator("[data-pending]")).toContainText("waiting for connection");
   await page.reload();
-  await expect(page.locator(".chat-placeholder")).toContainText("Подключаюсь");
+  await expect(page.locator(".chat-placeholder")).toContainText("Connecting");
   const kept = await page.evaluate(() =>
     Object.keys(localStorage)
       .filter((k) => k.startsWith("crew.outbox."))
@@ -100,10 +100,10 @@ test("an answer given offline keeps the card busy and is sent exactly once", asy
   await request.post("/__mock/offline", { data: { on: true } });
   await expect(page.locator(".conn")).not.toHaveAttribute("data-conn", "open");
   const card = page.locator('[data-question="q2"]');
-  await card.getByRole("button", { name: /^Да — / }).click();
+  await card.getByRole("button", { name: /^Yes — / }).click();
   await expect(card).toHaveClass(/is-busy/);
-  await expect(card.locator(".qcard-sending")).toContainText("Ответ «Да» ждёт связи");
-  await expect(card.getByRole("button", { name: /^Да — / })).toBeDisabled();
+  await expect(card.locator(".qcard-sending")).toContainText("Answer “Yes” will be sent when the connection is back");
+  await expect(card.getByRole("button", { name: /^Yes — / })).toBeDisabled();
   await page.waitForTimeout(1500);
   await expect(card).toHaveClass(/is-busy/);
   await request.post("/__mock/offline", { data: { on: false } });
@@ -122,12 +122,12 @@ test("an answer given offline keeps the card busy and is sent exactly once", asy
 test("a card can be answered by voice with questionId", async ({ page, request }) => {
   await open(page, "#/rvn");
   const card = page.locator('[data-question="q2"]');
-  await card.getByRole("button", { name: "Ответить голосом" }).click();
+  await card.getByRole("button", { name: "Answer by voice" }).click();
   await expect(card.locator(".qcard-recording")).toBeVisible();
-  await expect(card.getByRole("button", { name: /^Да — / })).toBeDisabled();
+  await expect(card.getByRole("button", { name: /^Yes — / })).toBeDisabled();
   await page.waitForTimeout(1200);
   await shot(page, "desktop-light-voice-answer");
-  await card.getByRole("button", { name: "Отправить голосовой ответ" }).click();
+  await card.getByRole("button", { name: "Send voice answer" }).click();
   const f = await expectFrame(request, { t: "voice.message", agentId: "rvn", questionId: "q2" });
   expect(typeof f.clientId).toBe("string");
   expect(f.binarySize).toBeGreaterThan(0);
@@ -139,12 +139,12 @@ test("a card can be answered by voice with questionId", async ({ page, request }
 test("a failed transcription notice clears the pending voice bubble", async ({ page, request }) => {
   await request.post("/__mock/config", { data: { voiceFail: true } });
   await open(page, "#/heartbit");
-  await page.getByRole("button", { name: "Записать голосовое" }).click();
+  await page.getByRole("button", { name: "Record a voice message" }).click();
   await expect(page.locator(".composer .recording")).toBeVisible();
   await page.waitForTimeout(1000);
-  await page.getByRole("button", { name: "Отправить голосовое" }).click();
+  await page.getByRole("button", { name: "Send voice message" }).click();
   const f = await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
-  await expect(page.locator(".notice").last()).toContainText("Голосовое сообщение не распознано");
+  await expect(page.locator(".notice").last()).toContainText("Couldn’t recognize the voice message");
   await expect(page.locator("[data-pending]")).toHaveCount(0);
   expect(typeof f.clientId).toBe("string");
 });
@@ -172,7 +172,7 @@ test("after a reconnect, one notification covers the questions that arrived whil
   await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 15_000 });
   await expect.poll(async () => (await notes(page)).filter((n) => n.tag === "crew-missed").length).toBe(1);
   const missed = (await notes(page)).find((n) => n.tag === "crew-missed");
-  expect(missed?.title).toBe("Новых вопросов: 2");
+  expect(missed?.title).toBe("New questions: 2");
   expect(missed?.body).toContain("Новая выгрузка");
   expect(missed?.body).toContain("Новый эпизод");
   await request.post("/__mock/message", { data: { agentId: "rvn", role: "agent", kind: "text", body: { text: "Первое", via: "text" } } });

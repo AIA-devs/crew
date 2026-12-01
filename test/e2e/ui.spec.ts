@@ -1,35 +1,178 @@
-import { expect, test } from "@playwright/test";
-import { expectFrame, frames, open, shot, trackPage } from "./helpers.ts";
+import { expect, test, type Page } from "@playwright/test";
+import { expectFrame, frames, open, previews, shot, trackPage } from "./helpers.ts";
 
 trackPage(test);
+
+async function width(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+}
 
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("contacts and nested sub-agents render", async ({ page }) => {
-    await open(page, "#/heartbit");
+  test("agent list shows only a status dot and a counter; sub-agents live in the right panel", async ({ page }) => {
+    await open(page, "#/rvn");
     await expect(page.locator(".contact")).toHaveCount(4);
-    const rvn = page.locator(".contact-group", { has: page.locator('[data-agent="rvn"]') });
+    const rvn = page.locator('.contact[data-agent="rvn"]');
     await expect(rvn.locator(".contact-name")).toHaveText("RVN");
-    await expect(rvn.locator(".status")).toHaveText("ждёт тебя");
-    await expect(rvn.locator(".q-pill")).toHaveText("2 вопроса");
+    await expect(rvn).toHaveAttribute("data-dot", "wait");
+    await expect(rvn.getByRole("img", { name: "waiting for you", exact: true })).toBeVisible();
     await expect(rvn.locator(".badge")).toHaveText("2");
-    await expect(rvn.locator(".sub")).toHaveCount(3);
-    const migration = rvn.locator('[data-sub="t-rvn-1"]');
+    await expect(rvn.locator(".badge")).toHaveClass(/badge-wait/);
+    await expect(rvn.locator(".contact-preview")).toContainText("Отозвать доступ прямо сейчас?");
+    await expect(page.locator('.contact[data-agent="heartbit"]')).toHaveAttribute("data-dot", "work");
+    await expect(page.locator('.contact[data-agent="heartbit"] .badge')).toHaveText("1");
+    await expect(page.locator('.contact[data-agent="heartbit"] .badge')).toHaveClass(/badge-quiet/);
+    await expect(page.locator('.contact[data-agent="life"]')).toHaveAttribute("data-dot", "refresh");
+    await expect(page.locator('.contact[data-agent="recapp"]')).toHaveAttribute("data-dot", "quiet");
+    await expect(page.locator('.contact[data-agent="recapp"] .badge')).toHaveCount(0);
+    await expect(page.locator(".contacts")).not.toContainText(/waiting for you|working|refreshing|\bidle\b/);
+    await expect(page.locator(".contact .sub")).toHaveCount(0);
+
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    await expect(panel.locator(".pill")).toHaveText("3 active");
+    const migration = panel.locator('[data-sub="t-rvn-1"]');
     await expect(migration.locator(".sub-title")).toHaveText("Миграция отчётов на новый API");
     await expect(migration.locator(".sub-activity")).toContainText("Прогоняю тесты");
-    await expect(migration.locator(".sub-time")).toHaveText("3 мин");
+    await expect(migration.locator(".sub-meta")).toHaveText("needs you · 3 min");
     await expect(migration).toHaveAttribute("href", "https://app.t3.codes/threads/env-mock/t-rvn-1");
     await expect(migration).toHaveAttribute("target", "_blank");
-    await expect(migration.locator(".dot")).toHaveClass(/dot-run/);
-    await rvn.getByRole("button", { name: "Завершённые · 1" }).click();
-    await expect(rvn.locator('[data-sub="t-rvn-3"] .sub-title')).toHaveText("Аудит прав доступа");
-    const hb = page.locator(".contact-group", { has: page.locator('[data-agent="heartbit"]') });
-    await expect(hb.locator(".status")).toHaveText("работает");
-    await expect(hb.locator('[data-sub="t-hb-2"] .dot')).toHaveClass(/dot-fail/);
-    await expect(page.locator('[data-agent="life"] .status')).toHaveText("обновляет память");
-    await expect(page.locator('[data-agent="recapp"] .status')).toHaveText("тихо");
+    await expect(migration).toHaveClass(/sub-wait/);
+    await panel.getByRole("button", { name: "Completed · 1" }).click();
+    await expect(panel.locator('[data-sub="t-rvn-3"] .sub-title')).toHaveText("Аудит прав доступа");
+    await expect(panel.locator(".model-card")).toContainText("Opus 5.5");
+    await expect(panel.locator(".model-card")).toContainText("84k tokens in context");
+    await page.locator('[data-agent="heartbit"]').click();
+    await expect(panel.locator('[data-sub="t-hb-2"]')).toHaveClass(/sub-fail/);
+    await expect(panel.locator('[data-sub="t-hb-2"] .sub-meta')).toContainText("failed");
     await expect(page).toHaveTitle("(2) Crew");
+  });
+
+  test("the agent list counter appears, pops on change and goes away", async ({ page, request }) => {
+    await open(page, "#/heartbit");
+    const recapp = page.locator('.contact[data-agent="recapp"]');
+    await expect(recapp.locator(".badge")).toHaveCount(0);
+    await request.post("/__mock/agent", { data: { id: "recapp", status: "waiting-for-you", attention: 1, openQuestions: 1 } });
+    await expect(recapp.locator(".badge")).toHaveText("1");
+    await expect(recapp.locator(".badge")).toHaveClass(/badge-wait/);
+    await expect(recapp).toHaveAttribute("data-dot", "wait");
+    await request.post("/__mock/agent", { data: { id: "recapp", attention: 3, openQuestions: 3 } });
+    await expect(recapp.locator(".badge")).toHaveText("3");
+    await expect(page).toHaveTitle("(5) Crew");
+    await request.post("/__mock/agent", { data: { id: "recapp", status: "idle", attention: 0, openQuestions: 0, unread: 4 } });
+    await expect(recapp.locator(".badge")).toHaveText("4");
+    await expect(recapp.locator(".badge")).toHaveClass(/badge-quiet/);
+    await expect(recapp).toHaveAttribute("data-dot", "quiet");
+    await request.post("/__mock/agent", { data: { id: "recapp", unread: 0 } });
+    await expect(recapp.locator(".badge")).toHaveCount(0);
+    await expect(page).toHaveTitle("(2) Crew");
+  });
+
+  test("the left panel opens, collapses to a rail or hides, the right panel shows or hides, and the choice survives a reload", async ({ page }) => {
+    test.setTimeout(90_000);
+    await open(page, "#/rvn");
+    const app = page.locator(".app");
+    await expect(app).toHaveAttribute("data-left", "open");
+    await expect(app).toHaveAttribute("data-right", "open");
+    await expect.poll(() => width(page, ".left")).toBe(320);
+    await expect.poll(() => width(page, ".right")).toBe(320);
+
+    await page.getByRole("button", { name: "Collapse to avatars" }).click();
+    await expect(app).toHaveAttribute("data-left", "rail");
+    await expect.poll(() => width(page, ".left")).toBe(76);
+    await expect(page.locator('.contact[data-agent="rvn"]')).toHaveAttribute("aria-label", "RVN, waiting for you, 2 need you");
+    await expect(page.locator('.contact[data-agent="rvn"] .badge')).toBeVisible();
+    await shot(page, "desktop-light-rail");
+    await page.reload();
+    await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open");
+    await expect(app).toHaveAttribute("data-left", "rail");
+    await expect.poll(() => width(page, ".left")).toBe(76);
+    await page.locator('.contact[data-agent="heartbit"]').click();
+    await expect(page.locator(".chat-name")).toHaveText("HeartBit");
+    await page.getByRole("button", { name: "Expand agents panel" }).click();
+    await expect(app).toHaveAttribute("data-left", "open");
+    await expect.poll(() => width(page, ".left")).toBe(320);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("radiogroup", { name: "Agents panel", exact: true }).getByRole("radio", { name: "Hidden" }).click();
+    await expect(app).toHaveAttribute("data-left", "hidden");
+    await expect.poll(() => width(page, ".left")).toBe(0);
+    await page.keyboard.press("Escape");
+    const show = page.getByRole("button", { name: "Show agents panel" });
+    await expect(show).toBeVisible();
+    await page.reload();
+    await expect(app).toHaveAttribute("data-left", "hidden");
+    await show.click();
+    await expect(app).toHaveAttribute("data-left", "open");
+    await expect.poll(() => width(page, ".left")).toBe(320);
+
+    const toggle = page.getByRole("button", { name: "Sub-agents panel" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(app).toHaveAttribute("data-right", "hidden");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => width(page, ".right")).toBe(0);
+    await page.reload();
+    await expect(app).toHaveAttribute("data-right", "hidden");
+    await expect.poll(() => width(page, ".right")).toBe(0);
+    await page.getByRole("button", { name: "Sub-agents panel" }).click();
+    await expect(app).toHaveAttribute("data-right", "open");
+    await expect.poll(() => width(page, ".right")).toBe(320);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("crew.ui") ?? "{}"))).toEqual({ left: "open", right: "open", theme: "system" });
+  });
+
+  test("the theme can be forced from the settings and stays after a reload", async ({ page }) => {
+    await open(page, "#/rvn");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    const bg = await page.locator(".chat").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg).toBe("rgb(14, 14, 16)");
+  });
+
+  test("the agent's voice is previewed on demand and changed from the panel", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    const card = panel.locator(".voice-card");
+    await expect(card.locator(".voice-name")).toContainText("River");
+    await expect(card).toContainText("Neutral");
+    await expect(card).toContainText("Relaxed, calm and neutral");
+    await card.getByRole("button", { name: "Change" }).click();
+    const sheet = page.getByRole("dialog", { name: "Voice for RVN" });
+    await expect(sheet).toBeVisible();
+    const list = sheet.getByRole("radiogroup", { name: "Voices" });
+    await expect(list.getByRole("radio")).toHaveCount(4);
+    await expect(list.getByRole("radio", { name: /River/ })).toHaveAttribute("aria-checked", "true");
+    await expect(list.getByRole("radio", { name: /River/ })).toBeFocused();
+    const kari = list.getByRole("radio", { name: /Kari/ });
+    await expect(kari).toContainText("Female");
+    await expect(kari).toContainText("Young, warm and thoughtful");
+    await expect(kari).toHaveAttribute("aria-checked", "false");
+    expect(await previews(request)).toEqual([]);
+    await shot(page, "desktop-light-voices");
+
+    await sheet.getByRole("button", { name: "Play the Kari sample", exact: true }).click();
+    await expect.poll(() => previews(request)).toEqual(["v-kari:ru"]);
+    await sheet.getByRole("radiogroup", { name: "Sample language" }).getByRole("radio", { name: "English" }).click();
+    await sheet.getByRole("button", { name: "Play the Kari sample in English" }).click();
+    await expect.poll(() => previews(request)).toEqual(["v-kari:ru", "v-kari:en"]);
+
+    await kari.click();
+    await expectFrame(request, { t: "agent.voice", agentId: "rvn", voiceId: "v-kari" });
+    await expect(kari).toHaveAttribute("aria-checked", "true");
+    await expect(list.getByRole("radio", { name: /River/ })).toHaveAttribute("aria-checked", "false");
+    await expect(sheet.locator(".voice-row.is-pending")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(card.getByRole("button", { name: "Change" })).toBeFocused();
+    await expect(card.locator(".voice-name")).toContainText("Kari");
+    await page.locator('[data-agent="heartbit"]').click();
+    await expect(card.locator(".voice-name")).toContainText("Artem Lebedev");
+    expect((await frames(request)).filter((f) => f.t === "agent.voice")).toHaveLength(1);
+    expect(await previews(request)).toEqual(["v-kari:ru", "v-kari:en"]);
   });
 
   test("agent markdown renders safely", async ({ page, request }) => {
@@ -63,7 +206,7 @@ test.describe("desktop", () => {
 
   test("sending a text produces a send frame", async ({ page, request }) => {
     await open(page, "#/heartbit");
-    const input = page.getByRole("textbox", { name: "Сообщение для HeartBit" });
+    const input = page.getByRole("textbox", { name: "Message HeartBit" });
     await input.click();
     await input.pressSequentially("первая строка");
     await input.press("Shift+Enter");
@@ -76,35 +219,43 @@ test.describe("desktop", () => {
     await expect(page.locator(".bubble-me").last()).toContainText("первая строка");
     await expect(page.locator(".is-pending")).toHaveCount(0);
     await expect(page.locator(".bubble-agent").last()).toContainText("Принял");
-    await page.getByRole("button", { name: "Отправить", exact: true }).waitFor({ state: "detached" });
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeHidden();
     await input.fill("кнопкой");
-    await page.getByRole("button", { name: "Отправить", exact: true }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expectFrame(request, { t: "send", agentId: "heartbit", text: "кнопкой" });
   });
 
-  test("the Да button answers with the recommendation and the card turns answered", async ({ page, request }) => {
+  test("the Yes button answers with the recommendation and the card collapses to its answer", async ({ page, request }) => {
     await open(page, "#/rvn");
     const card = page.locator('[data-question="q2"]');
     await expect(card.locator(".qcard-task")).toHaveText("Миграция отчётов на новый API");
+    await expect(card.locator(".qcard-kind")).toHaveText("Question");
+    await expect(card.locator(".qcard-rec")).toContainText("Recommended");
     await expect(card.locator(".qcard-rec")).toContainText("Выкатить сегодня в 19:00");
-    await expect(card.locator(".qcard-ifno")).toContainText("Подожду до завтра 10:00");
+    await expect(card.locator(".qcard-ifno")).toContainText("If no answer: Подожду до завтра 10:00");
     await expect(card.getByRole("button", { name: "Подождать сверки с бухгалтерией" })).toBeVisible();
     await expect(page.locator('[data-question="q3"]')).toHaveClass(/is-urgent/);
+    await expect(page.locator('[data-question="q3"] .qcard-kind')).toHaveText("Urgent");
     await shot(page, "desktop-light-chat");
-    await expect(card.getByRole("button", { name: "Да — Выкатывать новую выгрузку сегодня вечером?" })).toBeVisible();
-    await card.getByRole("button", { name: /^Да — / }).click();
+    const yes = card.getByRole("button", { name: "Yes — Выкатывать новую выгрузку сегодня вечером?" });
+    await expect(yes).toBeVisible();
+    await yes.click();
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q2", value: "yes" });
     await expect(card).toHaveAttribute("data-status", "answered");
-    await expect(card.locator(".qcard-answer")).toContainText("Да, как рекомендовано");
-    await expect(card.getByRole("button", { name: /^Да — / })).toHaveCount(0);
+    await expect(card.locator(".qcard-answer")).toContainText("You answered Yes");
+    await expect(card.locator(".qans-note")).toContainText("Выкатить сегодня в 19:00");
+    await expect(card.getByRole("button", { name: /^Yes — / })).toHaveCount(0);
+    await expect(card.locator(".qfull")).toHaveCount(0);
     await expect(page).toHaveTitle("(1) Crew");
+    await expect(page.locator('.right [data-sub="t-rvn-1"]')).toHaveClass(/sub-run/);
 
     const urgent = page.locator('[data-question="q3"]');
-    await urgent.getByRole("textbox", { name: "Ответ своими словами" }).fill("Отзови, но предупреди его");
-    await urgent.getByRole("button", { name: "Ответить", exact: true }).click();
+    await urgent.getByRole("textbox", { name: "Reply in your own words" }).fill("Отзови, но предупреди его");
+    await urgent.getByRole("button", { name: "Send reply" }).click();
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q3", value: "Отзови, но предупреди его" });
     await expect(urgent).toHaveAttribute("data-status", "answered");
     await expect(urgent.locator(".qcard-answer")).toContainText("Отзови, но предупреди его");
+    await expect(urgent).not.toHaveClass(/is-urgent/);
     await expect(page).toHaveTitle("Crew");
     await shot(page, "desktop-light-answered");
   });
@@ -114,110 +265,145 @@ test.describe("desktop", () => {
     const card = page.locator('[data-question="q3"]');
     await card.getByRole("button", { name: "Отозвать завтра утром" }).click();
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q3", value: "Отозвать завтра утром" });
-    await expect(card.locator(".qcard-answer")).toContainText("Отозвать завтра утром");
+    await expect(card.locator(".qcard-answer")).toContainText("You answered Отозвать завтра утром");
   });
 
   test("call rows expand to the transcript", async ({ page }) => {
     await open(page, "#/rvn");
     const row = page.locator(".callrow-ended").first();
-    await expect(row).toContainText("Исходящий звонок");
+    await expect(row.locator(".callrow-label")).toHaveText("Outgoing call");
     await expect(row.locator(".callrow-status")).toHaveText("3:12");
+    await expect(row.locator(".callrow-meta")).toHaveText("3:12 · transcript");
     await row.locator(".callrow-head").click();
     await expect(row.locator(".tline")).toHaveCount(4);
+    await expect(row.locator(".tline").first()).toContainText("You");
     await expect(row.locator(".tline").first()).toContainText("Что там с миграцией?");
     const missed = page.locator(".callrow-missed");
-    await expect(missed).toContainText("Входящий звонок");
-    await expect(missed.locator(".callrow-status")).toHaveText("пропущен");
+    await expect(missed.locator(".callrow-label")).toHaveText("Missed call");
+    await expect(missed.locator(".callrow-meta")).toContainText("Нужно решение по доступу подрядчика к базе");
     await page.locator('[data-agent="heartbit"]').click();
-    await expect(page.locator(".callrow-declined .callrow-status")).toHaveText("отклонён");
+    await expect(page.locator(".callrow-declined .callrow-label")).toHaveText("Declined call");
   });
 
-  test("an incoming ringing call shows accept and decline", async ({ page, request }) => {
+  test("an incoming ringing call shows a card with accept and decline", async ({ page, request }) => {
     await open(page, "#/rvn");
     await request.post("/__mock/ring", { data: { agentId: "heartbit", reason: "Нужен профиль подписи для iOS" } });
-    const dialog = page.getByRole("alertdialog", { name: "HeartBit звонит" });
+    const dialog = page.getByRole("alertdialog", { name: "HeartBit is calling" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Нужен профиль подписи для iOS");
-    await expect(dialog.getByRole("button", { name: "Принять звонок" })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Отклонить звонок" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Accept call" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Decline call" })).toBeVisible();
+    await expect(page.locator('.contact[data-agent="heartbit"]')).toHaveClass(/is-ringing/);
     await expect(page).toHaveTitle("(3) Crew");
     await shot(page, "desktop-light-incoming");
-    await dialog.getByRole("button", { name: "Отклонить звонок" }).click();
+    await dialog.getByRole("button", { name: "Decline call" }).click();
     const declined = await expectFrame(request, { t: "call.decline" });
     await expect(dialog).toBeHidden();
     await page.locator('[data-agent="heartbit"]').click();
-    await expect(page.locator(`[data-call="${declined.callId}"] .callrow-status`)).toHaveText("отклонён");
+    await expect(page.locator(`[data-call="${declined.callId}"] .callrow-label`)).toHaveText("Declined call");
     await page.locator('[data-agent="rvn"]').click();
 
     const ring = await (await request.post("/__mock/ring", { data: { agentId: "heartbit", reason: "Второй раз: нужен профиль" } })).json();
-    const again = page.getByRole("alertdialog", { name: "HeartBit звонит" });
-    await again.getByRole("button", { name: "Принять звонок" }).click();
+    const again = page.getByRole("alertdialog", { name: "HeartBit is calling" });
+    await again.getByRole("button", { name: "Accept call" }).click();
     await expectFrame(request, { t: "call.accept", callId: ring.id });
-    const call = page.getByRole("dialog", { name: "Звонок: HeartBit" });
+    const call = page.getByRole("dialog", { name: "Call with HeartBit" });
     await expect(call).toBeVisible();
     await expect(call.locator(".call-transcript")).toContainText("Второй раз: нужен профиль");
-    await expect(call.locator(".call-phase-label")).toHaveText("слушаю");
-    await call.getByRole("button", { name: "Завершить звонок" }).click();
+    await expect(call.locator(".call-phase-label")).toHaveText("listening");
+    await call.getByRole("button", { name: "End call" }).click();
     await expectFrame(request, { t: "call.end", callId: ring.id });
     await expect(call).toBeHidden();
   });
 
-  test("a call can be started and ended", async ({ page, request }) => {
+  test("reply with a message declines the call and focuses the composer of that agent", async ({ page, request }) => {
     await open(page, "#/rvn");
-    await page.getByRole("button", { name: "Позвонить RVN" }).click();
+    await request.post("/__mock/ring", { data: { agentId: "heartbit", reason: "Есть минутка?" } });
+    const dialog = page.getByRole("alertdialog", { name: "HeartBit is calling" });
+    await dialog.getByRole("button", { name: "Reply with a message" }).click();
+    await expectFrame(request, { t: "call.decline" });
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".chat-name")).toHaveText("HeartBit");
+    await expect(page.getByRole("textbox", { name: "Message HeartBit" })).toBeFocused();
+  });
+
+  test("a call can be started, minimized to the call bar, opened again and ended", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    await page.getByRole("button", { name: "Call RVN" }).click();
     await expectFrame(request, { t: "call.start", agentId: "rvn" });
-    const call = page.getByRole("dialog", { name: "Звонок: RVN" });
+    const call = page.getByRole("dialog", { name: "Call with RVN" });
     await expect(call).toBeVisible();
-    await expect(call.locator(".call-phase-label")).toHaveText("слушаю");
+    await expect(call.locator(".call-phase-label")).toHaveText("listening");
     await expect(call.locator(".call-timer")).toBeVisible();
-    await expect(page.locator(".contact-group", { has: page.locator('[data-agent="rvn"]') }).locator(".status-call")).toBeVisible();
+    await expect(page.locator('.contact[data-agent="rvn"]')).toHaveAttribute("data-dot", "call");
+    await expect(page.locator('.contact[data-agent="rvn"] .contact-preview.is-call')).toHaveText(/^\d+:\d\d$/);
     await shot(page, "desktop-light-call");
-    await call.getByRole("button", { name: "Выключить микрофон" }).click();
-    await expect(call.getByRole("button", { name: "Включить микрофон" })).toHaveAttribute("aria-pressed", "true");
-    await call.getByRole("button", { name: "Включить микрофон" }).click();
-    await call.getByRole("button", { name: "Завершить звонок" }).click();
+    await call.getByRole("button", { name: "Mute microphone" }).click();
+    await expect(call.getByRole("button", { name: "Unmute microphone" })).toHaveAttribute("aria-pressed", "true");
+    await expect(call.locator(".call-phase-label")).toHaveText("muted");
+    await call.getByRole("button", { name: "Unmute microphone" }).click();
+    await expect(call.locator(".call-phase-label")).toHaveText("listening");
+
+    await call.getByRole("button", { name: "Minimize call" }).click();
+    await expect(call).toBeHidden();
+    const bar = page.getByRole("region", { name: "Call with RVN" });
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText("listening");
+    await expect(page.locator(".layout")).not.toHaveAttribute("inert", "");
+    await page.locator('[data-agent="heartbit"]').click();
+    await expect(page.locator(".chat-name")).toHaveText("HeartBit");
+    await expect(bar).toBeVisible();
+    await shot(page, "desktop-light-call-bar");
+    await bar.getByRole("button", { name: "Open call screen" }).click();
+    await expect(call).toBeVisible();
+    await call.getByRole("button", { name: "End call" }).click();
     await expectFrame(request, { t: "call.end" });
     await expect(call).toBeHidden();
+    await page.locator('[data-agent="rvn"]').click();
     const row = page.locator(".callrow").last();
-    await expect(row).toContainText("Исходящий звонок");
+    await expect(row.locator(".callrow-label")).toHaveText("Outgoing call");
     await expect(row.locator(".callrow-status")).toHaveText(/^\d+:\d\d$/);
   });
 
   test("call phases show on the call screen", async ({ page, request }) => {
     await open(page, "#/heartbit");
-    await page.getByRole("button", { name: "Позвонить HeartBit" }).click();
-    const call = page.getByRole("dialog", { name: "Звонок: HeartBit" });
-    await expect(call.locator(".call-phase-label")).toHaveText("слушаю");
+    await page.getByRole("button", { name: "Call HeartBit" }).click();
+    const call = page.getByRole("dialog", { name: "Call with HeartBit" });
+    await expect(call.locator(".call-phase-label")).toHaveText("listening");
     const started = await expectFrame(request, { t: "call.start", agentId: "heartbit" });
     expect(started).toBeTruthy();
     const callId = await page.locator(".callrow").last().getAttribute("data-call");
     await request.post("/__mock/broadcast", { data: { t: "call.phase", callId, phase: "thinking" } });
-    await expect(call.locator(".call-phase-label")).toHaveText("думаю");
+    await expect(call.locator(".call-phase-label")).toHaveText("thinking");
+    await expect(call.locator(".rings")).toHaveClass(/ph-thinking/);
+    await expect(call.locator(".call-avatar")).toHaveAttribute("data-state", "thinking");
     await shot(page, "desktop-light-call-thinking");
     await request.post("/__mock/broadcast", { data: { t: "call.phase", callId, phase: "speaking" } });
-    await expect(call.locator(".call-phase-label")).toHaveText("говорю");
-    await call.getByRole("button", { name: "Завершить звонок" }).click();
+    await expect(call.locator(".call-phase-label")).toHaveText("speaking");
+    await expect(call.locator(".call-avatar")).toHaveAttribute("data-state", "speaking");
+    await call.getByRole("button", { name: "End call" }).click();
     await expectFrame(request, { t: "call.end", callId: callId as string });
   });
 
   test("a voice message is recorded and sent as a binary frame", async ({ page, request }) => {
     await open(page, "#/heartbit");
-    await page.getByRole("button", { name: "Записать голосовое" }).click();
-    const rec = page.locator(".recording");
+    await page.getByRole("button", { name: "Record a voice message" }).click();
+    const rec = page.locator(".composer .recording");
     await expect(rec).toBeVisible();
     await expect(rec.locator(".rec-time")).toHaveText(/^0:0\d$/);
+    await expect(page.getByRole("button", { name: "Call HeartBit" })).toBeDisabled();
     await page.waitForTimeout(1300);
     await shot(page, "desktop-light-recording");
-    await page.getByRole("button", { name: "Отправить голосовое" }).click();
+    await page.getByRole("button", { name: "Send voice message" }).click();
     const f = await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
     expect(typeof f.mime).toBe("string");
     expect(f.binarySize).toBeGreaterThan(0);
     await expect(page.locator(".bubble-me").last()).toContainText("тестовая фраза");
-    await expect(page.locator(".bubble-me").last().locator(".via")).toHaveText("голосовое");
+    await expect(page.locator(".bubble-me").last().locator(".via")).toHaveText("Voice");
 
-    await page.getByRole("button", { name: "Записать голосовое" }).click();
+    await page.getByRole("button", { name: "Record a voice message" }).click();
     await expect(rec).toBeVisible();
-    await page.getByRole("button", { name: "Отменить запись" }).click();
+    await page.getByRole("button", { name: "Cancel recording" }).click();
     await expect(rec).toBeHidden();
     await page.waitForTimeout(400);
     expect((await frames(request)).filter((x) => x.t === "voice.message")).toHaveLength(1);
@@ -226,16 +412,18 @@ test.describe("desktop", () => {
   test("banner, unread and reconnect", async ({ page, request }) => {
     await open(page, "#/rvn");
     await expectFrame(request, { t: "read", agentId: "rvn" });
-    await request.post("/__mock/broadcast", { data: { t: "banner", level: "error", text: "T3 не отвечает — сообщения ждут в очереди" } });
-    await expect(page.locator(".banner-error")).toContainText("T3 не отвечает");
+    await request.post("/__mock/broadcast", { data: { t: "banner", level: "error", text: "T3 isn’t answering, messages are queued" } });
+    await expect(page.locator(".banner-error")).toContainText("T3 isn’t answering");
     await shot(page, "desktop-light-banner");
     await request.post("/__mock/broadcast", { data: { t: "banner", level: "error", text: "" } });
     await expect(page.locator(".banner")).toHaveCount(0);
     await request.post("/__mock/message", { data: { agentId: "heartbit", role: "agent", kind: "text", body: { text: "Новое от HeartBit", via: "text" } } });
     await request.post("/__mock/agent", { data: { id: "heartbit", unread: 3 } });
     await expect(page.locator('[data-agent="heartbit"] .badge')).toHaveText("3");
+    await expect(page.locator('[data-agent="heartbit"] .contact-preview')).toContainText("Новое от HeartBit");
     await request.post("/__mock/drop");
     await expect(page.locator(".conn")).not.toHaveAttribute("data-conn", "open");
+    await expect(page.locator(".conn")).toBeVisible();
     await request.post("/__mock/message", { data: { agentId: "rvn", role: "agent", kind: "text", body: { text: "Пока тебя не было", via: "text" } } });
     await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 10_000 });
     await expect(page.locator(".bubble-agent").last()).toContainText("Пока тебя не было");
@@ -247,6 +435,7 @@ test.describe("desktop dark", () => {
 
   test("main states in dark", async ({ page, request }) => {
     await open(page, "#/rvn");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(page.locator('[data-question="q2"]')).toBeVisible();
     await shot(page, "desktop-dark-chat");
     await page.locator('[data-agent="heartbit"]').click();
@@ -255,11 +444,37 @@ test.describe("desktop dark", () => {
     await request.post("/__mock/ring", { data: { agentId: "rvn", reason: "Срочно нужно решение по доступу" } });
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await shot(page, "desktop-dark-incoming");
-    await page.getByRole("button", { name: "Принять звонок" }).click();
-    await expect(page.getByRole("dialog", { name: "Звонок: RVN" })).toBeVisible();
+    await page.getByRole("button", { name: "Accept call" }).click();
+    await expect(page.getByRole("dialog", { name: "Call with RVN" })).toBeVisible();
     await expect(page.locator(".call-transcript .tline")).toHaveCount(1);
     await shot(page, "desktop-dark-call");
-    await page.getByRole("button", { name: "Завершить звонок" }).click();
+    await page.getByRole("button", { name: "End call" }).click();
+  });
+
+  test("rail and hidden sub-agents panel in dark", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "rail", right: "hidden", theme: "system" })));
+    await open(page, "#/rvn");
+    await expect(page.locator(".app")).toHaveAttribute("data-left", "rail");
+    await expect(page.locator(".app")).toHaveAttribute("data-right", "hidden");
+    await shot(page, "desktop-dark-rail-no-panel");
+  });
+});
+
+test.describe("reduced motion", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+
+  test("with reduced motion the call screen and the panels still work", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    await page.getByRole("button", { name: "Collapse to avatars" }).click();
+    await expect.poll(() => width(page, ".left")).toBe(76);
+    await page.getByRole("button", { name: "Call RVN" }).click();
+    const call = page.getByRole("dialog", { name: "Call with RVN" });
+    await expect(call.locator(".call-phase-label")).toHaveText("listening");
+    const loops = await call.locator(".call-phase.is-in .glyph i").first().evaluate((el) => getComputedStyle(el).animationIterationCount);
+    expect(loops).toBe("1");
+    await call.getByRole("button", { name: "End call" }).click();
+    await expectFrame(request, { t: "call.end" });
+    await expect(call).toBeHidden();
   });
 });
 
@@ -267,25 +482,42 @@ for (const scheme of ["light", "dark"] as const) {
   test.describe(`phone ${scheme}`, () => {
     test.use({ viewport: { width: 390, height: 844 }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
-    test("single column: list, chat with back button", async ({ page, request }) => {
+    test("single column: list, chat, agent details, call", async ({ page, request }) => {
       await open(page);
       await expect(page.locator(".sidebar")).toBeVisible();
       await expect(page.locator(".chat")).toHaveCount(0);
       const box = await page.locator(".sidebar").boundingBox();
-      expect(box?.width).toBe(390);
+      expect(Math.round(box?.width ?? 0)).toBe(390);
+      await expect(page.getByRole("button", { name: "2 open questions" })).toBeVisible();
       await shot(page, `phone-${scheme}-list`);
       await page.locator('[data-agent="rvn"]').click();
       await expect(page.locator(".chat-name")).toHaveText("RVN");
       await expect(page.locator(".sidebar")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Позвонить RVN" })).toBeInViewport();
-      const yes = page.locator('[data-question="q3"]').getByRole("button", { name: /^Да — / });
+      await expect(page.getByRole("button", { name: "Call RVN" })).toBeInViewport();
+      const yes = page.locator('[data-question="q3"]').getByRole("button", { name: /^Yes — / });
       await yes.scrollIntoViewIfNeeded();
       const yesBox = await yes.boundingBox();
       expect(yesBox && yesBox.width).toBeGreaterThan(250);
       const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(scrollWidth).toBeLessThanOrEqual(390);
       await shot(page, `phone-${scheme}-chat`);
-      await page.getByRole("button", { name: "К списку агентов" }).click();
+      await page.getByRole("button", { name: "About RVN" }).click();
+      await expect(page.locator(".info-name")).toHaveText("RVN");
+      await expect(page.locator('.info [data-sub="t-rvn-1"] .sub-title')).toHaveText("Миграция отчётов на новый API");
+      await shot(page, `phone-${scheme}-agent`);
+      await page.getByRole("button", { name: "Voice: River. Change voice" }).click();
+      const sheet = page.getByRole("dialog", { name: "Voice for RVN" });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole("radio", { name: /Marina/ }).click();
+      await expectFrame(request, { t: "agent.voice", agentId: "rvn", voiceId: "v-marina" });
+      await expect(sheet.getByRole("radio", { name: /Marina/ })).toHaveAttribute("aria-checked", "true");
+      await shot(page, `phone-${scheme}-voices`);
+      await sheet.getByRole("button", { name: "Close voices" }).click();
+      await expect(sheet).toBeHidden();
+      await expect(page.locator(".info .voice-card .voice-name")).toContainText("Marina");
+      await page.getByRole("button", { name: "Back to the chat" }).click();
+      await expect(page.locator(".chat-name")).toHaveText("RVN");
+      await page.getByRole("button", { name: "Back to agents" }).click();
       await expect(page.locator(".sidebar")).toBeVisible();
       await expect(page.locator(".chat")).toHaveCount(0);
       await page.locator('[data-agent="heartbit"]').click();
@@ -293,14 +525,23 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goBack();
       await expect(page.locator(".sidebar")).toBeVisible();
       await page.locator('[data-agent="rvn"]').click();
-      await page.getByRole("button", { name: "Позвонить RVN" }).click();
-      await expect(page.getByRole("dialog", { name: "Звонок: RVN" })).toBeVisible();
-      await expect(page.locator(".call-phase-label")).toHaveText("слушаю");
+      await page.getByRole("button", { name: "Call RVN" }).click();
+      const call = page.getByRole("dialog", { name: "Call with RVN" });
+      await expect(call).toBeVisible();
+      await expect(page.locator(".call-phase-label")).toHaveText("listening");
+      const callBox = await call.boundingBox();
+      expect(callBox?.width).toBe(390);
+      expect(callBox?.height).toBe(844);
       await shot(page, `phone-${scheme}-call`);
-      await page.getByRole("button", { name: "Завершить звонок" }).click();
+      await call.getByRole("button", { name: "Back to the chat" }).click();
+      await expect(call).toBeHidden();
+      await expect(page.getByRole("region", { name: "Call with RVN" })).toBeVisible();
+      await page.getByRole("button", { name: "Open call screen" }).click();
+      await expect(call).toBeVisible();
+      await call.getByRole("button", { name: "End call" }).click();
       await expectFrame(request, { t: "call.end" });
       await request.post("/__mock/ring", { data: { agentId: "heartbit", reason: "Нужен профиль подписи для iOS" } });
-      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await expect(page.getByRole("alertdialog", { name: "HeartBit is calling" })).toBeVisible();
       await shot(page, `phone-${scheme}-incoming`);
     });
   });

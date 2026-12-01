@@ -35,17 +35,17 @@ test("sending a text, a voice message or a card answer scrolls the chat to the b
   await open(page, "#/heartbit");
   await expect.poll(() => atBottom(page)).toBe(true);
   await scrollTop(page);
-  const input = page.getByRole("textbox", { name: "Сообщение для HeartBit" });
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
   await input.fill("Вниз, пожалуйста");
   await input.press("Enter");
   await expect.poll(() => atBottom(page)).toBe(true);
   await expect(page.locator(".bubble-agent").last()).toContainText("Принял");
   await expect.poll(() => atBottom(page)).toBe(true);
   await scrollTop(page);
-  await page.getByRole("button", { name: "Записать голосовое" }).click();
+  await page.getByRole("button", { name: "Record a voice message" }).click();
   await expect(page.locator(".composer .recording")).toBeVisible();
   await page.waitForTimeout(800);
-  await page.getByRole("button", { name: "Отправить голосовое" }).click();
+  await page.getByRole("button", { name: "Send voice message" }).click();
   await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
   await expect.poll(() => atBottom(page)).toBe(true);
 
@@ -54,7 +54,7 @@ test("sending a text, a voice message or a card answer scrolls the chat to the b
   const card = page.locator('[data-question="q2"]');
   await card.scrollIntoViewIfNeeded();
   expect(await atBottom(page)).toBe(false);
-  await card.getByRole("button", { name: /^Да — / }).click();
+  await card.getByRole("button", { name: /^Yes — / }).click();
   await expectFrame(request, { t: "answer", questionId: "q2", value: "yes" });
   await expect.poll(() => atBottom(page)).toBe(true);
 });
@@ -68,11 +68,11 @@ test("a long new message opens at its start; when scrolled up a jump button lead
   await expect.poll(() => offsetInView(page, long.id)).toBeLessThan(40);
   expect(await offsetInView(page, long.id)).toBeGreaterThanOrEqual(0);
   expect(await atBottom(page)).toBe(false);
-  await expect(page.locator(".jump-new")).toHaveCount(0);
+  await expect(page.locator(".jump-new")).toBeHidden();
 
   await scrollTop(page);
   const next = await (await request.post("/__mock/message", { data: { agentId: "heartbit", role: "agent", kind: "text", body: { text: "Ещё одно сообщение", via: "text" } } })).json();
-  const jump = page.getByRole("button", { name: "↓ новые сообщения" });
+  const jump = page.getByRole("button", { name: "New messages" });
   await expect(jump).toBeVisible();
   await shot(page, "desktop-light-jump-new");
   await page.waitForTimeout(300);
@@ -82,7 +82,7 @@ test("a long new message opens at its start; when scrolled up a jump button lead
   await expect(page.locator(`[data-message="${next.id}"]`)).toBeInViewport({ ratio: 1 });
 });
 
-test("an option that repeats «Да» or the recommendation is not a separate button", async ({ page, request }) => {
+test("an option that repeats «Да», Yes or the recommendation is not a separate button", async ({ page, request }) => {
   await open(page, "#/recapp");
   const base = { task: "Эпизод", context: "Готов черновик.", question: "Публикуем?", ifNoAnswer: "Подожду", urgent: false, status: "open" };
   await request.post("/__mock/message", {
@@ -90,10 +90,10 @@ test("an option that repeats «Да» or the recommendation is not a separate bu
   });
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "question", body: { ...base, questionId: "q22", options: ["Да", "Нет"], recommendation: "" } } });
   const first = page.locator('[data-question="q21"]');
-  await expect(first.locator(".btn-option")).toHaveText(["Отложить"]);
-  await expect(first.getByRole("button", { name: /^Да — / })).toBeVisible();
+  await expect(first.locator(".btn-option:not(.chip)")).toHaveText(["Отложить"]);
+  await expect(first.getByRole("button", { name: /^Yes — / })).toBeVisible();
   const second = page.locator('[data-question="q22"]');
-  await expect(second.locator(".btn-option")).toHaveText(["Да", "Нет"]);
+  await expect(second.locator(".btn-option:not(.chip)")).toHaveText(["Да", "Нет"]);
 });
 
 test("a T3 request notice links out, counts in the title and notifies", async ({ page, request }) => {
@@ -105,29 +105,31 @@ test("a T3 request notice links out, counts in the title and notifies", async ({
   await expect(plain.locator('a[href="https://example.com/report"]')).toHaveText("https://example.com/report");
   await request.post("/__mock/t3", { data: { agentId: "heartbit", link: "https://app.t3.codes/threads/env-mock/t-hb-2" } });
   await expect(page).toHaveTitle("(3) Crew");
-  await expect.poll(async () => (await page.evaluate(() => (window as unknown as { __notes: { title: string }[] }).__notes.map((n) => n.title)))).toContain("HeartBit · нужен T3");
-  await expect(page.locator('[data-agent="heartbit"] .q-pill')).toHaveText("1 ждёт ответа");
+  await expect.poll(async () => (await page.evaluate(() => (window as unknown as { __notes: { title: string }[] }).__notes.map((n) => n.title)))).toContain("HeartBit · needs T3");
+  await expect(page.locator('[data-agent="heartbit"] .badge')).toHaveText("1");
+  await expect(page.locator('[data-agent="heartbit"] .badge')).toHaveClass(/badge-wait/);
+  await expect(page.locator('[data-agent="heartbit"]')).toHaveAttribute("data-dot", "wait");
   await page.locator('[data-agent="heartbit"]').click();
   const notice = page.locator(".notice-t3").last();
-  await expect(notice).toContainText("HeartBit ждёт ответа в T3");
-  const button = notice.getByRole("link", { name: "Открыть в T3" });
+  await expect(notice).toContainText("HeartBit is waiting in T3");
+  const button = notice.getByRole("link", { name: "Open in T3" });
   await expect(button).toHaveAttribute("href", "https://app.t3.codes/threads/env-mock/t-hb-2");
   await expect(button).toHaveAttribute("target", "_blank");
   await shot(page, "desktop-light-t3-notice");
 });
 
-test("a queued sub-agent shows «в очереди» without a link and becomes a link when it starts", async ({ page, request }) => {
+test("a queued sub-agent shows «queued» without a link in the sub-agents panel and becomes a link when it starts", async ({ page, request }) => {
   await open(page, "#/rvn");
-  const rvn = page.locator(".contact-group", { has: page.locator('[data-agent="rvn"]') });
-  const queued = rvn.locator('[data-sub="pending-7f3a"]');
+  const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+  const queued = panel.locator('[data-sub="pending-7f3a"]');
   await expect(queued.locator(".sub-title")).toHaveText("Сверка выгрузки с бухгалтерией");
-  await expect(queued.locator(".sub-activity")).toHaveText("в очереди");
-  await expect(queued.locator(".dot")).toHaveClass(/dot-queued/);
-  await expect(queued.getByRole("img", { name: "в очереди" })).toBeVisible();
+  await expect(queued.locator(".sub-meta")).toHaveText("queued");
+  await expect(queued).toHaveClass(/sub-queued/);
+  await expect(queued.getByRole("img", { name: "queued" })).toBeVisible();
   expect(await queued.evaluate((el) => el.tagName)).toBe("DIV");
-  await expect(rvn.getByRole("link", { name: /Сверка выгрузки/ })).toHaveCount(0);
-  await expect(rvn.locator(".sub").last()).toHaveAttribute("data-sub", "pending-7f3a");
-  await expect(page.locator(".chat-sub")).toContainText("2 саб-агента · 1 в очереди");
+  await expect(panel.getByRole("link", { name: /Сверка выгрузки/ })).toHaveCount(0);
+  await expect(panel.locator(".subs").first().locator(".sub").last()).toHaveAttribute("data-sub", "pending-7f3a");
+  await expect(page.locator(".chat-sub")).toContainText("2 questions · 3 sub-agents");
   await shot(page, "desktop-light-queued-sub");
 
   const subs = [
@@ -136,9 +138,10 @@ test("a queued sub-agent shows «в очереди» without a link and becomes 
     { id: "t-rvn-4", title: "Сверка выгрузки с бухгалтерией", state: "active", runStatus: "running", activity: "Сравниваю выгрузки за ноябрь", activityAt: new Date().toISOString(), link: "https://app.t3.codes/threads/env-mock/t-rvn-4", branch: null, task: "reports-reconcile" }
   ];
   await request.post("/__mock/agent", { data: { id: "rvn", subagents: subs } });
-  const started = rvn.locator('[data-sub="t-rvn-4"]');
+  const started = panel.locator('[data-sub="t-rvn-4"]');
   await expect(started).toHaveAttribute("href", "https://app.t3.codes/threads/env-mock/t-rvn-4");
   await expect(started.locator(".sub-activity")).toHaveText("Сравниваю выгрузки за ноябрь");
-  await expect(started.locator(".dot")).toHaveClass(/dot-run/);
-  await expect(rvn.locator('[data-sub="pending-7f3a"]')).toHaveCount(0);
+  await expect(started).toHaveClass(/sub-run/);
+  await expect(started.locator(".sub-meta")).toHaveText("working · now");
+  await expect(panel.locator('[data-sub="pending-7f3a"]')).toHaveCount(0);
 });

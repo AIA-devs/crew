@@ -2,27 +2,36 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
 import { chime, closeNotification, notify } from "../notify.ts";
+import { setPrefs, usePrefs } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
-import { toast } from "../toast.ts";
-import { useToasts } from "../toast.ts";
+import { toast, useToasts } from "../toast.ts";
 import type { Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, splitBanner, t3Link, truncate } from "../util.ts";
-import { CallOverlay, IncomingCall } from "./CallOverlay.tsx";
+import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
 import { Sidebar } from "./Sidebar.tsx";
+import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 
 const EMPTY: Message[] = [];
 
-function readHash(): string | null {
+type Route = { id: string | null; info: boolean };
+
+function readHash(): Route {
   const raw = location.hash.replace(/^#\/?/, "");
-  if (!raw) return null;
+  if (!raw) return { id: null, info: false };
   try {
-    return decodeURIComponent(raw);
+    const [id, rest] = decodeURIComponent(raw).split("/");
+    return { id: id || null, info: rest === "info" };
   } catch {
-    return null;
+    return { id: null, info: false };
   }
+}
+
+function hashOf(r: Route): string {
+  if (!r.id) return location.pathname + location.search;
+  return `#/${encodeURIComponent(r.id)}${r.info ? "/info" : ""}`;
 }
 
 function useMedia(query: string): boolean {
@@ -54,10 +63,10 @@ function useAttention(): boolean {
   return on;
 }
 
-function useRoute(narrow: boolean): [string | null, (id: string | null) => void, () => void] {
-  const [id, setId] = useState<string | null>(readHash);
+function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) => void, () => void] {
+  const [route, setRoute] = useState<Route>(readHash);
   useEffect(() => {
-    const f = () => setId(readHash());
+    const f = () => setRoute(readHash());
     window.addEventListener("hashchange", f);
     window.addEventListener("popstate", f);
     return () => {
@@ -66,24 +75,28 @@ function useRoute(narrow: boolean): [string | null, (id: string | null) => void,
     };
   }, []);
   const select = useCallback(
-    (next: string | null) => {
-      const url = next ? `#/${encodeURIComponent(next)}` : location.pathname + location.search;
-      if (next && narrow && !readHash()) history.pushState({ crew: true }, "", url);
-      else history.replaceState(history.state, "", url);
-      setId(next);
+    (id: string | null, info = false) => {
+      const next = { id, info: !!id && info };
+      const current = readHash();
+      const deeper = narrow && !!id && (!current.id || (info && !current.info));
+      if (deeper) history.pushState({ crew: (history.state?.crew ?? 0) + 1 }, "", hashOf(next));
+      else history.replaceState(history.state, "", hashOf(next));
+      setRoute(next);
     },
     [narrow]
   );
   const back = useCallback(() => {
-    if ((history.state as { crew?: boolean } | null)?.crew) history.back();
-    else select(null);
+    if ((history.state as { crew?: number } | null)?.crew) history.back();
+    else {
+      const current = readHash();
+      select(current.info ? current.id : null);
+    }
   }, [select]);
-  return [id, select, back];
+  return [route, select, back];
 }
 
 function Toasts() {
   const toasts = useToasts();
-  if (toasts.length === 0) return null;
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
@@ -100,9 +113,9 @@ function Banner({ level, text, inert }: { level: "info" | "error"; text: string;
   if (hidden === text) return null;
   return (
     <div className={cls("banner", `banner-${level}`)} role={level === "error" ? "alert" : "status"} inert={inert}>
-      {level === "error" && <AlertIcon size={18} />}
+      <AlertIcon size={16} />
       <span className="banner-text">{text}</span>
-      <button type="button" className="icon-btn" onClick={() => setHidden(text)} aria-label="Скрыть">
+      <button type="button" className="icon-btn small" onClick={() => setHidden(text)} aria-label="Dismiss">
         <CloseIcon size={16} />
       </button>
     </div>
@@ -112,33 +125,49 @@ function Banner({ level, text, inert }: { level: "info" | "error"; text: string;
 export function App() {
   const state = useSyncExternalStore(client.subscribe, client.getState);
   const session = useSyncExternalStore(calls.subscribe, calls.getState);
+  const prefs = usePrefs();
   const narrow = useMedia("(max-width: 760px)");
+  const docked = useMedia("(min-width: 1100px)");
   const attention = useAttention();
   const now = useNow(30000);
-  const [routeId, select, back] = useRoute(narrow);
+  const [route, select, back] = useRoute(narrow);
   const [declined, setDeclined] = useState<Set<string>>(() => new Set());
   const [scrollRequest, setScrollRequest] = useState(0);
+  const [minimized, setMinimized] = useState(false);
+  const [composerFocus, setComposerFocus] = useState(0);
   const bump = () => setScrollRequest((n) => n + 1);
 
-  const known = routeId !== null && state.agents.some((a) => a.id === routeId);
-  const selectedId = known ? routeId : narrow ? null : (state.agents[0]?.id ?? null);
+  const known = route.id !== null && state.agents.some((a) => a.id === route.id);
+  const selectedId = known ? route.id : narrow ? null : (state.agents[0]?.id ?? null);
   const selected = state.agents.find((a) => a.id === selectedId) ?? null;
-  const view: "list" | "chat" | "both" = narrow ? (selected ? "chat" : "list") : "both";
+  const view: "list" | "chat" | "info" | "both" = narrow ? (selected ? (route.info ? "info" : "chat") : "list") : "both";
+  const prevView = useRef(view);
+  const nav = useRef<"" | "push" | "back">("");
+  if (prevView.current !== view) {
+    const depth = { both: 0, list: 0, chat: 1, info: 2 };
+    nav.current = depth[view] > depth[prevView.current] ? "push" : "back";
+    prevView.current = view;
+  }
 
   useEffect(() => {
     if (!state.ready || narrow) return;
-    if (routeId !== selectedId) select(selectedId);
-  }, [state.ready, narrow, routeId, selectedId, select]);
+    if (route.id !== selectedId || route.info) select(selectedId);
+  }, [state.ready, narrow, route.id, route.info, selectedId, select]);
+
+  const sessionKey = session ? `${session.agentId}:${session.since}` : null;
+  useEffect(() => {
+    setMinimized(false);
+  }, [sessionKey]);
 
   const viewRef = useRef({ id: selectedId, view, attention });
   viewRef.current = { id: selectedId, view, attention };
 
   useEffect(() => {
-    setPresence({ attention, agentId: view !== "list" ? selectedId : null });
+    setPresence({ attention, agentId: view === "chat" || view === "both" ? selectedId : null });
   }, [attention, view, selectedId]);
 
   useEffect(() => {
-    if (!selected || selected.unread <= 0 || !attention || state.conn !== "open") return;
+    if (!selected || selected.unread <= 0 || !attention || state.conn !== "open" || view === "list") return;
     client.markRead(selected.id);
   }, [selected?.id, selected?.unread, attention, state.conn, view]);
 
@@ -165,7 +194,7 @@ export function App() {
       if (isNew && t3Link(m) !== null) {
         if (viewing(m.agentId) || !isLeader()) return;
         chime();
-        notify({ title: `${nameOf(m.agentId)} · нужен T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
+        notify({ title: `${nameOf(m.agentId)} · needs T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
         return;
       }
       if (!isNew || m.role !== "agent") return;
@@ -173,7 +202,7 @@ export function App() {
       if (m.kind === "text" && m.body?.via === "call") return;
       if (viewing(m.agentId) || !isLeader()) return;
       const name = nameOf(m.agentId);
-      const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "срочный вопрос" : "вопрос"}` : name;
+      const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "Urgent question" : "Question"}` : name;
       const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : plainText(String(m.body?.text ?? ""));
       chime();
       notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
@@ -181,7 +210,7 @@ export function App() {
     const offMissed = client.on("missedQuestions", (questions) => {
       const fresh = questions.filter((q) => !viewing(q.agentId));
       if (!fresh.length || !isLeader()) return;
-      const title = fresh.length === 1 ? `${nameOf(fresh[0].agentId)} · вопрос` : `Новых вопросов: ${fresh.length}`;
+      const title = fresh.length === 1 ? `${nameOf(fresh[0].agentId)} · Question` : `New questions: ${fresh.length}`;
       const body = fresh.map((q) => `${nameOf(q.agentId)}: ${q.body?.task ?? ""}`).join("\n");
       chime();
       notify({ title, body: truncate(body, 200), tag: "crew-missed", onClick: () => select(fresh[0].agentId) });
@@ -191,8 +220,8 @@ export function App() {
       if (c.status !== "ringing" || c.direction !== "out" || prev?.status === "ringing") return;
       if (anyTabAttentive() || !isLeader()) return;
       notify({
-        title: `${nameOf(c.agentId)} звонит`,
-        body: c.reason || "Входящий звонок",
+        title: `${nameOf(c.agentId)} is calling`,
+        body: c.reason || "Incoming call",
         tag: `crew-call-${c.agentId}`,
         requireInteraction: true,
         onClick: () => select(c.agentId)
@@ -203,11 +232,11 @@ export function App() {
       if (!s) return;
       if (s.callId && callId && s.callId === callId) {
         calls.release(callId);
-        toast("Звонок продолжен в соседней вкладке");
+        toast("The call continues in another tab");
         return;
       }
       calls.hangUp();
-      toast("Звонок завершён: начат другой звонок в соседней вкладке");
+      toast("Call ended: another call started in another tab");
     });
     return () => {
       offMsg();
@@ -221,30 +250,38 @@ export function App() {
     if (session) announceCall(session.agentId, session.callId);
   }, [session?.agentId, session?.callId]);
 
-  const lastFocus = useRef<HTMLElement | null>(null);
-  const overlayWasOpen = useRef(false);
-  useEffect(() => {
-    const f = (e: FocusEvent) => {
-      const t = e.target;
-      if (t instanceof HTMLElement && !t.closest(".call-overlay")) lastFocus.current = t;
-    };
-    document.addEventListener("focusin", f);
-    return () => document.removeEventListener("focusin", f);
-  }, []);
-
   const sessionAgent = session ? (state.agents.find((a) => a.id === session.agentId) ?? null) : null;
   const sessionCall = session?.callId ? (state.calls[session.callId] ?? null) : null;
   const incoming = !session ? ringing[0] : undefined;
   const otherRingCall = session ? (ringing.find((c) => c.agentId !== session.agentId) ?? null) : null;
   const otherRing = otherRingCall ? { call: otherRingCall, agentName: state.agents.find((a) => a.id === otherRingCall.agentId)?.name ?? otherRingCall.agentId } : null;
+  useEffect(() => {
+    if (otherRingCall) setMinimized(false);
+  }, [otherRingCall?.id]);
   const liveCall = selected
     ? (Object.values(state.calls).find((c) => c.agentId === selected.id && (c.status === "active" || c.status === "ringing")) ?? null)
     : null;
   const callAgentId = session?.agentId ?? null;
-  const overlayOpen = !!session || !!incoming;
+  const stageOpen = !!session && !minimized;
+  const modal = stageOpen || (!!incoming && narrow);
   const bannerParts = state.banner ? splitBanner(state.banner.text) : { call: [], other: [] };
   const topBanner = state.banner && bannerParts.other.length ? { level: state.banner.level, text: bannerParts.other.join(" · ") } : null;
+  const left = narrow ? "open" : prefs.left;
+  const right = narrow ? "hidden" : prefs.right;
+  const ringingIds = useMemo(() => new Set(ringing.map((c) => c.agentId)), [ringing]);
 
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const overlayWasOpen = useRef(false);
+  useEffect(() => {
+    const f = (e: FocusEvent) => {
+      const t = e.target;
+      if (t instanceof HTMLElement && !t.closest(".call-stage, .ring-card")) lastFocus.current = t;
+    };
+    document.addEventListener("focusin", f);
+    return () => document.removeEventListener("focusin", f);
+  }, []);
+
+  const overlayOpen = stageOpen || !!incoming;
   useEffect(() => {
     const wasOpen = overlayWasOpen.current;
     overlayWasOpen.current = overlayOpen;
@@ -253,7 +290,7 @@ export function App() {
     let tries = 0;
     const attempt = () => {
       const active = document.activeElement;
-      if (active && active !== document.body && active !== el) return;
+      if (active && active !== document.body && active !== el && !active.closest(".call-stage, .ring-card")) return;
       if (!document.contains(el)) return;
       el.focus();
       if (document.activeElement !== el && ++tries < 30) timer = setTimeout(attempt, 100);
@@ -263,79 +300,130 @@ export function App() {
     return () => clearTimeout(timer);
   }, [overlayOpen]);
 
+  const startCall = (agentId: string, from?: Element | null) => {
+    markCallOrigin(from ?? null);
+    calls.start(agentId);
+  };
+
+  const replyInChat = (agentId: string) => {
+    select(agentId);
+    setComposerFocus((n) => n + 1);
+  };
+
+  const chatPane = selected ? (
+    <ChatPane
+      agent={selected}
+      messages={state.messages[selected.id] ?? EMPTY}
+      outbox={state.outbox.filter((o) => o.agentId === selected.id)}
+      calls={state.calls}
+      session={session}
+      sessionCall={sessionCall}
+      sessionAgentName={sessionAgent?.name ?? session?.agentId ?? ""}
+      phase={session?.callId ? state.phases[session.callId] : undefined}
+      minimized={!!session && minimized}
+      liveCall={liveCall}
+      narrow={narrow}
+      leftHidden={left === "hidden"}
+      rightOpen={right === "open"}
+      conn={state.conn}
+      now={now}
+      focusRequest={composerFocus}
+      onBack={back}
+      onInfo={() => select(selected.id, true)}
+      onShowLeft={() => setPrefs({ left: "open" })}
+      onToggleRight={() => setPrefs({ right: prefs.right === "open" ? "hidden" : "open" })}
+      onSend={(text) => {
+        client.sendText(selected.id, text);
+        bump();
+      }}
+      onVoice={(data, mime) => {
+        client.sendVoice(selected.id, mime, data);
+        bump();
+      }}
+      onAnswer={(qid, value) => {
+        client.answer(selected.id, qid, value);
+        bump();
+      }}
+      onVoiceAnswer={(qid, data, mime) => {
+        client.sendVoice(selected.id, mime, data, qid);
+        bump();
+      }}
+      scrollRequest={scrollRequest}
+      onRetry={(clientId) => client.retry(clientId)}
+      onCall={(from) => startCall(selected.id, from)}
+      onMaximize={() => setMinimized(false)}
+    />
+  ) : (
+    <section className="chat chat-placeholder">
+      <p>{state.ready ? "Pick an agent on the left" : "Connecting to Crew…"}</p>
+    </section>
+  );
+
   return (
-    <div className={cls("app", `view-${view}`)}>
-      {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={overlayOpen} />}
-      <div className="layout" inert={overlayOpen}>
-        {view !== "chat" && (
-          <Sidebar
-            agents={state.agents}
-            ready={state.ready}
-            selectedId={narrow ? null : selectedId}
-            callAgentId={callAgentId}
-            conn={state.conn}
-            onSelect={(id) => select(id)}
-            now={now}
-          />
-        )}
-        {view !== "list" &&
-          (selected ? (
-            <ChatPane
+    <div className={cls("app", `view-${view}`, nav.current && `nav-${nav.current}`)} data-left={left} data-right={right} data-docked={docked ? "1" : "0"} data-mini={session && minimized ? "1" : "0"}>
+      {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
+      <div className="main">
+        <div className="layout" inert={modal}>
+          {(view === "both" || view === "list") && (
+            <Sidebar
+              agents={state.agents}
+              messages={state.messages}
+              ready={state.ready}
+              selectedId={narrow ? null : selectedId}
+              callAgentId={callAgentId}
+              callSince={session ? (sessionCall?.direction === "in" ? (Date.parse(sessionCall.startedAt) || session.since) : session.since) : null}
+              ringingIds={ringingIds}
+              conn={state.conn}
+              mode={narrow ? "phone" : left}
+              onSelect={(id) => select(id)}
+              now={now}
+            />
+          )}
+          {(view === "both" || view === "chat") && chatPane}
+          {view === "info" && selected && (
+            <AgentInfo
               agent={selected}
               messages={state.messages[selected.id] ?? EMPTY}
-              outbox={state.outbox.filter((o) => o.agentId === selected.id)}
-              calls={state.calls}
-              session={session}
-              liveCall={liveCall}
-              narrow={narrow}
-              conn={state.conn}
+              voices={state.voices}
               now={now}
+              inCall={callAgentId === selected.id}
               onBack={back}
-              onSend={(text) => {
-                client.sendText(selected.id, text);
-                bump();
-              }}
-              onVoice={(data, mime) => {
-                client.sendVoice(selected.id, mime, data);
-                bump();
-              }}
-              onAnswer={(qid, value) => {
-                client.answer(selected.id, qid, value);
-                bump();
-              }}
-              onVoiceAnswer={(qid, data, mime) => {
-                client.sendVoice(selected.id, mime, data, qid);
-                bump();
-              }}
-              scrollRequest={scrollRequest}
-              onRetry={(clientId) => client.retry(clientId)}
-              onCall={() => calls.start(selected.id)}
+              onCall={(from) => startCall(selected.id, from)}
             />
-          ) : (
-            <section className="chat chat-placeholder">
-              <p>{state.ready ? "Выбери агента слева" : "Подключаюсь к Crew…"}</p>
-            </section>
-          ))}
-      </div>
-      {session && (
-        <CallOverlay
+          )}
+          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} onClose={() => setPrefs({ right: "hidden" })} />}
+        </div>
+        <CallStage
           session={session}
-          agentId={session.agentId}
-          agentName={sessionAgent?.name ?? session.agentId}
+          agentName={sessionAgent?.name ?? session?.agentId ?? ""}
           call={sessionCall}
-          phase={session.callId ? state.phases[session.callId] : undefined}
+          phase={session?.callId ? state.phases[session.callId] : undefined}
           offline={state.conn !== "open"}
           voiceWarning={bannerParts.call.join(" ")}
           otherRing={otherRing}
+          minimized={minimized}
+          narrow={narrow}
+          onMinimize={() => setMinimized(true)}
+          onTypeInChat={(agentId) => {
+            setMinimized(true);
+            replyInChat(agentId);
+          }}
         />
-      )}
-      {incoming && (
-        <IncomingCall
-          call={incoming}
-          agentName={state.agents.find((a) => a.id === incoming.agentId)?.name ?? incoming.agentId}
-          onDecline={() => setDeclined((s) => new Set(s).add(incoming.id))}
-        />
-      )}
+        {incoming && (
+          <IncomingCall
+            key={incoming.id}
+            call={incoming}
+            agentName={state.agents.find((a) => a.id === incoming.agentId)?.name ?? incoming.agentId}
+            narrow={narrow}
+            onDecline={() => setDeclined((s) => new Set(s).add(incoming.id))}
+            onMessage={() => {
+              calls.decline(incoming);
+              setDeclined((s) => new Set(s).add(incoming.id));
+              replyInChat(incoming.agentId);
+            }}
+          />
+        )}
+      </div>
       <Toasts />
     </div>
   );

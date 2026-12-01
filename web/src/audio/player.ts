@@ -1,4 +1,5 @@
 import { sharedContext } from "./context.ts";
+import { tapPlayback } from "./level.ts";
 import { setPlaying, setSounding } from "./playback.ts";
 
 export type EnqueueOptions = { greeting?: boolean };
@@ -20,6 +21,7 @@ export function createPlayer(): Player {
     if (!output || output.context !== context) {
       output = context.createGain();
       output.connect(context.destination);
+      tapPlayback(context, output);
     }
     return output;
   };
