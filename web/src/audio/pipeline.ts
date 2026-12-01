@@ -3,12 +3,12 @@ import type { EchoGuard } from "./playback.ts";
 import { Segmenter, type SegmentEvent, type SegmenterOptions, SAMPLE_RATE } from "./segmenter.ts";
 
 export type Detector = "energy" | "silero";
-export type SpeechStream = { process(frame: Float32Array): Promise<number> };
+export type SpeechScore = { probability: number; ms: number };
+export type SpeechStream = { process(frame: Float32Array): Promise<SpeechScore> };
 export type PipelineHooks = {
   onSpeechStart(): void;
   onUtterance(audio: Float32Array): void;
   diag(event: string, detail: string): void;
-  now(): number;
 };
 
 const SHARED = { redemptionMs: 1100, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
@@ -16,11 +16,19 @@ export const NORMAL: SegmenterOptions = { positiveSpeechThreshold: 0.5, negative
 export const WHILE_PLAYING: SegmenterOptions = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 500, ...SHARED };
 export const PACE_WINDOW = 32;
 export const SLOW_FRAME_MS = 24;
-const MAX_BACKLOG = 600;
+export const MAX_BACKLOG = 600;
+
+type Entry = { frame: Float32Array; guard: EchoGuard; stream: SpeechStream | null; score: Promise<SpeechScore> | null };
 
 function errorDetail(error: unknown): string {
   if (error instanceof Error) return `${error.name}: ${error.message}`;
   return String(error);
+}
+
+function send(stream: SpeechStream, frame: Float32Array): Promise<SpeechScore> {
+  const score = stream.process(frame);
+  score.catch(() => undefined);
+  return score;
 }
 
 export class FramePace {
@@ -54,6 +62,8 @@ export class SpeechPipeline {
   private pace = new FramePace();
   private inSpeech = false;
   private generation = 0;
+  private queue: Entry[] = [];
+  private running: Promise<void> | null = null;
 
   constructor(hooks: PipelineHooks) {
     this.hooks = hooks;
@@ -65,6 +75,10 @@ export class SpeechPipeline {
 
   get offerPending(): boolean {
     return this.offered !== null;
+  }
+
+  get backlog(): number {
+    return this.queue.length;
   }
 
   useSilero(stream: SpeechStream): void {
@@ -88,27 +102,51 @@ export class SpeechPipeline {
 
   reset(): void {
     this.generation += 1;
+    this.queue = [];
     this.segmenter.reset();
     this.inSpeech = false;
   }
 
-  async push(frame: Float32Array, guard: EchoGuard, backlog = 0): Promise<void> {
+  feed(frame: Float32Array, guard: EchoGuard): void {
+    const stream = this.offered ? null : this.silero;
+    this.queue.push({ frame, guard, stream, score: stream ? send(stream, frame) : null });
+    this.running ??= this.drain();
+  }
+
+  idle(): Promise<void> {
+    return this.running ?? Promise.resolve();
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      for (let entry = this.queue.shift(); entry; entry = this.queue.shift()) {
+        try {
+          await this.step(entry);
+        } catch (error) {
+          this.hooks.diag("detect-error", errorDetail(error));
+        }
+      }
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private async step(entry: Entry): Promise<void> {
     const generation = this.generation;
-    const energy = this.energy.process(frame, guard.any);
-    if (this.offered) await this.swap(guard, generation);
+    const energy = this.energy.process(entry.frame, entry.guard.any);
+    if (this.offered) await this.swap(entry, generation);
     if (generation !== this.generation) return;
-    this.applyGuard(guard);
+    this.applyGuard(entry.guard);
     let probability = energy;
     const stream = this.silero;
     if (stream) {
-      if (backlog > MAX_BACKLOG) this.fallback(`backlog=${backlog}`);
+      if (this.queue.length > MAX_BACKLOG) this.fallback(`backlog=${this.queue.length}`);
       else {
         try {
-          const began = this.hooks.now();
-          const value = await stream.process(frame);
+          const score = await (entry.stream === stream && entry.score ? entry.score : send(stream, entry.frame));
           if (this.silero === stream) {
-            probability = value;
-            if (this.pace.add(this.hooks.now() - began)) this.fallback(`slow median=${this.pace.median.toFixed(1)}ms/frame`);
+            probability = score.probability;
+            if (this.pace.add(score.ms)) this.fallback(`slow median=${this.pace.median.toFixed(1)}ms/frame`);
           }
         } catch (error) {
           this.fallback(errorDetail(error));
@@ -117,7 +155,7 @@ export class SpeechPipeline {
     }
     if (generation !== this.generation) return;
     if (probability > this.maxSpeech) this.maxSpeech = probability;
-    this.handle(this.segmenter.push(frame, probability));
+    this.handle(this.segmenter.push(entry.frame, probability));
   }
 
   private applyGuard(guard: EchoGuard): void {
@@ -127,26 +165,31 @@ export class SpeechPipeline {
     this.segmenter.setOptions(on ? WHILE_PLAYING : NORMAL);
   }
 
-  private async swap(guard: EchoGuard, generation: number): Promise<void> {
+  private async swap(current: Entry, generation: number): Promise<void> {
     const stream = this.offered;
     if (!stream) return;
     this.offered = null;
     const wasSpeaking = this.segmenter.speaking;
     const held = this.segmenter.drain();
+    const scores = held.map((entry) => send(stream, entry.frame));
+    for (const entry of [current, ...this.queue]) {
+      entry.stream = stream;
+      entry.score = send(stream, entry.frame);
+    }
     this.silero = stream;
     this.detector = "silero";
     this.pace = new FramePace();
-    this.applyGuard(guard);
+    this.applyGuard(current.guard);
     let replayed = 0;
-    for (const entry of held) {
+    for (const [index, entry] of held.entries()) {
       let probability = entry.probability;
       if (this.silero === stream) {
         try {
-          probability = await stream.process(entry.frame);
+          probability = (await scores[index]!).probability;
           replayed += 1;
         } catch (error) {
           this.fallback(`${errorDetail(error)} during replay`);
-          this.applyGuard(guard);
+          this.applyGuard(current.guard);
         }
       }
       if (generation !== this.generation) return;

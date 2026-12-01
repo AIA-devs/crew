@@ -76,8 +76,6 @@ class CallCapture {
   private tap: FrameTap | null = null;
   private downsampler: Downsampler | null = null;
   private readonly pipeline: SpeechPipeline;
-  private queue: Promise<void> = Promise.resolve();
-  private backlog = 0;
   private muted = false;
   private stopped = false;
   private frames = 0;
@@ -103,7 +101,6 @@ class CallCapture {
         this.safely(() => this.opts.onUtterance(wav));
       },
       diag: (event, detail) => this.diag(event, `${detail} ms=${this.ms()}`),
-      now: () => performance.now(),
     });
     this.started = new Promise<CallAudio>((resolve, reject) => {
       this.resolveStart = resolve;
@@ -306,13 +303,7 @@ class CallCapture {
     if (current > this.maxLevel) this.maxLevel = current;
     this.safely(() => this.opts.onLevel?.(current));
     if (this.muted) return;
-    this.backlog += 1;
-    this.queue = this.queue
-      .then(() => this.detect(frame))
-      .catch((error: unknown) => this.diag("detect-error", errorDetail(error)))
-      .finally(() => {
-        this.backlog -= 1;
-      });
+    this.pipeline.feed(frame, echoGuard(ECHO_HOLD_MS));
   };
 
   private firstFrame(): void {
@@ -325,17 +316,12 @@ class CallCapture {
     this.resolveStart({ stop: () => this.stop(), setMuted: (muted) => this.setMuted(muted) });
   }
 
-  private async detect(frame: Float32Array): Promise<void> {
-    if (this.stopped || this.muted) return;
-    await this.pipeline.push(frame, echoGuard(ECHO_HOLD_MS), this.backlog);
-  }
-
   private report(): void {
     if (this.stopped) return;
     const pipeline = this.pipeline;
     this.diag(
       "levels",
-      `frames=${this.frames} maxLevel=${this.maxLevel.toFixed(3)} maxSpeech=${pipeline.maxSpeech.toFixed(2)} floor=${pipeline.energy.floorDb.toFixed(1)}dB detector=${pipeline.detector} starts=${pipeline.speechStarts} utterances=${pipeline.utterances} misfires=${pipeline.misfires} ctx=${this.context?.state ?? "?"} muted=${this.muted} backlog=${this.backlog} sileroMs=${pipeline.sileroMs.toFixed(2)}`,
+      `frames=${this.frames} maxLevel=${this.maxLevel.toFixed(3)} maxSpeech=${pipeline.maxSpeech.toFixed(2)} floor=${pipeline.energy.floorDb.toFixed(1)}dB detector=${pipeline.detector} starts=${pipeline.speechStarts} utterances=${pipeline.utterances} misfires=${pipeline.misfires} ctx=${this.context?.state ?? "?"} muted=${this.muted} backlog=${pipeline.backlog} sileroMs=${pipeline.sileroMs.toFixed(2)}`,
     );
   }
 

@@ -1,4 +1,4 @@
-import { createPlayer, startCallAudio, startRingtone, startVoiceMessage, unlockAudio } from "../../../../web/src/audio/index.ts";
+import { createPlayer, prewarmCallAudio, startCallAudio, startRingtone, startVoiceMessage, unlockAudio } from "../../../../web/src/audio/index.ts";
 import { playbackActive } from "../../../../web/src/audio/playback.ts";
 
 type Started = { duration: number; when: number; at: number };
@@ -79,6 +79,23 @@ const crew = {
     } finally {
       navigator.mediaDevices.getUserMedia = real;
     }
+  },
+  async prewarm() {
+    const longTasks: number[] = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) longTasks.push(Math.round(entry.duration));
+    });
+    observer.observe({ type: "longtask" });
+    const began = performance.now();
+    await prewarmCallAudio();
+    const ms = Math.round(performance.now() - began);
+    await sleep(300);
+    observer.disconnect();
+    const mainThread = performance
+      .getEntriesByType("resource")
+      .map((entry) => entry.name)
+      .filter((name) => name.includes("/vad/") || name.includes("ort.wasm"));
+    return { ms, longTasks, mainThread };
   },
   mute(muted: boolean) {
     state.call?.setMuted(muted);

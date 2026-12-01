@@ -43,6 +43,7 @@ type Crew = {
   playbackSignal(longClip: string, shortClip: string): Promise<{ before: boolean; rightAway: boolean; whilePlaying: boolean; afterStop: boolean; afterIdle: boolean }>;
   constraints: unknown[];
   startCall(): Promise<void>;
+  prewarm(): Promise<{ ms: number; longTasks: number[]; mainThread: string[] }>;
   mute(muted: boolean): void;
   stopCall(): void;
   liveTracks(): number;
@@ -99,6 +100,7 @@ test.beforeAll(async () => {
     publicDir: false,
     logLevel: "warn",
     build: { outDir, emptyOutDir: true, rollupOptions: { output: { assetFileNames: vadAssetNames } } },
+    worker: { format: "es", rollupOptions: { output: { assetFileNames: vadAssetNames } } },
   });
   server = createServer((request, response) => {
     const path = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
@@ -362,6 +364,29 @@ test("a stalled VAD download is dropped after 15 s of silence and retried during
   }
 });
 
+test("the prewarm loads Silero off the main thread without long tasks, and the next call starts on Silero", async () => {
+  const warm = await browser.newPage();
+  try {
+    await warm.goto(`${origin}/`);
+    await warm.waitForSelector("body[data-ready='1']", { state: "attached" });
+    const prewarm = await warm.evaluate(() => window.crew.prewarm());
+    console.log(`prewarm: ${prewarm.ms} ms, long tasks: ${JSON.stringify(prewarm.longTasks)}`);
+    expect(prewarm.longTasks).toEqual([]);
+    expect(prewarm.mainThread).toEqual([]);
+    await warm.evaluate(() => window.crew.startCall());
+    const diag = await warm.evaluate(() => window.crew.state.diag);
+    expect(diag.find((entry) => entry.event === "vad-ready")?.detail).toMatch(/^prewarmed/);
+    expect(diag.find((entry) => entry.event === "first-frame")?.detail).toContain("detector=silero");
+    await warm.waitForFunction(() => window.crew.state.utterances.length >= 1, undefined, { timeout: 20_000 });
+    const after = await warm.evaluate(() => window.crew.state.diag);
+    expect(after.find((entry) => entry.event === "utterance")?.detail).toContain("detector=silero");
+    expect(after.some((entry) => entry.event === "detector" && entry.detail.startsWith("energy"))).toBe(false);
+    await warm.evaluate(() => window.crew.stopCall());
+  } finally {
+    await warm.close();
+  }
+});
+
 test("a call whose VAD model cannot load keeps hearing speech on the energy detector and releases the microphone on stop", async () => {
   const failing = await browser.newPage();
   try {
@@ -433,7 +458,7 @@ test("a voice message records the microphone and returns the data with its type"
 });
 
 test("the VAD also works under the Vite dev server", async () => {
-  const dev = await createViteServer({ configFile: false, root: join(here, "fixture"), publicDir: false, logLevel: "warn", server: { host: "127.0.0.1", port: 0 } });
+  const dev = await createViteServer({ configFile: false, root: join(here, "fixture"), publicDir: false, logLevel: "warn", worker: { format: "es" }, server: { host: "127.0.0.1", port: 0 } });
   await dev.listen();
   const devOrigin = `http://127.0.0.1:${(dev.httpServer!.address() as AddressInfo).port}`;
   const devPage = await browser.newPage();

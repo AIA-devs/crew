@@ -87,6 +87,7 @@ export default defineConfig({
   root: new URL(".", import.meta.url).pathname,
   plugins: [react(), precompress()],
   build: { outDir: "dist", emptyOutDir: true, rollupOptions: { output: { assetFileNames: vadAssetNames } } },
+  worker: { format: "es", rollupOptions: { output: { assetFileNames: vadAssetNames } } },
   server: {
     port: 5183,
     proxy: { "/ws": { target: "ws://127.0.0.1:4831", ws: true }, "/api": "http://127.0.0.1:4831" }

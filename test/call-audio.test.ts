@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
 import { Downsampler } from "../web/src/audio/downsampler.ts";
 import { EnergyDetector, frameDb } from "../web/src/audio/energy.ts";
-import { FramePace, PACE_WINDOW, SpeechPipeline, type SpeechStream } from "../web/src/audio/pipeline.ts";
+import { FramePace, PACE_WINDOW, SpeechPipeline, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
 import { echoGuard, setPlaying, setSounding, type EchoGuard } from "../web/src/audio/playback.ts";
 import { FRAME_SAMPLES, Segmenter, type SegmentEvent } from "../web/src/audio/segmenter.ts";
 
@@ -237,7 +237,6 @@ describe("call audio pipeline", () => {
   }
 
   function setup() {
-    const clock = { t: 0 };
     const seen = { starts: 0, utterances: [] as Float32Array[], diag: [] as string[] };
     const pipeline = new SpeechPipeline({
       onSpeechStart: () => {
@@ -245,41 +244,44 @@ describe("call audio pipeline", () => {
       },
       onUtterance: (audio) => seen.utterances.push(audio),
       diag: (event, detail) => seen.diag.push(`${event} ${detail}`),
-      now: () => clock.t,
     });
     let index = 0;
     const state = { value: 3 };
-    const feed = async (count: number, kind: "quiet" | "speech" | "echo", guard: EchoGuard = NONE) => {
+    const feed = async (count: number, kind: "quiet" | "speech" | "echo", guard: EchoGuard = NONE, burst = false) => {
       for (let n = 0; n < count; n += 1) {
         const frame = kind === "speech" ? tone(-20, index) : kind === "echo" ? tone(-42, index) : noise(-70, state);
-        await pipeline.push(marked(frame, index), guard);
+        pipeline.feed(marked(frame, index), guard);
         index += 1;
-        clock.t += 32;
+        if (!burst) await pipeline.idle();
       }
+      await pipeline.idle();
     };
-    return { pipeline, seen, feed, clock, count: () => index };
+    return { pipeline, seen, feed, count: () => index };
   }
 
-  function silero(clock: { t: number }, options: { failAt?: number; cost?: (call: number) => number; speech?: number } = {}): SpeechStream & { calls: number } {
+  function silero(options: { failAt?: number; cost?: (call: number) => number; speech?: number; delayMs?: number } = {}): SpeechStream & { calls: number; order: number[] } {
     const fake = {
       calls: 0,
-      async process(frame: Float32Array): Promise<number> {
+      order: [] as number[],
+      async process(frame: Float32Array): Promise<SpeechScore> {
         fake.calls += 1;
-        clock.t += options.cost?.(fake.calls) ?? 1;
-        if (fake.calls === options.failAt) throw new Error("boom");
-        return frameDb(frame) > -40 ? (options.speech ?? 0.95) : 0.02;
+        const call = fake.calls;
+        fake.order.push(Math.round((frame[0] ?? 0) / 1e-5) - 1);
+        if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+        if (call === options.failAt) throw new Error("boom");
+        return { probability: frameDb(frame) > -40 ? (options.speech ?? 0.95) : 0.02, ms: options.cost?.(call) ?? 1 };
       },
     };
     return fake;
   }
 
   test("Silero taking over in the middle of a phrase loses no audio and does not repeat the speech start", async () => {
-    const { pipeline, seen, feed, clock, count } = setup();
+    const { pipeline, seen, feed, count } = setup();
     await feed(20, "quiet");
     await feed(30, "speech");
     assert.equal(seen.starts, 1);
     assert.equal(pipeline.detector, "energy");
-    const fake = silero(clock);
+    const fake = silero();
     pipeline.offerSilero(fake);
     await feed(30, "speech");
     assert.equal(pipeline.detector, "silero");
@@ -295,10 +297,10 @@ describe("call audio pipeline", () => {
   });
 
   test("a Silero error during the replay hands the rest of the held phrase to the energy detector", async () => {
-    const { pipeline, seen, feed, clock } = setup();
+    const { pipeline, seen, feed } = setup();
     await feed(20, "quiet");
     await feed(30, "speech");
-    pipeline.offerSilero(silero(clock, { failAt: 5 }));
+    pipeline.offerSilero(silero({ failAt: 5 }));
     await feed(20, "speech");
     await feed(60, "quiet");
     assert.equal(pipeline.detector, "energy");
@@ -312,11 +314,11 @@ describe("call audio pipeline", () => {
 
   test("one slow Silero frame keeps Silero; sustained slowness falls back to energy", async () => {
     const spike = setup();
-    spike.pipeline.useSilero(silero(spike.clock, { cost: (call) => (call === 40 ? 900 : 2) }));
+    spike.pipeline.useSilero(silero({ cost: (call) => (call === 40 ? 900 : 2) }));
     await spike.feed(100, "quiet");
     assert.equal(spike.pipeline.detector, "silero");
     const slow = setup();
-    slow.pipeline.useSilero(silero(slow.clock, { cost: (call) => (call > 20 ? 40 : 2) }));
+    slow.pipeline.useSilero(silero({ cost: (call) => (call > 20 ? 40 : 2) }));
     await slow.feed(100, "quiet");
     assert.equal(slow.pipeline.detector, "energy");
     assert.ok(slow.seen.diag.some((line) => line.startsWith("detector energy reason=silero-error slow median=40.0ms/frame")));
@@ -353,14 +355,45 @@ describe("call audio pipeline", () => {
 
   test("on Silero the greeting keeps normal thresholds, so a short word still interrupts it; loud playback raises them", async () => {
     const greeting = setup();
-    greeting.pipeline.useSilero(silero(greeting.clock, { speech: 0.6 }));
+    greeting.pipeline.useSilero(silero({ speech: 0.6 }));
     await greeting.feed(20, "quiet", { loud: false, any: true });
     await greeting.feed(12, "speech", { loud: false, any: true });
     assert.equal(greeting.seen.starts, 1);
     const playing = setup();
-    playing.pipeline.useSilero(silero(playing.clock, { speech: 0.6 }));
+    playing.pipeline.useSilero(silero({ speech: 0.6 }));
     await playing.feed(20, "quiet", { loud: true, any: true });
     await playing.feed(30, "speech", { loud: true, any: true });
     assert.equal(playing.seen.starts, 0);
+  });
+
+  test("frames reach Silero in order even when they arrive faster than it answers and a swap happens in between", async () => {
+    const { pipeline, seen, feed } = setup();
+    await feed(20, "quiet");
+    await feed(15, "speech");
+    const fake = silero({ delayMs: 2 });
+    pipeline.offerSilero(fake);
+    await feed(25, "speech", NONE, true);
+    await feed(40, "quiet", NONE, true);
+    await feed(20, "speech", NONE, true);
+    await feed(50, "quiet", NONE, true);
+    assert.equal(pipeline.detector, "silero");
+    assert.deepEqual(fake.order, Array.from({ length: fake.order.length }, (_, n) => fake.order[0]! + n));
+    assert.equal(fake.order.at(-1), 169);
+    assert.ok(fake.order[0]! <= 23);
+    assert.equal(seen.utterances.length, 2);
+    assert.equal(seen.starts, 2);
+    for (const audio of seen.utterances) {
+      const frames = markers(audio);
+      assert.deepEqual(frames, Array.from({ length: frames.length }, (_, n) => frames[0]! + n));
+    }
+    assert.equal(pipeline.backlog, 0);
+  });
+
+  test("Silero speed is judged by its own compute time, so a slow answer caused by a busy page does not switch it off", async () => {
+    const { pipeline, feed } = setup();
+    pipeline.useSilero(silero({ delayMs: 40, cost: () => 3 }));
+    await feed(40, "quiet");
+    assert.equal(pipeline.detector, "silero");
+    assert.ok(pipeline.sileroMs <= 3);
   });
 });

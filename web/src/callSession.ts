@@ -49,6 +49,11 @@ function stallNote(reason: audio.Stall, leftMs: number | null): string {
   return `No sound from the microphone. Check it isn’t muted in the system. Waiting ${seconds} s more.`;
 }
 
+function whenIdle(task: () => void): void {
+  if ("requestIdleCallback" in window) window.requestIdleCallback(task, { timeout: 5000 });
+  else setTimeout(task, 0);
+}
+
 function micErrorText(err: unknown): string {
   const name = (err as { name?: string } | null)?.name;
   if (!window.isSecureContext) return "The microphone needs HTTPS.";
@@ -111,7 +116,7 @@ class CallSessions {
       const c = s.callId ? state.calls[s.callId] : undefined;
       if (c && c.transcript.length !== this.seenLines) this.trackTranscript(c);
     });
-    setTimeout(() => void audio.prewarmCallAudio(), PREWARM_DELAY);
+    setTimeout(() => whenIdle(() => void audio.prewarmCallAudio()), PREWARM_DELAY);
     window.addEventListener("pagehide", () => {
       const id = this.session?.callId;
       if (id) client.callFrame({ t: "call.end", callId: id });

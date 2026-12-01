@@ -1,69 +1,16 @@
 import modelUrl from "@ricky0123/vad-web/dist/silero_vad_v5.onnx?url";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import type { InferenceSession, Tensor } from "onnxruntime-web/wasm";
-
-type Ort = typeof import("onnxruntime-web/wasm");
+import type { SpeechScore, SpeechStream } from "./pipeline.ts";
+import type { WorkerIn, WorkerOut } from "./sileroProtocol.ts";
 
 export type LoadStep = { name: string; at: number; detail: string };
-export type SileroStream = { process(frame: Float32Array): Promise<number> };
-export type SileroEngine = { stream(): SileroStream };
+export type SileroEngine = { stream(): SpeechStream };
 
-const CONTEXT_SAMPLES = 64;
 const STALL_MS = 15_000;
-const CODE_TIMEOUT_MS = 60_000;
+const START_TIMEOUT_MS = 60_000;
 
 function megabytes(bytes: number): string {
   return (bytes / 1e6).toFixed(2);
-}
-
-function join(chunks: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, at);
-    at += chunk.length;
-  }
-  return out;
-}
-
-function transferred(url: string): string {
-  try {
-    const entries = performance.getEntriesByName(new URL(url, location.href).href) as PerformanceResourceTiming[];
-    const entry = entries.at(-1);
-    if (!entry) return "?";
-    return `${entry.transferSize}`;
-  } catch {
-    return "?";
-  }
-}
-
-function engine(ort: Ort, session: InferenceSession): SileroEngine {
-  const rate = new ort.Tensor("int64", BigInt64Array.from([16000n]));
-  let chain: Promise<unknown> = Promise.resolve();
-  return {
-    stream() {
-      let state: Tensor = new ort.Tensor("float32", new Float32Array(2 * 128), [2, 1, 128]);
-      let context = new Float32Array(CONTEXT_SAMPLES);
-      return {
-        process(frame: Float32Array): Promise<number> {
-          const run = chain.then(async () => {
-            const input = new Float32Array(CONTEXT_SAMPLES + frame.length);
-            input.set(context, 0);
-            input.set(frame, CONTEXT_SAMPLES);
-            context = frame.slice(-CONTEXT_SAMPLES);
-            const out = await session.run({ input: new ort.Tensor("float32", input, [1, input.length]), state, sr: rate });
-            const next = out["stateN"];
-            const value = out["output"]?.data[0];
-            if (!next || typeof value !== "number") throw new Error("Silero returned no output");
-            state = next;
-            return value;
-          });
-          chain = run.catch(() => undefined);
-          return run;
-        },
-      };
-    },
-  };
 }
 
 export class SileroLoad {
@@ -74,7 +21,11 @@ export class SileroLoad {
   error: unknown = null;
   private readonly listeners = new Set<(step: LoadStep) => void>();
   private readonly received = { model: 0, wasm: 0 };
-  private readonly abort = new AbortController();
+  private readonly pending = new Map<number, { resolve(score: SpeechScore): void; reject(error: Error): void }>();
+  private worker: Worker | null = null;
+  private broken: Error | null = null;
+  private nextRun = 1;
+  private nextStream = 1;
 
   constructor() {
     this.promise = this.run();
@@ -84,6 +35,8 @@ export class SileroLoad {
       },
       (error: unknown) => {
         this.error = error;
+        this.worker?.terminate();
+        this.worker = null;
         this.step("vad-failed", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
       },
     );
@@ -116,82 +69,91 @@ export class SileroLoad {
     }
   }
 
-  private async download(url: string, kind: "model" | "wasm"): Promise<Uint8Array> {
-    const began = performance.now();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const touch = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => this.abort.abort(new Error(`${kind} download stalled: no data for ${STALL_MS / 1000} s after ${this.received[kind]} bytes`)), STALL_MS);
-    };
-    touch();
-    try {
-      const response = await fetch(url, { signal: this.abort.signal });
-      if (!response.ok) throw new Error(`${kind} download failed: HTTP ${response.status}`);
-      touch();
-      let bytes: Uint8Array;
-      const reader = response.body?.getReader();
-      if (!reader) bytes = new Uint8Array(await response.arrayBuffer());
-      else {
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          touch();
-          chunks.push(value);
-          total += value.length;
-          this.received[kind] = total;
-        }
-        bytes = join(chunks, total);
-      }
-      this.received[kind] = bytes.length;
-      const took = Math.round(performance.now() - began);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      this.step(`vad-${kind}`, `bytes=${bytes.length} ms=${took} transfer=${transferred(url)} encoding=${response.headers.get("content-encoding") ?? "none"}`);
-      return bytes;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  private post(message: WorkerIn, transfer: Transferable[] = []): void {
+    this.worker?.postMessage(message, transfer);
   }
 
-  private code(): Promise<Ort> {
-    return new Promise<Ort>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`VAD code did not load in ${CODE_TIMEOUT_MS / 1000} s`)), CODE_TIMEOUT_MS);
-      import("onnxruntime-web/wasm").then(
-        (ort) => {
-          clearTimeout(timer);
-          this.step("vad-code", "loaded");
-          resolve(ort);
-        },
-        (error: unknown) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      );
+  private breakdown(error: Error): void {
+    if (this.broken) return;
+    this.broken = error;
+    for (const waiting of this.pending.values()) waiting.reject(error);
+    this.pending.clear();
+    this.worker?.terminate();
+    this.worker = null;
+  }
+
+  private process(stream: number, frame: Float32Array): Promise<SpeechScore> {
+    if (this.broken || !this.worker) return Promise.reject(this.broken ?? new Error("The Silero worker is gone"));
+    const id = this.nextRun++;
+    const copy = frame.slice();
+    return new Promise<SpeechScore>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.post({ type: "run", id, stream, frame: copy }, [copy.buffer]);
     });
   }
 
-  private async run(): Promise<SileroEngine> {
-    let ort: Ort;
-    let modelBytes: Uint8Array;
-    let wasmBytes: Uint8Array;
-    try {
-      [ort, modelBytes, wasmBytes] = await Promise.all([this.code(), this.download(modelUrl, "model"), this.download(wasmUrl, "wasm")]);
-    } catch (error) {
-      if (!this.abort.signal.aborted) this.abort.abort(error);
-      const reason: unknown = this.abort.signal.reason;
-      throw reason instanceof Error ? reason : error;
-    }
-    ort.env.logLevel = "error";
-    ort.env.wasm.numThreads = 1;
-    ort.env.wasm.proxy = false;
-    ort.env.wasm.wasmBinary = wasmBytes;
-    const began = performance.now();
-    const session = await ort.InferenceSession.create(modelBytes);
-    const ready = engine(ort, session);
-    await ready.stream().process(new Float32Array(512));
-    this.step("vad-ready", `session=${Math.round(performance.now() - began)}ms`);
-    return ready;
+  private ready(): SileroEngine {
+    return {
+      stream: () => {
+        const stream = this.nextStream++;
+        return { process: (frame: Float32Array) => this.process(stream, frame) };
+      },
+    };
+  }
+
+  private run(): Promise<SileroEngine> {
+    return new Promise<SileroEngine>((resolve, reject) => {
+      let started = false;
+      let settled = false;
+      const fail = (error: Error) => {
+        if (settled) {
+          this.breakdown(error);
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      };
+      const timer = setTimeout(() => fail(new Error(`The VAD worker did not start in ${START_TIMEOUT_MS / 1000} s`)), START_TIMEOUT_MS);
+      let worker: Worker;
+      try {
+        worker = new Worker(new URL("./silero.worker.ts", import.meta.url), { type: "module" });
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      this.worker = worker;
+      worker.onerror = (event) => {
+        event.preventDefault();
+        fail(new Error(started ? `The VAD worker crashed: ${event.message || "unknown error"}` : "The VAD worker could not start"));
+      };
+      worker.onmessage = (event: MessageEvent<WorkerOut>) => {
+        const message = event.data;
+        if (message.type === "hello") {
+          started = true;
+          clearTimeout(timer);
+          this.step("vad-code", "worker");
+          this.post({ type: "load", model: new URL(modelUrl, location.href).href, wasm: new URL(wasmUrl, location.href).href, stallMs: STALL_MS });
+        } else if (message.type === "progress") {
+          this.received[message.kind] = message.bytes;
+        } else if (message.type === "step") {
+          this.step(message.name, message.detail);
+        } else if (message.type === "ready") {
+          if (settled) return;
+          settled = true;
+          this.step("vad-ready", message.detail);
+          resolve(this.ready());
+        } else if (message.type === "failed") {
+          fail(new Error(message.error));
+        } else if (message.type === "result") {
+          const waiting = this.pending.get(message.id);
+          if (!waiting) return;
+          this.pending.delete(message.id);
+          if (message.error !== undefined || typeof message.value !== "number") waiting.reject(new Error(message.error ?? "Silero returned no output"));
+          else waiting.resolve({ probability: message.value, ms: message.ms ?? 0 });
+        }
+      };
+    });
   }
 }
 
