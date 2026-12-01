@@ -238,7 +238,7 @@ describe("call audio pipeline", () => {
   }
 
   function setup() {
-    const seen = { starts: 0, maybe: 0, gone: 0, utterances: [] as Float32Array[], diag: [] as string[] };
+    const seen = { starts: 0, maybe: 0, gone: 0, utterances: [] as Float32Array[], diag: [] as string[], streamed: [] as { frames: Float32Array[]; first: boolean }[] };
     const pipeline = new SpeechPipeline({
       onSpeechStart: () => {
         seen.starts += 1;
@@ -248,6 +248,9 @@ describe("call audio pipeline", () => {
       },
       onSpeechGone: () => {
         seen.gone += 1;
+      },
+      onSpeechFrames: (frames, first) => {
+        seen.streamed.push({ frames, first });
       },
       onUtterance: (audio) => seen.utterances.push(audio),
       diag: (event, detail) => seen.diag.push(`${event} ${detail}`),
@@ -292,6 +295,26 @@ describe("call audio pipeline", () => {
     await feed(40, "speech");
     await feed(60, "quiet");
     assert.deepEqual([seen.maybe, seen.starts, seen.gone, seen.utterances.length], [2, 1, 1, 1]);
+  });
+
+  test("while he speaks the frames of the utterance stream out once, in order, from the speech start; together they are the utterance", async () => {
+    const { seen, feed } = setup();
+    await feed(20, "quiet");
+    await feed(4, "speech");
+    assert.equal(seen.streamed.length, 0, "nothing streams before the speech is confirmed");
+    await feed(40, "speech");
+    await feed(40, "quiet");
+    assert.equal(seen.utterances.length, 1);
+    assert.equal(seen.streamed[0]!.first, true);
+    assert.ok(seen.streamed.slice(1).every((part) => !part.first));
+    const streamed = seen.streamed.flatMap((part) => part.frames);
+    const utterance = markers(seen.utterances[0]!);
+    const sent = streamed.map((frame) => Math.round((frame[0] ?? 0) / 1e-5) - 1);
+    assert.deepEqual(sent, utterance.slice(0, sent.length), "the streamed frames are the utterance's own, without repeats");
+    assert.ok(sent.length >= utterance.length - Math.ceil(NORMAL.redemptionMs / FRAME_MS) - 1, "everything up to the trailing silence was streamed");
+    await feed(10, "speech");
+    await feed(40, "quiet");
+    assert.equal(seen.streamed.filter((part) => part.first).length, 2, "the next utterance starts a new stream");
   });
 
   test("an utterance ends after 0.6 s of silence, in and out of the agent's speech", () => {

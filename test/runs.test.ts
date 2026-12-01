@@ -105,7 +105,7 @@ describe("run handling", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     const first = app.fake.activeRun(alpha)!.runId;
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", { steer: true });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", null, { steer: true });
     assert.deepEqual(app.fake.steered.map((s) => s.into), [first]);
     assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе\n/);
     assert.equal(app.fake.activeRun(alpha)!.runId, first, "the running turn goes on with his new words");
@@ -126,7 +126,7 @@ describe("run handling", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     app.fake.reply(alpha, "Ответ.");
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", { steer: true });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", null, { steer: true });
     assert.equal(app.store.events("steer").length, 0);
     assert.deepEqual(app.fake.steered, []);
   });

@@ -74,7 +74,8 @@ export type CallActions = {
   accept(callId: string): Promise<void>;
   decline(callId: string): void;
   end(callId: string): void;
-  utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
+  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null): Promise<void>;
+  streamAudio?(callId: string, streamId: string, pcm: Buffer): void;
   bargeIn(callId: string): void;
   hearing?(callId: string): void;
   get(callId: string): { agentId: string } | null;
@@ -104,7 +105,7 @@ export type WsDeps = {
 
 type Frame = Record<string, unknown> & { t?: unknown };
 
-const BINARY_FRAMES = new Set(["voice.message", "call.utterance"]);
+const BINARY_FRAMES = new Set(["voice.message", "call.utterance", "call.stream"]);
 
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -293,7 +294,13 @@ export class WsServer {
       case "call.utterance":
         if (bytes) {
           this.bind(callId, socket);
-          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav");
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null);
+        }
+        return;
+      case "call.stream":
+        if (bytes) {
+          this.bind(callId, socket);
+          this.deps.calls().streamAudio?.(callId, str(frame.stream), bytes);
         }
         return;
       case "call.bargein":

@@ -1,9 +1,10 @@
 import { readElevenLabsKey } from "./key.ts";
+import { type LiveTranscription, openLiveTranscription } from "./live.ts";
 import { guessLanguage, normalizeLanguage } from "./language.ts";
 import { silentMp3, silentWav } from "./silence.ts";
 import { pcmToWav, WAV_MIME } from "./wav.ts";
 
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; home: string };
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string };
 
 export type SpeechChunk = { mime: string; bytes: Buffer };
 
@@ -11,11 +12,13 @@ export interface VoiceProvider {
   transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>;
   speak(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): Promise<Buffer>;
   speakStream?(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncIterable<SpeechChunk>;
+  liveTranscription?(): LiveTranscription | null;
 }
 
 type IdentifiedVoice = VoiceProvider & { identity: string; defaultVoiceId: string };
 
 export const MP3_MIME = "audio/mpeg";
+export const LIVE_MODEL = "scribe_v3_live";
 export const STREAM_SAMPLE_RATE = 24_000;
 const API = "https://api.elevenlabs.io";
 const OUTPUT_FORMAT = "mp3_44100_128";
@@ -89,6 +92,23 @@ function fakeVoice(): IdentifiedVoice {
     },
     async speak() {
       return silentMp3();
+    },
+    liveTranscription() {
+      const parts: Buffer[] = [];
+      let closed = false;
+      const voice = this;
+      return {
+        push(pcm: Buffer) {
+          if (!closed) parts.push(pcm);
+        },
+        async commit() {
+          closed = true;
+          return voice.transcribe(Buffer.concat(parts), "audio/pcm");
+        },
+        close() {
+          closed = true;
+        },
+      };
     },
     async *speakStream() {
       yield { mime: WAV_MIME, bytes: silentWav(FAKE_CHUNK_MS, STREAM_SAMPLE_RATE) };
@@ -265,6 +285,11 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
 
     speak(text, language, voiceId, signal) {
       return speakFull(text, language, voiceId, signal);
+    },
+
+    liveTranscription() {
+      const model = cfg.sttLiveModel ?? LIVE_MODEL;
+      return model === "off" ? null : openLiveTranscription({ key: elevenLabsKey, model });
     },
 
     async *speakStream(text, language, voiceId, signal) {

@@ -5,6 +5,7 @@ import { splitHangup, stripTopic } from "../protocol.ts";
 import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
+import type { LiveTranscription } from "./live.ts";
 
 export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 
@@ -36,9 +37,10 @@ type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number };
-type Turn = { at: number; heardAt: number; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean };
+type Turn = { at: number; heardAt: number; stt: "live" | "batch"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean };
 type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; hangup?: boolean };
-type Heard = { heard: { text: string; language: string | null } | null; error: Error | null };
+type Heard = { heard: { text: string; language: string | null } | null; error: Error | null; via?: "live" | "batch" };
+type Stream = { stt: LiveTranscription; timer: ReturnType<typeof setTimeout> };
 
 type Live = {
   view: CallView;
@@ -60,6 +62,7 @@ type Live = {
   abort: AbortController | null;
   hearing: boolean;
   held: Request[];
+  streams: Map<string, Stream>;
   quietSince: number;
 };
 
@@ -73,6 +76,9 @@ const MIN_PART_MS = 600;
 const ECHO_SLACK_MS = 4000;
 const PLAYING_SLACK_MS = 1500;
 const HEARING_MAX_MS = 65_000;
+const MAX_STREAMS = 4;
+const STREAM_MAX_MS = 70_000;
+const LIVE_COMMIT_MS = 2_000;
 const QUIET_MS = 1200;
 const HANGUP_SLACK_MS = 600;
 const KEPT_TALKING = "(he kept talking before you answered: answer his earlier words and these together)";
@@ -303,14 +309,61 @@ export class CallManager {
     for (const request of held) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
   }
 
-  utterance(callId: string, audio: Buffer, mime: string): Promise<void> {
+  streamAudio(callId: string, streamId: string, pcm: Buffer): void {
+    const live = this.calls.get(callId);
+    if (!live || live.view.status !== "active" || !streamId) return;
+    let stream = live.streams.get(streamId);
+    if (!stream) {
+      if (live.streams.size >= MAX_STREAMS) return;
+      let opened: LiveTranscription | null = null;
+      try {
+        opened = this.deps.voice.liveTranscription?.() ?? null;
+      } catch (error) {
+        console.error(`call ${callId}: live transcription did not open: ${(error as Error).message}`);
+      }
+      if (!opened) return;
+      const timer = setTimeout(() => this.dropStream(live, streamId), STREAM_MAX_MS);
+      timer.unref?.();
+      stream = { stt: opened, timer };
+      live.streams.set(streamId, stream);
+    }
+    stream.stt.push(pcm);
+  }
+
+  private dropStream(live: Live, streamId: string): void {
+    const stream = live.streams.get(streamId);
+    if (!stream) return;
+    clearTimeout(stream.timer);
+    stream.stt.close();
+    live.streams.delete(streamId);
+  }
+
+  private async hear(live: Live, audio: Buffer, mime: string, streamId: string | null): Promise<Heard> {
+    const batch = async (): Promise<Heard> => {
+      try {
+        return { heard: await this.deps.voice.transcribe(audio, mime), error: null, via: "batch" };
+      } catch (error) {
+        return { heard: null, error: error as Error, via: "batch" };
+      }
+    };
+    const stream = streamId ? live.streams.get(streamId) : undefined;
+    if (!stream || !streamId) return batch();
+    clearTimeout(stream.timer);
+    live.streams.delete(streamId);
+    try {
+      const heard = await stream.stt.commit(LIVE_COMMIT_MS);
+      if (meaningful(heard.text)) return { heard, error: null, via: "live" };
+    } catch (error) {
+      console.error(`call ${live.view.id}: live transcription failed, using the full request: ${(error as Error).message}`);
+    }
+    return batch();
+  }
+
+  utterance(callId: string, audio: Buffer, mime: string, streamId: string | null = null): Promise<void> {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return Promise.resolve();
     this.touch(live);
-    const transcribed: Promise<Heard> = this.deps.voice.transcribe(audio, mime).then(
-      (heard) => ({ heard, error: null }),
-      (error: Error) => ({ heard: null, error }),
-    );
+    const transcribed = this.hear(live, audio, mime, streamId);
     const heardAt = Date.now();
     const step = live.inbound.then(() => this.receive(live, transcribed, heardAt));
     live.inbound = step.catch((error: Error) => this.fail(live, "handle an utterance", error));
@@ -448,7 +501,7 @@ export class CallManager {
     lines.push(text, CALL_LINE);
     live.justCalled = false;
     live.interrupted = false;
-    const turn: Turn = { at: Date.now(), heardAt, sttMs: heardTextAt - heardAt, sendMs: null, run: null, replyAt: null, logged: false, spoke: false };
+    const turn: Turn = { at: Date.now(), heardAt, stt: outcome.via ?? "batch", sttMs: heardTextAt - heardAt, sendMs: null, run: null, replyAt: null, logged: false, spoke: false };
     live.pending.push(turn);
     this.schedulePending(live);
     if (live.phase !== "speaking") {
@@ -515,6 +568,7 @@ export class CallManager {
       abort: null,
       hearing: false,
       held: [],
+      streams: new Map(),
       quietSince: Date.now(),
     };
     this.calls.set(id, live);
@@ -552,6 +606,7 @@ export class CallManager {
     live.abort?.abort();
     live.fillerToken += 1;
     live.pending = [];
+    for (const streamId of [...live.streams.keys()]) this.dropStream(live, streamId);
     live.view.status = status;
     live.view.endedAt = this.stamp();
   }
@@ -708,6 +763,7 @@ export class CallManager {
         callId: live.view.id,
         runId: turn.run?.runId ?? null,
         outcome,
+        stt: turn.stt,
         sttMs: ms(turn.sttMs),
         sendMs: ms(turn.sendMs ?? NaN),
         runMs: ms(completed - requested),

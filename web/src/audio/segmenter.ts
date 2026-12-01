@@ -75,6 +75,10 @@ export class Segmenter {
     return events;
   }
 
+  segment(): Float32Array[] {
+    return this.buffer.map((entry) => entry.frame);
+  }
+
   drain(): Held[] {
     const held = this.buffer.map(({ frame, probability }) => ({ frame, probability }));
     this.reset();

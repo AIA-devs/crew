@@ -25,6 +25,7 @@ describe("config", () => {
     assert.equal(cfg.ttsModel, "eleven_v4_turbo");
     assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
+    assert.equal(cfg.sttLiveModel, "scribe_v3_live");
     assert.equal(cfg.speechRate, 1.5);
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.callPollMs, 250);

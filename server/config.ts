@@ -26,6 +26,7 @@ export type Config = {
   ttsModel: string;
   ttsFallbackModel: string;
   sttModel: string;
+  sttLiveModel: string;
   speechRate: number;
   pollMs: number;
   callPollMs: number;
@@ -106,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
     ttsFallbackModel: env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
     sttModel: env.CREW_STT_MODEL || "scribe_v3",
+    sttLiveModel: env.CREW_STT_LIVE_MODEL || "scribe_v3_live",
     speechRate: speechRate(env.CREW_SPEECH_RATE),
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),

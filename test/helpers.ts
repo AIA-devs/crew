@@ -130,14 +130,18 @@ export class StubCalls implements CallLike {
     }
   }
 
-  async utterance(callId: string, audio: Buffer, mime: string, opts?: { steer?: boolean }): Promise<void> {
-    this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}`);
+  async utterance(callId: string, audio: Buffer, mime: string, streamId: string | null = null, opts?: { steer?: boolean }): Promise<void> {
+    this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}${streamId ? ` stream ${streamId}` : ""}`);
     const call = this.calls.get(callId);
     if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId, opts);
   }
 
   bargeIn(callId: string): void {
     this.log.push(`bargein ${callId}`);
+  }
+
+  streamAudio(callId: string, streamId: string, pcm: Buffer): void {
+    this.log.push(`stream ${callId} ${streamId} ${pcm.length}`);
   }
 
   clientBound(callId: string): void {

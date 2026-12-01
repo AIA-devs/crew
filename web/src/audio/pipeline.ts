@@ -9,6 +9,7 @@ export type PipelineHooks = {
   onSpeechStart(): void;
   onSpeechMaybe?(): void;
   onSpeechGone?(): void;
+  onSpeechFrames?(frames: Float32Array[], first: boolean): void;
   onUtterance(audio: Float32Array): void;
   diag(event: string, detail: string): void;
 };
@@ -63,6 +64,7 @@ export class SpeechPipeline {
   private offered: SpeechStream | null = null;
   private pace = new FramePace();
   private inSpeech = false;
+  private streamed = 0;
   private generation = 0;
   private queue: Entry[] = [];
   private running: Promise<void> | null = null;
@@ -107,6 +109,7 @@ export class SpeechPipeline {
     this.queue = [];
     this.segmenter.reset();
     this.inSpeech = false;
+    this.streamed = 0;
   }
 
   feed(frame: Float32Array, guard: EchoGuard): void {
@@ -157,7 +160,7 @@ export class SpeechPipeline {
     }
     if (generation !== this.generation) return;
     if (probability > this.maxSpeech) this.maxSpeech = probability;
-    this.handle(this.segmenter.push(entry.frame, probability));
+    this.segmentStep(entry.frame, probability);
   }
 
   private applyGuard(guard: EchoGuard): void {
@@ -195,9 +198,12 @@ export class SpeechPipeline {
         }
       }
       if (generation !== this.generation) return;
-      this.handle(this.segmenter.push(entry.frame, probability));
+      this.segmentStep(entry.frame, probability);
     }
-    if (!this.segmenter.speaking) this.inSpeech = false;
+    if (!this.segmenter.speaking) {
+      this.inSpeech = false;
+      this.streamed = 0;
+    }
     if (this.silero === stream) this.hooks.diag("detector", `silero replayed=${replayed}/${held.length} wasSpeaking=${wasSpeaking} speaking=${this.segmenter.speaking}`);
   }
 
@@ -206,6 +212,17 @@ export class SpeechPipeline {
     this.silero = null;
     this.detector = "energy";
     this.hooks.diag("detector", `energy reason=silero-error ${reason}`);
+  }
+
+  private segmentStep(frame: Float32Array, probability: number): void {
+    this.handle(this.segmenter.push(frame, probability));
+    if (!this.inSpeech || !this.hooks.onSpeechFrames) return;
+    const frames = this.segmenter.segment();
+    if (frames.length <= this.streamed) return;
+    const first = this.streamed === 0;
+    const fresh = frames.slice(this.streamed);
+    this.streamed = frames.length;
+    this.hooks.onSpeechFrames(fresh, first);
   }
 
   private handle(events: SegmentEvent[]): void {
@@ -220,11 +237,13 @@ export class SpeechPipeline {
         this.hooks.onSpeechStart();
       } else if (event.type === "end") {
         this.inSpeech = false;
+        this.streamed = 0;
         this.utterances += 1;
         if (this.utterances <= 3) this.hooks.diag("utterance", `n=${this.utterances} seconds=${(event.audio.length / SAMPLE_RATE).toFixed(1)} detector=${this.detector} guarded=${this.guarded}`);
         this.hooks.onUtterance(event.audio);
       } else if (event.type === "misfire") {
         this.inSpeech = false;
+        this.streamed = 0;
         this.misfires += 1;
         this.hooks.onSpeechGone?.();
         if (this.misfires <= 3) this.hooks.diag("misfire", `n=${this.misfires} detector=${this.detector}`);

@@ -422,6 +422,54 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.manager.get(second.id)!.status, "active", "he started speaking, so the call stays");
   });
 
+  test("speech streamed while he talks is transcribed live and committed at the utterance; a failed or unknown stream falls back to the full request", async () => {
+    const base = scriptedVoice();
+    const opened: { pushed: Buffer[]; closed: boolean; fail: boolean }[] = [];
+    let batchCalls = 0;
+    const voice = {
+      ...base,
+      async transcribe(audio: Buffer, mime: string) {
+        batchCalls += 1;
+        return base.transcribe(audio, mime);
+      },
+      liveTranscription() {
+        const state = { pushed: [] as Buffer[], closed: false, fail: opened.length === 1 };
+        opened.push(state);
+        return {
+          push: (pcm: Buffer) => state.pushed.push(pcm),
+          commit: async () => {
+            state.closed = true;
+            if (state.fail) throw new Error("socket closed");
+            return { text: Buffer.concat(state.pushed).toString("utf8"), language: "ru" };
+          },
+          close: () => {
+            state.closed = true;
+          },
+        };
+      },
+    } as unknown as ScriptedVoice;
+    const h = harness({ voice });
+    const call = await h.begin();
+    h.manager.streamAudio(call.id, "s1", Buffer.from("Что с "));
+    h.manager.streamAudio(call.id, "s1", Buffer.from("рассылкой?"));
+    await h.manager.utterance(call.id, speech("не это"), "audio/wav", "s1");
+    assert.equal(opened.length, 1, "one live session per utterance");
+    assert.equal(batchCalls, 0, "no full request when the live text came");
+    assert.match(h.calls()[0]!.text, /\nЧто с рассылкой\?\n/);
+    h.manager.streamAudio(call.id, "s2", Buffer.from("сломается"));
+    await h.manager.utterance(call.id, speech("Запасной путь"), "audio/wav", "s2");
+    assert.equal(batchCalls, 1);
+    assert.match(h.calls()[1]!.text, /\nЗапасной путь\n/);
+    await h.manager.utterance(call.id, speech("Без потока"), "audio/wav", "unknown");
+    assert.equal(batchCalls, 2);
+    await h.manager.agentReply(call.id, "Ок.");
+    await h.manager.settled(call.id);
+    assert.equal(h.events("call-turn")[0]!.detail.stt, "live");
+    h.manager.streamAudio(call.id, "s3", Buffer.from("брошено"));
+    h.manager.end(call.id);
+    assert.equal(opened.at(-1)!.closed, true, "an open stream is closed when the call ends");
+  });
+
   test("the spoken language: English text in English, Ukrainian only with Ukrainian letters", async () => {
     const h = harness();
     const call = await h.begin();

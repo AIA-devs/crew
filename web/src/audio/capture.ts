@@ -13,6 +13,7 @@ export type CallAudioOptions = {
   onSpeechStart(): void;
   onSpeechMaybe?(): void;
   onSpeechGone?(): void;
+  onSpeechFrames?(frames: Float32Array[], first: boolean): void;
   onLevel?(level: number): void;
   onDiag?(event: string, detail: string): void;
   onStall?(reason: Stall, leftMs: number | null): void;
@@ -100,6 +101,7 @@ class CallCapture {
       onSpeechStart: () => this.safely(() => this.opts.onSpeechStart()),
       onSpeechMaybe: () => this.safely(() => this.opts.onSpeechMaybe?.()),
       onSpeechGone: () => this.safely(() => this.opts.onSpeechGone?.()),
+      onSpeechFrames: (frames, first) => this.safely(() => this.opts.onSpeechFrames?.(frames, first)),
       onUtterance: (audio) => {
         const wav = encodeWav(audio);
         this.safely(() => this.opts.onUtterance(wav));

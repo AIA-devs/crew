@@ -735,7 +735,7 @@ server.on("upgrade", (req, socket, head) => {
         ignored.push(record);
         return;
       }
-      if (config.dropNext > 0 && frame.t !== "pong" && frame.t !== "read" && frame.t !== "presence") {
+      if (config.dropNext > 0 && frame.t !== "pong" && frame.t !== "read" && frame.t !== "presence" && frame.t !== "call.stream") {
         config.dropNext--;
         ignored.push(record);
         return;
@@ -756,7 +756,7 @@ server.on("upgrade", (req, socket, head) => {
       } catch {
         return;
       }
-      if (frame.t === "voice.message" || frame.t === "call.utterance") {
+      if (frame.t === "voice.message" || frame.t === "call.utterance" || frame.t === "call.stream") {
         pending = frame;
         return;
       }

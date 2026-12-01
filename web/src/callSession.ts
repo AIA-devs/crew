@@ -37,6 +37,7 @@ const silentPlayer: Player = {
 };
 
 const PREWARM_DELAY = 1500;
+const STREAM_CHUNK_SAMPLES = 1600;
 
 const STALL_NOTES: Record<Exclude<audio.Stall, "no-audio">, string> = {
   permission: "Waiting for microphone permission: answer the browser’s prompt.",
@@ -74,6 +75,9 @@ class CallSessions {
   private captureAbort: AbortController | null = null;
   private player: Player | null = null;
   private buffered: ArrayBuffer[] = [];
+  private streams = new WeakMap<ArrayBuffer, string>();
+  private streamId: string | null = null;
+  private streamFrames: Float32Array[] = [];
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private startClientId: string | null = null;
   private abandoned: { agentId: string; at: number } | null = null;
@@ -343,6 +347,7 @@ class CallSessions {
         onSpeechStart: () => this.onSpeechStart(),
         onSpeechMaybe: () => this.onSpeechMaybe(),
         onSpeechGone: () => this.player?.duck(false),
+        onSpeechFrames: (frames, first) => this.onSpeechFrames(frames, first),
         onLevel: (level) => this.onLevel(level),
         onDiag: (event, detail) => this.diag(event, detail),
         onStall: (reason, leftMs) => {
@@ -390,10 +395,39 @@ class CallSessions {
     this.openMic();
   }
 
+  private onSpeechFrames(frames: Float32Array[], first: boolean): void {
+    const s = this.session;
+    if (first) {
+      this.streamId = s?.callId && !s.muted && client.connected ? newClientId() : null;
+      this.streamFrames = [];
+    }
+    if (!this.streamId) return;
+    this.streamFrames.push(...frames);
+    if (this.streamFrames.reduce((sum, frame) => sum + frame.length, 0) >= STREAM_CHUNK_SAMPLES) this.flushStream();
+  }
+
+  private flushStream(): void {
+    const callId = this.session?.callId;
+    const frames = this.streamFrames;
+    this.streamFrames = [];
+    if (!this.streamId || !callId || frames.length === 0) return;
+    const samples = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+    let at = 0;
+    for (const frame of frames) {
+      samples.set(frame, at);
+      at += frame.length;
+    }
+    if (!client.callFrame({ t: "call.stream", callId, stream: this.streamId }, audio.encodePcm16(samples))) this.streamId = null;
+  }
+
   private onUtterance(wav: ArrayBuffer): void {
     const s = this.session;
+    this.flushStream();
+    const stream = this.streamId;
+    this.streamId = null;
     if (!s || s.muted) return;
     this.greetingOpen = false;
+    if (stream) this.streams.set(wav, stream);
     this.buffered.push(wav);
     if (this.buffered.length > MAX_QUEUED) this.buffered.shift();
     this.flushUtterances();
@@ -403,7 +437,9 @@ class CallSessions {
     const callId = this.session?.callId;
     if (callId) {
       while (this.buffered.length > 0) {
-        if (!client.callFrame({ t: "call.utterance", callId, mime: "audio/wav" }, this.buffered[0])) break;
+        const wav = this.buffered[0]!;
+        const stream = this.streams.get(wav);
+        if (!client.callFrame({ t: "call.utterance", callId, mime: "audio/wav", ...(stream ? { stream } : {}) }, wav)) break;
         this.buffered.shift();
       }
     }

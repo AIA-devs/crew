@@ -40,6 +40,8 @@ export function playCallIntro(): { seconds: number; stop(): void } {
   return intro();
 }
 
+export { encodePcm16 } from "./wav.ts";
+
 export function unlockAudio(): void {
   unlock();
 }
