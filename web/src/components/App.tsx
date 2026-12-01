@@ -141,6 +141,13 @@ export function App() {
   const selectedId = known ? route.id : narrow ? null : (state.agents[0]?.id ?? null);
   const selected = state.agents.find((a) => a.id === selectedId) ?? null;
   const view: "list" | "chat" | "info" | "both" = narrow ? (selected ? (route.info ? "info" : "chat") : "list") : "both";
+  const prevView = useRef(view);
+  const nav = useRef<"" | "push" | "back">("");
+  if (prevView.current !== view) {
+    const depth = { both: 0, list: 0, chat: 1, info: 2 };
+    nav.current = depth[view] > depth[prevView.current] ? "push" : "back";
+    prevView.current = view;
+  }
 
   useEffect(() => {
     if (!state.ready || narrow) return;
@@ -351,7 +358,7 @@ export function App() {
   );
 
   return (
-    <div className={cls("app", `view-${view}`)} data-left={left} data-right={right} data-docked={docked ? "1" : "0"} data-mini={session && minimized ? "1" : "0"}>
+    <div className={cls("app", `view-${view}`, nav.current && `nav-${nav.current}`)} data-left={left} data-right={right} data-docked={docked ? "1" : "0"} data-mini={session && minimized ? "1" : "0"}>
       {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
       <div className="main">
         <div className="layout" inert={modal}>

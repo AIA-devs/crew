@@ -445,7 +445,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.locator(".sidebar")).toBeVisible();
       await expect(page.locator(".chat")).toHaveCount(0);
       const box = await page.locator(".sidebar").boundingBox();
-      expect(box?.width).toBe(390);
+      expect(Math.round(box?.width ?? 0)).toBe(390);
       await expect(page.getByRole("button", { name: "2 open questions" })).toBeVisible();
       await shot(page, `phone-${scheme}-list`);
       await page.locator('[data-agent="rvn"]').click();

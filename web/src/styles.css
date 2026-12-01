@@ -3243,11 +3243,12 @@ a.sub:hover {
     position: absolute;
     inset: 0;
   }
-  .view-chat .chat,
-  .view-info .info {
+  .nav-push.view-chat .chat,
+  .nav-push.view-info .info {
     animation: push-in 320ms var(--ease-enter) both;
   }
-  .view-list .sidebar-phone {
+  .nav-back.view-list .sidebar-phone,
+  .nav-back.view-chat .chat {
     animation: back-in 280ms var(--ease-enter) both;
   }
   @keyframes push-in {
