@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { CallManager, type CallView } from "../server/voice/call.ts";
-import { boot, makeApp, type TestApp, waitFor, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { FakeT3 } from "../server/t3/fake.ts";
+import { boot, Clock, fixture, makeApp, type TestApp, waitFor, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 type Frame = { t: string; [key: string]: any };
 
@@ -150,6 +151,50 @@ describe("WebSocket protocol", () => {
     await client.open();
     const frame = await client.find((f) => f.t === "version");
     assert.equal(frame.web, "index-Abc_123.js");
+  });
+
+  test("settings.speechRate sets the speech rate for every page and the calls, clamped; invalid values are ignored", async () => {
+    const { client } = await connect();
+    const other = new Client(Number(new URL(client.socket.url).port));
+    try {
+      await other.open();
+      await other.find((f) => f.t === "snapshot");
+      client.send({ t: "settings.speechRate", rate: 1.8 });
+      assert.equal((await other.find((f) => f.t === "settings")).speechRate, 1.8);
+      assert.equal((await client.find((f) => f.t === "settings")).speechRate, 1.8);
+      assert.equal(app.stub.deps.speechRate?.(), 1.8);
+      for (const rate of ["fast", null, "1.2"]) client.send({ t: "settings.speechRate", rate });
+      client.send({ t: "settings.speechRate" });
+      client.send({ t: "settings.speechRate", rate: 3 });
+      await waitFor(() => other.frames.filter((f) => f.t === "settings").length === 2);
+      client.send({ t: "settings.speechRate", rate: 0.4 });
+      await waitFor(() => other.frames.filter((f) => f.t === "settings").length === 3);
+      assert.deepEqual(other.frames.filter((f) => f.t === "settings").map((f) => f.speechRate), [1.8, 2, 1]);
+      assert.equal(app.stub.deps.speechRate?.(), 1);
+    } finally {
+      other.close();
+    }
+  });
+
+  test("the speech rate set from a page survives a restart; CREW_SPEECH_RATE is only the default", async () => {
+    const clock = new Clock();
+    const fake = new FakeT3({ now: clock.now });
+    const fx = fixture({ CREW_SPEECH_RATE: "1.2" });
+    const first = makeApp({ fx, clock, fake });
+    await boot(first);
+    assert.equal(first.stub.deps.speechRate?.(), 1.2);
+    const before = new Client(await first.listen());
+    await before.open();
+    assert.equal((await before.find((f) => f.t === "snapshot")).speechRate, 1.2);
+    before.send({ t: "settings.speechRate", rate: 1.7 });
+    await before.find((f) => f.t === "settings");
+    before.close();
+    await first.stop();
+    app = makeApp({ fx, clock, fake });
+    assert.equal(app.stub.deps.speechRate?.(), 1.7);
+    client = new Client(await app.listen());
+    await client.open();
+    assert.equal((await client.find((f) => f.t === "snapshot")).speechRate, 1.7);
   });
 
   test("call diagnostics from the page are logged with the agent and trimmed", async () => {

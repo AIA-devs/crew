@@ -94,6 +94,7 @@ export type WsDeps = {
   webVersion?(): string | null;
   voices?(): VoiceView[];
   speechRate?(): number;
+  setSpeechRate?(rate: unknown): void;
   setVoice?(agentId: string, voiceId: string): void;
   deviceRegistered?(device: DeviceRow): void;
   now?(): number;
@@ -275,6 +276,9 @@ export class WsServer {
       }
       case "agent.voice":
         this.deps.setVoice?.(agentId, str(frame.voiceId));
+        return;
+      case "settings.speechRate":
+        this.deps.setSpeechRate?.(frame.rate);
         return;
       case "call.accept":
         this.bind(callId, socket);

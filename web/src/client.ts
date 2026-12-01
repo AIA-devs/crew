@@ -495,6 +495,10 @@ export class CrewClient {
     this.rawSend({ t: "presence", visible, agentId });
   }
 
+  setSpeechRate(rate: number): boolean {
+    return this.rawSend({ t: "settings.speechRate", rate: clampSpeechRate(rate) });
+  }
+
   markRead(agentId: string): void {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
   }
@@ -582,6 +586,9 @@ export class CrewClient {
     switch (frame.t) {
       case "snapshot":
         this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate));
+        return;
+      case "settings":
+        this.set({ speechRate: clampSpeechRate(frame.speechRate) });
         return;
       case "voices":
         this.set({ voices: Array.isArray(frame.voices) ? frame.voices.filter((v) => v && typeof v.id === "string") : [] });

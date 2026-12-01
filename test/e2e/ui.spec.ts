@@ -143,7 +143,7 @@ test.describe("desktop", () => {
     await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
   });
 
-  test("the settings hold only the theme, which can be forced and stays after a reload", async ({ page }) => {
+  test("the settings hold the theme and no panel switches; the theme can be forced and stays after a reload", async ({ page }) => {
     await open(page, "#/rvn");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.getByRole("button", { name: "Settings" }).click();
@@ -157,6 +157,44 @@ test.describe("desktop", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const bg = await page.locator(".chat").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(bg).toBe("rgb(14, 14, 16)");
+  });
+
+  test("the speech speed is set in the settings with the keyboard, reaches every open page and plays a sample of the selected agent at that speed", async ({ page, request, context }) => {
+    await open(page, "#/heartbit");
+    const other = await context.newPage();
+    await open(other, "#/rvn");
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const speed = settings.getByRole("slider", { name: "Speech speed" });
+    await expect(speed).toHaveValue("1.5");
+    await expect(speed).toHaveAttribute("aria-valuetext", "1.5×");
+    await expect(settings.locator(".settings-value")).toHaveText("1.5×");
+    await expect(settings.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
+    await speed.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(settings.locator(".settings-value")).toHaveText("1.7×");
+    await expect(speed).toHaveAttribute("aria-valuetext", "1.7×");
+    await shot(page, "desktop-light-settings-speed");
+    await expectFrame(request, { t: "settings.speechRate", rate: 1.7 });
+    expect((await frames(request)).filter((f) => f.t === "settings.speechRate")).toHaveLength(1);
+    await other.getByRole("button", { name: "Settings" }).click();
+    await expect(other.getByRole("dialog", { name: "Settings" }).getByRole("slider", { name: "Speech speed" })).toHaveValue("1.7");
+    await other.close();
+
+    expect(await previews(request)).toEqual([]);
+    await settings.getByRole("button", { name: "Play a sample at 1.7×" }).click();
+    await expect.poll(() => previews(request)).toEqual(["v-artem:ru"]);
+    await speed.focus();
+    await page.keyboard.press("Home");
+    await expect(settings.locator(".settings-value")).toHaveText("1.0×");
+    await expectFrame(request, { t: "settings.speechRate", rate: 1 });
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    await page.reload();
+    await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open");
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("slider", { name: "Speech speed" })).toHaveValue("1");
   });
 
   test("the agent's voice is previewed on demand and changed from the panel", async ({ page, request }) => {
@@ -532,6 +570,20 @@ test.describe("reduced motion", () => {
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`phone ${scheme}`, () => {
     test.use({ viewport: { width: 390, height: 844 }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+
+    test("the settings with the speech speed fit the phone screen; the sample uses the first agent's voice", async ({ page, request }) => {
+      await open(page);
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const speed = settings.getByRole("slider", { name: "Speech speed" });
+      await expect(speed).toBeInViewport({ ratio: 1 });
+      const sample = settings.getByRole("button", { name: "Play a sample at 1.5×" });
+      await expect(sample).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await shot(page, `phone-${scheme}-settings`);
+      await sample.tap();
+      await expect.poll(() => previews(request)).toEqual(["v-river:ru"]);
+    });
 
     test("single column: list, chat, agent details, call", async ({ page, request }) => {
       await open(page);

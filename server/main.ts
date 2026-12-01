@@ -9,7 +9,7 @@ import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
-import { type AgentConfig, type Config, loadAgents, loadConfig } from "./config.ts";
+import { type AgentConfig, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { CREW_MESSAGES } from "./protocol.ts";
@@ -178,6 +178,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
   const voices = overrides.voices ?? catalogue(cfg, store);
+  const speechRateNow = () => validSpeechRate(store.setting("speechRate")) ?? cfg.speechRate;
+  const setSpeechRate = (value: unknown) => {
+    const rate = validSpeechRate(value);
+    if (rate === null) return;
+    store.setSetting("speechRate", rate);
+    store.addEvent("speech-rate", null, { rate });
+    broadcast({ t: "settings", speechRate: rate });
+  };
   const pushAgent = (agentId: string) => {
     try {
       supervisor?.pushAgent(agentId);
@@ -248,7 +256,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       return typeof last?.body?.text === "string" ? last.body.text : null;
     },
     voiceFor: (agentId) => agents.voiceId(agentId),
-    speechRate: cfg.speechRate,
+    speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   };
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
@@ -287,7 +295,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     webVersion: () => webBundle(cfg.webDist),
     voices: () => voiceViews(voices),
-    speechRate: () => cfg.speechRate,
+    speechRate: speechRateNow,
+    setSpeechRate,
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
     deviceRegistered: () => push?.scheduleBadge(),
     now: () => clock().getTime(),

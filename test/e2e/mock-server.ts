@@ -88,6 +88,7 @@ let missedUnseen = new Map<string, number>();
 let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
 let previewLog: string[] = [];
+let speechRate = 1.5;
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -123,6 +124,7 @@ function reset(): void {
   t3Pending = new Map();
   stale = { ids: [], until: 0 };
   previewLog = [];
+  speechRate = 1.5;
   messages = [];
   calls = new Map();
   frames = [];
@@ -272,7 +274,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents, messages: byAgent, speechRate: 1.5 };
+  return { t: "snapshot", agents, messages: byAgent, speechRate };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -449,6 +451,13 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       }
       if (agent.voiceId === voiceId) return;
       updateAgent(agentId, { voiceId });
+      return;
+    }
+    case "settings.speechRate": {
+      const rate = frame.rate;
+      if (typeof rate !== "number" || !Number.isFinite(rate)) return;
+      speechRate = Math.min(2, Math.max(1, rate));
+      broadcast({ t: "settings", speechRate });
       return;
     }
     case "read":

@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS subagent_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, 
 CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, id);
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
 CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -658,6 +659,17 @@ export class Store {
   maxMessageId(): number {
     const row = this.db.prepare("SELECT MAX(id) AS id FROM messages").get();
     return Number(row?.id ?? 0);
+  }
+
+  setting(key: string): unknown {
+    const row = this.db.prepare("SELECT value_json FROM settings WHERE key = ?").get(key);
+    return row ? parse(row.value_json) : null;
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db
+      .prepare("INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
+      .run(key, JSON.stringify(value ?? null), this.now());
   }
 
   heartbeat(): void {

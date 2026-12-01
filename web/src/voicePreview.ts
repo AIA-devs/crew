@@ -38,7 +38,7 @@ class PreviewPlayer {
     for (const fn of this.listeners) fn();
   }
 
-  toggle(voiceId: string, url: string, lang: PreviewLang): void {
+  toggle(voiceId: string, url: string, lang: PreviewLang, rate?: number): void {
     if (this.state?.voiceId === voiceId && this.state.lang === lang) {
       this.stop();
       return;
@@ -52,16 +52,16 @@ class PreviewPlayer {
     }
     const token = ++this.token;
     this.set({ voiceId, lang, phase: "loading" });
-    void this.play(token, voiceId, url, lang);
+    void this.play(token, voiceId, url, lang, rate);
   }
 
-  private async play(token: number, voiceId: string, url: string, lang: PreviewLang): Promise<void> {
+  private async play(token: number, voiceId: string, url: string, lang: PreviewLang, rate?: number): Promise<void> {
     try {
       const res = await fetch(previewUrl(url, lang), { cache: "no-store" });
       if (!res.ok) throw new Error(`preview ${res.status}`);
       const data = await res.arrayBuffer();
       if (token !== this.token) return;
-      const clip = await audio.playClip(data, client.getState().speechRate, () => {
+      const clip = await audio.playClip(data, rate ?? client.getState().speechRate, () => {
         if (token === this.token) this.stop();
       });
       if (token !== this.token) {

@@ -1,12 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { ConnState } from "../client.ts";
+import { MAX_SPEECH_RATE, MIN_SPEECH_RATE } from "../audio/stretch.ts";
+import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { duration, listTime } from "../time.ts";
 import type { AgentView, Message } from "../types.ts";
+import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, plainText, prefersReducedMotion, type Dot } from "../util.ts";
+import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
+import { RateSample } from "./VoicePicker.tsx";
 import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, PanelLeftIcon, PhoneIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
@@ -188,6 +192,81 @@ const THEMES: { value: Theme; label: string; icon: ReactNode }[] = [
   { value: "dark", label: "Dark", icon: <MoonIcon size={15} /> }
 ];
 
+const RATE_STEP = 0.1;
+const RATE_SEND_MS = 150;
+
+function rateLabel(rate: number): string {
+  const tenths = Math.round(rate * 10) / 10;
+  return `${Math.abs(tenths - rate) < 0.001 ? tenths.toFixed(1) : String(Math.round(rate * 100) / 100)}×`;
+}
+
+function SpeechSpeed({ agentId }: { agentId: string | null }) {
+  const state = useSyncExternalStore(client.subscribe, client.getState);
+  const id = useId();
+  const [draft, setDraft] = useState<number | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<number | null>(null);
+  const rate = draft ?? state.speechRate;
+  const agent = state.agents.find((a) => a.id === agentId) ?? state.agents[0] ?? null;
+  const voice = state.voices.find((v) => v.id === agent?.voiceId) ?? null;
+
+  useEffect(() => {
+    if (draft !== null && Math.abs(draft - state.speechRate) < 0.001) setDraft(null);
+  }, [draft, state.speechRate]);
+
+  const flush = (): boolean => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const value = pending.current;
+    pending.current = null;
+    if (value === null || client.setSpeechRate(value)) return true;
+    toast("No connection to the server");
+    return false;
+  };
+
+  useEffect(() => () => void flush(), []);
+
+  const change = (value: number) => {
+    if (!Number.isFinite(value)) return;
+    previews.stop();
+    setDraft(value);
+    pending.current = value;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (!flush()) setDraft(null);
+    }, RATE_SEND_MS);
+  };
+
+  const fill = ((rate - MIN_SPEECH_RATE) / (MAX_SPEECH_RATE - MIN_SPEECH_RATE)) * 100;
+  return (
+    <div className="settings-group">
+      <div className="settings-row">
+        <label className="settings-label" htmlFor={id}>
+          Speech speed
+        </label>
+        <span className="settings-value" aria-hidden="true">
+          {rateLabel(rate)}
+        </span>
+      </div>
+      <div className="speed-row">
+        <input
+          id={id}
+          className="speed-range"
+          type="range"
+          min={MIN_SPEECH_RATE}
+          max={MAX_SPEECH_RATE}
+          step={RATE_STEP}
+          value={rate}
+          onChange={(e) => change(Number(e.currentTarget.value))}
+          aria-valuetext={rateLabel(rate)}
+          style={{ "--fill": `${fill}%` } as CSSProperties}
+        />
+        {voice && <RateSample voice={voice} rate={rate} label={`Play a sample at ${rateLabel(rate)}`} />}
+      </div>
+    </div>
+  );
+}
+
 type Placement = "above" | "right" | "below";
 
 function placeMenu(button: HTMLElement): { placement: Placement; style: CSSProperties } {
@@ -199,7 +278,7 @@ function placeMenu(button: HTMLElement): { placement: Placement; style: CSSPrope
   return { placement: "above", style: { bottom: window.innerHeight - r.top + gap, right: Math.max(gap, window.innerWidth - r.right) } };
 }
 
-export function SettingsButton({ className }: { className?: string }) {
+export function SettingsButton({ className, agentId = null }: { className?: string; agentId?: string | null }) {
   const theme = usePref("theme");
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ placement: Placement; style: CSSProperties } | null>(null);
@@ -259,6 +338,7 @@ export function SettingsButton({ className }: { className?: string }) {
                 ))}
               </div>
             </div>
+            <SpeechSpeed agentId={agentId} />
           </div>,
           document.body
         )}
@@ -322,7 +402,7 @@ export function Sidebar({
       <aside className="sidebar sidebar-phone" aria-label="Crew">
         <div className="phone-top">
           <ConnIndicator conn={conn} />
-          <SettingsButton />
+          <SettingsButton agentId={selectedId} />
         </div>
         <h1 className="phone-title">
           <CrewLogo kind="lockup" height={34} />
@@ -354,7 +434,7 @@ export function Sidebar({
         {list}
         <footer className="sidebar-foot">
           <ConnIndicator conn={conn} />
-          <SettingsButton />
+          <SettingsButton agentId={selectedId} />
           <button type="button" className="icon-btn expand-btn" onClick={() => setPrefs({ left: "open" })} aria-label="Expand agents panel" title="Expand agents panel" tabIndex={rail ? 0 : -1}>
             <PanelLeftIcon size={18} />
           </button>

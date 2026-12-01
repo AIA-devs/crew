@@ -78,6 +78,11 @@ export function speechRate(value: string | undefined): number {
   return Math.min(SPEECH_RATE_MAX, Math.max(SPEECH_RATE_MIN, parsed));
 }
 
+export function validSpeechRate(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(SPEECH_RATE_MAX, Math.max(SPEECH_RATE_MIN, value));
+}
+
 export function validTimeZone(zone: string | undefined): string | null {
   if (!zone || !zone.trim()) return null;
   try {

@@ -27,7 +27,7 @@ type Options = {
   failAudio?: boolean;
   lastAgentText?: string | null;
   voiceFor?: (agentId: string) => string | null;
-  speechRate?: number;
+  speechRate?: number | (() => number);
 };
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
@@ -157,7 +157,7 @@ function harness(options: Options = {}) {
     },
     lastAgentText: () => options.lastAgentText ?? null,
     voiceFor: options.voiceFor,
-    speechRate: options.speechRate,
+    speechRate: typeof options.speechRate === "number" ? () => options.speechRate as number : options.speechRate,
     log(event, agentId, detail) {
       log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
     },
@@ -550,6 +550,27 @@ describe("CallManager: Andrei calls", () => {
       assert.equal(h.transcript(call.id).at(-1)![1], cut ? "Новостей пока нет, сборка ещё идёт. … (interrupted)" : "Новостей пока нет, сборка ещё идёт.");
     });
   }
+
+  test("a speech rate change during a call is used from the next sentence on", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T10:00:00.000Z") });
+    let rate = 1.5;
+    const h = harness({ speechRate: () => rate });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что нового?"), "audio/wav");
+    await h.manager.agentReply(call.id, "Новостей пока нет, сборка ещё идёт.");
+    await h.manager.settled(call.id);
+    t.mock.timers.tick(4000);
+    h.manager.bargeIn(call.id);
+    assert.equal(h.transcript(call.id).at(-1)![1], "Новостей пока нет, сборка ещё идёт.");
+    t.mock.timers.tick(10_000);
+    rate = 1;
+    await h.manager.utterance(call.id, speech("А тесты?"), "audio/wav");
+    await h.manager.agentReply(call.id, "Новостей пока нет, сборка ещё идёт.");
+    await h.manager.settled(call.id);
+    t.mock.timers.tick(4000);
+    h.manager.bargeIn(call.id);
+    assert.equal(h.transcript(call.id).at(-1)![1], "Новостей пока нет, сборка ещё идёт. … (interrupted)");
+  });
 
   test("barge-in also drops a reply queued behind the one being spoken", async () => {
     const voice = scriptedVoice({ hold: true });

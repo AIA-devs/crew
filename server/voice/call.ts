@@ -25,7 +25,7 @@ export type CallDeps = {
   idleTimeoutMs?: number;
   pendingTimeoutMs?: number;
   voiceFor?(agentId: string): string | null;
-  speechRate?: number;
+  speechRate?(): number;
   log?(kind: string, agentId: string, detail: object): void;
 };
 
@@ -675,7 +675,7 @@ export class CallManager {
 
   private send(live: Live, chunk: SpeechChunk, item: Item, text: string | null): void {
     if (text !== null) {
-      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text, this.deps.speechRate);
+      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text, this.deps.speechRate?.());
       item.spoken.push(text);
       item.ends = live.playbackEnd;
     }
