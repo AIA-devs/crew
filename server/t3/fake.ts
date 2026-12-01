@@ -150,6 +150,13 @@ export class FakeT3 implements T3 {
     return last ? { at: last.createdAt, text: last.text } : null;
   }
 
+  readonly background = new Map<string, number>();
+
+  backgroundTasks(threadId: string): number {
+    this.readCheck();
+    return this.background.get(threadId) ?? 0;
+  }
+
   pendingRequests(threadId: string): T3Request[] {
     this.readCheck();
     return this.requests.filter((r) => r.threadId === threadId && r.status === "pending").map((r) => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, payload: r.payload }));
