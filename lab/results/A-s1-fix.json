@@ -1,0 +1,195 @@
+{
+ "run": "A-s1-fix",
+ "design": "A",
+ "scenario": "s1",
+ "stepsDone": 43,
+ "stepsTotal": 43,
+ "threads": 4,
+ "turns": 48,
+ "failedTurns": 0,
+ "userMessages": 33,
+ "autoYes": 4,
+ "cards": 4,
+ "total": {
+  "input": 16118959,
+  "cached": 15751949,
+  "created": 366620,
+  "uncached": 390,
+  "output": 140465,
+  "reasoning": 59138,
+  "context": 153309,
+  "usd": 8.8942098,
+  "turns": 48,
+  "calls": 147
+ },
+ "perUserMessage": {
+  "input": 288145,
+  "cached": 284015,
+  "created": 4122,
+  "output": 2539,
+  "usd": 0.14058823636363635,
+  "calls": 2.696969696969697
+ },
+ "maintenance": {
+  "input": 3963433,
+  "cached": 3763116,
+  "created": 200233,
+  "uncached": 84,
+  "output": 32176,
+  "reasoning": 10180,
+  "context": 153309,
+  "usd": 2.9983432000000003,
+  "turns": 6,
+  "calls": 36
+ },
+ "subEvents": {
+  "input": 2219625,
+  "cached": 2190539,
+  "created": 29036,
+  "uncached": 50,
+  "output": 24029,
+  "reasoning": 13290,
+  "context": 140937,
+  "usd": 1.1511758,
+  "turns": 6,
+  "calls": 19
+ },
+ "callControl": {
+  "input": 427120,
+  "cached": 425795,
+  "created": 1315,
+  "uncached": 10,
+  "output": 478,
+  "reasoning": 117,
+  "context": 143295,
+  "usd": 0.105279,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 5,
+  "freshThreads": 4,
+  "tokensRewritten": 361745,
+  "usdWarmPrefix": 2.821611,
+  "usdFullCold": 5.018871
+ },
+ "usdWithCold": 11.7158208,
+ "usdWithFullCold": 13.9130808,
+ "latency": {
+  "text": {
+   "n": 26,
+   "median": 17.027,
+   "p90": 50.625,
+   "max": 108.378
+  },
+  "call": {
+   "n": 3,
+   "median": 1.922,
+   "max": 13.431
+  },
+  "hops": 1.0344827586206897
+ },
+ "contextMax": 153309,
+ "contextEnd": 87155,
+ "routing": {
+  "sendExpected": 16,
+  "sendHit": 10,
+  "notSent": 5,
+  "elsewhere": 1,
+  "startExpected": 1,
+  "startHit": 1,
+  "misroutes": 6,
+  "unneeded": 4,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "checkout-page",
+     "cover-generator",
+     "print-partner"
+    ]
+   },
+   {
+    "step": "a2",
+    "misroute": [
+     "onboarding-emails",
+     "landing-redesign"
+    ]
+   },
+   {
+    "step": "a3",
+    "misroute": [
+     "onboarding-emails"
+    ]
+   },
+   {
+    "step": "a7",
+    "misroute": [
+     "checkout-page"
+    ]
+   },
+   {
+    "step": "ans3",
+    "miss": "tracking-email",
+    "got": []
+   },
+   {
+    "step": "a8",
+    "unneeded": [
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "ans4",
+    "miss": "cover-generator",
+    "got": [
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "a13",
+    "miss": "checkout-page",
+    "got": [
+     "landing-redesign",
+     null
+    ]
+   },
+   {
+    "step": "a13",
+    "misroute": [
+     "landing-redesign",
+     null
+    ]
+   },
+   {
+    "step": "c3",
+    "miss": "landing-redesign",
+    "got": []
+   },
+   {
+    "step": "c3",
+    "miss": "tracking-email",
+    "got": []
+   },
+   {
+    "step": "a15",
+    "miss": "cover-generator",
+    "got": [
+     null
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 6,
+  "sub show": 23,
+  "ask": 4,
+  "sub send": 29,
+  "error": 2,
+  "sub list": 12,
+  "sub start": 5
+ },
+ "memoryBytes": 51721
+}

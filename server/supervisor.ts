@@ -1,0 +1,603 @@
+import type { Agents } from "./agents.ts";
+import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
+import type { Chat } from "./chat.ts";
+import type { Config } from "./config.ts";
+import { errorText } from "./errors.ts";
+import type { Store, SubRow } from "./store.ts";
+import type { T3, T3Run } from "./t3/types.ts";
+import { parseTopic } from "./protocol.ts";
+import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
+import { TEXT } from "./texts.ts";
+import type { CallView } from "./voice/call.ts";
+
+export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null };
+export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
+export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+
+export type CallHooks = {
+  agentReply(callId: string, text: string): Promise<void>;
+  activeCall(agentId: string): CallView | null;
+};
+
+export type SupervisorDeps = {
+  cfg: Config;
+  store: Store;
+  t3: T3;
+  agents: Agents;
+  chat: Chat;
+  clock: () => Date;
+  calls: () => CallHooks;
+  broadcast(msg: object): void;
+  banner(key: string, level: "info" | "error", text: string | null): void;
+  subs?: { pump(agentId: string): Promise<void> };
+};
+
+export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
+export const MAX_RESUMES = 3;
+const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call"]);
+const SILENT = "(silent)";
+
+export type Finding = { at: string; count: number };
+export type Watch = { resumes?: number; resumedRun?: string; found?: Record<string, Finding | string> };
+
+export function readWatch(sub: SubRow): Watch {
+  try {
+    return sub.watchdog_json ? (JSON.parse(sub.watchdog_json) as Watch) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function activityLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const plain = line.replace(/[*_`#>]+/g, "").trim();
+  return plain.length > 140 ? `${plain.slice(0, 139)}…` : plain;
+}
+
+export function subHeader(sub: SubRow): string {
+  return `Sub-agent ${sub.thread_id} «${sub.title}»`;
+}
+
+export function summaryText(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 260 ? `${flat.slice(0, 259)}…` : flat;
+}
+
+function summarise(payload: unknown): string {
+  const text = JSON.stringify(payload ?? {});
+  return text.length > 1200 ? `${text.slice(0, 1199)}…` : text;
+}
+
+const GONE_WORDS: Record<string, string> = { "thread archived": "archived", "thread deleted": "deleted", "thread missing": "missing from T3" };
+
+export class Supervisor {
+  private readonly deps: SupervisorDeps;
+  private readonly lastOrdinal = new Map<string, number>();
+  private readonly agentActive = new Map<string, boolean>();
+  private readonly tokens = new Map<string, number | null>();
+  private readonly sentViews = new Map<string, string>();
+  private readonly resuming = new Set<string>();
+  private readonly blocked = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private polling: Promise<void> | null = null;
+  private again: Promise<void> | null = null;
+  private scanned = false;
+  private readonly startedAfter: string | null;
+  private readonly processStartedAt: string;
+  dbOk = true;
+
+  constructor(deps: SupervisorDeps) {
+    this.deps = deps;
+    this.startedAfter = deps.store.lastHeartbeat();
+    this.processStartedAt = deps.clock().toISOString();
+  }
+
+  start(): void {
+    this.deps.store.heartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      try {
+        this.deps.store.heartbeat();
+      } catch {}
+    }, 60_000);
+    this.heartbeatTimer.unref?.();
+    this.timer = setInterval(() => void this.poll(), this.deps.cfg.pollMs);
+    this.timer.unref?.();
+    void this.poll();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.timer = null;
+    this.heartbeatTimer = null;
+  }
+
+  async idle(): Promise<void> {
+    while (this.polling || this.again) await (this.again ?? this.polling);
+  }
+
+  trackedThreads(): string[] {
+    const threads: string[] = [];
+    for (const agent of this.deps.agents.list) {
+      const row = this.deps.store.agent(agent.id);
+      if (row?.current_thread_id) threads.push(row.current_thread_id);
+    }
+    for (const sub of this.deps.store.activeSubs()) threads.push(sub.thread_id);
+    return threads;
+  }
+
+  scan(): void {
+    const store = this.deps.store;
+    let skipped = 0;
+    let kept = 0;
+    for (const threadId of this.trackedThreads()) {
+      for (const run of this.deps.t3.runs(threadId, 0)) {
+        if (!isTerminal(run.status) || store.isProcessed(run.runId)) continue;
+        const afterLastRun = this.startedAfter !== null && run.completedAt !== null && run.completedAt >= this.startedAfter;
+        const afterStart = run.completedAt !== null && run.completedAt >= this.processStartedAt;
+        if (afterLastRun || afterStart) {
+          kept += 1;
+          continue;
+        }
+        store.markProcessed(run.runId, threadId);
+        skipped += 1;
+      }
+    }
+    store.addEvent("startup", null, { lastHeartbeat: this.startedAfter, skipped, kept });
+    this.scanned = true;
+  }
+
+  poll(): Promise<void> {
+    if (this.polling) {
+      if (!this.again) {
+        this.again = this.polling.then(() => {
+          this.again = null;
+          return this.poll();
+        });
+      }
+      return this.again;
+    }
+    this.polling = this.pollOnce().finally(() => {
+      this.polling = null;
+    });
+    return this.polling;
+  }
+
+  private setDb(ok: boolean, error: string | null): void {
+    if (ok === this.dbOk) return;
+    this.dbOk = ok;
+    this.deps.store.addEvent(ok ? "t3-db-ok" : "t3-db-error", null, { error });
+    this.deps.banner("t3db", "error", ok ? null : TEXT.t3Unreadable);
+  }
+
+  private async pollOnce(): Promise<void> {
+    let readError: string | null = null;
+    const note = (error: unknown, agentId: string | null, threadId: string | null) => {
+      if (isReadError(error)) readError ??= errorText(error);
+      else this.deps.store.addEvent("poll-error", agentId, { threadId, error: errorText(error) });
+    };
+    let scanned = this.scanned;
+    if (!scanned) {
+      try {
+        this.scan();
+        scanned = true;
+      } catch (error) {
+        note(error, null, null);
+      }
+    }
+    if (scanned) {
+      for (const agent of this.deps.agents.list) {
+        try {
+          await this.pollAgent(agent.id);
+        } catch (error) {
+          note(error, agent.id, null);
+        }
+      }
+      for (const sub of this.deps.store.activeSubs()) {
+        try {
+          await this.pollSub(sub);
+        } catch (error) {
+          note(error, sub.agent_id, sub.thread_id);
+        }
+      }
+    }
+    this.setDb(readError === null, readError);
+    for (const agent of this.deps.agents.list) {
+      try {
+        this.pushAgent(agent.id);
+      } catch {}
+    }
+  }
+
+  isCompact(run: T3Run): boolean {
+    if ((this.deps.t3.runUserText(run.runId) ?? "").trim() === COMPACT_TEXT) return true;
+    return run.status === "interrupted" && (this.deps.t3.interruptReason(run.runId) ?? "").startsWith("Skipped compaction");
+  }
+
+  private async processRuns(threadId: string, handler: (run: T3Run) => Promise<void>, deferUnknown: boolean): Promise<void> {
+    const store = this.deps.store;
+    const after = this.lastOrdinal.get(threadId) ?? 0;
+    const runs = this.deps.t3.runs(threadId, after);
+    let contiguous = true;
+    for (const run of runs) {
+      if (!isTerminal(run.status)) {
+        contiguous = false;
+        continue;
+      }
+      if (!store.isProcessed(run.runId)) {
+        if (deferUnknown && !store.send(run.runId) && this.deps.agents.deliveryPending(threadId)) {
+          contiguous = false;
+          continue;
+        }
+        if (this.isCompact(run)) {
+          store.addEvent("compact-ignored", null, { threadId, runId: run.runId, status: run.status });
+        } else {
+          try {
+            await handler(run);
+          } catch (error) {
+            if (isReadError(error)) throw error;
+            store.addEvent("handler-error", null, { runId: run.runId, error: errorText(error) });
+          }
+        }
+        store.markProcessed(run.runId, threadId);
+      }
+      if (contiguous) this.lastOrdinal.set(threadId, run.ordinal);
+    }
+  }
+
+  private async pollAgent(agentId: string): Promise<void> {
+    const row = this.deps.store.agent(agentId);
+    const threadId = row?.current_thread_id ?? null;
+    if (threadId) {
+      await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+      const latest = this.deps.t3.latestRun(threadId);
+      this.agentActive.set(agentId, (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(threadId) > 0);
+      this.tokens.set(agentId, this.deps.t3.contextTokens(threadId)?.used ?? null);
+      this.noticeAgentRequests(agentId, threadId);
+    } else {
+      this.agentActive.set(agentId, false);
+      this.tokens.set(agentId, null);
+      this.blocked.set(agentId, 0);
+    }
+    if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
+    await this.deps.agents.checkTriggers(agentId);
+    if (this.deps.subs) await this.deps.subs.pump(agentId);
+  }
+
+  private noticeAgentRequests(agentId: string, threadId: string): void {
+    const requests = this.deps.t3.pendingRequests(threadId);
+    this.blocked.set(agentId, requests.length);
+    const name = this.deps.agents.config(agentId).name;
+    for (const request of requests) {
+      const key = `request:${request.id}`;
+      if (this.deps.store.isProcessed(key)) continue;
+      this.deps.store.markProcessed(key, threadId);
+      this.deps.store.addEvent("agent-blocked", agentId, { requestId: request.id, kind: request.kind, payload: request.payload });
+      this.deps.chat.post(agentId, "system", "notice", { text: TEXT.blocked(name, request.kind), t3Request: { kind: request.kind, link: this.deps.t3.link(threadId) } });
+    }
+  }
+
+  blockedRequests(agentId: string): number {
+    return this.blocked.get(agentId) ?? 0;
+  }
+
+  async handleAgentRun(agentId: string, threadId: string, run: T3Run): Promise<void> {
+    const send = this.deps.store.send(run.runId);
+    const source = send?.source ?? "other";
+    try {
+      await this.handleAgentRunBody(agentId, threadId, run, source);
+    } finally {
+      this.deps.agents.recordRun(agentId, run, source);
+    }
+  }
+
+  private async handleControlRun(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
+    const store = this.deps.store;
+    const send = store.send(run.runId);
+    if (run.status === "completed") {
+      const text = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "").text;
+      if (text && text !== SILENT) store.addEvent(`${source}-text`, agentId, { runId: run.runId, text: text.slice(0, 500) });
+    }
+    if (source === "keepalive") {
+      if (run.status !== "completed") store.addEvent("keepalive-ended", agentId, { runId: run.runId, status: run.status });
+      return;
+    }
+    let archived = false;
+    if (run.status !== "completed") {
+      try {
+        archived = Boolean(this.deps.t3.thread(threadId)?.archivedAt);
+      } catch {}
+    }
+    store.addEvent(`${source}-ended`, agentId, { runId: run.runId, status: run.status, archived });
+    const reason = String(send?.payload.reason ?? (source === "checkpoint" ? "cold and large" : "size cap"));
+    if (this.deps.agents.row(agentId).current_thread_id === threadId) this.deps.agents.dropContext(agentId, reason);
+  }
+
+  private fileTopic(agentId: string, threadId: string, topic: string | null, send: ReturnType<Store["send"]>, extra: number[]): void {
+    const store = this.deps.store;
+    const resolved = this.deps.agents.resolveTopic(agentId, threadId, topic);
+    const cli = this.deps.agents.takeCliMessages(agentId);
+    if (!resolved) return;
+    const ids = [...extra, ...cli];
+    const messageId = Number(send?.payload.messageId);
+    if (Number.isFinite(messageId) && messageId > 0) ids.push(messageId);
+    const questionId = send?.source === "answer" ? String(send.payload.questionId ?? "") : "";
+    if (questionId) {
+      const card = store.findQuestion(agentId, questionId);
+      if (card) ids.push(card.id);
+    }
+    store.setTopic(ids, resolved);
+  }
+
+  private async handleAgentRunBody(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
+    const store = this.deps.store;
+    const send = store.send(run.runId);
+    const callId = send?.call_id ?? null;
+    if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
+      await this.handleControlRun(agentId, threadId, run, source);
+      return;
+    }
+    if (run.status === "completed") {
+      const parsed = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "");
+      const text = parsed.text;
+      const silent = text === "" || text === SILENT;
+      const ids: number[] = [];
+      if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: source === "andrei-call" ? "call" : "text" }).id);
+      this.fileTopic(agentId, threadId, parsed.topic, send, ids);
+      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : text);
+      store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
+      return;
+    }
+    this.fileTopic(agentId, threadId, null, send, []);
+    if (run.status === "failed") {
+      store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
+      this.deps.chat.notice(agentId, TEXT.runFailed);
+      if (source === "andrei-call" && callId) await this.reply(callId, "Не получилось ответить. Повтори, пожалуйста.");
+      return;
+    }
+    const reason = run.status === "interrupted" ? this.deps.t3.interruptReason(run.runId) : null;
+    const latest = run.status === "interrupted" ? this.deps.t3.latestRun(threadId) : null;
+    store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, reason });
+    if (run.status !== "interrupted" && run.status !== "cancelled") {
+      if (source === "andrei-call" && callId) await this.reply(callId, SILENT);
+      return;
+    }
+    const newer = latest !== null && latest.ordinal > run.ordinal;
+    const text = typeof send?.payload.text === "string" ? send.payload.text : null;
+    const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
+    const resend = fromAndrei && (run.status === "cancelled" || (reason === null && !newer));
+    if (!resend) {
+      if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
+      if (source === "andrei-call" && callId) await this.reply(callId, SILENT);
+      return;
+    }
+    this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
+    store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status });
+    const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
+    await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+  }
+
+  private async reply(callId: string, text: string): Promise<void> {
+    try {
+      await this.deps.calls().agentReply(callId, text);
+    } catch (error) {
+      this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
+    }
+  }
+
+  private async pollSub(sub: SubRow): Promise<void> {
+    await this.processRuns(sub.thread_id, (run) => this.handleSubRun(sub.thread_id, run), false);
+    await this.forwardRequests(sub.thread_id);
+    if (await this.stopIfGone(sub.thread_id)) return;
+    this.updateSubView(sub.thread_id);
+  }
+
+  async stopIfGone(threadId: string): Promise<boolean> {
+    const store = this.deps.store;
+    const sub = store.sub(threadId);
+    if (!sub || sub.state !== "active") return false;
+    let reason: string | null = threadGone(this.deps.t3.thread(threadId));
+    if (reason === "thread missing" && this.deps.clock().getTime() - Date.parse(sub.created_at) < MISSING_GRACE_MS) reason = null;
+    if (!reason) return false;
+    store.updateSub(threadId, { state: "stopped" });
+    store.addEvent("subagent-gone", sub.agent_id, { threadId, reason });
+    const word = GONE_WORDS[reason] ?? reason;
+    const text = [`[${subHeader(sub)} · ${reason}]`, `Its T3 thread is ${word}, so Crew marked this sub-agent stopped and no longer follows it. If its work is not finished, start a new sub-agent.`].join("\n");
+    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, gone: reason }, summary: `sub-agent ${threadId} «${sub.title}»: ${reason}, marked stopped` });
+    this.pushAgent(sub.agent_id);
+    return true;
+  }
+
+  async handleSubRun(threadId: string, run: T3Run): Promise<void> {
+    const store = this.deps.store;
+    const sub = store.sub(threadId);
+    if (!sub || sub.state !== "active") return;
+    const watch = readWatch(sub);
+    if (run.status === "completed" || run.status === "failed") {
+      const text = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
+      const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
+      store.updateSub(threadId, {
+        last_handled_run_id: run.runId,
+        last_run_status: run.status,
+        ...(text ? { activity_text: activityLine(text), activity_at: run.completedAt } : {}),
+        watchdog_json: JSON.stringify({ ...watch, resumes: 0 }),
+      });
+      store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId }, summary: `sub-agent ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(text || "(no text)")}` });
+      return;
+    }
+    if (run.status === "interrupted") {
+      await this.handleInterruptedSub(sub, run);
+      return;
+    }
+    store.updateSub(threadId, { last_handled_run_id: run.runId, last_run_status: run.status });
+    store.addEvent("subagent-run-ended", sub.agent_id, { threadId, runId: run.runId, status: run.status });
+  }
+
+  async handleInterruptedSub(sub: SubRow, run: T3Run): Promise<boolean> {
+    if (this.resuming.has(run.runId)) return false;
+    const store = this.deps.store;
+    const t3 = this.deps.t3;
+    const latest = t3.latestRun(sub.thread_id);
+    if (latest && latest.ordinal > run.ordinal) {
+      store.updateSub(sub.thread_id, { last_handled_run_id: run.runId });
+      return false;
+    }
+    const reason = t3.interruptReason(run.runId);
+    const before = readWatch(store.sub(sub.thread_id) ?? sub);
+    if (before.resumedRun === run.runId) return false;
+    store.updateSub(sub.thread_id, { last_handled_run_id: run.runId, last_run_status: run.status });
+    const header = `[${subHeader(sub)} · turn ended · interrupted]`;
+    if (reason !== null) {
+      store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumedRun: run.runId }) });
+      store.addEvent("forward", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: "interrupted", reason });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n(${reason})`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» was interrupted (${reason})` });
+      return false;
+    }
+    const resumes = before.resumes ?? 0;
+    if (resumes >= MAX_RESUMES) {
+      store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumedRun: run.runId }) });
+      store.addEvent("resume-gave-up", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, resumes });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n(Interrupted ${resumes + 1} times in a row; Crew stopped resuming it. Nudge it with crew sub send or close it.)`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» keeps being interrupted; Crew stopped resuming it` });
+      return false;
+    }
+    this.resuming.add(run.runId);
+    store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumes: resumes + 1, resumedRun: run.runId }) });
+    try {
+      const since = run.completedAt ?? run.requestedAt;
+      const reached = t3.messages(sub.thread_id, { afterCreatedAt: since }).find((m) => m.role === "user" && m.text.trim() === RESUME_TEXT);
+      if (reached) {
+        store.addEvent("resume-adopted", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, newRunId: reached.runId });
+        return true;
+      }
+      const sent = await this.deps.agents.withThread(sub.thread_id, () => t3.send(sub.thread_id, RESUME_TEXT));
+      store.updateSub(sub.thread_id, { last_run_id: sent.runId, last_run_status: "running" });
+      store.addEvent("resume", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, newRunId: sent.runId });
+      this.deps.banner("t3cli", "info", null);
+      return true;
+    } catch (error) {
+      store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify(before) });
+      if (isReadError(error)) throw error;
+      const message = errorText(error);
+      store.addEvent("resume-failed", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, error: message });
+      this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
+      return false;
+    } finally {
+      this.resuming.delete(run.runId);
+    }
+  }
+
+  private async forwardRequests(threadId: string): Promise<void> {
+    const store = this.deps.store;
+    for (const request of this.deps.t3.pendingRequests(threadId)) {
+      const key = `request:${request.id}`;
+      if (store.isProcessed(key)) continue;
+      const sub = store.sub(threadId);
+      if (!sub) return;
+      const text = [`[${subHeader(sub)} · blocked on a T3 prompt]`, `Kind: ${request.kind}`, `Payload: ${summarise(request.payload)}`, `It waits in T3 until someone answers: ${sub.link}`].join("\n");
+      const result = await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, requestId: request.id }, summary: `sub-agent ${threadId} «${sub.title}» is blocked on a T3 prompt (${request.kind})` });
+      if (result.ok) {
+        store.markProcessed(key, threadId);
+        store.addEvent("forward-request", sub.agent_id, { threadId, requestId: request.id, kind: request.kind });
+      }
+    }
+  }
+
+  private updateSubView(threadId: string): void {
+    const store = this.deps.store;
+    const sub = store.sub(threadId);
+    if (!sub) return;
+    const latest = this.deps.t3.latestRun(threadId);
+    const fields: Partial<SubRow> = {};
+    if (latest && (latest.runId !== sub.last_run_id || latest.status !== sub.last_run_status)) {
+      fields.last_run_id = latest.runId;
+      fields.last_run_status = latest.status;
+    }
+    if (latest && !isTerminal(latest.status)) {
+      const activity = this.deps.t3.runActivity(latest.runId);
+      if (activity && activity.at !== sub.activity_at) {
+        const line = activityLine(activity.text);
+        if (line) {
+          fields.activity_text = line;
+          fields.activity_at = activity.at;
+        }
+      }
+    }
+    if (Object.keys(fields).length > 0) store.updateSub(threadId, fields);
+  }
+
+  subViews(agentId: string): SubView[] {
+    const subs = this.deps.store.subs(agentId);
+    const open = subs.filter((sub) => sub.state === "active" || sub.state === "queued");
+    const finished = subs
+      .filter((sub) => sub.state === "done" || sub.state === "stopped")
+      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))
+      .slice(0, 5);
+    return [...open, ...finished].map((sub) => ({
+      id: sub.thread_id,
+      title: sub.title,
+      state: sub.state,
+      runStatus: sub.state === "queued" ? null : sub.last_run_status,
+      activity: sub.activity_text,
+      activityAt: sub.activity_at,
+      link: sub.link,
+      branch: sub.branch,
+      task: sub.task,
+    }));
+  }
+
+  agentView(agentId: string): AgentView {
+    const agent = this.deps.agents.config(agentId);
+    const store = this.deps.store;
+    const row = this.deps.agents.row(agentId);
+    const openQuestions = store.openQuestionCount(agentId);
+    const unread = store.unread(agentId, row.read_message_id);
+    const subagents = this.subViews(agentId);
+    let call: CallView | null = null;
+    try {
+      call = this.deps.calls().activeCall(agentId);
+    } catch {}
+    const missedUnseen = store.countCalls(agentId, "missed", row.read_message_id);
+    const blocked = this.blockedRequests(agentId);
+    const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
+    let agentWorking = this.agentActive.get(agentId) ?? false;
+    if (row.current_thread_id) {
+      try {
+        const latest = this.deps.t3.latestRun(row.current_thread_id);
+        agentWorking = (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(row.current_thread_id) > 0;
+      } catch {}
+    }
+    let status: AgentStatus;
+    const ringing = call?.status === "ringing" ? 1 : 0;
+    if (openQuestions > 0 || ringing > 0 || missedUnseen > 0 || blocked > 0) status = "waiting-for-you";
+    else if (agentWorking || subWorking) status = "working";
+    else if (this.deps.agents.refreshing.has(agentId)) status = "refreshing";
+    else if (!row.current_thread_id && this.deps.agents.refreshFailing(agentId)) status = "error";
+    else status = "idle";
+    return {
+      id: agent.id,
+      name: agent.name,
+      status,
+      unread,
+      openQuestions,
+      attention: openQuestions + blocked + ringing + missedUnseen,
+      contextTokens: this.tokens.get(agentId) ?? null,
+      model: row.model || DEFAULT_MODEL,
+      link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
+      subagents,
+    };
+  }
+
+  views(): AgentView[] {
+    return this.deps.agents.list.map((agent) => this.agentView(agent.id));
+  }
+
+  pushAgent(agentId: string): void {
+    const view = this.agentView(agentId);
+    const json = JSON.stringify(view);
+    if (this.sentViews.get(agentId) === json) return;
+    this.sentViews.set(agentId, json);
+    this.deps.broadcast({ t: "agent", agent: view });
+  }
+}

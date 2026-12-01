@@ -1,0 +1,147 @@
+{
+ "run": "C1-s2",
+ "design": "C1",
+ "scenario": "s2",
+ "stepsDone": 38,
+ "stepsTotal": 38,
+ "threads": 8,
+ "turns": 38,
+ "failedTurns": 1,
+ "userMessages": 31,
+ "autoYes": 4,
+ "cards": 4,
+ "total": {
+  "input": 6788740,
+  "cached": 6417606,
+  "created": 370890,
+  "uncached": 244,
+  "output": 74747,
+  "reasoning": 36140,
+  "context": 92129,
+  "usd": 5.7465572,
+  "turns": 38,
+  "calls": 94
+ },
+ "perUserMessage": {
+  "input": 181685,
+  "cached": 172720,
+  "created": 8958,
+  "output": 1898,
+  "usd": 0.1441912451612903,
+  "calls": 2.5161290322580645
+ },
+ "maintenance": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "subEvents": {
+  "input": 744856,
+  "cached": 692586,
+  "created": 52246,
+  "uncached": 24,
+  "output": 12583,
+  "reasoning": 7845,
+  "context": 81695,
+  "usd": 0.8082412,
+  "turns": 3,
+  "calls": 10
+ },
+ "callControl": {
+  "input": 411645,
+  "cached": 370697,
+  "created": 40934,
+  "uncached": 14,
+  "output": 3336,
+  "reasoning": 1803,
+  "context": 75134,
+  "usd": 0.4683874,
+  "turns": 2,
+  "calls": 6
+ },
+ "cold": {
+  "events": 0,
+  "freshThreads": 8,
+  "tokensRewritten": 0,
+  "usdWarmPrefix": 0,
+  "usdFullCold": 1.95312
+ },
+ "usdWithCold": 5.7465572,
+ "usdWithFullCold": 7.6996772,
+ "latency": {
+  "text": {
+   "n": 25,
+   "median": 16.584,
+   "p90": 62.995,
+   "max": 73.902
+  },
+  "call": {
+   "n": 2,
+   "median": 17.997,
+   "max": 17.997
+  },
+  "hops": 1.0740740740740742
+ },
+ "contextMax": 92129,
+ "contextEnd": 75598,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 4,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 5,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "ans2",
+    "miss": "print-partner",
+    "got": []
+   },
+   {
+    "step": "a15",
+    "miss": "print-partner",
+    "got": []
+   },
+   {
+    "step": "c2",
+    "unneeded": [
+     "cover-generator"
+    ]
+   },
+   {
+    "step": "a16",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "q6",
+    "unneeded": [
+     "print-partner"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "sub show": 5,
+  "ask": 4,
+  "sub send": 19,
+  "switch": 2
+ },
+ "memoryBytes": 44817
+}

@@ -1,0 +1,200 @@
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, normalize, relative, sep } from "node:path";
+import type { Api } from "./api.ts";
+import { sendJson } from "./api.ts";
+import type { WsServer } from "./ws.ts";
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+export type HttpDeps = {
+  webDist: string;
+  api: Api;
+  ws: WsServer;
+  health(): object;
+  log(kind: string, detail: unknown): void;
+  allowedOrigins?: string[];
+};
+
+export const DEFAULT_ORIGINS = ["http://claude-box:4830", "https://claude-box.tail44dc01.ts.net:8443"];
+
+export function extraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.CREW_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
+export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = [...DEFAULT_ORIGINS, ...extraOrigins()]): boolean {
+  if (origin === undefined || origin === "") return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const normalized = `${parsed.protocol}//${parsed.host}`;
+  if (host && parsed.host.toLowerCase() === host.toLowerCase()) return true;
+  if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]") return true;
+  return allowed.some((entry) => entry.toLowerCase() === normalized.toLowerCase());
+}
+
+const ENCODINGS = [
+  { name: "br", suffix: ".br" },
+  { name: "gzip", suffix: ".gz" },
+] as const;
+
+export function acceptedEncodings(header: string | undefined): Set<string> {
+  const accepted = new Set<string>();
+  for (const part of (header ?? "").split(",")) {
+    const [token, ...params] = part.split(";").map((piece) => piece.trim().toLowerCase());
+    if (!token) continue;
+    const q = params.find((param) => param.startsWith("q="));
+    if (q !== undefined && !(Number(q.slice(2)) > 0)) continue;
+    accepted.add(token);
+  }
+  return accepted;
+}
+
+function serveFile(res: ServerResponse, path: string, immutable: boolean, req: StaticRequest): void {
+  const type = TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+  const accepted = acceptedEncodings(req.acceptEncoding);
+  let file = path;
+  let encoding: string | null = null;
+  let variants = false;
+  for (const candidate of ENCODINGS) {
+    if (!isFile(path + candidate.suffix)) continue;
+    variants = true;
+    if (encoding === null && accepted.has(candidate.name)) {
+      file = path + candidate.suffix;
+      encoding = candidate.name;
+    }
+  }
+  const stat = statSync(file);
+  const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}${encoding ? `-${encoding}` : ""}"`;
+  const headers: Record<string, string | number> = { "content-type": type, "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache", etag };
+  if (variants) headers.vary = "Accept-Encoding";
+  if (encoding) headers["content-encoding"] = encoding;
+  if (req.ifNoneMatch !== undefined && req.ifNoneMatch.split(",").some((tag) => tag.trim() === etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": stat.size });
+  createReadStream(file).on("error", () => res.destroy()).pipe(res);
+}
+
+export type StaticRequest = { ifNoneMatch?: string; acceptEncoding?: string };
+
+function header(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value.join(", ") : value;
+}
+
+function immutableFile(webDist: string, file: string): boolean {
+  const inside = relative(webDist, file);
+  return inside.startsWith(`assets${sep}`) || inside.startsWith(`vad${sep}`);
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function webBundle(webDist: string): string | null {
+  try {
+    return /assets\/(index-[\w-]+\.js)/.exec(readFileSync(join(webDist, "index.html"), "utf8"))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function serveStatic(webDist: string, pathname: string, res: ServerResponse, req: StaticRequest = {}): void {
+  const index = join(webDist, "index.html");
+  if (!existsSync(index)) {
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Crew server is running; the web app is not built yet (npm run build).\n");
+    return;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    decoded = "/";
+  }
+  const target = normalize(join(webDist, decoded));
+  if ((target === webDist || target.startsWith(webDist + sep)) && isFile(target)) {
+    serveFile(res, target, immutableFile(webDist, target), req);
+    return;
+  }
+  if (extname(decoded) && decoded !== "/index.html") {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("not found\n");
+    return;
+  }
+  serveFile(res, index, false, req);
+}
+
+export function createHttpServer(deps: HttpDeps): Server {
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "http://crew.local");
+    const path = url.pathname;
+    const handle = async () => {
+      if (path === "/healthz") return sendJson(res, 200, deps.health());
+      if (path === "/api/notify") return deps.api.notify(req, res);
+      if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
+      if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
+      if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
+      if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+      serveStatic(deps.webDist, path, res, { ifNoneMatch: header(req.headers["if-none-match"]), acceptEncoding: header(req.headers["accept-encoding"]) });
+    };
+    handle().catch((error: Error) => {
+      deps.log("http-error", { path, error: error.message });
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: "internal error" });
+      else res.destroy();
+    });
+  });
+  server.on("upgrade", (req, socket, head) => {
+    const path = new URL(req.url ?? "/", "http://crew.local").pathname;
+    if (path !== "/ws") {
+      socket.destroy();
+      return;
+    }
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    const allowed = deps.allowedOrigins ? [...DEFAULT_ORIGINS, ...deps.allowedOrigins] : undefined;
+    if (!originAllowed(origin, req.headers.host, allowed)) {
+      deps.log("ws-origin-rejected", { origin });
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    deps.ws.handleUpgrade(req, socket, head);
+  });
+  server.on("clientError", (_error, socket) => {
+    if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+  });
+  return server;
+}

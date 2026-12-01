@@ -1,0 +1,23 @@
+const path = require('path'); const fs = require('fs');
+const { chromium } = require('/home/orchestrator/projects/claude-workers/node_modules/@playwright/test');
+(async () => {
+  const [html, dir] = process.argv.slice(2);
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 948 }, recordVideo: { dir, size: { width: 1440, height: 948 } } });
+  const p = await ctx.newPage();
+  await p.goto('file://' + path.resolve(html));
+  const k = async (key, ms) => { await p.keyboard.press(key); await p.waitForTimeout(ms); };
+  await p.waitForTimeout(800);
+  await k('[', 900); await k('[', 900); await k(']', 900); await k(']', 900);
+  await k('2', 1200); await k('1', 2200);
+  await k('3', 2400); await k('3', 2600);
+  await k('4', 2600);
+  await k('5', 11500);
+  await k('7', 1200); await k('7', 900); await k('8', 1500); await k('8', 800);
+  await k('9', 1400); await k('9', 1200); await k('0', 1600);
+  await k('i', 2200); await p.click('.t-decline'); await p.waitForTimeout(900);
+  await k('t', 1500);
+  const v = p.video(); await ctx.close(); const src = await v.path();
+  fs.renameSync(src, path.join(dir, 'motion-demo.webm'));
+  await browser.close();
+})();

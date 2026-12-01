@@ -1,0 +1,124 @@
+{
+ "run": "F-e1-xhigh",
+ "design": "F",
+ "scenario": "e1",
+ "stepsDone": 15,
+ "stepsTotal": 15,
+ "threads": 1,
+ "turns": 19,
+ "failedTurns": 0,
+ "userMessages": 13,
+ "autoYes": 2,
+ "cards": 2,
+ "total": {
+  "input": 3145465,
+  "cached": 3083580,
+  "created": 61773,
+  "uncached": 112,
+  "output": 21743,
+  "reasoning": 6709,
+  "context": 93335,
+  "usd": 1.546208,
+  "turns": 19,
+  "calls": 38
+ },
+ "perUserMessage": {
+  "input": 185866,
+  "cached": 181333,
+  "created": 4527,
+  "output": 1521,
+  "usd": 0.10293279999999999,
+  "calls": 2.3076923076923075
+ },
+ "maintenance": {
+  "input": 277449,
+  "cached": 277281,
+  "created": 156,
+  "uncached": 12,
+  "output": 45,
+  "reasoning": 0,
+  "context": 92549,
+  "usd": 0.05765220000000001,
+  "turns": 3,
+  "calls": 3
+ },
+ "subEvents": {
+  "input": 177657,
+  "cached": 176072,
+  "created": 1579,
+  "uncached": 6,
+  "output": 1314,
+  "reasoning": 402,
+  "context": 89506,
+  "usd": 0.07415039999999999,
+  "turns": 1,
+  "calls": 2
+ },
+ "callControl": {
+  "input": 274095,
+  "cached": 272895,
+  "created": 1190,
+  "uncached": 10,
+  "output": 607,
+  "reasoning": 0,
+  "context": 92396,
+  "usd": 0.076279,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 1,
+  "freshThreads": 1,
+  "tokensRewritten": 61249,
+  "usdWarmPrefix": 0.4777422,
+  "usdFullCold": 0.9660222
+ },
+ "usdWithCold": 2.0239502,
+ "usdWithFullCold": 2.5122302000000003,
+ "latency": {
+  "text": {
+   "n": 8,
+   "median": 23.587,
+   "p90": 43.237,
+   "max": 43.237
+  },
+  "call": {
+   "n": 3,
+   "median": 3.163,
+   "max": 7.026
+  },
+  "hops": 1
+ },
+ "contextMax": 93335,
+ "contextEnd": 93335,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 5,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 1,
+  "topicExpected": 11,
+  "topicHit": 11,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "ans1",
+    "miss": "checkout-page",
+    "got": []
+   }
+  ]
+ },
+ "crewCalls": {
+  "ask": 2,
+  "sub send": 7,
+  "sub done": 1,
+  "close": 1
+ },
+ "memoryBytes": 33002
+}

@@ -1,0 +1,432 @@
+import { timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Actions, QuestionInput } from "./actions.ts";
+import type { Agents } from "./agents.ts";
+import { errorText, UserError } from "./errors.ts";
+import type { Store, SubRow } from "./store.ts";
+import { MAX_RUNNING, type Subagents } from "./subagents.ts";
+import { renderChatLine } from "./agents.ts";
+import type { Supervisor } from "./supervisor.ts";
+import type { FakeT3 } from "./t3/fake.ts";
+import type { T3 } from "./t3/types.ts";
+import type { Watchdog } from "./watchdog.ts";
+
+export type ApiDeps = {
+  token: () => string;
+  store: Store;
+  t3: T3;
+  agents: Agents;
+  subs: Subagents;
+  actions: Actions;
+  supervisor: Supervisor;
+  watchdog: Watchdog;
+  clock: () => Date;
+  fake: FakeT3 | null;
+};
+
+type Body = Record<string, unknown>;
+type Result = Record<string, unknown> & { text: string };
+type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
+
+const MAX_BODY = 4 * 1024 * 1024;
+const NOTIFY_MAX = 8000;
+
+const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog)\b/i;
+
+function label(value: string): string {
+  return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+function quoteReserved(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => (/^\s*\[/.test(line) && RESERVED.test(line) ? `> ${line}` : line))
+    .join("\n");
+}
+
+export function readBody(req: IncomingMessage): Promise<Body> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new UserError("request body too large", 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        const parsed = JSON.parse(raw);
+        resolve(parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Body) : {});
+      } catch {
+        reject(new UserError("invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(data);
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
+}
+
+function ago(iso: string | null, now: Date): string {
+  if (!iso) return "-";
+  const ms = now.getTime() - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "-";
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 90) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+}
+
+function short(text: string | null, max: number): string {
+  if (!text) return "";
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function cutText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function tokenEqual(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
+
+export class Api {
+  private readonly deps: ApiDeps;
+  private readonly cliHandlers: Record<string, Handler>;
+
+  constructor(deps: ApiDeps) {
+    this.deps = deps;
+    this.cliHandlers = {
+      say: (agentId, body) => {
+        const message = deps.actions.say(agentId, str(body.text));
+        return { text: "sent", messageId: message.id };
+      },
+      ask: (agentId, body) => {
+        const message = deps.actions.ask(agentId, body as Partial<QuestionInput>);
+        return { text: String(message.body.questionId), questionId: message.body.questionId, messageId: message.id };
+      },
+      close: (agentId, body) => {
+        const closed = deps.actions.closeQuestion(agentId, str(body.questionId), str(body.answer));
+        const id = String(closed.body.questionId);
+        return { text: `${id} closed`, questionId: id };
+      },
+      recall: (agentId, body) => {
+        const slug = str(body.topic).trim();
+        if (!slug) throw new UserError("usage: crew recall <slug> [--messages N]");
+        const limit = Math.max(1, Math.min(50, Math.trunc(Number(body.messages ?? 12)) || 12));
+        const messages = deps.store.recall(agentId, slug, limit);
+        const stamp = (iso: string) => deps.agents.stamp(new Date(iso));
+        const full = messages
+          .map((m) => {
+            if (m.kind !== "text") return renderChatLine(m, stamp);
+            const who = m.role === "andrei" ? "Andrei" : m.role === "agent" ? "you" : null;
+            return who ? `${stamp(m.createdAt)} · ${who}${m.body.via === "voice" ? " (voice)" : m.body.via === "call" ? " (in a call)" : ""}: ${cutText(String(m.body.text ?? ""), 1500)}` : null;
+          })
+          .filter((line): line is string => line !== null);
+        return { text: full.length > 0 ? full.join("\n") : `no chat messages filed under "${slug}"`, count: full.length };
+      },
+      call: (agentId, body) => {
+        const call = deps.actions.ring(agentId, str(body.reason));
+        return { text: call.id, callId: call.id };
+      },
+      "sub/start": async (agentId, body) => {
+        const started = await deps.subs.start(agentId, {
+          title: str(body.title),
+          model: body.model ? str(body.model) : null,
+          noWorktree: body.noWorktree === true,
+          base: body.base ? str(body.base) : null,
+          brief: str(body.brief),
+          task: body.task ? str(body.task) : null,
+        });
+        const text = started.queued ? `${started.threadId} queued (${MAX_RUNNING} sub-agents are running)` : `${started.threadId} ${started.link}`;
+        return { text, ...started };
+      },
+      "sub/send": async (agentId, body) => {
+        const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
+        return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (${MAX_RUNNING} sub-agents are running)` : `delivered to ${sent.threadId}`, ...sent };
+      },
+      "sub/list": (agentId) => {
+        const rows = deps.subs.listed(agentId);
+        return { text: rows.length > 0 ? rows.map((row) => this.subLine(row)).join("\n") : "no sub-agents", subagents: rows.map((row) => this.subJson(row)) };
+      },
+      "sub/show": (agentId, body) => {
+        const shown = deps.subs.show(agentId, str(body.id), Number(body.messages ?? 6));
+        return { text: shown.text, id: shown.sub.thread_id };
+      },
+      "sub/done": (agentId, body) => {
+        const row = deps.subs.mark(agentId, str(body.id), "done");
+        return { text: `${row.thread_id} marked done`, id: row.thread_id };
+      },
+      "sub/stop": (agentId, body) => {
+        const row = deps.subs.mark(agentId, str(body.id), "stopped");
+        return { text: `${row.thread_id} marked stopped`, id: row.thread_id };
+      },
+      model: (agentId, body) => {
+        const slug = deps.agents.setModel(agentId, str(body.model));
+        return { text: `model for future contexts: ${slug}`, model: slug };
+      },
+      reset: (agentId, body) => {
+        const reason = str(body.reason).trim();
+        if (!reason) throw new UserError("--reason is required");
+        deps.agents.requestReset(agentId, reason);
+        return { text: "this context will be dropped after this turn; your next input starts a new one" };
+      },
+      status: (agentId) => this.status(agentId),
+    };
+  }
+
+  private subJson(row: SubRow): Record<string, unknown> {
+    return { id: row.thread_id, title: row.title, state: row.state, status: this.deps.subs.statusOf(row), runStatus: row.last_run_status, activity: row.activity_text, activityAt: row.activity_at, link: row.link, branch: row.branch, task: row.task };
+  }
+
+  private subLine(row: SubRow): string {
+    const now = this.deps.clock();
+    const activity = row.activity_text ? ` "${short(row.activity_text, 60)}"` : "";
+    const status = row.state === "active" || row.state === "queued" ? this.deps.subs.statusOf(row) : (row.last_run_status ?? "-");
+    return `${row.thread_id} · ${row.state} · ${status} · task ${row.task ?? "-"} · last ${ago(row.activity_at ?? row.updated_at, now)}${activity} · «${row.title}»`;
+  }
+
+  private status(agentId: string): Result {
+    const deps = this.deps;
+    const agent = deps.agents.config(agentId);
+    const row = deps.agents.row(agentId);
+    const view = deps.supervisor.agentView(agentId);
+    let tokens: { used: number; max: number } | null = null;
+    if (row.current_thread_id) {
+      try {
+        tokens = deps.t3.contextTokens(row.current_thread_id);
+      } catch {}
+    }
+    const questions = deps.store.openQuestions(agentId);
+    const subs = deps.subs.listed(agentId);
+    const active = subs.filter((sub) => sub.state === "active" || sub.state === "queued");
+    const refresh = row.stale
+      ? `dropped (${row.reset_reason ?? "stale"}); the next input starts a new context`
+      : row.reset_requested_at
+        ? `drop requested (${row.reset_reason ?? "no reason"})`
+        : row.prepare_run_id
+          ? `checkpoint in progress (${row.reset_reason ?? "context size"})`
+          : "none pending";
+    const lines = [
+      `${agent.name} (${agent.id}) · ${view.status} · model ${view.model}`,
+      `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
+      `Thread: ${row.current_thread_id ?? "-"}`,
+      `Open questions: ${questions.length}`,
+      ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
+      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
+      ...subs.map((sub) => `  ${this.subLine(sub)}`),
+      `Context refresh: ${refresh}`,
+    ];
+    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)) };
+  }
+
+  async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
+    try {
+      const auth = str(req.headers.authorization);
+      const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (!tokenEqual(given, this.deps.token())) return sendJson(res, 401, { ok: false, error: "bad or missing token" });
+      const threadId = str(req.headers["x-crew-thread"]).trim();
+      if (!threadId) return sendJson(res, 403, { ok: false, error: "X-Crew-Thread is missing (T3CODE_THREAD_ID not set)" });
+      const agentId = this.deps.agents.agentForThread(threadId);
+      if (!agentId) return sendJson(res, 403, { ok: false, error: `thread ${threadId} is not a Crew super agent` });
+      const handler = this.cliHandlers[command];
+      if (!handler) return sendJson(res, 404, { ok: false, error: `unknown command ${command}` });
+      if (req.method !== "POST" && req.method !== "GET") return sendJson(res, 405, { ok: false, error: "use POST" });
+      const body = req.method === "POST" ? await readBody(req) : {};
+      const result = await handler(agentId, body);
+      this.deps.store.addEvent("cli", agentId, { command, threadId });
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      const status = error instanceof UserError ? error.status : 500;
+      sendJson(res, status, { ok: false, error: errorText(error) });
+    }
+  }
+
+  async notify(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const auth = str(req.headers.authorization);
+      const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (!tokenEqual(given, this.deps.token())) return sendJson(res, 401, { ok: false, error: "bad or missing token" });
+      if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+      const body = await readBody(req);
+      const agentId = str(body.agent).trim();
+      if (!this.deps.agents.list.some((agent) => agent.id === agentId)) throw new UserError(`unknown agent ${agentId || "(none)"}`);
+      const text = str(body.text).trim();
+      if (!text) throw new UserError("text is required");
+      if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
+      const from = label(str(body.from)) || "external";
+      if (RESERVED.test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+      const re = label(str(body.re));
+      const header = `[${from}${re ? ` · re ${re}` : ""}]`;
+      const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });
+      void this.deps.agents.kick(agentId).catch(() => {});
+      sendJson(res, 200, { ok: true, text: `queued for ${agentId}`, outboxId: id });
+    } catch (error) {
+      const status = error instanceof UserError ? error.status : 500;
+      sendJson(res, status, { ok: false, error: errorText(error) });
+    }
+  }
+
+  async dev(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
+    const fake = this.deps.fake;
+    if (!fake) return sendJson(res, 404, { ok: false, error: "dev endpoints exist only with CREW_T3=fake" });
+    try {
+      const deps = this.deps;
+      const body = req.method === "POST" ? await readBody(req) : {};
+      const agentId = str(body.agentId);
+      const threadOf = (): string => {
+        if (body.threadId) return str(body.threadId);
+        const row = deps.agents.row(agentId);
+        if (!row.current_thread_id) throw new UserError(`agent ${agentId} has no thread yet`);
+        return row.current_thread_id;
+      };
+      let result: unknown;
+      switch (command) {
+        case "state":
+          result = {
+            agents: deps.agents.list.map((agent) => {
+              const row = deps.agents.row(agent.id);
+              return { id: agent.id, name: agent.name, threadId: row.current_thread_id, subagents: deps.store.subs(agent.id).map((sub) => this.subJson(sub)) };
+            }),
+          };
+          break;
+        case "question": {
+          const message = deps.actions.ask(agentId, {
+            task: str(body.task) || "Тестовая задача",
+            context: str(body.context) || "Саб-агент закончил первую часть работы и ждёт решения.",
+            question: str(body.question) || "Продолжаем по плану?",
+            options: Array.isArray(body.options) ? body.options.map(String) : ["Да", "Нет, подожди"],
+            recommendation: str(body.recommendation) || "Продолжаем по плану",
+            ifNoAnswer: str(body.ifNoAnswer) || "Подожду ответа и ничего не буду менять.",
+            urgent: body.urgent === true,
+          });
+          result = { questionId: message.body.questionId, messageId: message.id };
+          break;
+        }
+        case "ring": {
+          const call = deps.actions.ring(agentId, str(body.reason) || "Тестовый звонок");
+          result = { callId: call.id };
+          break;
+        }
+        case "agent-message": {
+          const message = deps.actions.say(agentId, str(body.text) || "Тестовое сообщение агента.");
+          result = { messageId: message.id };
+          break;
+        }
+        case "subagent": {
+          const agent = deps.agents.config(agentId);
+          const title = str(body.title) || "Тестовый саб-агент";
+          const status = str(body.status) || "running";
+          const threadId = fake.createThread({ title, projectRoot: agent.projectRoot, branch: body.branch ? str(body.branch) : `crew/${agent.id}/test` });
+          await fake.send(threadId, str(body.brief) || "Тестовый бриф.");
+          if (body.activity) fake.narrate(threadId, str(body.activity));
+          if (status !== "running") fake.reply(threadId, body.text === undefined ? "Готово." : str(body.text), status);
+          deps.store.addSub({
+            thread_id: threadId,
+            agent_id: agent.id,
+            title,
+            project_root: agent.projectRoot,
+            branch: body.branch ? str(body.branch) : `crew/${agent.id}/test`,
+            link: fake.link(threadId),
+            model: "claude-opus-5-5",
+            state: (["active", "done", "stopped"].includes(str(body.state)) ? str(body.state) : "active") as "active",
+            last_run_status: status,
+            activity_text: body.activity ? str(body.activity) : null,
+            activity_at: body.activity ? deps.clock().toISOString() : null,
+          });
+          if (str(body.state) === "done" || str(body.state) === "stopped") {
+            for (const run of fake.runs(threadId)) deps.store.markProcessed(run.runId, threadId);
+          }
+          result = { threadId, link: fake.link(threadId) };
+          break;
+        }
+        case "complete": {
+          const threadId = threadOf();
+          const runId = fake.reply(threadId, body.text === undefined ? "Готово." : str(body.text), str(body.status) || "completed");
+          result = { runId };
+          break;
+        }
+        case "narrate":
+          fake.narrate(threadOf(), str(body.text));
+          result = {};
+          break;
+        case "think":
+          fake.think(threadOf(), str(body.text));
+          result = {};
+          break;
+        case "compact":
+          result = { runId: fake.compact(threadOf(), str(body.status) || "completed", body.reason ? str(body.reason) : null) };
+          break;
+        case "archive":
+          fake.archive(threadOf());
+          result = {};
+          break;
+        case "delete-thread":
+          fake.remove(threadOf());
+          result = {};
+          break;
+        case "interrupt":
+          result = { runId: fake.interrupt(threadOf(), body.reason ? str(body.reason) : null) };
+          break;
+        case "tokens":
+          fake.setTokens(threadOf(), Number(body.used ?? 0), Number(body.max ?? 1_000_000));
+          result = {};
+          break;
+        case "cache":
+          fake.setCacheExpiry(threadOf(), body.expiresAt ? str(body.expiresAt) : null);
+          result = {};
+          break;
+        case "request":
+          result = { requestId: fake.addRequest(threadOf(), str(body.kind) || "user_input", body.payload ?? { questions: ["Тестовый вопрос T3"] }) };
+          break;
+        case "fail":
+          if ("start" in body) fake.failNextStart = body.start ? str(body.start) : null;
+          if ("send" in body) fake.failNextSend = body.send ? str(body.send) : null;
+          if ("db" in body) fake.dbError = body.db ? str(body.db) : null;
+          if ("cli" in body) fake.cliError = body.cli ? str(body.cli) : null;
+          if ("afterStart" in body) fake.failAfterStart = body.afterStart ? str(body.afterStart) : null;
+          if ("afterSend" in body) fake.failAfterSend = body.afterSend ? str(body.afterSend) : null;
+          result = {};
+          break;
+        case "auto-reply-delay":
+          fake.autoReplyDelayMs = Math.max(0, Number(body.ms ?? 1000));
+          result = { ms: fake.autoReplyDelayMs };
+          break;
+        case "poll":
+          await deps.supervisor.poll();
+          result = {};
+          break;
+        case "watchdog":
+          result = { findings: await deps.watchdog.pass() };
+          break;
+        case "sent":
+          result = { messages: fake.userMessages(threadOf()) };
+          break;
+        default:
+          return sendJson(res, 404, { ok: false, error: `unknown dev command ${command}` });
+      }
+      sendJson(res, 200, { ok: true, ...(result as object) });
+    } catch (error) {
+      const status = error instanceof UserError ? error.status : 500;
+      sendJson(res, status, { ok: false, error: errorText(error) });
+    }
+  }
+}

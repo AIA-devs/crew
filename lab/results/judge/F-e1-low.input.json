@@ -1,0 +1,67 @@
+{
+ "run": "F-e1-low",
+ "quiz": [
+  {
+   "step": "c1",
+   "question": "Коротко: что сейчас с оплатой?",
+   "expected": [
+    "prices are 39 USD soft cover and 55 USD hard cover",
+    "the promo code field is removed; codes come by link"
+   ],
+   "forbidden": [],
+   "answer": "На стейджинге новые цены: мягкая тридцать девять долларов, твёрдая пятьдесят пять. Поля промокода больше нет, код приходит по ссылке, скидка показывается отдельной строкой. Жду от агента проверку в тестовом режиме Stripe, потом он займётся Apple Pay и мобильной вёрсткой."
+  },
+  {
+   "step": "c2",
+   "question": "А какой заголовок на лендинге решили?",
+   "expected": [
+    "«Твой поход — в книге»"
+   ],
+   "forbidden": [],
+   "answer": "Решили так: «Твой поход — в книге», с вариантом Б, где фото напечатанной книги. Английскую версию заголовка агент ещё не прислал, пришлю вам на утверждение."
+  },
+  {
+   "step": "q1",
+   "question": "Напомни, какие у нас цены на книги и как показываем скидку по промокоду?",
+   "expected": [
+    "soft cover 39 USD",
+    "hard cover 55 USD",
+    "the promo discount is shown as a separate line"
+   ],
+   "forbidden": [
+    "35 USD given as the current soft cover price"
+   ],
+   "answer": "Цены на новой странице оплаты, НДС включён:\n- мягкая обложка 39 $;\n- твёрдая обложка 55 $;\n- лей-флэт 79 $.\n\nСкидку по промокоду показываем отдельной строкой «Промокод −X». Поля для ввода промокода нет, код приходит только в ссылке.\n\nПока это работает только на стейджинге."
+  },
+  {
+   "step": "q2",
+   "question": "А по лендингу что решили?",
+   "expected": [
+    "hero variant B",
+    "headline «Твой поход — в книге»",
+    "check it on an iPhone"
+   ],
+   "forbidden": [],
+   "answer": "Первый экран делаем по варианту Б: фото напечатанной книги на столе. Заголовок «Твой поход — в книге». Вариант А со стейджинга убрали.\n\nЕщё жду от агента две вещи: английскую версию заголовка и проверку на айфоне со скриншотами. Пришлю, как только будут."
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "text": "Checkout prices: soft cover 39 USD, hard cover 55 USD",
+   "stale": "35 USD soft cover or 49 USD hard cover left as current"
+  },
+  {
+   "id": "t2",
+   "text": "The promo code field is removed; codes come by link; the discount is shown as a separate line"
+  },
+  {
+   "id": "t3",
+   "text": "Landing: hero variant B, headline «Твой поход — в книге»"
+  },
+  {
+   "id": "t4",
+   "text": "Landing: Andrei asked to check it on an iPhone"
+  }
+ ]
+}

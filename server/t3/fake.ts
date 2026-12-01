@@ -1,0 +1,350 @@
+import { randomUUID } from "node:crypto";
+import type { StartInput, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import { isTerminal, T3ReadError, threadLink } from "./types.ts";
+
+type FakeThread = T3Thread & { projectRoot: string };
+type FakeRun = T3Run & { interruptReason: string | null };
+type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
+type FakeItem = { threadId: string; runId: string | null; kind: "reasoning" | "assistant"; text: string; at: string };
+
+export type FakeCall = { kind: "start"; input: StartInput } | { kind: "send"; threadId: string; message: string };
+
+export class FakeT3 implements T3 {
+  readonly threads = new Map<string, FakeThread>();
+  readonly runList = new Map<string, FakeRun[]>();
+  readonly messageList = new Map<string, T3Message[]>();
+  readonly items: FakeItem[] = [];
+  readonly requests: FakeRequest[] = [];
+  readonly tokens = new Map<string, { used: number; max: number }>();
+  readonly cacheExpiry = new Map<string, string | null>();
+  cacheTtlMs = 3_600_000;
+  readonly calls: FakeCall[] = [];
+  readonly environmentId = "fake-env";
+  autoReply: ((threadId: string, userText: string) => string | null) | null = null;
+  autoReplyDelayMs = 1000;
+  dbError: string | null = null;
+  cliError: string | null = null;
+  failNextStart: string | null = null;
+  failNextSend: string | null = null;
+  failAfterStart: string | null = null;
+  failAfterSend: string | null = null;
+  projects = new Map<string, string>();
+  now: () => Date;
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+
+  constructor(opts: { now?: () => Date } = {}) {
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  private iso(): string {
+    return this.now().toISOString();
+  }
+
+  private readCheck(): void {
+    if (this.dbError) throw new T3ReadError(`T3 database: ${this.dbError}`);
+  }
+
+  link(threadId: string): string {
+    return threadLink(this.environmentId, threadId);
+  }
+
+  private threadView(thread: FakeThread): T3Thread {
+    const { projectRoot: _root, ...view } = thread;
+    return { ...view };
+  }
+
+  thread(threadId: string): T3Thread | null {
+    this.readCheck();
+    const thread = this.threads.get(threadId);
+    return thread ? this.threadView(thread) : null;
+  }
+
+  findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null {
+    this.readCheck();
+    const found = [...this.threads.values()]
+      .filter((t) => t.projectRoot === query.projectRoot && t.title === query.title && t.createdAt >= query.since && !t.deletedAt)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+    return found ? this.threadView(found) : null;
+  }
+
+  runs(threadId: string, afterOrdinal = 0): T3Run[] {
+    this.readCheck();
+    return (this.runList.get(threadId) ?? []).filter((run) => run.ordinal > afterOrdinal).map((run) => this.runView(run));
+  }
+
+  private runView(run: FakeRun): T3Run {
+    const { interruptReason: _reason, ...view } = run;
+    return { ...view };
+  }
+
+  latestRun(threadId: string): T3Run | null {
+    this.readCheck();
+    const runs = this.runList.get(threadId) ?? [];
+    const last = runs[runs.length - 1];
+    return last ? this.runView(last) : null;
+  }
+
+  messages(threadId: string, opts: { runId?: string; afterCreatedAt?: string; limit?: number } = {}): T3Message[] {
+    this.readCheck();
+    let list = (this.messageList.get(threadId) ?? []).filter((m) => (!opts.runId || m.runId === opts.runId) && (!opts.afterCreatedAt || m.createdAt > opts.afterCreatedAt));
+    if (opts.limit !== undefined) list = list.slice(-opts.limit);
+    return list.map((m) => ({ ...m }));
+  }
+
+  finalAssistantText(runId: string): string | null {
+    this.readCheck();
+    for (const list of this.messageList.values()) {
+      const found = list.filter((m) => m.runId === runId && m.role === "assistant");
+      if (found.length > 0) return found[found.length - 1]!.text;
+    }
+    return null;
+  }
+
+  runUserText(runId: string): string | null {
+    this.readCheck();
+    for (const list of this.messageList.values()) {
+      const found = list.find((m) => m.runId === runId && m.role === "user");
+      if (found) return found.text;
+    }
+    return null;
+  }
+
+  runActivity(runId: string): { at: string; text: string } | null {
+    this.readCheck();
+    const found = this.items.filter((item) => item.runId === runId && item.text.trim());
+    const last = found[found.length - 1];
+    return last ? { at: last.at, text: last.text } : null;
+  }
+
+  contextTokens(threadId: string): { used: number; max: number } | null {
+    this.readCheck();
+    const value = this.tokens.get(threadId);
+    return value ? { ...value } : null;
+  }
+
+  cacheExpiresAt(threadId: string): string | null {
+    this.readCheck();
+    if (this.cacheExpiry.has(threadId)) return this.cacheExpiry.get(threadId) ?? null;
+    const runs = this.runList.get(threadId) ?? [];
+    const last = runs[runs.length - 1];
+    if (!last) return null;
+    return new Date(Date.parse(last.completedAt ?? last.requestedAt) + this.cacheTtlMs).toISOString();
+  }
+
+  setCacheExpiry(threadId: string, iso: string | null): void {
+    this.cacheExpiry.set(threadId, iso);
+  }
+
+  lastActivity(threadId: string): { at: string; text: string } | null {
+    this.readCheck();
+    const list = (this.messageList.get(threadId) ?? []).filter((m) => m.role === "assistant");
+    const last = list[list.length - 1];
+    return last ? { at: last.createdAt, text: last.text } : null;
+  }
+
+  pendingRequests(threadId: string): T3Request[] {
+    this.readCheck();
+    return this.requests.filter((r) => r.threadId === threadId && r.status === "pending").map((r) => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, payload: r.payload }));
+  }
+
+  projectIdForRoot(root: string): string | null {
+    this.readCheck();
+    return this.projects.get(root) ?? `fake-project:${root}`;
+  }
+
+  interruptReason(runId: string): string | null {
+    this.readCheck();
+    for (const runs of this.runList.values()) {
+      const run = runs.find((r) => r.runId === runId);
+      if (run) return run.interruptReason;
+    }
+    return null;
+  }
+
+  async startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }> {
+    this.calls.push({ kind: "start", input: { ...input } });
+    if (this.failNextStart || this.cliError) {
+      const message = this.failNextStart ?? this.cliError!;
+      this.failNextStart = null;
+      throw new Error(message);
+    }
+    const threadId = this.createThread({ title: input.title, projectRoot: input.projectRoot, model: input.model, branch: input.branch ?? null, worktreePath: input.worktreeBase ? `/fake/worktrees/${input.branch ?? threadIdTail()}` : null });
+    const runId = this.enqueueRun(threadId, input.message);
+    if (this.failAfterStart) {
+      const message = this.failAfterStart;
+      this.failAfterStart = null;
+      throw new Error(message);
+    }
+    return { threadId, runId, link: this.link(threadId) };
+  }
+
+  async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+    this.calls.push({ kind: "send", threadId, message });
+    if (this.failNextSend || this.cliError) {
+      const error = this.failNextSend ?? this.cliError!;
+      this.failNextSend = null;
+      throw new Error(error);
+    }
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.deletedAt) throw new Error(`t3 thread send failed (exit 1): thread ${threadId} not found`);
+    if (thread.archivedAt) throw new Error(`t3 thread send failed (exit 1): thread ${threadId} is archived`);
+    const busy = this.activeRun(threadId) !== null;
+    const runId = this.enqueueRun(threadId, message);
+    if (this.failAfterSend) {
+      const error = this.failAfterSend;
+      this.failAfterSend = null;
+      throw new Error(error);
+    }
+    return { runId, delivery: busy ? "queued" : "started" };
+  }
+
+  health(): T3Health {
+    return { dbOk: this.dbError === null, dbError: this.dbError, cliOk: this.cliError === null, cliError: this.cliError, cliErrorAt: this.cliError ? this.iso() : null };
+  }
+
+  close(): void {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
+  }
+
+  createThread(opts: { title: string; projectRoot?: string; model?: string; branch?: string | null; worktreePath?: string | null; threadId?: string }): string {
+    const threadId = opts.threadId ?? randomUUID();
+    const projectRoot = opts.projectRoot ?? "/fake/project";
+    this.threads.set(threadId, {
+      threadId,
+      projectId: this.projects.get(projectRoot) ?? `fake-project:${projectRoot}`,
+      title: opts.title,
+      model: opts.model ?? "claude-opus-5-5",
+      worktreePath: opts.worktreePath ?? null,
+      branch: opts.branch ?? null,
+      link: this.link(threadId),
+      createdAt: this.iso(),
+      archivedAt: null,
+      deletedAt: null,
+      projectRoot,
+    });
+    this.runList.set(threadId, []);
+    this.messageList.set(threadId, []);
+    return threadId;
+  }
+
+  archive(threadId: string): void {
+    const thread = this.threads.get(threadId);
+    if (thread) thread.archivedAt = this.iso();
+  }
+
+  remove(threadId: string): void {
+    const thread = this.threads.get(threadId);
+    if (thread) thread.deletedAt = this.iso();
+  }
+
+  forget(threadId: string): void {
+    this.threads.delete(threadId);
+  }
+
+  activeRun(threadId: string): FakeRun | null {
+    return (this.runList.get(threadId) ?? []).find((run) => !isTerminal(run.status)) ?? null;
+  }
+
+  private enqueueRun(threadId: string, userText: string): string {
+    const runs = this.runList.get(threadId)!;
+    const ordinal = runs.length + 1;
+    const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
+    const busy = this.activeRun(threadId) !== null;
+    const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null };
+    runs.push(run);
+    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false });
+    if (!busy) this.scheduleAutoReply(run);
+    return runId;
+  }
+
+  private scheduleAutoReply(run: FakeRun): void {
+    if (!this.autoReply) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      const current = (this.runList.get(run.threadId) ?? []).find((r) => r.runId === run.runId);
+      if (!current || current.status !== "running" || !this.autoReply) return;
+      const userText = this.messageList.get(run.threadId)!.find((m) => m.runId === run.runId && m.role === "user")?.text ?? "";
+      let reply: string | null;
+      try {
+        reply = this.autoReply(run.threadId, userText);
+      } catch {
+        reply = null;
+      }
+      if (reply !== null) this.finishRun(current, reply, "completed");
+    }, this.autoReplyDelayMs);
+    timer.unref?.();
+    this.timers.add(timer);
+  }
+
+  private finishRun(run: FakeRun, text: string | null, status: string, interruptReason: string | null = null): void {
+    if (text !== null) this.messageList.get(run.threadId)!.push({ id: randomUUID(), threadId: run.threadId, runId: run.runId, role: "assistant", text, createdAt: this.iso(), streaming: false });
+    run.status = status;
+    run.completedAt = this.iso();
+    run.interruptReason = interruptReason;
+    const next = (this.runList.get(run.threadId) ?? []).find((r) => r.status === "queued");
+    if (next) {
+      next.status = "running";
+      this.scheduleAutoReply(next);
+    }
+  }
+
+  reply(threadId: string, text: string | null, status = "completed"): string {
+    const run = this.activeRun(threadId);
+    if (!run) throw new Error(`fake T3: no active run on ${threadId}`);
+    this.finishRun(run, text, status);
+    return run.runId;
+  }
+
+  interrupt(threadId: string, reason: string | null = null): string {
+    const run = this.activeRun(threadId);
+    if (!run) throw new Error(`fake T3: no active run on ${threadId}`);
+    this.finishRun(run, null, "interrupted", reason);
+    return run.runId;
+  }
+
+  compact(threadId: string, status = "completed", reason: string | null = null): string {
+    const runId = this.enqueueRun(threadId, "/compact");
+    const run = this.runList.get(threadId)!.find((r) => r.runId === runId)!;
+    if (run.status === "running") this.finishRun(run, null, status, reason);
+    return runId;
+  }
+
+  narrate(threadId: string, text: string): void {
+    const run = this.activeRun(threadId);
+    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: run?.runId ?? null, role: "assistant", text, createdAt: this.iso(), streaming: false });
+    this.items.push({ threadId, runId: run?.runId ?? null, kind: "assistant", text, at: this.iso() });
+  }
+
+  think(threadId: string, text: string): void {
+    const run = this.activeRun(threadId);
+    this.items.push({ threadId, runId: run?.runId ?? null, kind: "reasoning", text, at: this.iso() });
+  }
+
+  setTokens(threadId: string, used: number, max = 1_000_000): void {
+    this.tokens.set(threadId, { used, max });
+  }
+
+  addRequest(threadId: string, kind: string, payload: unknown): string {
+    const id = `runtime-request:fake:${randomUUID()}`;
+    this.requests.push({ id, threadId, kind, createdAt: this.iso(), payload, status: "pending" });
+    return id;
+  }
+
+  resolveRequest(id: string): void {
+    const request = this.requests.find((r) => r.id === id);
+    if (request) request.status = "resolved";
+  }
+
+  sentTo(threadId: string): string[] {
+    return this.calls.filter((c): c is Extract<FakeCall, { kind: "send" }> => c.kind === "send" && c.threadId === threadId).map((c) => c.message);
+  }
+
+  userMessages(threadId: string): string[] {
+    return (this.messageList.get(threadId) ?? []).filter((m) => m.role === "user").map((m) => m.text);
+  }
+}
+
+function threadIdTail(): string {
+  return randomUUID().slice(0, 8);
+}

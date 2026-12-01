@@ -1,0 +1,567 @@
+import { DatabaseSync } from "node:sqlite";
+
+export type Role = "andrei" | "agent" | "system";
+export type Kind = "text" | "question" | "call" | "notice";
+
+export type Message = {
+  id: number;
+  agentId: string;
+  role: Role;
+  kind: Kind;
+  body: any;
+  createdAt: string;
+  topic?: string | null;
+};
+
+export type AgentRow = {
+  id: string;
+  name: string;
+  current_thread_id: string | null;
+  model: string | null;
+  reset_requested_at: string | null;
+  reset_reason: string | null;
+  prepare_run_id: string | null;
+  last_nightly_date: string | null;
+  read_message_id: number;
+  stale: number;
+  last_real_turn_at: string | null;
+  last_andrei_at: string | null;
+  last_keepalive_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubState = "active" | "queued" | "done" | "stopped";
+
+export type SubRow = {
+  thread_id: string;
+  agent_id: string;
+  title: string;
+  project_root: string;
+  branch: string | null;
+  link: string;
+  model: string | null;
+  state: SubState;
+  created_at: string;
+  updated_at: string;
+  last_run_id: string | null;
+  last_run_status: string | null;
+  last_handled_run_id: string | null;
+  activity_text: string | null;
+  activity_at: string | null;
+  watchdog_json: string | null;
+  task: string | null;
+  alias: string | null;
+};
+
+export type QueueRow = { id: number; agent_id: string; thread_id: string | null; kind: "start" | "send"; payload: Record<string, unknown>; created_at: string };
+
+export type SendRow = {
+  run_id: string;
+  agent_id: string;
+  thread_id: string;
+  source: string;
+  call_id: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type OutboxRow = {
+  id: number;
+  agent_id: string;
+  text: string;
+  source: string;
+  call_id: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+  thread_id: string | null;
+  first_attempt_at: string | null;
+  attempts: number;
+};
+
+export type ClientFrameRow = { clientId: string; kind: string; agentId: string | null; ack: Record<string, unknown>; createdAt: string };
+
+export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT);
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, role TEXT, kind TEXT, body_json TEXT, created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS messages_agent_idx ON messages(agent_id, id);
+CREATE TABLE IF NOT EXISTS sends(run_id TEXT PRIMARY KEY, agent_id TEXT, thread_id TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS subagents(thread_id TEXT PRIMARY KEY, agent_id TEXT, title TEXT, project_root TEXT, branch TEXT, link TEXT, model TEXT, state TEXT, created_at TEXT, updated_at TEXT, last_run_id TEXT, last_run_status TEXT, last_handled_run_id TEXT, activity_text TEXT, activity_at TEXT, watchdog_json TEXT);
+CREATE TABLE IF NOT EXISTS processed_runs(run_id TEXT PRIMARY KEY, thread_id TEXT, handled_at TEXT);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, agent_id TEXT, detail_json TEXT);
+CREATE INDEX IF NOT EXISTS events_kind_idx ON events(kind, id);
+CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS outbox_agent_idx ON outbox(agent_id, id);
+CREATE INDEX IF NOT EXISTS messages_agent_role_idx ON messages(agent_id, role, id);
+CREATE INDEX IF NOT EXISTS messages_agent_kind_idx ON messages(agent_id, kind, id);
+CREATE INDEX IF NOT EXISTS messages_status_idx ON messages(agent_id, kind, json_extract(body_json, '$.status'));
+CREATE INDEX IF NOT EXISTS messages_call_idx ON messages(json_extract(body_json, '$.callId')) WHERE kind = 'call';
+CREATE INDEX IF NOT EXISTS messages_via_idx ON messages(agent_id, role, json_extract(body_json, '$.via'), id) WHERE kind = 'text';
+CREATE INDEX IF NOT EXISTS agent_threads_agent_idx ON agent_threads(agent_id);
+CREATE INDEX IF NOT EXISTS subagents_agent_idx ON subagents(agent_id, state);
+CREATE TABLE IF NOT EXISTS client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS client_frames_created_idx ON client_frames(created_at);
+CREATE TABLE IF NOT EXISTS subagent_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, thread_id TEXT, kind TEXT, payload_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, id);
+CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
+`;
+
+const AFTER_MIGRATIONS = `
+CREATE INDEX IF NOT EXISTS messages_topic_idx ON messages(agent_id, topic, id);
+CREATE INDEX IF NOT EXISTS subagents_alias_idx ON subagents(alias);
+`;
+
+const MIGRATIONS: [table: string, column: string, ddl: string][] = [
+  ["agents", "read_message_id", "ALTER TABLE agents ADD COLUMN read_message_id INTEGER NOT NULL DEFAULT 0"],
+  ["outbox", "thread_id", "ALTER TABLE outbox ADD COLUMN thread_id TEXT"],
+  ["outbox", "first_attempt_at", "ALTER TABLE outbox ADD COLUMN first_attempt_at TEXT"],
+  ["outbox", "attempts", "ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"],
+  ["messages", "topic", "ALTER TABLE messages ADD COLUMN topic TEXT"],
+  ["subagents", "task", "ALTER TABLE subagents ADD COLUMN task TEXT"],
+  ["subagents", "alias", "ALTER TABLE subagents ADD COLUMN alias TEXT"],
+  ["agents", "stale", "ALTER TABLE agents ADD COLUMN stale INTEGER NOT NULL DEFAULT 0"],
+  ["agents", "last_real_turn_at", "ALTER TABLE agents ADD COLUMN last_real_turn_at TEXT"],
+  ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
+  ["agents", "last_keepalive_at", "ALTER TABLE agents ADD COLUMN last_keepalive_at TEXT"],
+];
+
+function parse(json: unknown): any {
+  if (typeof json !== "string") return null;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+export class Store {
+  readonly db: DatabaseSync;
+  private readonly clock: () => Date;
+
+  constructor(path: string, clock: () => Date = () => new Date()) {
+    this.clock = clock;
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    this.db.exec(SCHEMA);
+    for (const [table, column, ddl] of MIGRATIONS) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all().map((row) => String(row.name));
+      if (!columns.includes(column)) this.db.exec(ddl);
+    }
+    this.db.exec(AFTER_MIGRATIONS);
+  }
+
+  now(): string {
+    return this.clock().toISOString();
+  }
+
+  close(): void {
+    try {
+      this.db.close();
+    } catch {}
+  }
+
+  tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  ensureAgent(id: string, name: string): AgentRow {
+    const now = this.now();
+    this.db
+      .prepare("INSERT INTO agents(id, name, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name")
+      .run(id, name, now, now);
+    return this.agent(id)!;
+  }
+
+  agent(id: string): AgentRow | null {
+    const row = this.db.prepare("SELECT * FROM agents WHERE id = ?").get(id);
+    return row ? (row as unknown as AgentRow) : null;
+  }
+
+  updateAgent(id: string, fields: Partial<Omit<AgentRow, "id" | "created_at">>): void {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return;
+    const sets = keys.map((key) => `${key} = ?`).join(", ");
+    const values = keys.map((key) => (fields as Record<string, string | number | null>)[key] ?? null);
+    this.db.prepare(`UPDATE agents SET ${sets}, updated_at = ? WHERE id = ?`).run(...values, this.now(), id);
+  }
+
+  addAgentThread(threadId: string, agentId: string, reason: string): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO agent_threads(thread_id, agent_id, started_at, ended_at, reason) VALUES (?, ?, ?, NULL, ?)")
+      .run(threadId, agentId, this.now(), reason);
+  }
+
+  endAgentThread(threadId: string, reason: string): void {
+    this.db
+      .prepare("UPDATE agent_threads SET ended_at = ?, reason = COALESCE(reason, '') || ' → ' || ? WHERE thread_id = ? AND ended_at IS NULL")
+      .run(this.now(), reason, threadId);
+  }
+
+  agentThreadStartedAt(threadId: string): string | null {
+    const row = this.db.prepare("SELECT started_at FROM agent_threads WHERE thread_id = ?").get(threadId);
+    return row?.started_at ? String(row.started_at) : null;
+  }
+
+  agentForThread(threadId: string): string | null {
+    const current = this.db.prepare("SELECT id FROM agents WHERE current_thread_id = ?").get(threadId);
+    if (current) return String(current.id);
+    const past = this.db.prepare("SELECT agent_id FROM agent_threads WHERE thread_id = ?").get(threadId);
+    return past ? String(past.agent_id) : null;
+  }
+
+  private toMessage(row: Record<string, unknown>): Message {
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      role: String(row.role) as Role,
+      kind: String(row.kind) as Kind,
+      body: parse(row.body_json) ?? {},
+      createdAt: String(row.created_at),
+      topic: row.topic == null ? null : String(row.topic),
+    };
+  }
+
+  addMessage(agentId: string, role: Role, kind: Kind, body: unknown, topic: string | null = null): Message {
+    const now = this.now();
+    const result = this.db
+      .prepare("INSERT INTO messages(agent_id, role, kind, body_json, created_at, updated_at, topic) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(agentId, role, kind, JSON.stringify(body), now, now, topic);
+    return this.message(Number(result.lastInsertRowid))!;
+  }
+
+  updateMessage(id: number, body: unknown): Message | null {
+    this.db.prepare("UPDATE messages SET body_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(body), this.now(), id);
+    return this.message(id);
+  }
+
+  message(id: number): Message | null {
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+    return row ? this.toMessage(row) : null;
+  }
+
+  recentMessages(agentId: string, limit: number): Message[] {
+    return this.db
+      .prepare("SELECT * FROM (SELECT * FROM messages WHERE agent_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC")
+      .all(agentId, limit)
+      .map((row) => this.toMessage(row));
+  }
+
+  findQuestion(agentId: string, questionId: string): Message | null {
+    const numeric = /^q(\d+)$/.exec(questionId);
+    if (numeric) {
+      const direct = this.message(Number(numeric[1]));
+      if (direct && direct.agentId === agentId && direct.kind === "question" && direct.body.questionId === questionId) return direct;
+    }
+    const row = this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'question' AND json_extract(body_json, '$.questionId') = ?")
+      .get(agentId, questionId);
+    return row ? this.toMessage(row) : null;
+  }
+
+  openQuestions(agentId: string): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'question' AND json_extract(body_json, '$.status') = 'open' ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toMessage(row));
+  }
+
+  findCall(callId: string): Message | null {
+    const row = this.db.prepare("SELECT * FROM messages WHERE kind = 'call' AND json_extract(body_json, '$.callId') = ?").get(callId);
+    return row ? this.toMessage(row) : null;
+  }
+
+  callsWithStatus(agentId: string, statuses: string[]): Message[] {
+    const stmt = this.db.prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'call' AND json_extract(body_json, '$.status') = ?");
+    return statuses
+      .flatMap((status) => stmt.all(agentId, status))
+      .map((row) => this.toMessage(row))
+      .sort((a, b) => a.id - b.id);
+  }
+
+  countCalls(agentId: string, status: string, afterId = 0): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND kind = 'call' AND json_extract(body_json, '$.status') = ? AND id > ?").get(agentId, status, afterId);
+    return Number(row?.n ?? 0);
+  }
+
+  openQuestionCount(agentId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND kind = 'question' AND json_extract(body_json, '$.status') = 'open'").get(agentId);
+    return Number(row?.n ?? 0);
+  }
+
+  lastMessageId(agentId: string): number {
+    const row = this.db.prepare("SELECT MAX(id) AS id FROM messages WHERE agent_id = ?").get(agentId);
+    return Number(row?.id ?? 0);
+  }
+
+  lastAndreiAt(agentId: string): string | null {
+    const row = this.db.prepare("SELECT created_at AS at FROM messages WHERE agent_id = ? AND role = 'andrei' ORDER BY id DESC LIMIT 1").get(agentId);
+    return row?.at ? String(row.at) : null;
+  }
+
+  unread(agentId: string, afterId: number): number {
+    const all = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND role = 'agent' AND id > ?").get(agentId, afterId);
+    const hidden = this.db
+      .prepare("SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND role = 'agent' AND kind = 'text' AND json_extract(body_json, '$.via') = 'call' AND id > ?")
+      .get(agentId, afterId);
+    return Number(all?.n ?? 0) - Number(hidden?.n ?? 0);
+  }
+
+  addSend(row: Omit<SendRow, "created_at">): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO sends(run_id, agent_id, thread_id, source, call_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(row.run_id, row.agent_id, row.thread_id, row.source, row.call_id, JSON.stringify(row.payload ?? {}), this.now());
+  }
+
+  send(runId: string): SendRow | null {
+    const row = this.db.prepare("SELECT * FROM sends WHERE run_id = ?").get(runId);
+    if (!row) return null;
+    return {
+      run_id: String(row.run_id),
+      agent_id: String(row.agent_id),
+      thread_id: String(row.thread_id),
+      source: String(row.source),
+      call_id: row.call_id == null ? null : String(row.call_id),
+      payload: parse(row.payload_json) ?? {},
+      created_at: String(row.created_at),
+    };
+  }
+
+  enqueue(agentId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): number {
+    const result = this.db
+      .prepare("INSERT INTO outbox(agent_id, text, source, call_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(agentId, text, source, callId, JSON.stringify(payload), this.now());
+    return Number(result.lastInsertRowid);
+  }
+
+  private toOutbox(row: Record<string, unknown>): OutboxRow {
+    return {
+      id: Number(row.id),
+      agent_id: String(row.agent_id),
+      text: String(row.text),
+      source: String(row.source),
+      call_id: row.call_id == null ? null : String(row.call_id),
+      payload: parse(row.payload_json) ?? {},
+      created_at: String(row.created_at),
+      thread_id: row.thread_id == null ? null : String(row.thread_id),
+      first_attempt_at: row.first_attempt_at == null ? null : String(row.first_attempt_at),
+      attempts: Number(row.attempts ?? 0),
+    };
+  }
+
+  outbox(agentId: string): OutboxRow[] {
+    return this.db
+      .prepare("SELECT * FROM outbox WHERE agent_id = ? ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toOutbox(row));
+  }
+
+  firstOutbox(agentId: string): OutboxRow | null {
+    const row = this.db.prepare("SELECT * FROM outbox WHERE agent_id = ? ORDER BY id LIMIT 1").get(agentId);
+    return row ? this.toOutbox(row) : null;
+  }
+
+  outboxSize(agentId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE agent_id = ?").get(agentId);
+    return Number(row?.n ?? 0);
+  }
+
+  outboxAttempted(threadId: string): boolean {
+    return this.db.prepare("SELECT 1 AS x FROM outbox WHERE thread_id = ? AND attempts > 0 LIMIT 1").get(threadId) !== undefined;
+  }
+
+  markAttempt(id: number, threadId: string, firstAttemptAt: string): void {
+    this.db.prepare("UPDATE outbox SET thread_id = ?, first_attempt_at = COALESCE(first_attempt_at, ?), attempts = attempts + 1 WHERE id = ?").run(threadId, firstAttemptAt, id);
+  }
+
+  dequeue(id: number): void {
+    this.db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
+  }
+
+  clientFrame(clientId: string): ClientFrameRow | null {
+    const row = this.db.prepare("SELECT * FROM client_frames WHERE client_id = ?").get(clientId);
+    if (!row) return null;
+    return { clientId: String(row.client_id), kind: String(row.kind), agentId: row.agent_id == null ? null : String(row.agent_id), ack: parse(row.ack_json) ?? {}, createdAt: String(row.created_at) };
+  }
+
+  addClientFrame(clientId: string, kind: string, agentId: string | null, ack: Record<string, unknown>): void {
+    this.db.prepare("INSERT OR IGNORE INTO client_frames(client_id, kind, agent_id, ack_json, created_at) VALUES (?, ?, ?, ?, ?)").run(clientId, kind, agentId, JSON.stringify(ack), this.now());
+  }
+
+  updateClientFrame(clientId: string, ack: Record<string, unknown>): void {
+    this.db.prepare("UPDATE client_frames SET ack_json = ? WHERE client_id = ?").run(JSON.stringify(ack), clientId);
+  }
+
+  pruneClientFrames(before: string): void {
+    this.db.prepare("DELETE FROM client_frames WHERE created_at < ?").run(before);
+  }
+
+  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias"> & Partial<SubRow>): SubRow {
+    const now = this.now();
+    this.db
+      .prepare(
+        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        row.thread_id,
+        row.agent_id,
+        row.title,
+        row.project_root,
+        row.branch,
+        row.link,
+        row.model,
+        row.state,
+        now,
+        now,
+        row.last_run_id ?? null,
+        row.last_run_status ?? null,
+        null,
+        row.activity_text ?? null,
+        row.activity_at ?? null,
+        null,
+        row.task ?? null,
+        row.alias ?? null,
+      );
+    return this.sub(row.thread_id)!;
+  }
+
+  subByAlias(alias: string): SubRow | null {
+    const row = this.db.prepare("SELECT * FROM subagents WHERE alias = ?").get(alias);
+    return row ? (row as unknown as SubRow) : null;
+  }
+
+  renameSub(oldId: string, newId: string): void {
+    this.tx(() => {
+      this.db.prepare("UPDATE subagents SET thread_id = ?, alias = COALESCE(alias, ?), updated_at = ? WHERE thread_id = ?").run(newId, oldId, this.now(), oldId);
+      this.db.prepare("UPDATE subagent_queue SET thread_id = ? WHERE thread_id = ?").run(newId, oldId);
+    });
+  }
+
+  enqueueSub(agentId: string, threadId: string | null, kind: "start" | "send", payload: Record<string, unknown>): number {
+    const result = this.db
+      .prepare("INSERT INTO subagent_queue(agent_id, thread_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(agentId, threadId, kind, JSON.stringify(payload), this.now());
+    return Number(result.lastInsertRowid);
+  }
+
+  subQueue(agentId: string): QueueRow[] {
+    return this.db
+      .prepare("SELECT * FROM subagent_queue WHERE agent_id = ? ORDER BY id")
+      .all(agentId)
+      .map((row) => ({
+        id: Number(row.id),
+        agent_id: String(row.agent_id),
+        thread_id: row.thread_id == null ? null : String(row.thread_id),
+        kind: String(row.kind) as "start" | "send",
+        payload: parse(row.payload_json) ?? {},
+        created_at: String(row.created_at),
+      }));
+  }
+
+  dequeueSub(ids: number[]): void {
+    const stmt = this.db.prepare("DELETE FROM subagent_queue WHERE id = ?");
+    for (const id of ids) stmt.run(id);
+  }
+
+  dropSubQueue(threadId: string): void {
+    this.db.prepare("DELETE FROM subagent_queue WHERE thread_id = ?").run(threadId);
+  }
+
+  queuedFor(threadId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM subagent_queue WHERE thread_id = ?").get(threadId);
+    return Number(row?.n ?? 0);
+  }
+
+  setTopic(ids: number[], topic: string): void {
+    const stmt = this.db.prepare("UPDATE messages SET topic = ? WHERE id = ? AND topic IS NULL");
+    for (const id of ids) stmt.run(topic, id);
+  }
+
+  recall(agentId: string, topic: string, limit: number): Message[] {
+    return this.db
+      .prepare("SELECT * FROM (SELECT * FROM messages WHERE agent_id = ? AND topic = ? AND kind IN ('text', 'question', 'call') ORDER BY id DESC LIMIT ?) ORDER BY id ASC")
+      .all(agentId, topic, limit)
+      .map((row) => this.toMessage(row));
+  }
+
+  eventsSince(agentId: string, kind: string, since: string | null): EventRow[] {
+    return this.db
+      .prepare("SELECT * FROM events WHERE agent_id = ? AND kind = ? AND at > ? ORDER BY id")
+      .all(agentId, kind, since ?? "")
+      .map((row) => ({ id: Number(row.id), at: String(row.at), kind: String(row.kind), agentId: String(row.agent_id), detail: parse(row.detail_json) }));
+  }
+
+  sub(threadId: string): SubRow | null {
+    const row = this.db.prepare("SELECT * FROM subagents WHERE thread_id = ?").get(threadId);
+    return row ? (row as unknown as SubRow) : null;
+  }
+
+  subs(agentId?: string): SubRow[] {
+    const rows = agentId
+      ? this.db.prepare("SELECT * FROM subagents WHERE agent_id = ? ORDER BY created_at, thread_id").all(agentId)
+      : this.db.prepare("SELECT * FROM subagents ORDER BY created_at, thread_id").all();
+    return rows as unknown as SubRow[];
+  }
+
+  activeSubs(agentId?: string): SubRow[] {
+    const rows = agentId
+      ? this.db.prepare("SELECT * FROM subagents WHERE state = 'active' AND agent_id = ? ORDER BY created_at, thread_id").all(agentId)
+      : this.db.prepare("SELECT * FROM subagents WHERE state = 'active' ORDER BY created_at, thread_id").all();
+    return rows as unknown as SubRow[];
+  }
+
+  updateSub(threadId: string, fields: Partial<Omit<SubRow, "thread_id" | "created_at">>): void {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return;
+    const sets = keys.map((key) => `${key} = ?`).join(", ");
+    const values = keys.map((key) => (fields as Record<string, string | number | null>)[key] ?? null);
+    this.db.prepare(`UPDATE subagents SET ${sets}, updated_at = ? WHERE thread_id = ?`).run(...values, this.now(), threadId);
+  }
+
+  isProcessed(runId: string): boolean {
+    return this.db.prepare("SELECT 1 AS x FROM processed_runs WHERE run_id = ?").get(runId) !== undefined;
+  }
+
+  markProcessed(runId: string, threadId: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO processed_runs(run_id, thread_id, handled_at) VALUES (?, ?, ?)").run(runId, threadId, this.now());
+  }
+
+  addEvent(kind: string, agentId: string | null, detail: unknown): void {
+    this.db.prepare("INSERT INTO events(at, kind, agent_id, detail_json) VALUES (?, ?, ?, ?)").run(this.now(), kind, agentId, JSON.stringify(detail ?? null));
+  }
+
+  events(kind?: string, limit = 100): EventRow[] {
+    const rows = kind
+      ? this.db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?").all(kind, limit)
+      : this.db.prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?").all(limit);
+    return rows.map((row) => ({
+      id: Number(row.id),
+      at: String(row.at),
+      kind: String(row.kind),
+      agentId: row.agent_id == null ? null : String(row.agent_id),
+      detail: parse(row.detail_json),
+    }));
+  }
+
+  heartbeat(): void {
+    this.tx(() => {
+      this.db.prepare("DELETE FROM events WHERE kind = 'heartbeat'").run();
+      this.addEvent("heartbeat", null, null);
+    });
+  }
+
+  lastHeartbeat(): string | null {
+    const row = this.db.prepare("SELECT at FROM events WHERE kind = 'heartbeat' ORDER BY id DESC LIMIT 1").get();
+    return row ? String(row.at) : null;
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "crew",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --no-warnings server/main.ts",
+    "dev": "CREW_T3=fake CREW_VOICE=fake CREW_HOME=./.dev-home CREW_PORT=4831 node --no-warnings --watch server/main.ts",
+    "dev:web": "vite --config web/vite.config.ts --host 0.0.0.0",
+    "build": "vite build --config web/vite.config.ts",
+    "test": "node --no-warnings --test 'test/**/*.test.ts'",
+    "test:e2e": "playwright test --config test/e2e/playwright.config.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@ricky0123/vad-web": "^0.0.31",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.0",
+    "onnxruntime-web": "^1.31.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~5.9",
+    "vite": "^8.4.0"
+  }
+}

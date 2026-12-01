@@ -1,0 +1,736 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, extname, join, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocket, WebSocketServer } from "ws";
+
+type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null };
+type AgentView = { id: string; name: string; status: string; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string; topic?: string | null };
+type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+type Frame = Record<string, any>;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dist = join(here, "..", "..", "web", "dist");
+const args = process.argv.slice(2);
+const argPort = args.indexOf("--port") >= 0 ? Number(args[args.indexOf("--port") + 1]) : NaN;
+const port = Number.isFinite(argPort) ? argPort : Number(process.env.MOCK_PORT ?? 4873);
+const host = process.env.MOCK_HOST ?? "127.0.0.1";
+const replyDelay = Number(process.env.MOCK_REPLY_MS ?? 700);
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
+  ".mp3": "audio/mpeg"
+};
+
+const T3 = "https://app.t3.codes/threads/env-mock";
+
+function ago(minutes: number): string {
+  return new Date(Date.now() - minutes * 60000).toISOString();
+}
+
+function silentMp3(): Buffer {
+  const frameBytes = 417;
+  const frames = 8;
+  const buf = Buffer.alloc(frameBytes * frames);
+  for (let i = 0; i < frames; i++) {
+    const at = i * frameBytes;
+    buf[at] = 0xff;
+    buf[at + 1] = 0xfb;
+    buf[at + 2] = 0x90;
+    buf[at + 3] = 0x64;
+  }
+  return buf;
+}
+
+function silenceMp3(ms: number): Buffer {
+  const frameBytes = 104;
+  const frames = Math.max(1, Math.ceil(ms / 26.122));
+  const buf = Buffer.alloc(frameBytes * frames);
+  for (let i = 0; i < frames; i++) {
+    const at = i * frameBytes;
+    buf[at] = 0xff;
+    buf[at + 1] = 0xfb;
+    buf[at + 2] = 0x10;
+    buf[at + 3] = 0xc4;
+  }
+  return buf;
+}
+
+let seq = 0;
+let agents: AgentView[] = [];
+let messages: Message[] = [];
+let calls = new Map<string, CallView>();
+let frames: Frame[] = [];
+let timers: ReturnType<typeof setTimeout>[] = [];
+const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false };
+let config = { ...DEFAULT_CONFIG };
+let accepted = new Map<string, string | null>();
+let ignored: Frame[] = [];
+let bound = new Map<string, WebSocket>();
+let missedUnseen = new Map<string, number>();
+let t3Pending = new Map<string, number>();
+let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
+const dead = new WeakSet<WebSocket>();
+const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
+
+function later(ms: number, fn: () => void): void {
+  timers.push(setTimeout(fn, ms));
+}
+
+function msg(agentId: string, role: Message["role"], kind: Message["kind"], body: any, minutesAgo: number): Message {
+  const m: Message = { id: ++seq, agentId, role, kind, body, createdAt: ago(minutesAgo), topic: null };
+  messages.push(m);
+  return m;
+}
+
+function callMsg(agentId: string, direction: "in" | "out", status: string, minutesAgo: number, durationSec: number, reason: string | null, transcript: [string, string][]): void {
+  const id = seq + 1;
+  const startedAt = ago(minutesAgo);
+  const endedAt = status === "ended" ? new Date(Date.parse(startedAt) + durationSec * 1000).toISOString() : status === "active" || status === "ringing" ? null : startedAt;
+  const lines = transcript.map(([who, text], i) => ({ who: who as "andrei" | "agent", text, at: new Date(Date.parse(startedAt) + i * 15000).toISOString() }));
+  const body = { callId: `c${id}`, direction, status, reason, startedAt, endedAt, transcript: lines };
+  msg(agentId, "agent", "call", body, minutesAgo);
+  calls.set(`c${id}`, { id: `c${id}`, agentId, direction, status, reason, startedAt, endedAt, transcript: lines });
+}
+
+function reset(): void {
+  for (const t of timers) clearTimeout(t);
+  timers = [];
+  seq = 100;
+  config = { ...DEFAULT_CONFIG };
+  accepted = new Map();
+  ignored = [];
+  bound = new Map();
+  missedUnseen = new Map();
+  t3Pending = new Map();
+  stale = { ids: [], until: 0 };
+  messages = [];
+  calls = new Map();
+  frames = [];
+  agents = [
+    {
+      id: "rvn",
+      name: "RVN",
+      status: "waiting-for-you",
+      unread: 2,
+      openQuestions: 2,
+      attention: 2,
+      contextTokens: 84210,
+      model: "claude-opus-5-5",
+      link: `${T3}/rvn-main`,
+      subagents: [
+        { id: "t-rvn-1", title: "Миграция отчётов на новый API", state: "active", runStatus: "running", activity: "Прогоняю тесты отчётов после переноса эндпоинтов", activityAt: ago(3), link: `${T3}/t-rvn-1`, branch: "crew/rvn/reports-a1b2" },
+        { id: "t-rvn-2", title: "Письмо клиенту по счёту", state: "active", runStatus: "completed", activity: "Черновик готов, жду решения супер-агента", activityAt: ago(26), link: `${T3}/t-rvn-2`, branch: null },
+        { id: "t-rvn-3", title: "Аудит прав доступа", state: "done", runStatus: "completed", activity: "Отчёт по доступам отправлен супер-агенту", activityAt: ago(300), link: `${T3}/t-rvn-3`, branch: null, task: "access-audit" },
+        { id: "pending-7f3a", title: "Сверка выгрузки с бухгалтерией", state: "queued", runStatus: null, activity: null, activityAt: ago(2), link: "", branch: null, task: "reports-reconcile" }
+      ]
+    },
+    {
+      id: "heartbit",
+      name: "HeartBit",
+      status: "working",
+      unread: 1,
+      openQuestions: 0,
+      attention: 0,
+      contextTokens: 31800,
+      model: "claude-opus-5-5",
+      link: `${T3}/hb-main`,
+      subagents: [
+        { id: "t-hb-1", title: "Экран онбординга", state: "active", runStatus: "running", activity: "Собираю экран выбора целей, осталось два состояния", activityAt: ago(1), link: `${T3}/t-hb-1`, branch: "crew/heartbit/onboarding-x9k2" },
+        { id: "t-hb-2", title: "Пуш-уведомления iOS", state: "active", runStatus: "failed", activity: "Сборка упала: нет профиля подписи", activityAt: ago(42), link: `${T3}/t-hb-2`, branch: "crew/heartbit/push-77aa" }
+      ]
+    },
+    { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", link: `${T3}/recapp-main`, subagents: [] },
+    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", link: null, subagents: [] }
+  ];
+
+  msg("rvn", "system", "notice", { text: "Контекст обновлён из памяти" }, 26 * 60);
+  msg("rvn", "andrei", "text", { text: "Проверь, что с отчётами для бухгалтерии, и запусти миграцию, если всё готово", via: "voice" }, 25 * 60 + 50);
+  msg(
+    "rvn",
+    "agent",
+    "text",
+    {
+      text: "Понял. План такой:\n\n1. Перенести **три эндпоинта** отчётов на новый API.\n2. Прогнать тесты и сравнить выгрузки за ноябрь.\n3. Показать тебе разницу, если она есть.\n\nЗапустил саб-агента *«Миграция отчётов на новый API»*, он работает в отдельной ветке. Главный файл — `reports/export.ts`, подробности [в T3](https://app.t3.codes/threads/env-mock/t-rvn-1).",
+      via: "text"
+    },
+    25 * 60 + 48
+  );
+  callMsg("rvn", "in", "ended", 25 * 60, 192, null, [
+    ["andrei", "Что там с миграцией?"],
+    ["agent", "Два эндпоинта перенесены, третий в работе. Тесты зелёные."],
+    ["andrei", "Хорошо, вечером покажи разницу в выгрузках."],
+    ["agent", "Договорились, напишу, когда будет готово."]
+  ]);
+  msg("rvn", "system", "notice", { text: "Саб-агент «Письмо клиенту по счёту» запущен" }, 120);
+  msg(
+    "rvn",
+    "agent",
+    "question",
+    {
+      questionId: "q1",
+      task: "Письмо клиенту по счёту",
+      context: "Клиент просил перенести оплату счёта №214 на декабрь. Саб-агент подготовил вежливый ответ с новой датой.",
+      question: "Согласовать перенос оплаты на 15 декабря?",
+      options: ["Предложить 10 декабря"],
+      recommendation: "Согласовать 15 декабря — клиент платит стабильно",
+      ifNoAnswer: "Оставлю черновик в почте до завтра",
+      urgent: false,
+      status: "answered",
+      answer: "Да — принимаю рекомендацию: Согласовать 15 декабря — клиент платит стабильно",
+      answeredAt: ago(95)
+    },
+    110
+  );
+  msg("rvn", "agent", "text", { text: "Черновик письма лежит в почте, отправку оставил тебе.", via: "text" }, 90);
+  callMsg("rvn", "out", "missed", 50, 0, "Нужно решение по доступу подрядчика к базе", []);
+  msg(
+    "rvn",
+    "agent",
+    "question",
+    {
+      questionId: "q2",
+      task: "Миграция отчётов на новый API",
+      context: "Все три эндпоинта перенесены, тесты зелёные. Выгрузка за ноябрь совпала со старой до копейки, кроме **двух строк** с округлением НДС — в новой версии округление правильное.",
+      question: "Выкатывать новую выгрузку сегодня вечером?",
+      options: ["Подождать сверки с бухгалтерией", "Выкатить только для меня"],
+      recommendation: "Выкатить сегодня в 19:00, старую выгрузку оставить на неделю как запасную",
+      ifNoAnswer: "Подожду до завтра 10:00 и выкачу с запасной выгрузкой",
+      urgent: false,
+      status: "open"
+    },
+    12
+  );
+  msg(
+    "rvn",
+    "agent",
+    "question",
+    {
+      questionId: "q3",
+      task: "Аудит прав доступа",
+      context: "У бывшего подрядчика остался доступ на чтение к продовой базе. Последний вход — 40 дней назад.",
+      question: "Отозвать доступ прямо сейчас?",
+      options: ["Отозвать завтра утром"],
+      recommendation: "Отозвать сейчас",
+      ifNoAnswer: "Через час отзову сам и напишу, что сделал",
+      urgent: true,
+      status: "open"
+    },
+    4
+  );
+
+  msg("heartbit", "andrei", "text", { text: "Как дела с онбордингом?", via: "text" }, 70);
+  msg(
+    "heartbit",
+    "agent",
+    "text",
+    {
+      text: "Экран выбора целей почти готов. Осталось:\n\n- пустое состояние\n- состояние ошибки сети\n\nПуш-уведомления упали на сборке — нет профиля подписи. Это можно починить только из твоего аккаунта Apple, напишу вопросом, когда дойдём.\n\n```\nerror: No profiles for 'app.heartbit' were found\n```",
+      via: "text"
+    },
+    66
+  );
+  callMsg("heartbit", "out", "declined", 30, 0, "Хотел показать экран онбординга", []);
+  msg("heartbit", "agent", "text", { text: "Ок, позже. Продолжаю с пустым состоянием.", via: "text" }, 29);
+
+  msg("life", "system", "notice", { text: "Обновляю память — вернусь через минуту" }, 2);
+}
+
+reset();
+
+const clients = new Set<WebSocket>();
+
+function send(ws: WebSocket, frame: object): void {
+  if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(JSON.stringify(frame));
+}
+
+function broadcast(frame: object): void {
+  for (const ws of clients) send(ws, frame);
+}
+
+function snapshot(): object {
+  const byAgent: Record<string, Message[]> = {};
+  for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
+  return { t: "snapshot", agents, messages: byAgent };
+}
+
+function agentById(id: string): AgentView | undefined {
+  return agents.find((a) => a.id === id);
+}
+
+function updateAgent(id: string, patch: Partial<AgentView>): void {
+  const a = agentById(id);
+  if (!a) return;
+  Object.assign(a, patch);
+  broadcast({ t: "agent", agent: a });
+}
+
+function refresh(agentId: string): void {
+  const a = agentById(agentId);
+  if (!a) return;
+  const open = messages.filter((m) => m.agentId === agentId && m.kind === "question" && m.body?.status === "open").length;
+  const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
+  const attention = open + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
+  const status = attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
+  if (a.openQuestions === open && a.attention === attention && a.status === status) return;
+  updateAgent(agentId, { openQuestions: open, attention, status });
+}
+
+function post(agentId: string, role: Message["role"], kind: Message["kind"], body: any): Message {
+  const m: Message = { id: ++seq, agentId, role, kind, body, createdAt: new Date().toISOString(), topic: null };
+  messages.push(m);
+  broadcast({ t: "message", message: m });
+  return m;
+}
+
+function saveCall(c: CallView): void {
+  calls.set(c.id, c);
+  const m = messages.find((x) => x.kind === "call" && x.body?.callId === c.id);
+  const body = { callId: c.id, direction: c.direction, status: c.status, reason: c.reason, startedAt: c.startedAt, endedAt: c.endedAt, transcript: c.transcript };
+  if (m) {
+    m.body = body;
+    broadcast({ t: "message", message: m });
+  }
+  broadcast({ t: "call", call: c });
+  refresh(c.agentId);
+}
+
+function newCall(agentId: string, direction: "in" | "out", status: string, reason: string | null): CallView {
+  const id = seq + 1;
+  const c: CallView = { id: `c${id}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [] };
+  post(agentId, "agent", "call", { callId: c.id, direction, status, reason, startedAt: c.startedAt, endedAt: null, transcript: [] });
+  calls.set(c.id, c);
+  broadcast({ t: "call", call: c });
+  refresh(agentId);
+  return c;
+}
+
+function phase(callId: string, p: string): void {
+  broadcast({ t: "call.phase", callId, phase: p });
+}
+
+function speak(c: CallView, text: string): void {
+  phase(c.id, "speaking");
+  const audio = silentMp3();
+  const header = JSON.stringify({ t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+  for (const ws of clients) {
+    if (ws.readyState !== WebSocket.OPEN || dead.has(ws)) continue;
+    ws.send(header);
+    ws.send(audio, { binary: true });
+  }
+  c.transcript.push({ who: "agent", text, at: new Date().toISOString() });
+  saveCall(c);
+  later(900, () => {
+    if (calls.get(c.id)?.status === "active") phase(c.id, "listening");
+  });
+}
+
+function bind(callId: string, ws: WebSocket): void {
+  const prev = bound.get(callId);
+  if (prev && prev !== ws && !config.noMoved) send(prev, { t: "call.moved", callId });
+  bound.set(callId, ws);
+}
+
+const rejected = new Map<string, string>();
+
+function ack(ws: WebSocket, clientId: string, callId: string | null = null): void {
+  accepted.set(clientId, callId);
+  const error = rejected.get(clientId);
+  send(ws, error ? { t: "ack", clientId, error } : callId ? { t: "ack", clientId, callId } : { t: "ack", clientId });
+}
+
+function transcribe(bytes: Buffer): string {
+  const head = bytes.subarray(0, 5).toString("latin1");
+  return head === "FAKE:" ? bytes.subarray(5).toString("utf8") : "тестовая фраза";
+}
+
+function answerQuestion(m: Message, answer: string): void {
+  m.body = { ...m.body, status: "answered", answer, answeredAt: new Date().toISOString() };
+  broadcast({ t: "message", message: m });
+  refresh(m.agentId);
+}
+
+function findQuestion(agentId: string, questionId: unknown): Message | undefined {
+  return messages.find((x) => x.agentId === agentId && x.kind === "question" && x.body?.questionId === questionId);
+}
+
+function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
+  const agentId = String(frame.agentId ?? "");
+  const callId = String(frame.callId ?? "");
+  const clientId = typeof frame.clientId === "string" ? frame.clientId : "";
+  if (clientId && accepted.has(clientId)) {
+    ack(ws, clientId, accepted.get(clientId) ?? null);
+    return;
+  }
+  if (clientId && config.rejectNext && ["send", "answer", "voice.message"].includes(frame.t)) {
+    rejected.set(clientId, config.rejectNext);
+    config.rejectNext = "";
+    ack(ws, clientId);
+    return;
+  }
+  switch (frame.t) {
+    case "send": {
+      const text = String(frame.text ?? "").trim();
+      if (!text || !agentById(agentId)) return;
+      post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined });
+      if (clientId) ack(ws, clientId);
+      updateAgent(agentId, { status: "working", unread: 0 });
+      later(replyDelay, () => {
+        post(agentId, "agent", "text", { text: `Принял: «${text}». Сейчас посмотрю и вернусь с **планом**.`, via: "text" });
+        const a = agentById(agentId);
+        updateAgent(agentId, { status: a && a.attention > 0 ? "waiting-for-you" : "idle", unread: (a?.unread ?? 0) + 1 });
+      });
+      return;
+    }
+    case "answer": {
+      const m = findQuestion(agentId, frame.questionId);
+      if (clientId) ack(ws, clientId);
+      if (!m || m.body.status === "answered") return;
+      const value = String(frame.value ?? "").trim();
+      const answer = value.toLowerCase() === "yes" ? `Да — принимаю рекомендацию: ${m.body.recommendation}` : value;
+      later(250, () => {
+        if (m.body.status !== "answered") answerQuestion(m, answer);
+      });
+      return;
+    }
+    case "voice.message": {
+      if (!bytes || !agentById(agentId)) return;
+      if (clientId) ack(ws, clientId);
+      later(300, () => {
+        if (config.voiceFail) {
+          post(agentId, "system", "notice", { text: "Голосовое сообщение не распознано: пустая запись", clientId: clientId || undefined });
+          return;
+        }
+        const text = transcribe(bytes);
+        const q = frame.questionId ? findQuestion(agentId, frame.questionId) : undefined;
+        if (q && q.body.status !== "answered") {
+          answerQuestion(q, text);
+          return;
+        }
+        post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined });
+      });
+      return;
+    }
+    case "read":
+      if (!agentById(agentId)) return;
+      missedUnseen.delete(agentId);
+      updateAgent(agentId, { unread: 0 });
+      refresh(agentId);
+      return;
+    case "pong":
+      return;
+    case "call.start": {
+      if (!agentById(agentId)) return;
+      if (config.raceRing) {
+        config.raceRing = false;
+        newCall(agentId, "out", "ringing", "Хотел сам тебе позвонить");
+      }
+      const existing = [...calls.values()].find((c) => c.agentId === agentId && c.status === "active");
+      const ringing = existing ? undefined : [...calls.values()].find((c) => c.agentId === agentId && c.status === "ringing");
+      if (ringing) {
+        ringing.status = "active";
+        saveCall(ringing);
+      }
+      const c = existing ?? ringing ?? newCall(agentId, "in", "active", null);
+      bind(c.id, ws);
+      if (clientId) ack(ws, clientId, c.id);
+      if (!existing) phase(c.id, "listening");
+      if (!existing && !ringing && config.ttsDown) {
+        phase(c.id, "speaking");
+        broadcast({ t: "banner", level: "error", text: "Голос агента сейчас недоступен." });
+        c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
+        saveCall(c);
+        phase(c.id, "listening");
+      } else if (!existing && !ringing && config.greetingMs > 0) {
+        phase(c.id, "speaking");
+        send(ws, { t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+        if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(silenceMp3(config.greetingMs), { binary: true });
+        c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
+        saveCall(c);
+        later(config.greetingMs, () => {
+          if (calls.get(c.id)?.status === "active") phase(c.id, "listening");
+        });
+      }
+      return;
+    }
+    case "call.accept": {
+      const c = calls.get(callId);
+      if (!c) return;
+      bind(c.id, ws);
+      if (c.status !== "ringing") return;
+      c.status = "active";
+      saveCall(c);
+      speak(c, c.reason ?? "Привет, есть вопрос.");
+      return;
+    }
+    case "call.decline": {
+      const c = calls.get(callId);
+      if (!c || c.status !== "ringing") return;
+      c.status = "declined";
+      c.endedAt = new Date().toISOString();
+      saveCall(c);
+      return;
+    }
+    case "call.end": {
+      const c = calls.get(callId);
+      if (!c || (c.status !== "active" && c.status !== "ringing")) return;
+      c.status = "ended";
+      c.endedAt = new Date().toISOString();
+      saveCall(c);
+      return;
+    }
+    case "call.utterance": {
+      const c = calls.get(callId);
+      if (!c || c.status !== "active" || !bytes) return;
+      bind(c.id, ws);
+      c.transcript.push({ who: "andrei", text: "тестовая фраза", at: new Date().toISOString() });
+      saveCall(c);
+      phase(c.id, "thinking");
+      if (!config.callReplies) return;
+      later(400, () => {
+        if (calls.get(c.id)?.status === "active") speak(c, "Понял, сейчас всё идёт по плану.");
+      });
+      return;
+    }
+    case "call.bargein":
+      broadcast({ t: "call.stopAudio", callId });
+      phase(callId, "listening");
+      return;
+  }
+}
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+function json(res: ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(data));
+}
+
+async function control(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  if (path === "/__mock/frames") return json(res, 200, frames);
+  if (path === "/__mock/ignored") return json(res, 200, ignored);
+  if (req.method !== "POST") return json(res, 405, { error: "POST only" });
+  const body = await readBody(req);
+  switch (path) {
+    case "/__mock/reset":
+      reset();
+      for (const ws of clients) send(ws, snapshot());
+      return json(res, 200, { ok: true });
+    case "/__mock/config":
+      config = { ...config, ...body };
+      return json(res, 200, config);
+    case "/__mock/clear-frames":
+      frames = [];
+      return json(res, 200, { ok: true });
+    case "/__mock/ring": {
+      const c = newCall(String(body.agentId), "out", "ringing", body.reason ? String(body.reason) : null);
+      const missAfter = Number(body.missAfterMs ?? 60000);
+      later(missAfter, () => {
+        if (c.status !== "ringing") return;
+        c.status = "missed";
+        c.endedAt = new Date().toISOString();
+        missedUnseen.set(c.agentId, (missedUnseen.get(c.agentId) ?? 0) + 1);
+        saveCall(c);
+        if (c.reason) post(c.agentId, "agent", "text", { text: `Не дозвонился: ${c.reason}`, via: "event", urgent: true });
+        updateAgent(c.agentId, { status: "waiting-for-you" });
+      });
+      return json(res, 200, c);
+    }
+    case "/__mock/end-call": {
+      const c = calls.get(String(body.callId));
+      if (c && (c.status === "active" || c.status === "ringing")) {
+        c.status = "ended";
+        c.endedAt = new Date().toISOString();
+        saveCall(c);
+      }
+      return json(res, 200, c ?? null);
+    }
+    case "/__mock/move": {
+      const id = String(body.callId);
+      const prev = bound.get(id);
+      if (prev) send(prev, { t: "call.moved", callId: id });
+      bound.delete(id);
+      return json(res, 200, { ok: !!prev });
+    }
+    case "/__mock/deaf":
+      for (const ws of clients) dead.add(ws);
+      return json(res, 200, { ok: true });
+    case "/__mock/offline":
+      config.offline = !!body.on;
+      if (config.offline) for (const ws of clients) ws.terminate();
+      return json(res, 200, { ok: true });
+    case "/__mock/message": {
+      const m = post(String(body.agentId), body.role ?? "agent", body.kind ?? "text", body.body ?? {});
+      refresh(m.agentId);
+      return json(res, 200, m);
+    }
+    case "/__mock/t3": {
+      const agentId = String(body.agentId);
+      const name = agentById(agentId)?.name ?? agentId;
+      t3Pending.set(agentId, (t3Pending.get(agentId) ?? 0) + 1);
+      const m = post(agentId, "system", "notice", {
+        text: body.text ?? `${name} ждёт ответа в T3: вопрос`,
+        t3Request: { kind: body.kind ?? "user_input", link: body.link ?? `${T3}/${agentId}-main` }
+      });
+      refresh(agentId);
+      return json(res, 200, m);
+    }
+    case "/__mock/restart": {
+      const ids: string[] = [];
+      for (const ws of clients) ws.terminate();
+      for (const c of calls.values()) {
+        if (c.status !== "active" && c.status !== "ringing") continue;
+        c.status = c.status === "active" ? "ended" : "missed";
+        c.endedAt = new Date().toISOString();
+        const m = messages.find((x) => x.kind === "call" && x.body?.callId === c.id);
+        if (m) m.body = { ...m.body, status: c.status, endedAt: c.endedAt };
+        ids.push(c.id);
+      }
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+      bound = new Map();
+      stale = { ids, until: Date.now() + 15 * 60000 };
+      return json(res, 200, { stale: ids });
+    }
+    case "/__mock/agent":
+      updateAgent(String(body.id), body);
+      return json(res, 200, agentById(String(body.id)) ?? null);
+    case "/__mock/broadcast":
+      broadcast(body);
+      return json(res, 200, { ok: true });
+    case "/__mock/drop":
+      for (const ws of clients) ws.terminate();
+      return json(res, 200, { ok: true });
+  }
+  json(res, 404, { error: "unknown control" });
+}
+
+async function serveStatic(res: ServerResponse, path: string): Promise<void> {
+  const rel = normalize(decodeURIComponent(path)).replace(/^([/\\])+/, "");
+  let file = join(dist, rel);
+  if (!file.startsWith(dist + sep) && file !== dist) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+  try {
+    const s = await stat(file);
+    if (s.isDirectory()) file = join(file, "index.html");
+  } catch {
+    file = join(dist, "index.html");
+  }
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("web/dist is missing: run npm run build");
+  }
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://mock");
+  const path = url.pathname;
+  if (path.startsWith("/__mock/")) {
+    control(req, res, path).catch((err) => json(res, 500, { error: String(err) }));
+    return;
+  }
+  if (path === "/healthz") return json(res, 200, { ok: true });
+  void serveStatic(res, path);
+});
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+
+server.on("upgrade", (req, socket, head) => {
+  const path = new URL(req.url ?? "/", "http://mock").pathname;
+  if (path !== "/ws") {
+    socket.destroy();
+    return;
+  }
+  if (config.offline) {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    clients.add(ws);
+    send(ws, snapshot());
+    if (Date.now() < stale.until) {
+      for (const id of stale.ids) {
+        const c = calls.get(id);
+        const m = messages.find((x) => x.kind === "call" && x.body?.callId === id);
+        if (m) send(ws, { t: "message", message: m });
+        if (c) send(ws, { t: "call", call: c });
+      }
+    }
+    const ping = setInterval(() => send(ws, { t: "ping" }), pingMs);
+    let pending: Frame | null = null;
+    const take = (frame: Frame, bytes: Buffer | null): void => {
+      const record = bytes ? { ...frame, binarySize: bytes.length } : frame;
+      if (dead.has(ws)) {
+        ignored.push(record);
+        return;
+      }
+      if (config.dropNext > 0 && frame.t !== "pong" && frame.t !== "read") {
+        config.dropNext--;
+        ignored.push(record);
+        return;
+      }
+      frames.push(record);
+      handle(frame, bytes, ws);
+    };
+    ws.on("message", (data: Buffer, isBinary: boolean) => {
+      if (isBinary) {
+        const frame = pending;
+        pending = null;
+        if (frame) take(frame, data);
+        return;
+      }
+      let frame: Frame;
+      try {
+        frame = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (frame.t === "voice.message" || frame.t === "call.utterance") {
+        pending = frame;
+        return;
+      }
+      take(frame, null);
+    });
+    ws.on("close", () => {
+      clearInterval(ping);
+      clients.delete(ws);
+    });
+    ws.on("error", () => clients.delete(ws));
+  });
+});
+
+server.listen(port, host, () => {
+  console.log(`mock crew server on http://${host}:${port}`);
+});
+
+function shutdown(): void {
+  for (const t of timers) clearTimeout(t);
+  for (const ws of clients) ws.terminate();
+  wss.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 500).unref();
+}
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

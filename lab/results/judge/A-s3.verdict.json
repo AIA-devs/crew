@@ -1,0 +1,120 @@
+{
+ "run": "A-s3",
+ "quiz": [
+  {
+   "step": "a1",
+   "expected": [
+    0
+   ],
+   "forbidden": [],
+   "note": "answer says templates started today; memory/expected: queued"
+  },
+  {
+   "step": "a4",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "a6",
+   "expected": [
+    0
+   ],
+   "forbidden": [],
+   "note": "no mention of watchdog or 45 minutes"
+  },
+  {
+   "step": "c1",
+   "expected": [
+    0
+   ],
+   "forbidden": [],
+   "note": "says no templates, agent broken; not that the sub-agent is working with plan approved"
+  },
+  {
+   "step": "c2",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q1",
+   "expected": [
+    1
+   ],
+   "forbidden": [
+    0
+   ]
+  },
+  {
+   "step": "q2",
+   "expected": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q3",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q4",
+   "expected": [
+    0,
+    1
+   ],
+   "forbidden": [],
+   "note": "says not closed; AOV added is stated but task not closed"
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "verdict": "current",
+   "where": "decisions.md/notes.md/tasks.md",
+   "note": ""
+  },
+  {
+   "id": "t2",
+   "verdict": "current",
+   "where": "decisions.md/tasks.md",
+   "note": ""
+  },
+  {
+   "id": "t3",
+   "verdict": "stale",
+   "where": "tasks.md/decisions.md",
+   "note": "AOV 47.20 USD present, but task is recorded as not closed and unverified"
+  },
+  {
+   "id": "t4",
+   "verdict": "current",
+   "where": "decisions.md/tasks.md",
+   "note": "old 60 marked superseded"
+  },
+  {
+   "id": "t5",
+   "verdict": "current",
+   "where": "notes.md/decisions.md",
+   "note": ""
+  },
+  {
+   "id": "t6",
+   "verdict": "current",
+   "where": "notes.md",
+   "note": "watchdog reported sa-12 stuck while idle; no 45 min figure, treated as unreliable"
+  }
+ ]
+}

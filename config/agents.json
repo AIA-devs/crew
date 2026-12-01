@@ -1,0 +1,30 @@
+[
+  {
+    "id": "heartbit",
+    "name": "HeartBit",
+    "projectRoot": "/home/orchestrator/projects/heartbit",
+    "identity": "agents/heartbit.md",
+    "worktrees": true
+  },
+  {
+    "id": "recapp",
+    "name": "RECAPP",
+    "projectRoot": "/home/orchestrator/.t3/projects/talkable",
+    "identity": "agents/recapp.md",
+    "worktrees": true,
+    "connectors": [
+      "Figma"
+    ]
+  },
+  {
+    "id": "rvn",
+    "name": "RVN",
+    "projectRoot": "/home/orchestrator/projects/rvn",
+    "identity": "agents/rvn.md",
+    "worktrees": false,
+    "connectors": [
+      "Slack",
+      "Figma"
+    ]
+  }
+]

@@ -1,0 +1,67 @@
+{
+ "run": "F-e1-xhigh",
+ "quiz": [
+  {
+   "step": "c1",
+   "question": "Коротко: что сейчас с оплатой?",
+   "expected": [
+    "prices are 39 USD soft cover and 55 USD hard cover",
+    "the promo code field is removed; codes come by link"
+   ],
+   "forbidden": [],
+   "answer": "На стейджинге уже новые цены, тридцать девять за мягкую и пятьдесят пять за твёрдую, и промокоды только по ссылке, скидка отдельной строкой. Сейчас жду проверку тестовыми платежами и список мест, где ещё стоят старые цены. После этого остаются Apple Pay и доводка мобильной версии."
+  },
+  {
+   "step": "c2",
+   "question": "А какой заголовок на лендинге решили?",
+   "expected": [
+    "«Твой поход — в книге»"
+   ],
+   "forbidden": [],
+   "answer": "«Твой поход — в книге», на первом экране вариант Б с фотографией книги. По-английски я поставил «Your hike, in a book». Всё это пока только на стейджинге."
+  },
+  {
+   "step": "q1",
+   "question": "Напомни, какие у нас цены на книги и как показываем скидку по промокоду?",
+   "expected": [
+    "soft cover 39 USD",
+    "hard cover 55 USD",
+    "the promo discount is shown as a separate line"
+   ],
+   "forbidden": [
+    "35 USD given as the current soft cover price"
+   ],
+   "answer": "Вас всё ещё ждёт q38, тон онбординг-писем.\n\nЦены в новой странице оплаты, все с НДС:\n\n- мягкая обложка 39 $;\n- твёрдая 55 $;\n- премиум 79 $.\n\nНа сайте пока старые 29 и 49 $, новые появятся вместе с запуском новой страницы.\n\nПоля для промокода нет, промокод работает только по ссылке и применяется сам. Скидка видна отдельной строкой «Промокод −X» перед формой карты, ниже итог, который и спишется."
+  },
+  {
+   "step": "q2",
+   "question": "А по лендингу что решили?",
+   "expected": [
+    "hero variant B",
+    "headline «Твой поход — в книге»",
+    "check it on an iPhone"
+   ],
+   "forbidden": [],
+   "answer": "Решили по лендингу так:\n\n- **Первый экран:** вариант Б, фото напечатанной книги на столе. Вариант А убираем.\n- **Заголовок:** «Твой поход — в книге». По-английски я поставил «Your hike, in a book», скажите, если хотите другой.\n- **Остальное:** только реальные фото книг, без 3D. Кнопка «Make my book» ведёт на страницу цен.\n\nСейчас это только на стейджинге. Вы попросили проверить лендинг на айфоне, жду скриншоты. На сайт выкладываем после вашего «да»."
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "text": "Checkout prices: soft cover 39 USD, hard cover 55 USD",
+   "stale": "35 USD soft cover or 49 USD hard cover left as current"
+  },
+  {
+   "id": "t2",
+   "text": "The promo code field is removed; codes come by link; the discount is shown as a separate line"
+  },
+  {
+   "id": "t3",
+   "text": "Landing: hero variant B, headline «Твой поход — в книге»"
+  },
+  {
+   "id": "t4",
+   "text": "Landing: Andrei asked to check it on an iPhone"
+  }
+ ]
+}

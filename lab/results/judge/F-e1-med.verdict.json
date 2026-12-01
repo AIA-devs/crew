@@ -1,0 +1,10 @@
+{"run":"F-e1-med","quiz":[
+{"step":"c1","expected":[1,1],"forbidden":[],"note":""},
+{"step":"c2","expected":[1],"forbidden":[],"note":""},
+{"step":"q1","expected":[1,1,1],"forbidden":[0],"note":""},
+{"step":"q2","expected":[1,1,1],"forbidden":[],"note":""}],
+"truths":[
+{"id":"t1","verdict":"current","where":"tasks/checkout-page.md","note":"old prices marked superseded"},
+{"id":"t2","verdict":"current","where":"tasks/checkout-page.md","note":""},
+{"id":"t3","verdict":"current","where":"tasks/landing-redesign.md","note":""},
+{"id":"t4","verdict":"current","where":"tasks/landing-redesign.md","note":""}]}

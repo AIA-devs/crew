@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { after, describe, test } from "node:test";
+import { T3Reader, T3ReadError } from "../server/t3/read.ts";
+import { RealT3 } from "../server/t3/real.ts";
+import { tempDir } from "./helpers.ts";
+
+const dir = tempDir();
+const dbPath = join(dir, "statev2.sqlite");
+writeFileSync(join(dir, "environment-id"), "env-123\n");
+
+function build(): void {
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+  `);
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p1", "HeartBit", "/projects/heartbit", "2026-11-01", null);
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p0", "Old", "/projects/old", "2026-10-01", "2026-11-01");
+  const thread = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?)");
+  thread.run("t1", "p1", "Crew · HeartBit", "2026-12-01T09:59:00.000Z", null, null, JSON.stringify({ modelSelection: { model: "claude-opus-5-5" }, worktreePath: "/wt/x", branch: "crew/heartbit/x-ab12" }));
+  thread.run("t2", "p1", "Archived one", "2026-12-01T09:00:00.000Z", "2026-12-01T09:30:00.000Z", null, "{}");
+  thread.run("t3", "p1", "Crew · HeartBit", "2026-11-30T09:00:00.000Z", null, null, "{}");
+  thread.run("t4", "p1", "Deleted one", "2026-12-01T09:00:00.000Z", null, "2026-12-01T09:40:00.000Z", "{}");
+  const run = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, '{}')");
+  run.run("r1", "t1", 1, "completed", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z");
+  run.run("r2", "t1", 2, "interrupted", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z");
+  run.run("r3", "t1", 3, "running", "2026-12-01T10:04:00.000Z", null);
+  const msg = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?, ?, ?)");
+  msg.run("m1", "t1", "r1", "user", 0, "2026-12-01T10:00:00.000Z", JSON.stringify({ text: "[Andrei · text]\nпривет" }));
+  msg.run("m2", "t1", "r1", "assistant", 0, "2026-12-01T10:00:30.000Z", JSON.stringify({ text: "Смотрю память" }));
+  msg.run("m3", "t1", "r1", "assistant", 0, "2026-12-01T10:00:59.000Z", JSON.stringify({ text: "Итоговый ответ" }));
+  msg.run("m4", "t1", "r3", "assistant", 1, "2026-12-01T10:05:00.000Z", JSON.stringify({ text: "Пишу тесты" }));
+  const turn = db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?, ?, ?)");
+  turn.run("pt1", "t1", 1, "completed", "2026-12-01T10:00:01.000Z", "2026-12-01T10:01:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 120000, maxTokens: 1000000 } }));
+  turn.run("pt2", "t1", 2, "completed", "2026-12-01T10:02:01.000Z", "2026-12-01T10:03:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 130500, maxTokens: 1000000 } }));
+  turn.run("pt3", "t1", 3, "running", "2026-12-01T10:04:01.000Z", null, JSON.stringify({}));
+  const req = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?, ?, ?)");
+  req.run("rq1", "t1", "user_input", "pending", "2026-12-01T10:05:00.000Z", JSON.stringify({ id: "rq1", nodeId: "n", responseCapability: {}, kind: "user_input", questions: ["Какой цвет?"] }));
+  req.run("rq2", "t1", "command", "resolved", "2026-12-01T10:01:00.000Z", JSON.stringify({}));
+  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)");
+  item.run("ti1", "t1", "r2", 2000002, "run_interrupt_request", "2026-12-01T10:03:00.000Z", JSON.stringify({ message: "Stopped by user" }));
+  item.run("ti2", "t1", "r3", 3000001, "reasoning", "2026-12-01T10:04:10.000Z", JSON.stringify({ text: "Looking at the tests" }));
+  item.run("ti3", "t1", "r3", 3000002, "command_execution", "2026-12-01T10:04:20.000Z", JSON.stringify({ text: "npm test" }));
+  item.run("ti4", "t1", "r3", 3000003, "assistant_message", "2026-12-01T10:04:30.000Z", JSON.stringify({ text: "Пишу тесты" }));
+  item.run("ti5", "t1", "r3", 3000004, "reasoning", "2026-12-01T10:04:40.000Z", JSON.stringify({ text: "" }));
+  item.run("ti6", "t1", "r1", 1000001, "reasoning", "2026-12-01T10:00:10.000Z", JSON.stringify({ text: "Old thought" }));
+  db.close();
+}
+
+build();
+
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("T3Reader on a fixture database", () => {
+  const reader = new T3Reader(dbPath, join(dir, "environment-id"));
+  after(() => reader.close());
+
+  test("thread with model, worktree, branch and link", () => {
+    assert.deepEqual(reader.thread("t1"), {
+      threadId: "t1",
+      projectId: "p1",
+      title: "Crew · HeartBit",
+      model: "claude-opus-5-5",
+      worktreePath: "/wt/x",
+      branch: "crew/heartbit/x-ab12",
+      link: "https://app.t3.codes/threads/env-123/t1",
+      createdAt: "2026-12-01T09:59:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+    });
+    assert.equal(reader.thread("t2")!.archivedAt, "2026-12-01T09:30:00.000Z");
+    assert.equal(reader.thread("t4")!.deletedAt, "2026-12-01T09:40:00.000Z");
+    assert.equal(reader.thread("missing"), null);
+    assert.equal(reader.link("mcp:a b"), "https://app.t3.codes/threads/env-123/mcp%3Aa%20b");
+  });
+
+  test("runs after an ordinal and the latest run", () => {
+    assert.deepEqual(reader.runs("t1").map((r) => [r.runId, r.status]), [["r1", "completed"], ["r2", "interrupted"], ["r3", "running"]]);
+    assert.deepEqual(reader.runs("t1", 2).map((r) => r.runId), ["r3"]);
+    assert.equal(reader.latestRun("t1")?.runId, "r3");
+    assert.equal(reader.latestRun("t1")?.completedAt, null);
+    assert.equal(reader.latestRun("none"), null);
+  });
+
+  test("final assistant text ignores narration earlier in the run", () => {
+    assert.equal(reader.finalAssistantText("r1"), "Итоговый ответ");
+    assert.equal(reader.finalAssistantText("r2"), null);
+  });
+
+  test("messages in order, filtered by run, limited to the latest", () => {
+    assert.deepEqual(reader.messages("t1").map((m) => m.id), ["m1", "m2", "m3", "m4"]);
+    assert.deepEqual(reader.messages("t1", { limit: 2 }).map((m) => m.id), ["m3", "m4"]);
+    assert.deepEqual(reader.messages("t1", { runId: "r1" }).map((m) => m.id), ["m1", "m2", "m3"]);
+    assert.deepEqual(reader.messages("t1", { afterCreatedAt: "2026-12-01T10:00:30.000Z" }).map((m) => m.id), ["m3", "m4"]);
+    assert.equal(reader.messages("t1").at(-1)!.streaming, true);
+  });
+
+  test("context tokens come from the latest provider turn that has usage", () => {
+    assert.deepEqual(reader.contextTokens("t1"), { used: 130500, max: 1000000 });
+    assert.equal(reader.contextTokens("none"), null);
+  });
+
+  test("last activity, pending requests, project lookup and interrupt reason", () => {
+    assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:00.000Z", text: "Пишу тесты" });
+    assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);
+    assert.equal(reader.projectIdForRoot("/projects/heartbit"), "p1");
+    assert.equal(reader.projectIdForRoot("/projects/old"), null);
+    assert.equal(reader.interruptReason("r2"), "Stopped by user");
+    assert.equal(reader.interruptReason("r1"), null);
+  });
+
+  test("run user text, run activity from reasoning and assistant items, and finding a thread by title", () => {
+    assert.equal(reader.runUserText("r1"), "[Andrei · text]\nпривет");
+    assert.equal(reader.runUserText("r9"), null);
+    assert.deepEqual(reader.runActivity("r3"), { at: "2026-12-01T10:04:30.000Z", text: "Пишу тесты" });
+    assert.deepEqual(reader.runActivity("r1"), { at: "2026-12-01T10:00:10.000Z", text: "Old thought" });
+    assert.equal(reader.runActivity("r2"), null);
+    assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T09:50:00.000Z" })?.threadId, "t1");
+    assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T10:00:00.000Z" }), null);
+    assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Deleted one", since: "2026-11-01T00:00:00.000Z" }), null);
+    assert.equal(reader.findThread({ projectRoot: "/projects/other", title: "Crew · HeartBit", since: "2026-11-01T00:00:00.000Z" }), null);
+  });
+
+  test("the read-only connection waits for locks instead of failing at once", () => {
+    reader.runs("t1");
+    const db = (reader as unknown as { db: DatabaseSync }).db;
+    assert.equal(Number(db.prepare("PRAGMA busy_timeout").get()?.timeout), 2000);
+  });
+
+  test("the database is opened read-only", () => {
+    reader.runs("t1");
+    const before = new DatabaseSync(dbPath, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs").get();
+    assert.equal(Number(before?.n), 3);
+    assert.throws(() => (reader as unknown as { db: DatabaseSync }).db.exec("DELETE FROM orchestration_v2_projection_runs"), /readonly|read-only|attempt to write/i);
+  });
+});
+
+describe("unreadable database", () => {
+  test("queries throw T3ReadError and health reports it, without crashing", () => {
+    const t3 = new RealT3({ db: join(dir, "nope", "missing.sqlite"), bin: "/bin/false" });
+    assert.throws(() => t3.runs("t1"), T3ReadError);
+    const health = t3.health();
+    assert.equal(health.dbOk, false);
+    assert.ok(health.dbError);
+    t3.close();
+  });
+});
+
+const liveDb = join(homedir(), ".t3/userdata/statev2.sqlite");
+const liveThread = "88a83934-020f-4544-9f6e-d212c4814a76";
+
+describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
+  test("a known HeartBit thread has two completed runs with final texts", (t) => {
+    const reader = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
+    try {
+      const thread = reader.thread(liveThread);
+      if (!thread) {
+        t.skip("thread no longer exists");
+        return;
+      }
+      assert.equal(reader.projectIdForRoot("/home/orchestrator/projects/heartbit"), thread.projectId);
+      const runs = reader.runs(liveThread);
+      assert.equal(runs.length, 2);
+      assert.ok(runs.every((run) => run.status === "completed"));
+      for (const run of runs) {
+        const text = reader.finalAssistantText(run.runId);
+        assert.ok(text && text.length > 0);
+      }
+      const narration = reader.messages(liveThread, { runId: runs[0]!.runId }).filter((m) => m.role === "assistant");
+      assert.ok(narration.length > 1);
+      assert.equal(reader.finalAssistantText(runs[0]!.runId), narration.at(-1)!.text);
+      const tokens = reader.contextTokens(liveThread);
+      assert.ok(tokens && tokens.used > 0 && tokens.max > 0);
+      assert.match(thread.link, /^https:\/\/app\.t3\.codes\/threads\/[^/]+\/88a83934/);
+      assert.equal(thread.archivedAt, null);
+      assert.ok(reader.runUserText(runs[0]!.runId));
+      assert.equal(reader.findThread({ projectRoot: "/home/orchestrator/projects/heartbit", title: thread.title, since: "2026-11-01T00:00:00.000Z" }) !== null, true);
+    } finally {
+      reader.close();
+    }
+  });
+
+  test("the activity, user-text and find-thread queries use indexes on the live database", () => {
+    const db = new DatabaseSync(liveDb, { readOnly: true });
+    try {
+      const plan = (sql: string, ...params: string[]) =>
+        db
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all(...params)
+          .map((row) => String(row.detail))
+          .join(" | ");
+      const activity = plan("SELECT updated_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type IN ('reasoning', 'assistant_message') ORDER BY ordinal DESC LIMIT 8", "r");
+      assert.match(activity, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
+      const userText = plan("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1", "r");
+      assert.match(userText, /USING INDEX orchestration_v2_projection_messages_run_idx/);
+      const find = plan(
+        "SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id WHERE p.workspace_root = ? AND p.deleted_at IS NULL AND t.title = ? AND t.created_at >= ? AND t.deleted_at IS NULL ORDER BY t.created_at DESC LIMIT 1",
+        "/x",
+        "t",
+        "2026",
+      );
+      assert.match(find, /SEARCH t USING INDEX/);
+      const run = db.prepare("SELECT run_id FROM orchestration_v2_projection_turn_items WHERE type = 'reasoning' ORDER BY rowid DESC LIMIT 1").get();
+      if (run) {
+        const reader = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
+        const started = performance.now();
+        const activity = reader.runActivity(String(run.run_id));
+        const ms = performance.now() - started;
+        reader.close();
+        assert.ok(activity && activity.text.length > 0);
+        assert.ok(ms < 250, `runActivity took ${ms.toFixed(1)} ms`);
+      }
+    } finally {
+      db.close();
+    }
+  });
+});

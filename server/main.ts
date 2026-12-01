@@ -1,0 +1,366 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
+import { Agents } from "./agents.ts";
+import { Api } from "./api.ts";
+import { Chat } from "./chat.ts";
+import { type AgentConfig, type Config, loadAgents, loadConfig } from "./config.ts";
+import { errorText } from "./errors.ts";
+import { createHttpServer, webBundle } from "./http.ts";
+import { CREW_MESSAGES } from "./protocol.ts";
+import { Store } from "./store.ts";
+import { TEXT } from "./texts.ts";
+import { gitHead, Subagents } from "./subagents.ts";
+import { type CallHooks, Supervisor } from "./supervisor.ts";
+import { FakeT3 } from "./t3/fake.ts";
+import { RealT3 } from "./t3/real.ts";
+import type { T3 } from "./t3/types.ts";
+import { CallManager } from "./voice/call.ts";
+import { readElevenLabsKey } from "./voice/key.ts";
+import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
+import { Watchdog } from "./watchdog.ts";
+import { type CallActions, Hub, WsServer } from "./ws.ts";
+
+export type CallLike = CallHooks & CallControl & CallActions;
+
+export type AppOverrides = {
+  t3?: T3;
+  voice?: VoiceProvider;
+  calls?: (deps: ConstructorParameters<typeof CallManager>[0]) => CallLike;
+  gitHead?: (root: string) => Promise<string>;
+  randomSuffix?: () => string;
+  clock?: () => Date;
+  agents?: AgentConfig[];
+};
+
+export type App = {
+  cfg: Config;
+  store: Store;
+  t3: T3;
+  fake: FakeT3 | null;
+  hub: Hub;
+  chat: Chat;
+  agents: Agents;
+  subs: Subagents;
+  actions: Actions;
+  supervisor: Supervisor;
+  watchdog: Watchdog;
+  api: Api;
+  ws: WsServer;
+  server: Server;
+  calls: CallLike;
+  token: string;
+  listen(): Promise<number>;
+  start(): void;
+  stop(): Promise<void>;
+};
+
+export function ensureToken(home: string): string {
+  const path = join(home, "cli-token");
+  if (!existsSync(path)) writeFileSync(path, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {}
+  return readFileSync(path, "utf8").trim();
+}
+
+function cut(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+const SILENT_HEADERS = ["[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
+const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
+
+export function fakeReply(text: string): string | null {
+  const topic = (reply: string) => `[[topic: general]]\n${reply}`;
+  if (text.startsWith("[Crew · new context")) {
+    const at = text.lastIndexOf(CREW_MESSAGES.handle);
+    const input = at >= 0 ? text.slice(at + CREW_MESSAGES.handle.length).trim() : "";
+    return input ? fakeReply(input) : topic("(silent)");
+  }
+  const [rawHeader = "", ...rest] = text.split("\n");
+  const header = rawHeader.replace(STAMP_FIELD, "]");
+  const body = rest.join("\n").trim();
+  if (SILENT_HEADERS.some((prefix) => header.startsWith(prefix))) return topic("(silent)");
+  if (header.startsWith("[Andrei · call]")) {
+    const said = rest.find((line) => line.trim() && !line.startsWith("(")) ?? "";
+    return topic(`Понял: ${cut(said, 80)}. Сейчас всё идёт по плану.`);
+  }
+  if (header.startsWith("[Andrei · answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
+  if (header.startsWith("[Sub-agent")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
+  if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
+  return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
+}
+
+export function forgetUnknownFakeThreads(store: Store, fake: FakeT3, agents: Agents): number {
+  let forgotten = 0;
+  for (const agent of agents.list) {
+    const threadId = store.agent(agent.id)?.current_thread_id;
+    if (threadId && !fake.threads.has(threadId)) {
+      store.endAgentThread(threadId, "fake T3 restarted");
+      store.updateAgent(agent.id, { current_thread_id: null, prepare_run_id: null });
+      forgotten += 1;
+    }
+  }
+  for (const sub of store.activeSubs()) {
+    if (!fake.threads.has(sub.thread_id)) {
+      store.updateSub(sub.thread_id, { state: "stopped" });
+      forgotten += 1;
+    }
+  }
+  if (forgotten > 0) store.addEvent("fake-threads-forgotten", null, { count: forgotten });
+  return forgotten;
+}
+
+function unavailableVoice(reason: string): VoiceProvider {
+  return {
+    transcribe: () => Promise.reject(new Error(`voice is unavailable: ${reason}`)),
+    speak: () => Promise.reject(new Error(`voice is unavailable: ${reason}`)),
+  };
+}
+
+function gitVersion(repoRoot: string): string | null {
+  try {
+    return execFileSync("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).toString().trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function packageVersion(repoRoot: string): string {
+  try {
+    return String(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).version ?? "0.0.0");
+  } catch {
+    return "0.0.0";
+  }
+}
+
+export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
+  const clock = overrides.clock ?? (() => new Date());
+  mkdirSync(join(cfg.home, "agents"), { recursive: true });
+  mkdirSync(join(cfg.home, "audio-cache"), { recursive: true });
+  const store = new Store(join(cfg.home, "crew.sqlite"), clock);
+  const token = ensureToken(cfg.home);
+  const fake = overrides.t3 ? (overrides.t3 instanceof FakeT3 ? overrides.t3 : null) : cfg.t3Mode === "fake" ? new FakeT3({ now: clock }) : null;
+  const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin });
+  const hub = new Hub();
+  const banner = (key: string, level: "info" | "error", text: string | null) => hub.setBanner(key, level, text);
+  const broadcast = (msg: object) => hub.broadcast(msg);
+  const chat = new Chat(store, broadcast);
+  let supervisor: Supervisor | null = null;
+  let calls: CallLike | null = null;
+  let subs: Subagents | null = null;
+  const pushAgent = (agentId: string) => {
+    try {
+      supervisor?.pushAgent(agentId);
+    } catch {}
+  };
+  const agents = new Agents({
+    cfg,
+    agents: overrides.agents ?? loadAgents(cfg),
+    store,
+    t3,
+    chat,
+    clock,
+    banner,
+    callActive: (agentId) => calls?.activeCall(agentId)?.status === "active",
+    onChange: pushAgent,
+    subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
+  });
+  agents.init();
+  if (fake) forgetUnknownFakeThreads(store, fake, agents);
+  subs = new Subagents({
+    store,
+    t3,
+    chat,
+    agents,
+    gitHead: overrides.gitHead ?? (fake ? (root) => gitHead(root).catch(() => "main") : gitHead),
+    randomSuffix: overrides.randomSuffix,
+    banner,
+    onChange: pushAgent,
+    clock,
+  });
+  let voice: VoiceProvider;
+  if (overrides.voice) voice = overrides.voice;
+  else {
+    try {
+      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, sttModel: cfg.sttModel, home: cfg.home });
+      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey()) {
+        store.addEvent("voice-unavailable", null, { error: "ElevenLabs key not found" });
+        banner("voice-key", "error", TEXT.voiceKeyMissing);
+      }
+    } catch (error) {
+      store.addEvent("voice-unavailable", null, { error: errorText(error) });
+      voice = unavailableVoice(errorText(error));
+    }
+  }
+  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast });
+  const callDeps: ConstructorParameters<typeof CallManager>[0] = {
+    voice,
+    home: cfg.home,
+    sendToAgent: async (agentId, text, source, callId) => {
+      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId });
+      if (!result.ok) throw new Error(result.error);
+    },
+    saveCall: (call) => actions.saveCall(call),
+    postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
+    broadcast,
+    sendAudio: (callId, header, bytes) => hub.sendAudio(callId, header, bytes),
+    now: clock,
+    banner,
+    lastAgentText: (agentId) => {
+      const last = store.recentMessages(agentId, 50).filter((message) => message.role === "agent" && message.kind === "text").at(-1);
+      return typeof last?.body?.text === "string" ? last.body.text : null;
+    },
+  };
+  calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
+  const closed = actions.closeStaleCalls();
+  if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs });
+  chat.onAgentChange = pushAgent;
+  const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake });
+  const log = (kind: string, agentId: string | null, detail: unknown) => {
+    try {
+      store.addEvent(kind, agentId, detail);
+    } catch {}
+  };
+  const ws = new WsServer({
+    hub,
+    store,
+    chat,
+    actions,
+    calls: () => calls!,
+    views: () => supervisor!.views(),
+    agentIds: () => agents.list.map((agent) => agent.id),
+    log,
+    webVersion: () => webBundle(cfg.webDist),
+    now: () => clock().getTime(),
+  });
+  const startedAt = clock().toISOString();
+  const version = { crew: packageVersion(cfg.repoRoot), git: gitVersion(cfg.repoRoot), node: process.version };
+  const server = createHttpServer({
+    webDist: cfg.webDist,
+    api,
+    ws,
+    log: (kind, detail) => log(kind, null, detail),
+    health: () => {
+      const health = t3.health();
+      return {
+        ok: true,
+        version,
+        startedAt,
+        uptimeSec: Math.round((clock().getTime() - Date.parse(startedAt)) / 1000),
+        t3: { mode: fake ? "fake" : "real", dbReadable: health.dbOk, cliOk: health.cliOk },
+        voice: cfg.voiceMode,
+        agents: agents.list.length,
+        clients: hub.clients.size,
+      };
+    },
+  });
+  if (fake) fake.autoReply = (threadId, text) => (agents.agentForThread(threadId) ? fakeReply(text) : null);
+  let started = false;
+  return {
+    cfg,
+    store,
+    t3,
+    fake,
+    hub,
+    chat,
+    agents,
+    subs,
+    actions,
+    supervisor,
+    watchdog,
+    api,
+    ws,
+    server,
+    calls,
+    token,
+    listen: () =>
+      new Promise<number>((resolve, reject) => {
+        const onError = (error: Error) => reject(error);
+        server.once("error", onError);
+        server.listen(cfg.port, cfg.host, () => {
+          server.off("error", onError);
+          resolve((server.address() as AddressInfo).port);
+        });
+      }),
+    start: () => {
+      if (started) return;
+      started = true;
+      supervisor!.start();
+      watchdog.start();
+    },
+    stop: async () => {
+      supervisor!.stop();
+      watchdog.stop();
+      await supervisor!.idle();
+      ws.close();
+      await new Promise<void>((resolve) => {
+        if (!server.listening) return resolve();
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      t3.close();
+      store.close();
+    },
+  };
+}
+
+function isMain(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  const cfg = loadConfig();
+  let app: App;
+  try {
+    app = createApp(cfg);
+  } catch (error) {
+    console.error(`crew: cannot start: ${errorText(error)}`);
+    process.exit(1);
+  }
+  try {
+    const port = await app.listen();
+    app.start();
+    console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents)`);
+  } catch (error) {
+    console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);
+    process.exit(1);
+  }
+  let stopping = false;
+  const shutdown = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`crew: ${signal}, stopping`);
+    const force = setTimeout(() => process.exit(0), 5000);
+    force.unref();
+    app.stop().finally(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("unhandledRejection", (reason) => {
+    console.error(`crew: unhandled rejection: ${errorText(reason)}`);
+    try {
+      app.store.addEvent("unhandled-rejection", null, { error: errorText(reason) });
+    } catch {}
+  });
+  process.on("uncaughtException", (error) => {
+    console.error(`crew: uncaught exception: ${errorText(error)}`);
+    try {
+      app.store.addEvent("uncaught-exception", null, { error: errorText(error) });
+    } catch {}
+  });
+}

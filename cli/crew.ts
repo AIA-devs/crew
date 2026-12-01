@@ -1,0 +1,216 @@
+#!/usr/bin/env -S node --no-warnings
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+const HELP = `crew: talk to Crew from a super agent thread
+
+  crew say <text>|-                       post a message to Andrei right now (mid-turn)
+  crew ask                                post a question card (JSON on stdin), prints its id
+  crew close <qid> --answer <text>        close a card Andrei answered in conversation
+  crew call --reason <text>               ring Andrei (blocked or urgent only), prints the call id
+  crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>]
+                                          start a sub-agent (brief on stdin), prints <id> <link>, or <id> queued
+  crew sub send <id> <text>|-             message a sub-agent (Crew queues it if three are running)
+  crew sub list                           your sub-agents: id, state, run status, last activity, title
+  crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
+  crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped
+  crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
+  crew model opus|fable                   model for your future contexts
+  crew reset --reason <text>              drop a context that has gone wrong, after this turn
+  crew status                             open questions, sub-agents, context size, model
+
+  crew notify <agent> [--from <name>] [--re <id>] <text>|-
+                                          from any local tool: hand a message to a super agent as an event
+ask JSON: {"task", "context", "question", "options": [..], "recommendation", "ifNoAnswer", "urgent": false}`;
+
+class CliError extends Error {}
+
+function home(): string {
+  const raw = process.env.CREW_HOME || "~/crew";
+  const expanded = raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+  return isAbsolute(expanded) ? expanded : resolve(expanded);
+}
+
+async function readStdin(what: string): Promise<string> {
+  if (process.stdin.isTTY) throw new CliError(`${what} expected on stdin`);
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+type Parsed = { positional: string[]; flags: Map<string, string | true> };
+
+function parse(args: string[], valued: string[]): Parsed {
+  const positional: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg.startsWith("--") && arg.length > 2) {
+      const eq = arg.indexOf("=");
+      const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+      if (eq > 0) flags.set(name, arg.slice(eq + 1));
+      else if (valued.includes(name)) {
+        const value = args[i + 1];
+        if (value === undefined) throw new CliError(`--${name} needs a value`);
+        flags.set(name, value);
+        i += 1;
+      } else flags.set(name, true);
+    } else positional.push(arg);
+  }
+  return { positional, flags };
+}
+
+function flag(parsed: Parsed, name: string): string | undefined {
+  const value = parsed.flags.get(name);
+  return typeof value === "string" ? value : undefined;
+}
+
+function requireFlag(parsed: Parsed, name: string): string {
+  const value = flag(parsed, name);
+  if (!value || !value.trim()) throw new CliError(`--${name} <text> is required`);
+  return value;
+}
+
+async function textArg(parts: string[], what: string): Promise<string> {
+  if (parts.length === 1 && parts[0] === "-") return readStdin(what);
+  const text = parts.join(" ");
+  if (!text.trim()) throw new CliError(`${what} is required (or - to read it from stdin)`);
+  return text;
+}
+
+async function call(command: string, body: Record<string, unknown>): Promise<string> {
+  const thread = process.env.T3CODE_THREAD_ID;
+  if (!thread) throw new CliError("T3CODE_THREAD_ID is not set; run crew inside a Crew agent thread");
+  return post(`/api/cli/${command}`, body, { "x-crew-thread": thread });
+}
+
+async function post(path: string, body: Record<string, unknown>, extra: Record<string, string>): Promise<string> {
+  let token: string;
+  try {
+    token = readFileSync(join(home(), "cli-token"), "utf8").trim();
+  } catch {
+    throw new CliError(`cannot read ${join(home(), "cli-token")}; is the Crew server set up?`);
+  }
+  const base = `http://127.0.0.1:${process.env.CREW_PORT || "4830"}`;
+  let response: Response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...extra },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch (error) {
+    throw new CliError(`Crew server is not reachable at ${base}: ${(error as Error).message}`);
+  }
+  let json: { ok?: boolean; text?: string; error?: string };
+  try {
+    json = (await response.json()) as typeof json;
+  } catch {
+    throw new CliError(`Crew server answered ${response.status} without JSON`);
+  }
+  if (!response.ok || !json.ok) throw new CliError(json.error || `Crew server answered ${response.status}`);
+  return json.text ?? "ok";
+}
+
+async function main(argv: string[]): Promise<string> {
+  const [command, ...rest] = argv;
+  if (!command || command === "--help" || command === "-h" || command === "help") return HELP;
+  switch (command) {
+    case "say":
+      return call("say", { text: await textArg(rest, "message") });
+    case "notify": {
+      const parsed = parse(rest, ["from", "re"]);
+      const [agent, ...words] = parsed.positional;
+      if (!agent || words.length === 0) throw new CliError("usage: crew notify <agent> [--from <name>] [--re <id>] <text>|-");
+      return post("/api/notify", { agent, from: flag(parsed, "from") ?? "", re: flag(parsed, "re") ?? "", text: await textArg(words, "message") }, {});
+    }
+    case "ask": {
+      const raw = await readStdin("question JSON");
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        throw new CliError("stdin is not valid JSON");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new CliError("stdin must be a JSON object");
+      return call("ask", body as Record<string, unknown>);
+    }
+    case "close": {
+      const parsed = parse(rest, ["answer"]);
+      const questionId = parsed.positional[0];
+      if (!questionId || !/^q\d+$/.test(questionId)) throw new CliError("usage: crew close <qid> --answer <text>");
+      return call("close", { questionId, answer: requireFlag(parsed, "answer") });
+    }
+    case "recall": {
+      const parsed = parse(rest, ["messages"]);
+      const topic = parsed.positional[0];
+      if (!topic) throw new CliError("usage: crew recall <slug> [--messages N]");
+      const count = flag(parsed, "messages");
+      return call("recall", { topic, messages: count ? Number(count) : 12 });
+    }
+    case "call":
+      return call("call", { reason: requireFlag(parse(rest, ["reason"]), "reason") });
+    case "model": {
+      const model = rest[0];
+      if (model !== "opus" && model !== "fable") throw new CliError("usage: crew model opus|fable");
+      return call("model", { model });
+    }
+    case "reset":
+      return call("reset", { reason: requireFlag(parse(rest, ["reason"]), "reason") });
+    case "status":
+      return call("status", {});
+    case "sub":
+      return sub(rest);
+    default:
+      throw new CliError(`unknown command ${command} (crew --help)`);
+  }
+}
+
+async function sub(args: string[]): Promise<string> {
+  const [action, ...rest] = args;
+  switch (action) {
+    case "start": {
+      const parsed = parse(rest, ["title", "model", "base", "task"]);
+      const title = requireFlag(parsed, "title");
+      const model = flag(parsed, "model");
+      if (model && model !== "opus" && model !== "fable") throw new CliError("--model must be opus or fable");
+      const brief = await readStdin("brief");
+      if (!brief.trim()) throw new CliError("the brief on stdin is empty");
+      return call("sub/start", { title, model: model ?? null, noWorktree: parsed.flags.has("no-worktree"), base: flag(parsed, "base") ?? null, task: flag(parsed, "task") ?? null, brief });
+    }
+    case "send": {
+      const [id, ...text] = rest;
+      if (!id) throw new CliError("usage: crew sub send <id> <text>|-");
+      return call("sub/send", { id, text: await textArg(text, "message") });
+    }
+    case "list":
+      return call("sub/list", {});
+    case "show": {
+      const parsed = parse(rest, ["messages"]);
+      const id = parsed.positional[0];
+      if (!id) throw new CliError("usage: crew sub show <id> [--messages N]");
+      const count = flag(parsed, "messages");
+      return call("sub/show", { id, messages: count ? Number(count) : 6 });
+    }
+    case "done":
+    case "stop": {
+      const id = rest[0];
+      if (!id) throw new CliError(`usage: crew sub ${action} <id>`);
+      return call(`sub/${action}`, { id });
+    }
+    default:
+      throw new CliError("usage: crew sub start|send|list|show|done|stop (crew --help)");
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (out) => {
+    process.stdout.write(out.endsWith("\n") ? out : `${out}\n`);
+  },
+  (error: Error) => {
+    process.stderr.write(`crew: ${error instanceof CliError ? error.message : error.message || String(error)}\n`);
+    process.exitCode = 1;
+  },
+);

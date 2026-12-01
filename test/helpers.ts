@@ -1,0 +1,249 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Config, loadConfig } from "../server/config.ts";
+import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
+import { FakeT3 } from "../server/t3/fake.ts";
+import type { CallDeps, CallView } from "../server/voice/call.ts";
+import type { VoiceProvider } from "../server/voice/provider.ts";
+
+export function tempDir(prefix = "crew-test-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+export type Fixture = { dir: string; home: string; agentsFile: string; rulesDir: string; cfg: Config };
+
+export function fixture(env: Record<string, string> = {}, agents?: object[]): Fixture {
+  const dir = tempDir();
+  const home = join(dir, "home");
+  const rulesDir = join(dir, "rules");
+  mkdirSync(rulesDir, { recursive: true });
+  writeFileSync(join(rulesDir, "SHARED.md"), "# You are {{name}} ({{id}})\n\nWork in {{projectRoot}}. Memory: {{memoryDir}}.\n");
+  writeFileSync(join(rulesDir, "SUBAGENT.md"), "# Sub-agent of {{name}}\n\nReport to {{name}} only.\n");
+  writeFileSync(join(rulesDir, "alpha.md"), "## Your area: Alpha\n\nAlpha lives in {{projectRoot}}.\n");
+  writeFileSync(join(rulesDir, "beta.md"), "## Your area: Beta\n");
+  const agentsFile = join(dir, "agents.json");
+  writeFileSync(
+    agentsFile,
+    JSON.stringify(
+      agents ?? [
+        { id: "alpha", name: "Alpha", projectRoot: join(dir, "projects/alpha"), identity: join(rulesDir, "alpha.md"), worktrees: true },
+        { id: "beta", name: "Beta", projectRoot: join(dir, "projects/beta"), identity: join(rulesDir, "beta.md"), worktrees: false },
+      ],
+    ),
+  );
+  const cfg = loadConfig({
+    CREW_HOME: home,
+    CREW_HOST: "127.0.0.1",
+    CREW_PORT: "0",
+    CREW_T3: "fake",
+    CREW_VOICE: "fake",
+    CREW_AGENTS: agentsFile,
+    CREW_RULES_DIR: rulesDir,
+    CREW_WEB_DIST: join(dir, "web-dist"),
+    CREW_POLL_MS: "60000",
+    CREW_WATCHDOG_MS: "3600000",
+    T3_DB: join(dir, "missing.sqlite"),
+    ...env,
+  });
+  return { dir, home, agentsFile, rulesDir, cfg };
+}
+
+export class Clock {
+  ms: number;
+
+  constructor(iso = "2026-12-01T10:00:00.000Z") {
+    this.ms = Date.parse(iso);
+  }
+
+  now = (): Date => new Date(this.ms);
+
+  advance(ms: number): void {
+    this.ms += ms;
+  }
+
+  set(iso: string): void {
+    this.ms = Date.parse(iso);
+  }
+}
+
+export class StubCalls implements CallLike {
+  readonly deps: CallDeps;
+  readonly log: string[] = [];
+  readonly replies: { callId: string; text: string }[] = [];
+  readonly bound: string[] = [];
+  readonly gone: string[] = [];
+  readonly calls = new Map<string, CallView>();
+  private seq = 0;
+
+  constructor(deps: CallDeps) {
+    this.deps = deps;
+  }
+
+  private make(agentId: string, direction: "in" | "out", status: CallView["status"], reason: string | null): CallView {
+    this.seq += 1;
+    const call: CallView = { id: `call${this.seq}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [] };
+    this.calls.set(call.id, call);
+    this.deps.saveCall({ ...call });
+    return call;
+  }
+
+  start(agentId: string): CallView {
+    this.log.push(`start ${agentId}`);
+    return this.make(agentId, "in", "active", null);
+  }
+
+  ring(agentId: string, reason: string): CallView {
+    this.log.push(`ring ${agentId} ${reason}`);
+    return this.make(agentId, "out", "ringing", reason);
+  }
+
+  async accept(callId: string): Promise<void> {
+    this.log.push(`accept ${callId}`);
+    const call = this.calls.get(callId);
+    if (call) {
+      call.status = "active";
+      this.deps.saveCall({ ...call });
+    }
+  }
+
+  decline(callId: string): void {
+    this.log.push(`decline ${callId}`);
+    const call = this.calls.get(callId);
+    if (call) {
+      call.status = "declined";
+      this.deps.saveCall({ ...call });
+    }
+  }
+
+  end(callId: string): void {
+    this.log.push(`end ${callId}`);
+    const call = this.calls.get(callId);
+    if (call) {
+      call.status = "ended";
+      call.endedAt = new Date().toISOString();
+      this.deps.saveCall({ ...call });
+      void this.deps.sendToAgent(call.agentId, "[Andrei · call ended]", "call-control", callId).catch(() => {});
+    }
+  }
+
+  async utterance(callId: string, audio: Buffer, mime: string): Promise<void> {
+    this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}`);
+    const call = this.calls.get(callId);
+    if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId);
+  }
+
+  bargeIn(callId: string): void {
+    this.log.push(`bargein ${callId}`);
+  }
+
+  clientBound(callId: string): void {
+    this.bound.push(callId);
+  }
+
+  clientGone(callId: string): void {
+    this.gone.push(callId);
+  }
+
+  async agentReply(callId: string, text: string): Promise<void> {
+    this.replies.push({ callId, text });
+  }
+
+  activeCall(agentId: string): CallView | null {
+    for (const call of this.calls.values()) if (call.agentId === agentId && (call.status === "active" || call.status === "ringing")) return { ...call };
+    return null;
+  }
+
+  get(callId: string): CallView | null {
+    const call = this.calls.get(callId);
+    return call ? { ...call } : null;
+  }
+}
+
+export const fakeVoice: VoiceProvider = {
+  async transcribe(audio: Buffer) {
+    const text = audio.toString("utf8");
+    return text.startsWith("FAKE:") ? { text: text.slice(5), language: "ru" } : { text: "тестовая фраза", language: "ru" };
+  },
+  async speak() {
+    return Buffer.from("mp3");
+  },
+};
+
+export type TestApp = App & { fake: FakeT3; stub: StubCalls; clock: Clock; fx: Fixture; cleanup(): Promise<void> };
+
+export function makeApp(opts: { env?: Record<string, string>; agents?: object[]; clock?: Clock; fx?: Fixture; overrides?: AppOverrides; fake?: FakeT3 } = {}): TestApp {
+  const fx = opts.fx ?? fixture(opts.env, opts.agents);
+  const clock = opts.clock ?? new Clock();
+  const fake = opts.fake ?? new FakeT3({ now: clock.now });
+  let stub: StubCalls | null = null;
+  const app = createApp(fx.cfg, {
+    t3: fake,
+    voice: fakeVoice,
+    clock: clock.now,
+    gitHead: async () => "main",
+    randomSuffix: () => "ab12",
+    calls: (deps) => {
+      stub = new StubCalls(deps);
+      return stub;
+    },
+    ...opts.overrides,
+  });
+  fake.autoReply = null;
+  return Object.assign(app, {
+    fake,
+    stub: stub!,
+    clock,
+    fx,
+    cleanup: async () => {
+      await app.stop();
+      fake.close();
+      rmSync(fx.dir, { recursive: true, force: true });
+    },
+  });
+}
+
+export const BOOT_INPUT = "[Crew · test boot]\nTests start every agent with this input.";
+
+export async function boot(app: TestApp): Promise<{ alpha: string; beta: string }> {
+  await app.supervisor.poll();
+  await app.agents.sendToAgent("alpha", BOOT_INPUT, "other");
+  await app.agents.sendToAgent("beta", BOOT_INPUT, "other");
+  const alpha = app.store.agent("alpha")!.current_thread_id!;
+  const beta = app.store.agent("beta")!.current_thread_id!;
+  app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+  app.fake.reply(beta, "[[topic: general]]\n(silent)");
+  await app.supervisor.poll();
+  return { alpha, beta };
+}
+
+export function waitFor<T>(fn: () => T | null | undefined | false, timeoutMs = 5000, stepMs = 20): Promise<T> {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      let value: T | null | undefined | false;
+      try {
+        value = fn();
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (value) return resolve(value);
+      if (Date.now() - started > timeoutMs) return reject(new Error("waitFor timed out"));
+      setTimeout(tick, stepMs);
+    };
+    tick();
+  });
+}
+
+export function unstamp(text: string): string {
+  return text.replace(/^(\[[^\n]*?) · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/gm, "$1]");
+}
+
+export function sentTo(app: { fake: FakeT3 }, threadId: string): string[] {
+  return app.fake.sentTo(threadId).map(unstamp);
+}
+
+export function userMessages(app: { fake: FakeT3 }, threadId: string): string[] {
+  return app.fake.userMessages(threadId).map(unstamp);
+}

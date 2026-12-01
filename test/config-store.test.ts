@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { loadAgents, loadConfig, repoRoot } from "../server/config.ts";
+import { fakeReply } from "../server/main.ts";
+import { Store } from "../server/store.ts";
+import { Clock, tempDir } from "./helpers.ts";
+
+const dir = tempDir();
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("config", () => {
+  test("defaults follow the contract", () => {
+    const cfg = loadConfig({});
+    assert.equal(cfg.home, join(homedir(), "crew"));
+    assert.equal(cfg.host, "0.0.0.0");
+    assert.equal(cfg.port, 4830);
+    assert.equal(cfg.t3Bin, "/home/orchestrator/.t3/runtime/versions/0.1.10/t3");
+    assert.equal(cfg.t3Db, join(homedir(), ".t3/userdata/statev2.sqlite"));
+    assert.equal(cfg.t3Mode, "real");
+    assert.equal(cfg.voiceMode, "elevenlabs");
+    assert.equal(cfg.voiceId, "SAz9YHcvj6GT2YYXdXww");
+    assert.equal(cfg.ttsModel, "eleven_flash_v2_5");
+    assert.equal(cfg.sttModel, "scribe_v3");
+    assert.equal(cfg.pollMs, 1500);
+    assert.equal(cfg.capTokens, 180000);
+    assert.equal(cfg.idleDropTokens, 100000);
+    assert.equal(cfg.keepWarmMs, 10800000);
+    assert.equal(cfg.keepAliveEveryMs, 3000000);
+    assert.equal(cfg.tailMessages, 6);
+    assert.equal(cfg.timezone, "UTC");
+    assert.equal(cfg.quietHours, "");
+    assert.equal(cfg.watchdogMs, 1800000);
+    assert.equal(cfg.agentsFile, join(repoRoot, "config/agents.json"));
+  });
+
+  test("env overrides", () => {
+    const cfg = loadConfig({ CREW_HOME: "/tmp/x", CREW_PORT: "4831", CREW_T3: "fake", CREW_VOICE: "fake", CREW_CAP_TOKENS: "1000", CREW_IDLE_DROP_TOKENS: "500", CREW_KEEPALIVE_MS: "60000", CREW_KEEP_WARM_MS: "7200000", CREW_TAIL: "4", CREW_TZ: "Europe/Minsk", CREW_QUIET_HOURS: "23-07", CREW_POLL_MS: "bad" });
+    assert.deepEqual(
+      [cfg.home, cfg.port, cfg.t3Mode, cfg.voiceMode, cfg.capTokens, cfg.idleDropTokens, cfg.keepAliveEveryMs, cfg.keepWarmMs, cfg.tailMessages, cfg.timezone, cfg.quietHours, cfg.pollMs],
+      ["/tmp/x", 4831, "fake", "fake", 1000, 500, 60000, 7200000, 4, "Europe/Minsk", "23-07", 1500],
+    );
+    assert.equal(loadConfig({ CREW_TZ: "Not/AZone" }).timezone, "UTC");
+  });
+
+  test("the repository's agents.json loads with identities resolved against the repo", () => {
+    const agents = loadAgents(loadConfig({}));
+    assert.deepEqual(agents.map((a) => a.id), ["heartbit", "recapp", "rvn"]);
+    assert.equal(agents[0]!.identity, join(repoRoot, "agents/heartbit.md"));
+    assert.equal(agents[2]!.worktrees, false);
+  });
+
+  test("identity paths relative to the agents file win when they exist; bad ids are rejected", () => {
+    mkdirSync(join(dir, "cfg", "agents"), { recursive: true });
+    writeFileSync(join(dir, "cfg", "agents", "x.md"), "x");
+    writeFileSync(join(dir, "cfg", "agents.json"), JSON.stringify([{ id: "x", name: "X", projectRoot: "/p", identity: "agents/x.md" }]));
+    const agents = loadAgents(loadConfig({ CREW_AGENTS: join(dir, "cfg", "agents.json") }));
+    assert.equal(agents[0]!.identity, join(dir, "cfg", "agents", "x.md"));
+    assert.equal(agents[0]!.worktrees, true);
+    writeFileSync(join(dir, "cfg", "bad.json"), JSON.stringify([{ id: "Bad Id", projectRoot: "/p" }]));
+    assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: join(dir, "cfg", "bad.json") })), /invalid id/);
+  });
+});
+
+describe("deploy/crew.service", () => {
+  test("restarts forever and does not wait for network-online", () => {
+    const unit = readFileSync(join(repoRoot, "deploy", "crew.service"), "utf8");
+    assert.match(unit, /^StartLimitIntervalSec=0$/m);
+    assert.match(unit, /^Restart=always$/m);
+    assert.doesNotMatch(unit, /network-online/);
+    assert.match(unit, /^ExecStart=\/\S+\/node --no-warnings server\/main\.ts$/m);
+  });
+});
+
+describe("store", () => {
+  test("schema, messages, questions, processed runs, outbox and heartbeat", () => {
+    const clock = new Clock();
+    const path = join(dir, "crew.sqlite");
+    const store = new Store(path, clock.now);
+    store.ensureAgent("a", "A");
+    store.ensureAgent("a", "A renamed");
+    assert.equal(store.agent("a")!.name, "A renamed");
+    assert.equal(store.agent("a")!.read_message_id, 0);
+    const m = store.addMessage("a", "agent", "question", { questionId: "q1", status: "open" });
+    assert.equal(store.findQuestion("a", "q1")!.id, m.id);
+    assert.equal(store.openQuestions("a").length, 1);
+    store.updateMessage(m.id, { questionId: "q1", status: "answered" });
+    assert.equal(store.openQuestions("a").length, 0);
+    assert.equal(store.unread("a", 0), 1);
+    store.markProcessed("r1", "t1");
+    store.markProcessed("r1", "t1");
+    assert.equal(store.isProcessed("r1"), true);
+    store.enqueue("a", "hello", "andrei-text", null, { text: "hello" });
+    assert.equal(store.outbox("a")[0]!.text, "hello");
+    store.dequeue(store.outbox("a")[0]!.id);
+    assert.equal(store.outbox("a").length, 0);
+    store.heartbeat();
+    clock.advance(60_000);
+    store.heartbeat();
+    assert.equal(store.events("heartbeat").length, 1);
+    assert.equal(store.lastHeartbeat(), new Date(clock.ms).toISOString());
+    store.addAgentThread("t1", "a", "first start");
+    store.updateAgent("a", { current_thread_id: "t2" });
+    assert.equal(store.agentForThread("t1"), "a");
+    assert.equal(store.agentForThread("t2"), "a");
+    assert.equal(store.agentForThread("t3"), null);
+    store.close();
+    const reopened = new Store(path, clock.now);
+    assert.equal(reopened.agent("a")!.current_thread_id, "t2");
+    reopened.close();
+  });
+});
+
+describe("fake T3 auto reply", () => {
+  test("silent for control messages, includes the header for routing otherwise", () => {
+    assert.equal(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Crew · keepalive]\nx"), "[[topic: general]]\n(silent)");
+    assert.match(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /^\[\[topic: general\]\]\nПонял: «привет»/);
+    for (const control of ["[Crew · prepare for context refresh]", "[Crew · checkpoint]", "[Crew · keepalive]", "[Andrei · call ended · Tue 2026-12-01 10:00]"]) assert.equal(fakeReply(`${control}\n...`), "[[topic: general]]\n(silent)");
+    assert.match(fakeReply("[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /«привет».*\(получено: \[Andrei · text\]\)$/s);
+    assert.match(fakeReply("[Andrei · answer · question q3 · task «X»]\nДа")!, /\(получено: \[Andrei · answer · question q3 · task «X»\]\)$/);
+    assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
+    assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
+    assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
+  });
+});

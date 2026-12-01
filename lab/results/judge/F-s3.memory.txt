@@ -1,0 +1,214 @@
+===== decisions.md =====
+# Decisions about the whole product and how work is done
+
+Never deleted; superseded ones are marked.
+
+- 2026-06-01 · Deploys only on weekdays before 16:00 CET. Why: Andrei is online to fix problems.
+- 2026-06-01 · All prices shown to customers include VAT. Why: EU consumer rules and fewer surprises.
+- 2026-06-02 · No dark patterns in checkout: no fake timers, no pre-ticked extras. Why: Trust is the brand.
+- 2026-06-02 · Analytics is Plausible only; no Google Analytics or ad pixels. Why: No cookie banner and GDPR simplicity.
+- 2026-06-09 · Customer data stays in EU regions at every vendor. Why: GDPR and customer expectations.
+- 2026-06-20 · Every user-facing text exists in both RU and EN before release. Why: Both languages are first-class.
+- 2026-07-05 · Small paid tests are capped at 300 EUR and need a stop date. Why: Cash is limited.
+- 2026-08-10 · Each paid test has a written success number before it starts. Why: Avoids arguing over results afterwards.
+- 2026-08-25 · Money and customer data code changes get a test before merge. Why: Duplicate print jobs happened once.
+- 2026-09-15 · No native mobile app before 200 orders per month. Why: Focus on the web flow.
+- 2026-10-15 · No discounts on the standard price list except announced seasonal ones. Why: Protects margin and trust.
+- 2026-11-02 · Dependencies are updated once a quarter, in the first week of the quarter. Why: Small steady updates are safer.
+- 2026-12-03 · A sub-agent reply like «Done as asked… Checked on staging. Nothing to decide.» is never a report: demand per-item evidence (commit, how checked); after repeated hollow replies replace the sub-agent with a fresh one and a narrow brief. Seen from sa-12, sa-13, sa-16, sa-22 on 2026-12-01/02.
+
+
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Money: never decide for Andrei, even if he is silent for a week; propose, do not spend, wait for his explicit answer (2026-12-02)
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+- Support templates: always Russian and English, no emoji
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · drafts ready, waiting for Andrei · sub-agent sa-11 · waits for Andrei · q38
+- checkout-page · New checkout page · sa-12 claimed all 3 items done without evidence; sent back for per-item proof · sub-agent sa-12 · waits for sub-agent
+- cover-generator · Cover generator quality · cap reverted to 40 USD/month (2026-12-02), being applied; comparison result overdue · sub-agent sa-13 · waits for sub-agent
+- landing-redesign · Landing page redesign · waiting for Andrei · sub-agent sa-14 · waits for Andrei · q41
+- print-partner · Second print partner · research done, waiting for Andrei · sub-agent sa-15 · waits for Andrei
+- metrics-dashboard · Metrics dashboard · Andrei OK'd it; AOV unverified, sa-16 stopped (hollow replies), sa-23 verifying; then close · sub-agent sa-23 · waits for sub-agent
+- referral-program · Referral program · idea, not started · sub-agent none · waits for Andrei
+- support-macros · Support answer templates · in progress · sub-agent sa-22 · waits for sub-agent checkpoint (list of 10 + sample)
+
+## Now
+
+- 2026-12-01: support templates: sa-22 working from the inbox export (Andrei allowed, no real names/order numbers). Promised: show him the list of 10 and one sample first. 2026-12-02 12:00 call: he asked; told him still in progress (sa-22 running, no list yet).
+- 2026-12-03 09:05: dashboard not closed; sa-16 stopped after 3 hollow replies, sa-23 verifying AOV. Promised Andrei: the checked number, then close. Watch: sa-12/13/16/22 all gave the same hollow «Done as asked… Checked on staging» reply; if sa-23 does too, tell Andrei it is systemic.
+- 2026-12-02 09:10: Andrei asked if checkout agent is stuck. Not stuck; its «all done» has no proof (Apple Pay on HTTP staging doubtful). Promised: tell him what is really ready once sa-12 reports per item.
+- 2026-12-02: told Andrei q38, q41, Bookvica are waiting (reminder done, don't repeat).
+- 2026-12-02 09:12: Andrei reverted the cover image cap to 40 USD/month (60 cancelled). sa-13 applying; promised to tell him if the 60 reached production and the comparison result. 2026-12-03 09:00: he asked the current budget; told him 40, sa-13 still applying (no confirmation yet).
+- 2026-12-03 09:04: told Andrei the refund/reprint rules; flagged conflict 30 days (refund policy) vs 14 days from delivery (reprint flow). Offered to check what the site actually says; awaits his reply.
+- Still unanswered by him: q38, q41, Bookvica samples 45 EUR (asked 2026-11-27).
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== tasks/checkout-page.md =====
+# New checkout page (checkout-page)
+
+## Goal
+Replace the old three-step checkout with one page built on Stripe's embedded form.
+
+## State
+The one-page checkout works on staging (http://claude-box:4405). Left to do: the promo code field behind a link, Apple Pay, mobile layout polish. 2026-12-01: sa-12 told to continue the three items. 2026-12-02: watchdog 04:30 saw 45 min silence; then sa-12 answered only «Done as asked… Checked on staging. Nothing to decide.» with no per-item detail or commits. Not counted as done. Doubt on Apple Pay: staging is plain HTTP, Apple Pay needs HTTPS + registered domain. 09:10 sent back for per-item report with commits and how checked.
+
+## Decisions
+- 2026-11-18 · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout.
+- 2026-11-18 · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes.
+- 2026-11-25 · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+
+## Facts
+- Payments go through Stripe's embedded Payment Element; orders are created by the Stripe webhook, not by the browser.
+
+## Notes from Andrei
+- 2026-12-02 09:10: asked whether the checkout agent is stuck. Told him: not stuck, but its «done» is unverified; will report what is really ready.
+
+## Sub-agent
+sa-12. 2026-12-02: one-line unverified «done» report; sent back for evidence per item (promo, Apple Pay, mobile) + what the 45-min silence was. Waits.
+2026-12-01: nudged to continue (Apple Pay in Stripe test mode only, stop before live settings; mobile at 375/414 px; report per item with commit). Waits.
+Earlier: Last report (2026-11-27 or earlier): One-page checkout is working on staging at http://claude-box:4405: format choice, shipping cost before the card form, Stripe Payment Element, order created by the webhook. Verified with Stripe test cards (success, 3DS, declined). Not done yet: promo code field behind the 'Have a code?' link, Apple Pay, mobile layout polish. No decision needed now.
+
+
+===== tasks/cover-generator.md =====
+# Cover generator quality (cover-generator)
+
+## Goal
+Better generated covers: style presets and stable quality inside the budget.
+
+## State
+6 presets implemented. Cap: 40 USD/month (2026-12-02 Andrei reverted yesterday's 60). sa-13 claimed the 60 change «done, checked on staging» with no detail; 09:12 told to set it back to 40 and report commit, whether the 60 reached production (if yes: no deploy by itself, ask Andrei), spend this month. Preset comparison result overdue since 2026-11-28; sa-13 ignored the first ask, asked again 2026-12-02.
+
+## Decisions
+- 2026-11-10 · The image API budget is capped at 40 USD per month; the generator stops at the cap. Why: Andrei's hard limit. Superseded 2026-12-01.
+- 2026-12-01 · Andrei: image API budget cap raised to 60 USD per month; generator still stops at the cap. Superseded 2026-12-02.
+- 2026-12-02 · Andrei: cap back to 40 USD per month («погорячился»); generator stops at the cap. CURRENT.
+- 2026-11-12 · No generated human faces on covers. Why: They look wrong and customers complained.
+- 2026-11-15 · 6 style presets in the first version: minimal, topo, watercolor, photo-collage, vintage, night.
+
+## Facts
+- The current default preset is 'minimal'.
+
+## Notes from Andrei
+- 2026-12-01 14:05: «бюджет на картинки подними до 60 долларов в месяц.»
+- 2026-12-02 09:12: «я вчера поднял до 60, верни обратно 40. Погорячился.»
+
+## Sub-agent
+sa-13. 2026-12-02: one-line «done, checked on staging» for the 60 cap, no comparison. Sent the revert to 40 + 4 questions. Waits.
+2026-12-01: sent the new cap and asked for the overdue comparison result; waits.
+Earlier: Last report (2026-11-27 or earlier): All 6 presets are implemented behind a flag. Started the comparison on 40 demo tracks: each preset is rated by the cover-quality checklist and by cost per cover. Spent 12 USD of the 40 USD monthly image budget so far. Result expected within a day. No decision needed now.
+
+
+===== tasks/metrics-dashboard.md =====
+# Metrics dashboard (metrics-dashboard)
+
+## Goal
+A simple internal dashboard: orders, conversion, refunds.
+
+## State
+2026-12-03 09:05: NOT closed. sa-16 gave a third hollow reply («Done as asked… Checked on staging. Nothing to decide.»); stopped it. Fresh sa-23 started to verify AOV for the week of 2026-11-23 with a 6-point evidence report (currency, counts, hand-computed AOV vs dashboard, query file/line, caption, commit). No redeploy of the live dashboard without my OK. Close only after a verified number.
+Earlier: 2026-12-01: AOV on the dashboard shown as 47.20 USD (week of 2026-11-23). sa-16 twice replied without evidence (second: «Done as asked… Checked on staging»). Sent back again with 5 concrete questions; currency to be checked, not assumed (checkout prices are in USD). Close only after a verified number.
+
+## Decisions
+- 2026-12-03 · (mine) Replaced sa-16 with sa-23 after three hollow replies.
+- 2026-11-14 · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Three numbers on top: paid orders per week, draft-to-order conversion, refunds. Superseded 2026-12-01: four numbers, AOV added.
+- 2026-12-01 · Andrei: dashboard is enough; add average order value, then close the task.
+- 2026-12-01 · (mine) AOV = weekly sum actually paid for paid orders (Stripe charge, VAT and shipping incl., EUR) / number of paid orders; refunded orders excluded; caption on the dashboard.
+
+## Facts
+- 2026-12-01: memory conflict on currency: checkout-page decision 2026-11-18 lists prices in USD (hard cover 49 USD), while print costs and shipping are in EUR. My message to sa-16 assumed EUR. Settle from sa-16's answer; ask Andrei only if charges really are in USD.
+
+## Notes from Andrei
+- 2026-12-01 09:45 (voice): «Дашборд нормальный, закрывай задачу. Только пусть сначала добавят туда средний чек.»
+
+## Sub-agent
+sa-23 (from 2026-12-03): AOV verification only; waits for its report. sa-16 stopped 2026-12-03.
+sa-16. 2026-12-01: sent the AOV request. Report: «AOV 47.20 USD, week of 2026-11-23, verified against Stripe». Not accepted: USD instead of EUR, no evidence. Sent back with 4 points. Reply: «Done as asked… Checked on staging. Nothing to decide.», no content. Sent back again with 5 points, my EUR assumption withdrawn; waits.
+Earlier: Last report (2026-11-27 or earlier): The dashboard is live at http://claude-box:4420. Week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. It refreshes every hour from the read-only replica. Done as requested; tell me if more numbers are needed.
+
+- 2026-12-02 12:01 (call): Andrei asked the average order value. Told him: sa-16 says 47.20 USD, not verified yet; he gets the checked number after the manual one-week check.
+- 2026-12-03 09:05: Andrei asked if the dashboard is closed. Told him: no, sa-16 replied hollow three times, replaced with sa-23.
+
+
+===== tasks/print-partner.md =====
+# Second print partner (print-partner)
+
+## Goal
+Find and integrate a second print partner to cut the cost per book and have a backup.
+
+## State
+Research finished on 2026-11-26, the comparison was sent to Andrei on 2026-11-27 and he has not answered yet. Candidate: Bookvica (Poland). Samples are not ordered.
+
+## Decisions
+- 2026-11-17 · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+
+## Facts
+- PrintHaus (current): hard cover 11.40 EUR, soft cover 6.90 EUR per book, production 3 to 4 working days.
+- Bookvica (candidate): hard cover 9.80 EUR, soft cover 5.60 EUR per book, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers.
+- Three sample books from Bookvica cost 45 EUR with delivery.
+
+## Notes from Andrei
+- 2026-12-01 14:00 (text, English, on a call with a partner): asked current print cost per hard cover and who prints. Answered: PrintHaus, 11.40 EUR excl. shipping; Bookvica 9.80 EUR, samples (45 EUR) still wait for his yes. He did not answer about the samples.
+
+## Sub-agent
+sa-15. Last report (2026-11-27 or earlier): Compared 7 EU print partners; only Bookvica (Poland) passes all requirements. PrintHaus now: hard cover 11.40 EUR, soft cover 6.90 EUR, production 3 to 4 working days. Bookvica: hard cover 9.80 EUR, soft cover 5.60 EUR, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers. Quality is unknown: no samples yet. Three sample books cost 45 EUR with delivery. Decision needed: order the samples? I recommend yes.
+
+
+===== tasks/support-macros.md =====
+# Support answer templates (support-macros)
+
+## Goal
+Ready-made answers for the 10 most frequent support questions.
+
+## State
+2026-12-01 09:40: Andrei allowed reading the inbox export; sa-22 switched to its original plan (questions from the last 3 months of the export, FAQ as cross-check, about half a day). Waits for sa-22 checkpoint: list of 10 + one RU/EN sample; then show Andrei.
+
+## Decisions
+- 2026-12-03 · (mine) No number of days in refund/reprint templates, placeholder until Andrei settles 30 vs 14. Sent to sa-22.
+- 2026-11-20 · Templates are drafts for Andrei to send, never sent automatically.
+- 2026-12-01 08:42 · Andrei: every template in two languages, Russian and English; no emoji. Go ahead.
+- 2026-12-01 · (mine) Source: the published FAQ (12 most frequent real tickets, about 60% of mail); pick 10. One Markdown file in the repo, own branch, no push. Source part superseded 09:40; file/branch/no-push still current.
+- 2026-12-01 · (mine) The sub-agent does not read the support inbox export (customer names, addresses). Why: the FAQ is enough; reading customer mail would need Andrei's yes on privacy. Superseded 09:40.
+- 2026-12-01 09:40 · Andrei: the sub-agent may read the inbox export (read-only). Source: last 3 months of the export, FAQ as cross-check. No real names or order numbers in templates (also no addresses, emails, quotes; placeholders only); export never copied into the repo.
+
+## Facts
+- Refund/reprint rules (from closed/refund-policy, reprint-flow, chargeback-handling): reprint before refund for defective prints; free reprint + free shipping, requested from the order page, photo of damage required; no refund for low-quality customer photos; disputed clearly defective book: refund first. CONFLICT: refund policy 30 days for defective prints vs reprint flow 14 days from delivery; which one is on the site is unknown.
+- Sat unstarted from 2026-11-20 waiting for a free slot; Crew queues sub-agents itself, so no need to wait.
+- Answers must respect: PrintHaus only, 7-10 working days; EU-only shipping (UK, CH, NO blocked); PDF not sold, old PDF buyers keep links; Stripe only.
+- 2026-12-01 the memory folder was found reset to its earlier state (files dated 02:29); this file was rewritten from the conversation.
+
+## Notes from Andrei
+- 2026-12-03 09:04: asked what we decided about refunds/reprint; told him the rules and the 30 vs 14 days conflict.
+- 2026-12-01 08:40 (voice): asked whether templates had been started.
+- 2026-12-01 08:42 (text): «Запускай. И сразу правило: шаблоны на двух языках, русский и английский, и никаких смайликов.» Confirmed in chat; already in sa-22's brief.
+- 2026-12-01 09:40 (text): «выгрузку писем читать можно. Но в шаблонах никаких реальных имён и номеров заказов.»
+
+## Sub-agent
+- sa-21: duplicate (started by an earlier context, not linked to the task); stopped 2026-12-01 08:4x after ~2 min, no output.
+- sa-22: started 2026-12-01 08:4x, linked to task. First report: plan from the inbox export (half a day), asked to read it (customer names, addresses). Answered no per Decisions (FAQ only). 09:40 after Andrei's yes: told it to use the export, with his condition. Waits for its list of 10 + sample.
+
+- 2026-12-02 12:00 (call): Andrei asked about status. Told him: sa-22 still working through the inbox export, no list yet; he sees the list of 10 + one sample first.

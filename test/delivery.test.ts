@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, test } from "node:test";
+import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
+import { FakeT3 } from "../server/t3/fake.ts";
+import { boot, Clock, fakeVoice, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+describe("Liveness and call sockets", () => {
+  test("sweep pings live sockets and drops those silent for 60 s", () => {
+    let now = 0;
+    const live = new Liveness<string>({ clock: () => now });
+    live.track("a");
+    live.track("b");
+    now = 30_000;
+    live.touch("a");
+    now = 61_000;
+    assert.deepEqual(live.sweep(), { ping: ["a"], drop: ["b"] });
+    assert.equal(live.size, 1);
+    live.touch("b");
+    assert.equal(live.size, 1, "a dropped socket is not revived by touch");
+    now = 200_000;
+    assert.deepEqual(live.sweep(), { ping: [], drop: ["a"] });
+  });
+
+  test("binding a call to another socket returns the previous one for call.moved", () => {
+    const sockets = new CallSockets<string>();
+    assert.equal(sockets.bind("c1", "tab1"), null);
+    assert.equal(sockets.bind("c1", "tab1"), null);
+    assert.equal(sockets.bind("c1", "tab2"), "tab1");
+    assert.deepEqual(movedFrame("c1"), { t: "call.moved", callId: "c1" });
+    sockets.bind("c2", "tab2");
+    assert.deepEqual(sockets.release("tab2").sort(), ["c1", "c2"]);
+    assert.equal(sockets.get("c1"), null);
+  });
+});
+
+describe("intake: acks and duplicate frames", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("send is acked before the work runs; a re-sent frame is acked again and ignored", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const first = app.actions.intake({ t: "send", agentId: "alpha", text: "Привет", clientId: "c-1" });
+    assert.deepEqual(first.ack, { t: "ack", clientId: "c-1" });
+    assert.equal(sentTo(app, alpha).length, 0, "nothing happens before run()");
+    await first.run();
+    const again = app.actions.intake({ t: "send", agentId: "alpha", text: "Привет", clientId: "c-1" });
+    assert.deepEqual(again.ack, { t: "ack", clientId: "c-1" });
+    assert.equal(again.duplicate, true);
+    await again.run();
+    const mine = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei");
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0]!.body.clientId, "c-1");
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nПривет"]);
+  });
+
+  test("frames without a clientId still work but get no ack; invalid frames are acked with an error", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const plain = app.actions.intake({ t: "send", agentId: "alpha", text: "без id" });
+    assert.equal(plain.ack, null);
+    await plain.run();
+    assert.equal(sentTo(app, alpha).length, 1);
+    assert.deepEqual(app.actions.intake({ t: "send", agentId: "nobody", text: "x", clientId: "c-2" }).ack, { t: "ack", clientId: "c-2", error: "Нет такого агента." });
+    assert.deepEqual(app.actions.intake({ t: "send", agentId: "alpha", text: "  ", clientId: "c-3" }).ack, { t: "ack", clientId: "c-3", error: "Пустое сообщение." });
+  });
+
+  test("an answer to an already answered card is acked and ignored", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const card = app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Шлём?", recommendation: "Да, в пятницу", ifNoAnswer: "" });
+    const qid = card.body.questionId;
+    const first = app.actions.intake({ t: "answer", agentId: "alpha", questionId: qid, value: "yes", clientId: "a-1" });
+    await first.run();
+    const other = app.actions.intake({ t: "answer", agentId: "alpha", questionId: qid, value: "Нет", clientId: "a-2" });
+    assert.deepEqual(other.ack, { t: "ack", clientId: "a-2" });
+    await other.run();
+    await app.actions.answer("alpha", qid, "Ещё раз нет");
+    const answered = app.store.findQuestion("alpha", qid)!;
+    assert.equal(answered.body.answer, "Да — принимаю рекомендацию: Да, в пятницу");
+    assert.equal(answered.body.clientId, "a-1");
+    assert.equal(sentTo(app, alpha).length, 1);
+    assert.equal(app.store.events("answer-ignored").length, 2);
+  });
+
+  test("voice.message is acked before transcription; a failed transcription leaves a notice with the clientId", async () => {
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fail = false;
+    app = makeApp({
+      overrides: {
+        voice: {
+          async transcribe(audio: Buffer) {
+            await slow;
+            if (fail) throw new Error("stt unavailable");
+            return fakeVoice.transcribe(audio, "audio/webm");
+          },
+          speak: fakeVoice.speak,
+        },
+      },
+    });
+    const { alpha } = await boot(app);
+    const intake = app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-1" }, Buffer.from("FAKE:голосом"));
+    assert.deepEqual(intake.ack, { t: "ack", clientId: "v-1" });
+    const work = intake.run();
+    release();
+    await work;
+    const mine = app.store.recentMessages("alpha", 50).find((m) => m.role === "andrei")!;
+    assert.deepEqual(mine.body, { text: "голосом", via: "voice", clientId: "v-1", language: "ru" });
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · voice message]\nголосом");
+    fail = true;
+    await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-2" }, Buffer.from("FAKE:x")).run();
+    const notice = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "notice").at(-1)!;
+    assert.equal(notice.body.clientId, "v-2");
+    assert.equal(notice.body.text, "Не получилось распознать голосовое сообщение. Попробуй ещё раз.");
+    assert.ok(app.store.events("transcribe-failed").some((e) => /stt unavailable/.test(JSON.stringify(e.detail))), "the detail stays in events");
+    const dup = app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-1" }, Buffer.from("FAKE:голосом"));
+    assert.equal(dup.duplicate, true);
+    assert.deepEqual(app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-3" }, null).ack, { t: "ack", clientId: "v-3", error: "Запись пустая." });
+  });
+
+  test("a voice answer to an already answered card becomes a normal voice message", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const card = app.actions.ask("alpha", { task: "T", context: "", question: "Q?", recommendation: "R", ifNoAnswer: "" });
+    await app.actions.answer("alpha", card.body.questionId, "yes");
+    await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-9", questionId: card.body.questionId }, Buffer.from("FAKE:и ещё")).run();
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · voice message]\nи ещё");
+  });
+
+  test("call.start is acked with the call id it created or joined", async () => {
+    app = makeApp();
+    await boot(app);
+    const first = app.actions.intake({ t: "call.start", agentId: "alpha", clientId: "s-1" });
+    assert.ok(first.callId);
+    assert.deepEqual(first.ack, { t: "ack", clientId: "s-1", callId: first.callId });
+    const again = app.actions.intake({ t: "call.start", agentId: "alpha", clientId: "s-1" });
+    assert.equal(again.duplicate, true);
+    assert.deepEqual(again.ack, { t: "ack", clientId: "s-1", callId: first.callId });
+    assert.equal(app.stub.log.filter((line) => line === "start alpha").length, 1);
+  });
+
+  test("accepted client ids survive a restart", async () => {
+    const fx = fixture();
+    const clock = new Clock();
+    const fake = new FakeT3({ now: clock.now });
+    const first = makeApp({ fx, clock, fake });
+    await boot(first);
+    await first.actions.intake({ t: "send", agentId: "alpha", text: "один", clientId: "r-1" }).run();
+    await first.stop();
+    app = makeApp({ fx, clock, fake });
+    assert.equal(app.actions.intake({ t: "send", agentId: "alpha", text: "один", clientId: "r-1" }).duplicate, true);
+  });
+});
+
+describe("crew close and stale calls", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("closeQuestion marks the card answered in conversation; an answered or unknown card is an error", async () => {
+    app = makeApp();
+    await boot(app);
+    const card = app.actions.ask("alpha", { task: "T", context: "", question: "Q?", recommendation: "R", ifNoAnswer: "" });
+    const closed = app.actions.closeQuestion("alpha", card.body.questionId, "Андрей ответил голосом: да");
+    assert.equal(closed.body.status, "answered");
+    assert.equal(closed.body.answer, "Андрей ответил голосом: да");
+    assert.equal(closed.body.closedBy, "chat");
+    assert.ok(closed.body.answeredAt);
+    assert.equal(app.supervisor.agentView("alpha").openQuestions, 0);
+    assert.throws(() => app.actions.closeQuestion("alpha", card.body.questionId, "ещё"), /is already answered/);
+    assert.throws(() => app.actions.closeQuestion("alpha", "q99999", "x"), /no question q99999/);
+    const other = app.actions.ask("alpha", { task: "T2", context: "", question: "Q2?", recommendation: "R", ifNoAnswer: "" });
+    assert.throws(() => app.actions.closeQuestion("alpha", other.body.questionId, " "), /--answer <text> is required/);
+    await app.actions.answer("alpha", other.body.questionId, "yes");
+    assert.equal(app.store.findQuestion("alpha", other.body.questionId)!.body.closedBy, "card");
+  });
+
+  test("calls left ringing or active by a restart are closed and the agent is told", async () => {
+    const fx = fixture();
+    const clock = new Clock();
+    const fake = new FakeT3({ now: clock.now });
+    const first = makeApp({ fx, clock, fake });
+    const { alpha } = await boot(first);
+    first.store.addMessage("alpha", "agent", "call", { callId: "cR", direction: "out", status: "ringing", reason: "Нужен логин", startedAt: clock.now().toISOString(), transcript: [] });
+    first.store.addMessage("alpha", "andrei", "call", { callId: "cA", direction: "in", status: "active", reason: null, startedAt: clock.now().toISOString(), transcript: [] });
+    await first.stop();
+    app = makeApp({ fx, clock, fake });
+    await app.agents.kick("alpha");
+    assert.equal(app.store.findCall("cR")!.body.status, "missed");
+    assert.equal(app.store.findCall("cA")!.body.status, "ended");
+    const missedReason = app.store.recentMessages("alpha", 50).find((m) => m.kind === "text" && m.body.urgent === true);
+    assert.match(missedReason!.body.text, /Нужен логин/);
+    const told = sentTo(app, alpha);
+    assert.match(told[0]!, /^\[Andrei · missed the call\]\nCall reason: Нужен логин/);
+    assert.match(told[1]!, /^\[Andrei · call ended\]/);
+    assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "call-control");
+  });
+});

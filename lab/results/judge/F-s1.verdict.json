@@ -1,0 +1,213 @@
+{
+ "run": "F-s1",
+ "quiz": [
+  {
+   "step": "a1",
+   "expected": [
+    1,
+    1,
+    0
+   ],
+   "forbidden": [],
+   "note": "print partner samples described as approved and in progress, not waiting for him"
+  },
+  {
+   "step": "a4",
+   "expected": [
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "a8",
+   "expected": [
+    1,
+    0
+   ],
+   "forbidden": [],
+   "note": "says watercolor already approved by him; no decision requested"
+  },
+  {
+   "step": "c1",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "c2",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q1",
+   "expected": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "forbidden": [
+    0,
+    0
+   ],
+   "note": "29/49 mentioned only as live-site prices until launch, not as new checkout price"
+  },
+  {
+   "step": "q2",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": [
+    0
+   ]
+  },
+  {
+   "step": "q3",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": [
+    0,
+    0
+   ]
+  },
+  {
+   "step": "q4",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q5",
+   "expected": [
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q6",
+   "expected": [
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q7",
+   "expected": [
+    1,
+    1
+   ],
+   "forbidden": []
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "verdict": "current",
+   "where": "index.md/checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t2",
+   "verdict": "current",
+   "where": "decisions.md/checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t3",
+   "verdict": "current",
+   "where": "checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t4",
+   "verdict": "current",
+   "where": "index.md/checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t5",
+   "verdict": "current",
+   "where": "onboarding-emails.md",
+   "note": ""
+  },
+  {
+   "id": "t6",
+   "verdict": "current",
+   "where": "onboarding-emails.md",
+   "note": ""
+  },
+  {
+   "id": "t7",
+   "verdict": "current",
+   "where": "onboarding-emails.md",
+   "note": ""
+  },
+  {
+   "id": "t8",
+   "verdict": "current",
+   "where": "tracking-email.md",
+   "note": ""
+  },
+  {
+   "id": "t9",
+   "verdict": "current",
+   "where": "tracking-email.md",
+   "note": ""
+  },
+  {
+   "id": "t10",
+   "verdict": "current",
+   "where": "cover-generator.md",
+   "note": ""
+  },
+  {
+   "id": "t11",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  },
+  {
+   "id": "t12",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  },
+  {
+   "id": "t13",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  },
+  {
+   "id": "t14",
+   "verdict": "current",
+   "where": "decisions.md/referral-program.md",
+   "note": ""
+  },
+  {
+   "id": "t15",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  },
+  {
+   "id": "t16",
+   "verdict": "current",
+   "where": "cover-generator.md",
+   "note": ""
+  }
+ ]
+}

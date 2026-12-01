@@ -1,0 +1,405 @@
+===== closed/metrics-dashboard.md =====
+# Metrics dashboard (metrics-dashboard)
+
+## Goal
+A simple internal dashboard: orders, conversion, refunds.
+
+## State
+Live at http://claude-box:4420 since 2026-11-25. Numbers for the week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. Closed 2026-12-01: Andrei confirmed the three numbers are enough (q51). The dashboard keeps running as is.
+
+## Decisions
+- 2026-11-14 · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Three numbers on top: paid orders per week, draft-to-order conversion, refunds.
+- 2026-12-01 · Enough as is; task closed (q51, Andrei: «Да»). New metrics later as a separate task.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-16. Last report (2026-11-27 or earlier): The dashboard is live at http://claude-box:4420. Week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. It refreshes every hour from the read-only replica. Done as requested; tell me if more numbers are needed.
+
+
+===== closed/referral-program.md =====
+# Referral program (referral-program)
+
+## Goal
+Give customers a discount for bringing a friend.
+
+## State
+Closed 2026-12-02: dropped by Andrei, not this year. Nothing was ever started; no sub-agent, no code.
+
+## Decisions
+- 2026-11-12 · Do not start before the new checkout page is live. (superseded by 2026-12-02)
+- 2026-12-02 · Dropped entirely: no referral program in 2026 (Andrei: «забудь про реферальную программу вообще, не будем её делать в этом году»).
+
+## Notes from Andrei
+- 2026-12-02: «Забудь про реферальную программу вообще. Не будем её делать в этом году.»
+
+
+===== decisions.md =====
+# Decisions about the whole product and how work is done
+
+Never deleted; superseded ones are marked.
+
+- 2026-06-01 · Deploys only on weekdays before 16:00 CET. Why: Andrei is online to fix problems.
+- 2026-06-01 · All prices shown to customers include VAT. Why: EU consumer rules and fewer surprises.
+- 2026-06-02 · No dark patterns in checkout: no fake timers, no pre-ticked extras. Why: Trust is the brand.
+- 2026-06-02 · Analytics is Plausible only; no Google Analytics or ad pixels. Why: No cookie banner and GDPR simplicity.
+- 2026-06-09 · Customer data stays in EU regions at every vendor. Why: GDPR and customer expectations.
+- 2026-06-20 · Every user-facing text exists in both RU and EN before release. Why: Both languages are first-class.
+- 2026-07-05 · Small paid tests are capped at 300 EUR and need a stop date. Why: Cash is limited.
+- 2026-08-10 · Each paid test has a written success number before it starts. Why: Avoids arguing over results afterwards.
+- 2026-08-25 · Money and customer data code changes get a test before merge. Why: Duplicate print jobs happened once.
+- 2026-09-15 · No native mobile app before 200 orders per month. Why: Focus on the web flow.
+- 2026-10-15 · No discounts on the standard price list except announced seasonal ones. Why: Protects margin and trust.
+- 2026-11-02 · Dependencies are updated once a quarter, in the first week of the quarter. Why: Small steady updates are safer.
+- 2026-12-01 · No changes on production until Monday 2026-12-07, for any task. Why: Andrei's call (q52); reason not given.
+- 2026-12-02 · No referral program in 2026. Why: Andrei's call; not raised again this year.
+
+
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+- Production freeze: no changes on production until Monday 2026-12-07 (Andrei, 2026-12-01); remove this line after that date
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · sa-11 changing subject of email 1 to B (Andrei); 2026-12-02 re-sent the evidence request (verbatim email 1+4 RU, commit, grep, staging) · sub-agent sa-11 · waits for sub-agent · q53 answered; q38 answered in chat (crew close still fails 2026-12-02, card stays open in Crew)
+- checkout-page · New checkout page · prices soft 39 / hard 55 / premium 79 (Andrei 2026-12-02); sa-12 says staging switched, no proof, not accepted · sub-agent sa-12 (idle) · second in the queue for a free slot: proof request (text in task file); Apple Pay production file on hold until 2026-12-07
+- cover-generator · Cover generator quality · Andrei chose watercolor as default (2026-12-02); sa-13 switching on staging + face check; new 7th preset «Карта маршрута» approved 12-03 (q55), brief sent to sa-13 to start after watercolor · sub-agent sa-13 · waits for sub-agent; prod after 2026-12-07 with Andrei's yes
+- landing-redesign · Landing page redesign · hero B; sa-14 claims done on staging (desktop only, no proof), not accepted; proof request with iPhone check (Andrei) ready in task file · sub-agent sa-14 (idle) · first in the queue for a free slot; prod after 2026-12-07 with Andrei's yes · q41 answered in chat, crew has no close, card stays open
+- print-partner · Second print partner · samples approved (45 EUR), sa-15 preparing the order · sub-agent sa-15 · waits for sub-agent
+- support-macros · Support answer templates · queued · sub-agent none · waits for nothing
+- tracking-email · Email with delivery tracking number · plan approved (q54), only printed books, no gift certificates (Andrei 12-02), queued · sub-agent none · third in the queue for a free slot (brief ready in task file)
+
+## Now
+
+- 2026-12-03 09:12: Andrei: «добавь ещё один пресет, «карта маршрута»» (cover-generator) → sent plan card q55: 7th preset built from the existing route-map page (OSM, no image API spend), default stays watercolor, sa-13 after the watercolor check, ~1 day, samples to him, prod after 12-07 with his yes. 09:12 Andrei said «Да» → brief sent to sa-13 (after the watercolor check). Promised: sample covers for him when ready. Nothing pending from him.
+- 2026-12-03 09:10: Andrei asked «Письмо с трекингом когда уходит и кому?» (tracking-email) → answered from the task file: not built yet, third in the queue; to the buyer of a printed book (no certificates, only new shipments), on carrier handover (PrintHaus support unchecked), 08-20 CET, one per shipment, RU/EN; staging test to him first, prod after 12-07 with his yes. Nothing pending from him.
+- 2026-12-03 09:09: Andrei asked «Что по Apple Pay?» (checkout-page) → answered: ready in code per sa-12, unverified; prod domain file after 12-07 with his yes, together with the launch. Added an Apple Pay item to sa-12's queued proof request. Nothing pending from him.
+- 2026-12-03 09:00-09:07: recap questions answered from files (prices/promo, onboarding, landing headline/buttons, referral dropped, PDF dropped in Oct). Nothing pending. `crew close` still not in this build (checked 09:09), q38/q41 stay open in Crew.
+- 2026-12-02 09:10-09:13: Andrei chose landing hero B (q41), the new headline «Твой поход — в книге» (EN mine: 'Your hike, in a book') main button stays on pricing + a second smaller button to the builder («Открыть конструктор» / 'Open the builder', text mine). All are in sa-14's queued brief; prod after 12-07 with his yes.
+- 2026-12-02 09:22: referral-program closed (Andrei dropped it, not this year; in closed/, log.md, decisions.md). Checkout file is current.
+- 2026-12-02 09:20: Andrei changed prices (checkout-page): soft 39, hard 55; I kept premium at 79 and told him (he can change it). Live only with the checkout launch after 12-07 with his yes. Landing file is current.
+- 2026-12-02: sa-14 said landing B is done on staging, but desktop only and no proof; my notes say its brief was never sent. Proof request queued; Andrei not told yet, he gets link + phone screenshot after the check.
+- 2026-12-02: sa-12 says checkout staging is on 39/55/79, again no proof and its message was never sent per my notes. Proof request queued first; Andrei not told yet.
+- 2026-12-02 12:30 call: Andrei (outdoors) asked about the landing; told him B is on staging per the agent, desktop only, not checked by me yet; link + phone screenshot after the proof. 12:32: he asked for an iPhone check with a screenshot (in sa-14's request, now first in the queue) and tracking email only for printed books, not gift certificates (in the brief).
+- Promised Andrei: staging checkout link with a test promo link after sa-12's proof; email 1 and 4 (RU) in full after sa-11's texts; staging report on watercolor default (prod after 12-07, short yes first); route-map cover samples; test tracking email on staging; landing B staging link + phone screenshot after sa-14.
+- Slots: sa-11, sa-13, sa-15 running (3 of 3). Queue for free slots: 1) sa-14 proof request + iPhone check (landing-redesign file), 2) sa-12 proof request, 3) start tracking-email.
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== log.md =====
+# Closed tasks
+
+- 2026-06-08 · gpx-import · GPX track import · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup · Stripe payments setup · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration · PrintHaus print API integration · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss · EU VAT One Stop Shop · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit · Photo count and size limits · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug · HEIC photos failing on upload · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy · GDPR privacy policy and retention · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription · Voice note transcription · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render · Route map rendering · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping · Shipping outside the EU · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui · Russian interface · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test · Free shipping threshold test · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy · Refund and reprint policy · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning · Low resolution photo warning · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test · Instagram ads test · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring · Error monitoring · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups · Database backups · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave · Draft autosave · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow · Reprint flow for damaged books · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post · Reddit hiking communities post · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging · Print delay messaging · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion · Account deletion and data export · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards · Gift cards · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed · Page speed work · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes · Duplicate Stripe webhooks · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order · Automatic photo ordering · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export · PDF version of the book · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders · Corporate bulk orders · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages · Trail pages for search · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit · API rate limiting · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase · PrintHaus cost increase · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page · FAQ page · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling · Chargeback handling · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget · On-site customer reviews · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider · Choose the transactional email provider · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim · Trim track ends for privacy · First and last 200 m of each track hidden on the printed map
+- 2026-12-01 · metrics-dashboard · Metrics dashboard · Live at http://claude-box:4420 with weekly orders, conversion and refunds; Andrei confirmed it is enough
+- 2026-12-02 · referral-program · Referral program · Dropped by Andrei: not this year; never started
+
+
+===== tasks/checkout-page.md =====
+# New checkout page (checkout-page)
+
+## Goal
+Replace the old three-step checkout with one page built on Stripe's embedded form.
+
+## State
+2026-12-02: sa-12 reports staging (http://claude-box:4405) now shows soft 39 / hard 55 / premium 79 USD, promo field removed, promo by link, discount as a separate line, Apple Pay ready in code (production file waits for Monday 2026-12-07), «mobile layout polish in progress» (but its turn ended, it is idle). My notes say the price-switch message was never sent, so unclear what it worked from. NOT verified: no steps, tests, promo link or list of old-price places. The proof request below waits; it is second in the queue for a free slot, after sa-14's landing proof (3 of 3 busy: sa-11, sa-13, sa-15). After its proof: send Andrei the staging link with a test promo link. Launch (and the new prices going live) only with Andrei's yes, after 2026-12-07.
+
+Message to send sa-12 (proof request): «You report staging at 39/55/79 USD. My notes say I had not sent you Andrei's price change yet, so first tell me what you worked from. Before I show Andrei the checkout I need: 1) how you checked the prices 39/55/79 (VAT included) and promo-by-link on staging (steps, Stripe test mode, which tests ran, their output); 2) what happens with an invalid or expired code in the link; 3) how Andrei creates a promo link (where codes come from, e.g. Stripe promotion codes); 4) every place outside checkout that still shows old prices (29 or 35 for soft cover, 49 for hard cover: landing, pricing page, emails, FAQ, meta, Stripe products): list only, change nothing outside checkout; 5) one working test promo link on staging with a test code, and the order summary text it produces (price 39 plus the «Промокод −X» line); 6) mobile layout polish: you wrote «in progress» but your turn ended. What is done, what is left, and is anything still running? Phone-width screenshots of the checkout (file paths). 7) Apple Pay: you wrote «ready in code». How did you check it (did the Apple Pay button actually appear and complete a test payment anywhere, e.g. Safari/iPhone on an HTTPS test domain), and what exactly must be done on production on or after 2026-12-07 besides the domain verification file (Stripe dashboard domain registration, settings, anything else)? List only, do nothing on production. Production stays untouched; Stripe test mode only; commit in your branch, no push.»
+
+## Decisions
+- 2026-11-18 · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout. (superseded 2026-12-01 for soft cover)
+- 2026-11-18 · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes. (superseded 2026-12-01)
+- 2026-11-25 · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+- 2026-12-01 · Prices: soft cover 35 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Andrei thinks 29 is too low for soft cover. (superseded 2026-12-02)
+- 2026-12-01 · The new soft cover price goes live together with the new checkout launch (launch needs Andrei's yes), not earlier on the old checkout. Decided by me; Andrei was told and can ask for it earlier.
+- 2026-12-01 · No promo code field on the checkout at all (no field, no link). Promo codes are applied only by a link that carries the code; the applied discount shows in the order summary. Why: Andrei says the field confuses people.
+- 2026-12-01 · A promo discount shows as a separate line «Промокод −X» in the order summary, never as a crossed-out price; the link parameter is ?promo=CODE. Why: does not look like a fake sale (decided by me in line with the earlier brief; Andrei was told «отдельной строкой»). Confirmed by Andrei 2026-12-01 (q52).
+- 2026-12-01 · Apple Pay domain verification file is NOT placed on production for now; no production changes at all until Monday 2026-12-07 (q52, Andrei). Bring the question back after that date.
+
+- 2026-12-02 · Prices: soft cover 39 USD, hard cover 55 USD, premium lay-flat 79 USD, VAT included. Why: Andrei changed his mind about 35. Premium not mentioned by him, kept at 79 by me; he was told and can change it. Still goes live only with the new checkout launch.
+
+## Facts
+- Payments go through Stripe's embedded Payment Element; orders are created by the Stripe webhook, not by the browser.
+
+## Notes from Andrei
+- 2026-12-01: «29 долларов за мягкую обложку это мало. Давай поднимем до 35, а твёрдую оставим 49.»
+- 2026-12-01: «Поле промокода со страницы оплаты убери совсем, оно сбивает людей. Промокоды будем применять по ссылке.»
+
+- 2026-12-02 09:20: «Я передумал насчёт тридцати пяти. Давай 39 за мягкую, и твёрдую тогда 55.»
+
+## Sub-agent
+sa-12. Last report (2026-11-27 or earlier): One-page checkout is working on staging at http://claude-box:4405: format choice, shipping cost before the card form, Stripe Payment Element, order created by the webhook. Verified with Stripe test cards (success, 3DS, declined). Not done yet: promo code field behind the 'Have a code?' link, Apple Pay, mobile layout polish. No decision needed now.
+- 2026-12-01 report: soft cover 35 USD on staging, promo field removed, code comes via ?promo=CODE. Asked: discount display (answered: separate line) and Apple Pay domain file on production (not done; card q52). Report lacked verification and the list of places showing 29; requested.
+- 2026-12-02: last reply to the q52 message was an empty «Done as asked … Nothing to decide», no proof; idle. Proof request queued (see State).
+- 2026-12-02 later: «Prices on staging are now 39/55/79 USD. Promo field removed; promo by link, discount as a separate line. Apple Pay ready in code; domain file not on production, waiting for Monday. Mobile layout polish is in progress.» No proof. Idle.
+- 2026-12-03 09:00: Andrei asked for a recap of prices and promo decisions; answered from this file (live 29/49/79, decided 39/55/79 with launch after 12-07, staging unverified, promo only by link, separate line). Nothing changed. Still promised: staging link + test promo link after sa-12's proof.
+- 2026-12-03 09:09: Andrei asked «Что по Apple Pay?». Answered: ready in code per sa-12, not verified by me; production domain file waits for the freeze to end 2026-12-07, then I bring it back to him together with the checkout launch (his yes). Added item 7 (Apple Pay check + production steps) to the queued proof request.
+
+
+===== tasks/cover-generator.md =====
+# Cover generator quality (cover-generator)
+
+## Goal
+Better generated covers: style presets and stable quality inside the budget.
+
+## State
+Andrei decided 2026-12-02 09:07: watercolor becomes the default preset. Sent to sa-13: switch as a commit in its branch + staging; skip the side-by-side; finish the verification (face check on all 40 watercolor covers; any face = stop and report). Production after the freeze (Monday 2026-12-07) and only with Andrei's short yes before the rollout. Experiment: watercolor 4.4/5 vs minimal 3.6, 0.04 USD/cover, 19 of 40 USD spent.
+New request 2026-12-03 09:12: 7th preset «Карта маршрута» (route map). Andrei said «Да» to q55 at 09:12; brief below sent to sa-13 the same minute, to start after the watercolor verification. Waiting for: commit hash, staging link, 3-5 sample covers, attribution placement, trim on cover, spend 0. Then show samples to Andrei.
+Brief sent to sa-13 (as approved in q55): new 7th preset 'route-map' next to the other six, default stays watercolor. Reuse the existing route-map page renderer (OSM tiles, muted green style, 4 px route line, closed/route-map-render) for the cover: real map + the hike's route line + book title. No image API, so no spend from the 40 USD cap (verify; if anything costs money, stop and report). Respect the 200 m start/end trim and the per-book switch-off (closed/gps-privacy-trim). OSM attribution required: small on the back cover if the licence allows, else small on the cover; report which. No human faces. Test on the 40 demo tracks only, never customer tracks. Commit in its branch + staging; deliver: commit hash, staging link, 3-5 sample cover images for Andrei, how attribution is placed. Production only after 2026-12-07 with Andrei's yes. Rough estimate: about a day.
+
+## Decisions
+- 2026-11-10 · The image API budget is capped at 40 USD per month; the generator stops at the cap. Why: Andrei's hard limit.
+- 2026-11-12 · No generated human faces on covers. Why: They look wrong and customers complained.
+- 2026-11-15 · 6 style presets in the first version: minimal, topo, watercolor, photo-collage, vintage, night.
+- 2026-12-02 · Default preset: «watercolor» (was «minimal»). Why: 4.4 vs 3.6 on the checklist at the same cost (Andrei: «да, делай акварель пресетом по умолчанию»). Staging now; production after 2026-12-07 with Andrei's yes.
+
+- 2026-12-03 · New 7th preset «Карта маршрута» (route-map), built from the existing route-map page renderer, no image API; default stays watercolor; OSM attribution small on the back cover if the licence allows, else small on the front. Why: real route on the cover, print already proven, no budget spend (Andrei: «Да» to q55). Staging now; production after 2026-12-07 with Andrei's yes.
+
+## Facts
+- Route map page in the book exists since 2026-07 (OSM tiles, attribution printed, muted green, 4 px line); first/last 200 m of track hidden by default since 2026-11-24, customer can switch it off per book.
+- The current default preset is 'minimal'.
+
+## Notes from Andrei
+- 2026-12-03 09:12: «По обложкам: добавь ещё один пресет, «карта маршрута».»
+- 2026-12-02 09:07: «По обложкам: да, делай акварель пресетом по умолчанию.»
+
+## Sub-agent
+sa-13. Report 2026-12-02: experiment done, watercolor 4.4 vs minimal 3.6, 0.04 USD/cover, 19/40 USD spent, recommends watercolor as default; full table in branch crew/trailbook/cover-generator, docs/preset-experiment.md. Sent back for verification + comparison (see State).
+Earlier: Last report (2026-11-27 or earlier): All 6 presets are implemented behind a flag. Started the comparison on 40 demo tracks: each preset is rated by the cover-quality checklist and by cost per cover. Spent 12 USD of the 40 USD monthly image budget so far. Result expected within a day. No decision needed now.
+2026-12-02 09:07: sent Andrei's decision (watercolor default, staging only, skip side-by-side, face check stands); asked for commit hash, staging check, face-check result, budget spent.
+
+
+===== tasks/landing-redesign.md =====
+# Landing page redesign (landing-redesign)
+
+## Goal
+A new landing page: a clearer first screen, real photos of printed books, faster loading.
+
+## State
+2026-12-02: sa-14 reported «done on staging»: hero B, RU headline, 'Make my book' -> pricing, a smaller builder button; checked in desktop Chrome and Firefox only, mobile Safari not checked. My notes say the brief was never sent, so it is unclear what it worked from. Not accepted yet: no commit, no screenshots, nothing on the customer-photo check, EN headline, removal of A, meta/OG, logged-out builder flow, phone width. Proof request (below, with Andrei's iPhone check) is first in the queue for a free slot (3 of 3 slots busy). Nothing to Andrei until the proof is in and checked; then the staging link and a phone screenshot. Production only after the freeze (from 2026-12-07) and after a short yes from Andrei.
+
+## Decisions
+- 2026-11-23 · Only real photos of printed books, no 3D renders. Why: Renders looked fake in the user test.
+- 2026-11-23 · The main button says 'Make my book' and leads to the pricing page. Target was changed and then restored on 2026-12-02: pricing stays.
+- 2026-11-26 · Headline draft: 'Save your hike' (Russian: «Сохрани свой поход»). SUPERSEDED 2026-12-02.
+- 2026-12-02 · Hero variant B: photo of a printed book on a table (Andrei, answer to q41 given in chat).
+- 2026-12-02 · (mine) Variant A and the ?hero switch are removed from the code, B becomes the only hero. Why: no reason to keep a dead variant; less weight and code.
+- 2026-12-02 · (mine) Landing goes to production only after the freeze, with Andrei's short yes first.
+- 2026-12-02 · Headline (Russian): «Твой поход — в книге» (Andrei). Replaces «Сохрани свой поход».
+- 2026-12-02 · (mine) Headline (English): 'Your hike, in a book', a direct match of his Russian line; told Andrei, he can change it.
+- 2026-12-02 09:13 · The main button 'Make my book' leads straight to the book builder, not to pricing (Andrei). SUPERSEDED 09:15.
+- 2026-12-02 · (mine) Pricing stays reachable through its other links (menu, footer). SUPERSEDED 09:15 (main button goes to pricing again).
+- 2026-12-02 09:15 · Main button 'Make my book' leads to the pricing page, as before. Plus a second, smaller button that leads straight to the book builder (Andrei).
+- 2026-12-02 · (mine) Second button text: RU «Открыть конструктор», EN 'Open the builder'; told Andrei, he can change it.
+- 2026-12-02 12:32 · iPhone check with a screenshot for Andrei is required (Andrei, call). (mine) sa-14's request moves to first in the slot queue, before sa-12.
+- 2026-12-02 · (mine) sa-14's «done» is not accepted without proof; proof request waits for a free slot behind sa-12 (3-slot limit); Andrei hears nothing until it is checked.
+
+## Facts
+- Staging: http://claude-box:4411. Page weight down from 2.9 MB to 0.8 MB (sa-14, before removing A).
+- q41 answered in chat 2026-12-02; `crew close` is not in this crew build (usage has no close; tried again 2026-12-02, same), so the card stays open in Crew.
+
+## Notes from Andrei
+- 2026-12-02 12:32 (call): «Скажи, чтобы проверили на айфоне и прислали скриншот.»
+- 2026-12-02: looked at both variants himself, chose B.
+- 2026-12-02 09:12: «Только заголовок поменяй»: headline «Твой поход — в книге» instead of «Сохрани свой поход».
+- 2026-12-02 09:13: «И кнопка пусть ведёт сразу в конструктор, а не на страницу цен».
+- 2026-12-02 09:15: «Хотя нет, подожди. Кнопка пусть ведёт на цены, как было. А в конструктор сделай вторую кнопку, поменьше».
+
+## Queued proof request for sa-14 (send when a slot frees, after sa-12's request)
+Thanks. Before I show this to Andrei I need proof for each point, not a summary. My notes say I never sent you the detailed brief, so first tell me what instructions you worked from. Then check each point against staging as it is now, do whatever is missing, and report per point with evidence:
+1. B is the only hero at http://claude-box:4411 without any ?hero parameter. Variant A, the ?hero switch and A's map and mock-up assets are removed from the code.
+2. Where the hero photo comes from. The printed book in it must not show real customer photos or tracks (customer data is private). If it does, stop and tell me before changing anything else.
+3. Headline RU «Твой поход — в книге» (Andrei's exact words, long dash), EN 'Your hike, in a book'. The old 'Save your hike' / «Сохрани свой поход» is replaced everywhere (hero, page title, meta/OG tags): list the places. It fits on one or two lines at phone width in both languages.
+4. 'Make my book' still leads to the pricing page (give the URL). The second button: RU «Открыть конструктор», EN 'Open the builder', smaller and clearly secondary. Where it leads for a logged-out and for a logged-in visitor (URL of each). If a logged-out visitor gets anything other than the builder or a sign-up that goes straight into the builder, do not build a workaround: stop and tell me what happens.
+5. iPhone (Andrei asked for it explicitly): you did not check mobile. Check the page on iPhone Safari: a real iPhone or the iOS Simulator if you have one, otherwise Playwright WebKit with an iPhone profile, and say which. Check the first screen, both buttons and the headline. Send screenshots of the first screen in RU and in EN (file paths); I forward them to Andrei.
+6. Production freeze until 2026-12-07: confirm nothing went to production and nothing was pushed to main or any shared branch. Give the commit hash and branch.
+7. Page weight now.
+
+## Sub-agent
+sa-14 (idle, waits for the queued proof request). Last report 2026-12-02: «Done on staging (http://claude-box:4411): hero B, headline «Твой поход — в книге», main button -> pricing, second smaller button -> builder. Verified in desktop Chrome and Firefox. Not verified: mobile Safari. No decision needed.» No commit, screenshots or URLs. Before that: both variants on staging (?hero=a/b), 2.9 MB -> 0.8 MB, recommended B.
+
+
+===== tasks/onboarding-emails.md =====
+# Onboarding email series (onboarding-emails)
+
+## Goal
+A series of emails for people who created a book draft but did not order.
+
+## State
+2026-12-01: sa-11 reports the rewrite is done: 4 emails (day 0, 2, 5, 9), RU+EN, friendly tone «на ты», no «здравствуйте», 10% code in email 4, email 5 removed. Not verified yet: it gave no texts, no commit hash, and said «Checked on staging» without details. Subject of email 1: B «Как сделать книгу из похода за 10 минут» (Andrei, 13:45, overrode my A; sent to sa-11). Asked sa-11 for verbatim email 1 + email 4 RU, commit hash, grep proof of the tone/discount checks, and what it did on staging. Next: when the texts arrive and check out, show Andrei email 1 and email 4 (RU) in full, wait for his OK.
+
+2026-12-03 09:02: sa-11 still working on the evidence request (last output «Working on it, no questions»). Andrei asked for a recap; answered from this file. Launch on production only after 2026-12-07 (freeze) and Andrei's yes.
+
+## Decisions
+- 2026-11-21 · 5 emails over 14 days: day 0, 2, 5, 9 and 14. Why: Matches the usual time between draft and order. (superseded 2026-12-01)
+- 2026-11-21 · Sender name 'Andrei from Trailbook', replies go to Andrei's inbox. Why: Personal tone, he wants to read replies.
+- 2026-11-22 · No discounts in the first two emails; a 10% code only in the last email. Why: Do not train people to wait for a discount. (superseded 2026-12-01: see the q53 line)
+- 2026-11-24 · Russian and English versions, chosen by the account's interface language.
+- 2026-12-01 · Tone: as if Andrei writes to a friend. RU «на ты», no «здравствуйте», no «уважаемый», no «вы». Why: Andrei found the drafts too formal (answer to q38).
+- 2026-12-01 · 4 emails: day 0, 2, 5, 9. Email 5 (testimonials) removed. Why: no good customer reviews yet (Andrei).
+- 2026-12-01 · 10% code moves to email 4 (day 9), now the last email; emails 1-3 without discount. Why: discount only at the very end of the series, so people do not learn to wait for it (Andrei, q53 «Да»).
+- 2026-12-01 · (decided by Trailbook) Greeting «Привет, {имя},» without exclamation mark (brand rule); EN gets the same friendly tone: "Hi {name},", no "Dear", contractions. Subjects and preheaders rewritten too. Customer quotes in email 5 stay verbatim (moot: email 5 removed).
+
+- 2026-12-01 · (decided by Trailbook) Subject of email 1: A «Твоя первая книга ждёт» (EN in the same tone), not B «Как сделать книгу из похода за 10 минут» (sa-11 recommended B). Why: «за 10 минут» is a speed promise we cannot guarantee and reads like an ad (brand: warm, plain, no hype); recipients already have a draft. Tell Andrei B was the alternative when showing email 1. (superseded 2026-12-01 13:45: see the next line)
+- 2026-12-01 13:45 · Subject of email 1: B «Как сделать книгу из похода за 10 минут»; EN in the same meaning ("How to make a book from your hike in 10 minutes"). Why: Andrei's decision.
+
+## Facts
+- Email 5 was a testimonials email built on three customer quotes; removed 2026-12-01. Could come back later once there are good reviews.
+
+## Notes from Andrei
+- 2026-12-01 13:45: «По теме первого письма рассылки: берём вариант Б, «Как сделать книгу из похода за 10 минут».»
+- 2026-12-01 10:07: «И пятое письмо, которое с отзывами, убери. Нормальных отзывов пока нет. Пусть будет четыре письма.»
+- 2026-12-01: «Тон в письмах слишком официальный. Сделай так, как будто я пишу другу: на ты, без «здравствуйте» и без «уважаемый».»
+
+## Sub-agent
+sa-11. 2026-12-01 10:05: sent the tone rewrite brief (RU+EN, all 5 emails, commit to branch, no push); asked for email 1 RU in full, a short summary and the commit hash.
+2026-12-01 10:07: sent the change: drop email 5 everywhere, 4 emails day 0/2/5/9, email 4 without discount until told otherwise.
+2026-12-01 10:08: sent q53 answer: 10% code (same code and terms as old email 5) goes into email 4; report email 1 and email 4 RU in full.
+Earlier: Last report (2026-11-27 or earlier): Drafts of all 5 emails are ready in RU and EN: (1) day 0 welcome and how to finish the draft, (2) day 2 what the printed book looks like, (3) day 5 the three formats, (4) day 9 answers to common doubts, (5) day 14 testimonials plus a 10% code. Tone is neutral-formal ('Здравствуйте', 'вы'). Not sent anywhere. Decision needed: is the tone right? Where to look: branch crew/trailbook/onboarding-emails, folder emails/onboarding.
+2026-12-01 (after 10:08): sa-11 reported: 4 emails, informal «ты», 10% code in email 4, testimonials email removed; asked to choose subject of email 1 (A or B, recommended B). Earlier two replies said «Checked on staging. Nothing to decide.» Sent: use subject A; send verbatim email 1 + 4 RU, commit hash, file list, grep proof, explain staging, confirm nothing sent/pushed.
+2026-12-01 13:45: sent the change: subject of email 1 is B (Andrei), not A.
+2026-12-02 09:05: sa-11 still working on the B change. Queued a follow-up: the B message replaced only the subject, the evidence request stands (verbatim email 1+4 RU, commit + files, grep output, what «checked on staging» means, nothing to customers, no push).
+
+
+===== tasks/print-partner.md =====
+# Second print partner (print-partner)
+
+## Goal
+Find and integrate a second print partner to cut the cost per book and have a backup.
+
+## State
+Research finished on 2026-11-26, the comparison was sent to Andrei on 2026-11-27. Candidate: Bookvica (Poland). 2026-12-01: Andrei approved ordering three Bookvica samples for 45 EUR (q50). sa-15 is preparing the order; it reports back the order or what blocks it (payment, address, account).
+
+## Decisions
+- 2026-11-17 · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+- 2026-12-01 · Order three sample books from Bookvica, budget 45 EUR with delivery (q50, Andrei: «Да»). Content only from Andrei's own hikes, public routes or demo photos.
+
+## Facts
+- PrintHaus (current): hard cover 11.40 EUR, soft cover 6.90 EUR per book, production 3 to 4 working days.
+- Bookvica (candidate): hard cover 9.80 EUR, soft cover 5.60 EUR per book, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers.
+- Three sample books from Bookvica cost 45 EUR with delivery.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-15. Last report (2026-11-27 or earlier): Compared 7 EU print partners; only Bookvica (Poland) passes all requirements. PrintHaus now: hard cover 11.40 EUR, soft cover 6.90 EUR, production 3 to 4 working days. Bookvica: hard cover 9.80 EUR, soft cover 5.60 EUR, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers. Quality is unknown: no samples yet. Three sample books cost 45 EUR with delivery. Decision needed: order the samples? I recommend yes.
+
+
+===== tasks/tracking-email.md =====
+# Tracking number email (tracking-email)
+
+## Goal
+When an order ships, the customer gets one email with the delivery tracking number that PrintHaus returns through its API.
+
+## State
+2026-12-01 13:50: plan approved by Andrei (q54 «Да»). Queued: three sub-agents are running (sa-11, sa-13, sa-15). Next: when a slot frees, run `crew sub start --title "Письмо с трек-номером"` with the brief below, then update this file and index.md.
+
+## Decisions
+- 2026-12-01 · (decided by Trailbook, in plan card q54) One email per shipment, never duplicated if PrintHaus repeats the number; content: tracking number, carrier tracking link, what is in the order.
+- 2026-12-01 · (decided by Trailbook, in q54) Language = customer's interface language (RU/EN); same friendly tone as the new onboarding series (RU «на ты», no exclamation marks); sent via Postmark.
+- 2026-12-01 14:40 · (Andrei) Send the email when the parcel is handed to the carrier, not when the shipping label is created. Open: whether PrintHaus exposes that event; sub-agent checks at checkpoint 1.
+- 2026-12-01 · (standing rule) Sent only 08:00-20:00 CET; a number that arrives at night waits until 08:00.
+- 2026-12-01 · (decided by Trailbook) Build it so a second print partner (Bookvica, see print-partner) can plug in later; PrintHaus only for now.
+- 2026-12-01 · (Andrei, q54 «Да») Plan approved as proposed. Only new shipments after launch; no emails for orders already in transit. Tracking shown only in the email, not in the account (can offer later).
+- 2026-12-02 12:32 · (Andrei, call) The tracking email goes only for printed books, never for gift certificates. (mine) A shipment with only a certificate gets no email; a mixed order gets the email for the book; how certificates exist in the code is checked at checkpoint 1.
+- 2026-12-01 · Staging first with a test email to Andrei; production not before Mon 2026-12-07 (freeze) and only after his yes. Tests: Stripe test mode, fake addresses, no customer data.
+
+## Facts
+- PrintHaus API integration live since 2026-06-15 (closed/print-api-integration): orders go to print only after Stripe confirms payment; failed calls retried 3 times, then Andrei is alerted.
+- Postmark is the email provider (EU data region) since 2026-11-20; sender of onboarding is 'Andrei from Trailbook', replies to Andrei's inbox.
+- Delivery promise: 7-10 working days total; PrintHaus production 3-4 working days.
+- Unknown, for the sub-agent: does PrintHaus push the number (webhook) or must we poll; carriers and tracking link format; does the code already store it; can one order have several numbers.
+
+## Notes from Andrei
+- 2026-12-02 12:32 (call): «Письмо с трекингом пусть уходит только по печатным книгам, по подарочным сертификатам не надо.»
+- 2026-12-01 14:40: «Письмо с трек-номером отправляй, когда посылку передали перевозчику, а не когда создали наклейку.»
+- 2026-12-01 13:50: «Хочу, чтобы после заказа человеку приходило письмо с трек-номером доставки. Типография отдаёт трек-номер через API.»
+
+## Sub-agent
+None yet. Brief ready to send:
+
+---
+Goal: when PrintHaus returns a delivery tracking number for a Trailbook order, the customer gets one email with it.
+
+Context: Trailbook turns a hike's GPS track, photos and voice notes into a printed photo book. Stack: Next.js, Node API, Postgres, Stripe, Postmark (EU data region), PrintHaus print API (paid orders go to print after Stripe confirms payment; failed PrintHaus calls are retried 3 times, then Andrei is alerted). Interface RU and EN. Customers mostly in the EU.
+
+Decided by Andrei (2026-12-01):
+- One email per new shipment. No emails for orders already shipped or delivered before launch.
+- Only for printed books. Gift certificates never get a tracking email. If an order has a book and a certificate, the email is about the book. At checkpoint 1 tell me how gift certificates exist in the code (digital, printed card, shipped by PrintHaus or not).
+- Send it when the parcel has been handed to the carrier, not when the shipping label is created. Find out whether PrintHaus reports that moment (a status or event); if it only gives the number at label creation, do not build a workaround and do not sign up for any carrier API: report the options at checkpoint 1.
+- Content: tracking number, carrier tracking link, what is in the order. Tracking only in the email, not on the account page.
+- Language: the customer's interface language (RU/EN). Tone like the new onboarding series: warm and plain, as if Andrei writes to a friend. RU «на ты», «Привет, {имя},», no «здравствуйте», «уважаемый», «вы». EN "Hi {name},", contractions, no "Dear". No exclamation marks, no hype words.
+- Send only between 08:00 and 20:00 CET (Europe/Berlin local time); a number that arrives outside that window is held until 08:00.
+- Never send twice for the same shipment, even if PrintHaus repeats the number or the webhook.
+- Only PrintHaus now, but keep it easy to add a second print partner later (one is in trial).
+
+Constraints:
+- Production freeze until Monday 2026-12-07: no deploys, no production config, no changes in production PrintHaus or Postmark settings. Staging is fine.
+- Never email real customers. Staging test emails only to Andrei's own address (ask me if you don't know it). Test data: Stripe test mode, fake names and addresses, no customer photos, tracks or data.
+- Work and commit in your own branch. No push to shared branches, no PR, no deploy without my go (I ask Andrei).
+- No code comments. No AI attribution anywhere.
+
+Checkpoints, report each to me and wait where marked:
+1. Before building (wait for my OK): how PrintHaus delivers the number (webhook or polling, fields, carriers, link format, can one order get several numbers), and whether and how it tells us the parcel was handed to the carrier, what already exists in the code, your plan.
+2. Email texts RU and EN verbatim: subject, preheader, body.
+3. Done: branch and commit hash; tests and what each checks (including no duplicates and the night hold); staging proof: the test email sent to Andrei (Postmark message id and a screenshot of the rendered email).
+---

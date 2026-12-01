@@ -1,0 +1,497 @@
+# Crew v0: architecture and contracts
+
+Read `SPEC.md` first (product intent). This file is the technical contract every implementer follows. If something here conflicts with SPEC.md, this file wins for implementation details; if something is missing, ask the coordinator instead of guessing.
+
+## 0. Ground rules for all code
+
+- Node 22 (installed through mise). Server code is TypeScript run directly by Node's built-in type stripping: **erasable syntax only** (no `enum`, no `namespace`, no constructor parameter properties, no decorators), relative imports with the `.ts` extension, ESM (`"type": "module"`).
+- No code comments at all (Andrei's rule). No AI attribution anywhere.
+- One `package.json` at the repository root for server, CLI, web and tests. Do not add dependencies without a real need; if you add one, say so in your report.
+- `node:sqlite` (`DatabaseSync`) for all SQLite access. Run Node with `--no-warnings` to hide its experimental warning.
+- Secrets are never printed, logged or written into the repo. The ElevenLabs key is read at runtime from `ELEVENLABS_API_KEY` or `~/.recapp/elevenlabs.key`.
+- Tests: `node --test` files under `test/` (server, CLI). Browser end-to-end tests with Playwright under `test/e2e/` (Playwright's Chromium is already in `~/.cache/ms-playwright`).
+- Never touch the T3 service, its database (read-only access only), ufw, Tailscale, sshd. Never kill processes you did not start. Check a port with `ss -ltnp` before listening on it.
+
+## 1. Shape
+
+```
+Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, port 4830)
+                                                   │  reads T3 state: ~/.t3/userdata/statev2.sqlite (read-only, polling)
+                                                   │  writes through T3 CLI: t3 thread start / t3 thread send
+                                                   │  ElevenLabs: speech-to-text, text-to-speech
+                                                   ▼
+                                          T3 Code (service, port 3773)
+                                                   │ runs Claude Code sessions ("threads")
+                         ┌─────────────────────────┴──────────────────────────┐
+                 super agent thread (one current per agent)          sub-agent threads (worktrees)
+                 cwd = the area's existing T3 project root           started by Crew on the super agent's request
+                 talks to Crew through the `crew` CLI (Bash)          never talk to Andrei; their turn-end text is
+                                                                      forwarded by Crew to their super agent
+```
+
+- **Super agents** are permanent. Each has a folder `~/crew/agents/<id>/` (outside every repository) with `RULES.md` (identity + shared rules, rendered by Crew) and `memory/`. Its Claude session is a T3 thread in the area's existing T3 project (HeartBit, recapp, RVN). The thread is disposable: when the context is refreshed, Crew starts a new thread whose first message rebuilds the context from the rules, the memory files and the recent chat.
+- **Sub-agents** are T3 threads started by Crew in the area's project, in a new git worktree where the project is a git repository.
+- **Crew server** is the glue: it owns the chat history Andrei sees, routes his messages to the right thread, detects when threads finish turns, forwards sub-agent results to the super agent, runs calls, refreshes contexts and runs the watchdog.
+
+## 2. Repository layout
+
+```
+package.json              scripts: start, dev, build, test, test:e2e, typecheck
+tsconfig.json
+config/agents.json        the super agents
+agents/SHARED.md          rules every super agent follows (rendered into RULES.md)
+agents/SUBAGENT.md        preamble prepended to every sub-agent brief
+agents/<id>.md            identity of one super agent
+server/main.ts            entry point
+server/config.ts          env and paths
+server/store.ts           Crew database
+server/t3/read.ts         read-only queries on T3's database
+server/t3/cli.ts          T3 CLI wrapper
+server/t3/fake.ts         in-memory fake T3 (same interface) for tests and UI development
+server/agents.ts          super agent registry, folders, outbox delivery, bootstrap, drops and keep-alive
+server/context.ts         the pure decision: keep-alive, checkpoint, prepare or drop
+server/protocol.ts        header time stamps, the topic line, Crew's own messages
+server/subagents.ts       sub-agent start, send, list
+server/supervisor.ts      polling loop: run completion, forwarding, statuses
+server/watchdog.ts        30-minute health pass
+server/api.ts             HTTP API used by the `crew` CLI
+server/ws.ts              browser WebSocket protocol
+server/http.ts            HTTP server: static web build, /healthz, /api, /ws upgrade
+server/voice/provider.ts  VoiceProvider interface, ElevenLabs implementation, fake implementation
+server/voice/call.ts      CallManager
+cli/crew.ts               the `crew` command (symlinked to ~/.local/bin/crew)
+web/                      Vite + React + TypeScript single-page app (vite root = web/)
+web/src/audio/            browser audio: VAD capture, WAV encoding, playback queue, ringtone, voice-message recorder
+deploy/crew.service       systemd user unit
+test/                     node --test tests
+test/e2e/                 Playwright tests
+```
+
+## 3. Configuration
+
+`server/config.ts` exports one object built from env with these defaults:
+
+| Key | Env | Default |
+|---|---|---|
+| home | `CREW_HOME` | `~/crew` |
+| host | `CREW_HOST` | `0.0.0.0` |
+| port | `CREW_PORT` | `4830` |
+| t3Bin | `T3_BIN` | `/home/orchestrator/.t3/runtime/versions/0.1.10/t3` |
+| t3Db | `T3_DB` | `~/.t3/userdata/statev2.sqlite` |
+| t3Mode | `CREW_T3` | `real` (`fake` = in-memory fake T3) |
+| voiceMode | `CREW_VOICE` | `elevenlabs` (`fake` = fake provider) |
+| voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (the voice Andrei chose for RECAPP) |
+| ttsModel | `CREW_TTS_MODEL` | `eleven_flash_v2_5` |
+| sttModel | `CREW_STT_MODEL` | `scribe_v3` |
+| pollMs | `CREW_POLL_MS` | `1500` |
+| capTokens | `CREW_CAP_TOKENS` | `180000`: a context this large is refreshed even while warm (after a prepare turn) |
+| idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `100000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
+| keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
+| keepAliveEveryMs | `CREW_KEEPALIVE_MS` | `3000000` (50 min between keep-alive messages; must stay below the cache lifetime) |
+| tailMessages | `CREW_TAIL` | `6` chat messages pasted into a bootstrap |
+| timezone | `CREW_TZ` | `UTC` (time zone of the stamps in header lines; an unknown zone falls back to UTC) |
+| quietHours | `CREW_QUIET_HOURS` | empty; e.g. `23-07` in `timezone`: no keep-alive in these hours |
+| watchdogMs | `CREW_WATCHDOG_MS` | `1800000` |
+| agentsFile | `CREW_AGENTS` | `config/agents.json` in the repo |
+
+`config/agents.json`:
+
+```json
+[
+  { "id": "heartbit", "name": "HeartBit", "projectRoot": "/home/orchestrator/projects/heartbit", "identity": "agents/heartbit.md", "worktrees": true },
+  { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "agents/recapp.md", "worktrees": true },
+  { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "agents/rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"] }
+]
+```
+
+`connectors` (optional) lists the claude.ai connectors the agent's project keeps. Claude Code switches connectors per project folder only, so on every start Crew writes `deniedMcpServers` entries `claude.ai <name>` for the other known connectors (`server/connectors.ts`) into `<projectRoot>/.claude/settings.local.json`, keeping every other key and entry, and adds that file to the repository's `.git/info/exclude`. Without `connectors` Crew removes the entries it wrote. Every thread in that project folder gets the same set, Andrei's own included.
+
+Files under `CREW_HOME`: `crew.sqlite`, `cli-token` (random, mode 600, created on first start), `agents/<id>/RULES.md`, `agents/<id>/memory/` with `index.md`, `decisions.md`, `log.md`, `tasks/`, `closed/`, and `audio-cache/`.
+
+Memory files are created on the first start when missing and never overwritten: `index.md` with the headings `# Index`, `## Standing rules`, `## Open tasks`, `## Now`, `## Where the rest is` and under the last one the line "tasks/<slug>.md: one open task each. closed/<slug>.md: closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole area."; `decisions.md` and `log.md` with a heading only. v0 files (`handoff.md`, `tasks.md`, `notes.md`) are left in place; while any of them exists, every bootstrap carries the line "Old memory files handoff.md, tasks.md, notes.md, decisions.md, log.md are in the folder: move their content into the new layout in this turn, then delete handoff.md, tasks.md and notes.md." The cache lifetime is not configured: it is read from T3 (section 4).
+
+## 4. T3 adapter
+
+One interface, two implementations (`server/t3/read.ts` + `server/t3/cli.ts` combined behind it, and `server/t3/fake.ts`).
+
+```ts
+type RunStatus = "queued" | "starting" | "running" | "completed" | "failed" | "interrupted" | "cancelled" | "rolled_back" | string;
+type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
+type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean };
+type T3Thread = { threadId: string; projectId: string; title: string; model: string; worktreePath: string | null; branch: string | null; link: string };
+interface T3 {
+  thread(threadId: string): T3Thread | null;
+  runs(threadId: string, afterOrdinal?: number): T3Run[];
+  latestRun(threadId: string): T3Run | null;
+  messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
+  finalAssistantText(runId: string): string | null;
+  contextTokens(threadId: string): { used: number; max: number } | null;
+  cacheExpiresAt(threadId: string): string | null;
+  lastActivity(threadId: string): { at: string; text: string } | null;
+  pendingRequests(threadId: string): { id: string; kind: string; createdAt: string; payload: unknown }[];
+  projectIdForRoot(root: string): string | null;
+  startThread(input: { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string }): Promise<{ threadId: string; runId: string; link: string }>;
+  send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
+}
+```
+
+Facts verified on claude-box on 2026-12-01 (T3 0.1.10):
+
+- Read-only open works while T3 runs: `new DatabaseSync(path, { readOnly: true })`. Open once, keep open, query on every poll. Never write.
+- Tables: `orchestration_v2_projection_threads` (thread_id, project_id, title, payload_json with `modelSelection`, `worktreePath`, `branch`, `lineage.parentThreadId`), `orchestration_v2_projection_runs` (run_id, thread_id, ordinal, status, requested_at, completed_at), `orchestration_v2_projection_messages` (message_id, thread_id, run_id, role, streaming, created_at, payload_json with `text`), `orchestration_v2_projection_provider_turns` (thread_id, ordinal, status, payload_json with `tokenUsage: { usedTokens, maxTokens }` = current context size), `orchestration_v2_projection_runtime_requests` (thread_id, kind `command`/`user_input`, status, payload_json), `projection_projects` (project_id, title, workspace_root, deleted_at).
+- Run statuses seen: completed, failed, interrupted, cancelled, rolled_back, running. Treat anything not terminal as active.
+- The final answer of a turn is the last `assistant` message with that `run_id` (earlier assistant messages in the same run are narration and must be ignored).
+- Thread link: `https://app.t3.codes/threads/<environment-id>/<encodeURIComponent(threadId)>`, environment id in `~/.t3/userdata/environment-id`. `t3 thread send --json` also returns `link`.
+- CLI: `t3 thread start <projectRoot> - --title <t> --json [--model <slug>] [--worktree <base> --branch <name>]` with the message on stdin, returns `{threadId, runId, status, ...}` (without `--wait` it returns at once). `t3 thread send <threadId> - --json` (message on stdin) returns `{threadId, link, messageId, runId, status, delivery}`; a busy thread gets the message as its next turn. Each CLI call costs about 1.8 s of CPU, so the CLI is used only to write, never to poll.
+- Threads started this way run Claude Opus 5.5 with effort `xhigh` and runtime mode `full-access` by default. Model slugs: `claude-opus-5-5`, `claude-fable-5-2`.
+- CLAUDE.md `@imports` of files outside the project are not loaded in T3 threads, which is why rules are delivered in the bootstrap message.
+- Inside a T3 thread the env var `T3CODE_THREAD_ID` holds the thread id, and `~/.local/bin` is on `PATH`.
+- `cacheExpiresAt()` returns `tokenUsage.promptCacheExpiresAt` of the thread's latest provider turn (the cache lifetime is one hour, `promptCacheTtlMs` 3 600 000). T3 stops a thread's Claude process after 30 idle minutes; the next message restarts it and the cache survives. An archived thread rejects `t3 thread send`; T3 0.1.10 has no CLI command for archiving.
+- Implementation extras used by Crew: `thread()` also returns `createdAt`, `archivedAt`, `deletedAt`; `runUserText(runId)`, `runActivity(runId)` (newest reasoning or assistant turn item of a run), `interruptReason(runId)`, `findThread({ projectRoot, title, since })`.
+
+The fake T3 keeps threads, runs and messages in memory, accepts `startThread`/`send`, and lets tests script replies: `fake.reply(threadId, text, status?)` completes the oldest active run with that final text; `fake.autoReply = (threadId, userText) => string | null` answers automatically after a short delay. In `CREW_T3=fake` mode the server uses it with an autoReply that echoes a plausible answer, so the UI can be developed without Claude.
+
+## 5. Crew store (`CREW_HOME/crew.sqlite`)
+
+```sql
+agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT,
+       read_message_id INTEGER, stale INTEGER, last_real_turn_at TEXT, last_andrei_at TEXT, last_keepalive_at TEXT)
+agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT)
+messages(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, role TEXT, kind TEXT, body_json TEXT, created_at TEXT, updated_at TEXT, topic TEXT)
+sends(run_id TEXT PRIMARY KEY, agent_id TEXT, thread_id TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT)
+subagents(thread_id TEXT PRIMARY KEY, agent_id TEXT, title TEXT, project_root TEXT, branch TEXT, link TEXT, model TEXT, state TEXT, created_at TEXT, updated_at TEXT, last_run_id TEXT, last_run_status TEXT, last_handled_run_id TEXT, activity_text TEXT, activity_at TEXT, watchdog_json TEXT, task TEXT, alias TEXT)
+subagent_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, thread_id TEXT, kind TEXT, payload_json TEXT, created_at TEXT)
+outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT, thread_id TEXT, first_attempt_at TEXT, attempts INTEGER)
+processed_runs(run_id TEXT PRIMARY KEY, thread_id TEXT, handled_at TEXT)
+events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, agent_id TEXT, detail_json TEXT)
+client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEXT, created_at TEXT)
+```
+
+- `agents.stale = 1`: the current thread must not be used again; the next input starts a new thread. `prepare_run_id` holds the run of a checkpoint or prepare turn in flight; `reset_reason` the reason of the last drop or reset request. `last_real_turn_at`: completion time of the last run on the current thread whose source is not `keepalive`. `last_andrei_at`: when a message of Andrei (text, voice, call utterance, answer) was last queued for the agent. `last_nightly_date` is no longer used.
+- `messages.topic`: the slug from the topic line (section 7), or NULL.
+- `subagents.state`: `active`, `queued` (started by `crew sub start` while three were running; its id is a placeholder `pending-…` until it starts, then the row takes the real thread id and keeps the placeholder in `alias`), `done`, `stopped`. `subagents.task`: the `--task` slug.
+- `subagent_queue.kind`: `start` (payload: the whole prepared start input; `thread_id` = the placeholder) or `send` (payload `{ text }`).
+- `outbox`: every message to a super agent goes through it (section 8.5); `thread_id`, `first_attempt_at`, `attempts` track a failed delivery so a retry can tell whether the first attempt reached T3.
+- `sends.source`: `andrei-text`, `andrei-voice`, `andrei-call`, `answer`, `subagent-event`, `watchdog`, `call-control`, `checkpoint`, `prepare`, `keepalive`, `other`. A bootstrap run gets the source of the input it carries (payload `bootstrap: true`).
+
+Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
+
+- `text`: `{ text, via: "text" | "voice" | "call" | "event", language?, clientId?, urgent? }`
+- `question`: `{ questionId, task, context, question, options: string[], recommendation, ifNoAnswer, urgent, status: "open" | "answered", answer?: string, answeredAt?, closedBy?: "card" | "chat", clientId? }`
+- `call`: `{ callId, direction: "in" | "out", status: "ringing" | "active" | "ended" | "missed" | "declined", reason?, startedAt, endedAt?, transcript: { who: "andrei" | "agent", text, at }[] }`
+- `notice`: `{ text, clientId?, t3Request?: { kind, link } }` (system lines such as "context refreshed from memory", "sub-agent started"; `clientId` when it answers a failed voice message, `t3Request` when the agent is blocked in T3)
+
+`events` is an append-only log of what Crew did (drops, checkpoints, keep-alives, watchdog findings, forwards, errors), used for the morning report and debugging. Kind `forwarded` (one row per sub-agent event or watchdog finding queued for an agent, with a one-line summary) feeds "What reached you since Andrei's last message" in the bootstrap.
+
+## 6. Super agent input protocol (Crew → super agent thread)
+
+Every message Crew sends to a super agent starts with one header line in square brackets. Every header that carries Andrei's words or an event gets a time stamp as its last field, in `timezone`, formatted `EEE yyyy-MM-dd HH:mm` (the time the input was queued):
+
+- `[Andrei · text · Tue 2026-12-01 09:14]`, `[Andrei · voice message · …]` then the text.
+- `[Andrei · call · …]` then what he said (the first utterance of a call is prefixed with the line `(he just called you)`, an utterance that interrupted the agent with `(he interrupted your previous answer)`), then the line `(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)`. Crew greets him itself when he calls; there is no `[Andrei · call started]` message.
+- `[Andrei · answer · question <questionId> · task «<task>» · …]` then his answer. A tap on "Да" is sent as `Да — принимаю рекомендацию: <recommendation>`.
+- `[Andrei · call ended · …]` (asks it to record the decisions of the call in memory and reply `(silent)`; the only moment memory is written for a call), `[Andrei · declined the call · …]`, `[Andrei · missed the call · …]`.
+- `[Sub-agent <threadId> «<title>» · turn ended · <status> · …]` then the sub-agent's final text (or `(no text)`); `· blocked on a T3 prompt · …`, `· thread archived · …` and similar events of a sub-agent use the same form.
+- `[Watchdog · …]` then the findings, one line each.
+- `[<from> · re <id> · …]` then a text another local tool handed over with `POST /api/notify` (source `external`; for example `[RVN orchestrator · re vw-311 · …]` from the RVN bridge `rvn-tg`). `from` may not start with `Andrei`, `Crew`, `Sub-agent` or `Watchdog`, and body lines that would look like such headers are quoted with `> `.
+- `[Crew · new context · <time>]`: the bootstrap (section 8.1).
+- `[Crew · checkpoint]` then `The conversation has paused and this context is about to be dropped. Bring the task files and index.md up to date with anything that is not in them yet, then reply (silent).` and `Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.`
+- `[Crew · prepare for context refresh]` then `Bring every memory file up to date and reply (silent).` and the same archive line. Used for the size cap only.
+- `[Crew · keepalive]` then `Nothing happened. Reply (silent) and do nothing else.`
+
+Several events (sources `subagent-event`, `watchdog`, `external`) that wait for the same agent are delivered as one message: their texts, each with its own header, separated by a blank line (section 8.5). During a call they go out with Andrei's next words instead: his utterance, then the line `[Crew · arrived during the call] Answer him first; if one of these says work is done, add one short spoken sentence about it.`, then the events (8.5).
+
+## 7. Super agent output protocol
+
+- The **final assistant text of every completed run** is the message to Andrei, stored as role `agent`, kind `text`. Narration earlier in the run is ignored.
+- Before anything else: if the text starts with a line matching `^\s*\[\[topic:\s*([^\]]+)\]\]\s*`, that line is removed and the slug kept. `(silent)` is tested after the removal; then nothing is shown.
+- The slug is stored in `messages.topic` for the message of Andrei that triggered the run (if any), the answered card (for an answer), the agent's final message, and every `crew say` and `crew ask` message created during that run. A run without a topic line uses the topic of the agent's previous run on the same thread. The slug is stored as written.
+- If the run was triggered by a call utterance (the `sends` row has `source = "andrei-call"`), the text without the topic line is also spoken in that call (the CallManager strips a topic line again before text-to-speech).
+- Runs with the sources `keepalive`, `checkpoint` and `prepare` are never shown (a text other than `(silent)` is logged as an event).
+- The `crew` CLI adds structured output during a turn (section 9): question cards, rings, sub-agents, drop requests.
+- A failed or interrupted run of a super agent produces a `notice` and is handled by the supervisor/watchdog; it is never shown as an agent message.
+
+## 8. Contexts: creation, drops, keep-alive
+
+### 8.1 Bootstrap
+
+A new context is created only when Crew has an input for the agent and the agent has no usable thread (`current_thread_id` is NULL, `stale = 1`, or the thread is archived, deleted or missing). The input can be a message of Andrei, an answer to a card, a call utterance, a call-control message, a sub-agent event or a watchdog finding. There is no bootstrap without an input: none at night, none at server start, none right after a drop. First start of an agent: render the folder, create the memory files, and do nothing else until the first input.
+
+The first message of the new thread:
+
+```
+[Crew · new context · <time>]
+<effort line: an Opus context is told to switch its thread to effort medium with t3_thread_configure>
+<archive line: when the replaced thread is not archived yet, it is named to be archived with t3_thread_organize>
+<full text of CREW_HOME/agents/<id>/RULES.md>
+
+## index.md, as it is now
+<content of memory/index.md>
+<the migration line, while v0 files exist (section 3)>
+## Sub-agents now
+<one line per sub-agent that is active or queued: id · title · state · running | idle, waits for a message | queued · task <slug> · link>
+## Open questions to Andrei
+<id · task · question>
+## What reached you since Andrei's last message
+<one line per sub-agent event or watchdog finding queued since agents.last_andrei_at (events of kind "forwarded"), "time · summary" with at most 260 characters of text, the newest 8, oldest first; "(nothing)" if none; inputs still waiting in the outbox, including the carried one, are not listed>
+## The last messages of your chat with Andrei
+<the last tailMessages messages as "time · Andrei|you: text", each cut at 700 characters, questions and calls summarised; notices, texts spoken in a call and messages still waiting in the outbox are left out>
+
+Now handle this message in this same turn:
+
+<the input, with its own header line>
+```
+
+- The carried input is the oldest deliverable outbox item (a run of waiting events is merged as in 8.5). The `sends` row of the first run gets the carried input's source, call id and payload, so the supervisor treats its final text exactly like the answer to that input; in a call it is spoken.
+- Title of the thread: `<Name> · Crew` (the same for every context; old threads are archived); model from `agents.model` (default `claude-opus-5-5`); recorded in `agent_threads`, `current_thread_id` switched, `stale = 0`, `notice` "Контекст обновлён из памяти". Inputs that arrive while the first run is active are sent to it with `send` as usual (T3 queues them as next turns).
+- If `t3 thread start` fails, the input stays queued and the start is retried after a minute with the same title; a thread with that title created by the failed call in the last 10 minutes is adopted instead of starting another.
+
+### 8.2 When a context is dropped
+
+A context is dropped by setting `stale = 1`; the thread itself is not touched (but see 8.4). Checked on every poll. Except for a gone thread, never while a run of that thread is active or a finished run is not processed yet, never while inputs wait in the outbox, never during an active call, never within 2 minutes of Andrei's last message:
+
+1. **Thread gone.** The thread is archived, deleted, or missing for more than 2 minutes after it became current: `stale = 1` at once.
+2. **Cold and large.** When `now ≥ last_real_turn_at + keepWarmMs` and `contextTokens().used ≥ idleDropTokens`: if `now ≥ cacheExpiresAt − 10 minutes` send `[Crew · checkpoint]` (source `checkpoint`) and remember its run in `prepare_run_id`; when that run ends, `stale = 1`. If the cache has already expired (or is unknown), `stale = 1` without a checkpoint.
+3. **Cold and small.** Same moment, `used < idleDropTokens`: nothing. The next input goes to the thread and pays for a cold cache once.
+4. **Size cap.** `used ≥ capTokens`: send `[Crew · prepare for context refresh]` (source `prepare`); when that run ends, `stale = 1`.
+5. **`crew reset --reason`**: `stale = 1` once the run has ended (guards above).
+6. **Two failed runs in a row** on the current thread (keep-alive runs not counted): `stale = 1`.
+
+There is no nightly refresh. If `last_real_turn_at` is unknown, the completion of the thread's last run is used.
+
+### 8.3 Keep-alive
+
+While `now < last_real_turn_at + keepWarmMs`, outside `quietHours`, with the cache still alive, the thread idle, no input waiting and no call active: when `now ≥ (completion of the thread's last run) + keepAliveEveryMs`, send `[Crew · keepalive]` (source `keepalive`) and record `last_keepalive_at`. A keep-alive is not a real turn: it does not move `last_real_turn_at`, so the window ends `keepWarmMs` after the last message of Andrei or the last sub-agent event. Its final text is never shown; a failed keep-alive is ignored.
+
+### 8.4 The old thread
+
+The checkpoint and prepare messages end with the line asking the agent to archive its own thread with the T3 tool `t3_thread_organize`. The process dies before the turn ends, so T3 reports that run as `failed`; any end of a checkpoint or prepare run sets `stale = 1`, and a failed one on a thread whose `archived_at` is set is logged as archived, not reported as an error. While a checkpoint or prepare run is in flight, every input for that agent is held in the outbox and delivered to the new thread once `stale = 1`: nothing is sent to a thread that is about to archive itself.
+
+### 8.5 Delivery to a super agent
+
+Every message to a super agent goes through the `outbox`, one at a time per agent and in order (a chain per agent; one `t3 thread send` in flight per thread). Header time stamps are added when an input is queued. Events (sources `subagent-event`, `watchdog`, `external`) are held while a `[Andrei · call ended]` message waits or its run has not completed yet, and while the agent's thread has an active run; then all consecutive waiting events are delivered as one message (sources merged; payload `batch` lists the outbox ids). While a call with that agent is active, the events queued before Andrei's next utterance go out in one unit with it (source `andrei-call`, its call id, `payload.text` the whole text, so a resend repeats all of it); if that send is dropped, only his words are dropped and the events stay queued. Andrei's words are never held, except during a checkpoint or prepare run (8.4). A failed `send` keeps the item in the outbox (it counts as queued) and is retried every 30 s; before a retry Crew checks whether a user message with the same text already reached the thread since the first attempt. Checkpoint, prepare and keep-alive messages never go into the outbox: they are sent only when it is empty.
+
+### 8.6 RULES.md
+
+`RULES.md` is rendered from `agents/SHARED.md` + `agents/<id>.md` with placeholders `{{name}}`, `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}` replaced. It is re-rendered on every server start and pasted into every bootstrap.
+
+## 9. The `crew` CLI (used by super agents through Bash)
+
+`cli/crew.ts` (shebang `#!/usr/bin/env -S node --no-warnings`), talks to `http://127.0.0.1:<port>/api/cli/<command>` with `Authorization: Bearer <CREW_HOME/cli-token>` and `X-Crew-Thread: $T3CODE_THREAD_ID`. The server maps the thread id to its super agent (current or past thread of that agent) and rejects unknown callers. Exit code 0 on success, 1 with a one-line error on failure. Output is short plain text meant for an agent.
+
+| Command | What it does |
+|---|---|
+| `crew say <text>` or `crew say -` | Posts a chat message to Andrei right now (mid-turn). Filed under the topic of the run. |
+| `crew ask` (JSON on stdin) | Question card. JSON: `{ task, context, question, options?: string[], recommendation, ifNoAnswer, urgent?: boolean }`. Prints the question id (`q12`). Notification to Andrei. |
+| `crew close <questionId> --answer <text>` | Marks an open card as answered in conversation (`status: "answered"`, `answer`, `answeredAt`, `closedBy: "chat"`) and broadcasts it. Prints `<id> closed`. A one-line error for an unknown or already answered id, or without `--answer`. |
+| `crew call --reason <text>` | Rings Andrei (incoming call in the browser). Prints the call id. Only for blocked work or urgent matters. |
+| `crew sub start --title <t> --task <slug> [--model opus\|fable] [--no-worktree] [--base <ref>]` (brief on stdin) | Starts a sub-agent thread in this agent's project root with `agents/SUBAGENT.md` + brief; worktree by default when the agent's config has `worktrees: true` (base = the branch currently checked out in the project root unless `--base`; branch `crew/<agentId>/<slug>-<4 random chars>`). Prints `<threadId> <link>`. If three sub-agents of this agent are running, it is queued: prints `<id> queued (3 sub-agents are running)` and starts when a slot frees (section 10). `--task` is stored and shown in `sub list`, `status` and the bootstrap. |
+| `crew sub send <id> <text>` / `-` | If the target is running, or fewer than three are running, delivers it now (T3 queues it behind an active run): prints `delivered to <id>`. Otherwise queues it: `queued for <id> (3 sub-agents are running)`. Never fails because sub-agents are busy. |
+| `crew sub list` | One line per sub-agent: id, state, running / idle, waits for a message / queued, task, last activity, title. |
+| `crew sub show <id> [--messages N]` | The sub-agent's latest messages (default 6), each cut at 1500 chars. |
+| `crew sub done <id>` / `crew sub stop <id>` | Marks it done or stopped (Crew stops forwarding, drops its queued rows, the watchdog ignores it). Interrupting a running sub-agent is done with the T3 tool `t3_thread_interrupt`. Crew does not archive the thread: the rules tell the agent to archive it right after with the T3 tool `t3_thread_organize` (action `archive`, threadId = the sub-agent id). An archived thread of a done or stopped sub-agent sends no event; one of an active sub-agent is reported as gone (section 10). |
+| `crew recall <slug> [--messages N]` | The last N (default 12, at most 50) chat messages of this agent with `messages.topic = <slug>`, oldest first, as `time · Andrei|you: text`, each cut at 1500 characters; `no chat messages filed under "<slug>"` when there are none. |
+| `crew model opus\|fable` | Records the model for this agent's future threads (and the agent switches its current thread itself with the T3 tool `t3_thread_configure`). |
+| `crew reset --reason <text>` | Drops this context after the run (`stale = 1`); the next input starts a new one. Reserved by the rules for a context that has gone wrong. |
+| `crew status` | Status and model, the line `context: <used> tokens (cap <capTokens>)`, open questions, sub-agents, and whether a drop is pending. |
+
+The API is the same set of endpoints, JSON in and out, under `/api/cli/`.
+
+`crew notify <agent> [--from <name>] [--re <id>] <text>|-` is the one command for local tools outside agent threads: it needs only the token, no `X-Crew-Thread`, and calls `POST /api/notify` with `{ agent, from, re, text }` (text at most 8000 characters). The server queues an `external` event for that agent (section 6).
+
+## 10. Supervisor (`server/supervisor.ts`)
+
+Every `pollMs`:
+
+1. For each super agent's current thread and each sub-agent with state `active`: read runs newer than the last handled one. For every run that reached a terminal status and is not in `processed_runs`, handle it once and record it. T3's own `/compact` runs (user message exactly `/compact`, or interrupted with "Skipped compaction") are marked processed without anything else. A read error inside a handler leaves the run unprocessed for the next poll.
+2. Super agent run completed: look up `sends` by run id for the source. Apply section 7 (topic line, `(silent)`, topic filing). For `andrei-call` hand the text to the CallManager. `keepalive`, `checkpoint`, `prepare`: never shown; a checkpoint or prepare run that ended (in any status) sets `stale = 1`. Every terminal run except `keepalive` sets `last_real_turn_at`. Failed: `notice`. Interrupted without an interrupt request, or cancelled, when the source was Andrei's message: re-send that message once.
+3. Sub-agent run completed or failed: forward `[Sub-agent …]` with the final text to the super agent (source `subagent-event`, with a one-line summary for 8.1), update the sub-agent row. Interrupted: re-send `[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.` to the sub-agent once per run (recorded before sending), log an event. A sub-agent whose thread is archived, deleted or missing is set to `stopped` and its super agent gets one message.
+4. Pending runtime requests on a sub-agent: forward once per request id. On a super agent's own thread: a notice with `t3Request` and the status `waiting-for-you`.
+5. Section 8.2 and 8.3 (drops, checkpoints, keep-alive) for every agent, after its runs are handled.
+6. **Sub-agent cap.** A sub-agent is running while its latest T3 run is not terminal. Per agent: queued `send` rows whose target is running are delivered at once; then, while fewer than three are running, the oldest executable row is executed: a `start` starts the thread (the placeholder row takes the real thread id, its alias keeps the placeholder), a `send` delivers every queued `send` row for that sub-agent as one message, in order, separated by blank lines.
+7. Update view state (agent status, sub-agent run status, activity line = first line of the newest reasoning or assistant turn item of the active run, context tokens) and broadcast changes over the WebSocket.
+
+On startup the supervisor marks every already-terminal run as processed **except** runs that ended after the last time Crew was running (store `events` row `kind = "heartbeat"` every minute and use the last one) or after this process started, so a restart neither replays history nor loses what happened while Crew was down.
+
+Agent status for the UI: `waiting-for-you` if it has open questions, a pending T3 request on its own thread, or a ringing/missed call not yet seen; else `working` if its thread or any active sub-agent has an active run; else `refreshing` while a new context is being started; else `error` if starting one keeps failing; else `idle`.
+
+## 11. Watchdog (`server/watchdog.ts`)
+
+Runs at startup and every `watchdogMs` (30 minutes). For each active sub-agent:
+
+- Last run interrupted and not resumed: resume as in 10.3.
+- Last run failed: tell the super agent (`[Watchdog] …`).
+- Run active but no new assistant message for 40 minutes or more: tell the super agent it may be stuck.
+- No active run for 60 minutes or more and not marked done: tell the super agent it is idle and ask it to nudge it, close it, or leave it if it waits for Andrei.
+
+A repeated finding backs off: 3 hours, then 12 hours, then every 24 hours, and starts over once the condition clears (`watchdog_json`). For super agents the watchdog also runs section 8.2. Findings go to the super agent as one `[Watchdog · …]` message and are held like sub-agent events (section 8.5). If the T3 database cannot be read or the CLI fails, broadcast a banner. Every pass writes an `events` row with what it found.
+
+## 12. Voice (`server/voice/`)
+
+```ts
+interface VoiceProvider {
+  transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>;
+  speak(text: string, language: string | null): Promise<Buffer>;
+}
+```
+
+- ElevenLabs implementation: read `~/.t3/projects/talkable/src/voice/elevenlabs.ts` and `config.ts` for the exact API usage RECAPP already uses. Speech-to-text: model `scribe_v3`. Text-to-speech: model `eleven_flash_v2_5`, voice `CREW_VOICE_ID`, mp3 output, `language_code` passed when known.
+- Fake implementation: `transcribe` returns `{ text: "тестовая фраза", language: "ru" }` (or, if the audio buffer starts with the ASCII bytes `FAKE:`, the text after it); `speak` returns a short valid silent mp3.
+- Filler phrases ("Секунду, смотрю." / "One moment, let me check.") are off by default since 2026-12-01 (Andrei found them annoying; `fillerDelayMs` 0); when enabled they are synthesised once and cached in `CREW_HOME/audio-cache/` keyed by a hash of voice, model and text.
+
+`CallManager` (`server/voice/call.ts`), constructed with `{ voice, store, sendToAgent(agentId, text, source, callId), broadcast(json), sendAudio(callId, json, bytes) }`:
+
+- `start(agentId)` (Andrei calls): creates a `call` message (direction `in`, status `active`) and plays a short local greeting; nothing is sent to the agent until his first utterance, which carries the line `(he just called you)`.
+- `ring(agentId, reason)` (from `crew call`): `call` message direction `out`, status `ringing`, browser notification and ringtone; after 60 s without an answer → `missed`, the reason becomes an urgent question-less text message, and the agent gets `[Andrei · missed the call]`. `accept` → `active`, the reason is spoken at once, then the call continues normally. `decline` → `declined`, the agent gets `[Andrei · declined the call]`.
+- `utterance(callId, audio, mime)`: transcribe; ignore empty or one-character results; append to the transcript; send `[Andrei · call]` with source `andrei-call`; phase `thinking`; if `fillerDelayMs` > 0 and no reply within it, play the filler in the detected language; when the supervisor hands over the final text, phase `speaking`, split into sentences, synthesise each and send as audio frames in order, append to the transcript, phase `listening` after the last frame.
+- `bargeIn(callId)`: drop audio not yet sent for that call and tell the client to stop playback.
+- `end(callId)`: status `ended`, transcript saved, agent gets `[Andrei · call ended]`.
+- Voice messages (not calls): `transcribe` and then they are handled like a text message with `via: "voice"` and header `[Andrei · voice message]`.
+
+### 12.1 Exact exports (the seam between the core server and the voice code)
+
+`server/voice/provider.ts`:
+
+```ts
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; sttModel: string; home: string };
+export interface VoiceProvider { transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>; speak(text: string, language: string | null): Promise<Buffer> }
+export function createVoiceProvider(cfg: VoiceConfig): VoiceProvider;
+export function fillerPhrase(language: string | null): string;
+export function splitSentences(text: string): string[];
+```
+
+`server/voice/call.ts`:
+
+```ts
+export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+export type CallDeps = {
+  voice: VoiceProvider;
+  home: string;
+  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string): Promise<void>;
+  saveCall(call: CallView): void;
+  postMissedReason(agentId: string, reason: string): void;
+  broadcast(msg: object): void;
+  sendAudio(callId: string, header: { t: "call.audio"; callId: string; seq: number; mime: string }, bytes: Buffer): void;
+  now?(): Date;
+  ringTimeoutMs?: number;
+  fillerDelayMs?: number;
+};
+export class CallManager {
+  constructor(deps: CallDeps);
+  start(agentId: string): CallView;
+  ring(agentId: string, reason: string): CallView;
+  accept(callId: string): Promise<void>;
+  decline(callId: string): void;
+  end(callId: string): void;
+  utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
+  bargeIn(callId: string): void;
+  agentReply(callId: string, text: string): Promise<void>;
+  activeCall(agentId: string): CallView | null;
+  get(callId: string): CallView | null;
+}
+```
+
+`saveCall` is implemented by the core: it creates or updates the `call` message (the call id is the string form used in `body.callId`) and broadcasts `{ t: "message" }` and `{ t: "call" }`. The CallManager broadcasts `call.phase` and `call.stopAudio` itself and sends audio through `sendAudio`. The core's supervisor calls `agentReply(callId, text)` when a run with source `andrei-call` completes (also for `(silent)`, which then speaks nothing and returns to `listening`).
+
+## 13. Browser WebSocket protocol (`/ws`)
+
+JSON text frames; audio travels as one binary frame immediately after the JSON frame that announces it.
+
+Server → browser:
+
+- `{ t: "snapshot", agents: AgentView[], messages: Record<agentId, Message[]> }` on connect (last 200 messages per agent).
+- `{ t: "agent", agent: AgentView }`
+- `{ t: "message", message: Message }` (new, or updated with the same id)
+- `{ t: "call", call: CallView }`
+- `{ t: "call.phase", callId, phase: "listening" | "thinking" | "speaking" }`
+- `{ t: "call.audio", callId, seq, mime: "audio/mpeg" }` + binary frame
+- `{ t: "call.stopAudio", callId }`
+- `{ t: "banner", level: "info" | "error", text }` (`text: ""` clears it)
+
+Browser → server:
+
+- `{ t: "send", agentId, text }`
+- `{ t: "answer", agentId, questionId, value }` (`value` = `"yes"` for the recommendation, an option text, or free text)
+- `{ t: "voice.message", agentId, mime }` + binary frame
+- `{ t: "call.start", agentId }`, `{ t: "call.accept", callId }`, `{ t: "call.decline", callId }`, `{ t: "call.end", callId }`
+- `{ t: "call.utterance", callId, mime: "audio/wav" }` + binary frame
+- `{ t: "call.bargein", callId }`
+- `{ t: "read", agentId }`
+
+Types:
+
+```ts
+type SubView = { id: string; title: string; state: "active" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null };
+type AgentView = { id: string; name: string; status: "idle" | "working" | "waiting-for-you" | "refreshing" | "error"; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string };
+type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+```
+
+Call ids are strings (`c` + message id is fine). Question ids are `q<number>`.
+
+- `attention` = open question cards + pending T3 runtime requests on the agent's own thread (it is blocked in T3) + a ringing call + missed calls Andrei has not seen. The page title sums it over all agents. Any of these makes `status` `waiting-for-you`.
+- `unread` counts agent messages after the last `read`, except texts with `body.via === "call"` (shown inside the call, not in the chat); Andrei's messages and notices never count.
+- A notice about the agent being blocked in T3 carries `body.t3Request: { kind: "user_input" | "command" | string, link }` (text «<Name> ждёт ответа в T3: вопрос» / «… подтверждение команды»), so the UI can show a button that opens the thread.
+- Calls that Crew closed as stale at startup (ringing → `missed`, active → `ended`) are sent to every client that connects in the next 15 minutes as `{ t: "message" }` + `{ t: "call" }` right after the snapshot, so a tab that was in the call learns it dropped.
+- Notice and banner texts are short human Russian; technical error details go only to the `events` table (and the service log).
+
+Added 2026-12-01: the page sends `{ t: "call.diag", agentId, callId, event, detail }` during a call; the server logs it as the event `call-diag` (event cut at 60, detail at 600 characters). Events, each with `ms=` since the call started:
+- `browser`, `mic-open` (device, rates, AudioContext state), `capture` (`AudioWorklet` or `ScriptProcessor`), `first-frame` (the mic is heard; the detector in use), `levels` after 8 s (frames, peak level, peak speech score, energy floor, detector, Silero ms per frame).
+- Silero loading: `vad-loading` (state when the call starts: what the page prewarm already fetched), then `vad-code`, `vad-model` and `vad-wasm` (bytes, ms, bytes transferred, content encoding), `vad-ready` (session creation ms) or `vad-failed` (HTTP error, `… download stalled: no data for 15 s …`, code timeout); `vad-slow` with bytes so far at 5, 15, 30 and 60 s while it is not ready; `vad-retry` when a failed load is retried during the call.
+- `detector`: `energy reason=vad-loading|vad-failed|silero-error …` or `silero reason=prewarmed|loaded` / `silero … replayed=<frames>` when it takes over.
+- Fallbacks and stalls: `worklet-failed`, `worklet-stuck`, `no-frames` (rebuilt on ScriptProcessor), `stall permission|opening|suspended|silent|no-audio`, `ctx-state`, `mic-failed`.
+- `speech-start` and `utterance` also carry `guarded=true|false` (the raised echo thresholds were on).
+- The first three `speech-start`, `utterance` (seconds, detector) and `misfire`.
+
+On connect the server sends `{ t: "version", web: "<index-….js>" }`, the entry bundle named in `web/dist/index.html`; a page running another bundle reloads itself once outside a call.
+
+Static files carry an `ETag` and answer `304` to a matching `If-None-Match`. `/assets/` and `/vad/` hold only content-hashed names; a file that resolves inside them is sent with `cache-control: public, max-age=31536000, immutable`, and everything else, `index.html` and the SPA fallback included (also for paths like `/assets/..%2Findex.html`), with `no-cache`. `npm run build` writes `.br` and `.gz` next to every compressible file of 1 KB or more (html, js, css, json, svg, wasm, onnx, map); the server picks `br`, then `gzip`, by `Accept-Encoding` (q=0 refuses), sends `Content-Encoding` and `Vary: Accept-Encoding`, and gives each encoding its own ETag. The `.br`/`.gz` files are written under a temporary name and renamed, so the live server never sees a half-written one. The VAD files go from 17.6 MB to 4.7 MB with brotli; large compressed files are cached in `node_modules/.cache/crew-precompress/` by content hash, so rebuilds stay fast.
+
+### 13.1 Delivery guarantees (added after the UI review)
+
+- Every browser frame that carries Andrei's input has a `clientId` (random string made by the browser): `send`, `answer`, `voice.message`, `call.start`. `voice.message` may also carry `questionId` (a voice answer to a card).
+- The server answers each of them with `{ t: "ack", clientId, callId? }` as soon as it has accepted the frame (for `voice.message` after the bytes arrived, before transcription; for `call.start` with the call id it created or joined). A frame whose `clientId` the server has already accepted is acknowledged again and otherwise ignored, so re-sending after a reconnect is always safe.
+- Andrei's resulting message keeps the id in `body.clientId`. A failed transcription produces a `notice` with `body.clientId` too, so the browser can clear its pending bubble.
+- The browser keeps every un-acknowledged frame (and voice bytes) and re-sends it after each reconnect; after 45 s without an ack it shows "не доставлено · Повторить" and keeps the text.
+- Liveness: the server sends `{ t: "ping" }` every 25 s; the browser answers `{ t: "pong" }` and reconnects if it has received nothing for 60 s. The server drops sockets that have not answered for 60 s.
+- The server ignores an `answer` to a question that is already answered (and acks it).
+- `{ t: "call.moved", callId }` is sent to the previously bound socket when another socket takes over a call; that tab releases its microphone.
+
+## 14. Web app (`web/`)
+
+Russian UI. Desktop layout first, must not break at phone width.
+
+- Left column: super agents as contacts (name, status badge, unread count, open questions), each with its sub-agents nested underneath (title, status dot, one-line activity, click opens the T3 link in a new tab).
+- Main pane: the chat with the selected super agent. Agent text messages render light Markdown (paragraphs, bold, lists, inline code, links). Question cards: task title, context, question, the recommendation highlighted with a big "Да" button, option buttons, a field to answer in words, the "if no answer" line, answered state. Call messages: a compact row (direction, duration, status) that expands to the transcript. Notices: small grey lines.
+- Composer: text field (Enter sends, Shift+Enter newline), a microphone button for a voice message (press to start, press again to send), and a call button.
+- Call screen (overlay): agent name, phase indicator (listening / thinking / speaking), live transcript, mute, hang up. Incoming call: full overlay with ringtone, accept and decline. While a call is active the microphone stays open (hands-free); speaking while the agent talks interrupts it (barge-in).
+- Notifications: ask permission on the first click; notify (and play a short sound) for new question cards, agent messages and calls when the tab is hidden or another agent is selected. The page title shows the number of unanswered items.
+- Reconnects the WebSocket automatically and re-renders from the snapshot.
+
+`web/src/audio/` API (used by the UI):
+
+```ts
+export function startCallAudio(opts: { onUtterance(wav: ArrayBuffer): void; onSpeechStart(): void; onLevel?(level: number): void; onDiag?(event: string, detail: string): void; onStall?(reason: "permission" | "opening" | "suspended" | "silent" | "no-audio", leftMs: number | null): void; signal?: AbortSignal }): Promise<{ stop(): void; setMuted(muted: boolean): void }>;
+export function prewarmCallAudio(): Promise<void>;
+export function createPlayer(): { enqueue(mp3: ArrayBuffer): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+export function startVoiceMessage(): Promise<{ stop(): Promise<{ data: ArrayBuffer; mime: string }>; cancel(): void }>;
+export function startRingtone(): { stop(): void };
+export function unlockAudio(): void;
+```
+
+`getUserMedia` with echo cancellation, noise suppression and auto gain. Utterances are encoded as 16 kHz mono 16-bit WAV.
+
+Call audio must not wait for a download (added 2026-12-01, after a call stayed at «Включаю микрофон…» for 60 s while 17 MB of VAD files were loading):
+- One capture graph per call: the mic goes through an inline AudioWorklet (a Blob URL, no network; ScriptProcessor if the worklet fails or gives no audio in 2.5 s) and is cut into 16 kHz frames of 512 samples (32 ms).
+- `startCallAudio` resolves on the first frame, usually within 0.1–0.5 s; that is when the call screen drops «Включаю микрофон…». Before that, after 2.5 s the screen says why it waits: permission prompt, slow device, suspended audio (a tap resumes it), no audio on the worklet («…пробую другой способ…», rebuilt on ScriptProcessor), or no audio with nothing else to try («Микрофон не даёт звук — проверь, не выключен ли он в системе. Жду ещё N с.»). With no audio 8 s after capture started, whichever path, it fails with «Микрофон не передаёт звук.» and «Ещё раз». Hanging up aborts a start that is still pending and releases the mic.
+- One segmenter with Silero's rules (start ≥ 0.5, stop < 0.35, 250 ms of speech, 1.1 s redemption, 400 ms pre-speech pad; 0.8 and 500 ms while guarded against echo; an utterance is cut at 60 s) is fed by one of two detectors (`web/src/audio/pipeline.ts`, no DOM, unit-tested):
+  - energy, from the first frame: frame level above an adaptive noise floor (the minimum over 1.5 s, falling at once and rising at most 7.8 dB/s, never below −60 dBFS; at least −50 dBFS while guarded), mapped so 12 dB above the floor scores 0.5 and 18 dB scores 0.8, averaged over 5 frames. Frames below −90 dBFS (digital silence at mic start or after unmute) do not touch the floor; the floor starts at the first real frame;
+  - Silero v5 (onnxruntime-web, one thread, run on the main thread), as soon as it is ready. On the switch the frames the segmenter holds (pad and any open segment) are replayed through Silero, so a phrase that started on the energy detector is finished by Silero, nothing said is lost and the speech start is not repeated; if Silero throws during the replay the rest of the held frames keep their energy scores. If Silero throws later, or the median of its last 32 frames is above 24 ms, the call falls back to energy.
+- Echo guard: the player reports loud playback (the agent's answers) and any sound (the greeting too). The energy detector is guarded while anything sounds, Silero only during loud playback (so a short word still interrupts the greeting), and both stay guarded 300 ms after the last clip ends.
+- Silero is loaded once per page (`prewarmCallAudio`, 1.5 s after load) and the call reuses the same load. A download that gets no data for 15 s (or code that does not load in 60 s) aborts the whole load; a failed load is retried once in the call after 5 s, and again by the next call. The load: the `onnxruntime-web/wasm` ESM bundle (74 KB), the model and the wasm, fetched by the page itself and handed to onnxruntime as `wasmBinary`. Vite imports them with `?url`, so they are served from our own build as `/vad/silero_vad_v5-<hash>.onnx` and `/vad/ort-wasm-simd-threaded-<hash>.wasm` (`@ricky0123/vad-web` is kept only for the model file).
+
+## 15. Deployment
+
+- `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`. Installed into `~/.config/systemd/user/`, enabled. Lingering is already on.
+- HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443`. Done by the coordinator only.
+- `~/.local/bin/crew` → symlink to `cli/crew.ts`.

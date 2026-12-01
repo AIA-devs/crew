@@ -1,0 +1,134 @@
+{
+ "run": "D-s2",
+ "design": "D",
+ "scenario": "s2",
+ "stepsDone": 38,
+ "stepsTotal": 38,
+ "threads": 2,
+ "turns": 37,
+ "failedTurns": 0,
+ "userMessages": 30,
+ "autoYes": 3,
+ "cards": 4,
+ "total": {
+  "input": 7770313,
+  "cached": 7621420,
+  "created": 148643,
+  "uncached": 250,
+  "output": 62454,
+  "reasoning": 25144,
+  "context": 108332,
+  "usd": 3.963508,
+  "turns": 37,
+  "calls": 89
+ },
+ "perUserMessage": {
+  "input": 204390,
+  "cached": 201279,
+  "created": 3104,
+  "output": 1654,
+  "usd": 0.09819052666666667,
+  "calls": 2.3666666666666667
+ },
+ "maintenance": {
+  "input": 520106,
+  "cached": 514780,
+  "created": 5312,
+  "uncached": 14,
+  "output": 2880,
+  "reasoning": 654,
+  "context": 108332,
+  "usd": 0.203108,
+  "turns": 2,
+  "calls": 5
+ },
+ "subEvents": {
+  "input": 835502,
+  "cached": 786498,
+  "created": 48978,
+  "uncached": 26,
+  "output": 9377,
+  "reasoning": 4526,
+  "context": 93019,
+  "usd": 0.7367676,
+  "turns": 3,
+  "calls": 10
+ },
+ "callControl": {
+  "input": 283013,
+  "cached": 281783,
+  "created": 1220,
+  "uncached": 10,
+  "output": 588,
+  "reasoning": 219,
+  "context": 95744,
+  "usd": 0.0779166,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 4,
+  "freshThreads": 2,
+  "tokensRewritten": 238113,
+  "usdWarmPrefix": 1.8572814,
+  "usdFullCold": 3.3221214
+ },
+ "usdWithCold": 5.8207894,
+ "usdWithFullCold": 7.2856293999999995,
+ "latency": {
+  "text": {
+   "n": 25,
+   "median": 13.322,
+   "p90": 42.096,
+   "max": 52.722
+  },
+  "call": {
+   "n": 2,
+   "median": 14.805,
+   "max": 14.805
+  },
+  "hops": 1
+ },
+ "contextMax": 108332,
+ "contextEnd": 108332,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 6,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 3,
+  "topicExpected": 24,
+  "topicHit": 24,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "a3",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "q6",
+    "unneeded": [
+     null
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "ask": 4,
+  "sub send": 16,
+  "recall": 1,
+  "sub show": 6,
+  "status": 1,
+  "sub stop": 1,
+  "sub start": 1
+ },
+ "memoryBytes": 40257
+}

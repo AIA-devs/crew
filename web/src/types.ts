@@ -1,0 +1,109 @@
+export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
+
+export type SubView = {
+  id: string;
+  title: string;
+  state: "active" | "queued" | "done" | "stopped";
+  runStatus: string | null;
+  activity: string | null;
+  activityAt: string | null;
+  link: string;
+  branch: string | null;
+  task?: string | null;
+};
+
+export type AgentView = {
+  id: string;
+  name: string;
+  status: AgentStatus;
+  unread: number;
+  openQuestions: number;
+  attention: number;
+  contextTokens: number | null;
+  model: string;
+  link: string | null;
+  subagents: SubView[];
+};
+
+export type CallStatus = "ringing" | "active" | "ended" | "missed" | "declined";
+
+export type TranscriptLine = { who: "andrei" | "agent"; text: string; at: string };
+
+export type CallView = {
+  id: string;
+  agentId: string;
+  direction: "in" | "out";
+  status: CallStatus;
+  reason: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  transcript: TranscriptLine[];
+};
+
+export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string };
+
+export type QuestionBody = {
+  questionId: string;
+  task: string;
+  context: string;
+  question: string;
+  options?: string[];
+  recommendation: string;
+  ifNoAnswer: string;
+  urgent?: boolean;
+  status: "open" | "answered";
+  answer?: string;
+  answeredAt?: string;
+};
+
+export type CallBody = {
+  callId: string;
+  direction: "in" | "out";
+  status: CallStatus;
+  reason?: string | null;
+  startedAt: string;
+  endedAt?: string | null;
+  transcript?: TranscriptLine[];
+};
+
+export type NoticeBody = { text: string };
+
+export type Message = {
+  id: number;
+  agentId: string;
+  role: "andrei" | "agent" | "system";
+  kind: "text" | "question" | "call" | "notice";
+  body: any;
+  createdAt: string;
+  topic?: string | null;
+};
+
+export type Phase = "listening" | "thinking" | "speaking";
+
+export type ServerFrame =
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> }
+  | { t: "agent"; agent: AgentView }
+  | { t: "message"; message: Message }
+  | { t: "call"; call: CallView }
+  | { t: "call.phase"; callId: string; phase: Phase }
+  | { t: "call.audio"; callId: string; seq: number; mime: string; kind?: string }
+  | { t: "call.stopAudio"; callId: string }
+  | { t: "call.moved"; callId: string }
+  | { t: "banner"; level: "info" | "error"; text: string }
+  | { t: "ack"; clientId: string; callId?: string; error?: string }
+  | { t: "ping" }
+  | { t: "version"; web: string };
+
+export type ClientFrame =
+  | { t: "send"; agentId: string; text: string; clientId: string }
+  | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
+  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string }
+  | { t: "call.start"; agentId: string; clientId?: string }
+  | { t: "call.accept"; callId: string }
+  | { t: "call.decline"; callId: string }
+  | { t: "call.end"; callId: string }
+  | { t: "call.utterance"; callId: string; mime: string }
+  | { t: "call.bargein"; callId: string }
+  | { t: "call.diag"; agentId: string; callId: string; event: string; detail: string }
+  | { t: "read"; agentId: string }
+  | { t: "pong" };

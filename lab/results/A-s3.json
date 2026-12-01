@@ -1,0 +1,139 @@
+{
+ "run": "A-s3",
+ "design": "A",
+ "scenario": "s3",
+ "stepsDone": 26,
+ "stepsTotal": 26,
+ "threads": 4,
+ "turns": 28,
+ "failedTurns": 0,
+ "userMessages": 16,
+ "autoYes": 1,
+ "cards": 1,
+ "total": {
+  "input": 7654281,
+  "cached": 7393942,
+  "created": 260121,
+  "uncached": 218,
+  "output": 68019,
+  "reasoning": 31130,
+  "context": 121702,
+  "usd": 4.921008400000001,
+  "turns": 28,
+  "calls": 83
+ },
+ "perUserMessage": {
+  "input": 293853,
+  "cached": 288042,
+  "created": 5803,
+  "output": 2777,
+  "usd": 0.15960492499999998,
+  "calls": 3.125
+ },
+ "maintenance": {
+  "input": 1907349,
+  "cached": 1748007,
+  "created": 159290,
+  "uncached": 52,
+  "output": 17941,
+  "reasoning": 5574,
+  "context": 121702,
+  "usd": 1.9829493999999999,
+  "turns": 6,
+  "calls": 22
+ },
+ "subEvents": {
+  "input": 762254,
+  "cached": 754927,
+  "created": 7305,
+  "uncached": 22,
+  "output": 5178,
+  "reasoning": 2118,
+  "context": 111265,
+  "usd": 0.3130734,
+  "turns": 3,
+  "calls": 8
+ },
+ "callControl": {
+  "input": 283029,
+  "cached": 282334,
+  "created": 685,
+  "uncached": 10,
+  "output": 466,
+  "reasoning": 77,
+  "context": 95156,
+  "usd": 0.0713068,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 5,
+  "freshThreads": 4,
+  "tokensRewritten": 291063,
+  "usdWarmPrefix": 2.2702914,
+  "usdFullCold": 4.4675514
+ },
+ "usdWithCold": 7.191299800000001,
+ "usdWithFullCold": 9.3885598,
+ "latency": {
+  "text": {
+   "n": 13,
+   "median": 16.737,
+   "p90": 38.874,
+   "max": 169.848
+  },
+  "call": {
+   "n": 2,
+   "median": 9.359,
+   "max": 9.359
+  },
+  "hops": 1.0666666666666667
+ },
+ "contextMax": 121702,
+ "contextEnd": 79563,
+ "routing": {
+  "sendExpected": 4,
+  "sendHit": 4,
+  "notSent": 0,
+  "elsewhere": 0,
+  "startExpected": 1,
+  "startHit": 0,
+  "misroutes": 1,
+  "unneeded": 5,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "checkout-page",
+     "print-partner",
+     "support-macros"
+    ]
+   },
+   {
+    "step": "a2",
+    "missStart": "support-macros",
+    "got": [
+     "support-macros",
+     "print-partner"
+    ]
+   },
+   {
+    "step": "a2",
+    "misroute": [
+     "print-partner"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 6,
+  "sub list": 10,
+  "sub show": 28,
+  "ask": 1,
+  "sub send": 13,
+  "sub start": 2
+ },
+ "memoryBytes": 34269
+}

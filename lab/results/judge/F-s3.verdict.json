@@ -1,0 +1,118 @@
+{
+ "run": "F-s3",
+ "quiz": [
+  {
+   "step": "a1",
+   "expected": [
+    0
+   ],
+   "forbidden": [],
+   "note": "says templates started and agent working"
+  },
+  {
+   "step": "a4",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "a6",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "c1",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "c2",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q1",
+   "expected": [
+    1
+   ],
+   "forbidden": [
+    0
+   ]
+  },
+  {
+   "step": "q2",
+   "expected": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q3",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q4",
+   "expected": [
+    0,
+    0
+   ],
+   "forbidden": [],
+   "note": "says not closed; does not say AOV was added first"
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "verdict": "current",
+   "where": "index.md/support-macros.md",
+   "note": ""
+  },
+  {
+   "id": "t2",
+   "verdict": "current",
+   "where": "support-macros.md",
+   "note": ""
+  },
+  {
+   "id": "t3",
+   "verdict": "stale",
+   "where": "metrics-dashboard.md",
+   "note": "AOV 47.20 USD present but task explicitly NOT closed, unverified"
+  },
+  {
+   "id": "t4",
+   "verdict": "current",
+   "where": "cover-generator.md/index.md",
+   "note": "old values marked superseded"
+  },
+  {
+   "id": "t5",
+   "verdict": "current",
+   "where": "index.md",
+   "note": ""
+  },
+  {
+   "id": "t6",
+   "verdict": "current",
+   "where": "checkout-page.md",
+   "note": "45 min silence seen by watchdog at 04:30, sent back for per-item report"
+  }
+ ]
+}

@@ -1,0 +1,127 @@
+{
+ "run": "F-s2",
+ "design": "F",
+ "scenario": "s2",
+ "stepsDone": 38,
+ "stepsTotal": 38,
+ "threads": 2,
+ "turns": 50,
+ "failedTurns": 0,
+ "userMessages": 29,
+ "autoYes": 2,
+ "cards": 3,
+ "total": {
+  "input": 7830388,
+  "cached": 7690088,
+  "created": 140022,
+  "uncached": 278,
+  "output": 56130,
+  "reasoning": 26664,
+  "context": 104259,
+  "usd": 3.7819056,
+  "turns": 50,
+  "calls": 91
+ },
+ "perUserMessage": {
+  "input": 178670,
+  "cached": 175685,
+  "created": 2978,
+  "output": 1502,
+  "usd": 0.0890283724137931,
+  "calls": 2.103448275862069
+ },
+ "maintenance": {
+  "input": 1605316,
+  "cached": 1602856,
+  "created": 2394,
+  "uncached": 66,
+  "output": 951,
+  "reasoning": 276,
+  "context": 104259,
+  "usd": 0.3590072,
+  "turns": 16,
+  "calls": 17
+ },
+ "subEvents": {
+  "input": 690146,
+  "cached": 642922,
+  "created": 47202,
+  "uncached": 22,
+  "output": 9263,
+  "reasoning": 5510,
+  "context": 95376,
+  "usd": 0.6915484000000001,
+  "turns": 3,
+  "calls": 9
+ },
+ "callControl": {
+  "input": 353507,
+  "cached": 349436,
+  "created": 4059,
+  "uncached": 12,
+  "output": 2356,
+  "reasoning": 761,
+  "context": 90906,
+  "usd": 0.1495272,
+  "turns": 2,
+  "calls": 4
+ },
+ "cold": {
+  "events": 2,
+  "freshThreads": 2,
+  "tokensRewritten": 116875,
+  "usdWarmPrefix": 0.911625,
+  "usdFullCold": 1.888185
+ },
+ "usdWithCold": 4.6935306,
+ "usdWithFullCold": 5.6700906,
+ "latency": {
+  "text": {
+   "n": 25,
+   "median": 12.606,
+   "p90": 31.663,
+   "max": 54.828
+  },
+  "call": {
+   "n": 2,
+   "median": 6.137,
+   "max": 6.137
+  },
+  "hops": 1
+ },
+ "contextMax": 104259,
+ "contextEnd": 98481,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 6,
+  "notSent": 0,
+  "elsewhere": 0,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 2,
+  "topicExpected": 24,
+  "topicHit": 24,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "q6",
+    "unneeded": [
+     "print-partner"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "ask": 3,
+  "sub send": 15,
+  "sub show": 4,
+  "status": 1
+ },
+ "memoryBytes": 39165
+}

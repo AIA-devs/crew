@@ -1,0 +1,826 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Chat } from "./chat.ts";
+import type { AgentConfig, Config } from "./config.ts";
+import { applyConnectors } from "./connectors.ts";
+import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
+import { errorText, UserError } from "./errors.ts";
+import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, stampHeader } from "./protocol.ts";
+import type { AgentRow, Message, OutboxRow, Store } from "./store.ts";
+import type { T3, T3Run } from "./t3/types.ts";
+import { isTerminal, T3ReadError, threadGone } from "./t3/types.ts";
+import { TEXT } from "./texts.ts";
+
+export { ANDREI_QUIET_MS } from "./context.ts";
+
+export const DEFAULT_MODEL = "claude-opus-5-5";
+export const MODEL_SLUGS: Record<string, string> = { opus: "claude-opus-5-5", fable: "claude-fable-5-2" };
+export const REFRESH_RETRY_MS = 60_000;
+export const OUTBOX_RETRY_MS = 30_000;
+export const MAX_ATTEMPTS = 120;
+export const MISSING_GRACE_MS = 2 * 60 * 1000;
+export const ADOPT_WINDOW_MS = 10 * 60 * 1000;
+export const RECHECK_AFTER_FAILURES = 3;
+export const ADOPT_SKEW_MS = 5_000;
+export const SINCE_LINES = 8;
+export const SINCE_CHARS = 260;
+export const TAIL_CHARS = 700;
+export const REFRESH_NOTICE = TEXT.refreshed;
+
+export const INDEX_TEMPLATE = [
+  "# Index",
+  "",
+  "## Standing rules",
+  "",
+  "## Open tasks",
+  "",
+  "## Now",
+  "",
+  "## Where the rest is",
+  "",
+  "tasks/<slug>.md: one open task each. closed/<slug>.md: closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole area.",
+  "",
+].join("\n");
+
+export const MEMORY_FILES: Record<string, string> = {
+  "index.md": INDEX_TEMPLATE,
+  "decisions.md": "# Decisions\n",
+  "log.md": "# Log\n",
+};
+
+export const V0_FILES = ["handoff.md", "tasks.md", "notes.md"];
+
+export type SendSource =
+  | "andrei-text"
+  | "andrei-voice"
+  | "andrei-call"
+  | "answer"
+  | "subagent-event"
+  | "watchdog"
+  | "external"
+  | "prepare"
+  | "checkpoint"
+  | "keepalive"
+  | "call-control"
+  | "other";
+
+export type SendResult = { ok: true; runId: string | null; queued: boolean } | { ok: false; error: string };
+
+export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
+
+const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "other"]);
+const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
+
+type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
+type ItemOutcome = "delivered" | "retry";
+
+function cut(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+export function lastTwoFailed(runs: T3Run[]): boolean {
+  const terminal = runs.filter((run) => isTerminal(run.status)).sort((a, b) => b.ordinal - a.ordinal);
+  return terminal.length >= 2 && terminal[0]!.status === "failed" && terminal[1]!.status === "failed";
+}
+
+export function isCallEnded(text: string): boolean {
+  return text.startsWith("[Andrei · call ended");
+}
+
+export function renderChatLine(message: Message, stamp: (iso: string) => string, pendingAnswers: ReadonlySet<string> = new Set()): string | null {
+  const body = message.body ?? {};
+  const at = stamp(message.createdAt);
+  if (message.kind === "text") {
+    if (body.via === "call") return null;
+    const who = message.role === "andrei" ? "Andrei" : message.role === "agent" ? "you" : null;
+    if (!who) return null;
+    const via = body.via === "voice" ? " (voice)" : "";
+    return `${at} · ${who}${via}: ${cut(String(body.text ?? ""), TAIL_CHARS)}`;
+  }
+  if (message.kind === "question") {
+    const pending = pendingAnswers.has(String(body.questionId));
+    const answer = pending ? "his answer follows below" : body.status === "answered" ? `Andrei answered: ${cut(String(body.answer ?? ""), 300)}` : "no answer yet";
+    return `${at} · you: card ${body.questionId} «${cut(String(body.task ?? ""), 80)}»: ${cut(String(body.question ?? ""), 300)} → ${answer}`;
+  }
+  if (message.kind === "call") {
+    const who = body.direction === "out" ? "you called Andrei" : "Andrei called you";
+    const reason = body.reason ? `, reason: ${cut(String(body.reason), 200)}` : "";
+    const transcript: { who: string; text: string }[] = Array.isArray(body.transcript) ? body.transcript : [];
+    const tail = transcript.slice(-4).map((line) => `${line.who === "andrei" ? "Andrei" : "you"}: ${cut(line.text, 200)}`);
+    const lines = transcript.length > 0 ? ` (${transcript.length} lines; last: ${tail.join(" / ")})` : "";
+    return `${at} · call: ${who}, ${body.status}${reason}${lines}`;
+  }
+  return null;
+}
+
+export type AgentsDeps = {
+  cfg: Config;
+  agents: AgentConfig[];
+  store: Store;
+  t3: T3;
+  chat: Chat;
+  clock: () => Date;
+  banner(key: string, level: "info" | "error", text: string | null): void;
+  callActive(agentId: string): boolean;
+  onChange(agentId: string): void;
+  subLines?(agentId: string): string[];
+};
+
+export class Agents {
+  readonly list: AgentConfig[];
+  readonly refreshing = new Set<string>();
+  private readonly deps: AgentsDeps;
+  private readonly byId: Map<string, AgentConfig>;
+  private readonly retryAt = new Map<string, number>();
+  private readonly failures = new Map<string, number>();
+  private readonly inflight = new Map<string, number>();
+  private readonly lastAndrei = new Map<string, number>();
+  private readonly checking = new Set<string>();
+  private readonly outboxRetryAt = new Map<string, number>();
+  private readonly chains = new Map<string, Promise<void>>();
+  private readonly waiting = new Map<number, SendResult | null>();
+  private readonly sendFailures = new Map<string, number>();
+  private readonly gone = new Map<string, string>();
+  private readonly pendingStart = new Map<string, { title: string; at: number }>();
+  private readonly holdRun = new Map<string, { runId: string; threadId: string }>();
+  private readonly cliMessages = new Map<string, number[]>();
+  private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
+
+  constructor(deps: AgentsDeps) {
+    this.deps = deps;
+    this.list = deps.agents;
+    this.byId = new Map(deps.agents.map((agent) => [agent.id, agent]));
+  }
+
+  config(agentId: string): AgentConfig {
+    const agent = this.byId.get(agentId);
+    if (!agent) throw new UserError(`unknown agent ${agentId}`, 404);
+    return agent;
+  }
+
+  has(agentId: string): boolean {
+    return this.byId.has(agentId);
+  }
+
+  row(agentId: string): AgentRow {
+    const row = this.deps.store.agent(agentId);
+    if (!row) throw new UserError(`unknown agent ${agentId}`, 404);
+    return row;
+  }
+
+  agentDir(agentId: string): string {
+    return join(this.deps.cfg.home, "agents", agentId);
+  }
+
+  memoryDir(agentId: string): string {
+    return join(this.agentDir(agentId), "memory");
+  }
+
+  get capTokens(): number {
+    return this.deps.cfg.capTokens;
+  }
+
+  stamp(date: Date = this.deps.clock()): string {
+    return formatStamp(date, this.deps.cfg.timezone);
+  }
+
+  init(): void {
+    for (const agent of this.list) {
+      this.deps.store.ensureAgent(agent.id, agent.name);
+      this.renderFolder(agent);
+      try {
+        if (applyConnectors(agent.projectRoot, agent.connectors) === "written") this.deps.store.addEvent("connectors", agent.id, { projectRoot: agent.projectRoot, keep: agent.connectors ?? null });
+      } catch (error) {
+        this.deps.store.addEvent("connectors-failed", agent.id, { projectRoot: agent.projectRoot, error: errorText(error) });
+      }
+      const row = this.deps.store.agent(agent.id);
+      const last = row?.last_andrei_at ?? this.deps.store.lastAndreiAt(agent.id);
+      if (last) this.lastAndrei.set(agent.id, Date.parse(last));
+    }
+  }
+
+  private readRule(path: string, fallback: string): string {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      this.deps.store.addEvent("rules-missing", null, { path });
+      return fallback;
+    }
+  }
+
+  fill(agent: AgentConfig, text: string): string {
+    return text
+      .replaceAll("{{name}}", agent.name)
+      .replaceAll("{{id}}", agent.id)
+      .replaceAll("{{projectRoot}}", agent.projectRoot)
+      .replaceAll("{{memoryDir}}", this.memoryDir(agent.id));
+  }
+
+  renderRules(agent: AgentConfig): string {
+    const shared = this.readRule(join(this.deps.cfg.rulesDir, "SHARED.md"), `# You are {{name}}, one of Andrei's super agents in Crew\n`);
+    const identity = this.readRule(agent.identity, `## Your area: {{name}}\n`);
+    return this.fill(agent, `${shared.trimEnd()}\n\n${identity.trim()}\n`);
+  }
+
+  subagentPreamble(agentId: string): string {
+    const agent = this.config(agentId);
+    return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to Andrei.\n")).trim();
+  }
+
+  renderFolder(agent: AgentConfig): void {
+    const memory = this.memoryDir(agent.id);
+    mkdirSync(join(memory, "tasks"), { recursive: true });
+    mkdirSync(join(memory, "closed"), { recursive: true });
+    writeFileSync(join(this.agentDir(agent.id), "RULES.md"), this.renderRules(agent));
+    for (const [file, content] of Object.entries(MEMORY_FILES)) {
+      const path = join(memory, file);
+      if (!existsSync(path)) writeFileSync(path, content);
+    }
+  }
+
+  hasV0Memory(agentId: string): boolean {
+    return V0_FILES.some((file) => existsSync(join(this.memoryDir(agentId), file)));
+  }
+
+  agentForThread(threadId: string): string | null {
+    const agentId = this.deps.store.agentForThread(threadId);
+    return agentId && this.byId.has(agentId) ? agentId : null;
+  }
+
+  inflightFor(threadId: string): number {
+    return this.inflight.get(threadId) ?? 0;
+  }
+
+  deliveryPending(threadId: string): boolean {
+    return this.inflightFor(threadId) > 0 || this.deps.store.outboxAttempted(threadId);
+  }
+
+  noteAndrei(agentId: string): void {
+    const now = this.deps.clock();
+    this.lastAndrei.set(agentId, now.getTime());
+    if (this.has(agentId)) this.deps.store.updateAgent(agentId, { last_andrei_at: now.toISOString() });
+  }
+
+  lastAndreiAt(agentId: string): number | null {
+    return this.lastAndrei.get(agentId) ?? null;
+  }
+
+  refreshFailing(agentId: string): boolean {
+    return (this.failures.get(agentId) ?? 0) > 0;
+  }
+
+  goneReason(agentId: string): string | null {
+    return this.gone.get(agentId) ?? null;
+  }
+
+  usable(agentId: string): boolean {
+    const row = this.row(agentId);
+    return row.current_thread_id !== null && row.stale === 0 && !this.gone.has(agentId);
+  }
+
+  noteCliMessage(agentId: string, messageId: number): void {
+    const list = this.cliMessages.get(agentId) ?? [];
+    list.push(messageId);
+    this.cliMessages.set(agentId, list);
+  }
+
+  takeCliMessages(agentId: string): number[] {
+    const list = this.cliMessages.get(agentId) ?? [];
+    this.cliMessages.delete(agentId);
+    return list;
+  }
+
+  resolveTopic(agentId: string, threadId: string, topic: string | null): string | null {
+    if (topic) {
+      this.lastTopic.set(agentId, { threadId, topic });
+      return topic;
+    }
+    const previous = this.lastTopic.get(agentId);
+    return previous && previous.threadId === threadId ? previous.topic : null;
+  }
+
+  chain<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.chains.get(key) ?? Promise.resolve();
+    const run = previous.then(fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.chains.set(key, tail);
+    void tail.then(() => {
+      if (this.chains.get(key) === tail) this.chains.delete(key);
+    });
+    return run;
+  }
+
+  withThread<T>(threadId: string, fn: () => Promise<T>): Promise<T> {
+    return this.chain(`thread:${threadId}`, fn);
+  }
+
+  queue(agentId: string, text: string, source: SendSource, opts: SendOptions = {}): number {
+    this.config(agentId);
+    const stamped = stampHeader(text, this.stamp());
+    const payload = { ...(opts.payload ?? {}), text: stamped };
+    const id = this.deps.store.enqueue(agentId, stamped, source, opts.callId ?? null, payload);
+    if (ANDREI_SOURCES.has(source)) this.noteAndrei(agentId);
+    if (EVENT_SOURCES.has(source)) {
+      const line = opts.summary ?? `${source === "watchdog" ? "watchdog" : "event"}: ${cut(stamped.split("\n").slice(1).join(" ") || stamped, SINCE_CHARS)}`;
+      this.deps.store.addEvent("forwarded", agentId, { source, line, outboxId: id });
+    }
+    return id;
+  }
+
+  async sendToAgent(agentId: string, text: string, source: SendSource, opts: SendOptions = {}): Promise<SendResult> {
+    const id = this.queue(agentId, text, source, opts);
+    this.waiting.set(id, null);
+    try {
+      await this.kick(agentId);
+      return this.waiting.get(id) ?? { ok: true, runId: null, queued: true };
+    } finally {
+      this.waiting.delete(id);
+    }
+  }
+
+  hasOutbox(agentId: string): boolean {
+    return this.deps.store.outboxSize(agentId) > 0;
+  }
+
+  kick(agentId: string, force = false): Promise<void> {
+    return this.chain(`agent:${agentId}`, () => this.drain(agentId, force));
+  }
+
+  flushOutbox(agentId: string, force = false): Promise<void> {
+    return this.kick(agentId, force);
+  }
+
+  private settle(id: number, result: SendResult): void {
+    if (this.waiting.has(id)) this.waiting.set(id, result);
+  }
+
+  private threadBusy(threadId: string): boolean {
+    if (this.inflightFor(threadId) > 0) return true;
+    const latest = this.deps.t3.latestRun(threadId);
+    return latest !== null && !isTerminal(latest.status);
+  }
+
+  private holdingForCallEnd(agentId: string, row: AgentRow): boolean {
+    const hold = this.holdRun.get(agentId);
+    if (!hold) return false;
+    if (hold.threadId !== row.current_thread_id) {
+      this.holdRun.delete(agentId);
+      return false;
+    }
+    const latest = this.deps.t3.latestRun(hold.threadId);
+    const runs = latest ? this.deps.t3.runs(hold.threadId, Math.max(0, latest.ordinal - 20)) : [];
+    const run = runs.find((r) => r.runId === hold.runId);
+    if (run && isTerminal(run.status)) {
+      this.holdRun.delete(agentId);
+      return false;
+    }
+    return true;
+  }
+
+  releaseRun(agentId: string, runId: string): void {
+    if (this.holdRun.get(agentId)?.runId === runId) {
+      this.holdRun.delete(agentId);
+      void this.kick(agentId).catch(() => {});
+    }
+  }
+
+  private nextUnit(items: OutboxRow[], holdEvents: boolean, inCall: boolean): Unit | null {
+    if (inCall) {
+      const next = items.findIndex((item) => !EVENT_SOURCES.has(item.source));
+      const words = next > 0 ? items[next]! : null;
+      if (words && words.source === "andrei-call") {
+        const events = items.slice(0, next);
+        const text = [words.text, CREW_MESSAGES.duringCall, ...events.map((item) => item.text)].join("\n\n");
+        return { items: [words, ...events], text, source: words.source, callId: words.call_id, payload: { ...words.payload, text } };
+      }
+    }
+    const start = items.findIndex((item) => !(EVENT_SOURCES.has(item.source) && holdEvents));
+    if (start < 0) return null;
+    const first = items[start]!;
+    if (!EVENT_SOURCES.has(first.source)) return { items: [first], text: first.text, source: first.source, callId: first.call_id, payload: first.payload };
+    const batch: OutboxRow[] = [];
+    for (let index = start; index < items.length && EVENT_SOURCES.has(items[index]!.source); index += 1) batch.push(items[index]!);
+    if (batch.length === 1) return { items: batch, text: first.text, source: first.source, callId: null, payload: first.payload };
+    const sources = new Set(batch.map((item) => item.source));
+    const source = sources.size === 1 ? first.source : sources.has("subagent-event") ? "subagent-event" : sources.has("external") ? "external" : "watchdog";
+    return { items: batch, text: batch.map((item) => item.text).join("\n\n"), source, callId: null, payload: { batch: batch.map((item) => item.id) } };
+  }
+
+  private async drain(agentId: string, force: boolean): Promise<void> {
+    for (;;) {
+      if (this.refreshing.has(agentId)) return;
+      const row = this.row(agentId);
+      if (row.prepare_run_id) return;
+      const items = this.deps.store.outbox(agentId);
+      if (items.length === 0) {
+        this.outboxRetryAt.delete(agentId);
+        return;
+      }
+      const threadId = row.current_thread_id;
+      const usable = threadId !== null && row.stale === 0 && !this.gone.has(agentId);
+      let holdEvents: boolean;
+      let inCall: boolean;
+      const callEndWaiting = items.some((item) => item.source === "call-control" && isCallEnded(item.text));
+      try {
+        inCall = this.deps.callActive(agentId);
+        holdEvents = inCall || callEndWaiting || (usable && (this.holdingForCallEnd(agentId, row) || this.threadBusy(threadId!)));
+      } catch (error) {
+        this.deps.store.addEvent("drain-read-failed", agentId, { error: errorText(error) });
+        return;
+      }
+      const unit = this.nextUnit(items, holdEvents, inCall);
+      if (!unit) return;
+      const now = this.deps.clock().getTime();
+      if (!usable) {
+        const retryAt = this.retryAt.get(agentId);
+        if (!force && retryAt && now < retryAt) return;
+        if (!(await this.bootstrap(agentId, unit))) return;
+        continue;
+      }
+      const retryAt = this.outboxRetryAt.get(agentId);
+      if (!force && retryAt && now < retryAt) return;
+      if ((await this.deliverUnit(agentId, threadId!, unit)) === "retry") {
+        this.outboxRetryAt.set(agentId, this.deps.clock().getTime() + OUTBOX_RETRY_MS);
+        return;
+      }
+    }
+  }
+
+  private alreadyReached(threadId: string, unit: Unit): string | null {
+    const first = unit.items[0]!;
+    if (first.thread_id !== threadId || !first.first_attempt_at) return null;
+    const since = new Date(Date.parse(first.first_attempt_at) - ADOPT_SKEW_MS).toISOString();
+    const want = unit.text.trim();
+    const found = this.deps.t3
+      .messages(threadId, { afterCreatedAt: since })
+      .find((m) => m.role === "user" && m.runId !== null && m.text.trim() === want && this.deps.store.send(m.runId) === null);
+    return found?.runId ?? null;
+  }
+
+  private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string): void {
+    for (const item of unit.items) this.settle(item.id, { ok: true, runId, queued: false });
+    if (unit.source === "call-control" && isCallEnded(unit.text)) this.holdRun.set(agentId, { runId, threadId });
+  }
+
+  private async deliverUnit(agentId: string, threadId: string, unit: Unit): Promise<ItemOutcome> {
+    const store = this.deps.store;
+    let reached: string | null;
+    try {
+      reached = this.alreadyReached(threadId, unit);
+    } catch (error) {
+      store.addEvent("send-check-failed", agentId, { error: errorText(error) });
+      return "retry";
+    }
+    if (reached) {
+      const runId = reached;
+      store.tx(() => {
+        store.addSend({ run_id: runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: unit.payload });
+        for (const item of unit.items) store.dequeue(item.id);
+      });
+      store.addEvent("send-adopted", agentId, { runId, source: unit.source });
+      this.sendFailures.delete(agentId);
+      this.afterDelivery(agentId, threadId, unit, runId);
+      this.deps.onChange(agentId);
+      return "delivered";
+    }
+    const attemptAt = this.deps.clock().toISOString();
+    const result = await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload);
+    if (result.ok) {
+      store.tx(() => {
+        for (const item of unit.items) store.dequeue(item.id);
+      });
+      this.afterDelivery(agentId, threadId, unit, result.runId!);
+      return "delivered";
+    }
+    for (const item of unit.items) store.markAttempt(item.id, threadId, attemptAt);
+    const failures = (this.sendFailures.get(agentId) ?? 0) + 1;
+    this.sendFailures.set(agentId, failures);
+    if (failures % RECHECK_AFTER_FAILURES === 0) {
+      try {
+        const reason = this.checkThread(agentId);
+        if (reason) store.addEvent("thread-gone", agentId, { threadId, reason, after: "failed sends" });
+      } catch {}
+    }
+    const attempts = Math.max(...unit.items.map((item) => item.attempts)) + 1;
+    if (RETRYABLE.has(unit.source) && attempts < MAX_ATTEMPTS) {
+      if (attempts === 1 && ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, TEXT.notDeliveredYet);
+      for (const item of unit.items) this.settle(item.id, { ok: true, runId: null, queued: true });
+      return "retry";
+    }
+    const dropped = unit.source === "andrei-call" ? unit.items.filter((item) => !EVENT_SOURCES.has(item.source)) : unit.items;
+    store.tx(() => {
+      for (const item of dropped) store.dequeue(item.id);
+    });
+    store.addEvent("send-dropped", agentId, { source: unit.source, attempts, error: result.error, kept: unit.items.length - dropped.length });
+    if (ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, TEXT.notDelivered);
+    for (const item of dropped) this.settle(item.id, result);
+    return "retry";
+  }
+
+  private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
+    this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
+    try {
+      const result = await this.deps.t3.send(threadId, text);
+      this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
+      this.sendFailures.delete(agentId);
+      this.deps.banner("t3cli", "info", null);
+      this.deps.onChange(agentId);
+      return { ok: true, runId: result.runId, queued: false };
+    } catch (error) {
+      const message = errorText(error);
+      this.deps.store.addEvent("send-failed", agentId, { source, threadId, error: message });
+      this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
+      return { ok: false, error: message };
+    } finally {
+      const left = (this.inflight.get(threadId) ?? 1) - 1;
+      if (left <= 0) this.inflight.delete(threadId);
+      else this.inflight.set(threadId, left);
+    }
+  }
+
+  checkThread(agentId: string): string | null {
+    const row = this.row(agentId);
+    const threadId = row.current_thread_id;
+    if (!threadId) {
+      this.gone.delete(agentId);
+      return null;
+    }
+    const thread = this.deps.t3.thread(threadId);
+    let reason: string | null = threadGone(thread);
+    if (reason === "thread missing") {
+      const started = this.deps.store.agentThreadStartedAt(threadId);
+      if (started && this.deps.clock().getTime() - Date.parse(started) < MISSING_GRACE_MS) reason = null;
+    }
+    if (reason) this.gone.set(agentId, reason);
+    else this.gone.delete(agentId);
+    return reason;
+  }
+
+  sinceAndrei(agentId: string, exclude: ReadonlySet<number>): string[] {
+    const row = this.row(agentId);
+    const events = this.deps.store.eventsSince(agentId, "forwarded", row.last_andrei_at);
+    const lines = events
+      .filter((event) => !exclude.has(Number((event.detail as { outboxId?: number })?.outboxId)))
+      .map((event) => `${this.stamp(new Date(event.at))} · ${String((event.detail as { line?: string })?.line ?? "")}`);
+    return lines.slice(-SINCE_LINES);
+  }
+
+  bootstrapText(agentId: string, unit: Unit): string {
+    const agent = this.config(agentId);
+    const store = this.deps.store;
+    const queued = store.outbox(agentId);
+    const queuedIds = new Set(queued.map((item) => item.id));
+    const queuedMessages = new Set(queued.map((item) => Number(item.payload.messageId)).filter((id) => Number.isFinite(id) && id > 0));
+    const pendingAnswers = new Set(queued.filter((item) => item.source === "answer").map((item) => String(item.payload.questionId)));
+    let index = "";
+    try {
+      index = readFileSync(join(this.memoryDir(agentId), "index.md"), "utf8").trim();
+    } catch {
+      index = "(index.md is missing)";
+    }
+    const subs = this.deps.subLines?.(agentId) ?? [];
+    const questions = store.openQuestions(agentId).map((q) => `${q.body.questionId} · ${cut(String(q.body.task ?? ""), 80)} · ${cut(String(q.body.question ?? ""), 300)}`);
+    const since = this.sinceAndrei(agentId, queuedIds);
+    const stamp = (iso: string) => this.stamp(new Date(iso));
+    const chat = store
+      .recentMessages(agentId, 200)
+      .filter((m) => !queuedMessages.has(m.id))
+      .map((m) => renderChatLine(m, stamp, pendingAnswers))
+      .filter((line): line is string => line !== null)
+      .slice(-Math.max(0, this.deps.cfg.tailMessages));
+    const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];
+    const effort = (this.row(agentId).model || DEFAULT_MODEL) === DEFAULT_MODEL ? [CREW_MESSAGES.effort] : [];
+    const previous = this.row(agentId).current_thread_id;
+    let archive: string[] = [];
+    if (previous) {
+      try {
+        const thread = this.deps.t3.thread(previous);
+        if (thread && !thread.archivedAt && !thread.deletedAt) archive = [CREW_MESSAGES.archivePrevious(previous)];
+      } catch {
+        archive = [];
+      }
+    }
+    return [
+      `[Crew · new context · ${this.stamp()}]`,
+      ...effort,
+      ...archive,
+      this.renderRules(agent).trim(),
+      "",
+      "## index.md, as it is now",
+      index,
+      ...migration,
+      "## Sub-agents now",
+      subs.length > 0 ? subs.join("\n") : "(none)",
+      "## Open questions to Andrei",
+      questions.length > 0 ? questions.join("\n") : "(none)",
+      "## What reached you since Andrei's last message",
+      since.length > 0 ? since.join("\n") : "(nothing)",
+      "## The last messages of your chat with Andrei",
+      chat.length > 0 ? chat.join("\n") : "(none yet)",
+      "",
+      CREW_MESSAGES.handle,
+      "",
+      unit.text,
+    ].join("\n");
+  }
+
+  private startTitle(agent: AgentConfig, now: Date): { title: string; retry: { title: string; at: number } | null } {
+    const pending = this.pendingStart.get(agent.id);
+    if (pending && now.getTime() - pending.at < ADOPT_WINDOW_MS) return { title: pending.title, retry: pending };
+    return { title: `${agent.name} · Crew`, retry: null };
+  }
+
+  private adoptable(agent: AgentConfig, title: string, since: number): { threadId: string; runId: string; link: string } | null {
+    const found = this.deps.t3.findThread({ projectRoot: agent.projectRoot, title, since: new Date(since - 60_000).toISOString() });
+    if (!found || found.archivedAt || this.deps.store.agentForThread(found.threadId)) return null;
+    const first = this.deps.t3.runs(found.threadId, 0)[0];
+    return { threadId: found.threadId, runId: first?.runId ?? "", link: found.link };
+  }
+
+  private async bootstrap(agentId: string, unit: Unit): Promise<boolean> {
+    if (this.refreshing.has(agentId)) return false;
+    const agent = this.config(agentId);
+    this.refreshing.add(agentId);
+    this.deps.onChange(agentId);
+    const store = this.deps.store;
+    const before = this.row(agentId);
+    const old = before.current_thread_id;
+    const reason = !old ? "first input" : (this.gone.get(agentId) ?? before.reset_reason ?? "stale");
+    try {
+      const now = this.deps.clock();
+      const { title, retry } = this.startTitle(agent, now);
+      let started = retry ? this.adoptable(agent, title, retry.at) : null;
+      const adopted = started !== null;
+      if (!started) {
+        if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
+        const message = this.bootstrapText(agentId, unit);
+        const model = this.row(agentId).model || DEFAULT_MODEL;
+        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model });
+      }
+      const fresh = started;
+      store.tx(() => {
+        store.addAgentThread(fresh.threadId, agentId, reason);
+        if (old && old !== fresh.threadId) store.endAgentThread(old, reason);
+        store.updateAgent(agentId, { current_thread_id: fresh.threadId, stale: 0, reset_requested_at: null, reset_reason: null, prepare_run_id: null });
+        if (fresh.runId) store.addSend({ run_id: fresh.runId, agent_id: agentId, thread_id: fresh.threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, bootstrap: true, reason } });
+        for (const item of unit.items) store.dequeue(item.id);
+      });
+      this.pendingStart.delete(agentId);
+      this.gone.delete(agentId);
+      this.holdRun.delete(agentId);
+      this.retryAt.delete(agentId);
+      this.failures.delete(agentId);
+      this.sendFailures.delete(agentId);
+      this.outboxRetryAt.delete(agentId);
+      this.deps.banner(`refresh:${agentId}`, "error", null);
+      store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, source: unit.source });
+      this.deps.chat.notice(agentId, REFRESH_NOTICE);
+      if (fresh.runId) this.afterDelivery(agentId, fresh.threadId, unit, fresh.runId);
+      return true;
+    } catch (error) {
+      const message = errorText(error);
+      const count = (this.failures.get(agentId) ?? 0) + 1;
+      this.failures.set(agentId, count);
+      this.retryAt.set(agentId, this.deps.clock().getTime() + REFRESH_RETRY_MS);
+      store.addEvent("refresh-failed", agentId, { reason, error: message, attempt: count });
+      this.deps.banner(`refresh:${agentId}`, "error", TEXT.refreshFailedBanner(agent.name));
+      if (count === 1) this.deps.chat.notice(agentId, TEXT.refreshFailed);
+      for (const item of unit.items) this.settle(item.id, { ok: true, runId: null, queued: true });
+      return false;
+    } finally {
+      this.refreshing.delete(agentId);
+      this.deps.onChange(agentId);
+    }
+  }
+
+  dropContext(agentId: string, reason: string): void {
+    const row = this.row(agentId);
+    this.deps.store.updateAgent(agentId, { stale: 1, prepare_run_id: null, reset_requested_at: null, reset_reason: reason });
+    this.deps.store.addEvent("context-dropped", agentId, { reason, threadId: row.current_thread_id });
+    this.holdRun.delete(agentId);
+    this.deps.onChange(agentId);
+    void this.kick(agentId).catch(() => {});
+  }
+
+  requestReset(agentId: string, reason: string): void {
+    this.deps.store.updateAgent(agentId, { reset_requested_at: this.deps.clock().toISOString(), reset_reason: reason || "reset requested" });
+    this.deps.store.addEvent("reset-requested", agentId, { reason });
+  }
+
+  setModel(agentId: string, model: string): string {
+    const slug = MODEL_SLUGS[model] ?? (Object.values(MODEL_SLUGS).includes(model) ? model : null);
+    if (!slug) throw new UserError(`unknown model ${model} (use opus or fable)`);
+    this.deps.store.updateAgent(agentId, { model: slug });
+    this.deps.store.addEvent("model", agentId, { model: slug });
+    this.deps.onChange(agentId);
+    return slug;
+  }
+
+  recordRun(agentId: string, run: T3Run, source: string): void {
+    if (source !== "keepalive" && run.completedAt) this.deps.store.updateAgent(agentId, { last_real_turn_at: run.completedAt });
+    this.releaseRun(agentId, run.runId);
+  }
+
+  contextInput(agentId: string): ContextInput {
+    const row = this.row(agentId);
+    const t3 = this.deps.t3;
+    const store = this.deps.store;
+    const cfg = this.deps.cfg;
+    const threadId = row.current_thread_id;
+    const now = this.deps.clock();
+    let gone: string | null = null;
+    let runActive = false;
+    let unprocessed = false;
+    let failedTwice = false;
+    let contextUsed: number | null = null;
+    let cacheExpiresAt: number | null = null;
+    let lastRunCompletedAt: number | null = null;
+    let prepareRunStatus: string | null = null;
+    let prepareRunRequestedAt: number | null = null;
+    if (threadId && row.stale === 0) {
+      gone = this.checkThread(agentId);
+      const latest = t3.latestRun(threadId);
+      const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
+      runActive = runs.some((run) => !isTerminal(run.status)) || this.inflightFor(threadId) > 0;
+      unprocessed = runs.some((run) => isTerminal(run.status) && !store.isProcessed(run.runId));
+      failedTwice = lastTwoFailed(runs.filter((run) => store.send(run.runId)?.source !== "keepalive"));
+      contextUsed = t3.contextTokens(threadId)?.used ?? null;
+      const expires = t3.cacheExpiresAt(threadId);
+      cacheExpiresAt = expires ? Date.parse(expires) : null;
+      const finished = runs.filter((run) => isTerminal(run.status) && run.completedAt).sort((a, b) => b.ordinal - a.ordinal)[0];
+      lastRunCompletedAt = finished?.completedAt ? Date.parse(finished.completedAt) : null;
+      if (row.prepare_run_id) {
+        const found = runs.find((run) => run.runId === row.prepare_run_id) ?? t3.runs(threadId, 0).find((run) => run.runId === row.prepare_run_id);
+        prepareRunStatus = found ? found.status : null;
+        prepareRunRequestedAt = found ? Date.parse(found.requestedAt) : null;
+      }
+    }
+    return {
+      now: now.getTime(),
+      hasThread: threadId !== null,
+      stale: row.stale !== 0,
+      threadGone: gone,
+      prepareRunId: row.prepare_run_id,
+      prepareRunStatus,
+      prepareRunRequestedAt,
+      prepareReason: row.reset_reason,
+      runActive,
+      unprocessed,
+      queued: this.hasOutbox(agentId),
+      callActive: this.deps.callActive(agentId),
+      lastAndreiAt: this.lastAndreiAt(agentId),
+      resetRequested: row.reset_requested_at !== null,
+      resetReason: row.reset_reason,
+      lastTwoFailed: failedTwice,
+      contextUsed,
+      cacheExpiresAt,
+      lastRealTurnAt: row.last_real_turn_at ? Date.parse(row.last_real_turn_at) : null,
+      lastRunCompletedAt,
+      quiet: inQuietHours(now, cfg.quietHours, cfg.timezone),
+      capTokens: cfg.capTokens,
+      idleDropTokens: cfg.idleDropTokens,
+      keepWarmMs: cfg.keepWarmMs,
+      keepAliveEveryMs: cfg.keepAliveEveryMs,
+    };
+  }
+
+  async checkTriggers(agentId: string): Promise<ContextDecision> {
+    if (this.refreshing.has(agentId) || this.checking.has(agentId)) return { action: "none" };
+    this.checking.add(agentId);
+    try {
+      const input = this.contextInput(agentId);
+      const decision = decideContext(input);
+      if (decision.action === "stale") {
+        if (input.threadGone) this.deps.store.addEvent("thread-gone", agentId, { threadId: this.row(agentId).current_thread_id, reason: input.threadGone });
+        this.dropContext(agentId, decision.reason);
+      } else if (decision.action === "checkpoint") await this.sendControl(agentId, CREW_MESSAGES.checkpoint, "checkpoint", "cold and large");
+      else if (decision.action === "prepare") await this.sendControl(agentId, CREW_MESSAGES.prepare, "prepare", "size cap");
+      else if (decision.action === "keepalive") await this.sendControl(agentId, CREW_MESSAGES.keepalive, "keepalive", null);
+      return decision;
+    } finally {
+      this.checking.delete(agentId);
+    }
+  }
+
+  private sendControl(agentId: string, text: string, source: "checkpoint" | "prepare" | "keepalive", reason: string | null): Promise<boolean> {
+    return this.chain(`agent:${agentId}`, async () => {
+      const row = this.row(agentId);
+      const threadId = row.current_thread_id;
+      if (!threadId || row.stale !== 0 || row.prepare_run_id || this.refreshing.has(agentId) || this.gone.has(agentId) || this.hasOutbox(agentId)) return false;
+      const result = await this.rawSend(agentId, threadId, text, source, null, { text, ...(reason ? { reason } : {}) });
+      if (!result.ok || !result.runId) return false;
+      if (source === "keepalive") this.deps.store.updateAgent(agentId, { last_keepalive_at: this.deps.clock().toISOString() });
+      else this.deps.store.updateAgent(agentId, { prepare_run_id: result.runId, reset_reason: reason });
+      this.deps.store.addEvent(source, agentId, { runId: result.runId, reason });
+      return true;
+    });
+  }
+}
+
+export function isReadError(error: unknown): boolean {
+  return error instanceof T3ReadError;
+}

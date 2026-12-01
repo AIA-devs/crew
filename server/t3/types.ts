@@ -1,0 +1,67 @@
+export type RunStatus = "queued" | "starting" | "running" | "completed" | "failed" | "interrupted" | "cancelled" | "rolled_back" | string;
+
+export type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
+
+export type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean };
+
+export type T3Thread = {
+  threadId: string;
+  projectId: string;
+  title: string;
+  model: string;
+  worktreePath: string | null;
+  branch: string | null;
+  link: string;
+  createdAt: string;
+  archivedAt: string | null;
+  deletedAt: string | null;
+};
+
+export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
+
+export type StartInput = { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string };
+
+export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
+
+export interface T3 {
+  thread(threadId: string): T3Thread | null;
+  runs(threadId: string, afterOrdinal?: number): T3Run[];
+  latestRun(threadId: string): T3Run | null;
+  messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
+  finalAssistantText(runId: string): string | null;
+  contextTokens(threadId: string): { used: number; max: number } | null;
+  cacheExpiresAt(threadId: string): string | null;
+  lastActivity(threadId: string): { at: string; text: string } | null;
+  pendingRequests(threadId: string): T3Request[];
+  projectIdForRoot(root: string): string | null;
+  interruptReason(runId: string): string | null;
+  runUserText(runId: string): string | null;
+  runActivity(runId: string): { at: string; text: string } | null;
+  findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
+  link(threadId: string): string;
+  startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }>;
+  send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
+  health(): T3Health;
+  close(): void;
+}
+
+export class T3ReadError extends Error {}
+
+export const COMPACT_TEXT = "/compact";
+
+export function threadGone(thread: T3Thread | null): "thread missing" | "thread archived" | "thread deleted" | null {
+  if (!thread) return "thread missing";
+  if (thread.deletedAt) return "thread deleted";
+  if (thread.archivedAt) return "thread archived";
+  return null;
+}
+
+export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+
+export function isTerminal(status: RunStatus): boolean {
+  return TERMINAL_STATUSES.has(status);
+}
+
+export function threadLink(environmentId: string, threadId: string): string {
+  return `https://app.t3.codes/threads/${environmentId}/${encodeURIComponent(threadId)}`;
+}

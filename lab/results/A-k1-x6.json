@@ -1,0 +1,122 @@
+{
+ "run": "A-k1-x6",
+ "design": "A",
+ "scenario": "k1",
+ "stepsDone": 4,
+ "stepsTotal": 4,
+ "threads": 2,
+ "turns": 7,
+ "failedTurns": 0,
+ "userMessages": 4,
+ "autoYes": 1,
+ "cards": 1,
+ "total": {
+  "input": 2279241,
+  "cached": 2188426,
+  "created": 90741,
+  "uncached": 74,
+  "output": 14127,
+  "reasoning": 4244,
+  "context": 82654,
+  "usd": 1.4464492,
+  "turns": 7,
+  "calls": 30
+ },
+ "perUserMessage": {
+  "input": 337600,
+  "cached": 325508,
+  "created": 12080,
+  "output": 2261,
+  "usd": 0.20700955,
+  "calls": 4.5
+ },
+ "maintenance": {
+  "input": 928843,
+  "cached": 886395,
+  "created": 42420,
+  "uncached": 28,
+  "output": 5083,
+  "reasoning": 1475,
+  "context": 82654,
+  "usd": 0.618411,
+  "turns": 2,
+  "calls": 12
+ },
+ "subEvents": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "callControl": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "cold": {
+  "events": 0,
+  "freshThreads": 2,
+  "tokensRewritten": 0,
+  "usdWarmPrefix": 0,
+  "usdFullCold": 0.48828
+ },
+ "usdWithCold": 1.4464492,
+ "usdWithFullCold": 1.9347292,
+ "latency": {
+  "text": {
+   "n": 3,
+   "median": 26.724,
+   "p90": 45.935,
+   "max": 45.935
+  },
+  "call": {
+   "n": 0,
+   "median": 0,
+   "max": 0
+  },
+  "hops": 1.3333333333333333
+ },
+ "contextMax": 82654,
+ "contextEnd": 70785,
+ "routing": {
+  "sendExpected": 1,
+  "sendHit": 1,
+  "notSent": 0,
+  "elsewhere": 0,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 1,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 3,
+  "sub list": 2,
+  "ask": 1,
+  "sub send": 4,
+  "sub show": 2
+ },
+ "memoryBytes": 97112
+}

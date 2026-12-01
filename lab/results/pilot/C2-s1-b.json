@@ -1,0 +1,136 @@
+{
+ "run": "C2-s1-b",
+ "design": "C2",
+ "scenario": "s1",
+ "stepsDone": 15,
+ "stepsTotal": 43,
+ "threads": 7,
+ "turns": 23,
+ "failedTurns": 0,
+ "userMessages": 14,
+ "autoYes": 4,
+ "cards": 5,
+ "total": {
+  "input": 4191628,
+  "cached": 3884616,
+  "created": 306862,
+  "uncached": 150,
+  "output": 61303,
+  "reasoning": 30765,
+  "context": 85904,
+  "usd": 4.4584792,
+  "turns": 23,
+  "calls": 59
+ },
+ "perUserMessage": {
+  "input": 259775,
+  "cached": 238808,
+  "created": 20958,
+  "output": 3573,
+  "usd": 0.2869164285714286,
+  "calls": 3.7142857142857144
+ },
+ "maintenance": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "subEvents": {
+  "input": 554772,
+  "cached": 541306,
+  "created": 13446,
+  "uncached": 20,
+  "output": 11287,
+  "reasoning": 6433,
+  "context": 82565,
+  "usd": 0.4416492,
+  "turns": 3,
+  "calls": 7
+ },
+ "callControl": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "cold": {
+  "events": 1,
+  "freshThreads": 7,
+  "tokensRewritten": 46552,
+  "usdWarmPrefix": 0.3631056,
+  "usdFullCold": 2.3162256
+ },
+ "usdWithCold": 4.8215848,
+ "usdWithFullCold": 6.7747048,
+ "latency": {
+  "text": {
+   "n": 10,
+   "median": 48,
+   "p90": 79.178,
+   "max": 79.178
+  },
+  "call": {
+   "n": 0,
+   "median": 0,
+   "max": 0
+  },
+  "hops": 1.5
+ },
+ "contextMax": 85904,
+ "contextEnd": 68644,
+ "routing": {
+  "sendExpected": 7,
+  "sendHit": 6,
+  "startExpected": 1,
+  "startHit": 1,
+  "misroutes": 1,
+  "unneeded": 1,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "ans2",
+    "miss": "onboarding-emails",
+    "got": [
+     "landing-redesign"
+    ]
+   },
+   {
+    "step": "ans2",
+    "misroute": [
+     "landing-redesign"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 3,
+  "sub list": 1,
+  "ask": 5,
+  "focus": 6,
+  "sub send": 12,
+  "sub done": 1,
+  "sub show": 2,
+  "sub start": 1
+ },
+ "memoryBytes": 40259
+}

@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { repoRoot } from "../server/config.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+const CLI = join(repoRoot, "cli", "crew.ts");
+
+type Run = { code: number | null; stdout: string; stderr: string };
+
+function crew(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}): Promise<Run> {
+  return new Promise((resolve) => {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" };
+    for (const [key, value] of Object.entries(opts.env ?? {})) if (value !== undefined) env[key] = value;
+    const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(opts.input ?? "");
+  });
+}
+
+describe("crew CLI", () => {
+  let app: TestApp;
+  let alpha = "";
+  let env: Record<string, string> = {};
+
+  before(async () => {
+    app = makeApp();
+    ({ alpha } = await boot(app));
+    const port = await app.listen();
+    env = { CREW_HOME: app.fx.home, CREW_PORT: String(port), T3CODE_THREAD_ID: alpha };
+  });
+
+  after(async () => {
+    await app.cleanup();
+  });
+
+  test("--help lists every command with one line each", async () => {
+    const run = await crew(["--help"]);
+    assert.equal(run.code, 0);
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew model opus|fable", "crew reset --reason", "crew status"]) {
+      assert.ok(run.stdout.includes(command), command);
+    }
+  });
+
+  test("without T3CODE_THREAD_ID it fails with a one-line error", async () => {
+    const run = await crew(["status"], { env: { ...env, T3CODE_THREAD_ID: undefined } });
+    assert.equal(run.code, 1);
+    assert.equal(run.stderr, "crew: T3CODE_THREAD_ID is not set; run crew inside a Crew agent thread\n");
+  });
+
+  test("crew notify works outside agent threads and hands the text to the agent as an event", async () => {
+    const run = await crew(["notify", "alpha", "--from", "RVN orchestrator", "--re", "vw-311", "-"], { env: { ...env, T3CODE_THREAD_ID: undefined }, input: "Лид vw-311 ждёт решения по ценам.\n" });
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(run.stdout, "queued for alpha\n");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), "[RVN orchestrator · re vw-311]\nЛид vw-311 ждёт решения по ценам.");
+    const unknown = await crew(["notify", "nobody", "привет"], { env });
+    assert.equal(unknown.code, 1);
+    assert.equal(unknown.stderr, "crew: unknown agent nobody\n");
+    const wrongToken = await crew(["notify", "alpha", "привет"], { env: { ...env, CREW_HOME: app.fx.dir } });
+    assert.equal(wrongToken.code, 1);
+    const usage = await crew(["notify", "alpha"], { env });
+    assert.match(usage.stderr, /usage: crew notify/);
+  });
+
+  test("an unknown thread and a wrong token are rejected", async () => {
+    const stranger = await crew(["status"], { env: { ...env, T3CODE_THREAD_ID: "not-a-crew-thread" } });
+    assert.equal(stranger.code, 1);
+    assert.match(stranger.stderr, /^crew: thread not-a-crew-thread is not a Crew super agent\n$/);
+    const wrongHome = await crew(["status"], { env: { ...env, CREW_HOME: app.fx.dir } });
+    assert.equal(wrongHome.code, 1);
+    assert.match(wrongHome.stderr, /cannot read .*cli-token/);
+  });
+
+  test("say posts a chat message mid-turn, from arguments or stdin", async () => {
+    assert.deepEqual(await crew(["say", "Начинаю", "работу"], { env }), { code: 0, stdout: "sent\n", stderr: "" });
+    assert.equal((await crew(["say", "-"], { env, input: "Из stdin\nвторая строка" })).code, 0);
+    const shown = app.store.recentMessages("alpha", 50).filter((m) => m.role === "agent" && m.kind === "text").map((m) => m.body.text);
+    assert.deepEqual(shown.slice(-2), ["Начинаю работу", "Из stdin\nвторая строка"]);
+  });
+
+  test("ask creates a question card and prints its id; bad input is a clear error", async () => {
+    const body = { task: "Рассылка", context: "Готов черновик", question: "Отправляем?", options: ["Да", "Нет"], recommendation: "Отправить в пятницу", ifNoAnswer: "Подожду до понедельника", urgent: true };
+    const run = await crew(["ask"], { env, input: JSON.stringify(body) });
+    assert.equal(run.code, 0);
+    assert.match(run.stdout, /^q\d+\n$/);
+    const card = app.store.findQuestion("alpha", run.stdout.trim())!;
+    assert.equal(card.body.status, "open");
+    assert.equal(card.body.urgent, true);
+    assert.deepEqual(card.body.options, ["Да", "Нет"]);
+    const invalid = await crew(["ask"], { env, input: "{nope" });
+    assert.deepEqual([invalid.code, invalid.stderr], [1, "crew: stdin is not valid JSON\n"]);
+    const missing = await crew(["ask"], { env, input: JSON.stringify({ task: "x" }) });
+    assert.equal(missing.stderr, "crew: missing fields: question, recommendation\n");
+  });
+
+  test("close marks a card answered with the given text", async () => {
+    const card = app.actions.ask("alpha", { task: "Голосом", context: "", question: "Да?", recommendation: "Да", ifNoAnswer: "" });
+    const qid = card.body.questionId;
+    assert.deepEqual(await crew(["close", qid, "--answer", "Андрей сказал да голосом"], { env }), { code: 0, stdout: `${qid} closed\n`, stderr: "" });
+    assert.equal(app.store.findQuestion("alpha", qid)!.body.answer, "Андрей сказал да голосом");
+    assert.equal(app.store.findQuestion("alpha", qid)!.body.closedBy, "chat");
+    const again = await crew(["close", qid, "--answer", "ещё раз"], { env });
+    assert.deepEqual([again.code, again.stderr], [1, `crew: ${qid} is already answered\n`]);
+    assert.equal((await crew(["close", qid], { env })).stderr, "crew: --answer <text> is required\n");
+    assert.equal((await crew(["close", "q999999", "--answer", "x"], { env })).stderr, "crew: no question q999999\n");
+    assert.equal((await crew(["close", "12"], { env })).stderr, "crew: usage: crew close <qid> --answer <text>\n");
+    assert.ok((await crew(["--help"])).stdout.includes("crew close <qid> --answer <text>"));
+  });
+
+  test("call rings Andrei and prints the call id", async () => {
+    const run = await crew(["call", "--reason", "Нужен логин"], { env });
+    assert.equal(run.code, 0);
+    assert.equal(app.stub.calls.get(run.stdout.trim())?.reason, "Нужен логин");
+    assert.equal(app.store.findCall(run.stdout.trim())?.body.status, "ringing");
+    assert.equal((await crew(["call"], { env })).stderr, "crew: --reason <text> is required\n");
+  });
+
+  test("sub start, list, show, send, done", async () => {
+    const start = await crew(["sub", "start", "--title", "Экран входа", "--task", "login-screen", "--model", "fable"], { env, input: "Сделай экран входа по макету." });
+    assert.equal(start.code, 0, start.stderr);
+    const [id, link] = start.stdout.trim().split(" ");
+    assert.equal(link, app.fake.link(id!));
+    const startCall = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Экран входа");
+    assert.ok(startCall && startCall.kind === "start");
+    assert.equal(startCall.input.branch, "crew/alpha/ekran-vhoda-ab12");
+    assert.equal(startCall.input.worktreeBase, "main");
+    assert.equal(startCall.input.model, "claude-fable-5-2");
+    assert.match(startCall.input.message, /## Your brief\n\nСделай экран входа по макету\.\n$/);
+
+    const noBrief = await crew(["sub", "start", "--title", "x"], { env, input: "" });
+    assert.equal(noBrief.stderr, "crew: the brief on stdin is empty\n");
+
+    app.fake.narrate(id!, "Читаю макет");
+    await app.supervisor.poll();
+    const list = await crew(["sub", "list"], { env });
+    assert.match(list.stdout, new RegExp(`^${id} · active · running · task login-screen · last just now "Читаю макет" · «Экран входа»\\n$`));
+    assert.equal(app.store.sub(id!)!.task, "login-screen");
+
+    const show = await crew(["sub", "show", id!.slice(0, 8), "--messages", "1"], { env });
+    assert.match(show.stdout, /--- assistant · .*\nЧитаю макет\n$/);
+
+    const send = await crew(["sub", "send", id!, "-"], { env, input: "Добавь кнопку «Забыл пароль»" });
+    assert.equal(send.stdout, `delivered to ${id}\n`);
+    assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»"]);
+
+    assert.equal((await crew(["sub", "done", id!], { env })).stdout, `${id} marked done\n`);
+    assert.equal(app.store.sub(id!)!.state, "done");
+    const missing = await crew(["sub", "show", "deadbeef"], { env });
+    assert.equal(missing.stderr, "crew: no sub-agent deadbeef (see crew sub list)\n");
+  });
+
+  test("sub start --no-worktree for a worktree agent", async () => {
+    const run = await crew(["sub", "start", "--title", "Без дерева", "--no-worktree"], { env, input: "brief" });
+    assert.equal(run.code, 0);
+    const startCall = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Без дерева");
+    assert.ok(startCall && startCall.kind === "start" && startCall.input.worktreeBase === undefined);
+  });
+
+  test("model and reset", async () => {
+    assert.equal((await crew(["model", "fable"], { env })).stdout, "model for future contexts: claude-fable-5-2\n");
+    assert.equal(app.store.agent("alpha")!.model, "claude-fable-5-2");
+    assert.equal((await crew(["model", "gpt"], { env })).stderr, "crew: usage: crew model opus|fable\n");
+    assert.equal((await crew(["reset", "--reason", "тема закрыта"], { env })).stdout, "this context will be dropped after this turn; your next input starts a new one\n");
+    const row = app.store.agent("alpha")!;
+    assert.ok(row.reset_requested_at);
+    assert.equal(row.reset_reason, "тема закрыта");
+  });
+
+  test("status shows questions, sub-agents, context size and model", async () => {
+    app.fake.setTokens(alpha, 123_456);
+    const run = await crew(["status"], { env });
+    assert.equal(run.code, 0);
+    const lines = run.stdout.trim().split("\n");
+    assert.match(lines[0]!, /^Alpha \(alpha\) · \S+ · model claude-fable-5-2$/);
+    assert.equal(lines[1], "context: 123456 tokens (cap 180000)");
+    assert.equal(lines[2], `Thread: ${alpha}`);
+    assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
+    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 1 finished/);
+    assert.equal(lines.at(-1), "Context refresh: drop requested (тема закрыта)");
+  });
+
+  test("an old thread of the same agent is still accepted after a refresh", async () => {
+    app.agents.dropContext("alpha", "test");
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nновый контекст", "andrei-text");
+    assert.notEqual(app.store.agent("alpha")!.current_thread_id, alpha);
+    const run = await crew(["say", "из старого треда"], { env });
+    assert.equal(run.code, 0);
+  });
+});

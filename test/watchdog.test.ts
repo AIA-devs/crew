@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, test } from "node:test";
+import { RESUME_TEXT } from "../server/supervisor.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+const MIN = 60_000;
+
+async function sub(app: TestApp, title: string): Promise<string> {
+  return (await app.subs.start("alpha", { title, brief: "Бриф." })).threadId;
+}
+
+function watchdogMessages(app: TestApp, thread: string): string[] {
+  return sentTo(app, thread).filter((m) => m.startsWith("[Watchdog]"));
+}
+
+describe("watchdog", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("an active run silent for 40 minutes is reported as possibly stuck, at most once per 3 hours", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app, "Долгая задача");
+    app.fake.narrate(thread, "Начинаю");
+    app.clock.advance(39 * MIN);
+    assert.deepEqual(await app.watchdog.pass(), []);
+    app.clock.advance(2 * MIN);
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.map((f) => f.kind), ["stuck"]);
+    const sent = watchdogMessages(app, alpha);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!, new RegExp(`^\\[Watchdog\\]\\n- Sub-agent ${thread} «Долгая задача»: its run is active but it has written nothing for 41 min`));
+    assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "watchdog");
+    app.fake.reply(alpha, "(silent)");
+    app.clock.advance(60 * MIN);
+    assert.deepEqual(await app.watchdog.pass(), []);
+    app.clock.advance(2 * 60 * MIN);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => f.kind), ["stuck"]);
+  });
+
+  test("a repeated finding backs off: 3 h, then 12 h, then 24 h, and starts over once it clears", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app, "Молчит");
+    app.fake.narrate(thread, "Начинаю");
+    const HOUR = 60 * MIN;
+    const kinds = async () => (await app.watchdog.pass()).map((f) => f.kind);
+    app.clock.advance(41 * MIN);
+    assert.deepEqual(await kinds(), ["stuck"]);
+    app.clock.advance(3 * HOUR);
+    assert.deepEqual(await kinds(), ["stuck"], "second report after 3 h");
+    app.clock.advance(3 * HOUR);
+    assert.deepEqual(await kinds(), [], "third waits 12 h");
+    app.clock.advance(9 * HOUR);
+    assert.deepEqual(await kinds(), ["stuck"]);
+    app.clock.advance(12 * HOUR);
+    assert.deepEqual(await kinds(), [], "then 24 h");
+    app.clock.advance(12 * HOUR);
+    assert.deepEqual(await kinds(), ["stuck"]);
+    app.fake.narrate(thread, "Живой");
+    assert.deepEqual(await kinds(), []);
+    assert.equal(JSON.parse(app.store.sub(thread)!.watchdog_json!).found.stuck, undefined, "cleared when the condition is gone");
+    app.clock.advance(41 * MIN);
+    assert.deepEqual(await kinds(), ["stuck"], "starts again at the first step");
+    app.clock.advance(3 * HOUR);
+    assert.deepEqual(await kinds(), ["stuck"]);
+    assert.equal(sentTo(app, alpha).length, 1, "later findings wait while the agent is busy with the first");
+    assert.equal(app.store.events("forwarded").filter((e) => (e.detail as { source: string }).source === "watchdog").length, 6);
+  });
+
+  test("a sub-agent idle for 60 minutes and not done is reported; done ones are ignored", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const idle = await sub(app, "Ждёт");
+    const done = await sub(app, "Закрыта");
+    app.fake.reply(idle, "Жду ответа");
+    app.fake.reply(done, "Готово");
+    app.subs.mark("alpha", done, "done");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    app.clock.advance(61 * MIN);
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.map((f) => [f.kind, f.threadId]), [["idle", idle]]);
+    assert.match(watchdogMessages(app, alpha)[0]!, /«Ждёт»: idle for 61 min and not marked done/);
+  });
+
+  test("a failed last run is reported to the super agent", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app, "Падает");
+    app.fake.reply(thread, null, "failed");
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.map((f) => f.kind), ["failed"]);
+    assert.match(watchdogMessages(app, alpha)[0]!, /«Падает»: its last run failed/);
+  });
+
+  test("an interrupted run that was never resumed is resumed by the watchdog", async () => {
+    app = makeApp();
+    await boot(app);
+    const thread = await sub(app, "Прервана");
+    app.fake.interrupt(thread);
+    for (const run of app.fake.runs(thread)) app.store.markProcessed(run.runId, thread);
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.map((f) => f.kind), ["resumed"]);
+    assert.deepEqual(sentTo(app, thread), [RESUME_TEXT]);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread), [RESUME_TEXT]);
+  });
+
+  test("findings for one agent go in a single [Watchdog] message", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const a = await sub(app, "Первая");
+    const b = await sub(app, "Вторая");
+    app.fake.reply(a, null, "failed");
+    app.fake.reply(b, null, "failed");
+    await app.watchdog.pass();
+    const sent = watchdogMessages(app, alpha);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.split("\n").length, 3);
+  });
+
+  test("two failed runs of a super agent drop its context from the watchdog", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.fake.send(alpha, "[Andrei · text]\nодин");
+    app.fake.reply(alpha, null, "failed");
+    await app.fake.send(alpha, "[Andrei · text]\nдва");
+    app.fake.reply(alpha, null, "failed");
+    assert.equal((await app.watchdog.pass()).some((f) => f.kind === "agent-stale"), false, "not before both runs are processed");
+    for (const run of app.fake.runs(alpha)) app.store.markProcessed(run.runId, alpha);
+    const findings = await app.watchdog.pass();
+    assert.ok(findings.some((f) => f.kind === "agent-stale" && f.agentId === "alpha"));
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+  });
+
+  test("an unreadable T3 database raises a banner and logs the pass", async () => {
+    app = makeApp();
+    await boot(app);
+    app.fake.dbError = "unable to open database file";
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.map((f) => f.kind), ["t3-db"]);
+    assert.equal(app.hub.bannerFrame().text, "Crew не может прочитать данные T3, статусы агентов могут отставать.");
+    const logged = app.store.events("watchdog")[0]!.detail as { findings: { kind: string }[] };
+    assert.equal(logged.findings[0]!.kind, "t3-db");
+    app.fake.dbError = null;
+    await app.watchdog.pass();
+    assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("a recently failing T3 CLI raises a banner", async () => {
+    app = makeApp();
+    await boot(app);
+    app.fake.cliError = "spawn t3 ENOENT";
+    const findings = await app.watchdog.pass();
+    assert.ok(findings.some((f) => f.kind === "t3-cli"));
+    assert.equal(app.hub.bannerFrame().text, "T3 не отвечает на команды Crew.");
+  });
+
+  test("every pass writes an events row", async () => {
+    app = makeApp();
+    await boot(app);
+    await app.watchdog.pass();
+    await app.watchdog.pass();
+    assert.equal(app.store.events("watchdog").length, 2);
+  });
+});

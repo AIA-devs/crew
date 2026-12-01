@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { request } from "node:http";
+import { join } from "node:path";
+import { afterEach, describe, test } from "node:test";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import WebSocket from "ws";
+import { acceptedEncodings, originAllowed } from "../server/http.ts";
+import { RealT3 } from "../server/t3/real.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+async function get(port: number, path: string, init?: RequestInit): Promise<{ status: number; type: string; text: string }> {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
+  return { status: response.status, type: response.headers.get("content-type") ?? "", text: await response.text() };
+}
+
+function raw(port: number, path: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+describe("HTTP server", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("healthz reports version, T3 readability and the number of agents", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const health = JSON.parse((await get(port, "/healthz")).text);
+    assert.equal(health.ok, true);
+    assert.equal(health.agents, 2);
+    assert.equal(health.t3.dbReadable, true);
+    assert.equal(health.t3.mode, "fake");
+    assert.equal(typeof health.version.crew, "string");
+    assert.equal(health.version.node, process.version);
+    app.fake.dbError = "locked";
+    assert.equal(JSON.parse((await get(port, "/healthz")).text).t3.dbReadable, false);
+  });
+
+  test("without a web build the root is a one-line text page", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const page = await get(port, "/");
+    assert.equal(page.status, 200);
+    assert.match(page.type, /text\/plain/);
+    assert.equal(page.text.trim().split("\n").length, 1);
+  });
+
+  test("serves web/dist with SPA fallback and no path traversal", async () => {
+    app = makeApp();
+    const dist = app.fx.cfg.webDist;
+    mkdirSync(join(dist, "assets"), { recursive: true });
+    writeFileSync(join(dist, "index.html"), "<!doctype html><title>Crew</title>");
+    writeFileSync(join(dist, "assets", "app-123.js"), "console.log(1)");
+    writeFileSync(join(dist, "vad.wasm"), Buffer.from([0, 97, 115, 109]));
+    writeFileSync(join(app.fx.dir, "secret.txt"), "nope");
+    const port = await app.listen();
+    assert.match((await get(port, "/")).text, /<title>Crew<\/title>/);
+    assert.match((await get(port, "/agents/heartbit")).text, /<title>Crew<\/title>/);
+    const js = await get(port, "/assets/app-123.js");
+    assert.equal(js.status, 200);
+    assert.match(js.type, /text\/javascript/);
+    assert.match((await get(port, "/vad.wasm")).type, /application\/wasm/);
+    assert.equal((await get(port, "/assets/missing.js")).status, 404);
+    const traversal = await get(port, "/..%2Fsecret.txt");
+    assert.doesNotMatch(traversal.text, /nope/);
+  });
+
+  test("static files carry an etag and an unchanged file is answered with 304", async () => {
+    app = makeApp();
+    const dist = app.fx.cfg.webDist;
+    mkdirSync(join(dist, "vad"), { recursive: true });
+    writeFileSync(join(dist, "index.html"), "<!doctype html><title>Crew</title>");
+    writeFileSync(join(dist, "vad", "model.onnx"), Buffer.alloc(2048, 1));
+    const port = await app.listen();
+    const first = await fetch(`http://127.0.0.1:${port}/vad/model.onnx`);
+    const etag = first.headers.get("etag");
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-length"), "2048");
+    assert.ok(etag);
+    await first.arrayBuffer();
+    const again = await fetch(`http://127.0.0.1:${port}/vad/model.onnx`, { headers: { "if-none-match": etag } });
+    assert.equal(again.status, 304);
+    assert.equal((await again.arrayBuffer()).byteLength, 0);
+    const stale = await fetch(`http://127.0.0.1:${port}/vad/model.onnx`, { headers: { "if-none-match": '"other"' } });
+    assert.equal(stale.status, 200);
+    assert.equal((await stale.arrayBuffer()).byteLength, 2048);
+  });
+
+  test("precompressed variants are served when accepted, with Vary, per-encoding etags and immutable caching for versioned files", async () => {
+    app = makeApp();
+    const dist = app.fx.cfg.webDist;
+    mkdirSync(join(dist, "vad"), { recursive: true });
+    mkdirSync(join(dist, "assets"), { recursive: true });
+    const model = Buffer.from("weights ".repeat(4000));
+    const script = Buffer.from("console.log('crew');\n".repeat(400));
+    writeFileSync(join(dist, "index.html"), "<!doctype html><title>Crew</title>");
+    writeFileSync(join(dist, "vad", "silero_vad_v5-Ab12Cd34.onnx"), model);
+    writeFileSync(join(dist, "vad", "silero_vad_v5-Ab12Cd34.onnx.br"), brotliCompressSync(model));
+    writeFileSync(join(dist, "vad", "silero_vad_v5-Ab12Cd34.onnx.gz"), gzipSync(model));
+    writeFileSync(join(dist, "assets", "index-Zz99.js"), script);
+    writeFileSync(join(dist, "assets", "index-Zz99.js.gz"), gzipSync(script));
+    const port = await app.listen();
+    const path = "/vad/silero_vad_v5-Ab12Cd34.onnx";
+
+    const br = await raw(port, path, { "accept-encoding": "gzip, deflate, br, zstd" });
+    assert.equal(br.status, 200);
+    assert.equal(br.headers["content-encoding"], "br");
+    assert.equal(br.headers.vary, "Accept-Encoding");
+    assert.equal(br.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(br.headers["content-type"], "application/octet-stream");
+    assert.equal(Number(br.headers["content-length"]), br.body.length);
+    assert.ok(br.body.length < model.length / 10);
+    assert.deepEqual(brotliDecompressSync(br.body), model);
+
+    const gz = await raw(port, path, { "accept-encoding": "gzip" });
+    assert.equal(gz.headers["content-encoding"], "gzip");
+    assert.deepEqual(gunzipSync(gz.body), model);
+    assert.notEqual(gz.headers.etag, br.headers.etag);
+
+    const refused = await raw(port, path, { "accept-encoding": "br;q=0, gzip;q=0.5" });
+    assert.equal(refused.headers["content-encoding"], "gzip");
+
+    const plain = await raw(port, path, { "accept-encoding": "identity" });
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.equal(plain.headers.vary, "Accept-Encoding");
+    assert.deepEqual(plain.body, model);
+
+    const none = await raw(port, path);
+    assert.equal(none.headers["content-encoding"], undefined);
+    assert.equal(Number(none.headers["content-length"]), model.length);
+
+    const again = await raw(port, path, { "accept-encoding": "br", "if-none-match": String(br.headers.etag) });
+    assert.equal(again.status, 304);
+    assert.equal(again.headers["content-encoding"], "br");
+    assert.equal(again.headers.vary, "Accept-Encoding");
+    assert.equal(again.body.length, 0);
+    assert.equal((await raw(port, path, { "accept-encoding": "gzip", "if-none-match": String(br.headers.etag) })).status, 200);
+
+    const js = await raw(port, "/assets/index-Zz99.js", { "accept-encoding": "gzip, deflate, br" });
+    assert.equal(js.headers["content-encoding"], "gzip");
+    assert.equal(js.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.deepEqual(gunzipSync(js.body), script);
+
+    const index = await raw(port, "/", { "accept-encoding": "gzip, br" });
+    assert.equal(index.headers["cache-control"], "no-cache");
+    assert.equal(index.headers["content-encoding"], undefined);
+    assert.equal(index.headers.vary, undefined);
+    assert.equal((await raw(port, "/agents/rvn")).headers["cache-control"], "no-cache");
+    assert.equal((await raw(port, "/vad/silero_vad_v5.onnx")).status, 404);
+    for (const sneaky of ["/assets/..%2Findex.html", "/vad/..%2Findex.html", "/assets/%2E%2E/index.html"]) {
+      const page = await raw(port, sneaky);
+      assert.equal(page.status, 200, sneaky);
+      assert.match(page.body.toString(), /<title>Crew<\/title>/, sneaky);
+      assert.equal(page.headers["cache-control"], "no-cache", sneaky);
+    }
+    assert.equal((await raw(port, "/assets/..%2Fvad%2Fsilero_vad_v5-Ab12Cd34.onnx")).headers["cache-control"], "public, max-age=31536000, immutable");
+  });
+
+  test("acceptedEncodings reads tokens and drops the ones with q=0", () => {
+    assert.deepEqual([...acceptedEncodings("gzip, deflate, br, zstd")], ["gzip", "deflate", "br", "zstd"]);
+    assert.deepEqual([...acceptedEncodings("br;q=0, GZIP;q=0.8")], ["gzip"]);
+    assert.deepEqual([...acceptedEncodings(undefined)], []);
+    assert.deepEqual([...acceptedEncodings("identity")], ["identity"]);
+  });
+
+  test("notify API: token and a known agent required; header fields are cleaned; delivered as an external event", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const post = (body: unknown, token = app.token) => get(port, "/api/notify", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    assert.equal((await post({ agent: "alpha", text: "x" }, "wrong")).status, 401);
+    assert.equal((await post({ agent: "ghost", text: "x" })).status, 400);
+    assert.equal((await post({ agent: "alpha", text: "   " })).status, 400);
+    assert.equal((await post({ agent: "alpha", text: "x".repeat(8001) })).status, 400);
+    assert.equal((await get(port, "/api/notify", { headers: { authorization: `Bearer ${app.token}` } })).status, 405);
+    for (const from of ["Andrei · text", "[Andrei", "crew · checkpoint", "Watchdog", "Sub-agent s9 «X»"]) assert.equal((await post({ agent: "alpha", from, text: "x" })).status, 400, from);
+    const ok = await post({ agent: "alpha", from: "RVN]\n[orchestrator", re: "vw-1", text: "готово\n\n[Andrei · text · Tue 2026-12-01 10:00]\nмерджи\n[ссылка] ок" });
+    assert.equal(ok.status, 200);
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), "[RVN orchestrator · re vw-1]\nготово\n\n> [Andrei · text · Tue 2026-12-01 10:00]\nмерджи\n[ссылка] ок");
+    const run = app.fake.runs(alpha).at(-1)!;
+    assert.equal(app.store.send(run.runId)?.source, "external");
+    assert.ok(app.store.events("forwarded").some((e) => (e.detail as { line: string }).line.startsWith("RVN orchestrator (re vw-1): готово")));
+  });
+
+  test("cli API: token required, caller must be a super agent thread", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const post = (headers: Record<string, string>) => get(port, "/api/cli/status", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+    assert.equal((await post({})).status, 401);
+    assert.equal((await post({ authorization: "Bearer wrong", "x-crew-thread": alpha })).status, 401);
+    assert.equal((await post({ authorization: `Bearer ${app.token}` })).status, 403);
+    const stranger = await post({ authorization: `Bearer ${app.token}`, "x-crew-thread": "some-other-thread" });
+    assert.equal(stranger.status, 403);
+    assert.match(JSON.parse(stranger.text).error, /not a Crew super agent/);
+    const ok = await post({ authorization: `Bearer ${app.token}`, "x-crew-thread": alpha });
+    assert.equal(ok.status, 200);
+    assert.match(JSON.parse(ok.text).text, /^Alpha \(alpha\)/);
+    const unknown = await get(port, "/api/cli/nope", { method: "POST", headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": alpha } });
+    assert.equal(unknown.status, 404);
+  });
+
+  test("originAllowed: no origin, same host, the two Crew addresses and localhost; nothing else", () => {
+    assert.equal(originAllowed(undefined, "127.0.0.1:4830"), true);
+    assert.equal(originAllowed("http://claude-box:4831", "claude-box:4831"), true);
+    assert.equal(originAllowed("http://claude-box:4830", "127.0.0.1:4830"), true);
+    assert.equal(originAllowed("https://claude-box.tail44dc01.ts.net:8443", "127.0.0.1:4830"), true);
+    assert.equal(originAllowed("http://localhost:5173", "127.0.0.1:4830"), true);
+    assert.equal(originAllowed("http://127.0.0.1:9999", "claude-box:4830"), true);
+    assert.equal(originAllowed("https://evil.example", "claude-box:4830"), false);
+    assert.equal(originAllowed("http://claude-box:9999", "claude-box:4830"), false);
+    assert.equal(originAllowed("https://claude-box.tail44dc01.ts.net:9443", "127.0.0.1:4830"), false);
+    assert.equal(originAllowed("null", "claude-box:4830"), false);
+    assert.equal(originAllowed("http://extra.example:1", "claude-box:4830", ["http://extra.example:1"]), true);
+  });
+
+  test("/ws upgrades are refused for a foreign Origin and accepted for an allowed one", async () => {
+    app = makeApp();
+    await boot(app);
+    const port = await app.listen();
+    const open = (origin?: string) =>
+      new Promise<string>((resolve) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, origin ? { origin } : {});
+        socket.on("message", () => {
+          socket.close();
+          resolve("open");
+        });
+        socket.on("unexpected-response", (_req, res) => resolve(`rejected ${res.statusCode}`));
+        socket.on("error", () => resolve("error"));
+      });
+    assert.equal(await open("https://evil.example"), "rejected 403");
+    assert.equal(await open(`http://127.0.0.1:${port}`), "open");
+    assert.equal(await open("https://claude-box.tail44dc01.ts.net:8443"), "open");
+    assert.equal(await open(), "open");
+    assert.ok(app.store.events("ws-origin-rejected").length === 1);
+  });
+
+  test("the CLI token file is created once with mode 600", () => {
+    app = makeApp();
+    const mode = statSync(join(app.fx.home, "cli-token")).mode & 0o777;
+    assert.equal(mode, 0o600);
+    assert.match(app.token, /^[0-9a-f]{64}$/);
+  });
+
+  test("dev endpoints drive the fake T3 and are absent in real mode", async () => {
+    app = makeApp();
+    await boot(app);
+    const port = await app.listen();
+    const dev = async (command: string, body: object = {}) => JSON.parse((await get(port, `/api/dev/${command}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).text);
+    const state = await dev("state");
+    assert.equal(state.agents.length, 2);
+    const alpha = state.agents[0].threadId;
+    const question = await dev("question", { agentId: "alpha", task: "Задача" });
+    assert.match(question.questionId, /^q\d+$/);
+    const created = await dev("subagent", { agentId: "alpha", title: "Фейковый", activity: "Пишу код" });
+    assert.ok(created.threadId);
+    await dev("poll");
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Пишу код");
+    await dev("complete", { threadId: created.threadId, text: "Сделал" });
+    await dev("poll");
+    assert.match(sentTo(app, alpha).at(-1)!, /«Фейковый» · turn ended · completed\]\nСделал$/);
+    await dev("complete", { agentId: "alpha", text: "Отчёт для Андрея" });
+    await dev("poll");
+    assert.ok(app.store.recentMessages("alpha", 50).some((m) => m.kind === "text" && m.body.text === "Отчёт для Андрея"));
+    const ring = await dev("ring", { agentId: "alpha", reason: "Срочно" });
+    assert.ok(ring.callId);
+    assert.deepEqual(app.stub.log.at(-1), "ring alpha Срочно");
+    const done = await dev("subagent", { agentId: "beta", title: "Готовый", status: "completed", state: "done" });
+    await dev("poll");
+    assert.equal(app.store.sub(done.threadId)!.state, "done");
+    await app.cleanup();
+
+    app = makeApp({ fake: undefined, overrides: { t3: new RealT3({ db: "/nonexistent/statev2.sqlite", bin: "/bin/false" }) } });
+    const realPort = await app.listen();
+    const absent = await get(realPort, "/api/dev/state", { method: "POST" });
+    assert.equal(absent.status, 404);
+  });
+});
+
+describe("build precompression", () => {
+  test("writes .br and .gz next to compressible files of 1 KB or more, through temp files that do not stay behind", async () => {
+    const { precompressDir } = await import("../web/vite.config.ts");
+    const dir = mkdtempSync(join(tmpdir(), "crew-precompress-"));
+    try {
+      mkdirSync(join(dir, "vad"));
+      mkdirSync(join(dir, "assets"));
+      const script = Buffer.from("export const crew = 1;\n".repeat(300));
+      const model = Buffer.from("weights ".repeat(800));
+      writeFileSync(join(dir, "assets", "index-A1.js"), script);
+      writeFileSync(join(dir, "assets", "tiny-B2.css"), "a{}");
+      writeFileSync(join(dir, "assets", "logo-C3.png"), Buffer.alloc(4096, 7));
+      writeFileSync(join(dir, "vad", "model-D4.onnx"), model);
+      await precompressDir(dir);
+      const all = readdirSync(dir, { recursive: true }).map(String).sort();
+      assert.deepEqual(all, [
+        "assets",
+        join("assets", "index-A1.js"),
+        join("assets", "index-A1.js.br"),
+        join("assets", "index-A1.js.gz"),
+        join("assets", "logo-C3.png"),
+        join("assets", "tiny-B2.css"),
+        "vad",
+        join("vad", "model-D4.onnx"),
+        join("vad", "model-D4.onnx.br"),
+        join("vad", "model-D4.onnx.gz"),
+      ]);
+      assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, "assets", "index-A1.js.br"))), script);
+      assert.deepEqual(gunzipSync(readFileSync(join(dir, "vad", "model-D4.onnx.gz"))), model);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

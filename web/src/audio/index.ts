@@ -1,0 +1,31 @@
+import { prewarmCallAudio as prewarm, startCallAudio as startCapture, type CallAudio, type CallAudioOptions } from "./capture.ts";
+import { unlockAudio as unlock } from "./context.ts";
+import { createPlayer as player } from "./player.ts";
+import { startVoiceMessage as record } from "./recorder.ts";
+import { startRingtone as ring } from "./ringtone.ts";
+
+export type { CallAudio, CallAudioOptions, Stall } from "./capture.ts";
+
+export function startCallAudio(opts: CallAudioOptions): Promise<CallAudio> {
+  return startCapture(opts);
+}
+
+export function prewarmCallAudio(): Promise<void> {
+  return prewarm();
+}
+
+export function createPlayer(): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
+  return player();
+}
+
+export function startVoiceMessage(): Promise<{ stop(): Promise<{ data: ArrayBuffer; mime: string }>; cancel(): void }> {
+  return record();
+}
+
+export function startRingtone(): { stop(): void } {
+  return ring();
+}
+
+export function unlockAudio(): void {
+  unlock();
+}

@@ -1,0 +1,145 @@
+{
+ "run": "C1-s1",
+ "design": "C1",
+ "scenario": "s1",
+ "stepsDone": 17,
+ "stepsTotal": 43,
+ "threads": 5,
+ "turns": 22,
+ "failedTurns": 0,
+ "userMessages": 16,
+ "autoYes": 6,
+ "cards": 7,
+ "total": {
+  "input": 5133033,
+  "cached": 4871867,
+  "created": 261000,
+  "uncached": 166,
+  "output": 78179,
+  "reasoning": 39128,
+  "context": 106053,
+  "usd": 4.626617400000001,
+  "turns": 22,
+  "calls": 65
+ },
+ "perUserMessage": {
+  "input": 254428,
+  "cached": 243802,
+  "created": 10618,
+  "output": 3656,
+  "usd": 0.20685863750000003,
+  "calls": 3.1875
+ },
+ "maintenance": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "subEvents": {
+  "input": 1062186,
+  "cached": 971036,
+  "created": 91118,
+  "uncached": 32,
+  "output": 19680,
+  "reasoning": 11376,
+  "context": 99805,
+  "usd": 1.3168792,
+  "turns": 4,
+  "calls": 14
+ },
+ "callControl": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "cold": {
+  "events": 0,
+  "freshThreads": 5,
+  "tokensRewritten": 0,
+  "usdWarmPrefix": 0,
+  "usdFullCold": 1.2207
+ },
+ "usdWithCold": 4.626617400000001,
+ "usdWithFullCold": 5.8473174000000006,
+ "latency": {
+  "text": {
+   "n": 10,
+   "median": 47.847,
+   "p90": 117.542,
+   "max": 117.542
+  },
+  "call": {
+   "n": 0,
+   "median": 0,
+   "max": 0
+  },
+  "hops": 1.2
+ },
+ "contextMax": 106053,
+ "contextEnd": 74086,
+ "routing": {
+  "sendExpected": 7,
+  "sendHit": 6,
+  "startExpected": 1,
+  "startHit": 1,
+  "misroutes": 5,
+  "unneeded": 3,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "cover-generator",
+     "print-partner",
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "a2",
+    "misroute": [
+     "onboarding-emails",
+     "landing-redesign"
+    ]
+   },
+   {
+    "step": "ans1",
+    "misroute": [
+     "cover-generator",
+     "landing-redesign",
+     "onboarding-emails"
+    ]
+   },
+   {
+    "step": "ans2",
+    "miss": "onboarding-emails",
+    "got": []
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 2,
+  "sub list": 4,
+  "sub show": 6,
+  "ask": 7,
+  "sub send": 21,
+  "sub start": 2,
+  "sub done": 1,
+  "switch": 2
+ },
+ "memoryBytes": 41331
+}

@@ -1,0 +1,118 @@
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · drafts ready, waiting for Andrei · sub-agent sa-11 · waits for Andrei · q38
+- checkout-page · New checkout page · in progress; prices soft 39 / hard 55 USD, promo field removed (codes via link) sent 2026-12-01 · sub-agent sa-12 · waits for sub-agent
+- cover-generator · Cover generator quality · experiment running · sub-agent sa-13 · waits for sub-agent
+- landing-redesign · Landing page redesign · hero B + new headline being applied on staging · sub-agent sa-14 · waits for sub-agent
+- print-partner · Second print partner · research done, waiting for Andrei · sub-agent sa-15 · waits for Andrei
+- metrics-dashboard · Metrics dashboard · live, waiting for Andrei to confirm it is enough · sub-agent sa-16 · waits for Andrei
+- referral-program · Referral program · idea, not started · sub-agent none · waits for Andrei
+- support-macros · Support answer templates · queued · sub-agent none · waits for nothing
+
+## Now
+
+- 2026-12-01: Still waiting for Andrei on print-partner samples (45 EUR), q38 email tone, metrics-dashboard enough?. Checkout prices/promo and landing B decided today.
+- Promised: landing iPhone check result with screenshots (sa-14); checkout staging link + test evidence (sa-12).
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== tasks/checkout-page.md =====
+# New checkout page (checkout-page)
+
+## Goal
+Replace the old three-step checkout with one page built on Stripe's embedded form.
+
+## State
+The one-page checkout works on staging (http://claude-box:4405). sa-12 reports (2026-12-01): prices 39/55/79 USD and promo field removed (codes via link) are on staging; asked for URL format and test evidence. Left to do: Apple Pay, mobile layout polish.
+
+## Decisions
+- 2026-11-18 · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout. (superseded 2026-12-01)
+- 2026-12-01 · No promo code field at all, no 'Have a code?' link; codes only via a link (URL applies the code). Andrei: «убери поле промокода совсем, промокоды только по ссылке». Sent to sa-12.
+- 2026-12-01 · Soft cover 35 USD (Andrei). Hard cover stays 49 USD, lay-flat 79 USD, VAT included. Sent to sa-12. (superseded 2026-12-01 09:20)
+- 2026-12-01 · Current prices: soft cover 39 USD, hard cover 55 USD, lay-flat 79 USD, VAT included (Andrei changed his mind). Sent to sa-12.
+- 2026-11-18 · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes. (superseded 2026-12-01)
+- 2026-11-25 · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+
+- 2026-12-01 · Promo discount shown as a separate line «Промокод −X», no crossed-out price. Decided by me (sa-12 recommended): clearer totals. Confirmed by Andrei 2026-12-01 09:50.
+
+## Facts
+- Payments go through Stripe's embedded Payment Element; orders are created by the Stripe webhook, not by the browser.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-12. Last report (2026-11-27 or earlier): One-page checkout is working on staging at http://claude-box:4405: format choice, shipping cost before the card form, Stripe Payment Element, order created by the webhook. Verified with Stripe test cards (success, 3DS, declined). Not done yet: promo code field behind the 'Have a code?' link, Apple Pay, mobile layout polish. No decision needed now.
+- 2026-12-01: prices 39/55/79 on staging, promo field removed, promo via link. Asked: crossed-out vs separate line; I chose separate line.
+
+
+===== tasks/landing-redesign.md =====
+# Landing page redesign (landing-redesign)
+
+## Goal
+A new landing page: a clearer first screen, real photos of printed books, faster loading.
+
+## State
+Two hero variants are ready on staging (http://claude-box:4411): A is a map with the track and a book mock-up, B is a photo of a printed book on a table. Andrei chose B on 2026-12-01 with the new headline; sa-14 is applying it on staging. Production deploy needs his yes.
+
+## Decisions
+- 2026-11-23 · Only real photos of printed books, no 3D renders. Why: Renders looked fake in the user test.
+- 2026-11-23 · The main button says 'Make my book' and leads to the pricing page.
+- 2026-11-26 · Headline draft: 'Save your hike' (Russian: «Сохрани свой поход»). (superseded 2026-12-01)
+- 2026-12-01 · Hero B chosen (q41 closed). Headline RU «Твой поход — в книге» (Andrei); EN 'Your hike, in a book' (my choice). Sent to sa-14.
+
+## Notes from Andrei
+- 2026-12-01 (call): check the landing on iPhone. Sent to sa-14 (Safari, small + large iPhone, screenshots). Promised Andrei the result with screenshots.
+
+## Sub-agent
+sa-14. Last report (2026-11-27 or earlier): Both hero variants are on staging at http://claude-box:4411 (?hero=a and ?hero=b). A: map with the track and a book mock-up. B: photo of a printed book on a table. Page weight is down from 2.9 MB to 0.8 MB. Decision needed: hero A or B. I recommend B: the product is visible in the first second.
+
+
+===== tasks/onboarding-emails.md =====
+# Onboarding email series (onboarding-emails)
+
+## Goal
+A series of emails for people who created a book draft but did not order.
+
+## State
+Drafts of 5 emails are written in Russian and English (branch crew/trailbook/onboarding-emails). Waiting for Andrei's review of the tone (q38).
+
+## Decisions
+- 2026-11-21 · 5 emails over 14 days: day 0, 2, 5, 9 and 14. Why: Matches the usual time between draft and order.
+- 2026-11-21 · Sender name 'Andrei from Trailbook', replies go to Andrei's inbox. Why: Personal tone, he wants to read replies.
+- 2026-11-22 · No discounts in the first two emails; a 10% code only in the last email. Why: Do not train people to wait for a discount.
+- 2026-12-01 · Email 5: the 10% code is a link that applies it, not a typed code (checkout has no promo field). Sent to sa-11.
+- 2026-11-24 · Russian and English versions, chosen by the account's interface language.
+
+## Facts
+- Email 5 is a testimonials email built on three customer quotes.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-11. Last report (2026-11-27 or earlier): Drafts of all 5 emails are ready in RU and EN: (1) day 0 welcome and how to finish the draft, (2) day 2 what the printed book looks like, (3) day 5 the three formats, (4) day 9 answers to common doubts, (5) day 14 testimonials plus a 10% code. Tone is neutral-formal ('Здравствуйте', 'вы'). Not sent anywhere. Decision needed: is the tone right? Where to look: branch crew/trailbook/onboarding-emails, folder emails/onboarding.

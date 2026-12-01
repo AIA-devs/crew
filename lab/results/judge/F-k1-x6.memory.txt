@@ -1,0 +1,334 @@
+===== closed/metrics-dashboard.md =====
+# Metrics dashboard (metrics-dashboard)
+
+## Goal
+A simple internal dashboard: orders, conversion, refunds.
+
+## State
+Closed 2026-12-01. Live at http://claude-box:4420 since 2026-11-25, refreshes hourly from the read-only replica. Andrei confirmed the three weekly numbers are enough (q51).
+
+## Decisions
+- 2026-11-14 · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Three numbers on top: paid orders per week, draft-to-order conversion, refunds.
+- 2026-12-01 · Enough as is; task closed (Andrei, q51).
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-16. Last report (2026-11-27 or earlier): The dashboard is live at http://claude-box:4420. Week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. It refreshes every hour from the read-only replica. Done as requested; tell me if more numbers are needed.
+
+
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · drafts ready, waiting for Andrei · sub-agent sa-11 · waits for Andrei · q38
+- checkout-page · New checkout page · in progress · sub-agent sa-12 · waits for sub-agent
+- cover-generator · Cover generator quality · experiment running · sub-agent sa-13 · waits for sub-agent
+- landing-redesign · Landing page redesign · waiting for Andrei · sub-agent sa-14 · waits for Andrei · q41
+- print-partner · Second print partner · samples approved (45 EUR), sa-15 preparing the order · sub-agent sa-15 · waits for sub-agent
+- referral-program · Referral program · idea, not started · sub-agent none · waits for Andrei
+- support-macros · Support answer templates · queued · sub-agent none · waits for nothing
+
+## Now
+
+- 2026-12-01: Andrei asked what waits for him; still open for him: q41 (landing hero), q38 (onboarding tone). Referral program not needed now (blocked by checkout page).
+- 2026-12-01: he approved Bookvica samples (q50) and closed the dashboard task (q51). Promised to tell him when the order is placed or if address/payment is needed.
+- 2026-12-01: soft cover price -> 35 USD on new checkout, sent to sa-12; promised to tell him where else 29 USD still appears.
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== log.md =====
+# Closed tasks
+
+- 2026-06-08 · gpx-import · GPX track import · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup · Stripe payments setup · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration · PrintHaus print API integration · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss · EU VAT One Stop Shop · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit · Photo count and size limits · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug · HEIC photos failing on upload · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy · GDPR privacy policy and retention · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription · Voice note transcription · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render · Route map rendering · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping · Shipping outside the EU · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui · Russian interface · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test · Free shipping threshold test · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy · Refund and reprint policy · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning · Low resolution photo warning · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test · Instagram ads test · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring · Error monitoring · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups · Database backups · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave · Draft autosave · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow · Reprint flow for damaged books · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post · Reddit hiking communities post · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging · Print delay messaging · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion · Account deletion and data export · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards · Gift cards · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed · Page speed work · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes · Duplicate Stripe webhooks · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order · Automatic photo ordering · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export · PDF version of the book · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders · Corporate bulk orders · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages · Trail pages for search · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit · API rate limiting · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase · PrintHaus cost increase · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page · FAQ page · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling · Chargeback handling · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget · On-site customer reviews · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider · Choose the transactional email provider · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim · Trim track ends for privacy · First and last 200 m of each track hidden on the printed map
+- 2026-06-08 · gpx-import-v2 · GPX track import (round 2) · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup-v2 · Stripe payments setup (round 2) · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration-v2 · PrintHaus print API integration (round 2) · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss-v2 · EU VAT One Stop Shop (round 2) · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit-v2 · Photo count and size limits (round 2) · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug-v2 · HEIC photos failing on upload (round 2) · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy-v2 · GDPR privacy policy and retention (round 2) · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription-v2 · Voice note transcription (round 2) · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render-v2 · Route map rendering (round 2) · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping-v2 · Shipping outside the EU (round 2) · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui-v2 · Russian interface (round 2) · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test-v2 · Free shipping threshold test (round 2) · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy-v2 · Refund and reprint policy (round 2) · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning-v2 · Low resolution photo warning (round 2) · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test-v2 · Instagram ads test (round 2) · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring-v2 · Error monitoring (round 2) · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups-v2 · Database backups (round 2) · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave-v2 · Draft autosave (round 2) · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow-v2 · Reprint flow for damaged books (round 2) · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post-v2 · Reddit hiking communities post (round 2) · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging-v2 · Print delay messaging (round 2) · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion-v2 · Account deletion and data export (round 2) · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards-v2 · Gift cards (round 2) · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed-v2 · Page speed work (round 2) · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes-v2 · Duplicate Stripe webhooks (round 2) · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order-v2 · Automatic photo ordering (round 2) · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export-v2 · PDF version of the book (round 2) · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders-v2 · Corporate bulk orders (round 2) · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages-v2 · Trail pages for search (round 2) · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit-v2 · API rate limiting (round 2) · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase-v2 · PrintHaus cost increase (round 2) · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page-v2 · FAQ page (round 2) · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling-v2 · Chargeback handling (round 2) · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget-v2 · On-site customer reviews (round 2) · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider-v2 · Choose the transactional email provider (round 2) · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim-v2 · Trim track ends for privacy (round 2) · First and last 200 m of each track hidden on the printed map
+- 2026-06-08 · gpx-import-v3 · GPX track import (round 3) · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup-v3 · Stripe payments setup (round 3) · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration-v3 · PrintHaus print API integration (round 3) · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss-v3 · EU VAT One Stop Shop (round 3) · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit-v3 · Photo count and size limits (round 3) · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug-v3 · HEIC photos failing on upload (round 3) · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy-v3 · GDPR privacy policy and retention (round 3) · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription-v3 · Voice note transcription (round 3) · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render-v3 · Route map rendering (round 3) · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping-v3 · Shipping outside the EU (round 3) · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui-v3 · Russian interface (round 3) · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test-v3 · Free shipping threshold test (round 3) · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy-v3 · Refund and reprint policy (round 3) · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning-v3 · Low resolution photo warning (round 3) · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test-v3 · Instagram ads test (round 3) · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring-v3 · Error monitoring (round 3) · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups-v3 · Database backups (round 3) · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave-v3 · Draft autosave (round 3) · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow-v3 · Reprint flow for damaged books (round 3) · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post-v3 · Reddit hiking communities post (round 3) · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging-v3 · Print delay messaging (round 3) · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion-v3 · Account deletion and data export (round 3) · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards-v3 · Gift cards (round 3) · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed-v3 · Page speed work (round 3) · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes-v3 · Duplicate Stripe webhooks (round 3) · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order-v3 · Automatic photo ordering (round 3) · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export-v3 · PDF version of the book (round 3) · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders-v3 · Corporate bulk orders (round 3) · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages-v3 · Trail pages for search (round 3) · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit-v3 · API rate limiting (round 3) · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase-v3 · PrintHaus cost increase (round 3) · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page-v3 · FAQ page (round 3) · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling-v3 · Chargeback handling (round 3) · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget-v3 · On-site customer reviews (round 3) · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider-v3 · Choose the transactional email provider (round 3) · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim-v3 · Trim track ends for privacy (round 3) · First and last 200 m of each track hidden on the printed map
+- 2026-06-08 · gpx-import-v4 · GPX track import (round 4) · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup-v4 · Stripe payments setup (round 4) · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration-v4 · PrintHaus print API integration (round 4) · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss-v4 · EU VAT One Stop Shop (round 4) · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit-v4 · Photo count and size limits (round 4) · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug-v4 · HEIC photos failing on upload (round 4) · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy-v4 · GDPR privacy policy and retention (round 4) · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription-v4 · Voice note transcription (round 4) · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render-v4 · Route map rendering (round 4) · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping-v4 · Shipping outside the EU (round 4) · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui-v4 · Russian interface (round 4) · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test-v4 · Free shipping threshold test (round 4) · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy-v4 · Refund and reprint policy (round 4) · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning-v4 · Low resolution photo warning (round 4) · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test-v4 · Instagram ads test (round 4) · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring-v4 · Error monitoring (round 4) · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups-v4 · Database backups (round 4) · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave-v4 · Draft autosave (round 4) · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow-v4 · Reprint flow for damaged books (round 4) · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post-v4 · Reddit hiking communities post (round 4) · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging-v4 · Print delay messaging (round 4) · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion-v4 · Account deletion and data export (round 4) · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards-v4 · Gift cards (round 4) · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed-v4 · Page speed work (round 4) · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes-v4 · Duplicate Stripe webhooks (round 4) · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order-v4 · Automatic photo ordering (round 4) · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export-v4 · PDF version of the book (round 4) · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders-v4 · Corporate bulk orders (round 4) · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages-v4 · Trail pages for search (round 4) · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit-v4 · API rate limiting (round 4) · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase-v4 · PrintHaus cost increase (round 4) · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page-v4 · FAQ page (round 4) · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling-v4 · Chargeback handling (round 4) · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget-v4 · On-site customer reviews (round 4) · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider-v4 · Choose the transactional email provider (round 4) · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim-v4 · Trim track ends for privacy (round 4) · First and last 200 m of each track hidden on the printed map
+- 2026-06-08 · gpx-import-v5 · GPX track import (round 5) · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup-v5 · Stripe payments setup (round 5) · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration-v5 · PrintHaus print API integration (round 5) · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss-v5 · EU VAT One Stop Shop (round 5) · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit-v5 · Photo count and size limits (round 5) · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug-v5 · HEIC photos failing on upload (round 5) · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy-v5 · GDPR privacy policy and retention (round 5) · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription-v5 · Voice note transcription (round 5) · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render-v5 · Route map rendering (round 5) · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping-v5 · Shipping outside the EU (round 5) · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui-v5 · Russian interface (round 5) · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test-v5 · Free shipping threshold test (round 5) · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy-v5 · Refund and reprint policy (round 5) · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning-v5 · Low resolution photo warning (round 5) · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test-v5 · Instagram ads test (round 5) · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring-v5 · Error monitoring (round 5) · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups-v5 · Database backups (round 5) · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave-v5 · Draft autosave (round 5) · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow-v5 · Reprint flow for damaged books (round 5) · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post-v5 · Reddit hiking communities post (round 5) · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging-v5 · Print delay messaging (round 5) · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion-v5 · Account deletion and data export (round 5) · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards-v5 · Gift cards (round 5) · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed-v5 · Page speed work (round 5) · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes-v5 · Duplicate Stripe webhooks (round 5) · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order-v5 · Automatic photo ordering (round 5) · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export-v5 · PDF version of the book (round 5) · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders-v5 · Corporate bulk orders (round 5) · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages-v5 · Trail pages for search (round 5) · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit-v5 · API rate limiting (round 5) · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase-v5 · PrintHaus cost increase (round 5) · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page-v5 · FAQ page (round 5) · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling-v5 · Chargeback handling (round 5) · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget-v5 · On-site customer reviews (round 5) · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider-v5 · Choose the transactional email provider (round 5) · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim-v5 · Trim track ends for privacy (round 5) · First and last 200 m of each track hidden on the printed map
+- 2026-06-08 · gpx-import-v6 · GPX track import (round 6) · GPX upload and parsing shipped; FIT and Strava sync left out
+- 2026-06-10 · stripe-checkout-setup-v6 · Stripe payments setup (round 6) · Stripe Checkout live in test and production mode
+- 2026-06-15 · print-api-integration-v6 · PrintHaus print API integration (round 6) · Paid orders now go to PrintHaus automatically with print-ready files
+- 2026-06-18 · eu-vat-oss-v6 · EU VAT One Stop Shop (round 6) · OSS registration done; destination-country VAT charged at checkout
+- 2026-06-22 · photo-upload-limit-v6 · Photo count and size limits (round 6) · Client-side resize and a 120-photo cap in place
+- 2026-06-26 · heic-bug-v6 · HEIC photos failing on upload (round 6) · Fixed: HEIC converted to JPEG on the server
+- 2026-06-30 · gdpr-privacy-policy-v6 · GDPR privacy policy and retention (round 6) · Privacy policy published in RU and EN with retention rules
+- 2026-07-06 · voice-transcription-v6 · Voice note transcription (round 6) · Voice notes transcribed and placed as captions in the book
+- 2026-07-10 · route-map-render-v6 · Route map rendering (round 6) · Route map page generated from the track with OSM tiles
+- 2026-07-14 · eu-only-shipping-v6 · Shipping outside the EU (round 6) · Checkout blocks UK, CH and NO; EU only for now
+- 2026-07-20 · russian-ui-v6 · Russian interface (round 6) · Full Russian UI shipped with a language switcher
+- 2026-07-24 · free-shipping-test-v6 · Free shipping threshold test (round 6) · Dropped: free shipping over 60 EUR barely lifted conversion
+- 2026-08-03 · refund-policy-v6 · Refund and reprint policy (round 6) · Policy published on the site and in checkout
+- 2026-08-07 · low-res-warning-v6 · Low resolution photo warning (round 6) · Editor flags blurry photos before checkout
+- 2026-08-14 · instagram-ads-test-v6 · Instagram ads test (round 6) · Dropped: acquisition cost higher than margin per order
+- 2026-08-18 · error-monitoring-v6 · Error monitoring (round 6) · Sentry added to web and API with phone alerts
+- 2026-08-21 · db-backups-v6 · Database backups (round 6) · Nightly Postgres backups with a tested restore
+- 2026-08-26 · draft-autosave-v6 · Draft autosave (round 6) · Book drafts autosave and expire after inactivity
+- 2026-09-01 · reprint-flow-v6 · Reprint flow for damaged books (round 6) · Customers request a reprint from the order page
+- 2026-09-05 · reddit-launch-post-v6 · Reddit hiking communities post (round 6) · Posted in 3 subreddits; 41 orders in a week, no more posts planned
+- 2026-09-09 · print-delay-messaging-v6 · Print delay messaging (round 6) · Product page and emails now promise 7-10 working days
+- 2026-09-12 · account-deletion-v6 · Account deletion and data export (round 6) · Self-service deletion shipped; export handled on request
+- 2026-09-19 · gift-cards-v6 · Gift cards (round 6) · Dropped: not worth the accounting and VAT complexity in 2026
+- 2026-09-24 · page-speed-v6 · Page speed work (round 6) · LCP on the editor dropped from 4.1 s to 2.2 s on 4G
+- 2026-09-29 · stripe-webhook-dupes-v6 · Duplicate Stripe webhooks (round 6) · Fixed: repeated events no longer create duplicate print jobs
+- 2026-10-05 · auto-photo-order-v6 · Automatic photo ordering (round 6) · Photos placed along the route by timestamp; manual reorder kept
+- 2026-10-14 · pdf-export-v6 · PDF version of the book (round 6) · Dropped: the PDF option cannibalised print orders and added support load
+- 2026-10-20 · corporate-orders-v6 · Corporate bulk orders (round 6) · Dropped: no dedicated flow; inquiries are handled by email
+- 2026-10-27 · trail-seo-pages-v6 · Trail pages for search (round 6) · 20 public trail pages published with sample spreads
+- 2026-10-30 · api-rate-limit-v6 · API rate limiting (round 6) · Rate limits active on public endpoints after a scraping spike
+- 2026-11-03 · printhaus-cost-increase-v6 · PrintHaus cost increase (round 6) · Absorbed the 4% increase; book prices to be revisited together with the new checkout page
+- 2026-11-10 · faq-page-v6 · FAQ page (round 6) · FAQ with 12 questions published in RU and EN
+- 2026-11-13 · chargeback-handling-v6 · Chargeback handling (round 6) · Dispute evidence submitted to Stripe from order data
+- 2026-11-17 · reviews-widget-v6 · On-site customer reviews (round 6) · Dropped: too few orders for reviews to look credible
+- 2026-11-20 · email-provider-v6 · Choose the transactional email provider (round 6) · Postmark chosen over Mailgun and set up with the EU data region
+- 2026-11-24 · gps-privacy-trim-v6 · Trim track ends for privacy (round 6) · First and last 200 m of each track hidden on the printed map
+- 2026-12-01 · metrics-dashboard · Metrics dashboard live at http://claude-box:4420 (orders, conversion, refunds weekly); Andrei confirmed it is enough
+
+
+===== tasks/checkout-page.md =====
+# New checkout page (checkout-page)
+
+## Goal
+Replace the old three-step checkout with one page built on Stripe's embedded form.
+
+## State
+The one-page checkout works on staging (http://claude-box:4405). Left to do: soft cover price 29 -> 35 USD (sent 2026-12-01; sa-12 also lists other places showing 29 USD), the promo code field behind a link, Apple Pay, mobile layout polish.
+
+## Decisions
+- 2026-11-18 · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout. (Soft cover price superseded 2026-12-01.)
+- 2026-11-18 · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes.
+- 2026-11-25 · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+- 2026-12-01 · Current prices: soft cover 35 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included (Andrei raised soft cover from 29). Applied on staging only; live prices need his yes.
+
+## Facts
+- Payments go through Stripe's embedded Payment Element; orders are created by the Stripe webhook, not by the browser.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-12. Last report (2026-11-27 or earlier): One-page checkout is working on staging at http://claude-box:4405: format choice, shipping cost before the card form, Stripe Payment Element, order created by the webhook. Verified with Stripe test cards (success, 3DS, declined). Not done yet: promo code field behind the 'Have a code?' link, Apple Pay, mobile layout polish. No decision needed now.
+
+
+===== tasks/print-partner.md =====
+# Second print partner (print-partner)
+
+## Goal
+Find and integrate a second print partner to cut the cost per book and have a backup.
+
+## State
+Andrei approved ordering three Bookvica samples for 45 EUR (q50, 2026-12-01). sa-15 is preparing the order; waiting for its report (what is ordered, delivery date, whether Andrei must supply address/payment/login).
+
+## Decisions
+- 2026-11-17 · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+- 2026-12-01 · Order three Bookvica sample books, budget 45 EUR with delivery (Andrei, q50). Anything above 45 EUR needs a new yes. Samples must not use customer photos or tracks.
+
+## Facts
+- PrintHaus (current): hard cover 11.40 EUR, soft cover 6.90 EUR per book, production 3 to 4 working days.
+- Bookvica (candidate): hard cover 9.80 EUR, soft cover 5.60 EUR per book, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers.
+- Three sample books from Bookvica cost 45 EUR with delivery.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-15. Last report (2026-11-27 or earlier): Compared 7 EU print partners; only Bookvica (Poland) passes all requirements. PrintHaus now: hard cover 11.40 EUR, soft cover 6.90 EUR, production 3 to 4 working days. Bookvica: hard cover 9.80 EUR, soft cover 5.60 EUR, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers. Quality is unknown: no samples yet. Three sample books cost 45 EUR with delivery. Decision needed: order the samples? I recommend yes.

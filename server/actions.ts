@@ -1,0 +1,311 @@
+import type { Agents, SendResult } from "./agents.ts";
+import type { Chat } from "./chat.ts";
+import { type Ack, ClientFrames } from "./delivery.ts";
+import { errorText, UserError } from "./errors.ts";
+import { INTAKE_ERRORS, TEXT } from "./texts.ts";
+import type { Message, Store } from "./store.ts";
+import type { CallView } from "./voice/call.ts";
+import type { VoiceProvider } from "./voice/provider.ts";
+
+export type QuestionInput = {
+  task: string;
+  context: string;
+  question: string;
+  options?: string[];
+  recommendation: string;
+  ifNoAnswer: string;
+  urgent?: boolean;
+};
+
+export type CallControl = {
+  ring(agentId: string, reason: string): CallView;
+  activeCall(agentId: string): CallView | null;
+  start?(agentId: string): CallView;
+};
+
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown };
+
+export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
+
+const NOTHING = async () => null;
+
+export const STALE_CALL_NOTICE_MS = 15 * 60 * 1000;
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export type ActionsDeps = {
+  store: Store;
+  chat: Chat;
+  agents: Agents;
+  voice: () => VoiceProvider;
+  calls: () => CallControl;
+  clock: () => Date;
+  onChange(agentId: string): void;
+  broadcast(msg: object): void;
+};
+
+const CALL_LINE = "(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)";
+
+export function normalizeCallText(text: string, source: string): string {
+  if (source !== "andrei-call") return text;
+  const body = text.startsWith("[Andrei · call]") ? text : `[Andrei · call]\n${text}`;
+  return body.includes("(Live call.") ? body : `${body}\n${CALL_LINE}`;
+}
+
+export class Actions {
+  private readonly deps: ActionsDeps;
+  private readonly callMessages = new Map<string, number>();
+  private readonly staleCalls: { at: number; messageId: number }[] = [];
+  readonly frames: ClientFrames;
+
+  constructor(deps: ActionsDeps) {
+    this.deps = deps;
+    this.frames = new ClientFrames(deps.store, deps.clock);
+  }
+
+  intake(frame: IntakeFrame, bytes: Buffer | null = null): Intake {
+    const kind = str(frame.t);
+    const clientId = str(frame.clientId) || null;
+    const agentId = str(frame.agentId);
+    const known = this.frames.seen(clientId);
+    if (known) return { ack: known, duplicate: true, callId: known.callId ?? null, error: null, run: NOTHING };
+    const reject = (error: string): Intake => ({ ack: this.frames.accept(clientId, kind, agentId || null, { error }), duplicate: false, callId: null, error, run: NOTHING });
+    if (!this.deps.agents.has(agentId)) return reject(INTAKE_ERRORS.unknownAgent);
+    if (kind === "send") {
+      const text = str(frame.text).trim();
+      if (!text) return reject(INTAKE_ERRORS.emptyMessage);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiText(agentId, text, clientId) };
+    }
+    if (kind === "answer") {
+      const questionId = str(frame.questionId);
+      const value = str(frame.value).trim();
+      const question = this.deps.store.findQuestion(agentId, questionId);
+      if (!question) return reject(INTAKE_ERRORS.noQuestion);
+      if (!value) return reject(INTAKE_ERRORS.emptyAnswer);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.answer(agentId, questionId, value, "text", clientId) };
+    }
+    if (kind === "voice.message") {
+      if (!bytes || bytes.length === 0) return reject(INTAKE_ERRORS.noAudio);
+      const mime = str(frame.mime) || "audio/webm";
+      const questionId = str(frame.questionId) || null;
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiVoice(agentId, bytes, mime, questionId, clientId) };
+    }
+    if (kind === "call.start") {
+      const calls = this.deps.calls();
+      if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
+      const call = calls.start(agentId);
+      return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
+    }
+    return { ack: null, duplicate: false, callId: null, error: null, run: NOTHING };
+  }
+
+  private requireAgent(agentId: string): void {
+    if (!this.deps.agents.has(agentId)) throw new UserError(`unknown agent ${agentId}`, 404);
+  }
+
+  async andreiText(agentId: string, text: string, clientId: string | null = null): Promise<{ message: Message; result: SendResult }> {
+    this.requireAgent(agentId);
+    const clean = (text ?? "").trim();
+    if (!clean) throw new UserError("empty message");
+    const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}) });
+    this.markRead(agentId);
+    this.deps.agents.noteAndrei(agentId);
+    const result = await this.deps.agents.sendToAgent(agentId, `[Andrei · text]\n${clean}`, "andrei-text", { payload: { messageId: message.id } });
+    return { message, result };
+  }
+
+  async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null): Promise<Message | null> {
+    this.requireAgent(agentId);
+    this.deps.agents.noteAndrei(agentId);
+    const tag = clientId ? { clientId } : {};
+    let heard: { text: string; language: string | null };
+    try {
+      heard = await this.deps.voice().transcribe(audio, mime);
+    } catch (error) {
+      this.deps.store.addEvent("transcribe-failed", agentId, { error: errorText(error) });
+      this.deps.chat.post(agentId, "system", "notice", { text: TEXT.voiceNotRecognized, ...tag });
+      return null;
+    }
+    const text = heard.text.trim();
+    if (!text) {
+      this.deps.chat.post(agentId, "system", "notice", { text: TEXT.voiceSilent, ...tag });
+      return null;
+    }
+    if (questionId && this.deps.store.findQuestion(agentId, questionId)?.body.status === "open") {
+      const answered = await this.answer(agentId, questionId, text, "voice", clientId);
+      if (answered) return answered;
+    }
+    const body: Record<string, unknown> = { text, via: "voice", ...tag };
+    if (heard.language) body.language = heard.language;
+    const message = this.deps.chat.post(agentId, "andrei", "text", body);
+    this.markRead(agentId);
+    await this.deps.agents.sendToAgent(agentId, `[Andrei · voice message]\n${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
+    return message;
+  }
+
+  async answer(agentId: string, questionId: string, value: string, via: "text" | "voice" = "text", clientId: string | null = null): Promise<Message | null> {
+    this.requireAgent(agentId);
+    const question = this.deps.store.findQuestion(agentId, questionId);
+    if (!question) throw new UserError(`no question ${questionId}`, 404);
+    const raw = (value ?? "").trim();
+    if (!raw) throw new UserError("empty answer");
+    const body = question.body;
+    if (body.status === "answered") {
+      this.deps.store.addEvent("answer-ignored", agentId, { questionId, reason: "already answered" });
+      return question;
+    }
+    const answer = raw.toLowerCase() === "yes" ? `Да — принимаю рекомендацию: ${body.recommendation}` : raw;
+    const updated = this.deps.chat.update(question.id, { ...body, status: "answered", answer, answeredAt: this.deps.clock().toISOString(), closedBy: "card", ...(clientId ? { clientId } : {}) });
+    this.markRead(agentId);
+    this.deps.agents.noteAndrei(agentId);
+    const header = `[Andrei · answer · question ${body.questionId} · task «${body.task}»]`;
+    await this.deps.agents.sendToAgent(agentId, `${header}\n${answer}`, "answer", { payload: { questionId: body.questionId, via } });
+    return updated;
+  }
+
+  closeQuestion(agentId: string, questionId: string, answer: string): Message {
+    this.requireAgent(agentId);
+    const text = (answer ?? "").trim();
+    if (!text) throw new UserError("--answer <text> is required");
+    const question = this.deps.store.findQuestion(agentId, questionId);
+    if (!question) throw new UserError(`no question ${questionId}`, 404);
+    if (question.body.status === "answered") throw new UserError(`${questionId} is already answered`, 409);
+    const updated = this.deps.chat.update(question.id, { ...question.body, status: "answered", answer: text, answeredAt: this.deps.clock().toISOString(), closedBy: "chat" })!;
+    this.deps.store.addEvent("question-closed", agentId, { questionId });
+    return updated;
+  }
+
+  ask(agentId: string, input: Partial<QuestionInput>): Message {
+    this.requireAgent(agentId);
+    const missing = (["task", "question", "recommendation"] as const).filter((key) => typeof input[key] !== "string" || !String(input[key]).trim());
+    if (missing.length > 0) throw new UserError(`missing fields: ${missing.join(", ")}`);
+    const options = Array.isArray(input.options) ? input.options.map((o) => String(o).trim()).filter(Boolean) : [];
+    const body = {
+      questionId: "",
+      task: String(input.task).trim(),
+      context: String(input.context ?? "").trim(),
+      question: String(input.question).trim(),
+      options,
+      recommendation: String(input.recommendation).trim(),
+      ifNoAnswer: String(input.ifNoAnswer ?? "").trim(),
+      urgent: input.urgent === true,
+      status: "open" as const,
+    };
+    const store = this.deps.store;
+    const message = store.tx(() => {
+      const created = store.addMessage(agentId, "agent", "question", body);
+      return store.updateMessage(created.id, { ...body, questionId: `q${created.id}` })!;
+    });
+    store.addEvent("question", agentId, { questionId: message.body.questionId, task: body.task });
+    this.deps.agents.noteCliMessage(agentId, message.id);
+    this.deps.broadcast({ t: "message", message });
+    this.deps.onChange(agentId);
+    return message;
+  }
+
+  say(agentId: string, text: string): Message {
+    this.requireAgent(agentId);
+    const clean = (text ?? "").trim();
+    if (!clean) throw new UserError("empty message");
+    const message = this.deps.chat.post(agentId, "agent", "text", { text: clean, via: "text" });
+    this.deps.agents.noteCliMessage(agentId, message.id);
+    return message;
+  }
+
+  ring(agentId: string, reason: string): CallView {
+    this.requireAgent(agentId);
+    const clean = (reason ?? "").trim();
+    if (!clean) throw new UserError("--reason is required");
+    const call = this.deps.calls().ring(agentId, clean);
+    this.deps.store.addEvent("ring", agentId, { callId: call.id, reason: clean });
+    return call;
+  }
+
+  markRead(agentId: string): void {
+    this.requireAgent(agentId);
+    const last = this.deps.store.lastMessageId(agentId);
+    const row = this.deps.store.agent(agentId);
+    if (row && row.read_message_id < last) {
+      this.deps.store.updateAgent(agentId, { read_message_id: last });
+      this.deps.onChange(agentId);
+    }
+  }
+
+  saveCall(call: CallView): void {
+    const body = {
+      callId: call.id,
+      direction: call.direction,
+      status: call.status,
+      reason: call.reason,
+      startedAt: call.startedAt,
+      endedAt: call.endedAt,
+      transcript: call.transcript,
+    };
+    const known = this.callMessages.get(call.id) ?? this.deps.store.findCall(call.id)?.id;
+    if (known) {
+      this.deps.chat.update(known, body);
+    } else {
+      const message = this.deps.chat.post(call.agentId, call.direction === "in" ? "andrei" : "agent", "call", body);
+      this.callMessages.set(call.id, message.id);
+    }
+    if (call.direction === "in" && call.status === "active") this.deps.agents.noteAndrei(call.agentId);
+    this.deps.broadcast({ t: "call", call });
+    this.deps.onChange(call.agentId);
+  }
+
+  postMissedReason(agentId: string, reason: string): void {
+    const text = TEXT.missedCall(reason.trim());
+    this.deps.chat.post(agentId, "agent", "text", { text, via: "event", urgent: true });
+  }
+
+  staleCallFrames(): object[] {
+    const since = this.deps.clock().getTime() - STALE_CALL_NOTICE_MS;
+    const frames: object[] = [];
+    for (const item of this.staleCalls) {
+      if (item.at < since) continue;
+      const message = this.deps.store.message(item.messageId);
+      if (!message) continue;
+      const body = message.body;
+      const call: CallView = {
+        id: String(body.callId),
+        agentId: message.agentId,
+        direction: body.direction === "out" ? "out" : "in",
+        status: body.status,
+        reason: body.reason ?? null,
+        startedAt: String(body.startedAt ?? message.createdAt),
+        endedAt: body.endedAt ?? null,
+        transcript: Array.isArray(body.transcript) ? body.transcript : [],
+      };
+      frames.push({ t: "message", message }, { t: "call", call });
+    }
+    return frames;
+  }
+
+  closeStaleCalls(): number {
+    let closed = 0;
+    const now = this.deps.clock().toISOString();
+    for (const agentId of this.deps.agents.list.map((agent) => agent.id)) {
+      const stale = this.deps.store.callsWithStatus(agentId, ["ringing", "active"]);
+      for (const message of stale) {
+        const body = message.body;
+        const callId = String(body.callId ?? `c${message.id}`);
+        if (body.status === "ringing") {
+          const reason = String(body.reason ?? "");
+          this.deps.chat.update(message.id, { ...body, status: "missed", endedAt: body.endedAt ?? now });
+          this.postMissedReason(agentId, reason);
+          this.deps.agents.queue(agentId, `[Andrei · missed the call]\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
+        } else {
+          this.deps.chat.update(message.id, { ...body, status: "ended", endedAt: body.endedAt ?? now });
+          this.deps.agents.queue(agentId, "[Andrei · call ended]\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).", "call-control", { callId });
+        }
+        this.deps.store.addEvent("stale-call-closed", agentId, { callId, status: body.status });
+        this.staleCalls.push({ at: this.deps.clock().getTime(), messageId: message.id });
+        closed += 1;
+      }
+      if (stale.length > 0) void this.deps.agents.kick(agentId).catch(() => {});
+    }
+    return closed;
+  }
+}

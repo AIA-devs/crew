@@ -1,0 +1,116 @@
+{
+ "run": "F-e1-low",
+ "design": "F",
+ "scenario": "e1",
+ "stepsDone": 15,
+ "stepsTotal": 15,
+ "threads": 1,
+ "turns": 17,
+ "failedTurns": 0,
+ "userMessages": 11,
+ "autoYes": 0,
+ "cards": 0,
+ "total": {
+  "input": 2002978,
+  "cached": 1958767,
+  "created": 44123,
+  "uncached": 88,
+  "output": 7811,
+  "reasoning": 1290,
+  "context": 75594,
+  "usd": 0.9013094,
+  "turns": 17,
+  "calls": 28
+ },
+ "perUserMessage": {
+  "input": 128078,
+  "cached": 124233,
+  "created": 3840,
+  "output": 575,
+  "usd": 0.06709561818181818,
+  "calls": 1.8181818181818181
+ },
+ "maintenance": {
+  "input": 225426,
+  "cached": 225258,
+  "created": 156,
+  "uncached": 12,
+  "output": 45,
+  "reasoning": 0,
+  "context": 75208,
+  "usd": 0.04724760000000001,
+  "turns": 3,
+  "calls": 3
+ },
+ "subEvents": {
+  "input": 145360,
+  "cached": 144251,
+  "created": 1103,
+  "uncached": 6,
+  "output": 1062,
+  "reasoning": 145,
+  "context": 73336,
+  "usd": 0.058938199999999996,
+  "turns": 1,
+  "calls": 2
+ },
+ "callControl": {
+  "input": 223333,
+  "cached": 222699,
+  "created": 624,
+  "uncached": 10,
+  "output": 375,
+  "reasoning": 0,
+  "context": 75055,
+  "usd": 0.057071800000000006,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 1,
+  "freshThreads": 1,
+  "tokensRewritten": 43908,
+  "usdWarmPrefix": 0.34248239999999996,
+  "usdFullCold": 0.8307624
+ },
+ "usdWithCold": 1.2437918,
+ "usdWithFullCold": 1.7320718,
+ "latency": {
+  "text": {
+   "n": 8,
+   "median": 6.862,
+   "p90": 25.843,
+   "max": 25.843
+  },
+  "call": {
+   "n": 3,
+   "median": 2.238,
+   "max": 3.727
+  },
+  "hops": 1
+ },
+ "contextMax": 75594,
+ "contextEnd": 75594,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 5,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 0,
+  "topicExpected": 11,
+  "topicHit": 11,
+  "detail": [
+   {
+    "step": "ans1",
+    "miss": "checkout-page",
+    "got": []
+   }
+  ]
+ },
+ "crewCalls": {
+  "sub send": 6,
+  "close": 1
+ },
+ "memoryBytes": 30146
+}

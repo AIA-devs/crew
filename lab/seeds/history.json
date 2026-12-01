@@ -1,0 +1,705 @@
+{
+ "closed": [
+  {
+   "slug": "gpx-import",
+   "title": "GPX track import",
+   "closed": "2026-06-08",
+   "outcome": "GPX upload and parsing shipped; FIT and Strava sync left out",
+   "decisions": [
+    {
+     "date": "2026-06-03",
+     "text": "Accept GPX only at launch; no FIT files and no Strava sync",
+     "why": "GPX covers 90% of beta users' watches"
+    },
+    {
+     "date": "2026-06-05",
+     "text": "Max upload size 20 MB per track",
+     "why": "Longest beta track was 6 MB"
+    }
+   ]
+  },
+  {
+   "slug": "stripe-checkout-setup",
+   "title": "Stripe payments setup",
+   "closed": "2026-06-10",
+   "outcome": "Stripe Checkout live in test and production mode",
+   "decisions": [
+    {
+     "date": "2026-06-07",
+     "text": "Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form",
+     "why": "Smaller PCI scope for a solo founder"
+    }
+   ]
+  },
+  {
+   "slug": "print-api-integration",
+   "title": "PrintHaus print API integration",
+   "closed": "2026-06-15",
+   "outcome": "Paid orders now go to PrintHaus automatically with print-ready files",
+   "decisions": [
+    {
+     "date": "2026-06-11",
+     "text": "Send print files as 300 DPI PDFs through the PrintHaus API",
+     "why": "Their only accepted spec"
+    },
+    {
+     "date": "2026-06-13",
+     "text": "Retry failed PrintHaus calls 3 times, then alert Andrei",
+     "why": "Silent failures lost 2 beta orders"
+    },
+    {
+     "date": "2026-06-14",
+     "text": "Orders are sent to print only after Stripe confirms payment",
+     "why": "Avoids printing unpaid books"
+    }
+   ]
+  },
+  {
+   "slug": "eu-vat-oss",
+   "title": "EU VAT One Stop Shop",
+   "closed": "2026-06-18",
+   "outcome": "OSS registration done; destination-country VAT charged at checkout",
+   "decisions": [
+    {
+     "date": "2026-06-12",
+     "text": "Register for EU OSS and charge VAT of the customer's country",
+     "why": "B2C distance sales rules for EU customers"
+    },
+    {
+     "date": "2026-06-16",
+     "text": "Invoice numbers are sequential per year, format TB-2026-0001",
+     "why": "Accountant requirement"
+    },
+    {
+     "date": "2026-06-17",
+     "text": "Invoices are generated automatically and attached to the order page",
+     "why": "Fewer manual requests"
+    }
+   ]
+  },
+  {
+   "slug": "photo-upload-limit",
+   "title": "Photo count and size limits",
+   "closed": "2026-06-22",
+   "outcome": "Client-side resize and a 120-photo cap in place",
+   "decisions": [
+    {
+     "date": "2026-06-19",
+     "text": "Resize photos in the browser to 3000 px on the long edge",
+     "why": "Cuts upload time on mobile by about 70%"
+    },
+    {
+     "date": "2026-06-20",
+     "text": "Maximum 120 photos per book",
+     "why": "Keeps the book under 60 spreads"
+    }
+   ]
+  },
+  {
+   "slug": "heic-bug",
+   "title": "HEIC photos failing on upload",
+   "closed": "2026-06-26",
+   "outcome": "Fixed: HEIC converted to JPEG on the server",
+   "decisions": [
+    {
+     "date": "2026-06-24",
+     "text": "Convert HEIC to JPEG on the server with libvips",
+     "why": "Browser conversion crashed on older iPhones"
+    }
+   ]
+  },
+  {
+   "slug": "gdpr-privacy-policy",
+   "title": "GDPR privacy policy and retention",
+   "closed": "2026-06-30",
+   "outcome": "Privacy policy published in RU and EN with retention rules",
+   "decisions": [
+    {
+     "date": "2026-06-25",
+     "text": "Keep GPS tracks, photos and voice notes 24 months after the last order",
+     "why": "Reprint window plus margin"
+    },
+    {
+     "date": "2026-06-27",
+     "text": "No cookie banner; only strictly necessary cookies are used",
+     "why": "Analytics is cookieless"
+    },
+    {
+     "date": "2026-06-29",
+     "text": "Sign data processing agreements with PrintHaus and Stripe",
+     "why": "They process customer addresses"
+    }
+   ]
+  },
+  {
+   "slug": "voice-transcription",
+   "title": "Voice note transcription",
+   "closed": "2026-07-06",
+   "outcome": "Voice notes transcribed and placed as captions in the book",
+   "decisions": [
+    {
+     "date": "2026-07-01",
+     "text": "Transcribe with Whisper API; languages ru and en only",
+     "why": "All launch customers use those two"
+    },
+    {
+     "date": "2026-07-03",
+     "text": "Voice notes capped at 60 seconds each",
+     "why": "Cost control and caption length"
+    }
+   ]
+  },
+  {
+   "slug": "route-map-render",
+   "title": "Route map rendering",
+   "closed": "2026-07-10",
+   "outcome": "Route map page generated from the track with OSM tiles",
+   "decisions": [
+    {
+     "date": "2026-07-07",
+     "text": "Use OpenStreetMap tiles with attribution printed on the map page",
+     "why": "Licence requirement"
+    },
+    {
+     "date": "2026-07-08",
+     "text": "Muted green map style with a 4 px route line",
+     "why": "Best contrast in print proofs"
+    }
+   ]
+  },
+  {
+   "slug": "eu-only-shipping",
+   "title": "Shipping outside the EU",
+   "closed": "2026-07-14",
+   "outcome": "Checkout blocks UK, CH and NO; EU only for now",
+   "decisions": [
+    {
+     "date": "2026-07-11",
+     "text": "Ship to EU countries only; block UK, CH and NO at checkout",
+     "why": "Customs forms not supported by PrintHaus API"
+    },
+    {
+     "date": "2026-07-12",
+     "text": "Show a waiting-list form for non-EU visitors",
+     "why": "Measure demand before solving customs"
+    }
+   ]
+  },
+  {
+   "slug": "russian-ui",
+   "title": "Russian interface",
+   "closed": "2026-07-20",
+   "outcome": "Full Russian UI shipped with a language switcher",
+   "decisions": [
+    {
+     "date": "2026-07-15",
+     "text": "Default language from the browser locale; switcher in the header",
+     "why": "Mixed RU and EN audience"
+    },
+    {
+     "date": "2026-07-18",
+     "text": "A native editor reviews Russian copy before each release",
+     "why": "Machine translation read badly in beta"
+    }
+   ]
+  },
+  {
+   "slug": "free-shipping-test",
+   "title": "Free shipping threshold test",
+   "closed": "2026-07-24",
+   "outcome": "Dropped: free shipping over 60 EUR barely lifted conversion",
+   "decisions": [
+    {
+     "date": "2026-07-02",
+     "text": "Test free shipping over 60 EUR for 3 weeks",
+     "why": "Cart abandonment at shipping step was 38%"
+    },
+    {
+     "date": "2026-07-23",
+     "text": "Drop the threshold; keep flat 4.90 EUR shipping",
+     "why": "Conversion up 1% only, margin lost 3 EUR per order"
+    }
+   ]
+  },
+  {
+   "slug": "refund-policy",
+   "title": "Refund and reprint policy",
+   "closed": "2026-08-03",
+   "outcome": "Policy published on the site and in checkout",
+   "decisions": [
+    {
+     "date": "2026-07-28",
+     "text": "30 days for defective prints; reprint offered before refund",
+     "why": "Reprint costs less than a refund"
+    },
+    {
+     "date": "2026-07-30",
+     "text": "No refunds for low-quality customer photos",
+     "why": "A warning is shown before upload"
+    }
+   ]
+  },
+  {
+   "slug": "low-res-warning",
+   "title": "Low resolution photo warning",
+   "closed": "2026-08-07",
+   "outcome": "Editor flags blurry photos before checkout",
+   "decisions": [
+    {
+     "date": "2026-08-04",
+     "text": "Warn when a photo is under 1200 px on the long edge",
+     "why": "Prints look soft below that"
+    }
+   ]
+  },
+  {
+   "slug": "instagram-ads-test",
+   "title": "Instagram ads test",
+   "closed": "2026-08-14",
+   "outcome": "Dropped: acquisition cost higher than margin per order",
+   "decisions": [
+    {
+     "date": "2026-07-31",
+     "text": "Spend cap 300 EUR on Instagram ads for 2 weeks",
+     "why": "Small test before any real budget"
+    },
+    {
+     "date": "2026-08-13",
+     "text": "Stop paid Instagram; CAC was 38 EUR against 21 EUR margin",
+     "why": "Each order lost money"
+    }
+   ]
+  },
+  {
+   "slug": "error-monitoring",
+   "title": "Error monitoring",
+   "closed": "2026-08-18",
+   "outcome": "Sentry added to web and API with phone alerts",
+   "decisions": [
+    {
+     "date": "2026-08-15",
+     "text": "Use Sentry free tier for web and API errors",
+     "why": "Enough volume for a small service"
+    },
+    {
+     "date": "2026-08-16",
+     "text": "Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes",
+     "why": "Phone is the only place he sees alerts"
+    }
+   ]
+  },
+  {
+   "slug": "db-backups",
+   "title": "Database backups",
+   "closed": "2026-08-21",
+   "outcome": "Nightly Postgres backups with a tested restore",
+   "decisions": [
+    {
+     "date": "2026-08-19",
+     "text": "Nightly pg_dump to EU object storage, keep 14 days",
+     "why": "Data must stay in the EU"
+    },
+    {
+     "date": "2026-08-20",
+     "text": "Restore drill on the first Monday of each month",
+     "why": "Untested backups are not backups"
+    }
+   ]
+  },
+  {
+   "slug": "draft-autosave",
+   "title": "Draft autosave",
+   "closed": "2026-08-26",
+   "outcome": "Book drafts autosave and expire after inactivity",
+   "decisions": [
+    {
+     "date": "2026-08-22",
+     "text": "Autosave the draft every 30 seconds",
+     "why": "Users lost work on mobile tab switches"
+    },
+    {
+     "date": "2026-08-24",
+     "text": "Delete drafts after 90 days of inactivity",
+     "why": "Storage cost and GDPR minimisation"
+    }
+   ]
+  },
+  {
+   "slug": "reprint-flow",
+   "title": "Reprint flow for damaged books",
+   "closed": "2026-09-01",
+   "outcome": "Customers request a reprint from the order page",
+   "decisions": [
+    {
+     "date": "2026-08-28",
+     "text": "Free reprint with free shipping within 14 days of delivery",
+     "why": "Matches the refund policy"
+    },
+    {
+     "date": "2026-08-30",
+     "text": "A photo of the damage is required for a reprint",
+     "why": "PrintHaus claims need evidence"
+    }
+   ]
+  },
+  {
+   "slug": "reddit-launch-post",
+   "title": "Reddit hiking communities post",
+   "closed": "2026-09-05",
+   "outcome": "Posted in 3 subreddits; 41 orders in a week, no more posts planned",
+   "decisions": [
+    {
+     "date": "2026-09-01",
+     "text": "Post in 3 hiking subreddits without discount codes",
+     "why": "Moderators ban promo codes"
+    },
+    {
+     "date": "2026-09-03",
+     "text": "Show customer books only with their written permission",
+     "why": "Photos are private by default"
+    }
+   ]
+  },
+  {
+   "slug": "print-delay-messaging",
+   "title": "Print delay messaging",
+   "closed": "2026-09-09",
+   "outcome": "Product page and emails now promise 7-10 working days",
+   "decisions": [
+    {
+     "date": "2026-09-06",
+     "text": "Promise 7-10 working days for print and delivery, not 5",
+     "why": "PrintHaus peak delays reached 9 days"
+    },
+    {
+     "date": "2026-09-07",
+     "text": "Send an apology note with 5 EUR credit if an order passes 12 days",
+     "why": "Cheaper than the angry tickets"
+    }
+   ]
+  },
+  {
+   "slug": "account-deletion",
+   "title": "Account deletion and data export",
+   "closed": "2026-09-12",
+   "outcome": "Self-service deletion shipped; export handled on request",
+   "decisions": [
+    {
+     "date": "2026-09-08",
+     "text": "Account deletion removes tracks, photos and voice notes within 7 days",
+     "why": "GDPR erasure with margin"
+    },
+    {
+     "date": "2026-09-10",
+     "text": "Data export is a manual zip, answered within 30 days",
+     "why": "2 requests so far; no UI needed"
+    }
+   ]
+  },
+  {
+   "slug": "gift-cards",
+   "title": "Gift cards",
+   "closed": "2026-09-19",
+   "outcome": "Dropped: not worth the accounting and VAT complexity in 2026",
+   "decisions": [
+    {
+     "date": "2026-09-18",
+     "text": "No gift cards in 2026; revisit in spring",
+     "why": "Needs separate VAT treatment and liability accounting"
+    }
+   ]
+  },
+  {
+   "slug": "page-speed",
+   "title": "Page speed work",
+   "closed": "2026-09-24",
+   "outcome": "LCP on the editor dropped from 4.1 s to 2.2 s on 4G",
+   "decisions": [
+    {
+     "date": "2026-09-20",
+     "text": "Serve photo previews as AVIF with WebP fallback via CDN",
+     "why": "Previews were 60% of page weight"
+    },
+    {
+     "date": "2026-09-22",
+     "text": "Target LCP under 2.5 s on 4G",
+     "why": "Most users open it on phones on the trail"
+    }
+   ]
+  },
+  {
+   "slug": "stripe-webhook-dupes",
+   "title": "Duplicate Stripe webhooks",
+   "closed": "2026-09-29",
+   "outcome": "Fixed: repeated events no longer create duplicate print jobs",
+   "decisions": [
+    {
+     "date": "2026-09-26",
+     "text": "Store Stripe event ids and ignore repeats",
+     "why": "One order produced 4 print jobs"
+    },
+    {
+     "date": "2026-09-27",
+     "text": "Use the order id as the idempotency key on the print API",
+     "why": "Second line of defence"
+    }
+   ]
+  },
+  {
+   "slug": "auto-photo-order",
+   "title": "Automatic photo ordering",
+   "closed": "2026-10-05",
+   "outcome": "Photos placed along the route by timestamp; manual reorder kept",
+   "decisions": [
+    {
+     "date": "2026-10-01",
+     "text": "Order photos by EXIF time and snap each to the nearest track point",
+     "why": "Matches how hikers remember the day"
+    },
+    {
+     "date": "2026-10-03",
+     "text": "Photos without EXIF go to the end of the book",
+     "why": "No reliable position"
+    }
+   ]
+  },
+  {
+   "slug": "pdf-export",
+   "title": "PDF version of the book",
+   "closed": "2026-10-14",
+   "outcome": "Dropped: the PDF option cannibalised print orders and added support load",
+   "decisions": [
+    {
+     "date": "2026-10-09",
+     "text": "Stop selling the PDF version; remove it from checkout",
+     "why": "In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print"
+    },
+    {
+     "date": "2026-10-13",
+     "text": "Existing PDF buyers keep their download links forever",
+     "why": "Promise made on the product page; 212 buyers"
+    }
+   ]
+  },
+  {
+   "slug": "corporate-orders",
+   "title": "Corporate bulk orders",
+   "closed": "2026-10-20",
+   "outcome": "Dropped: no dedicated flow; inquiries are handled by email",
+   "decisions": [
+    {
+     "date": "2026-10-18",
+     "text": "No bulk or corporate flow; answer inquiries by email case by case",
+     "why": "Only 3 inquiries in 4 months"
+    }
+   ]
+  },
+  {
+   "slug": "trail-seo-pages",
+   "title": "Trail pages for search",
+   "closed": "2026-10-27",
+   "outcome": "20 public trail pages published with sample spreads",
+   "decisions": [
+    {
+     "date": "2026-10-22",
+     "text": "Build public pages for 20 popular EU trails using open map data",
+     "why": "Cheap long-term search traffic"
+    },
+    {
+     "date": "2026-10-24",
+     "text": "Never use customer tracks or photos on public pages",
+     "why": "Privacy promise on the site"
+    }
+   ]
+  },
+  {
+   "slug": "api-rate-limit",
+   "title": "API rate limiting",
+   "closed": "2026-10-30",
+   "outcome": "Rate limits active on public endpoints after a scraping spike",
+   "decisions": [
+    {
+     "date": "2026-10-28",
+     "text": "Limit public API to 60 requests per minute per IP",
+     "why": "A scraper caused 40% of load"
+    },
+    {
+     "date": "2026-10-29",
+     "text": "Upload endpoints limited to 10 per minute per account",
+     "why": "Prevents runaway client retries"
+    }
+   ]
+  },
+  {
+   "slug": "printhaus-cost-increase",
+   "title": "PrintHaus cost increase",
+   "closed": "2026-11-03",
+   "outcome": "Absorbed the 4% increase; book prices to be revisited together with the new checkout page",
+   "decisions": [
+    {
+     "date": "2026-11-01",
+     "text": "Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page",
+     "why": "Margin still above 40%"
+    },
+    {
+     "date": "2026-11-02",
+     "text": "Review print costs again every quarter",
+     "why": "Second increase possible"
+    }
+   ]
+  },
+  {
+   "slug": "faq-page",
+   "title": "FAQ page",
+   "closed": "2026-11-10",
+   "outcome": "FAQ with 12 questions published in RU and EN",
+   "decisions": [
+    {
+     "date": "2026-11-07",
+     "text": "Build the FAQ from the 12 most frequent real tickets",
+     "why": "They cover 60% of support mail"
+    }
+   ]
+  },
+  {
+   "slug": "chargeback-handling",
+   "title": "Chargeback handling",
+   "closed": "2026-11-13",
+   "outcome": "Dispute evidence submitted to Stripe from order data",
+   "decisions": [
+    {
+     "date": "2026-11-10",
+     "text": "Submit dispute evidence to Stripe within 5 days from order and delivery data",
+     "why": "Stripe deadline is 7 days"
+    },
+    {
+     "date": "2026-11-11",
+     "text": "Refund the customer first if the book was clearly defective",
+     "why": "Winning rate is low for those cases"
+    }
+   ]
+  },
+  {
+   "slug": "reviews-widget",
+   "title": "On-site customer reviews",
+   "closed": "2026-11-17",
+   "outcome": "Dropped: too few orders for reviews to look credible",
+   "decisions": [
+    {
+     "date": "2026-11-16",
+     "text": "No on-site reviews until there are 100 orders with review consent",
+     "why": "Currently 64 orders; empty widget hurts trust"
+    }
+   ]
+  },
+  {
+   "slug": "email-provider",
+   "title": "Choose the transactional email provider",
+   "closed": "2026-11-20",
+   "outcome": "Postmark chosen over Mailgun and set up with the EU data region",
+   "decisions": [
+    {
+     "date": "2026-11-20",
+     "text": "Use Postmark, not Mailgun, for all transactional and onboarding email",
+     "why": "Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper"
+    }
+   ]
+  },
+  {
+   "slug": "gps-privacy-trim",
+   "title": "Trim track ends for privacy",
+   "closed": "2026-11-24",
+   "outcome": "First and last 200 m of each track hidden on the printed map",
+   "decisions": [
+    {
+     "date": "2026-11-21",
+     "text": "Hide the first and last 200 m of the track on printed maps by default",
+     "why": "Starts often are home addresses"
+    },
+    {
+     "date": "2026-11-23",
+     "text": "Customer can switch the trim off per book",
+     "why": "Some want the exact start"
+    }
+   ]
+  }
+ ],
+ "areaDecisions": [
+  {
+   "date": "2026-06-01",
+   "text": "Deploys only on weekdays before 16:00 CET",
+   "why": "Andrei is online to fix problems"
+  },
+  {
+   "date": "2026-06-01",
+   "text": "All prices shown to customers include VAT",
+   "why": "EU consumer rules and fewer surprises"
+  },
+  {
+   "date": "2026-06-02",
+   "text": "No dark patterns in checkout: no fake timers, no pre-ticked extras",
+   "why": "Trust is the brand"
+  },
+  {
+   "date": "2026-06-02",
+   "text": "Analytics is Plausible only; no Google Analytics or ad pixels",
+   "why": "No cookie banner and GDPR simplicity"
+  },
+  {
+   "date": "2026-06-09",
+   "text": "Customer data stays in EU regions at every vendor",
+   "why": "GDPR and customer expectations"
+  },
+  {
+   "date": "2026-06-20",
+   "text": "Every user-facing text exists in both RU and EN before release",
+   "why": "Both languages are first-class"
+  },
+  {
+   "date": "2026-07-05",
+   "text": "Small paid tests are capped at 300 EUR and need a stop date",
+   "why": "Cash is limited"
+  },
+  {
+   "date": "2026-08-10",
+   "text": "Each paid test has a written success number before it starts",
+   "why": "Avoids arguing over results afterwards"
+  },
+  {
+   "date": "2026-08-25",
+   "text": "Money and customer data code changes get a test before merge",
+   "why": "Duplicate print jobs happened once"
+  },
+  {
+   "date": "2026-09-15",
+   "text": "No native mobile app before 200 orders per month",
+   "why": "Focus on the web flow"
+  },
+  {
+   "date": "2026-10-15",
+   "text": "No discounts on the standard price list except announced seasonal ones",
+   "why": "Protects margin and trust"
+  },
+  {
+   "date": "2026-11-02",
+   "text": "Dependencies are updated once a quarter, in the first week of the quarter",
+   "why": "Small steady updates are safer"
+  }
+ ],
+ "notes": [
+  "Andrei reads reports on his phone; keep them short, most important first",
+  "Customer emails are answered within 24 hours on weekdays",
+  "Never email customers at night CET; send between 08:00 and 20:00",
+  "Trailbook launched in June 2026 and is run by Andrei alone",
+  "Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents",
+  "PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days",
+  "The brand tone is warm and plain, no hype words and no exclamation marks",
+  "Andrei decides money questions himself; propose, do not spend",
+  "Customer photos and tracks are private; never use them in examples or tests",
+  "Andrei prefers boring, proven tools over new ones",
+  "Stripe is the only payment method until volume justifies more",
+  "Test data must use the Stripe test mode and fake addresses only",
+  "Andrei checks stats on Monday mornings; weekly numbers are enough",
+  "Support tone: apologise once, fix fast, offer a reprint before a refund"
+ ]
+}

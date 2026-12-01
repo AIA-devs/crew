@@ -1,0 +1,661 @@
+import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ServerFrame } from "./types.ts";
+
+export type ConnState = "connecting" | "open" | "closed";
+
+export type OutKind = "text" | "voice" | "answer" | "call";
+
+export type Outgoing = {
+  clientId: string;
+  kind: OutKind;
+  agentId: string;
+  text: string;
+  questionId: string | null;
+  createdAt: string;
+  sentAt: number | null;
+  ackedAt: number | null;
+  failed: boolean;
+  error: string | null;
+};
+
+export type State = {
+  conn: ConnState;
+  ready: boolean;
+  agents: AgentView[];
+  messages: Record<string, Message[]>;
+  calls: Record<string, CallView>;
+  phases: Record<string, Phase>;
+  banner: { level: "info" | "error"; text: string } | null;
+  outbox: Outgoing[];
+};
+
+type AudioHeader = { callId: string; seq: number; mime: string; kind?: string };
+
+type Handlers = {
+  message: (m: Message, isNew: boolean) => void;
+  call: (c: CallView, prev: CallView | undefined) => void;
+  audio: (h: AudioHeader, data: ArrayBuffer) => void;
+  stopAudio: (callId: string) => void;
+  snapshot: () => void;
+  open: () => void;
+  ack: (clientId: string, callId: string | null, error: string | null) => void;
+  moved: (callId: string) => void;
+  missedQuestions: (questions: Message[]) => void;
+};
+
+type Payload = { frame: ClientFrame; binary?: ArrayBuffer };
+type Stored = { item: Outgoing; frame: ClientFrame; binary?: string };
+
+const MAX_MESSAGES = 600;
+const ACK_TIMEOUT = 45000;
+const CALL_START_TTL = 12000;
+const ACKED_MESSAGE_TTL = 180000;
+const ACKED_ANSWER_TTL = 15000;
+const SILENCE_LIMIT = 60000;
+const RETRY_CAP = 10000;
+const CALL_RETRY_CAP = 3000;
+const STORAGE_PREFIX = "crew.outbox.";
+const RELOADED_KEY = "crew.reloadedFor";
+const STORAGE_MAX_BYTES = 2_000_000;
+const STORAGE_MAX_AGE = 7 * 86400000;
+
+export function callFromBody(m: Message): CallView | null {
+  const b = m.body as CallBody | null;
+  if (!b || typeof b.callId !== "string") return null;
+  return {
+    id: b.callId,
+    agentId: m.agentId,
+    direction: b.direction,
+    status: b.status,
+    reason: b.reason ?? null,
+    startedAt: b.startedAt ?? m.createdAt,
+    endedAt: b.endedAt ?? null,
+    transcript: Array.isArray(b.transcript) ? b.transcript : []
+  };
+}
+
+function ownBundle(): string | null {
+  const name = new URL(import.meta.url).pathname.split("/").pop() ?? "";
+  return /^index-[\w-]+\.js$/.test(name) ? name : null;
+}
+
+function insertMessage(list: Message[] | undefined, m: Message): { list: Message[]; isNew: boolean } {
+  const arr = list ? list.slice() : [];
+  const idx = arr.findIndex((x) => x.id === m.id);
+  if (idx >= 0) {
+    arr[idx] = m;
+    return { list: arr, isNew: false };
+  }
+  let pos = arr.length;
+  while (pos > 0 && arr[pos - 1].id > m.id) pos--;
+  arr.splice(pos, 0, m);
+  if (arr.length > MAX_MESSAGES) arr.splice(0, arr.length - MAX_MESSAGES);
+  return { list: arr, isNew: true };
+}
+
+export function newClientId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+function fromBase64(s: string): ArrayBuffer {
+  const raw = atob(s);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function store(item: Outgoing, payload: Payload): void {
+  if (payload.binary && payload.binary.byteLength > STORAGE_MAX_BYTES) return;
+  try {
+    const rec: Stored = { item, frame: payload.frame, binary: payload.binary ? toBase64(payload.binary) : undefined };
+    localStorage.setItem(STORAGE_PREFIX + item.clientId, JSON.stringify(rec));
+  } catch {
+    return;
+  }
+}
+
+function unstore(clientId: string): void {
+  try {
+    localStorage.removeItem(STORAGE_PREFIX + clientId);
+  } catch {
+    return;
+  }
+}
+
+function restore(): { item: Outgoing; payload: Payload }[] {
+  const out: { item: Outgoing; payload: Payload }[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(STORAGE_PREFIX)) continue;
+      const rec = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
+      if (!rec?.item?.clientId || !rec.frame) continue;
+      if (Date.now() - Date.parse(rec.item.createdAt) > STORAGE_MAX_AGE) {
+        localStorage.removeItem(key);
+        i--;
+        continue;
+      }
+      out.push({
+        item: { ...rec.item, sentAt: null, ackedAt: null, failed: false, error: null },
+        payload: { frame: rec.frame, binary: rec.binary ? fromBase64(rec.binary) : undefined }
+      });
+    }
+  } catch {
+    return out;
+  }
+  return out.sort((a, b) => a.item.createdAt.localeCompare(b.item.createdAt));
+}
+
+function settledBy(item: Outgoing, m: Message): boolean {
+  if (m.agentId !== item.agentId) return false;
+  const body = m.body ?? {};
+  if (typeof body.clientId === "string") return body.clientId === item.clientId;
+  if (item.questionId && m.kind === "question") return body.questionId === item.questionId && body.status === "answered";
+  if (m.role !== "andrei" || m.kind !== "text") return false;
+  if (item.kind === "voice" && !item.questionId) return body.via === "voice";
+  if (item.kind === "text") return body.via !== "voice" && typeof body.text === "string" && body.text.trim() === item.text.trim();
+  return false;
+}
+
+function questionSettles(item: Outgoing, m: Message): boolean {
+  return !!item.questionId && m.kind === "question" && m.agentId === item.agentId && m.body?.questionId === item.questionId && m.body?.status === "answered";
+}
+
+export class CrewClient {
+  private state: State = {
+    conn: "connecting",
+    ready: false,
+    agents: [],
+    messages: {},
+    calls: {},
+    phases: {},
+    banner: null,
+    outbox: []
+  };
+  private listeners = new Set<() => void>();
+  private handlers: { [K in keyof Handlers]: Set<Handlers[K]> } = {
+    message: new Set(),
+    call: new Set(),
+    audio: new Set(),
+    stopAudio: new Set(),
+    snapshot: new Set(),
+    open: new Set(),
+    ack: new Set(),
+    moved: new Set(),
+    missedQuestions: new Set()
+  };
+  private ws: WebSocket | null = null;
+  private attempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAt = 0;
+  private callActive = false;
+  private newerWeb: string | null = null;
+  private expectBinary: AudioHeader | null = null;
+  private payloads = new Map<string, Payload>();
+  private lastRx = 0;
+  private started = false;
+  private url: string;
+
+  constructor(url?: string) {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    this.url = url ?? `${proto}//${location.host}/ws`;
+  }
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+
+  getState = (): State => this.state;
+
+  on<K extends keyof Handlers>(name: K, fn: Handlers[K]): () => void {
+    const set = this.handlers[name] as Set<Handlers[K]>;
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+    };
+  }
+
+  private emit<K extends keyof Handlers>(name: K, ...args: Parameters<Handlers[K]>): void {
+    for (const fn of this.handlers[name] as Set<(...a: Parameters<Handlers[K]>) => void>) {
+      try {
+        fn(...args);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }
+
+  private set(patch: Partial<State>): void {
+    this.state = { ...this.state, ...patch };
+    for (const fn of this.listeners) fn();
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    const restored = restore();
+    if (restored.length) {
+      for (const r of restored) this.payloads.set(r.item.clientId, r.payload);
+      this.set({ outbox: restored.map((r) => r.item) });
+    }
+    this.connect();
+    window.addEventListener("online", () => this.reconnectNow());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") this.reconnectNow();
+    });
+    setInterval(() => this.tick(), 1000);
+  }
+
+  private reconnectNow(): void {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.attempt = 0;
+    this.connect();
+  }
+
+  private forceReconnect(): void {
+    const old = this.ws;
+    this.ws = null;
+    try {
+      old?.close();
+    } catch {
+      void 0;
+    }
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.attempt = 0;
+    this.set({ conn: "connecting" });
+    this.connect();
+  }
+
+  private connect(): void {
+    this.retryTimer = null;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url);
+    } catch {
+      this.scheduleRetry();
+      return;
+    }
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    this.expectBinary = null;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.attempt = 0;
+      this.lastRx = Date.now();
+      this.set({ conn: "open" });
+      this.resendAll();
+      this.emit("open");
+    };
+    ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      this.lastRx = Date.now();
+      if (typeof ev.data === "string") {
+        let frame: ServerFrame;
+        try {
+          frame = JSON.parse(ev.data) as ServerFrame;
+        } catch {
+          return;
+        }
+        this.handle(frame);
+      } else if (ev.data instanceof ArrayBuffer) {
+        const header = this.expectBinary;
+        this.expectBinary = null;
+        if (header) this.emit("audio", header, ev.data);
+      }
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.set({ conn: this.attempt >= 2 ? "closed" : "connecting" });
+      this.scheduleRetry();
+    };
+    ws.onerror = () => {
+      try {
+        ws.close();
+      } catch {
+        return;
+      }
+    };
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer) return;
+    const cap = this.callActive ? CALL_RETRY_CAP : RETRY_CAP;
+    const base = Math.min(cap / 1.2, 500 * Math.pow(2, this.attempt));
+    const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+    this.attempt++;
+    if (this.attempt > 2 && this.state.conn !== "closed") this.set({ conn: "closed" });
+    this.retryAt = Date.now() + delay;
+    this.retryTimer = setTimeout(() => this.connect(), delay);
+  }
+
+  private reloadIfNewer(): void {
+    const web = this.newerWeb;
+    if (!web || this.callActive) return;
+    try {
+      if (sessionStorage.getItem(RELOADED_KEY) === web) return;
+      sessionStorage.setItem(RELOADED_KEY, web);
+    } catch {
+      return;
+    }
+    location.reload();
+  }
+
+  setCallActive(active: boolean): void {
+    this.callActive = active;
+    if (!active) this.reloadIfNewer();
+    if (!active || !this.retryTimer || this.retryAt - Date.now() <= CALL_RETRY_CAP) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryAt = Date.now() + CALL_RETRY_CAP;
+    this.retryTimer = setTimeout(() => this.connect(), CALL_RETRY_CAP);
+  }
+
+  private isOpen(): boolean {
+    return !!this.ws && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  private rawSend(frame: ClientFrame, binary?: ArrayBuffer): boolean {
+    if (!this.ws || !this.isOpen()) return false;
+    try {
+      this.ws.send(JSON.stringify(frame));
+      if (binary) this.ws.send(binary);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private patchItems(ids: Set<string>, fn: (o: Outgoing) => Outgoing | null): void {
+    let changed = false;
+    const next: Outgoing[] = [];
+    for (const o of this.state.outbox) {
+      if (!ids.has(o.clientId)) {
+        next.push(o);
+        continue;
+      }
+      const r = fn(o);
+      changed = true;
+      if (r) next.push(r);
+      else {
+        this.payloads.delete(o.clientId);
+        unstore(o.clientId);
+      }
+    }
+    if (changed) this.set({ outbox: next });
+  }
+
+  private transmit(ids: string[]): void {
+    if (!this.isOpen()) return;
+    const sent = new Set<string>();
+    for (const id of ids) {
+      const p = this.payloads.get(id);
+      if (!p) continue;
+      if (!this.rawSend(p.frame, p.binary)) break;
+      sent.add(id);
+    }
+    if (sent.size) {
+      const now = Date.now();
+      this.patchItems(sent, (o) => (o.sentAt === null ? { ...o, sentAt: now } : o));
+    }
+  }
+
+  private resendAll(): void {
+    const now = Date.now();
+    const stale = new Set(
+      this.state.outbox.filter((o) => o.kind === "call" && now - Date.parse(o.createdAt) > CALL_START_TTL).map((o) => o.clientId)
+    );
+    if (stale.size) this.patchItems(stale, () => null);
+    this.transmit(this.state.outbox.filter((o) => o.ackedAt === null).map((o) => o.clientId));
+  }
+
+  private add(item: Outgoing, payload: Payload, persist: boolean): void {
+    this.payloads.set(item.clientId, payload);
+    if (persist) store(item, payload);
+    this.set({ outbox: [...this.state.outbox, item] });
+    this.transmit([item.clientId]);
+  }
+
+  private makeItem(kind: OutKind, agentId: string, text: string, questionId: string | null): Outgoing {
+    return { clientId: newClientId(), kind, agentId, text, questionId, createdAt: new Date().toISOString(), sentAt: null, ackedAt: null, failed: false, error: null };
+  }
+
+  sendText(agentId: string, text: string): string {
+    const item = this.makeItem("text", agentId, text, null);
+    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId } }, true);
+    return item.clientId;
+  }
+
+  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null): string {
+    if (questionId) this.dropFailedAnswers(questionId);
+    const item = this.makeItem("voice", agentId, "", questionId);
+    const frame: ClientFrame = questionId
+      ? { t: "voice.message", agentId, mime, clientId: item.clientId, questionId }
+      : { t: "voice.message", agentId, mime, clientId: item.clientId };
+    this.add(item, { frame, binary: data }, true);
+    return item.clientId;
+  }
+
+  answer(agentId: string, questionId: string, value: string): string {
+    this.dropFailedAnswers(questionId);
+    const item = this.makeItem("answer", agentId, value, questionId);
+    this.add(item, { frame: { t: "answer", agentId, questionId, value, clientId: item.clientId } }, true);
+    return item.clientId;
+  }
+
+  private dropFailedAnswers(questionId: string): void {
+    const ids = new Set(this.state.outbox.filter((o) => o.questionId === questionId && o.failed).map((o) => o.clientId));
+    if (ids.size) this.patchItems(ids, () => null);
+  }
+
+  retry(clientId: string): void {
+    const item = this.state.outbox.find((o) => o.clientId === clientId);
+    const payload = this.payloads.get(clientId);
+    if (!item || !payload) return;
+    if (!item.error) {
+      this.patchItems(new Set([clientId]), (o) => ({ ...o, failed: false, sentAt: null }));
+      this.transmit([clientId]);
+      return;
+    }
+    const fresh: Outgoing = { ...item, clientId: newClientId(), sentAt: null, ackedAt: null, failed: false, error: null };
+    const frame = { ...payload.frame, clientId: fresh.clientId } as ClientFrame;
+    this.patchItems(new Set([clientId]), () => null);
+    this.add(fresh, { frame, binary: payload.binary }, true);
+  }
+
+  markRead(agentId: string): void {
+    if (this.isOpen()) this.rawSend({ t: "read", agentId });
+  }
+
+  callFrame(frame: ClientFrame, binary?: ArrayBuffer): boolean {
+    if (frame.t !== "call.start") return this.rawSend(frame, binary);
+    if (!this.isOpen()) return false;
+    const made = this.makeItem("call", frame.agentId, "", null);
+    const item = frame.clientId ? { ...made, clientId: frame.clientId } : made;
+    this.add(item, { frame: { ...frame, clientId: item.clientId } }, false);
+    if (this.state.outbox.find((o) => o.clientId === item.clientId)?.sentAt != null) return true;
+    this.patchItems(new Set([item.clientId]), () => null);
+    return false;
+  }
+
+  get connected(): boolean {
+    return this.isOpen();
+  }
+
+  phase(callId: string): Phase | undefined {
+    return this.state.phases[callId];
+  }
+
+  private tick(): void {
+    const now = Date.now();
+    if (this.isOpen() && now - this.lastRx > SILENCE_LIMIT) {
+      this.forceReconnect();
+      return;
+    }
+    const failing = new Set<string>();
+    const drop = new Set<string>();
+    for (const o of this.state.outbox) {
+      if (o.kind === "call") {
+        if (now - Date.parse(o.createdAt) > CALL_START_TTL + 3000) drop.add(o.clientId);
+        continue;
+      }
+      if (o.ackedAt === null) {
+        if (!o.failed && o.sentAt !== null && now - o.sentAt > ACK_TIMEOUT) failing.add(o.clientId);
+        continue;
+      }
+      const ttl = o.kind === "answer" || o.questionId ? ACKED_ANSWER_TTL : ACKED_MESSAGE_TTL;
+      if (now - o.ackedAt > ttl) drop.add(o.clientId);
+    }
+    if (failing.size) this.patchItems(failing, (o) => ({ ...o, failed: true }));
+    if (drop.size) this.patchItems(drop, () => null);
+  }
+
+  private onAck(clientId: string, callId: string | null, error: string | null): void {
+    const item = this.state.outbox.find((o) => o.clientId === clientId);
+    if (item && error && item.kind !== "call") {
+      this.patchItems(new Set([clientId]), (o) => ({ ...o, failed: true, error, ackedAt: null }));
+    } else if (item) {
+      const answered = !!item.questionId && this.isAnswered(item.agentId, item.questionId);
+      if (item.kind === "call" || answered) this.patchItems(new Set([clientId]), () => null);
+      else {
+        unstore(clientId);
+        this.patchItems(new Set([clientId]), (o) => ({ ...o, ackedAt: Date.now(), failed: false }));
+      }
+    }
+    this.emit("ack", clientId, callId, error);
+  }
+
+  private isAnswered(agentId: string, questionId: string): boolean {
+    return (this.state.messages[agentId] ?? []).some((m) => m.kind === "question" && m.body?.questionId === questionId && m.body?.status === "answered");
+  }
+
+  private settle(messages: Message[]): void {
+    const ids = new Set<string>();
+    const used = new Set<number>();
+    for (const o of this.state.outbox) {
+      if (o.kind === "call") continue;
+      const hit = messages.find((m) => !used.has(m.id) && (settledBy(o, m) || questionSettles(o, m)));
+      if (!hit) continue;
+      ids.add(o.clientId);
+      if (hit.kind !== "question") used.add(hit.id);
+    }
+    if (ids.size) this.patchItems(ids, () => null);
+  }
+
+  private handle(frame: ServerFrame): void {
+    switch (frame.t) {
+      case "snapshot":
+        this.applySnapshot(frame.agents ?? [], frame.messages ?? {});
+        return;
+      case "version":
+        this.newerWeb = frame.web !== ownBundle() && ownBundle() !== null ? frame.web : null;
+        this.reloadIfNewer();
+        return;
+      case "agent": {
+        const agents = this.state.agents.slice();
+        const idx = agents.findIndex((a) => a.id === frame.agent.id);
+        if (idx >= 0) agents[idx] = frame.agent;
+        else agents.push(frame.agent);
+        this.set({ agents });
+        return;
+      }
+      case "message":
+        this.applyMessage(frame.message);
+        return;
+      case "call":
+        this.applyCall(frame.call);
+        return;
+      case "call.phase":
+        this.set({ phases: { ...this.state.phases, [frame.callId]: frame.phase } });
+        return;
+      case "call.audio":
+        this.expectBinary = { callId: frame.callId, seq: frame.seq, mime: frame.mime, kind: typeof frame.kind === "string" ? frame.kind : undefined };
+        return;
+      case "call.stopAudio":
+        this.emit("stopAudio", frame.callId);
+        return;
+      case "call.moved":
+        this.emit("moved", frame.callId);
+        return;
+      case "banner":
+        this.set({ banner: frame.text ? { level: frame.level, text: frame.text } : null });
+        return;
+      case "ack":
+        if (typeof frame.clientId === "string") this.onAck(frame.clientId, frame.callId ?? null, typeof frame.error === "string" && frame.error ? frame.error : null);
+        return;
+      case "ping":
+        this.rawSend({ t: "pong" });
+        return;
+    }
+  }
+
+  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>): void {
+    const msgs: Record<string, Message[]> = {};
+    const calls: Record<string, CallView> = {};
+    for (const [agentId, list] of Object.entries(messages)) {
+      const sorted = (list ?? []).slice().sort((a, b) => a.id - b.id);
+      msgs[agentId] = sorted;
+      for (const m of sorted) {
+        if (m.kind !== "call") continue;
+        const c = callFromBody(m);
+        if (c) calls[c.id] = c;
+      }
+    }
+    const wasReady = this.state.ready;
+    const known = new Set<number>();
+    for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
+    const prevCalls = this.state.calls;
+    this.set({ ready: true, agents, messages: msgs, calls, phases: {} });
+    const all = Object.values(msgs).flat();
+    this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
+    for (const c of Object.values(calls)) {
+      const prev = prevCalls[c.id];
+      if (!prev || prev.status !== c.status) this.emit("call", c, prev);
+    }
+    this.emit("snapshot");
+    if (wasReady) {
+      const missed = all.filter((m) => m.kind === "question" && m.role === "agent" && m.body?.status === "open" && !known.has(m.id));
+      if (missed.length) this.emit("missedQuestions", missed);
+    }
+  }
+
+  private applyMessage(m: Message): void {
+    const { list, isNew } = insertMessage(this.state.messages[m.agentId], m);
+    const patch: Partial<State> = { messages: { ...this.state.messages, [m.agentId]: list } };
+    let callChange: { c: CallView; prev: CallView | undefined } | null = null;
+    if (m.kind === "call") {
+      const c = callFromBody(m);
+      if (c) {
+        const prev = this.state.calls[c.id];
+        patch.calls = { ...this.state.calls, [c.id]: c };
+        if (!prev || prev.status !== c.status) callChange = { c, prev };
+      }
+    }
+    this.set(patch);
+    if (isNew || m.kind === "question") this.settle([m]);
+    this.emit("message", m, isNew);
+    if (callChange) this.emit("call", callChange.c, callChange.prev);
+  }
+
+  private applyCall(c: CallView): void {
+    const prev = this.state.calls[c.id];
+    this.set({ calls: { ...this.state.calls, [c.id]: c } });
+    if (!prev || prev.status !== c.status) this.emit("call", c, prev);
+  }
+}
+
+export const client = new CrewClient();

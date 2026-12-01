@@ -1,0 +1,237 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, test } from "node:test";
+import { RESUME_TEXT } from "../server/supervisor.ts";
+import { T3ReadError } from "../server/t3/types.ts";
+import { TEXT } from "../server/texts.ts";
+import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+function texts(app: TestApp, agentId: string): string[] {
+  return app.store
+    .recentMessages(agentId, 100)
+    .filter((m) => m.kind === "text" && m.role === "agent")
+    .map((m) => m.body.text);
+}
+
+function notices(app: TestApp, agentId: string): string[] {
+  return app.store
+    .recentMessages(agentId, 100)
+    .filter((m) => m.kind === "notice")
+    .map((m) => m.body.text);
+}
+
+function gate(): { wait: Promise<void>; open(): void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+describe("run handling", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("a read error inside a handler leaves the run unprocessed until the next poll", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Привет");
+    app.fake.reply(alpha, "Ответ");
+    const original = app.fake.finalAssistantText.bind(app.fake);
+    let failures = 1;
+    app.fake.finalAssistantText = (runId: string) => {
+      if (failures-- > 0) throw new T3ReadError("T3 database: database is locked");
+      return original(runId);
+    };
+    await app.supervisor.poll();
+    const run = app.fake.runs(alpha).at(-1)!;
+    assert.equal(app.store.isProcessed(run.runId), false);
+    assert.deepEqual(texts(app, "alpha"), []);
+    assert.equal(app.hub.bannerFrame().text, TEXT.t3Unreadable);
+    await app.supervisor.poll();
+    assert.equal(app.store.isProcessed(run.runId), true);
+    assert.deepEqual(texts(app, "alpha"), ["Ответ"]);
+    assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
+    app = makeApp();
+    const { beta } = await boot(app);
+    const original = app.agents.checkTriggers.bind(app.agents);
+    app.agents.checkTriggers = async (agentId: string) => {
+      if (agentId === "alpha") throw new Error("boom");
+      return original(agentId);
+    };
+    await app.actions.andreiText("beta", "Привет");
+    app.fake.reply(beta, "Бета отвечает");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "beta"), ["Бета отвечает"]);
+    assert.equal(app.hub.bannerFrame().text, "");
+    assert.ok(app.store.events("poll-error").some((e) => e.agentId === "alpha" && /boom/.test(JSON.stringify(e.detail))));
+  });
+
+  test("T3's own /compact runs are ignored for super agents and sub-agents", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    app.fake.reply(sub, "отчёт");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    const before = sentTo(app, alpha).length;
+    const compactAgent = app.fake.compact(alpha);
+    const compactSub = app.fake.compact(sub);
+    const skipped = app.fake.compact(alpha, "interrupted", "Skipped compaction to send a queued message");
+    await app.supervisor.poll();
+    for (const runId of [compactAgent, compactSub, skipped]) assert.equal(app.store.isProcessed(runId), true);
+    assert.equal(sentTo(app, alpha).length, before, "nothing forwarded");
+    assert.deepEqual(notices(app, "alpha").filter((t) => /прерван|ошибк/.test(t)), []);
+    assert.equal(app.store.events("compact-ignored").length, 3);
+  });
+
+  test("a cancelled run of Andrei's message: a notice and his message re-queued once", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    app.fake.reply(alpha, null, "cancelled");
+    await app.supervisor.poll();
+    assert.ok(notices(app, "alpha").includes("Ход агента отменён. Crew отправил последнее сообщение ещё раз."));
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nСделай отчёт", "[Andrei · text]\nСделай отчёт"]);
+    app.fake.reply(alpha, null, "cancelled");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 2, "only once");
+  });
+
+  test("the activity line is the newest reasoning or assistant text of the active run", async () => {
+    app = makeApp();
+    await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Думает", brief: "b" })).threadId;
+    app.fake.think(sub, "Checking the mailing templates first\nthen the scheduler");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Checking the mailing templates first");
+    app.clock.advance(1_000);
+    app.fake.narrate(sub, "**Пишу** тесты для рассылки");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Пишу тесты для рассылки");
+    app.clock.advance(1_000);
+    app.fake.think(sub, "x".repeat(400));
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity!.length, 140);
+  });
+});
+
+describe("delivery order", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("messages to a super agent go one at a time and in order", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const original = app.fake.send.bind(app.fake);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    app.fake.send = async (threadId: string, message: string) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try {
+        return await original(threadId, message);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    await Promise.all([
+      app.actions.andreiText("alpha", "1"),
+      app.actions.andreiText("alpha", "2"),
+      app.agents.sendToAgent("alpha", "[Watchdog]\n- 3", "watchdog"),
+      app.actions.andreiText("alpha", "4"),
+    ]);
+    assert.equal(maxInFlight, 1);
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\n1", "[Andrei · text]\n2", "[Andrei · text]\n4"], "Andrei's messages in order; the watchdog line waits while the thread is busy");
+    for (let i = 0; i < 3; i += 1) app.fake.reply(alpha, "[[topic: general]]\nок");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha).at(-1), "[Watchdog]\n- 3");
+  });
+
+  test("sends to one sub-agent thread are serialized as well", async () => {
+    app = makeApp();
+    await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Саб", brief: "b" })).threadId;
+    const original = app.fake.send.bind(app.fake);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    app.fake.send = async (threadId: string, message: string) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try {
+        return await original(threadId, message);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    await Promise.all([app.subs.send("alpha", sub, "a"), app.subs.send("alpha", sub, "b"), app.subs.send("alpha", sub, "c")]);
+    assert.equal(maxInFlight, 1);
+    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"]);
+  });
+
+  test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {
+    app = makeApp();
+    await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Гонка", brief: "b" })).threadId;
+    const interrupted = app.fake.interrupt(sub);
+    const slow = gate();
+    const original = app.fake.send.bind(app.fake);
+    app.fake.send = async (threadId: string, message: string) => {
+      await slow.wait;
+      return original(threadId, message);
+    };
+    const row = app.store.sub(sub)!;
+    const run = app.fake.runs(sub).find((r) => r.runId === interrupted)!;
+    const first = app.supervisor.handleInterruptedSub(row, run);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(JSON.parse(app.store.sub(sub)!.watchdog_json!).resumedRun, interrupted, "recorded before the send finishes");
+    const second = app.supervisor.handleInterruptedSub(app.store.sub(sub)!, run);
+    const third = app.watchdog.pass();
+    slow.open();
+    assert.deepEqual(await Promise.all([first, second]), [true, false]);
+    await third;
+    assert.deepEqual(sentTo(app, sub), [RESUME_TEXT]);
+  });
+
+  test("a failed resume is retried later, and a resume that reached T3 despite a CLI error is not repeated", async () => {
+    app = makeApp();
+    await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Повтор", brief: "b" })).threadId;
+    app.fake.interrupt(sub);
+    app.fake.failNextSend = "connection refused";
+    await app.supervisor.poll();
+    assert.equal(userMessages(app, sub).filter((m) => m === RESUME_TEXT).length, 0);
+    assert.equal(JSON.parse(app.store.sub(sub)!.watchdog_json ?? "{}").resumedRun, undefined, "the record is rolled back");
+    app.fake.failAfterSend = "timeout";
+    await app.watchdog.pass();
+    assert.equal(userMessages(app, sub).filter((m) => m === RESUME_TEXT).length, 1);
+    await app.watchdog.pass();
+    await app.supervisor.poll();
+    assert.equal(userMessages(app, sub).filter((m) => m === RESUME_TEXT).length, 1);
+  });
+
+  test("a forward waiting for a retry is not forwarded twice", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const sub = (await app.subs.start("alpha", { title: "Спрашивает", brief: "b" })).threadId;
+    app.fake.addRequest(sub, "user_input", { questions: ["Да?"] });
+    app.fake.cliError = "connection refused";
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    app.fake.cliError = null;
+    app.clock.advance(31_000);
+    await app.supervisor.poll();
+    app.clock.advance(31_000);
+    await app.supervisor.poll();
+    const delivered = userMessages(app, alpha).filter((m) => m.includes("blocked on a T3 prompt"));
+    assert.equal(delivered.length, 1);
+  });
+});

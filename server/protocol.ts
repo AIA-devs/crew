@@ -1,0 +1,77 @@
+export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external"]);
+export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer"]);
+
+const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
+
+export const CREW_MESSAGES = {
+  checkpoint: [
+    "[Crew · checkpoint]",
+    "The conversation has paused and this context is about to be dropped. Bring the task files and index.md up to date with anything that is not in them yet, then reply (silent).",
+    ARCHIVE_LINE,
+  ].join("\n"),
+  prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
+  keepalive: ["[Crew · keepalive]", "Nothing happened. Reply (silent) and do nothing else."].join("\n"),
+  migration: "Old memory files handoff.md, tasks.md, notes.md, decisions.md, log.md are in the folder: move their content into the new layout in this turn, then delete handoff.md, tasks.md and notes.md.",
+  handle: "Now handle this message in this same turn:",
+  effort:
+    'Effort: T3 starts this thread at effort xhigh; Andrei wants you at medium. In this turn, before your answer, load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure") and call it with no threadId and modelSelection {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}. If the message below is a live call, do it in the [Andrei · call ended] turn instead.',
+  archivePrevious: (threadId: string) =>
+    `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the [Andrei · call ended] turn instead.`,
+  duringCall: "[Crew · arrived during the call] Answer him first; if one of these says work is done, add one short spoken sentence about it.",
+} as const;
+
+export function formatStamp(date: Date, timeZone: string): string {
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  } catch {
+    return formatStamp(date, "UTC");
+  }
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("weekday")} ${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+export function localHour(date: Date, timeZone: string): number {
+  try {
+    const hour = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(date);
+    return Number(hour) % 24;
+  } catch {
+    return date.getUTCHours();
+  }
+}
+
+export function inQuietHours(date: Date, quietHours: string, timeZone: string): boolean {
+  const match = /^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/.exec(quietHours);
+  if (!match) return false;
+  const start = Number(match[1]) % 24;
+  const end = Number(match[2]) % 24;
+  if (start === end) return false;
+  const hour = localHour(date, timeZone);
+  return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+
+const STAMPED_HEADER = /^\[(Andrei · [^\n]*|Sub-agent [^\n]*|Watchdog[^\n]*)\]$/;
+
+export function stampHeader(text: string, stamp: string): string {
+  const newline = text.indexOf("\n");
+  const first = newline >= 0 ? text.slice(0, newline) : text;
+  const rest = newline >= 0 ? text.slice(newline) : "";
+  const match = STAMPED_HEADER.exec(first);
+  if (!match) return text;
+  const inner = match[1]!;
+  if (/ · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(inner)) return text;
+  return `[${inner} · ${stamp}]${rest}`;
+}
+
+const TOPIC_LINE = /^\s*\[\[topic:\s*([^\]]+)\]\]\s*/;
+
+export function parseTopic(text: string): { topic: string | null; text: string } {
+  const match = TOPIC_LINE.exec(text);
+  if (!match) return { topic: null, text: text.trim() };
+  const topic = match[1]!.trim();
+  return { topic: topic || null, text: text.slice(match[0].length).trim() };
+}
+
+export function stripTopic(text: string): string {
+  return parseTopic(text).text;
+}

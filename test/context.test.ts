@@ -1,0 +1,554 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, test } from "node:test";
+import { INDEX_TEMPLATE } from "../server/agents.ts";
+import { type ContextInput, decideContext } from "../server/context.ts";
+import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } from "../server/protocol.ts";
+import { boot, BOOT_INPUT, Clock, makeApp, sentTo, type TestApp, unstamp, userMessages } from "./helpers.ts";
+
+const MIN = 60_000;
+const CALL_LINE = "(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)";
+const HOUR = 60 * MIN;
+const T0 = Date.parse("2026-12-01T10:00:00.000Z");
+
+const base: ContextInput = {
+  now: T0,
+  hasThread: true,
+  stale: false,
+  threadGone: null,
+  prepareRunId: null,
+  prepareRunStatus: null,
+  prepareRunRequestedAt: null,
+  prepareReason: null,
+  runActive: false,
+  unprocessed: false,
+  queued: false,
+  callActive: false,
+  lastAndreiAt: null,
+  resetRequested: false,
+  resetReason: null,
+  lastTwoFailed: false,
+  contextUsed: 60_000,
+  cacheExpiresAt: T0 + HOUR,
+  lastRealTurnAt: T0,
+  lastRunCompletedAt: T0,
+  quiet: false,
+  capTokens: 180_000,
+  idleDropTokens: 100_000,
+  keepWarmMs: 3 * HOUR,
+  keepAliveEveryMs: 50 * MIN,
+};
+
+describe("decideContext", () => {
+  test("nothing without a usable thread: no bootstrap without an input", () => {
+    assert.deepEqual(decideContext({ ...base, hasThread: false }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, stale: true, contextUsed: 900_000 }), { action: "none" });
+  });
+
+  test("a gone thread is dropped at once, ahead of the guards", () => {
+    assert.deepEqual(decideContext({ ...base, threadGone: "thread archived", runActive: true, callActive: true, lastAndreiAt: T0 }), { action: "stale", reason: "thread archived" });
+  });
+
+  test("while a checkpoint runs nothing else happens; when it has ended the context is dropped", () => {
+    assert.deepEqual(decideContext({ ...base, prepareRunId: "r", prepareRunStatus: "running", contextUsed: 900_000 }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, prepareRunId: "r", prepareRunStatus: "failed", prepareReason: "cold and large" }), { action: "stale", reason: "cold and large" });
+    assert.deepEqual(decideContext({ ...base, prepareRunId: "r", prepareRunStatus: "running", prepareRunRequestedAt: T0 - 19 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, prepareRunId: "r", prepareRunStatus: "running", prepareRunRequestedAt: T0 - 20 * MIN }), { action: "stale", reason: "checkpoint took too long" }, "held inputs are never stuck behind a hung checkpoint");
+  });
+
+  test("guards: active run, unprocessed run, queued input, active call, Andrei within 2 minutes", () => {
+    const urgent = { ...base, resetRequested: true, resetReason: "confused" };
+    for (const guard of [{ runActive: true }, { unprocessed: true }, { queued: true }, { callActive: true }, { lastAndreiAt: T0 - 119_000 }]) {
+      assert.deepEqual(decideContext({ ...urgent, ...guard }), { action: "none" }, JSON.stringify(guard));
+      assert.deepEqual(decideContext({ ...base, contextUsed: 200_000, ...guard }), { action: "none" }, JSON.stringify(guard));
+    }
+    assert.deepEqual(decideContext({ ...urgent, lastAndreiAt: T0 - 121_000 }), { action: "stale", reason: "confused" });
+  });
+
+  test("reset and two failures drop without a checkpoint; the size cap prepares first, even while warm", () => {
+    assert.deepEqual(decideContext({ ...base, resetRequested: true, resetReason: "topic mixed up" }), { action: "stale", reason: "topic mixed up" });
+    assert.deepEqual(decideContext({ ...base, lastTwoFailed: true }), { action: "stale", reason: "two failed runs in a row" });
+    assert.deepEqual(decideContext({ ...base, contextUsed: 180_000 }), { action: "prepare" });
+    assert.deepEqual(decideContext({ ...base, contextUsed: 179_999 }), { action: "none" });
+  });
+
+  test("keep-alive every 50 minutes for 3 hours after the last real turn, never in quiet hours or on a dead cache", () => {
+    assert.deepEqual(decideContext({ ...base, now: T0 + 49 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 50 * MIN }), { action: "keepalive" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 120 * MIN, lastRunCompletedAt: T0 + 100 * MIN, cacheExpiresAt: T0 + 160 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 150 * MIN, lastRunCompletedAt: T0 + 100 * MIN, cacheExpiresAt: T0 + 160 * MIN }), { action: "keepalive" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 50 * MIN, quiet: true }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 50 * MIN, cacheExpiresAt: T0 + 40 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...base, now: T0 + 3 * HOUR, lastRunCompletedAt: T0 + 150 * MIN, cacheExpiresAt: T0 + 210 * MIN }), { action: "none" }, "the window has closed");
+  });
+
+  test("after the window: small contexts stay, large ones get a checkpoint 10 minutes before the cache dies, or are dropped if it is dead", () => {
+    const cold = { ...base, now: T0 + 200 * MIN, lastRunCompletedAt: T0 + 150 * MIN, cacheExpiresAt: T0 + 210 * MIN };
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 99_999 }), { action: "none" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000 }), { action: "checkpoint" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000, now: T0 + 199 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000, now: T0 + 211 * MIN }), { action: "stale", reason: "cold and large, cache already expired" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null, lastRunCompletedAt: T0 }), { action: "checkpoint" }, "falls back to the last run when the turn time is unknown");
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null }), { action: "keepalive" }, "a recent last run keeps it warm");
+  });
+});
+
+describe("protocol helpers", () => {
+  test("time stamps are EEE yyyy-MM-dd HH:mm in the configured zone", () => {
+    assert.equal(formatStamp(new Date("2026-12-01T09:14:00.000Z"), "UTC"), "Tue 2026-12-01 09:14");
+    assert.equal(formatStamp(new Date("2026-12-01T22:30:00.000Z"), "Europe/Minsk"), "Wed 2026-12-02 01:30");
+  });
+
+  test("header lines of Andrei, sub-agents and the watchdog get the stamp as their last field, once", () => {
+    const stamp = "Tue 2026-12-01 09:14";
+    assert.equal(stampHeader("[Andrei · text]\nпривет", stamp), "[Andrei · text · Tue 2026-12-01 09:14]\nпривет");
+    assert.equal(stampHeader("[Andrei · answer · question q12 · task «Рассылка»]\nДа", stamp), "[Andrei · answer · question q12 · task «Рассылка» · Tue 2026-12-01 09:14]\nДа");
+    assert.equal(stampHeader("[Sub-agent t1 «T» · turn ended · completed]\nok", stamp), "[Sub-agent t1 «T» · turn ended · completed · Tue 2026-12-01 09:14]\nok");
+    assert.equal(stampHeader("[Watchdog]\n- x", stamp), "[Watchdog · Tue 2026-12-01 09:14]\n- x");
+    assert.equal(stampHeader("[Andrei · call ended]", stamp), "[Andrei · call ended · Tue 2026-12-01 09:14]");
+    const once = stampHeader("[Andrei · text]\nx", stamp);
+    assert.equal(stampHeader(once, "Wed 2026-12-02 10:00"), once);
+    assert.equal(stampHeader("[Crew · keepalive]\nx", stamp), "[Crew · keepalive]\nx");
+  });
+
+  test("the topic line is stripped and returned", () => {
+    assert.deepEqual(parseTopic("[[topic: mailing-v2]]\nГотово."), { topic: "mailing-v2", text: "Готово." });
+    assert.deepEqual(parseTopic("  [[topic:  general ]]  \n\n(silent)\n"), { topic: "general", text: "(silent)" });
+    assert.deepEqual(parseTopic("Без темы"), { topic: null, text: "Без темы" });
+    assert.deepEqual(parseTopic("Текст\n[[topic: x]]"), { topic: null, text: "Текст\n[[topic: x]]" });
+  });
+
+  test("quiet hours wrap around midnight in the configured zone", () => {
+    const at = (iso: string) => new Date(iso);
+    assert.equal(inQuietHours(at("2026-12-01T23:30:00Z"), "23-07", "UTC"), true);
+    assert.equal(inQuietHours(at("2026-12-01T06:59:00Z"), "23-07", "UTC"), true);
+    assert.equal(inQuietHours(at("2026-12-01T07:00:00Z"), "23-07", "UTC"), false);
+    assert.equal(inQuietHours(at("2026-12-01T20:30:00Z"), "23-07", "Europe/Minsk"), true);
+    assert.equal(inQuietHours(at("2026-12-01T12:00:00Z"), "", "UTC"), false);
+  });
+});
+
+describe("new contexts", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("first start creates the memory layout and no thread; nothing starts a context without an input", async () => {
+    app = makeApp();
+    const memory = join(app.fx.home, "agents", "alpha", "memory");
+    assert.equal(readFileSync(join(memory, "index.md"), "utf8"), INDEX_TEMPLATE);
+    assert.match(INDEX_TEMPLATE, /# Index\n\n## Standing rules\n\n## Open tasks\n\n## Now\n\n## Where the rest is\n\ntasks\/<slug>\.md: one open task each\./);
+    assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n");
+    assert.equal(readFileSync(join(memory, "log.md"), "utf8"), "# Log\n");
+    assert.ok(existsSync(join(memory, "tasks")) && existsSync(join(memory, "closed")));
+    for (const old of ["handoff.md", "tasks.md", "notes.md"]) assert.equal(existsSync(join(memory, old)), false);
+    for (let i = 0; i < 5; i += 1) {
+      await app.supervisor.poll();
+      await app.watchdog.pass();
+      app.clock.advance(6 * HOUR);
+    }
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 0);
+    assert.equal(app.store.agent("alpha")!.current_thread_id, null);
+  });
+
+  test("the first input becomes the bootstrap: one turn, its source, its topic, and the reply shown without the topic line", async () => {
+    app = makeApp({ env: { CREW_TZ: "Europe/Minsk" } });
+    app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Шлём в пятницу?", recommendation: "Да", ifNoAnswer: "" });
+    await app.actions.andreiText("alpha", "Что с рассылкой?");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    assert.ok(thread);
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 1);
+    assert.deepEqual(app.fake.sentTo(thread), [], "no separate send");
+    const first = app.fake.userMessages(thread)[0]!;
+    assert.match(first, /^\[Crew · new context · Tue 2026-12-01 13:00\]\nEffort: [^\n]+\n# You are Alpha/);
+    assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
+    assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
+    assert.ok(first.endsWith("\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 13:00]\nЧто с рассылкой?"));
+    assert.doesNotMatch(first, /Old memory files/);
+    const run = app.fake.runs(thread)[0]!;
+    assert.equal(app.store.send(run.runId)?.source, "andrei-text");
+    assert.ok(app.store.recentMessages("alpha", 10).some((m) => m.kind === "notice" && m.body.text === "Контекст обновлён из памяти"));
+    app.fake.reply(thread, "[[topic: mailing]]\nВ пятницу, как договорились.");
+    await app.supervisor.poll();
+    const shown = app.store.recentMessages("alpha", 20).filter((m) => m.kind === "text");
+    assert.deepEqual(
+      shown.map((m) => [m.role, m.body.text, m.topic]),
+      [
+        ["andrei", "Что с рассылкой?", "mailing"],
+        ["agent", "В пятницу, как договорились.", "mailing"],
+      ],
+    );
+    assert.equal(app.store.agent("alpha")!.last_real_turn_at, run.completedAt ?? app.fake.runs(thread)[0]!.completedAt);
+  });
+
+  test("a call utterance can be the carried input: it is answered in the bootstrap turn and spoken", async () => {
+    app = makeApp();
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\n(he just called you)\nкак дела?"), "audio/wav");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    const first = app.fake.userMessages(thread)[0]!;
+    assert.match(first, /Now handle this message in this same turn:\n\n\[Andrei · call · Tue 2026-12-01 10:00\]\n\(he just called you\)\nкак дела\?\n\(Live call\./);
+    const send = app.store.send(app.fake.runs(thread)[0]!.runId)!;
+    assert.deepEqual([send.source, send.call_id], ["andrei-call", call.id]);
+    app.fake.reply(thread, "[[topic: general]]\nВсё идёт по плану.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё идёт по плану." }]);
+  });
+
+  test("an answer to a card and a sub-agent event can be carried too, with their own sources", async () => {
+    app = makeApp();
+    const card = app.actions.ask("alpha", { task: "Т", context: "", question: "В?", recommendation: "Р", ifNoAnswer: "" });
+    await app.actions.answer("alpha", card.body.questionId, "yes");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    assert.equal(app.store.send(app.fake.runs(thread)[0]!.runId)?.source, "answer");
+    assert.match(app.fake.userMessages(thread)[0]!, /\[Andrei · answer · question q\d+ · task «Т» · Tue 2026-12-01 10:00\]\nДа — принимаю рекомендацию: Р$/);
+    await app.agents.sendToAgent("beta", "[Sub-agent s1 «Отчёт» · turn ended · completed]\nготово", "subagent-event", { summary: "sub-agent s1 «Отчёт» ended a turn: готово" });
+    const betaThread = app.store.agent("beta")!.current_thread_id!;
+    assert.equal(app.store.send(app.fake.runs(betaThread)[0]!.runId)?.source, "subagent-event");
+    assert.match(app.fake.userMessages(betaThread)[0]!, /## What reached you since Andrei's last message\n\(nothing\)\n/, "the carried event is not listed twice");
+  });
+
+  test("the bootstrap lists what reached the agent since Andrei's last message, the tail of the chat, and open sub-agents", async () => {
+    app = makeApp({ env: { CREW_TAIL: "2" } });
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "первое");
+    app.fake.reply(alpha, "[[topic: t1]]\nответ один");
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "второе");
+    app.fake.reply(alpha, "[[topic: t1]]\nответ два");
+    await app.supervisor.poll();
+    await app.subs.start("alpha", { title: "Рассылка", brief: "b", task: "mailing" });
+    app.clock.advance(5 * MIN);
+    for (let i = 0; i < 9; i += 1) app.agents.queue("alpha", `[Sub-agent s${i} «S${i}» · turn ended · completed]\nотчёт ${i}`, "subagent-event", { summary: `sub-agent s${i} «S${i}» ended a turn: отчёт ${i}` });
+    await app.agents.kick("alpha");
+    app.fake.reply(alpha, "[[topic: t1]]\n(silent)");
+    await app.supervisor.poll();
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "третье");
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    const first = app.fake.userMessages(fresh)[0]!;
+    const since = first.split("## What reached you since Andrei's last message\n")[1]!.split("\n## ")[0]!.split("\n");
+    assert.equal(since.length, 1, "Andrei's newest message came after the events");
+    assert.equal(since[0], "(nothing)");
+    const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
+    assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
+    assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · https:\/\/app\.t3\.codes\//);
+    assert.equal(first.split("\n")[1], CREW_MESSAGES.effort, "an Opus context is told to switch itself to effort medium");
+    app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
+    app.fake.reply(fresh, "[[topic: t1]]\nок");
+    await app.supervisor.poll();
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "четвёртое");
+    const fable = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.ok(!fable.includes(CREW_MESSAGES.effort), "a Fable context keeps xhigh");
+  });
+
+  test("a new context is told to archive the thread it replaces, unless that thread already archived itself", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "раз");
+    const second = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(second, alpha);
+    const first = app.fake.userMessages(second)[0]!;
+    assert.ok(first.includes(CREW_MESSAGES.archivePrevious(alpha)), "the replaced thread is named for archiving");
+    app.fake.reply(second, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    app.fake.archive(second);
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "два");
+    const third = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(third, second);
+    assert.ok(!app.fake.userMessages(third)[0]!.includes("Your previous thread"), "an archived thread is not named again");
+  });
+
+  test("events since Andrei's last message: at most 8 lines, the newest, oldest first", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "задача");
+    app.fake.reply(alpha, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    app.clock.advance(MIN);
+    for (let i = 0; i < 10; i += 1) {
+      await app.agents.sendToAgent("alpha", `[Sub-agent s${i} «S» · turn ended · completed]\nотчёт ${i}`, "subagent-event", { summary: `sub-agent s${i} «S» ended a turn: отчёт ${i}` });
+      app.fake.reply(alpha, "[[topic: t]]\n(silent)");
+      await app.supervisor.poll();
+    }
+    app.agents.dropContext("alpha", "test");
+    await app.agents.sendToAgent("alpha", "[Watchdog]\n- новое", "watchdog");
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    const since = app.fake.userMessages(fresh)[0]!.split("## What reached you since Andrei's last message\n")[1]!.split("\n## ")[0]!.split("\n");
+    assert.equal(since.length, 8);
+    assert.match(since[0]!, /^Tue 2026-12-01 10:01 · sub-agent s2 «S» ended a turn: отчёт 2$/);
+    assert.match(since[7]!, /отчёт 9$/);
+  });
+
+  test("old v0 memory files are kept and the first bootstrap asks to migrate them", async () => {
+    app = makeApp();
+    const memory = join(app.fx.home, "agents", "alpha", "memory");
+    writeFileSync(join(memory, "handoff.md"), "# Handoff\nold\n");
+    writeFileSync(join(memory, "decisions.md"), "# Decisions\n- 2026-11-30 keep\n");
+    app.agents.renderFolder(app.agents.config("alpha"));
+    assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n- 2026-11-30 keep\n");
+    await app.actions.andreiText("alpha", "привет");
+    const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n## Sub-agents now`));
+    assert.ok(existsSync(join(memory, "handoff.md")));
+  });
+});
+
+describe("dropping, checkpoints and keep-alive in the running server", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  async function conversation(tokens: number): Promise<string> {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z") });
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "обсуждаем");
+    app.fake.reply(alpha, "[[topic: t]]\nобсудили");
+    await app.supervisor.poll();
+    app.fake.setTokens(alpha, tokens);
+    return alpha;
+  }
+
+  async function keepAlives(alpha: string): Promise<number[]> {
+    const at: number[] = [];
+    for (let minute = 1; minute <= 260; minute += 1) {
+      app.clock.advance(MIN);
+      await app.supervisor.poll();
+      const last = sentTo(app, alpha).at(-1) ?? "";
+      if (last.startsWith("[Crew · keepalive]") && app.fake.activeRun(alpha)) {
+        at.push(minute);
+        app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+        await app.supervisor.poll();
+      }
+      if (last.startsWith("[Crew · checkpoint]")) break;
+    }
+    return at;
+  }
+
+  test("keep-alive every 50 minutes for 3 hours; it never moves last_real_turn_at and its reply is never shown", async () => {
+    const alpha = await conversation(60_000);
+    const realTurn = app.store.agent("alpha")!.last_real_turn_at;
+    const at = await keepAlives(alpha);
+    assert.deepEqual(at, [50, 100, 150]);
+    assert.equal(app.store.agent("alpha")!.last_real_turn_at, realTurn);
+    assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "keepalive");
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
+    assert.equal(app.store.agent("alpha")!.stale, 0, "a small context stays after the window");
+    await app.actions.andreiText("alpha", "я вернулся");
+    assert.equal(app.store.agent("alpha")!.current_thread_id, alpha, "the next input goes to the same thread");
+  });
+
+  test("a keep-alive that answers with text is logged, not shown", async () => {
+    const alpha = await conversation(60_000);
+    app.clock.advance(50 * MIN);
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "[[topic: general]]\nВсё спокойно");
+    await app.supervisor.poll();
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
+    assert.equal(app.store.events("keepalive-text").length, 1);
+  });
+
+  test("no keep-alive in quiet hours", async () => {
+    app = makeApp({ env: { CREW_QUIET_HOURS: "10-12" } });
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "ночью");
+    app.fake.reply(alpha, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    app.clock.advance(55 * MIN);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · keepalive]")).length, 0);
+  });
+
+  test("a cold and large context gets a checkpoint, inputs wait for it, and the next context carries them", async () => {
+    const alpha = await conversation(120_000);
+    await keepAlives(alpha);
+    const sent = sentTo(app, alpha);
+    assert.equal(sent.at(-1), CREW_MESSAGES.checkpoint);
+    assert.match(CREW_MESSAGES.checkpoint, /Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId\.$/);
+    const checkpointRun = app.fake.runs(alpha).at(-1)!;
+    assert.equal(app.store.send(checkpointRun.runId)?.source, "checkpoint");
+    assert.equal(app.store.agent("alpha")!.prepare_run_id, checkpointRun.runId);
+    await app.actions.andreiText("alpha", "пока ты записываешь");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s «S» · turn ended · completed]\nготово", "subagent-event");
+    assert.equal(sentTo(app, alpha).length, sent.length, "nothing goes to a thread that is about to archive itself");
+    app.fake.archive(alpha);
+    app.fake.reply(alpha, null, "failed");
+    await app.supervisor.poll();
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
+    assert.ok(userMessages(app, fresh)[0]!.endsWith("Now handle this message in this same turn:\n\n[Andrei · text]\nпока ты записываешь"));
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "notice" && /ошибк/.test(m.body.text)).length, 0, "the archived checkpoint is not an error");
+    assert.ok(app.store.events("checkpoint-ended").some((e) => (e.detail as { archived: boolean }).archived === true));
+    app.fake.reply(fresh, "[[topic: t]]\nпонял");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, fresh).at(-1), "[Sub-agent s «S» · turn ended · completed]\nготово");
+  });
+
+  test("a cold and large context whose cache has already died is dropped without a checkpoint", async () => {
+    const alpha = await conversation(150_000);
+    app.clock.advance(5 * HOUR);
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0);
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 2, "no new context until an input arrives");
+  });
+
+  test("the size cap prepares even while warm, and drops the context after that run", async () => {
+    const alpha = await conversation(185_000);
+    assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · prepare")).length, 0, "not within 2 minutes of Andrei");
+    app.clock.advance(3 * MIN);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), CREW_MESSAGES.prepare);
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "size cap"));
+  });
+
+  test("crew reset and two failed runs drop the context after the run, never during a call", async () => {
+    const alpha = await conversation(60_000);
+    app.agents.requestReset("alpha", "запутался");
+    const call = app.stub.start("alpha");
+    app.clock.advance(3 * MIN);
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 0, "not during a call");
+    app.stub.end(call.id);
+    await app.agents.kick("alpha");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 0, "not while the call-ended run is active");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    await app.actions.andreiText("alpha", "новый разговор");
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    await app.actions.andreiText("alpha", "раз");
+    app.fake.reply(fresh, null, "failed");
+    app.fake.reply(fresh, null, "failed");
+    app.clock.advance(3 * MIN);
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "two failed runs in a row"));
+  });
+});
+
+describe("events during calls and while busy", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("sub-agent events and watchdog findings wait during a call and arrive in one message after the call-ended turn", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nчто нового?"), "audio/wav");
+    app.fake.reply(alpha, "[[topic: general]]\nВсё хорошо.");
+    await app.supervisor.poll();
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nпервый", "subagent-event");
+    await app.agents.sendToAgent("alpha", "[Watchdog]\n- s2 молчит", "watchdog");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 1, "only the utterance went out during the call");
+    app.stub.end(call.id);
+    await app.agents.kick("alpha");
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · call ended\]/);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 2, "held until the call-ended turn completes");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    const batch = sentTo(app, alpha).at(-1)!;
+    assert.equal(batch, "[Sub-agent s1 «A» · turn ended · completed]\nпервый\n\n[Watchdog]\n- s2 молчит");
+    assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "subagent-event");
+    assert.equal(app.store.outbox("alpha").length, 0);
+  });
+
+  test("in a call, events that arrived since his last words go out with his next words, in one spoken turn", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпривет"), "audio/wav");
+    app.fake.reply(alpha, "[[topic: general]]\nПривет.");
+    await app.supervisor.poll();
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные", "subagent-event");
+    await app.agents.sendToAgent("alpha", "[Watchdog]\n- s2 молчит", "watchdog");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 1, "events alone do not interrupt the call");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nчто ещё?"), "audio/wav");
+    const bundled = unstamp(sentTo(app, alpha).at(-1)!);
+    assert.equal(
+      bundled,
+      `[Andrei · call]\nчто ещё?\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные\n\n[Watchdog]\n- s2 молчит`,
+    );
+    const run = app.fake.runs(alpha).at(-1)!;
+    assert.equal(app.store.send(run.runId)?.source, "andrei-call");
+    assert.equal(app.store.send(run.runId)?.call_id, call.id);
+    assert.equal(app.store.outbox("alpha").length, 0);
+    app.fake.reply(alpha, "[[topic: general]]\nНичего. Кстати, тесты зелёные.");
+    await app.supervisor.poll();
+    assert.ok(app.stub.replies.some((reply) => reply.callId === call.id && reply.text.includes("Кстати, тесты зелёные")), "the answer is spoken in the call");
+  });
+
+  test("a call send that fails drops only his words; the events bundled with them stay queued", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nготово", "subagent-event");
+    app.fake.failNextSend = "boom";
+    await assert.rejects(app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nну что?"), "audio/wav"), /boom/);
+    const left = app.store.outbox("alpha");
+    assert.equal(left.length, 1);
+    assert.equal(left[0]!.source, "subagent-event");
+    assert.ok(app.store.events("send-dropped").some((e) => (e.detail as { kept: number }).kept === 1));
+    app.clock.advance(MIN);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nалё"), "audio/wav");
+    assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
+    assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.payload.text, app.fake.sentTo(alpha).at(-1));
+  });
+
+  test("events that arrive while the agent is busy are batched into one message; Andrei's words are not held", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "работаем");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nодин", "subagent-event");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s2 «B» · turn ended · completed]\nдва", "subagent-event");
+    await app.actions.andreiText("alpha", "ещё");
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем", "[Andrei · text]\nещё"]);
+    app.fake.reply(alpha, "[[topic: t]]\nок");
+    app.fake.reply(alpha, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), "[Sub-agent s1 «A» · turn ended · completed]\nодин\n\n[Sub-agent s2 «B» · turn ended · completed]\nдва");
+  });
+});
+
+describe("time stamps and last_andrei_at", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("every header that carries Andrei's words or an event is stamped; last_andrei_at moves only with Andrei", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "a");
+    const after = app.store.agent("alpha")!.last_andrei_at;
+    assert.equal(after, "2026-12-01T10:00:00.000Z");
+    app.fake.reply(alpha, "[[topic: t]]\nok");
+    await app.supervisor.poll();
+    app.clock.advance(MIN);
+    const sub = (await app.subs.start("alpha", { title: "S", brief: "b" })).threadId;
+    app.fake.reply(sub, "отчёт");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.last_andrei_at, after);
+    const sent = app.fake.sentTo(alpha);
+    assert.equal(sent[0], "[Andrei · text · Tue 2026-12-01 10:00]\na");
+    assert.match(sent[1]!, /^\[Sub-agent \S+ «S» · turn ended · completed · Tue 2026-12-01 10:01\]\nотчёт$/);
+    assert.equal(unstamp(sent[1]!), `[Sub-agent ${sub} «S» · turn ended · completed]\nотчёт`);
+    assert.ok(app.fake.userMessages(alpha)[0]!.endsWith(BOOT_INPUT));
+  });
+});

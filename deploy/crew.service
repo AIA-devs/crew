@@ -1,0 +1,15 @@
+[Unit]
+Description=Crew server (super agents messenger)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/orchestrator/projects/claude-workers
+Environment=NODE_ENV=production
+Environment=CREW_TZ=Asia/Tbilisi
+ExecStart=/home/orchestrator/.local/share/mise/installs/node/22/bin/node --no-warnings server/main.ts
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

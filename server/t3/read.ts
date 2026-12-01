@@ -1,0 +1,249 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import { T3ReadError, threadLink } from "./types.ts";
+
+export { T3ReadError };
+
+type Row = Record<string, unknown>;
+
+function str(value: unknown): string | null {
+  return value === null || value === undefined ? null : String(value);
+}
+
+function json(value: unknown): any {
+  if (typeof value !== "string") return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+const HIDDEN_REQUEST_KEYS = new Set(["id", "nodeId", "providerTurnId", "nativeRequestRef", "responseCapability", "kind", "status", "createdAt", "resolvedAt"]);
+
+export class T3Reader {
+  private readonly path: string;
+  private readonly environmentIdFile: string;
+  private db: DatabaseSync | null = null;
+  private statements = new Map<string, StatementSync>();
+  private environmentId: string | null = null;
+  lastError: string | null = null;
+
+  constructor(path: string, environmentIdFile: string) {
+    this.path = path;
+    this.environmentIdFile = environmentIdFile;
+  }
+
+  close(): void {
+    this.statements.clear();
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {}
+    }
+    this.db = null;
+  }
+
+  private query<T>(fn: (stmt: (sql: string) => StatementSync) => T): T {
+    try {
+      if (!this.db) {
+        this.db = new DatabaseSync(this.path, { readOnly: true });
+        this.db.exec("PRAGMA busy_timeout = 2000");
+      }
+      const db = this.db;
+      const prepare = (sql: string): StatementSync => {
+        let stmt = this.statements.get(sql);
+        if (!stmt) {
+          stmt = db.prepare(sql);
+          this.statements.set(sql, stmt);
+        }
+        return stmt;
+      };
+      const result = fn(prepare);
+      this.lastError = null;
+      return result;
+    } catch (error) {
+      this.close();
+      this.lastError = (error as Error).message;
+      throw new T3ReadError(`T3 database: ${(error as Error).message}`);
+    }
+  }
+
+  link(threadId: string): string {
+    if (this.environmentId === null) {
+      try {
+        this.environmentId = readFileSync(this.environmentIdFile, "utf8").trim() || "local";
+      } catch {
+        this.environmentId = "local";
+      }
+    }
+    return threadLink(this.environmentId, threadId);
+  }
+
+  probe(): boolean {
+    try {
+      this.query((sql) => sql("SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads WHERE thread_id = ''").get());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private toThread(row: Row): T3Thread {
+    const payload = json(row.payload_json) ?? {};
+    return {
+      threadId: String(row.thread_id),
+      projectId: String(row.project_id),
+      title: String(row.title),
+      model: String(payload.modelSelection?.model ?? ""),
+      worktreePath: payload.worktreePath ?? null,
+      branch: payload.branch ?? null,
+      link: this.link(String(row.thread_id)),
+      createdAt: String(row.created_at ?? ""),
+      archivedAt: str(row.archived_at),
+      deletedAt: str(row.deleted_at),
+    };
+  }
+
+  thread(threadId: string): T3Thread | null {
+    const row = this.query((sql) =>
+      sql("SELECT thread_id, project_id, title, created_at, archived_at, deleted_at, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?").get(threadId),
+    );
+    return row ? this.toThread(row) : null;
+  }
+
+  findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT t.thread_id, t.project_id, t.title, t.created_at, t.archived_at, t.deleted_at, t.payload_json FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id WHERE p.workspace_root = ? AND p.deleted_at IS NULL AND t.title = ? AND t.created_at >= ? AND t.deleted_at IS NULL ORDER BY t.created_at DESC LIMIT 1",
+      ).get(query.projectRoot, query.title, query.since),
+    );
+    return row ? this.toThread(row) : null;
+  }
+
+  private toRun(row: Row): T3Run {
+    return {
+      runId: String(row.run_id),
+      threadId: String(row.thread_id),
+      ordinal: Number(row.ordinal),
+      status: String(row.status),
+      requestedAt: String(row.requested_at),
+      completedAt: str(row.completed_at),
+    };
+  }
+
+  runs(threadId: string, afterOrdinal = 0): T3Run[] {
+    const rows = this.query((sql) =>
+      sql("SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? AND ordinal > ? ORDER BY ordinal").all(threadId, afterOrdinal),
+    );
+    return rows.map((row) => this.toRun(row));
+  }
+
+  latestRun(threadId: string): T3Run | null {
+    const row = this.query((sql) =>
+      sql("SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1").get(threadId),
+    );
+    return row ? this.toRun(row) : null;
+  }
+
+  private toMessage(row: Row): T3Message {
+    return {
+      id: String(row.message_id),
+      threadId: String(row.thread_id),
+      runId: str(row.run_id),
+      role: String(row.role),
+      text: String(row.text ?? ""),
+      createdAt: String(row.created_at),
+      streaming: Number(row.streaming) === 1,
+    };
+  }
+
+  messages(threadId: string, opts: { runId?: string; afterCreatedAt?: string; limit?: number } = {}): T3Message[] {
+    const limit = opts.limit ?? 1000;
+    const rows = this.query((sql) => {
+      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages";
+      if (opts.runId) return sql(`${base} WHERE run_id = ? AND thread_id = ? AND created_at > ? ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(opts.runId, threadId, opts.afterCreatedAt ?? "", limit);
+      return sql(`${base} WHERE thread_id = ? AND created_at > ? ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(threadId, opts.afterCreatedAt ?? "", limit);
+    });
+    return rows.map((row) => this.toMessage(row)).reverse();
+  }
+
+  finalAssistantText(runId: string): string | null {
+    const row = this.query((sql) =>
+      sql("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant' ORDER BY created_at DESC, message_id DESC LIMIT 1").get(runId),
+    );
+    return row ? String(row.text ?? "") : null;
+  }
+
+  contextTokens(threadId: string): { used: number; max: number } | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used, json_extract(payload_json, '$.tokenUsage.maxTokens') AS max FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? AND json_extract(payload_json, '$.tokenUsage.usedTokens') IS NOT NULL ORDER BY COALESCE(started_at, completed_at) DESC, ordinal DESC LIMIT 1",
+      ).get(threadId),
+    );
+    if (!row || row.used == null) return null;
+    return { used: Number(row.used), max: Number(row.max ?? 0) };
+  }
+
+  cacheExpiresAt(threadId: string): string | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT json_extract(payload_json, '$.tokenUsage.promptCacheExpiresAt') AS expires FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? AND json_extract(payload_json, '$.tokenUsage.promptCacheExpiresAt') IS NOT NULL ORDER BY COALESCE(started_at, completed_at) DESC, ordinal DESC LIMIT 1",
+      ).get(threadId),
+    );
+    return row?.expires ? String(row.expires) : null;
+  }
+
+  lastActivity(threadId: string): { at: string; text: string } | null {
+    const row = this.query((sql) =>
+      sql("SELECT created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'assistant' ORDER BY created_at DESC, message_id DESC LIMIT 1").get(threadId),
+    );
+    return row ? { at: String(row.created_at), text: String(row.text ?? "") } : null;
+  }
+
+  pendingRequests(threadId: string): T3Request[] {
+    const rows = this.query((sql) =>
+      sql("SELECT runtime_request_id, kind, created_at, payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND status = 'pending' ORDER BY created_at").all(threadId),
+    );
+    return rows.map((row) => {
+      const payload = json(row.payload_json) ?? {};
+      const visible: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(payload)) if (!HIDDEN_REQUEST_KEYS.has(key)) visible[key] = value;
+      return { id: String(row.runtime_request_id), kind: String(row.kind), createdAt: String(row.created_at), payload: visible };
+    });
+  }
+
+  projectIdForRoot(root: string): string | null {
+    const row = this.query((sql) => sql("SELECT project_id FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get(root));
+    return row ? String(row.project_id) : null;
+  }
+
+  runUserText(runId: string): string | null {
+    const row = this.query((sql) =>
+      sql("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1").get(runId),
+    );
+    return row ? String(row.text ?? "") : null;
+  }
+
+  runActivity(runId: string): { at: string; text: string } | null {
+    const rows = this.query((sql) =>
+      sql(
+        "SELECT updated_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type IN ('reasoning', 'assistant_message') ORDER BY ordinal DESC LIMIT 8",
+      ).all(runId),
+    );
+    for (const row of rows) {
+      const text = String(row.text ?? "").trim();
+      if (text) return { at: String(row.updated_at), text };
+    }
+    return null;
+  }
+
+  interruptReason(runId: string): string | null {
+    const row = this.query((sql) =>
+      sql("SELECT json_extract(payload_json, '$.message') AS message FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'run_interrupt_request' ORDER BY ordinal DESC LIMIT 1").get(runId),
+    );
+    if (!row) return null;
+    return String(row.message ?? "interrupt requested");
+  }
+}

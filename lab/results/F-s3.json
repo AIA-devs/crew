@@ -1,0 +1,147 @@
+{
+ "run": "F-s3",
+ "design": "F",
+ "scenario": "s3",
+ "stepsDone": 26,
+ "stepsTotal": 26,
+ "threads": 2,
+ "turns": 39,
+ "failedTurns": 0,
+ "userMessages": 15,
+ "autoYes": 0,
+ "cards": 0,
+ "total": {
+  "input": 6322608,
+  "cached": 6191800,
+  "created": 130580,
+  "uncached": 228,
+  "output": 40973,
+  "reasoning": 15356,
+  "context": 103312,
+  "usd": 3.103372,
+  "turns": 39,
+  "calls": 76
+ },
+ "perUserMessage": {
+  "input": 238875,
+  "cached": 230925,
+  "created": 7942,
+  "output": 2260,
+  "usd": 0.15494922666666666,
+  "calls": 3
+ },
+ "maintenance": {
+  "input": 1781202,
+  "cached": 1778450,
+  "created": 2674,
+  "uncached": 78,
+  "output": 1121,
+  "reasoning": 346,
+  "context": 103312,
+  "usd": 0.399814,
+  "turns": 19,
+  "calls": 20
+ },
+ "subEvents": {
+  "input": 736925,
+  "cached": 729492,
+  "created": 7411,
+  "uncached": 22,
+  "output": 5076,
+  "reasoning": 1376,
+  "context": 102107,
+  "usd": 0.3067944,
+  "turns": 3,
+  "calls": 8
+ },
+ "callControl": {
+  "input": 221357,
+  "cached": 219986,
+  "created": 1361,
+  "uncached": 10,
+  "output": 880,
+  "reasoning": 132,
+  "context": 74943,
+  "usd": 0.07252520000000001,
+  "turns": 2,
+  "calls": 3
+ },
+ "cold": {
+  "events": 3,
+  "freshThreads": 2,
+  "tokensRewritten": 166914,
+  "usdWarmPrefix": 1.3019292,
+  "usdFullCold": 2.5226292
+ },
+ "usdWithCold": 4.4053012,
+ "usdWithFullCold": 5.626001199999999,
+ "latency": {
+  "text": {
+   "n": 13,
+   "median": 20.807,
+   "p90": 43.221,
+   "max": 94.653
+  },
+  "call": {
+   "n": 2,
+   "median": 6.914,
+   "max": 6.914
+  },
+  "hops": 1
+ },
+ "contextMax": 103312,
+ "contextEnd": 89986,
+ "routing": {
+  "sendExpected": 4,
+  "sendHit": 4,
+  "notSent": 0,
+  "elsewhere": 0,
+  "startExpected": 1,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 5,
+  "topicExpected": 12,
+  "topicHit": 11,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "support-macros"
+    ]
+   },
+   {
+    "step": "a2",
+    "missStart": "support-macros",
+    "got": []
+   },
+   {
+    "step": "q3",
+    "unneeded": [
+     "support-macros"
+    ]
+   },
+   {
+    "step": "q3",
+    "topicWanted": "general",
+    "topicGot": "support-macros"
+   },
+   {
+    "step": "q4",
+    "unneeded": [
+     "metrics-dashboard"
+    ]
+   }
+  ]
+ },
+ "crewCalls": {
+  "error": 2,
+  "sub list": 5,
+  "status": 2,
+  "sub start": 3,
+  "recall": 2,
+  "sub show": 8,
+  "sub send": 11,
+  "sub stop": 2
+ },
+ "memoryBytes": 37778
+}

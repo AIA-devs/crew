@@ -1,0 +1,273 @@
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer } from "ws";
+import type { Actions } from "./actions.ts";
+import type { Chat } from "./chat.ts";
+import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
+import { errorText } from "./errors.ts";
+import { humanError } from "./texts.ts";
+import type { Message, Store } from "./store.ts";
+import type { AgentView } from "./supervisor.ts";
+
+export type Level = "info" | "error";
+
+export class Hub {
+  readonly clients = new Set<WebSocket>();
+  private readonly banners = new Map<string, { level: Level; text: string }>();
+  readonly callSockets = new CallSockets<WebSocket>();
+
+  broadcast(msg: object): void {
+    const data = JSON.stringify(msg);
+    for (const client of this.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(data);
+    }
+  }
+
+  bindCall(callId: string, client: WebSocket): WebSocket | null {
+    return this.callSockets.bind(callId, client);
+  }
+
+  unbindSocket(client: WebSocket): string[] {
+    return this.callSockets.release(client);
+  }
+
+  sendAudio(callId: string, header: object, bytes: Buffer): void {
+    const bound = this.callSockets.get(callId);
+    const targets = bound && bound.readyState === WebSocket.OPEN ? [bound] : [...this.clients];
+    const json = JSON.stringify(header);
+    for (const client of targets) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      client.send(json);
+      client.send(bytes, { binary: true });
+    }
+  }
+
+  bannerFrame(): { t: "banner"; level: Level; text: string } {
+    const entries = [...this.banners.values()];
+    const errors = entries.filter((entry) => entry.level === "error");
+    const shown = errors.length > 0 ? errors : entries;
+    return { t: "banner", level: errors.length > 0 ? "error" : "info", text: shown.map((entry) => entry.text).join(" · ") };
+  }
+
+  setBanner(key: string, level: Level, text: string | null): void {
+    const before = JSON.stringify(this.bannerFrame());
+    if (text) this.banners.set(key, { level, text });
+    else this.banners.delete(key);
+    const after = this.bannerFrame();
+    if (JSON.stringify(after) !== before) this.broadcast(after);
+  }
+
+  hasBanner(): boolean {
+    return this.banners.size > 0;
+  }
+}
+
+export type CallActions = {
+  start(agentId: string): unknown;
+  accept(callId: string): Promise<void>;
+  decline(callId: string): void;
+  end(callId: string): void;
+  utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
+  bargeIn(callId: string): void;
+  get(callId: string): { agentId: string } | null;
+  clientBound?(callId: string): void;
+  clientGone?(callId: string): void;
+};
+
+export type WsDeps = {
+  hub: Hub;
+  store: Store;
+  chat: Chat;
+  actions: Actions;
+  calls: () => CallActions;
+  views(): AgentView[];
+  agentIds(): string[];
+  log(kind: string, agentId: string | null, detail: unknown): void;
+  webVersion?(): string | null;
+  now?(): number;
+  pingMs?: number;
+  deadMs?: number;
+};
+
+type Frame = Record<string, unknown> & { t?: unknown };
+
+const BINARY_FRAMES = new Set(["voice.message", "call.utterance"]);
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> } {
+  const messages: Record<string, Message[]> = {};
+  for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
+  return { t: "snapshot", agents: deps.views(), messages };
+}
+
+export class WsServer {
+  readonly wss: WebSocketServer;
+  readonly liveness: Liveness<WebSocket>;
+  private readonly deps: WsDeps;
+  private readonly pinger: ReturnType<typeof setInterval>;
+
+  constructor(deps: WsDeps) {
+    this.deps = deps;
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+    this.wss.on("connection", (socket: WebSocket) => this.connect(socket));
+    this.liveness = new Liveness<WebSocket>({ clock: deps.now, pingMs: deps.pingMs, deadMs: deps.deadMs });
+    this.pinger = setInterval(() => this.sweep(), this.liveness.pingMs);
+    this.pinger.unref?.();
+  }
+
+  sweep(): { pinged: number; dropped: number } {
+    const { ping, drop } = this.liveness.sweep();
+    for (const socket of drop) {
+      this.deps.log("ws-dropped", null, { reason: "no answer to ping" });
+      socket.terminate();
+    }
+    for (const socket of ping) this.sendJson(socket, PING_FRAME);
+    return { pinged: ping.length, dropped: drop.length };
+  }
+
+  private sendJson(socket: WebSocket, frame: object): void {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
+  }
+
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    this.wss.handleUpgrade(req, socket, head, (client) => this.wss.emit("connection", client, req));
+  }
+
+  close(): void {
+    clearInterval(this.pinger);
+    for (const client of this.wss.clients) client.terminate();
+    this.wss.close();
+  }
+
+  private connect(socket: WebSocket): void {
+    const hub = this.deps.hub;
+    hub.clients.add(socket);
+    this.liveness.track(socket);
+    try {
+      socket.send(JSON.stringify(snapshot(this.deps)));
+      const web = this.deps.webVersion?.() ?? null;
+      if (web) socket.send(JSON.stringify({ t: "version", web }));
+      if (hub.hasBanner()) socket.send(JSON.stringify(hub.bannerFrame()));
+      for (const frame of this.deps.actions.staleCallFrames?.() ?? []) socket.send(JSON.stringify(frame));
+    } catch (error) {
+      this.deps.log("ws-error", null, { error: errorText(error) });
+    }
+    let pending: Frame | null = null;
+    socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
+      this.liveness.touch(socket);
+      if (isBinary) {
+        const frame = pending;
+        pending = null;
+        if (!frame) return;
+        const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+        void this.run(socket, frame, bytes);
+        return;
+      }
+      let frame: Frame;
+      try {
+        frame = JSON.parse(data.toString()) as Frame;
+      } catch {
+        return;
+      }
+      if (!frame || typeof frame !== "object" || frame.t === "pong") return;
+      if (BINARY_FRAMES.has(str(frame.t))) {
+        pending = frame;
+        return;
+      }
+      void this.run(socket, frame, null);
+    });
+    socket.on("close", () => this.disconnect(socket));
+    socket.on("error", () => this.disconnect(socket));
+  }
+
+  private disconnect(socket: WebSocket): void {
+    this.deps.hub.clients.delete(socket);
+    this.liveness.forget(socket);
+    for (const callId of this.deps.hub.unbindSocket(socket)) {
+      try {
+        this.deps.calls().clientGone?.(callId);
+      } catch (error) {
+        this.deps.log("ws-error", null, { frame: "close", error: errorText(error) });
+      }
+    }
+  }
+
+  private bind(callId: string, socket: WebSocket): void {
+    if (!callId) return;
+    const previous = this.deps.hub.bindCall(callId, socket);
+    if (previous) this.sendJson(previous, movedFrame(callId));
+    this.deps.calls().clientBound?.(callId);
+  }
+
+  private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
+    const intake = this.deps.actions.intake(frame, bytes);
+    if (intake.ack) this.sendJson(socket, intake.ack);
+    if (frame.t === "call.start" && intake.callId) this.bind(intake.callId, socket);
+    if (intake.error) {
+      const agentId = str(frame.agentId);
+      this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: intake.error });
+      if (!intake.ack) {
+        if (this.deps.agentIds().includes(agentId)) this.deps.chat.notice(agentId, intake.error);
+        else this.sendJson(socket, { t: "banner", level: "error", text: intake.error });
+      }
+    }
+    await intake.run();
+  }
+
+  private async run(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
+    try {
+      await this.handle(socket, frame, bytes);
+    } catch (error) {
+      const agentId = str(frame.agentId) || this.deps.calls().get(str(frame.callId))?.agentId || null;
+      const message = errorText(error);
+      this.deps.log("ws-error", agentId, { frame: frame.t, error: message });
+      if (agentId && this.deps.agentIds().includes(agentId)) this.deps.chat.notice(agentId, humanError(message));
+      else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "banner", level: "error", text: humanError(message) }));
+    }
+  }
+
+  private async handle(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
+    const actions = this.deps.actions;
+    const agentId = str(frame.agentId);
+    const callId = str(frame.callId);
+    if (ACKED_FRAMES.has(str(frame.t))) {
+      await this.intake(socket, frame, bytes);
+      return;
+    }
+    switch (frame.t) {
+      case "read":
+        actions.markRead(agentId);
+        return;
+      case "call.accept":
+        this.bind(callId, socket);
+        await this.deps.calls().accept(callId);
+        return;
+      case "call.decline":
+        this.deps.calls().decline(callId);
+        return;
+      case "call.end":
+        this.deps.calls().end(callId);
+        return;
+      case "call.utterance":
+        if (bytes) {
+          this.bind(callId, socket);
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav");
+        }
+        return;
+      case "call.bargein":
+        this.bind(callId, socket);
+        this.deps.calls().bargeIn(callId);
+        return;
+      case "call.diag": {
+        const owner = agentId || this.deps.calls().get(callId)?.agentId || null;
+        this.deps.log("call-diag", owner, { callId: callId || null, event: str(frame.event).slice(0, 60), detail: str(frame.detail).slice(0, 600) });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+}

@@ -1,0 +1,8 @@
+## Topics
+
+- Every turn belongs to one topic: an open task's slug, or `general`. Start the final text of every turn with the line `[[topic: <slug>]]`, also before `(silent)`. Crew removes that line before Andrei sees the message and files his message and your answer under that topic. A new task gets its new slug.
+- A continuous stretch of conversation about one task stays in your context while it lasts; it is cheap there. What must survive it goes into `tasks/<slug>.md` as it happens: decisions, corrections, facts, what you promised. The worker gets the same decisions through `crew sub send` in the turn they are made, never the raw conversation.
+- When Andrei moves to another topic, first make sure the file of the topic you are leaving is current, then read the new topic's file.
+- `crew recall <slug> [--messages N]` prints the last N chat messages filed under a topic, his and yours, word for word (default 12). Use it when you need his exact words or when a task file seems to miss something. It is a safety net, not your memory: the task file is.
+- `[Crew · checkpoint]` means the conversation has paused and this context is about to be dropped: bring the task files and `index.md` up to date with anything from this context that is not in them yet, then reply `(silent)`.
+- A new context is not an event. Its first message lists your sub-agents and open questions as they are at that moment: do not run `crew status` or `crew sub list` again in that turn, do not read task files the message does not need, and do not start work, message a sub-agent or open a card only because you have just read your memory again.

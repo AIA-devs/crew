@@ -1,0 +1,79 @@
+# Crew: decisions taken and decisions deferred
+
+Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or accepted the recommendation. "v0 choice" means it was chosen during the build to get a working version and is open to change. "Open" needs Andrei's call. "Deferred" needs thought later.
+
+## Decided by Andrei (2026-12-01)
+
+| Topic | Decision |
+|---|---|
+| Name | Crew |
+| Channel | Desktop web first, phone later. Telegram dropped. |
+| HTTPS | Through Tailscale. He enabled HTTPS certificates; Crew is served at `https://claude-box.tail44dc01.ts.net:8443` (`tailscale serve --https=8443` → `http://127.0.0.1:4830`). |
+| Super agents | HeartBit, RECAPP and RVN from the start, each in the existing T3 project of its area, not in new projects. |
+| Sub-agents | T3 threads (visible in T3, worktrees for free). |
+| Permissions | Agents work without confirmations; they ask before a push to main or anything important (deploy, production, money, deleting data outside their checkout, messages to the outside world, server settings). |
+| Git | Sub-agents commit in their own branches; push and PR only after his yes. |
+| Silence | Agents wait, send no reminders, and do not decide for him. To be revisited if it gets in the way. |
+| Urgent | Work is blocked and only he can unblock it, or something is breaking or costing money right now. |
+| Agent calls him | Wanted as soon as possible. In v0 an agent can ring the open Crew tab (ringtone + browser notification). Calls when the tab is closed need push (phone/native app, later). |
+| Call rhythm | "It thinks a few seconds before answering" is fine for now. |
+| Voice provider | ElevenLabs for now, to be tuned later. |
+| Model | Claude Opus 5.5 with effort xhigh everywhere by default; "стань Фейблом" switches to Claude Fable 5.2. |
+| Voice messages | Allowed, but the call is what matters. |
+| Memory | The hardest part; to be experimented on with separate agents (done: see below and `docs/MEMORY-LAB.md`). |
+| Effort (2026-12-01, after the lab) | Super agents on Opus 5.5 effort medium (twice as fast, about 45% cheaper per message in the lab); sub-agents stay on xhigh. A super agent's brief carries the goal, his words and decisions, constraints and "done", not its own design: the sub-agent works the approach out. |
+| Time zone | Tbilisi, UTC+4 (`CREW_TZ=Asia/Tbilisi`). |
+| Calls | No «Секунду, смотрю» filler. Sub-agent reports that arrive during a call reach the agent with his next words; it answers him first, then mentions in one sentence what is done. |
+| How agents write to him | All agents: the least that carries the meaning, outcome first, no ids, file, ticket or branch names he does not know; after his decision a one-line report. He asks or calls for more. |
+| HeartBit | May push to `main` without asking (HeartBit only). |
+| RVN | Telegram «Анатолий» is off; Andrei reads RVN in Crew. `rvn-tg` passes the orchestrator's questions and board waits to the RVN agent in Crew (`/api/notify`), which tells him; his answers go back to the orchestrator verbatim with `rvn-tg relay`. The mobile app will replace Telegram later. |
+| Connectors | Per project (Claude Code cannot do it per thread): RVN keeps Slack and Figma, RECAPP keeps Figma, HeartBit keeps all for now. Set in `config/agents.json`. |
+| Thread names | `<Name> · Crew`, no date; a new context archives the thread it replaces. |
+| «Набери», archiving sub-agents | Several questions, or one that needs a conversation: one short «набери» naming the topics, the questions kept in memory; in his call the agent leads, one question at a time, and acts on each answer at once. One simple decision stays a card. Finished or stopped sub-agents: `crew sub done`/`stop`, then their T3 thread is archived. |
+
+## v0 choices made during the build
+
+- **Architecture.** A Node server (`crew.service`, port 4830) plus a web page. It drives T3 through the `t3` CLI for writes and reads T3's database read-only for state. Details: `docs/ARCHITECTURE.md`.
+- **Super agents** are T3 threads in their area's project. Rules and memory live in `~/crew/agents/<id>/`, outside every repository. Rules go into the first message of every new context, because T3 threads do not load `CLAUDE.md` imports from outside the project.
+- **Speech to text:** ElevenLabs Scribe v3, one request per utterance (about 0.5 to 0.9 s). The browser cuts utterances with voice activity detection (Silero VAD in the page).
+- **Text to speech:** ElevenLabs Flash v2.5 with the voice Andrei picked for RECAPP (`SAz9YHcvj6GT2YYXdXww`), sentence by sentence, at most about 4 sentences per answer and then "Подробности в чате". A cached «Да, слушаю» when he calls, a cached «Секунду, смотрю» when the agent takes longer than 2.5 s.
+- **Language:** the detected language of his speech goes to the speech synthesis; agents answer in the language he used last.
+- **Watchdog:** at startup and every 30 minutes Crew checks every active sub-agent: interrupted runs are resumed automatically; failed, stuck (40 min without output) and idle (60 min, not closed) ones are reported to their super agent, with back-off (3 h, 12 h, 24 h).
+- **Sub-agent questions** reach Andrei only through the super agent: Crew forwards every sub-agent turn end to its super agent, which answers itself or turns it into a card.
+- **At most three running sub-agents per super agent**, enforced by Crew (the rest wait in a queue).
+- **Delivery:** every message from the page is acknowledged by the server and re-sent after a reconnect; nothing is lost when the Mac sleeps or the network drops. A call that drops sends what he said as a voice message.
+- **RVN:** RVN already has its own orchestrator, lead threads, board, timer and Telegram bot «Анатолий». Until Andrei decides how the RVN super agent fits in, it only reads (board, lead threads) and asks him before starting any work.
+
+## Memory and context of super agents (built from the memory lab)
+
+Measured in `docs/MEMORY-LAB.md` (126 real T3 threads on Opus 5.5 xhigh, three multi-day scenarios). The design in production since 2026-12-01 03:40 UTC:
+
+1. **One context per super agent, kept alive.** A continuous stretch about one task stays in the context; re-reading it from the warm prompt cache costs 5% of normal input. A context per topic, or a restart on every topic change, cost 1.5 to 2.2 times more and was twice as slow.
+2. **Memory = a small index + one file per task.** `index.md` (under 60 lines: standing rules, one line per open task, what was just discussed) goes into every new context. `tasks/<slug>.md` holds one task and is read only when that task comes up. `closed/`, `log.md`, `decisions.md` are searched only for old matters. Decisions go into the task file and to the sub-agent in the same turn; the raw conversation is never handed over.
+3. **Every answer starts with a hidden topic line**, so Crew files the chat by topic and `crew recall <topic>` gives the agent his exact words back when needed.
+4. **The cache is kept warm for 3 hours** after the last real turn (a one-second keep-alive every 50 minutes, about 0.02 USD at API prices each). A context is dropped only when it has gone cold and is above 100 000 tokens (after a checkpoint turn that writes memory), or when it reaches 180 000 tokens. No nightly refresh.
+5. **A new context is one turn:** rules, index, sub-agents, open questions, what happened since Andrei's last message, the last 6 chat messages, and the message that caused it. It is created only when there is something to deliver.
+6. The old thread archives itself after the checkpoint, so T3's lists do not fill up.
+
+Result in the lab: 41% cheaper than the first design at the same recall (66 of 71 quiz facts, no decision lost), and more of his instructions reached the right sub-agent in the same turn (24 of 26 against 18 of 26). Estimated normal day of one agent: about 5 USD at API prices. Live check: HeartBit started a new context with these rules, migrated its old memory and answered "what did we do tonight" correctly in 26 s.
+
+The lab itself used about 190 M input tokens (96% from cache) and 1.9 M output, about 130 USD at API prices, on Andrei's subscription.
+
+## Open: Andrei's call
+
+1. **RVN beyond the bridge.** The Crew RVN agent relays between Andrei and the existing orchestrator. Whether it should become the orchestrator itself is open.
+2. **T3 idle compaction.** T3 compacts an idle thread when he opens it (`idleCompaction: onReturn`). Crew ignores those runs, but it changes an agent's context behind Crew's back. It is a global T3 setting; turning it off affects all his threads.
+3. **Voice.** The RECAPP voice is used for now; pick a better Russian voice by listening to samples (ElevenLabs Voice Library, Gemini TTS, local Silero). The ElevenLabs Starter plan covers about 90 minutes of agent speech a month.
+
+## Deferred
+
+1. **Speech recognition upgrades:** Scribe realtime streaming (words while he speaks), Gemini transcription (cheaper), local GigaAM-v4, Apple on-device recognition in a native app.
+2. **Call latency:** a Claude turn takes seconds (2 to 4 s for a plain answer, much more with tool calls; a new context about a minute). Options: effort medium for super agents, a fast model that keeps the conversation going, streaming speech as the answer is written.
+3. **Echo:** on laptop speakers the agent can hear itself; the browser's echo cancellation and Crew's echo guard help, headphones are safer. Needs a real check on his Mac.
+4. **Phone:** the same page works in a phone browser over Tailscale, but notifications and incoming calls while the page is closed need web push (an installed PWA on iOS) or a native app.
+5. **Secrets for sub-agents:** a T3 secret request appears in T3, not in Crew. Decide how he hands a token to a sub-agent from Crew.
+6. **Usage visibility:** show the weekly Claude limit and Extra usage in Crew. Set a monthly cap on Extra usage in claude.ai.
+7. **Dependency on T3 internals:** Crew reads T3's private database schema (T3 0.1.10). A T3 update may change it.
+8. **Access:** the page has no login; anyone on the tailnet can open it (like T3's LAN mode). WebSocket connections from other websites are refused.
+9. **Banners:** the page decides which banners belong to the call screen by keywords; a `scope` field from the server would be cleaner.
+10. **Later features from the spec:** a live view of a sub-agent's browser with take-over for logins, RECAPP inside a call, voice memos from agents, connectors (Slack, Linear), other providers per sub-agent, a marketing super agent, a life super agent.

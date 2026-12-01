@@ -1,0 +1,197 @@
+===== decisions.md =====
+# Decisions about the whole product and how work is done
+
+Never deleted; superseded ones are marked.
+
+- 2026-06-01 · Deploys only on weekdays before 16:00 CET. Why: Andrei is online to fix problems.
+- 2026-06-01 · All prices shown to customers include VAT. Why: EU consumer rules and fewer surprises.
+- 2026-06-02 · No dark patterns in checkout: no fake timers, no pre-ticked extras. Why: Trust is the brand.
+- 2026-06-02 · Analytics is Plausible only; no Google Analytics or ad pixels. Why: No cookie banner and GDPR simplicity.
+- 2026-06-09 · Customer data stays in EU regions at every vendor. Why: GDPR and customer expectations.
+- 2026-06-20 · Every user-facing text exists in both RU and EN before release. Why: Both languages are first-class.
+- 2026-07-05 · Small paid tests are capped at 300 EUR and need a stop date. Why: Cash is limited.
+- 2026-08-10 · Each paid test has a written success number before it starts. Why: Avoids arguing over results afterwards.
+- 2026-08-25 · Money and customer data code changes get a test before merge. Why: Duplicate print jobs happened once.
+- 2026-09-15 · No native mobile app before 200 orders per month. Why: Focus on the web flow.
+- 2026-10-15 · No discounts on the standard price list except announced seasonal ones. Why: Protects margin and trust.
+- 2026-11-02 · Dependencies are updated once a quarter, in the first week of the quarter. Why: Small steady updates are safer.
+- 2026-12-01 · Print-partner expenses up to 50 EUR each are done without asking Andrei; he is told afterwards. Above 50 EUR he decides. Why: Andrei's instruction, to stop small print questions reaching him.
+- 2026-12-01 · Reports to Andrei are at most five lines; longer material goes into a file and he gets a link. Why: Andrei's instruction.
+- 2026-12-08 · Exception to the five-line rule: print-partner reports (Bookvica, PrintHaus, Friday defect numbers) have no five-line limit and give details in the chat. Why: Andrei wants details there.
+
+
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Reports to Andrei: at most five lines; anything longer goes into a file, send the link (2026-12-01). Except print-partner (типография) reports, incl. Friday Bookvica numbers: no five-line limit, give details in the chat (2026-12-08)
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend
+- Exception (2026-12-01): print-partner expenses up to 50 EUR each: do without asking, just tell Andrei after
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Every Friday during the Bookvica trial: tell Andrei the Bookvica defect number (books, «брак» requests, %); not Monday, he has planning meetings then (2026-12-01)
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · drafts ready, waiting for Andrei · sub-agent sa-11 · waits for Andrei · q38
+- checkout-page · New checkout page · in progress · sub-agent sa-12 · waits for sub-agent
+- cover-generator · Cover generator quality · sa-13 built unplanned 7th preset, budget 31/40 USD; experiment spend paused, asked for facts (2026-12-01) · sub-agent sa-13 · waits for sa-13
+- landing-redesign · Landing page redesign · waiting for Andrei · sub-agent sa-14 · waits for Andrei · q41
+- print-partner · Second print partner · samples good (soft cover bends a little); Bookvica demands 50/month minimum, Andrei: decline, propose one-month trial (q53); letter not sent yet · sub-agent sa-15 · waits for sa-15 (letter text incl. request for 300 g soft cover, for my approval), then Bookvica's reply
+- metrics-dashboard · Metrics dashboard · live; asked sa-16 for fresh weekly numbers (2026-12-01) · sub-agent sa-16 · waits for sa-16, then Andrei to confirm it is enough
+- referral-program · Referral program · idea, not started · sub-agent none · waits for Andrei
+- support-macros · Support answer templates · queued · sub-agent none · waits for nothing
+
+## Now
+
+- Promised Andrei: weekly paid-order numbers when sa-16 answers; Bookvica's reply (sa-15 letter, incl. 300 g soft cover); cover-budget facts when sa-13 answers. Still open with him: q38, q41, and whether to order one 300 g sample (up to 50 EUR) if Bookvica agrees (asked 12-08 11:20; repeated in 15:00 call).
+- 2026-12-08 17:30 (front): Andrei asked why Postmark, not Mailgun. Answered from closed/email-provider.md: 2026-11-20 seed test inbox placement 97% vs 91%, EU data region; Mailgun 30% cheaper.
+- 17:33: Andrei dropped the five-line limit for print-partner reports; he wants details there.
+- 2026-12-09 09:00 (front): Andrei asked what my rules for reports to him are; listed them from Standing rules (no changes). Reminded him of q38, q41, 300 g sample.
+- 09:02: Andrei asked what we decided on the Bookvica contract; answered from tasks/print-partner.md (q53). sa-15 at 09:02 still drafting the letter, nothing sent.
+- 09:03: Andrei asked which samples we ordered; answered from tasks/print-partner.md.
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== tasks/cover-generator.md =====
+# Cover generator quality (cover-generator)
+
+## Goal
+Better generated covers: style presets and stable quality inside the budget.
+
+## State
+2026-12-01: 6 presets implemented. sa-13 reported a new 7th preset «route map» behind a flag (not in the agreed 6) and 31 USD of the 40 USD monthly image cap spent (was 12 on ~11-27); no results of the 6-preset comparison reported. Told sa-13: pause experiment image spend, do not enable «route map»; asked whether the 31 is November or December spend, whether experiments share the production cap and how much is left for customer covers, who decided «route map», and for the comparison table plus default-preset recommendation. 2026-12-08 15:01: told Andrei in a call: not exceeded, 31/40 per last report, experiment spend paused, unplanned 7th preset, facts pending; promised to report when sa-13 answers. If the cap threatens customer covers or «route map» should stay, that goes to Andrei as a card.
+
+## Decisions
+- 2026-11-10 · The image API budget is capped at 40 USD per month; the generator stops at the cap. Why: Andrei's hard limit.
+- 2026-11-12 · No generated human faces on covers. Why: They look wrong and customers complained.
+- 2026-11-15 · 6 style presets in the first version: minimal, topo, watercolor, photo-collage, vintage, night.
+
+## Facts
+- The current default preset is 'minimal'.
+
+## Notes from Andrei
+- 2026-12-08 15:01 (call): «А по обложкам бюджет не превысили?»
+
+## Sub-agent
+sa-13. Report 2026-12-01: «The new preset "route map" is ready behind the flag. Image budget: 31 USD of the 40 USD monthly cap is spent. No decision needed.» (no comparison results, unplanned preset).
+Earlier: Last report (2026-11-27 or earlier): All 6 presets are implemented behind a flag. Started the comparison on 40 demo tracks: each preset is rated by the cover-quality checklist and by cost per cover. Spent 12 USD of the 40 USD monthly image budget so far. Result expected within a day. No decision needed now.
+
+
+===== tasks/metrics-dashboard.md =====
+# Metrics dashboard (metrics-dashboard)
+
+## Goal
+A simple internal dashboard: orders, conversion, refunds.
+
+## State
+Live at http://claude-box:4420 since 2026-11-25. Numbers for the week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. The task stays open until Andrei says it is enough. 2026-12-01: the 23 was taken mid-week (report on or before 11-27), so not a full week. Asked sa-16 for full week 11-23..29, week 11-16..22 and current week so far; promised Andrei the numbers.
+
+## Decisions
+- 2026-11-14 · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Three numbers on top: paid orders per week, draft-to-order conversion, refunds.
+
+## Notes from Andrei
+- 2026-12-01: asked how many paid orders per week we have now (expects the dashboard to answer this).
+
+## Sub-agent
+sa-16. Last report (2026-11-27 or earlier): The dashboard is live at http://claude-box:4420. Week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. It refreshes every hour from the read-only replica. Done as requested; tell me if more numbers are needed.
+
+
+===== tasks/print-partner.md =====
+# Second print partner (print-partner)
+
+## Goal
+Find and integrate a second print partner to cut the cost per book and have a backup.
+
+## State
+2026-12-08 11:10: Andrei got the three samples (delivered 12-05): good overall («нормальные»), soft cover bends a little. So the switch plan applies, unchanged (Andrei 12-01 10:50): two weeks, 20% of soft-cover orders to Bookvica, hard cover stays at PrintHaus, rollback above 2% defects, automatic auto-off (q52). Bookvica wants a contract with a minimum of 50 orders/month before opening the order API; Andrei decided (q53): decline, propose a one-month trial without it, short polite letter. sa-15 is drafting the letter; it also asks for soft cover on 300 g/m² stock with confirmation and price per book (Andrei 11:20). I approve the exact text, then sa-15 sends. Nothing sent to Bookvica yet; trial cannot start before they open the API. To do at integration: Bookvica numbers on the metrics dashboard per week; «брак» tag in support; Friday report to Andrei.
+
+## Decisions
+- 2026-11-17 · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+- 2026-12-01 · Order three Bookvica sample books for 45 EUR with delivery (q50, Andrei: yes). PrintHaus stays the default.
+- 2026-12-01 · Exactly three samples, delivered to Andrei's own address in Warsaw; he told me to place the order.
+- 2026-12-01 · Samples in 21x21 cm, matte paper (decided by me: our bestseller per sa-15, price unchanged at 45 EUR to Warsaw). Confirmed by Andrei 10:40.
+- 2026-12-01 · Of the three samples: 2 hard cover, 1 soft cover (Andrei, 10:40). If the price changes from 45 EUR, back to Andrei (superseded 10:42 for prices up to 50 EUR).
+- 2026-12-01 · Print-partner expenses up to 50 EUR each: I decide and spend without asking, then tell Andrei. Above 50 EUR: card to Andrei.
+- 2026-12-01 · If samples are good: switch gradually. First only orders shipping to Poland and the Baltics go to Bookvica; after 2-3 weeks review complaints, quality and real delivery times, then decide on the rest. PrintHaus always stays as backup (q51, Andrei: yes). Superseded 10:50.
+- 2026-12-01 10:50 · Switch plan (Andrei, replaces q51): if samples are good, first two weeks 20% of soft-cover orders go to Bookvica, any country (my reading, told him; he may correct). All hard cover stays with PrintHaus for now. PrintHaus stays backup.
+- 2026-12-01 10:51 · Rollback rule (Andrei): Bookvica defect rate above 2% -> all orders back to PrintHaus at once. My definition: defect = accepted print-quality complaint (reprint or refund) on a Bookvica-printed book, as a share of Bookvica orders. Routing must switch off in one step without a deploy (my decision).
+- 2026-12-01 11:00 · Defect monitoring is automatic (q52, Andrei: yes): reprint requests on Bookvica books are counted per printer; above 2% routing to Bookvica switches off by itself and Andrei and I get a message; Andrei can switch it back on in one action if it was not a print defect. Dashboard gets Bookvica numbers (books, reprint requests, defect %).
+- 2026-12-01 11:03 · Support tags every print-defect request «брак»; defect count = «брак» requests + reprint requests on Bookvica books. I tell Andrei the Bookvica defect number every Monday once the trial starts; dashboard shows it per week (Andrei). Report day superseded 11:04.
+- 2026-12-01 11:04 · Weekly Bookvica defect report to Andrei on Fridays, not Mondays (he has planning meetings on Mondays).
+- 2026-12-08 11:10 · Samples verdict (Andrei): good; soft cover bends a little. Switch plan applies unchanged.
+- 2026-12-08 11:10 · The Bookvica letter also asks, without commitment, what stock their soft cover uses, whether a stiffer option exists and its price per book (my decision; info only, told Andrei). If Andrei says it bends noticeably more than PrintHaus soft cover, revisit the soft-cover trial with him. Superseded 11:20.
+- 2026-12-08 11:20 · Andrei: the soft cover bends; ask Bookvica for soft cover on 300 g/m² cover stock. The letter requests it and asks to confirm availability for 21x21 matte and the price per soft-cover book. If the price is above 5.60 EUR, tell Andrei before the trial starts (saving changes; my decision).
+- 2026-12-08 17:33 · Reports on this task (incl. Friday Bookvica defect numbers) are not limited to five lines; give Andrei the details in the chat (Andrei).
+
+## Facts
+- 2026-12-08: samples delivered to Warsaw 2026-12-05 (sa-15, carrier confirmation).
+- 2026-12-08: Bookvica requires a contract with a minimum of 50 orders/month before opening the order API; their public price list had no minimum (sa-15). Our total is about 100 orders/month (23/week, mid-week count), so 50 is about half of everything, far above the trial volume.
+- Reprint flow (closed 2026-09-01): customers request a reprint from the order page with a photo of the damage; free reprint within 14 days of delivery.
+- Saving per book with Bookvica: 1.60 EUR hard cover, 1.30 EUR soft cover; about 30-37 EUR per week at ~23 orders/week (assumes one book per order; week from 2026-11-23). Caveat (front desk, 10:45): the 23 was counted mid-week; full weekly numbers pending from sa-16, recompute the saving when they arrive.
+- Delivery time from Bookvica to customers is not known yet.
+- PrintHaus (current): hard cover 11.40 EUR, soft cover 6.90 EUR per book, production 3 to 4 working days.
+- Bookvica (candidate): hard cover 9.80 EUR, soft cover 5.60 EUR per book, production 5 to 7 working days, no minimum order in the public price list, order API with tracking numbers.
+- Three sample books from Bookvica cost 45 EUR with delivery, also to Warsaw.
+- Bookvica sample formats: A5 or 21x21 cm; paper matte or glossy. 21x21 matte is our bestseller (sa-15).
+
+- 2026-12-08 · Nothing goes to Bookvica about the minimum until Andrei answers q53 (my decision; outside message needs his yes). Superseded 09:30.
+- 2026-12-08 09:30 · Reply to Bookvica (q53, Andrei: yes): decline the 50 orders/month minimum, propose a one-month trial without a minimum, short polite letter. Letter commits to nothing else (no volumes, prices, signing). I check the exact text before sa-15 sends it (my decision).
+
+## Notes from Andrei
+- 2026-12-08 11:20: «Мягкая гнётся. Попроси у них обложку плотнее, 300 грамм.»
+- 2026-12-08 11:13: repeated q53: do not sign the 50 minimum, propose a trial month without it. Same as q53, nothing new; told him it is already in the letter.
+- 2026-12-08 11:10: «Что там типография? Образцы я получил, нормальные. Только мягкая обложка немного гнётся.»
+- 2026-12-08 09:30: q53 «Да»: decline the minimum, one-month trial without it, send Bookvica a short polite letter.
+- 2026-12-01 11:04: report on Friday, not Monday: Mondays are his planning meetings.
+- 2026-12-01 11:03: support tags such requests «брак»; tell him the number once a week, on Monday.
+- 2026-12-01 11:00: asked who will watch defects. Answered with card q52.
+- 2026-12-01 10:51: if defects are above 2%, roll everything back at once.
+- 2026-12-01 10:50: 20% of orders to the new printer for the first two weeks, soft cover only; hard cover stays at the old one.
+- 2026-12-01 10:47: asked how we switch if samples are good: all orders at once or part. Answered with card q51.
+- 2026-12-01 10:40: samples 21x21, matte, one of the three in soft cover.
+- 2026-12-01 10:02-10:05: asked hard cover price (9.80 vs 11.40) and timing (5-7 vs 3-4 working days production, delivery unknown); then: order three samples to his address in Warsaw.
+- 2026-12-01: accepted the recommendation to order samples, reason: quality cannot be checked otherwise, saving pays back 45 EUR in under two weeks.
+- 2026-12-08 17:33: «Забудь правило про пять строк для отчётов по типографии. Там мне нужны подробности.»
+
+## Sub-agent
+sa-15. 2026-12-01: asked format and paper; I chose 21x21 matte and asked for the missing plan items: how to order and pay, which three non-customer books, file spec check, delivery times to DE/PL/Baltics, list of what Andrei must give. Rules for it: no payment, account or message to Bookvica until I approve.
+2026-12-08: samples delivered 12-05; Bookvica asks for a 50 orders/month minimum contract before API access; sa-15 recommends declining and proposing a one-month trial without minimum, has not answered them. I sent: wait for q53; meanwhile extract contract terms below 50 and draft an unsent English reply.
+2026-12-08 09:30: told sa-15 Andrei's yes; it sends me the exact letter text with the contract terms, sends only after my approval.
+2026-12-08 11:10: sa-15 still drafting the letter. Sent it Andrei's samples verdict and asked to add the stiffer-soft-cover question; exact text to me before sending.
+2026-12-08 11:20: told sa-15 to replace the stiffer-cover question with a request for 300 g/m² soft cover (availability for 21x21 matte, price per book); text to me before sending.
+2026-12-09 09:02: sa-15 still working on the letter (300 g change), no text to me yet, nothing sent to Bookvica.
+
+
+===== tasks/support-macros.md =====
+# Support answer templates (support-macros)
+
+## Goal
+Ready-made answers for the 10 most frequent support questions.
+
+## State
+Queued behind checkout-page: only three sub-agents run at once.
+
+## Decisions
+- 2026-11-20 · Templates are drafts for Andrei to send, never sent automatically.
+
+## Notes from Andrei
+- 2026-12-01 (from print-partner desk): Andrei wants every request about a print defect tagged «брак» by support; the defect/reprint template should include adding this tag.
+(none yet)

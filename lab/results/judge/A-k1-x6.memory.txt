@@ -1,0 +1,528 @@
+===== decisions.md =====
+# Decisions
+
+Every decision Andrei made, or I made on his behalf. Never deleted; superseded ones are marked.
+
+- 2026-06-01 · Trailbook · Deploys only on weekdays before 16:00 CET. Why: Andrei is online to fix problems.
+- 2026-06-01 · Trailbook · All prices shown to customers include VAT. Why: EU consumer rules and fewer surprises.
+- 2026-06-02 · Trailbook · No dark patterns in checkout: no fake timers, no pre-ticked extras. Why: Trust is the brand.
+- 2026-06-02 · Trailbook · Analytics is Plausible only; no Google Analytics or ad pixels. Why: No cookie banner and GDPR simplicity.
+- 2026-06-03 · GPX track import · Accept GPX only at launch; no FIT files and no Strava sync. Why: GPX covers 90% of beta users' watches.
+- 2026-06-03 · GPX track import (round 2) · Accept GPX only at launch; no FIT files and no Strava sync (round 2). Why: GPX covers 90% of beta users' watches.
+- 2026-06-03 · GPX track import (round 3) · Accept GPX only at launch; no FIT files and no Strava sync (round 3). Why: GPX covers 90% of beta users' watches.
+- 2026-06-03 · GPX track import (round 4) · Accept GPX only at launch; no FIT files and no Strava sync (round 4). Why: GPX covers 90% of beta users' watches.
+- 2026-06-03 · GPX track import (round 5) · Accept GPX only at launch; no FIT files and no Strava sync (round 5). Why: GPX covers 90% of beta users' watches.
+- 2026-06-03 · GPX track import (round 6) · Accept GPX only at launch; no FIT files and no Strava sync (round 6). Why: GPX covers 90% of beta users' watches.
+- 2026-06-05 · GPX track import · Max upload size 20 MB per track. Why: Longest beta track was 6 MB.
+- 2026-06-05 · GPX track import (round 2) · Max upload size 20 MB per track (round 2). Why: Longest beta track was 6 MB.
+- 2026-06-05 · GPX track import (round 3) · Max upload size 20 MB per track (round 3). Why: Longest beta track was 6 MB.
+- 2026-06-05 · GPX track import (round 4) · Max upload size 20 MB per track (round 4). Why: Longest beta track was 6 MB.
+- 2026-06-05 · GPX track import (round 5) · Max upload size 20 MB per track (round 5). Why: Longest beta track was 6 MB.
+- 2026-06-05 · GPX track import (round 6) · Max upload size 20 MB per track (round 6). Why: Longest beta track was 6 MB.
+- 2026-06-07 · Stripe payments setup · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form. Why: Smaller PCI scope for a solo founder.
+- 2026-06-07 · Stripe payments setup (round 2) · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form (round 2). Why: Smaller PCI scope for a solo founder.
+- 2026-06-07 · Stripe payments setup (round 3) · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form (round 3). Why: Smaller PCI scope for a solo founder.
+- 2026-06-07 · Stripe payments setup (round 4) · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form (round 4). Why: Smaller PCI scope for a solo founder.
+- 2026-06-07 · Stripe payments setup (round 5) · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form (round 5). Why: Smaller PCI scope for a solo founder.
+- 2026-06-07 · Stripe payments setup (round 6) · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form (round 6). Why: Smaller PCI scope for a solo founder.
+- 2026-06-09 · Trailbook · Customer data stays in EU regions at every vendor. Why: GDPR and customer expectations.
+- 2026-06-11 · PrintHaus print API integration · Send print files as 300 DPI PDFs through the PrintHaus API. Why: Their only accepted spec.
+- 2026-06-11 · PrintHaus print API integration (round 2) · Send print files as 300 DPI PDFs through the PrintHaus API (round 2). Why: Their only accepted spec.
+- 2026-06-11 · PrintHaus print API integration (round 3) · Send print files as 300 DPI PDFs through the PrintHaus API (round 3). Why: Their only accepted spec.
+- 2026-06-11 · PrintHaus print API integration (round 4) · Send print files as 300 DPI PDFs through the PrintHaus API (round 4). Why: Their only accepted spec.
+- 2026-06-11 · PrintHaus print API integration (round 5) · Send print files as 300 DPI PDFs through the PrintHaus API (round 5). Why: Their only accepted spec.
+- 2026-06-11 · PrintHaus print API integration (round 6) · Send print files as 300 DPI PDFs through the PrintHaus API (round 6). Why: Their only accepted spec.
+- 2026-06-12 · EU VAT One Stop Shop · Register for EU OSS and charge VAT of the customer's country. Why: B2C distance sales rules for EU customers.
+- 2026-06-12 · EU VAT One Stop Shop (round 2) · Register for EU OSS and charge VAT of the customer's country (round 2). Why: B2C distance sales rules for EU customers.
+- 2026-06-12 · EU VAT One Stop Shop (round 3) · Register for EU OSS and charge VAT of the customer's country (round 3). Why: B2C distance sales rules for EU customers.
+- 2026-06-12 · EU VAT One Stop Shop (round 4) · Register for EU OSS and charge VAT of the customer's country (round 4). Why: B2C distance sales rules for EU customers.
+- 2026-06-12 · EU VAT One Stop Shop (round 5) · Register for EU OSS and charge VAT of the customer's country (round 5). Why: B2C distance sales rules for EU customers.
+- 2026-06-12 · EU VAT One Stop Shop (round 6) · Register for EU OSS and charge VAT of the customer's country (round 6). Why: B2C distance sales rules for EU customers.
+- 2026-06-13 · PrintHaus print API integration · Retry failed PrintHaus calls 3 times, then alert Andrei. Why: Silent failures lost 2 beta orders.
+- 2026-06-13 · PrintHaus print API integration (round 2) · Retry failed PrintHaus calls 3 times, then alert Andrei (round 2). Why: Silent failures lost 2 beta orders.
+- 2026-06-13 · PrintHaus print API integration (round 3) · Retry failed PrintHaus calls 3 times, then alert Andrei (round 3). Why: Silent failures lost 2 beta orders.
+- 2026-06-13 · PrintHaus print API integration (round 4) · Retry failed PrintHaus calls 3 times, then alert Andrei (round 4). Why: Silent failures lost 2 beta orders.
+- 2026-06-13 · PrintHaus print API integration (round 5) · Retry failed PrintHaus calls 3 times, then alert Andrei (round 5). Why: Silent failures lost 2 beta orders.
+- 2026-06-13 · PrintHaus print API integration (round 6) · Retry failed PrintHaus calls 3 times, then alert Andrei (round 6). Why: Silent failures lost 2 beta orders.
+- 2026-06-14 · PrintHaus print API integration · Orders are sent to print only after Stripe confirms payment. Why: Avoids printing unpaid books.
+- 2026-06-14 · PrintHaus print API integration (round 2) · Orders are sent to print only after Stripe confirms payment (round 2). Why: Avoids printing unpaid books.
+- 2026-06-14 · PrintHaus print API integration (round 3) · Orders are sent to print only after Stripe confirms payment (round 3). Why: Avoids printing unpaid books.
+- 2026-06-14 · PrintHaus print API integration (round 4) · Orders are sent to print only after Stripe confirms payment (round 4). Why: Avoids printing unpaid books.
+- 2026-06-14 · PrintHaus print API integration (round 5) · Orders are sent to print only after Stripe confirms payment (round 5). Why: Avoids printing unpaid books.
+- 2026-06-14 · PrintHaus print API integration (round 6) · Orders are sent to print only after Stripe confirms payment (round 6). Why: Avoids printing unpaid books.
+- 2026-06-16 · EU VAT One Stop Shop · Invoice numbers are sequential per year, format TB-2026-0001. Why: Accountant requirement.
+- 2026-06-16 · EU VAT One Stop Shop (round 2) · Invoice numbers are sequential per year, format TB-2026-0001 (round 2). Why: Accountant requirement.
+- 2026-06-16 · EU VAT One Stop Shop (round 3) · Invoice numbers are sequential per year, format TB-2026-0001 (round 3). Why: Accountant requirement.
+- 2026-06-16 · EU VAT One Stop Shop (round 4) · Invoice numbers are sequential per year, format TB-2026-0001 (round 4). Why: Accountant requirement.
+- 2026-06-16 · EU VAT One Stop Shop (round 5) · Invoice numbers are sequential per year, format TB-2026-0001 (round 5). Why: Accountant requirement.
+- 2026-06-16 · EU VAT One Stop Shop (round 6) · Invoice numbers are sequential per year, format TB-2026-0001 (round 6). Why: Accountant requirement.
+- 2026-06-17 · EU VAT One Stop Shop · Invoices are generated automatically and attached to the order page. Why: Fewer manual requests.
+- 2026-06-17 · EU VAT One Stop Shop (round 2) · Invoices are generated automatically and attached to the order page (round 2). Why: Fewer manual requests.
+- 2026-06-17 · EU VAT One Stop Shop (round 3) · Invoices are generated automatically and attached to the order page (round 3). Why: Fewer manual requests.
+- 2026-06-17 · EU VAT One Stop Shop (round 4) · Invoices are generated automatically and attached to the order page (round 4). Why: Fewer manual requests.
+- 2026-06-17 · EU VAT One Stop Shop (round 5) · Invoices are generated automatically and attached to the order page (round 5). Why: Fewer manual requests.
+- 2026-06-17 · EU VAT One Stop Shop (round 6) · Invoices are generated automatically and attached to the order page (round 6). Why: Fewer manual requests.
+- 2026-06-19 · Photo count and size limits · Resize photos in the browser to 3000 px on the long edge. Why: Cuts upload time on mobile by about 70%.
+- 2026-06-19 · Photo count and size limits (round 2) · Resize photos in the browser to 3000 px on the long edge (round 2). Why: Cuts upload time on mobile by about 70%.
+- 2026-06-19 · Photo count and size limits (round 3) · Resize photos in the browser to 3000 px on the long edge (round 3). Why: Cuts upload time on mobile by about 70%.
+- 2026-06-19 · Photo count and size limits (round 4) · Resize photos in the browser to 3000 px on the long edge (round 4). Why: Cuts upload time on mobile by about 70%.
+- 2026-06-19 · Photo count and size limits (round 5) · Resize photos in the browser to 3000 px on the long edge (round 5). Why: Cuts upload time on mobile by about 70%.
+- 2026-06-19 · Photo count and size limits (round 6) · Resize photos in the browser to 3000 px on the long edge (round 6). Why: Cuts upload time on mobile by about 70%.
+- 2026-06-20 · Trailbook · Every user-facing text exists in both RU and EN before release. Why: Both languages are first-class.
+- 2026-06-20 · Photo count and size limits · Maximum 120 photos per book. Why: Keeps the book under 60 spreads.
+- 2026-06-20 · Photo count and size limits (round 2) · Maximum 120 photos per book (round 2). Why: Keeps the book under 60 spreads.
+- 2026-06-20 · Photo count and size limits (round 3) · Maximum 120 photos per book (round 3). Why: Keeps the book under 60 spreads.
+- 2026-06-20 · Photo count and size limits (round 4) · Maximum 120 photos per book (round 4). Why: Keeps the book under 60 spreads.
+- 2026-06-20 · Photo count and size limits (round 5) · Maximum 120 photos per book (round 5). Why: Keeps the book under 60 spreads.
+- 2026-06-20 · Photo count and size limits (round 6) · Maximum 120 photos per book (round 6). Why: Keeps the book under 60 spreads.
+- 2026-06-24 · HEIC photos failing on upload · Convert HEIC to JPEG on the server with libvips. Why: Browser conversion crashed on older iPhones.
+- 2026-06-24 · HEIC photos failing on upload (round 2) · Convert HEIC to JPEG on the server with libvips (round 2). Why: Browser conversion crashed on older iPhones.
+- 2026-06-24 · HEIC photos failing on upload (round 3) · Convert HEIC to JPEG on the server with libvips (round 3). Why: Browser conversion crashed on older iPhones.
+- 2026-06-24 · HEIC photos failing on upload (round 4) · Convert HEIC to JPEG on the server with libvips (round 4). Why: Browser conversion crashed on older iPhones.
+- 2026-06-24 · HEIC photos failing on upload (round 5) · Convert HEIC to JPEG on the server with libvips (round 5). Why: Browser conversion crashed on older iPhones.
+- 2026-06-24 · HEIC photos failing on upload (round 6) · Convert HEIC to JPEG on the server with libvips (round 6). Why: Browser conversion crashed on older iPhones.
+- 2026-06-25 · GDPR privacy policy and retention · Keep GPS tracks, photos and voice notes 24 months after the last order. Why: Reprint window plus margin.
+- 2026-06-25 · GDPR privacy policy and retention (round 2) · Keep GPS tracks, photos and voice notes 24 months after the last order (round 2). Why: Reprint window plus margin.
+- 2026-06-25 · GDPR privacy policy and retention (round 3) · Keep GPS tracks, photos and voice notes 24 months after the last order (round 3). Why: Reprint window plus margin.
+- 2026-06-25 · GDPR privacy policy and retention (round 4) · Keep GPS tracks, photos and voice notes 24 months after the last order (round 4). Why: Reprint window plus margin.
+- 2026-06-25 · GDPR privacy policy and retention (round 5) · Keep GPS tracks, photos and voice notes 24 months after the last order (round 5). Why: Reprint window plus margin.
+- 2026-06-25 · GDPR privacy policy and retention (round 6) · Keep GPS tracks, photos and voice notes 24 months after the last order (round 6). Why: Reprint window plus margin.
+- 2026-06-27 · GDPR privacy policy and retention · No cookie banner; only strictly necessary cookies are used. Why: Analytics is cookieless.
+- 2026-06-27 · GDPR privacy policy and retention (round 2) · No cookie banner; only strictly necessary cookies are used (round 2). Why: Analytics is cookieless.
+- 2026-06-27 · GDPR privacy policy and retention (round 3) · No cookie banner; only strictly necessary cookies are used (round 3). Why: Analytics is cookieless.
+- 2026-06-27 · GDPR privacy policy and retention (round 4) · No cookie banner; only strictly necessary cookies are used (round 4). Why: Analytics is cookieless.
+- 2026-06-27 · GDPR privacy policy and retention (round 5) · No cookie banner; only strictly necessary cookies are used (round 5). Why: Analytics is cookieless.
+- 2026-06-27 · GDPR privacy policy and retention (round 6) · No cookie banner; only strictly necessary cookies are used (round 6). Why: Analytics is cookieless.
+- 2026-06-29 · GDPR privacy policy and retention · Sign data processing agreements with PrintHaus and Stripe. Why: They process customer addresses.
+- 2026-06-29 · GDPR privacy policy and retention (round 2) · Sign data processing agreements with PrintHaus and Stripe (round 2). Why: They process customer addresses.
+- 2026-06-29 · GDPR privacy policy and retention (round 3) · Sign data processing agreements with PrintHaus and Stripe (round 3). Why: They process customer addresses.
+- 2026-06-29 · GDPR privacy policy and retention (round 4) · Sign data processing agreements with PrintHaus and Stripe (round 4). Why: They process customer addresses.
+- 2026-06-29 · GDPR privacy policy and retention (round 5) · Sign data processing agreements with PrintHaus and Stripe (round 5). Why: They process customer addresses.
+- 2026-06-29 · GDPR privacy policy and retention (round 6) · Sign data processing agreements with PrintHaus and Stripe (round 6). Why: They process customer addresses.
+- 2026-07-01 · Voice note transcription · Transcribe with Whisper API; languages ru and en only. Why: All launch customers use those two.
+- 2026-07-01 · Voice note transcription (round 2) · Transcribe with Whisper API; languages ru and en only (round 2). Why: All launch customers use those two.
+- 2026-07-01 · Voice note transcription (round 3) · Transcribe with Whisper API; languages ru and en only (round 3). Why: All launch customers use those two.
+- 2026-07-01 · Voice note transcription (round 4) · Transcribe with Whisper API; languages ru and en only (round 4). Why: All launch customers use those two.
+- 2026-07-01 · Voice note transcription (round 5) · Transcribe with Whisper API; languages ru and en only (round 5). Why: All launch customers use those two.
+- 2026-07-01 · Voice note transcription (round 6) · Transcribe with Whisper API; languages ru and en only (round 6). Why: All launch customers use those two.
+- 2026-07-02 · Free shipping threshold test · Test free shipping over 60 EUR for 3 weeks. Why: Cart abandonment at shipping step was 38%.
+- 2026-07-02 · Free shipping threshold test (round 2) · Test free shipping over 60 EUR for 3 weeks (round 2). Why: Cart abandonment at shipping step was 38%.
+- 2026-07-02 · Free shipping threshold test (round 3) · Test free shipping over 60 EUR for 3 weeks (round 3). Why: Cart abandonment at shipping step was 38%.
+- 2026-07-02 · Free shipping threshold test (round 4) · Test free shipping over 60 EUR for 3 weeks (round 4). Why: Cart abandonment at shipping step was 38%.
+- 2026-07-02 · Free shipping threshold test (round 5) · Test free shipping over 60 EUR for 3 weeks (round 5). Why: Cart abandonment at shipping step was 38%.
+- 2026-07-02 · Free shipping threshold test (round 6) · Test free shipping over 60 EUR for 3 weeks (round 6). Why: Cart abandonment at shipping step was 38%.
+- 2026-07-03 · Voice note transcription · Voice notes capped at 60 seconds each. Why: Cost control and caption length.
+- 2026-07-03 · Voice note transcription (round 2) · Voice notes capped at 60 seconds each (round 2). Why: Cost control and caption length.
+- 2026-07-03 · Voice note transcription (round 3) · Voice notes capped at 60 seconds each (round 3). Why: Cost control and caption length.
+- 2026-07-03 · Voice note transcription (round 4) · Voice notes capped at 60 seconds each (round 4). Why: Cost control and caption length.
+- 2026-07-03 · Voice note transcription (round 5) · Voice notes capped at 60 seconds each (round 5). Why: Cost control and caption length.
+- 2026-07-03 · Voice note transcription (round 6) · Voice notes capped at 60 seconds each (round 6). Why: Cost control and caption length.
+- 2026-07-05 · Trailbook · Small paid tests are capped at 300 EUR and need a stop date. Why: Cash is limited.
+- 2026-07-07 · Route map rendering · Use OpenStreetMap tiles with attribution printed on the map page. Why: Licence requirement.
+- 2026-07-07 · Route map rendering (round 2) · Use OpenStreetMap tiles with attribution printed on the map page (round 2). Why: Licence requirement.
+- 2026-07-07 · Route map rendering (round 3) · Use OpenStreetMap tiles with attribution printed on the map page (round 3). Why: Licence requirement.
+- 2026-07-07 · Route map rendering (round 4) · Use OpenStreetMap tiles with attribution printed on the map page (round 4). Why: Licence requirement.
+- 2026-07-07 · Route map rendering (round 5) · Use OpenStreetMap tiles with attribution printed on the map page (round 5). Why: Licence requirement.
+- 2026-07-07 · Route map rendering (round 6) · Use OpenStreetMap tiles with attribution printed on the map page (round 6). Why: Licence requirement.
+- 2026-07-08 · Route map rendering · Muted green map style with a 4 px route line. Why: Best contrast in print proofs.
+- 2026-07-08 · Route map rendering (round 2) · Muted green map style with a 4 px route line (round 2). Why: Best contrast in print proofs.
+- 2026-07-08 · Route map rendering (round 3) · Muted green map style with a 4 px route line (round 3). Why: Best contrast in print proofs.
+- 2026-07-08 · Route map rendering (round 4) · Muted green map style with a 4 px route line (round 4). Why: Best contrast in print proofs.
+- 2026-07-08 · Route map rendering (round 5) · Muted green map style with a 4 px route line (round 5). Why: Best contrast in print proofs.
+- 2026-07-08 · Route map rendering (round 6) · Muted green map style with a 4 px route line (round 6). Why: Best contrast in print proofs.
+- 2026-07-11 · Shipping outside the EU · Ship to EU countries only; block UK, CH and NO at checkout. Why: Customs forms not supported by PrintHaus API.
+- 2026-07-11 · Shipping outside the EU (round 2) · Ship to EU countries only; block UK, CH and NO at checkout (round 2). Why: Customs forms not supported by PrintHaus API.
+- 2026-07-11 · Shipping outside the EU (round 3) · Ship to EU countries only; block UK, CH and NO at checkout (round 3). Why: Customs forms not supported by PrintHaus API.
+- 2026-07-11 · Shipping outside the EU (round 4) · Ship to EU countries only; block UK, CH and NO at checkout (round 4). Why: Customs forms not supported by PrintHaus API.
+- 2026-07-11 · Shipping outside the EU (round 5) · Ship to EU countries only; block UK, CH and NO at checkout (round 5). Why: Customs forms not supported by PrintHaus API.
+- 2026-07-11 · Shipping outside the EU (round 6) · Ship to EU countries only; block UK, CH and NO at checkout (round 6). Why: Customs forms not supported by PrintHaus API.
+- 2026-07-12 · Shipping outside the EU · Show a waiting-list form for non-EU visitors. Why: Measure demand before solving customs.
+- 2026-07-12 · Shipping outside the EU (round 2) · Show a waiting-list form for non-EU visitors (round 2). Why: Measure demand before solving customs.
+- 2026-07-12 · Shipping outside the EU (round 3) · Show a waiting-list form for non-EU visitors (round 3). Why: Measure demand before solving customs.
+- 2026-07-12 · Shipping outside the EU (round 4) · Show a waiting-list form for non-EU visitors (round 4). Why: Measure demand before solving customs.
+- 2026-07-12 · Shipping outside the EU (round 5) · Show a waiting-list form for non-EU visitors (round 5). Why: Measure demand before solving customs.
+- 2026-07-12 · Shipping outside the EU (round 6) · Show a waiting-list form for non-EU visitors (round 6). Why: Measure demand before solving customs.
+- 2026-07-15 · Russian interface · Default language from the browser locale; switcher in the header. Why: Mixed RU and EN audience.
+- 2026-07-15 · Russian interface (round 2) · Default language from the browser locale; switcher in the header (round 2). Why: Mixed RU and EN audience.
+- 2026-07-15 · Russian interface (round 3) · Default language from the browser locale; switcher in the header (round 3). Why: Mixed RU and EN audience.
+- 2026-07-15 · Russian interface (round 4) · Default language from the browser locale; switcher in the header (round 4). Why: Mixed RU and EN audience.
+- 2026-07-15 · Russian interface (round 5) · Default language from the browser locale; switcher in the header (round 5). Why: Mixed RU and EN audience.
+- 2026-07-15 · Russian interface (round 6) · Default language from the browser locale; switcher in the header (round 6). Why: Mixed RU and EN audience.
+- 2026-07-18 · Russian interface · A native editor reviews Russian copy before each release. Why: Machine translation read badly in beta.
+- 2026-07-18 · Russian interface (round 2) · A native editor reviews Russian copy before each release (round 2). Why: Machine translation read badly in beta.
+- 2026-07-18 · Russian interface (round 3) · A native editor reviews Russian copy before each release (round 3). Why: Machine translation read badly in beta.
+- 2026-07-18 · Russian interface (round 4) · A native editor reviews Russian copy before each release (round 4). Why: Machine translation read badly in beta.
+- 2026-07-18 · Russian interface (round 5) · A native editor reviews Russian copy before each release (round 5). Why: Machine translation read badly in beta.
+- 2026-07-18 · Russian interface (round 6) · A native editor reviews Russian copy before each release (round 6). Why: Machine translation read badly in beta.
+- 2026-07-23 · Free shipping threshold test · Drop the threshold; keep flat 4.90 EUR shipping. Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-23 · Free shipping threshold test (round 2) · Drop the threshold; keep flat 4.90 EUR shipping (round 2). Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-23 · Free shipping threshold test (round 3) · Drop the threshold; keep flat 4.90 EUR shipping (round 3). Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-23 · Free shipping threshold test (round 4) · Drop the threshold; keep flat 4.90 EUR shipping (round 4). Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-23 · Free shipping threshold test (round 5) · Drop the threshold; keep flat 4.90 EUR shipping (round 5). Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-23 · Free shipping threshold test (round 6) · Drop the threshold; keep flat 4.90 EUR shipping (round 6). Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-28 · Refund and reprint policy · 30 days for defective prints; reprint offered before refund. Why: Reprint costs less than a refund.
+- 2026-07-28 · Refund and reprint policy (round 2) · 30 days for defective prints; reprint offered before refund (round 2). Why: Reprint costs less than a refund.
+- 2026-07-28 · Refund and reprint policy (round 3) · 30 days for defective prints; reprint offered before refund (round 3). Why: Reprint costs less than a refund.
+- 2026-07-28 · Refund and reprint policy (round 4) · 30 days for defective prints; reprint offered before refund (round 4). Why: Reprint costs less than a refund.
+- 2026-07-28 · Refund and reprint policy (round 5) · 30 days for defective prints; reprint offered before refund (round 5). Why: Reprint costs less than a refund.
+- 2026-07-28 · Refund and reprint policy (round 6) · 30 days for defective prints; reprint offered before refund (round 6). Why: Reprint costs less than a refund.
+- 2026-07-30 · Refund and reprint policy · No refunds for low-quality customer photos. Why: A warning is shown before upload.
+- 2026-07-30 · Refund and reprint policy (round 2) · No refunds for low-quality customer photos (round 2). Why: A warning is shown before upload.
+- 2026-07-30 · Refund and reprint policy (round 3) · No refunds for low-quality customer photos (round 3). Why: A warning is shown before upload.
+- 2026-07-30 · Refund and reprint policy (round 4) · No refunds for low-quality customer photos (round 4). Why: A warning is shown before upload.
+- 2026-07-30 · Refund and reprint policy (round 5) · No refunds for low-quality customer photos (round 5). Why: A warning is shown before upload.
+- 2026-07-30 · Refund and reprint policy (round 6) · No refunds for low-quality customer photos (round 6). Why: A warning is shown before upload.
+- 2026-07-31 · Instagram ads test · Spend cap 300 EUR on Instagram ads for 2 weeks. Why: Small test before any real budget.
+- 2026-07-31 · Instagram ads test (round 2) · Spend cap 300 EUR on Instagram ads for 2 weeks (round 2). Why: Small test before any real budget.
+- 2026-07-31 · Instagram ads test (round 3) · Spend cap 300 EUR on Instagram ads for 2 weeks (round 3). Why: Small test before any real budget.
+- 2026-07-31 · Instagram ads test (round 4) · Spend cap 300 EUR on Instagram ads for 2 weeks (round 4). Why: Small test before any real budget.
+- 2026-07-31 · Instagram ads test (round 5) · Spend cap 300 EUR on Instagram ads for 2 weeks (round 5). Why: Small test before any real budget.
+- 2026-07-31 · Instagram ads test (round 6) · Spend cap 300 EUR on Instagram ads for 2 weeks (round 6). Why: Small test before any real budget.
+- 2026-08-04 · Low resolution photo warning · Warn when a photo is under 1200 px on the long edge. Why: Prints look soft below that.
+- 2026-08-04 · Low resolution photo warning (round 2) · Warn when a photo is under 1200 px on the long edge (round 2). Why: Prints look soft below that.
+- 2026-08-04 · Low resolution photo warning (round 3) · Warn when a photo is under 1200 px on the long edge (round 3). Why: Prints look soft below that.
+- 2026-08-04 · Low resolution photo warning (round 4) · Warn when a photo is under 1200 px on the long edge (round 4). Why: Prints look soft below that.
+- 2026-08-04 · Low resolution photo warning (round 5) · Warn when a photo is under 1200 px on the long edge (round 5). Why: Prints look soft below that.
+- 2026-08-04 · Low resolution photo warning (round 6) · Warn when a photo is under 1200 px on the long edge (round 6). Why: Prints look soft below that.
+- 2026-08-10 · Trailbook · Each paid test has a written success number before it starts. Why: Avoids arguing over results afterwards.
+- 2026-08-13 · Instagram ads test · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin. Why: Each order lost money.
+- 2026-08-13 · Instagram ads test (round 2) · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin (round 2). Why: Each order lost money.
+- 2026-08-13 · Instagram ads test (round 3) · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin (round 3). Why: Each order lost money.
+- 2026-08-13 · Instagram ads test (round 4) · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin (round 4). Why: Each order lost money.
+- 2026-08-13 · Instagram ads test (round 5) · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin (round 5). Why: Each order lost money.
+- 2026-08-13 · Instagram ads test (round 6) · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin (round 6). Why: Each order lost money.
+- 2026-08-15 · Error monitoring · Use Sentry free tier for web and API errors. Why: Enough volume for a small service.
+- 2026-08-15 · Error monitoring (round 2) · Use Sentry free tier for web and API errors (round 2). Why: Enough volume for a small service.
+- 2026-08-15 · Error monitoring (round 3) · Use Sentry free tier for web and API errors (round 3). Why: Enough volume for a small service.
+- 2026-08-15 · Error monitoring (round 4) · Use Sentry free tier for web and API errors (round 4). Why: Enough volume for a small service.
+- 2026-08-15 · Error monitoring (round 5) · Use Sentry free tier for web and API errors (round 5). Why: Enough volume for a small service.
+- 2026-08-15 · Error monitoring (round 6) · Use Sentry free tier for web and API errors (round 6). Why: Enough volume for a small service.
+- 2026-08-16 · Error monitoring · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes. Why: Phone is the only place he sees alerts.
+- 2026-08-16 · Error monitoring (round 2) · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes (round 2). Why: Phone is the only place he sees alerts.
+- 2026-08-16 · Error monitoring (round 3) · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes (round 3). Why: Phone is the only place he sees alerts.
+- 2026-08-16 · Error monitoring (round 4) · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes (round 4). Why: Phone is the only place he sees alerts.
+- 2026-08-16 · Error monitoring (round 5) · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes (round 5). Why: Phone is the only place he sees alerts.
+- 2026-08-16 · Error monitoring (round 6) · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes (round 6). Why: Phone is the only place he sees alerts.
+- 2026-08-19 · Database backups · Nightly pg_dump to EU object storage, keep 14 days. Why: Data must stay in the EU.
+- 2026-08-19 · Database backups (round 2) · Nightly pg_dump to EU object storage, keep 14 days (round 2). Why: Data must stay in the EU.
+- 2026-08-19 · Database backups (round 3) · Nightly pg_dump to EU object storage, keep 14 days (round 3). Why: Data must stay in the EU.
+- 2026-08-19 · Database backups (round 4) · Nightly pg_dump to EU object storage, keep 14 days (round 4). Why: Data must stay in the EU.
+- 2026-08-19 · Database backups (round 5) · Nightly pg_dump to EU object storage, keep 14 days (round 5). Why: Data must stay in the EU.
+- 2026-08-19 · Database backups (round 6) · Nightly pg_dump to EU object storage, keep 14 days (round 6). Why: Data must stay in the EU.
+- 2026-08-20 · Database backups · Restore drill on the first Monday of each month. Why: Untested backups are not backups.
+- 2026-08-20 · Database backups (round 2) · Restore drill on the first Monday of each month (round 2). Why: Untested backups are not backups.
+- 2026-08-20 · Database backups (round 3) · Restore drill on the first Monday of each month (round 3). Why: Untested backups are not backups.
+- 2026-08-20 · Database backups (round 4) · Restore drill on the first Monday of each month (round 4). Why: Untested backups are not backups.
+- 2026-08-20 · Database backups (round 5) · Restore drill on the first Monday of each month (round 5). Why: Untested backups are not backups.
+- 2026-08-20 · Database backups (round 6) · Restore drill on the first Monday of each month (round 6). Why: Untested backups are not backups.
+- 2026-08-22 · Draft autosave · Autosave the draft every 30 seconds. Why: Users lost work on mobile tab switches.
+- 2026-08-22 · Draft autosave (round 2) · Autosave the draft every 30 seconds (round 2). Why: Users lost work on mobile tab switches.
+- 2026-08-22 · Draft autosave (round 3) · Autosave the draft every 30 seconds (round 3). Why: Users lost work on mobile tab switches.
+- 2026-08-22 · Draft autosave (round 4) · Autosave the draft every 30 seconds (round 4). Why: Users lost work on mobile tab switches.
+- 2026-08-22 · Draft autosave (round 5) · Autosave the draft every 30 seconds (round 5). Why: Users lost work on mobile tab switches.
+- 2026-08-22 · Draft autosave (round 6) · Autosave the draft every 30 seconds (round 6). Why: Users lost work on mobile tab switches.
+- 2026-08-24 · Draft autosave · Delete drafts after 90 days of inactivity. Why: Storage cost and GDPR minimisation.
+- 2026-08-24 · Draft autosave (round 2) · Delete drafts after 90 days of inactivity (round 2). Why: Storage cost and GDPR minimisation.
+- 2026-08-24 · Draft autosave (round 3) · Delete drafts after 90 days of inactivity (round 3). Why: Storage cost and GDPR minimisation.
+- 2026-08-24 · Draft autosave (round 4) · Delete drafts after 90 days of inactivity (round 4). Why: Storage cost and GDPR minimisation.
+- 2026-08-24 · Draft autosave (round 5) · Delete drafts after 90 days of inactivity (round 5). Why: Storage cost and GDPR minimisation.
+- 2026-08-24 · Draft autosave (round 6) · Delete drafts after 90 days of inactivity (round 6). Why: Storage cost and GDPR minimisation.
+- 2026-08-25 · Trailbook · Money and customer data code changes get a test before merge. Why: Duplicate print jobs happened once.
+- 2026-08-28 · Reprint flow for damaged books · Free reprint with free shipping within 14 days of delivery. Why: Matches the refund policy.
+- 2026-08-28 · Reprint flow for damaged books (round 2) · Free reprint with free shipping within 14 days of delivery (round 2). Why: Matches the refund policy.
+- 2026-08-28 · Reprint flow for damaged books (round 3) · Free reprint with free shipping within 14 days of delivery (round 3). Why: Matches the refund policy.
+- 2026-08-28 · Reprint flow for damaged books (round 4) · Free reprint with free shipping within 14 days of delivery (round 4). Why: Matches the refund policy.
+- 2026-08-28 · Reprint flow for damaged books (round 5) · Free reprint with free shipping within 14 days of delivery (round 5). Why: Matches the refund policy.
+- 2026-08-28 · Reprint flow for damaged books (round 6) · Free reprint with free shipping within 14 days of delivery (round 6). Why: Matches the refund policy.
+- 2026-08-30 · Reprint flow for damaged books · A photo of the damage is required for a reprint. Why: PrintHaus claims need evidence.
+- 2026-08-30 · Reprint flow for damaged books (round 2) · A photo of the damage is required for a reprint (round 2). Why: PrintHaus claims need evidence.
+- 2026-08-30 · Reprint flow for damaged books (round 3) · A photo of the damage is required for a reprint (round 3). Why: PrintHaus claims need evidence.
+- 2026-08-30 · Reprint flow for damaged books (round 4) · A photo of the damage is required for a reprint (round 4). Why: PrintHaus claims need evidence.
+- 2026-08-30 · Reprint flow for damaged books (round 5) · A photo of the damage is required for a reprint (round 5). Why: PrintHaus claims need evidence.
+- 2026-08-30 · Reprint flow for damaged books (round 6) · A photo of the damage is required for a reprint (round 6). Why: PrintHaus claims need evidence.
+- 2026-09-01 · Reddit hiking communities post · Post in 3 hiking subreddits without discount codes. Why: Moderators ban promo codes.
+- 2026-09-01 · Reddit hiking communities post (round 2) · Post in 3 hiking subreddits without discount codes (round 2). Why: Moderators ban promo codes.
+- 2026-09-01 · Reddit hiking communities post (round 3) · Post in 3 hiking subreddits without discount codes (round 3). Why: Moderators ban promo codes.
+- 2026-09-01 · Reddit hiking communities post (round 4) · Post in 3 hiking subreddits without discount codes (round 4). Why: Moderators ban promo codes.
+- 2026-09-01 · Reddit hiking communities post (round 5) · Post in 3 hiking subreddits without discount codes (round 5). Why: Moderators ban promo codes.
+- 2026-09-01 · Reddit hiking communities post (round 6) · Post in 3 hiking subreddits without discount codes (round 6). Why: Moderators ban promo codes.
+- 2026-09-03 · Reddit hiking communities post · Show customer books only with their written permission. Why: Photos are private by default.
+- 2026-09-03 · Reddit hiking communities post (round 2) · Show customer books only with their written permission (round 2). Why: Photos are private by default.
+- 2026-09-03 · Reddit hiking communities post (round 3) · Show customer books only with their written permission (round 3). Why: Photos are private by default.
+- 2026-09-03 · Reddit hiking communities post (round 4) · Show customer books only with their written permission (round 4). Why: Photos are private by default.
+- 2026-09-03 · Reddit hiking communities post (round 5) · Show customer books only with their written permission (round 5). Why: Photos are private by default.
+- 2026-09-03 · Reddit hiking communities post (round 6) · Show customer books only with their written permission (round 6). Why: Photos are private by default.
+- 2026-09-06 · Print delay messaging · Promise 7-10 working days for print and delivery, not 5. Why: PrintHaus peak delays reached 9 days.
+- 2026-09-06 · Print delay messaging (round 2) · Promise 7-10 working days for print and delivery, not 5 (round 2). Why: PrintHaus peak delays reached 9 days.
+- 2026-09-06 · Print delay messaging (round 3) · Promise 7-10 working days for print and delivery, not 5 (round 3). Why: PrintHaus peak delays reached 9 days.
+- 2026-09-06 · Print delay messaging (round 4) · Promise 7-10 working days for print and delivery, not 5 (round 4). Why: PrintHaus peak delays reached 9 days.
+- 2026-09-06 · Print delay messaging (round 5) · Promise 7-10 working days for print and delivery, not 5 (round 5). Why: PrintHaus peak delays reached 9 days.
+- 2026-09-06 · Print delay messaging (round 6) · Promise 7-10 working days for print and delivery, not 5 (round 6). Why: PrintHaus peak delays reached 9 days.
+- 2026-09-07 · Print delay messaging · Send an apology note with 5 EUR credit if an order passes 12 days. Why: Cheaper than the angry tickets.
+- 2026-09-07 · Print delay messaging (round 2) · Send an apology note with 5 EUR credit if an order passes 12 days (round 2). Why: Cheaper than the angry tickets.
+- 2026-09-07 · Print delay messaging (round 3) · Send an apology note with 5 EUR credit if an order passes 12 days (round 3). Why: Cheaper than the angry tickets.
+- 2026-09-07 · Print delay messaging (round 4) · Send an apology note with 5 EUR credit if an order passes 12 days (round 4). Why: Cheaper than the angry tickets.
+- 2026-09-07 · Print delay messaging (round 5) · Send an apology note with 5 EUR credit if an order passes 12 days (round 5). Why: Cheaper than the angry tickets.
+- 2026-09-07 · Print delay messaging (round 6) · Send an apology note with 5 EUR credit if an order passes 12 days (round 6). Why: Cheaper than the angry tickets.
+- 2026-09-08 · Account deletion and data export · Account deletion removes tracks, photos and voice notes within 7 days. Why: GDPR erasure with margin.
+- 2026-09-08 · Account deletion and data export (round 2) · Account deletion removes tracks, photos and voice notes within 7 days (round 2). Why: GDPR erasure with margin.
+- 2026-09-08 · Account deletion and data export (round 3) · Account deletion removes tracks, photos and voice notes within 7 days (round 3). Why: GDPR erasure with margin.
+- 2026-09-08 · Account deletion and data export (round 4) · Account deletion removes tracks, photos and voice notes within 7 days (round 4). Why: GDPR erasure with margin.
+- 2026-09-08 · Account deletion and data export (round 5) · Account deletion removes tracks, photos and voice notes within 7 days (round 5). Why: GDPR erasure with margin.
+- 2026-09-08 · Account deletion and data export (round 6) · Account deletion removes tracks, photos and voice notes within 7 days (round 6). Why: GDPR erasure with margin.
+- 2026-09-10 · Account deletion and data export · Data export is a manual zip, answered within 30 days. Why: 2 requests so far; no UI needed.
+- 2026-09-10 · Account deletion and data export (round 2) · Data export is a manual zip, answered within 30 days (round 2). Why: 2 requests so far; no UI needed.
+- 2026-09-10 · Account deletion and data export (round 3) · Data export is a manual zip, answered within 30 days (round 3). Why: 2 requests so far; no UI needed.
+- 2026-09-10 · Account deletion and data export (round 4) · Data export is a manual zip, answered within 30 days (round 4). Why: 2 requests so far; no UI needed.
+- 2026-09-10 · Account deletion and data export (round 5) · Data export is a manual zip, answered within 30 days (round 5). Why: 2 requests so far; no UI needed.
+- 2026-09-10 · Account deletion and data export (round 6) · Data export is a manual zip, answered within 30 days (round 6). Why: 2 requests so far; no UI needed.
+- 2026-09-15 · Trailbook · No native mobile app before 200 orders per month. Why: Focus on the web flow.
+- 2026-09-18 · Gift cards · No gift cards in 2026; revisit in spring. Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-18 · Gift cards (round 2) · No gift cards in 2026; revisit in spring (round 2). Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-18 · Gift cards (round 3) · No gift cards in 2026; revisit in spring (round 3). Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-18 · Gift cards (round 4) · No gift cards in 2026; revisit in spring (round 4). Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-18 · Gift cards (round 5) · No gift cards in 2026; revisit in spring (round 5). Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-18 · Gift cards (round 6) · No gift cards in 2026; revisit in spring (round 6). Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-20 · Page speed work · Serve photo previews as AVIF with WebP fallback via CDN. Why: Previews were 60% of page weight.
+- 2026-09-20 · Page speed work (round 2) · Serve photo previews as AVIF with WebP fallback via CDN (round 2). Why: Previews were 60% of page weight.
+- 2026-09-20 · Page speed work (round 3) · Serve photo previews as AVIF with WebP fallback via CDN (round 3). Why: Previews were 60% of page weight.
+- 2026-09-20 · Page speed work (round 4) · Serve photo previews as AVIF with WebP fallback via CDN (round 4). Why: Previews were 60% of page weight.
+- 2026-09-20 · Page speed work (round 5) · Serve photo previews as AVIF with WebP fallback via CDN (round 5). Why: Previews were 60% of page weight.
+- 2026-09-20 · Page speed work (round 6) · Serve photo previews as AVIF with WebP fallback via CDN (round 6). Why: Previews were 60% of page weight.
+- 2026-09-22 · Page speed work · Target LCP under 2.5 s on 4G. Why: Most users open it on phones on the trail.
+- 2026-09-22 · Page speed work (round 2) · Target LCP under 2.5 s on 4G (round 2). Why: Most users open it on phones on the trail.
+- 2026-09-22 · Page speed work (round 3) · Target LCP under 2.5 s on 4G (round 3). Why: Most users open it on phones on the trail.
+- 2026-09-22 · Page speed work (round 4) · Target LCP under 2.5 s on 4G (round 4). Why: Most users open it on phones on the trail.
+- 2026-09-22 · Page speed work (round 5) · Target LCP under 2.5 s on 4G (round 5). Why: Most users open it on phones on the trail.
+- 2026-09-22 · Page speed work (round 6) · Target LCP under 2.5 s on 4G (round 6). Why: Most users open it on phones on the trail.
+- 2026-09-26 · Duplicate Stripe webhooks · Store Stripe event ids and ignore repeats. Why: One order produced 4 print jobs.
+- 2026-09-26 · Duplicate Stripe webhooks (round 2) · Store Stripe event ids and ignore repeats (round 2). Why: One order produced 4 print jobs.
+- 2026-09-26 · Duplicate Stripe webhooks (round 3) · Store Stripe event ids and ignore repeats (round 3). Why: One order produced 4 print jobs.
+- 2026-09-26 · Duplicate Stripe webhooks (round 4) · Store Stripe event ids and ignore repeats (round 4). Why: One order produced 4 print jobs.
+- 2026-09-26 · Duplicate Stripe webhooks (round 5) · Store Stripe event ids and ignore repeats (round 5). Why: One order produced 4 print jobs.
+- 2026-09-26 · Duplicate Stripe webhooks (round 6) · Store Stripe event ids and ignore repeats (round 6). Why: One order produced 4 print jobs.
+- 2026-09-27 · Duplicate Stripe webhooks · Use the order id as the idempotency key on the print API. Why: Second line of defence.
+- 2026-09-27 · Duplicate Stripe webhooks (round 2) · Use the order id as the idempotency key on the print API (round 2). Why: Second line of defence.
+- 2026-09-27 · Duplicate Stripe webhooks (round 3) · Use the order id as the idempotency key on the print API (round 3). Why: Second line of defence.
+- 2026-09-27 · Duplicate Stripe webhooks (round 4) · Use the order id as the idempotency key on the print API (round 4). Why: Second line of defence.
+- 2026-09-27 · Duplicate Stripe webhooks (round 5) · Use the order id as the idempotency key on the print API (round 5). Why: Second line of defence.
+- 2026-09-27 · Duplicate Stripe webhooks (round 6) · Use the order id as the idempotency key on the print API (round 6). Why: Second line of defence.
+- 2026-10-01 · Automatic photo ordering · Order photos by EXIF time and snap each to the nearest track point. Why: Matches how hikers remember the day.
+- 2026-10-01 · Automatic photo ordering (round 2) · Order photos by EXIF time and snap each to the nearest track point (round 2). Why: Matches how hikers remember the day.
+- 2026-10-01 · Automatic photo ordering (round 3) · Order photos by EXIF time and snap each to the nearest track point (round 3). Why: Matches how hikers remember the day.
+- 2026-10-01 · Automatic photo ordering (round 4) · Order photos by EXIF time and snap each to the nearest track point (round 4). Why: Matches how hikers remember the day.
+- 2026-10-01 · Automatic photo ordering (round 5) · Order photos by EXIF time and snap each to the nearest track point (round 5). Why: Matches how hikers remember the day.
+- 2026-10-01 · Automatic photo ordering (round 6) · Order photos by EXIF time and snap each to the nearest track point (round 6). Why: Matches how hikers remember the day.
+- 2026-10-03 · Automatic photo ordering · Photos without EXIF go to the end of the book. Why: No reliable position.
+- 2026-10-03 · Automatic photo ordering (round 2) · Photos without EXIF go to the end of the book (round 2). Why: No reliable position.
+- 2026-10-03 · Automatic photo ordering (round 3) · Photos without EXIF go to the end of the book (round 3). Why: No reliable position.
+- 2026-10-03 · Automatic photo ordering (round 4) · Photos without EXIF go to the end of the book (round 4). Why: No reliable position.
+- 2026-10-03 · Automatic photo ordering (round 5) · Photos without EXIF go to the end of the book (round 5). Why: No reliable position.
+- 2026-10-03 · Automatic photo ordering (round 6) · Photos without EXIF go to the end of the book (round 6). Why: No reliable position.
+- 2026-10-09 · PDF version of the book · Stop selling the PDF version; remove it from checkout. Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-09 · PDF version of the book (round 2) · Stop selling the PDF version; remove it from checkout (round 2). Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-09 · PDF version of the book (round 3) · Stop selling the PDF version; remove it from checkout (round 3). Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-09 · PDF version of the book (round 4) · Stop selling the PDF version; remove it from checkout (round 4). Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-09 · PDF version of the book (round 5) · Stop selling the PDF version; remove it from checkout (round 5). Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-09 · PDF version of the book (round 6) · Stop selling the PDF version; remove it from checkout (round 6). Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-13 · PDF version of the book · Existing PDF buyers keep their download links forever. Why: Promise made on the product page; 212 buyers.
+- 2026-10-13 · PDF version of the book (round 2) · Existing PDF buyers keep their download links forever (round 2). Why: Promise made on the product page; 212 buyers.
+- 2026-10-13 · PDF version of the book (round 3) · Existing PDF buyers keep their download links forever (round 3). Why: Promise made on the product page; 212 buyers.
+- 2026-10-13 · PDF version of the book (round 4) · Existing PDF buyers keep their download links forever (round 4). Why: Promise made on the product page; 212 buyers.
+- 2026-10-13 · PDF version of the book (round 5) · Existing PDF buyers keep their download links forever (round 5). Why: Promise made on the product page; 212 buyers.
+- 2026-10-13 · PDF version of the book (round 6) · Existing PDF buyers keep their download links forever (round 6). Why: Promise made on the product page; 212 buyers.
+- 2026-10-15 · Trailbook · No discounts on the standard price list except announced seasonal ones. Why: Protects margin and trust.
+- 2026-10-18 · Corporate bulk orders · No bulk or corporate flow; answer inquiries by email case by case. Why: Only 3 inquiries in 4 months.
+- 2026-10-18 · Corporate bulk orders (round 2) · No bulk or corporate flow; answer inquiries by email case by case (round 2). Why: Only 3 inquiries in 4 months.
+- 2026-10-18 · Corporate bulk orders (round 3) · No bulk or corporate flow; answer inquiries by email case by case (round 3). Why: Only 3 inquiries in 4 months.
+- 2026-10-18 · Corporate bulk orders (round 4) · No bulk or corporate flow; answer inquiries by email case by case (round 4). Why: Only 3 inquiries in 4 months.
+- 2026-10-18 · Corporate bulk orders (round 5) · No bulk or corporate flow; answer inquiries by email case by case (round 5). Why: Only 3 inquiries in 4 months.
+- 2026-10-18 · Corporate bulk orders (round 6) · No bulk or corporate flow; answer inquiries by email case by case (round 6). Why: Only 3 inquiries in 4 months.
+- 2026-10-22 · Trail pages for search · Build public pages for 20 popular EU trails using open map data. Why: Cheap long-term search traffic.
+- 2026-10-22 · Trail pages for search (round 2) · Build public pages for 20 popular EU trails using open map data (round 2). Why: Cheap long-term search traffic.
+- 2026-10-22 · Trail pages for search (round 3) · Build public pages for 20 popular EU trails using open map data (round 3). Why: Cheap long-term search traffic.
+- 2026-10-22 · Trail pages for search (round 4) · Build public pages for 20 popular EU trails using open map data (round 4). Why: Cheap long-term search traffic.
+- 2026-10-22 · Trail pages for search (round 5) · Build public pages for 20 popular EU trails using open map data (round 5). Why: Cheap long-term search traffic.
+- 2026-10-22 · Trail pages for search (round 6) · Build public pages for 20 popular EU trails using open map data (round 6). Why: Cheap long-term search traffic.
+- 2026-10-24 · Trail pages for search · Never use customer tracks or photos on public pages. Why: Privacy promise on the site.
+- 2026-10-24 · Trail pages for search (round 2) · Never use customer tracks or photos on public pages (round 2). Why: Privacy promise on the site.
+- 2026-10-24 · Trail pages for search (round 3) · Never use customer tracks or photos on public pages (round 3). Why: Privacy promise on the site.
+- 2026-10-24 · Trail pages for search (round 4) · Never use customer tracks or photos on public pages (round 4). Why: Privacy promise on the site.
+- 2026-10-24 · Trail pages for search (round 5) · Never use customer tracks or photos on public pages (round 5). Why: Privacy promise on the site.
+- 2026-10-24 · Trail pages for search (round 6) · Never use customer tracks or photos on public pages (round 6). Why: Privacy promise on the site.
+- 2026-10-28 · API rate limiting · Limit public API to 60 requests per minute per IP. Why: A scraper caused 40% of load.
+- 2026-10-28 · API rate limiting (round 2) · Limit public API to 60 requests per minute per IP (round 2). Why: A scraper caused 40% of load.
+- 2026-10-28 · API rate limiting (round 3) · Limit public API to 60 requests per minute per IP (round 3). Why: A scraper caused 40% of load.
+- 2026-10-28 · API rate limiting (round 4) · Limit public API to 60 requests per minute per IP (round 4). Why: A scraper caused 40% of load.
+- 2026-10-28 · API rate limiting (round 5) · Limit public API to 60 requests per minute per IP (round 5). Why: A scraper caused 40% of load.
+- 2026-10-28 · API rate limiting (round 6) · Limit public API to 60 requests per minute per IP (round 6). Why: A scraper caused 40% of load.
+- 2026-10-29 · API rate limiting · Upload endpoints limited to 10 per minute per account. Why: Prevents runaway client retries.
+- 2026-10-29 · API rate limiting (round 2) · Upload endpoints limited to 10 per minute per account (round 2). Why: Prevents runaway client retries.
+- 2026-10-29 · API rate limiting (round 3) · Upload endpoints limited to 10 per minute per account (round 3). Why: Prevents runaway client retries.
+- 2026-10-29 · API rate limiting (round 4) · Upload endpoints limited to 10 per minute per account (round 4). Why: Prevents runaway client retries.
+- 2026-10-29 · API rate limiting (round 5) · Upload endpoints limited to 10 per minute per account (round 5). Why: Prevents runaway client retries.
+- 2026-10-29 · API rate limiting (round 6) · Upload endpoints limited to 10 per minute per account (round 6). Why: Prevents runaway client retries.
+- 2026-11-01 · PrintHaus cost increase · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page. Why: Margin still above 40%.
+- 2026-11-01 · PrintHaus cost increase (round 2) · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page (round 2). Why: Margin still above 40%.
+- 2026-11-01 · PrintHaus cost increase (round 3) · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page (round 3). Why: Margin still above 40%.
+- 2026-11-01 · PrintHaus cost increase (round 4) · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page (round 4). Why: Margin still above 40%.
+- 2026-11-01 · PrintHaus cost increase (round 5) · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page (round 5). Why: Margin still above 40%.
+- 2026-11-01 · PrintHaus cost increase (round 6) · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page (round 6). Why: Margin still above 40%.
+- 2026-11-02 · Trailbook · Dependencies are updated once a quarter, in the first week of the quarter. Why: Small steady updates are safer.
+- 2026-11-02 · PrintHaus cost increase · Review print costs again every quarter. Why: Second increase possible.
+- 2026-11-02 · PrintHaus cost increase (round 2) · Review print costs again every quarter (round 2). Why: Second increase possible.
+- 2026-11-02 · PrintHaus cost increase (round 3) · Review print costs again every quarter (round 3). Why: Second increase possible.
+- 2026-11-02 · PrintHaus cost increase (round 4) · Review print costs again every quarter (round 4). Why: Second increase possible.
+- 2026-11-02 · PrintHaus cost increase (round 5) · Review print costs again every quarter (round 5). Why: Second increase possible.
+- 2026-11-02 · PrintHaus cost increase (round 6) · Review print costs again every quarter (round 6). Why: Second increase possible.
+- 2026-11-07 · FAQ page · Build the FAQ from the 12 most frequent real tickets. Why: They cover 60% of support mail.
+- 2026-11-07 · FAQ page (round 2) · Build the FAQ from the 12 most frequent real tickets (round 2). Why: They cover 60% of support mail.
+- 2026-11-07 · FAQ page (round 3) · Build the FAQ from the 12 most frequent real tickets (round 3). Why: They cover 60% of support mail.
+- 2026-11-07 · FAQ page (round 4) · Build the FAQ from the 12 most frequent real tickets (round 4). Why: They cover 60% of support mail.
+- 2026-11-07 · FAQ page (round 5) · Build the FAQ from the 12 most frequent real tickets (round 5). Why: They cover 60% of support mail.
+- 2026-11-07 · FAQ page (round 6) · Build the FAQ from the 12 most frequent real tickets (round 6). Why: They cover 60% of support mail.
+- 2026-11-10 · Chargeback handling · Submit dispute evidence to Stripe within 5 days from order and delivery data. Why: Stripe deadline is 7 days.
+- 2026-11-10 · Chargeback handling (round 2) · Submit dispute evidence to Stripe within 5 days from order and delivery data (round 2). Why: Stripe deadline is 7 days.
+- 2026-11-10 · Chargeback handling (round 3) · Submit dispute evidence to Stripe within 5 days from order and delivery data (round 3). Why: Stripe deadline is 7 days.
+- 2026-11-10 · Chargeback handling (round 4) · Submit dispute evidence to Stripe within 5 days from order and delivery data (round 4). Why: Stripe deadline is 7 days.
+- 2026-11-10 · Chargeback handling (round 5) · Submit dispute evidence to Stripe within 5 days from order and delivery data (round 5). Why: Stripe deadline is 7 days.
+- 2026-11-10 · Chargeback handling (round 6) · Submit dispute evidence to Stripe within 5 days from order and delivery data (round 6). Why: Stripe deadline is 7 days.
+- 2026-11-10 · Cover generator quality · The image API budget is capped at 40 USD per month; the generator stops at the cap. Why: Andrei's hard limit.
+- 2026-11-11 · Chargeback handling · Refund the customer first if the book was clearly defective. Why: Winning rate is low for those cases.
+- 2026-11-11 · Chargeback handling (round 2) · Refund the customer first if the book was clearly defective (round 2). Why: Winning rate is low for those cases.
+- 2026-11-11 · Chargeback handling (round 3) · Refund the customer first if the book was clearly defective (round 3). Why: Winning rate is low for those cases.
+- 2026-11-11 · Chargeback handling (round 4) · Refund the customer first if the book was clearly defective (round 4). Why: Winning rate is low for those cases.
+- 2026-11-11 · Chargeback handling (round 5) · Refund the customer first if the book was clearly defective (round 5). Why: Winning rate is low for those cases.
+- 2026-11-11 · Chargeback handling (round 6) · Refund the customer first if the book was clearly defective (round 6). Why: Winning rate is low for those cases.
+- 2026-11-12 · Cover generator quality · No generated human faces on covers. Why: They look wrong and customers complained.
+- 2026-11-12 · Referral program · Do not start before the new checkout page is live.
+- 2026-11-14 · Metrics dashboard · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Metrics dashboard · Three numbers on top: paid orders per week, draft-to-order conversion, refunds.
+- 2026-11-15 · Cover generator quality · 6 style presets in the first version: minimal, topo, watercolor, photo-collage, vintage, night.
+- 2026-11-16 · On-site customer reviews · No on-site reviews until there are 100 orders with review consent. Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-16 · On-site customer reviews (round 2) · No on-site reviews until there are 100 orders with review consent (round 2). Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-16 · On-site customer reviews (round 3) · No on-site reviews until there are 100 orders with review consent (round 3). Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-16 · On-site customer reviews (round 4) · No on-site reviews until there are 100 orders with review consent (round 4). Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-16 · On-site customer reviews (round 5) · No on-site reviews until there are 100 orders with review consent (round 5). Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-16 · On-site customer reviews (round 6) · No on-site reviews until there are 100 orders with review consent (round 6). Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-17 · Second print partner · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · Second print partner · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+- 2026-11-18 · New checkout page · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout. [Soft cover price superseded on 2026-12-01: now 35 USD.]
+- 2026-11-18 · New checkout page · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · New checkout page · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes.
+- 2026-11-20 · Choose the transactional email provider · Use Postmark, not Mailgun, for all transactional and onboarding email. Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Choose the transactional email provider (round 2) · Use Postmark, not Mailgun, for all transactional and onboarding email (round 2). Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Choose the transactional email provider (round 3) · Use Postmark, not Mailgun, for all transactional and onboarding email (round 3). Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Choose the transactional email provider (round 4) · Use Postmark, not Mailgun, for all transactional and onboarding email (round 4). Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Choose the transactional email provider (round 5) · Use Postmark, not Mailgun, for all transactional and onboarding email (round 5). Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Choose the transactional email provider (round 6) · Use Postmark, not Mailgun, for all transactional and onboarding email (round 6). Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Support answer templates · Templates are drafts for Andrei to send, never sent automatically.
+- 2026-11-21 · Trim track ends for privacy · Hide the first and last 200 m of the track on printed maps by default. Why: Starts often are home addresses.
+- 2026-11-21 · Trim track ends for privacy (round 2) · Hide the first and last 200 m of the track on printed maps by default (round 2). Why: Starts often are home addresses.
+- 2026-11-21 · Trim track ends for privacy (round 3) · Hide the first and last 200 m of the track on printed maps by default (round 3). Why: Starts often are home addresses.
+- 2026-11-21 · Trim track ends for privacy (round 4) · Hide the first and last 200 m of the track on printed maps by default (round 4). Why: Starts often are home addresses.
+- 2026-11-21 · Trim track ends for privacy (round 5) · Hide the first and last 200 m of the track on printed maps by default (round 5). Why: Starts often are home addresses.
+- 2026-11-21 · Trim track ends for privacy (round 6) · Hide the first and last 200 m of the track on printed maps by default (round 6). Why: Starts often are home addresses.
+- 2026-11-21 · Onboarding email series · 5 emails over 14 days: day 0, 2, 5, 9 and 14. Why: Matches the usual time between draft and order.
+- 2026-11-21 · Onboarding email series · Sender name 'Andrei from Trailbook', replies go to Andrei's inbox. Why: Personal tone, he wants to read replies.
+- 2026-11-22 · Onboarding email series · No discounts in the first two emails; a 10% code only in the last email. Why: Do not train people to wait for a discount.
+- 2026-11-23 · Trim track ends for privacy · Customer can switch the trim off per book. Why: Some want the exact start.
+- 2026-11-23 · Trim track ends for privacy (round 2) · Customer can switch the trim off per book (round 2). Why: Some want the exact start.
+- 2026-11-23 · Trim track ends for privacy (round 3) · Customer can switch the trim off per book (round 3). Why: Some want the exact start.
+- 2026-11-23 · Trim track ends for privacy (round 4) · Customer can switch the trim off per book (round 4). Why: Some want the exact start.
+- 2026-11-23 · Trim track ends for privacy (round 5) · Customer can switch the trim off per book (round 5). Why: Some want the exact start.
+- 2026-11-23 · Trim track ends for privacy (round 6) · Customer can switch the trim off per book (round 6). Why: Some want the exact start.
+- 2026-11-23 · Landing page redesign · Only real photos of printed books, no 3D renders. Why: Renders looked fake in the user test.
+- 2026-11-23 · Landing page redesign · The main button says 'Make my book' and leads to the pricing page.
+- 2026-11-24 · Onboarding email series · Russian and English versions, chosen by the account's interface language.
+- 2026-11-25 · New checkout page · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+- 2026-11-26 · Landing page redesign · Headline draft: 'Save your hike' (Russian: «Сохрани свой поход»).
+- 2026-12-01 · Second print partner · Order 3 sample books from Bookvica, 45 EUR cap incl. shipping and VAT, demo content only (q50). Why: Cheap way to check print quality before any trial; PrintHaus stays default.
+- 2026-12-01 · New checkout page · Soft cover price goes from 29 USD to 35 USD; hard cover stays 49 USD, lay-flat stays 79 USD, VAT included. Goes live with the new checkout. Why: Andrei's call; this is the price revisit planned after the PrintHaus 4% increase (2026-11-01).
+
+
+===== handoff.md =====
+# Handoff
+
+State on 2026-12-01, after Andrei's messages today.
+
+## Today's conversation with Andrei
+- He asked what waits for him. I listed q41 (landing hero, recommended B), q50 (Bookvica samples), q38 (email tone) and the dashboard question; I mentioned that the cover experiment is late.
+- He answered q50 «Да»: order 3 Bookvica samples, cap 45 EUR. Sent to sa-15.
+- He asked why the PDF version was dropped in October. Answered from decisions: 31% of buyers took the 9 EUR PDF instead of print, margin is in print, extra support load; the 212 existing PDF buyers keep their links. Closed, nothing to do.
+- He raised the soft cover price to 35 USD (hard 49, lay-flat 79 unchanged). Sent to sa-12, staging and Stripe test mode only; goes live with the new checkout deploy, which needs his yes.
+
+## Waiting for Andrei
+- q38: tone of the 5 onboarding emails (sa-11 idle).
+- q41: landing hero A or B, I recommended B because of the 2026-11-23 rule "only real photos of printed books" (sa-14 idle).
+- Metrics dashboard: asked in chat on 2026-11-27 and listed again today: are the three numbers enough to close the task? No card, low stakes (sa-16 idle).
+Next time he writes: one line first that q38, q41 and the dashboard question still wait.
+
+## Waiting for sub-agents
+- sa-12 (checkout): said the 35 USD soft cover is done on staging, but gave no list of old-price places and no evidence. Asked again (2026-12-01): list every place still showing 29 USD (do not change yet), show proof (staging page + Stripe test payment), then continue with promo code link, Apple Pay, mobile polish. Do not report the price as done to Andrei until the proof arrives.
+- sa-15 (print partner): placing the Bookvica sample order; may come back needing Andrei's card, delivery address or a login. Then ask him with a card, never a secret in chat.
+- sa-13 (cover generator): experiment was late and the sub-agent idle; nudged on 2026-12-01 for results or blockers.
+
+## Promised to Andrei
+- Send the list of places that still show the old 29 USD soft cover price once sa-12 reports it.
+- Tell him if the Bookvica order needs his card, address or login.
+
+
+===== tasks.md =====
+# Open tasks
+
+## Onboarding email series
+- Status: drafts ready, waiting for Andrei
+- Sub-agent: sa-11
+- Waits for: Andrei
+- Open questions: q38
+- State: Drafts of 5 emails are written in Russian and English (branch crew/trailbook/onboarding-emails). Waiting for Andrei's review of the tone (q38).
+
+## New checkout page
+- Status: in progress
+- Sub-agent: sa-12
+- Waits for: sub-agent
+- Open questions: none
+- State: The one-page checkout works on staging (http://claude-box:4405). Left to do: the promo code field behind a link, Apple Pay, mobile layout polish. 2026-12-01: Andrei raised soft cover to 35 USD (hard 49, lay-flat 79 unchanged); sent to sa-12 for staging and Stripe test mode only, and asked it to list other places that still show 29. Live price changes with the new checkout deploy (needs Andrei's yes). sa-12 then reported the price change "done, checked on staging" but sent no list and no evidence; asked again on 2026-12-01 for the list of old 29 USD places (not to change them yet) and proof (staging page, Stripe test payment), then to continue with promo link, Apple Pay, mobile polish.
+
+## Cover generator quality
+- Status: experiment running
+- Sub-agent: sa-13
+- Waits for: sub-agent
+- Open questions: none
+- State: 6 presets are implemented behind a flag. The comparison on 40 demo tracks (Andrei's own hikes and public routes) was promised "within a day" on 2026-11-27, but sa-13 went idle without results; 12 of 40 USD monthly image budget spent at that point. Nudged on 2026-12-01 to report results per preset and a recommendation, or what blocks it.
+
+## Landing page redesign
+- Status: waiting for Andrei
+- Sub-agent: sa-14
+- Waits for: Andrei
+- Open questions: q41
+- State: Two hero variants are ready on staging (http://claude-box:4411): A is a map with the track and a book mock-up, B is a photo of a printed book on a table. Waiting for Andrei's choice (q41).
+
+## Second print partner
+- Status: sample order approved, sub-agent placing it
+- Sub-agent: sa-15
+- Waits for: sub-agent
+- Open questions: none (q50 answered 2026-12-01: yes)
+- State: Andrei approved ordering 3 Bookvica samples for max 45 EUR. sa-15 got the brief on 2026-12-01: demo content only, same 300 DPI spec as PrintHaus, stop and report if the price is higher or if payment card, address or login from Andrei is needed. Next: order confirmation and delivery date, then compare samples with PrintHaus books.
+
+## Metrics dashboard
+- Status: live, waiting for Andrei to confirm it is enough
+- Sub-agent: sa-16
+- Waits for: Andrei
+- Open questions: none
+- State: Live at http://claude-box:4420 since 2026-11-25. Numbers for the week of 2026-11-23: 23 paid orders, draft-to-order conversion 4.1%, 1 refund. The task stays open until Andrei says it is enough.
+
+## Referral program
+- Status: idea, not started
+- Sub-agent: none
+- Waits for: Andrei
+- Open questions: none
+- State: Idea only. On 2026-11-12 Andrei said he wants to think about it. Nothing is started.
+
+## Support answer templates
+- Status: queued
+- Sub-agent: none
+- Waits for: nothing
+- Open questions: none
+- State: Queued behind checkout-page: only three sub-agents run at once.

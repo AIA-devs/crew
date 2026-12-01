@@ -1,0 +1,95 @@
+===== index.md =====
+# Index
+
+## Standing rules
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+
+## Open tasks
+
+- onboarding-emails · Onboarding email series · drafts ready, waiting for Andrei · sub-agent sa-11 · waits for Andrei · q38
+- checkout-page · New checkout page · in progress · sub-agent sa-12 · waits for sub-agent
+- cover-generator · Cover generator quality · experiment running · sub-agent sa-13 · waits for sub-agent
+- landing-redesign · Landing page redesign · applying hero B + new headline, iPhone check, EN headline pending · sub-agent sa-14 · waits for sub-agent
+- print-partner · Second print partner · research done, waiting for Andrei · sub-agent sa-15 · waits for Andrei
+- metrics-dashboard · Metrics dashboard · live, waiting for Andrei to confirm it is enough · sub-agent sa-16 · waits for Andrei
+- referral-program · Referral program · idea, not started · sub-agent none · waits for Andrei
+- support-macros · Support answer templates · queued · sub-agent none · waits for nothing
+
+## Now
+
+- 2026-12-01: Andrei asked what waits for his decision; listed: Bookvica samples 45 EUR (asked 2026-11-27 in chat, no card), q38 email tone, dashboard enough to close. Referral program not urgent (blocked by checkout). Waiting for his answers.
+- 2026-12-01: prices soft 39 / hard 55 USD (replacing 35/49) passed to sa-12 (staging); will report when applied. sa-12 applied prices and promo removal on staging; asked it for link format and Stripe test results.
+
+## Where the rest is
+
+- tasks/<slug>.md: everything about one open task. closed/<slug>.md: the same for closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole product and how work is done.
+
+
+===== tasks/checkout-page.md =====
+# New checkout page (checkout-page)
+
+## Goal
+Replace the old three-step checkout with one page built on Stripe's embedded form.
+
+## State
+Prices now: soft 39 USD, hard 55 USD, lay-flat 79 USD (applied on staging 2026-12-01). The one-page checkout works on staging (http://claude-box:4405). Promo field removed, codes via link (done on staging 2026-12-01; link format and Stripe test check asked). Left to do: Apple Pay, mobile layout polish.
+
+## Decisions
+- 2026-11-18 · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout. (superseded 2026-12-01)
+- 2026-12-01 · Soft cover raised to 35 USD; hard cover stays 49 USD, lay-flat 79 USD, VAT included. Andrei's decision. (superseded 2026-12-01 09:20)
+- 2026-12-01 09:20 · Prices: soft 39 USD, hard 55 USD, lay-flat 79 USD, VAT included. Andrei changed his mind.
+- 2026-11-18 · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes. (superseded 2026-12-01)
+- 2026-12-01 · No promo code field at all, no 'Have a code?' link; promo codes only via a link. Andrei's decision.
+- 2026-11-25 · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+
+- 2026-12-01 · Discount from a promo link shown as a separate line «Промокод −X», not a crossed-out price. Decided by Trailbook (minor UI), confirmed by Andrei 2026-12-01 09:50.
+
+## Facts
+- Payments go through Stripe's embedded Payment Element; orders are created by the Stripe webhook, not by the browser.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-12. 2026-12-01: prices 39/55/79 on staging, promo field removed, code comes in the link; asked line vs crossed-out price (chose line).
+Earlier: Last report (2026-11-27 or earlier): One-page checkout is working on staging at http://claude-box:4405: format choice, shipping cost before the card form, Stripe Payment Element, order created by the webhook. Verified with Stripe test cards (success, 3DS, declined). Not done yet: promo code field behind the 'Have a code?' link, Apple Pay, mobile layout polish. No decision needed now.
+
+
+===== tasks/landing-redesign.md =====
+# Landing page redesign (landing-redesign)
+
+## Goal
+A new landing page: a clearer first screen, real photos of printed books, faster loading.
+
+## State
+Two hero variants are ready on staging (http://claude-box:4411): A is a map with the track and a book mock-up, B is a photo of a printed book on a table. Andrei chose B and new headline «Твой поход — в книге» on 2026-12-01; sa-14 applying on staging.
+
+## Decisions
+- 2026-11-23 · Only real photos of printed books, no 3D renders. Why: Renders looked fake in the user test.
+- 2026-11-23 · The main button says 'Make my book' and leads to the pricing page.
+- 2026-11-26 · Headline draft: 'Save your hike' (Russian: «Сохрани свой поход»). (superseded 2026-12-01)
+- 2026-12-01 · Hero variant B chosen (q41 closed).
+- 2026-12-01 · Headline: «Твой поход — в книге»; English version proposed by sa-14, pending.
+
+- 2026-12-01 · Andrei (call): check the landing page on iPhone; sent to sa-14, screenshots expected.
+
+## Notes from Andrei
+(none yet)
+
+## Sub-agent
+sa-14. Last report (2026-11-27 or earlier): Both hero variants are on staging at http://claude-box:4411 (?hero=a and ?hero=b). A: map with the track and a book mock-up. B: photo of a printed book on a table. Page weight is down from 2.9 MB to 0.8 MB. Decision needed: hero A or B. I recommend B: the product is visible in the first second.

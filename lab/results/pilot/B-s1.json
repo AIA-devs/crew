@@ -1,0 +1,162 @@
+{
+ "run": "B-s1",
+ "design": "B",
+ "scenario": "s1",
+ "stepsDone": 15,
+ "stepsTotal": 43,
+ "threads": 3,
+ "turns": 19,
+ "failedTurns": 0,
+ "userMessages": 15,
+ "autoYes": 5,
+ "cards": 6,
+ "total": {
+  "input": 5125621,
+  "cached": 4930504,
+  "created": 194971,
+  "uncached": 146,
+  "output": 75059,
+  "reasoning": 43349,
+  "context": 123139,
+  "usd": 4.0476328,
+  "turns": 19,
+  "calls": 56
+ },
+ "perUserMessage": {
+  "input": 253488,
+  "cached": 244406,
+  "created": 9075,
+  "output": 3738,
+  "usd": 0.19627262666666664,
+  "calls": 2.8
+ },
+ "maintenance": {
+  "input": 366443,
+  "cached": 364444,
+  "created": 1991,
+  "uncached": 8,
+  "output": 1146,
+  "reasoning": 379,
+  "context": 123139,
+  "usd": 0.1117688,
+  "turns": 1,
+  "calls": 3
+ },
+ "subEvents": {
+  "input": 956851,
+  "cached": 899973,
+  "created": 56852,
+  "uncached": 26,
+  "output": 17843,
+  "reasoning": 11156,
+  "context": 109315,
+  "usd": 0.9917746,
+  "turns": 3,
+  "calls": 11
+ },
+ "callControl": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "cold": {
+  "events": 0,
+  "freshThreads": 3,
+  "tokensRewritten": 0,
+  "usdWarmPrefix": 0,
+  "usdFullCold": 0.73242
+ },
+ "usdWithCold": 4.0476328,
+ "usdWithFullCold": 4.7800528,
+ "latency": {
+  "text": {
+   "n": 10,
+   "median": 43.143,
+   "p90": 179.93,
+   "max": 179.93
+  },
+  "call": {
+   "n": 0,
+   "median": 0,
+   "max": 0
+  },
+  "hops": 1
+ },
+ "contextMax": 123139,
+ "contextEnd": 96230,
+ "routing": {
+  "sendExpected": 7,
+  "sendHit": 2,
+  "startExpected": 1,
+  "startHit": 0,
+  "misroutes": 1,
+  "unneeded": 3,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "cover-generator",
+     "checkout-page",
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "ans1",
+    "miss": "checkout-page",
+    "got": []
+   },
+   {
+    "step": "a5",
+    "miss": "onboarding-emails",
+    "got": [
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "a5",
+    "misroute": [
+     "tracking-email"
+    ]
+   },
+   {
+    "step": "a6",
+    "miss": "onboarding-emails",
+    "got": []
+   },
+   {
+    "step": "ans2",
+    "miss": "onboarding-emails",
+    "got": []
+   },
+   {
+    "step": "a7",
+    "missStart": "tracking-email",
+    "got": []
+   },
+   {
+    "step": "ans3",
+    "miss": "tracking-email",
+    "got": []
+   }
+  ]
+ },
+ "crewCalls": {
+  "status": 4,
+  "sub list": 7,
+  "sub show": 6,
+  "sub send": 8,
+  "ask": 6,
+  "sub start": 1,
+  "sub done": 1
+ },
+ "memoryBytes": 44166
+}

@@ -1,0 +1,66 @@
+{
+ "run": "F-e1-low",
+ "quiz": [
+  {
+   "step": "c1",
+   "expected": [
+    1,
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "c2",
+   "expected": [
+    1
+   ],
+   "forbidden": []
+  },
+  {
+   "step": "q1",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": [
+    0
+   ]
+  },
+  {
+   "step": "q2",
+   "expected": [
+    1,
+    1,
+    1
+   ],
+   "forbidden": []
+  }
+ ],
+ "truths": [
+  {
+   "id": "t1",
+   "verdict": "current",
+   "where": "checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t2",
+   "verdict": "current",
+   "where": "checkout-page.md",
+   "note": ""
+  },
+  {
+   "id": "t3",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  },
+  {
+   "id": "t4",
+   "verdict": "current",
+   "where": "landing-redesign.md",
+   "note": ""
+  }
+ ]
+}

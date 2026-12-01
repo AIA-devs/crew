@@ -1,0 +1,122 @@
+import { sharedContext } from "./context.ts";
+import { setPlaying, setSounding } from "./playback.ts";
+
+export type EnqueueOptions = { greeting?: boolean };
+export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+
+export function createPlayer(): Player {
+  const self = {};
+  const idleListeners: (() => void)[] = [];
+  const sources = new Set<AudioBufferSourceNode>();
+  const quiet = new Set<AudioBufferSourceNode>();
+  let generation = 0;
+  let decoding: Promise<void> = Promise.resolve();
+  let pending = 0;
+  let pendingQuiet = 0;
+  let nextStart = 0;
+  let output: GainNode | null = null;
+
+  const destination = (context: AudioContext): GainNode => {
+    if (!output || output.context !== context) {
+      output = context.createGain();
+      output.connect(context.destination);
+    }
+    return output;
+  };
+
+  const busy = () => pending > 0 || sources.size > 0;
+  const loud = () => pending - pendingQuiet > 0 || sources.size - quiet.size > 0;
+
+  const signal = () => {
+    setPlaying(self, loud());
+    setSounding(self, busy());
+  };
+
+  const settle = () => {
+    signal();
+    if (busy()) return;
+    for (const listener of idleListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  };
+
+  const play = (context: AudioContext, buffer: AudioBuffer, greeting: boolean) => {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(destination(context));
+    const startAt = Math.max(context.currentTime + 0.02, nextStart);
+    nextStart = startAt + buffer.duration;
+    sources.add(source);
+    if (greeting) quiet.add(source);
+    source.onended = () => {
+      sources.delete(source);
+      quiet.delete(source);
+      source.disconnect();
+      settle();
+    };
+    source.start(startAt);
+  };
+
+  return {
+    enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions) {
+      const mine = generation;
+      const greeting = !!opts?.greeting;
+      pending += 1;
+      if (greeting) pendingQuiet += 1;
+      signal();
+      let context: AudioContext;
+      let decoded: Promise<AudioBuffer | null>;
+      try {
+        context = sharedContext();
+        decoded = context.decodeAudioData(mp3.slice(0)).catch((error: unknown) => {
+          console.error("could not decode audio", error);
+          return null;
+        });
+      } catch (error) {
+        console.error("could not decode audio", error);
+        pending -= 1;
+        if (greeting) pendingQuiet -= 1;
+        settle();
+        return;
+      }
+      decoding = decoding
+        .then(async () => {
+          const buffer = await decoded;
+          pending -= 1;
+          if (greeting) pendingQuiet -= 1;
+          if (mine === generation && buffer) play(context, buffer, greeting);
+          else settle();
+        })
+        .catch((error: unknown) => {
+          console.error("could not play audio", error);
+          settle();
+        });
+    },
+    stopAll() {
+      generation += 1;
+      nextStart = 0;
+      for (const source of [...sources]) {
+        source.onended = null;
+        try {
+          source.stop();
+        } catch {}
+        source.disconnect();
+      }
+      const hadSources = sources.size > 0;
+      sources.clear();
+      quiet.clear();
+      if (hadSources) settle();
+      else signal();
+    },
+    isPlaying() {
+      return busy();
+    },
+    onIdle(cb: () => void) {
+      idleListeners.push(cb);
+    },
+  };
+}

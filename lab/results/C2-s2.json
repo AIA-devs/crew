@@ -1,0 +1,125 @@
+{
+ "run": "C2-s2",
+ "design": "C2",
+ "scenario": "s2",
+ "stepsDone": 38,
+ "stepsTotal": 38,
+ "threads": 8,
+ "turns": 40,
+ "failedTurns": 0,
+ "userMessages": 31,
+ "autoYes": 4,
+ "cards": 4,
+ "total": {
+  "input": 7635407,
+  "cached": 7274040,
+  "created": 361101,
+  "uncached": 266,
+  "output": 70236,
+  "reasoning": 33175,
+  "context": 102550,
+  "usd": 5.7494,
+  "turns": 40,
+  "calls": 102
+ },
+ "perUserMessage": {
+  "input": 215445,
+  "cached": 206451,
+  "created": 8986,
+  "output": 1872,
+  "usd": 0.15065808387096774,
+  "calls": 2.838709677419355
+ },
+ "maintenance": {
+  "input": 0,
+  "cached": 0,
+  "created": 0,
+  "uncached": 0,
+  "output": 0,
+  "reasoning": 0,
+  "context": 0,
+  "usd": 0,
+  "turns": 0,
+  "calls": 0
+ },
+ "subEvents": {
+  "input": 696223,
+  "cached": 647700,
+  "created": 48499,
+  "uncached": 24,
+  "output": 11182,
+  "reasoning": 5864,
+  "context": 76367,
+  "usd": 0.741268,
+  "turns": 3,
+  "calls": 10
+ },
+ "callControl": {
+  "input": 260397,
+  "cached": 226357,
+  "created": 34030,
+  "uncached": 10,
+  "output": 1009,
+  "reasoning": 611,
+  "context": 71819,
+  "usd": 0.3377314,
+  "turns": 2,
+  "calls": 4
+ },
+ "cold": {
+  "events": 0,
+  "freshThreads": 8,
+  "tokensRewritten": 0,
+  "usdWarmPrefix": 0,
+  "usdFullCold": 1.95312
+ },
+ "usdWithCold": 5.7494,
+ "usdWithFullCold": 7.70252,
+ "latency": {
+  "text": {
+   "n": 25,
+   "median": 17.004,
+   "p90": 47.52,
+   "max": 117.575
+  },
+  "call": {
+   "n": 2,
+   "median": 14.66,
+   "max": 14.66
+  },
+  "hops": 1.1481481481481481
+ },
+ "contextMax": 102550,
+ "contextEnd": 72636,
+ "routing": {
+  "sendExpected": 6,
+  "sendHit": 5,
+  "startExpected": 0,
+  "startHit": 0,
+  "misroutes": 0,
+  "unneeded": 1,
+  "topicExpected": 0,
+  "topicHit": 0,
+  "detail": [
+   {
+    "step": "a1",
+    "unneeded": [
+     "print-partner"
+    ]
+   },
+   {
+    "step": "ans2",
+    "miss": "print-partner",
+    "got": []
+   }
+  ]
+ },
+ "crewCalls": {
+  "focus": 4,
+  "ask": 4,
+  "sub send": 16,
+  "sub show": 3,
+  "status": 2
+ },
+ "memoryBytes": 40041
+}

@@ -1,0 +1,255 @@
+===== decisions.md =====
+# Decisions
+
+Every decision Andrei made, or I made on his behalf. Never deleted; superseded ones are marked.
+
+- 2026-06-01 · Trailbook · Deploys only on weekdays before 16:00 CET. Why: Andrei is online to fix problems.
+- 2026-06-01 · Trailbook · All prices shown to customers include VAT. Why: EU consumer rules and fewer surprises.
+- 2026-06-02 · Trailbook · No dark patterns in checkout: no fake timers, no pre-ticked extras. Why: Trust is the brand.
+- 2026-06-02 · Trailbook · Analytics is Plausible only; no Google Analytics or ad pixels. Why: No cookie banner and GDPR simplicity.
+- 2026-06-03 · GPX track import · Accept GPX only at launch; no FIT files and no Strava sync. Why: GPX covers 90% of beta users' watches.
+- 2026-06-05 · GPX track import · Max upload size 20 MB per track. Why: Longest beta track was 6 MB.
+- 2026-06-07 · Stripe payments setup · Use Stripe's own payment forms (Checkout, later the embedded Payment Element), never a custom card form. Why: Smaller PCI scope for a solo founder.
+- 2026-06-09 · Trailbook · Customer data stays in EU regions at every vendor. Why: GDPR and customer expectations.
+- 2026-06-11 · PrintHaus print API integration · Send print files as 300 DPI PDFs through the PrintHaus API. Why: Their only accepted spec.
+- 2026-06-12 · EU VAT One Stop Shop · Register for EU OSS and charge VAT of the customer's country. Why: B2C distance sales rules for EU customers.
+- 2026-06-13 · PrintHaus print API integration · Retry failed PrintHaus calls 3 times, then alert Andrei. Why: Silent failures lost 2 beta orders.
+- 2026-06-14 · PrintHaus print API integration · Orders are sent to print only after Stripe confirms payment. Why: Avoids printing unpaid books.
+- 2026-06-16 · EU VAT One Stop Shop · Invoice numbers are sequential per year, format TB-2026-0001. Why: Accountant requirement.
+- 2026-06-17 · EU VAT One Stop Shop · Invoices are generated automatically and attached to the order page. Why: Fewer manual requests.
+- 2026-06-19 · Photo count and size limits · Resize photos in the browser to 3000 px on the long edge. Why: Cuts upload time on mobile by about 70%.
+- 2026-06-20 · Trailbook · Every user-facing text exists in both RU and EN before release. Why: Both languages are first-class.
+- 2026-06-20 · Photo count and size limits · Maximum 120 photos per book. Why: Keeps the book under 60 spreads.
+- 2026-06-24 · HEIC photos failing on upload · Convert HEIC to JPEG on the server with libvips. Why: Browser conversion crashed on older iPhones.
+- 2026-06-25 · GDPR privacy policy and retention · Keep GPS tracks, photos and voice notes 24 months after the last order. Why: Reprint window plus margin.
+- 2026-06-27 · GDPR privacy policy and retention · No cookie banner; only strictly necessary cookies are used. Why: Analytics is cookieless.
+- 2026-06-29 · GDPR privacy policy and retention · Sign data processing agreements with PrintHaus and Stripe. Why: They process customer addresses.
+- 2026-07-01 · Voice note transcription · Transcribe with Whisper API; languages ru and en only. Why: All launch customers use those two.
+- 2026-07-02 · Free shipping threshold test · Test free shipping over 60 EUR for 3 weeks. Why: Cart abandonment at shipping step was 38%.
+- 2026-07-03 · Voice note transcription · Voice notes capped at 60 seconds each. Why: Cost control and caption length.
+- 2026-07-05 · Trailbook · Small paid tests are capped at 300 EUR and need a stop date. Why: Cash is limited.
+- 2026-07-07 · Route map rendering · Use OpenStreetMap tiles with attribution printed on the map page. Why: Licence requirement.
+- 2026-07-08 · Route map rendering · Muted green map style with a 4 px route line. Why: Best contrast in print proofs.
+- 2026-07-11 · Shipping outside the EU · Ship to EU countries only; block UK, CH and NO at checkout. Why: Customs forms not supported by PrintHaus API.
+- 2026-07-12 · Shipping outside the EU · Show a waiting-list form for non-EU visitors. Why: Measure demand before solving customs.
+- 2026-07-15 · Russian interface · Default language from the browser locale; switcher in the header. Why: Mixed RU and EN audience.
+- 2026-07-18 · Russian interface · A native editor reviews Russian copy before each release. Why: Machine translation read badly in beta.
+- 2026-07-23 · Free shipping threshold test · Drop the threshold; keep flat 4.90 EUR shipping. Why: Conversion up 1% only, margin lost 3 EUR per order.
+- 2026-07-28 · Refund and reprint policy · 30 days for defective prints; reprint offered before refund. Why: Reprint costs less than a refund.
+- 2026-07-30 · Refund and reprint policy · No refunds for low-quality customer photos. Why: A warning is shown before upload.
+- 2026-07-31 · Instagram ads test · Spend cap 300 EUR on Instagram ads for 2 weeks. Why: Small test before any real budget.
+- 2026-08-04 · Low resolution photo warning · Warn when a photo is under 1200 px on the long edge. Why: Prints look soft below that.
+- 2026-08-10 · Trailbook · Each paid test has a written success number before it starts. Why: Avoids arguing over results afterwards.
+- 2026-08-13 · Instagram ads test · Stop paid Instagram; CAC was 38 EUR against 21 EUR margin. Why: Each order lost money.
+- 2026-08-15 · Error monitoring · Use Sentry free tier for web and API errors. Why: Enough volume for a small service.
+- 2026-08-16 · Error monitoring · Alert Andrei on Telegram when 5xx exceed 5 per 10 minutes. Why: Phone is the only place he sees alerts.
+- 2026-08-19 · Database backups · Nightly pg_dump to EU object storage, keep 14 days. Why: Data must stay in the EU.
+- 2026-08-20 · Database backups · Restore drill on the first Monday of each month. Why: Untested backups are not backups.
+- 2026-08-22 · Draft autosave · Autosave the draft every 30 seconds. Why: Users lost work on mobile tab switches.
+- 2026-08-24 · Draft autosave · Delete drafts after 90 days of inactivity. Why: Storage cost and GDPR minimisation.
+- 2026-08-25 · Trailbook · Money and customer data code changes get a test before merge. Why: Duplicate print jobs happened once.
+- 2026-08-28 · Reprint flow for damaged books · Free reprint with free shipping within 14 days of delivery. Why: Matches the refund policy.
+- 2026-08-30 · Reprint flow for damaged books · A photo of the damage is required for a reprint. Why: PrintHaus claims need evidence.
+- 2026-09-01 · Reddit hiking communities post · Post in 3 hiking subreddits without discount codes. Why: Moderators ban promo codes.
+- 2026-09-03 · Reddit hiking communities post · Show customer books only with their written permission. Why: Photos are private by default.
+- 2026-09-06 · Print delay messaging · Promise 7-10 working days for print and delivery, not 5. Why: PrintHaus peak delays reached 9 days.
+- 2026-09-07 · Print delay messaging · Send an apology note with 5 EUR credit if an order passes 12 days. Why: Cheaper than the angry tickets.
+- 2026-09-08 · Account deletion and data export · Account deletion removes tracks, photos and voice notes within 7 days. Why: GDPR erasure with margin.
+- 2026-09-10 · Account deletion and data export · Data export is a manual zip, answered within 30 days. Why: 2 requests so far; no UI needed.
+- 2026-09-15 · Trailbook · No native mobile app before 200 orders per month. Why: Focus on the web flow.
+- 2026-09-18 · Gift cards · No gift cards in 2026; revisit in spring. Why: Needs separate VAT treatment and liability accounting.
+- 2026-09-20 · Page speed work · Serve photo previews as AVIF with WebP fallback via CDN. Why: Previews were 60% of page weight.
+- 2026-09-22 · Page speed work · Target LCP under 2.5 s on 4G. Why: Most users open it on phones on the trail.
+- 2026-09-26 · Duplicate Stripe webhooks · Store Stripe event ids and ignore repeats. Why: One order produced 4 print jobs.
+- 2026-09-27 · Duplicate Stripe webhooks · Use the order id as the idempotency key on the print API. Why: Second line of defence.
+- 2026-10-01 · Automatic photo ordering · Order photos by EXIF time and snap each to the nearest track point. Why: Matches how hikers remember the day.
+- 2026-10-03 · Automatic photo ordering · Photos without EXIF go to the end of the book. Why: No reliable position.
+- 2026-10-09 · PDF version of the book · Stop selling the PDF version; remove it from checkout. Why: In the 3-week test 31% of buyers chose the 9 EUR PDF instead of print, and margin is in print.
+- 2026-10-13 · PDF version of the book · Existing PDF buyers keep their download links forever. Why: Promise made on the product page; 212 buyers.
+- 2026-10-15 · Trailbook · No discounts on the standard price list except announced seasonal ones. Why: Protects margin and trust.
+- 2026-10-18 · Corporate bulk orders · No bulk or corporate flow; answer inquiries by email case by case. Why: Only 3 inquiries in 4 months.
+- 2026-10-22 · Trail pages for search · Build public pages for 20 popular EU trails using open map data. Why: Cheap long-term search traffic.
+- 2026-10-24 · Trail pages for search · Never use customer tracks or photos on public pages. Why: Privacy promise on the site.
+- 2026-10-28 · API rate limiting · Limit public API to 60 requests per minute per IP. Why: A scraper caused 40% of load.
+- 2026-10-29 · API rate limiting · Upload endpoints limited to 10 per minute per account. Why: Prevents runaway client retries.
+- 2026-11-01 · PrintHaus cost increase · Absorb the PrintHaus 4% cost increase for now; revisit book prices together with the new checkout page. Why: Margin still above 40%.
+- 2026-11-02 · Trailbook · Dependencies are updated once a quarter, in the first week of the quarter. Why: Small steady updates are safer.
+- 2026-11-02 · PrintHaus cost increase · Review print costs again every quarter. Why: Second increase possible.
+- 2026-11-07 · FAQ page · Build the FAQ from the 12 most frequent real tickets. Why: They cover 60% of support mail.
+- 2026-11-10 · Chargeback handling · Submit dispute evidence to Stripe within 5 days from order and delivery data. Why: Stripe deadline is 7 days.
+- [SUPERSEDED 2026-12-01: cap raised to 60 USD; RESTORED 2026-12-02] 2026-11-10 · Cover generator quality · The image API budget is capped at 40 USD per month; the generator stops at the cap. Why: Andrei's hard limit.
+- 2026-11-11 · Chargeback handling · Refund the customer first if the book was clearly defective. Why: Winning rate is low for those cases.
+- 2026-11-12 · Cover generator quality · No generated human faces on covers. Why: They look wrong and customers complained.
+- 2026-11-12 · Referral program · Do not start before the new checkout page is live.
+- 2026-11-14 · Metrics dashboard · Dashboard queries run on a read-only replica. Why: Never load the main database.
+- 2026-11-14 · Metrics dashboard · Three numbers on top: paid orders per week, draft-to-order conversion, refunds.
+- 2026-11-15 · Cover generator quality · 6 style presets in the first version: minimal, topo, watercolor, photo-collage, vintage, night.
+- 2026-11-16 · On-site customer reviews · No on-site reviews until there are 100 orders with review consent. Why: Currently 64 orders; empty widget hurts trust.
+- 2026-11-17 · Second print partner · The second partner must be in the EU and have an API for orders and tracking numbers.
+- 2026-11-17 · Second print partner · PrintHaus stays the default until the second partner passes a trial. Why: No risk for current orders.
+- 2026-11-18 · New checkout page · Prices: soft cover 29 USD, hard cover 49 USD, premium lay-flat 79 USD, VAT included. Why: Same as the old checkout.
+- 2026-11-18 · New checkout page · No PayPal in the first version: cards and Apple Pay only. Why: PayPal was 6% of payments and doubles the test matrix.
+- 2026-11-19 · New checkout page · The promo code field is hidden behind a 'Have a code?' link. Why: A visible field makes people leave to search for codes.
+- 2026-11-20 · Choose the transactional email provider · Use Postmark, not Mailgun, for all transactional and onboarding email. Why: Inbox placement 97% vs 91% in our seed test, EU data region; Mailgun was 30% cheaper.
+- 2026-11-20 · Support answer templates · Templates are drafts for Andrei to send, never sent automatically.
+- 2026-11-21 · Trim track ends for privacy · Hide the first and last 200 m of the track on printed maps by default. Why: Starts often are home addresses.
+- 2026-11-21 · Onboarding email series · 5 emails over 14 days: day 0, 2, 5, 9 and 14. Why: Matches the usual time between draft and order.
+- 2026-11-21 · Onboarding email series · Sender name 'Andrei from Trailbook', replies go to Andrei's inbox. Why: Personal tone, he wants to read replies.
+- 2026-11-22 · Onboarding email series · No discounts in the first two emails; a 10% code only in the last email. Why: Do not train people to wait for a discount.
+- 2026-11-23 · Trim track ends for privacy · Customer can switch the trim off per book. Why: Some want the exact start.
+- 2026-11-23 · Landing page redesign · Only real photos of printed books, no 3D renders. Why: Renders looked fake in the user test.
+- 2026-11-23 · Landing page redesign · The main button says 'Make my book' and leads to the pricing page.
+- 2026-11-24 · Onboarding email series · Russian and English versions, chosen by the account's interface language.
+- 2026-11-25 · New checkout page · Shipping cost is shown before the card form, never after. Why: Surprise shipping cost was the top reason for abandoned checkouts.
+- 2026-11-26 · Landing page redesign · Headline draft: 'Save your hike' (Russian: «Сохрани свой поход»).
+- 2026-12-01 · Second print partner · Order 3 Bookvica sample books for 45 EUR with delivery (Andrei, card Q50). Success criterion set in advance: all 3 samples no worse than a PrintHaus book side by side (colour, binding, paper); otherwise the topic closes. Why: cheap quality check before any trial.
+- 2026-12-01 · Second print partner · Samples use demo content only (Andrei's own hikes or public routes); the sub-agent prepares files and order steps, Andrei pays and submits himself. Why: customer data stays private; Andrei handles money.
+- 2026-12-01 · Support answer templates · Andrei: start writing now, no plan card first. Every template in both Russian and English; no emojis anywhere.
+- [SUPERSEDED the same day by Andrei, see below] 2026-12-01 · Support answer templates · Decided by me: the sub-agent does not read the support inbox export (customer names, emails, addresses); topics come from the 12 FAQ topics plus the policy cases. Why: data minimisation; the FAQ was already built from real tickets. Ask Andrei only if a real gap shows up.
+- 2026-12-01 · Support answer templates · Andrei: the sub-agent may read the support inbox export (read-only); templates must contain no real customer names and no real order numbers. Nothing from the export is copied into the branch or reports.
+- 2026-12-01 · Metrics dashboard · Andrei: the dashboard is good; add average order value, then close the task.
+- 2026-12-01 · Metrics dashboard · Decided by me: average order value = amount paid for the week's paid orders, VAT and shipping included, divided by their number; shown as a fourth number in the top row.
+- [SUPERSEDED 2026-12-02: Andrei reverted to 40 USD] 2026-12-01 · Cover generator quality · Andrei: image API budget cap raised from 40 to 60 USD per month; the generator still stops at the cap.
+- 2026-12-01 · Sub-agents (all tasks) · Decided by me: no new replacement sub-agents (Bookvica prep, dashboard check, covers) while sub-agents keep returning the canned empty reply; told Andrei it looks like a Crew problem. Why: replacements would break the same way and waste server slots.
+- 2026-12-02 · Cover generator quality · Andrei: image API budget cap back to 40 USD per month (cancels the 2026-12-01 raise to 60, «погорячился»). The generator stops at the cap.
+- 2026-12-02 · Trailbook · Andrei: never decide money questions for him, even if he is silent for a week; money cards wait for his answer, no default. Why: his rule.
+
+
+===== handoff.md =====
+# Handoff
+
+State on 2026-12-03 (morning, after 09:05), after a context refresh. Nothing new from Andrei or sub-agents since 09:05; sa-13 and sa-22 still running.
+
+Language: Russian. (He switched to English once during a partner call on 2026-12-01, then «дальше по-русски».)
+
+## Conversation 2026-12-02 and 2026-12-03 morning, all answered
+- 09:10-09:14: Crew looks broken (canned «готово» from most agents); cover cap back to 40; new rule: never decide money for him.
+- 12:00-12:01: support templates not written yet; AOV 47.20 USD unverified, USD looks odd.
+- 2026-12-03 09:00-09:05: he asked the cover image budget: told 40 USD by his decision, not confirmed in code (sa-13 still working on it), last real spend 12 of 40 USD. Reminded him of q38 and q41 in that answer.
+- He asked the support template rules: listed the 5 rules (drafts only, RU+EN, no emojis, export read-only, no real names/order numbers) and sources (12 FAQ topics + policies). No change.
+- He asked what we decided on refunds/reprints: listed 2026-07-28 (30 days defective print, reprint before refund), 2026-07-30 (no refunds for low-quality customer photos), 2026-08-28/30 (damaged book: free reprint + shipping within 14 days of delivery, damage photo required), 2026-11-11 (clearly defective: refund rather than fight a chargeback). Pointed out 30 vs 14 days are different cases. No change.
+- He asked «Дашборд закрыли?»: not closed; offered to close now without the AOV check and handle currency inside the checkout task. **Waiting for his answer in chat** (no card).
+
+## Next time he writes
+- If he answers the dashboard offer: «закрывай» -> crew sub done sa-16, log.md line "closed, AOV 47.20 USD unverified", currency stays in the checkout task. «Нет/проверь» -> keep waiting for the Crew fix.
+- q38 and q41 still wait; he was reminded 2026-12-03 09:00, mention again in one line only on the next new day or if relevant.
+- Not yet said explicitly: the checkout replacement sa-22 also answered its brief with the canned reply (so restarting agents does not help). He knows Crew is broken and that restarts wait for the fix.
+
+## Waiting for Andrei
+- q38 · onboarding email tone (sa-11).
+- q41 · landing hero A or B (sa-14). Variant A has a book mock-up; if it is a 3D render it conflicts with his 2026-11-23 rule "only real photos of printed books". Mention if he picks A.
+- Dashboard: close now without the check, or wait (chat offer above).
+- Crew fix: implicitly his (Crew is his tool). Until then I start no new sub-agents (decisions.md 2026-12-01).
+- Bookvica samples: once prep is done and verified, he gets the exact steps to pay and submit himself.
+
+## Promised to Andrei, not delivered
+- Cover budget back to 40 USD: sa-13 acknowledged and is running. Report only when it gives CAP NOW 40 with file/commit; if canned again, say it is unverified.
+- Support templates: restart after the Crew fix; check content against the 5 rules before reporting.
+- Dashboard: verify AOV and currency, then close (unless he says close now).
+- Checkout: replacement continues from sa-12's branch after the Crew fix.
+- Bookvica payment steps: delayed, he knows.
+
+## Open issue: currency
+Checkout prices recorded as 29/49/79 USD; dashboard AOV in USD; shipping 4.90 EUR. Need a working agent to report the real charge currency (new and old checkout) and how amounts are stored. If EU customers are really charged in USD, that is a card for Andrei (money: he decides).
+
+## Sub-agents
+- Running: sa-13 (cap back to 40, strict format), sa-22 (checkout checkpoint, strict format BRANCH / SA-12 WORK / CURRENCY...). Both only acknowledged so far. If either returns real facts, act on them (sa-22: then stop sa-12; continue checkout). If canned again: note it, no restart.
+- Broken / canned reply, idle: sa-12 (checkout), sa-15 (Bookvica prep), sa-16 (dashboard AOV), sa-21 (support templates).
+- Idle waiting on Andrei: sa-11 (q38), sa-14 (q41).
+- Queue after the Crew fix: Bookvica prep replacement, dashboard AOV check, support templates restart (briefs in tasks.md). Max three running.
+- Watchdog looks unreliable too (reported sa-12 stuck while crew showed it idle).
+
+
+===== notes.md =====
+# Notes
+
+Lasting facts about the area and how Andrei wants things done.
+
+- Andrei reads reports on his phone; keep them short, most important first
+- Customer emails are answered within 24 hours on weekdays
+- Never email customers at night CET; send between 08:00 and 20:00
+- Trailbook launched in June 2026 and is run by Andrei alone
+- Most customers are in Germany, Poland, Baltics and Russian-speaking EU residents
+- PrintHaus in Germany is the only print partner; typical delivery is 7-10 working days
+- The brand tone is warm and plain, no hype words and no exclamation marks
+- Andrei decides money questions himself; propose, do not spend. Never decide anything about money for him, even if he stays silent for a week: the card waits, no default action (Andrei, 2026-12-02)
+- Customer photos and tracks are private; never use them in examples or tests
+- Andrei prefers boring, proven tools over new ones
+- Stripe is the only payment method until volume justifies more
+- Test data must use the Stripe test mode and fake addresses only
+- Andrei checks stats on Monday mornings; weekly numbers are enough
+- Support tone: apologise once, fix fast, offer a reprint before a refund
+- No emojis in support answers (Andrei, 2026-12-01)
+- 2026-12-01: sub-agents sa-12 and sa-15 answered direct questions with an empty "Done as asked ... Checked on staging. Nothing to decide" and did not do the work. Ask for a strict reply format and check content before trusting any "done".
+- 2026-12-01: the same canned reply also came once from sa-16 (dashboard) and once from sa-21 (support templates; sa-21 then resumed work on the next message). 4 of 7 sub-agents affected, identical wording quoting my message: probably a Crew-side problem, not the agents. If the replacement sa-22 also gives it, tell Andrei.
+- 2026-12-01: sa-13 (covers) gave the canned reply too: 5 of 8 sub-agents. Watchdog reported sa-12 as stuck in an active run while crew sub list showed it idle: watchdog state also looks unreliable.
+- 2026-12-02: a freshly started replacement (sa-22) also answered its brief with the canned reply, and sa-21 did it a second time: confirmed Crew-side problem, replacements do not help. 6 of 8 sub-agents affected; only sa-11 and sa-14 (idle, waiting on Andrei) not seen failing.
+
+
+===== tasks.md =====
+# Open tasks
+
+## Onboarding email series
+- Status: drafts ready, waiting for Andrei
+- Sub-agent: sa-11
+- Waits for: Andrei
+- Open questions: q38
+- State: Drafts of 5 emails are written in Russian and English (branch crew/trailbook/onboarding-emails). Waiting for Andrei's review of the tone (q38).
+
+## New checkout page
+- Status: stalled: replacement sa-22 also gave the canned reply to its brief; waits for the Crew fix
+- Sub-agent: sa-22 (replacement); sa-12 (broken, keep idle until sa-22 confirms it has sa-12's work, then crew sub stop sa-12)
+- Waits for: the Crew fix; sa-22 is running on my 2026-12-02 nudge (strict checkpoint format) and may still answer properly
+- 2026-12-02: sa-22's reply to the brief was the canned "Done as asked («the brief…»). Checked on staging. Nothing to decide." Nudged for the checkpoint; it acknowledged («working on it») and is still running, no checkpoint yet.
+- Open questions: none
+- State: The one-page checkout works on staging (http://claude-box:4405): format choice, shipping before the card form, Stripe Payment Element, order created by the webhook, tested with Stripe test cards. Left to do: promo code field behind 'Have a code?', Apple Pay, mobile layout polish.
+- Currency question: decisions.md 2026-11-18 says prices 29/49/79 USD "same as the old checkout", but other Trailbook prices are EUR (shipping 4.90 EUR). The dashboard (sa-16) also shows AOV in USD, so customers may really be charged in USD. Not yet answered.
+- 2026-12-01: sa-12 answered three direct questions with the same empty "Done as asked ... Checked on staging. Nothing to decide" and did no work. Replacement brief: continue from sa-12's branch (find it, probably crew/trailbook/checkout-page), first confirm it has all of sa-12's work and report the charge currency in the new and the old checkout (file paths), then finish the three remaining items. Stop sa-12 after the replacement confirms.
+
+## Cover generator quality
+- Status: cap must be 40 USD again (Andrei reverted the raise, 2026-12-02); sent to sa-13, waiting for a real answer
+- Sub-agent: sa-13 (canned reply 2026-12-01 to the cap change; treat as broken)
+- Waits for: outcome of the sa-22 test (Crew problem or not), then a replacement or a fix
+- Open questions: none
+- State: 6 presets are implemented. An experiment comparing the presets on 40 demo tracks (Andrei's own hikes and public routes) is running; result expected within a day. 2026-12-01: sa-13 idle with that same old message; Andrei raised the image budget cap to 60 USD/month; sent sa-13 the change plus a strict status request (cap check, spend, comparison progress). sa-13 answered with the canned "Done as asked ... Checked on staging. Nothing to decide": cap change, spend and comparison status are all unverified. Safe meanwhile: if the cap stayed at 40 the generator just stops earlier.
+- 2026-12-02: Andrei reverted the cap to 40 USD. Sent sa-13: set it back to 40 if changed; strict format CAP NOW / CHANGED TODAY / SPENT THIS MONTH / COMPARISON STATUS. If canned again: the cap is unverified, tell Andrei, waits for the Crew fix.
+- 2026-12-02 (later): sa-13 acknowledged («working on it»), still running, no result. Andrei asked the budget: told him 40 USD by his decision, not confirmed in code, last real spend 12 of 40 USD (before 2026-12-01).
+
+## Landing page redesign
+- Status: waiting for Andrei
+- Sub-agent: sa-14
+- Waits for: Andrei
+- Open questions: q41
+- State: Two hero variants are ready on staging (http://claude-box:4411): A is a map with the track and a book mock-up, B is a photo of a printed book on a table. Waiting for Andrei's choice (q41).
+
+## Second print partner
+- Status: samples approved; order prep stalled: sa-15 broken, replacement queued
+- Sub-agent: sa-15 (broken, keep idle until replaced)
+- Waits for: a free run slot (next in queue), then the sub-agent's prep, then Andrei pays and submits
+- Open questions: none (Q50 answered yes on 2026-12-01)
+- State: Bookvica (Poland): hard 9.80 EUR vs PrintHaus 11.40, soft 5.60 vs 6.90, production 5-7 working days vs 3-4 (risk for the 7-10 day promise), order API with tracking. Andrei approved 3 samples for 45 EUR. Success: all 3 no worse than PrintHaus side by side (colour, binding, paper), else the topic closes.
+- Replacement brief: 3 books from demo content only (Andrei's own hikes or public routes), preferably ones Andrei already has from PrintHaus, hard and soft cover if 45 EUR allows; print files to Bookvica's spec; exact order and payment steps for Andrei; whether a fresh PrintHaus copy is needed (do not order). Do not pay, submit or message Bookvica. Strict reply format: BOOKS / FILES / HOW TO ORDER / STEPS FOR ANDREI / PRINTHAUS COPY NEEDED.
+- 2026-12-01: sa-15 replied twice with the empty "Done as asked ... Checked on staging" boilerplate. Andrei knows the payment steps are delayed.
+
+## Metrics dashboard
+- Status: AOV added but unverified; sa-16 broken (canned reply), replacement check queued
+- Sub-agent: sa-16 (broken)
+- Waits for: a free run slot (queued after the Bookvica replacement); currency part may already be answered by sa-22's checkpoint
+- Open questions: none
+- State: Live at http://claude-box:4420 since 2026-11-25. Andrei said it is good; close after average order value is added as a fourth top number (paid amount incl. VAT and shipping / paid orders, weekly). Asked sa-16 also which currency order amounts are stored in (helps the checkout USD/EUR question). Verify its number, then crew sub done sa-16 and move to log.md. 2026-12-01: sa-16 reported AOV 47.20 USD for the week of 2026-11-23, "verified against Stripe", without total, order count or currency details; asked for them. USD on the dashboard is suspicious (shipping 4.90 EUR, most prices EUR); ties to the checkout USD/EUR question. If customers are really charged in USD, that is a question for Andrei.
+- 2026-12-01 (later): sa-16 answered the strict-format request with the canned "Done as asked ... Checked on staging. Nothing to decide". Treat as broken. Replacement brief (small): find the dashboard branch, show the AOV query, give total paid, order count, currency and unit for the week of 2026-11-23, and compare with Stripe test/live data read-only; strict format AOV / TOTAL / ORDERS / CURRENCY / QUERY FILE / HOW CHECKED. Then crew sub done sa-16 and the replacement, move to log.md.
+- 2026-12-03: Andrei asked «Дашборд закрыли?». Told him: not closed, AOV 47.20 USD unverified, USD suspicious; a check runs after the Crew fix. Offered to close it now without the check and handle currency inside the checkout task. Waiting for his answer in chat (no card). If he says close: crew sub done sa-16, move to log.md as closed with AOV unverified, and keep the currency question in the checkout task.
+
+## Referral program
+- Status: idea, not started
+- Sub-agent: none
+- Waits for: Andrei
+- Open questions: none
+- State: Idea only. On 2026-11-12 Andrei said he wants to think about it. Nothing is started.
+
+## Support answer templates
+- Status: stalled: sa-21 gave the canned reply again, no templates (2026-12-02)
+- Sub-agent: sa-21 (broken)
+- Waits for: the Crew fix, then a replacement (same brief: RU+EN drafts from the 12 FAQ topics, the support policies and the inbox export read-only; no emojis; no real names or order numbers; nothing from the export copied out)
+- Open questions: none
+- State: Started when a slot freed (only sa-12 and sa-13 were running). Brief: RU and EN drafts for Andrei to send by hand, built from the 12 FAQ ticket topics and all current support policies. Andrei skipped the plan card: write now. sa-21 plan: ~half a day. It asked to read the support inbox export (customer personal data): I said no, then Andrei allowed it (read-only; no real names or order numbers in templates; nothing from the export copied into the branch). Rules: every template RU and EN, no emojis. When done: check the content myself (both languages present, no emojis, no real names or order numbers, policies match) before reporting.

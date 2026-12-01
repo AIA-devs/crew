@@ -1,0 +1,10 @@
+node_modules/
+web/dist/
+.dev-home/
+test-results/
+playwright-report/
+*.log
+lab/runs/
+research/voice-samples/
+*.mp4
+.take-*.mjs

@@ -1,0 +1,313 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, test } from "node:test";
+import { RESUME_TEXT } from "../server/supervisor.ts";
+import { FakeT3 } from "../server/t3/fake.ts";
+import { boot, Clock, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+
+function texts(app: TestApp, agentId: string): string[] {
+  return app.store
+    .recentMessages(agentId, 100)
+    .filter((m) => m.kind === "text" && m.role === "agent")
+    .map((m) => m.body.text);
+}
+
+function notices(app: TestApp, agentId: string): string[] {
+  return app.store
+    .recentMessages(agentId, 100)
+    .filter((m) => m.kind === "notice")
+    .map((m) => m.body.text);
+}
+
+async function sub(app: TestApp, agentId = "alpha", title = "Сделать рассылку"): Promise<string> {
+  const started = await app.subs.start(agentId, { title, brief: "Сделай рассылку." });
+  return started.threadId;
+}
+
+describe("supervisor", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("final text of a completed run becomes an agent message; narration and (silent) do not", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Что нового?");
+    app.fake.narrate(alpha, "Смотрю память…");
+    app.fake.reply(alpha, "Всё по плану.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Всё по плану."]);
+    await app.actions.andreiText("alpha", "ок");
+    app.fake.reply(alpha, "  (silent)\n");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Всё по плану."]);
+  });
+
+  test("each run is handled once even across repeated polls", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Привет");
+    app.fake.reply(alpha, "Привет!");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Привет!"]);
+  });
+
+  test("a run started by a call utterance is handed to the CallManager and shown with via call", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("Что сейчас происходит?"), "audio/wav");
+    const sent = sentTo(app, alpha);
+    assert.match(sent[sent.length - 1]!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\(Live call\. Answer in 1 to 3 short spoken sentences/);
+    app.fake.reply(alpha, "Сейчас два саб-агента работают.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Сейчас два саб-агента работают." });
+    const shown = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent");
+    assert.equal(shown.at(-1)!.body.via, "call");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nспасибо"), "audio/wav");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" });
+  });
+
+  test("failed super agent run: a notice, never an agent message", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Сделай что-нибудь");
+    app.fake.reply(alpha, "частичный текст", "failed");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), []);
+    assert.ok(notices(app, "alpha").some((t) => /ошибкой/.test(t)));
+  });
+
+  test("interrupted run after a restart re-sends Andrei's message once; a deliberate stop does not", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Важное сообщение");
+    app.fake.interrupt(alpha);
+    await app.supervisor.poll();
+    const sent = sentTo(app, alpha);
+    assert.deepEqual(sent.slice(-2), ["[Andrei · text]\nВажное сообщение", "[Andrei · text]\nВажное сообщение"]);
+    app.fake.interrupt(alpha);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, sent.length, "only once");
+    await app.actions.andreiText("alpha", "Ещё одно");
+    app.fake.interrupt(alpha, "Stopped by user");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, sent.length + 1);
+    assert.ok(notices(app, "alpha").some((t) => t === "Ход агента остановлен вручную в T3."));
+  });
+
+  test("sub-agent turn end is forwarded to its super agent with the header", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.narrate(thread, "Читаю код рассылки");
+    await app.supervisor.poll();
+    const view = app.supervisor.agentView("alpha");
+    assert.equal(view.subagents[0]!.activity, "Читаю код рассылки");
+    assert.equal(view.subagents[0]!.runStatus, "running");
+    assert.equal(view.status, "working");
+    app.fake.reply(thread, "План: три шага. Вопрос: слать по пятницам?");
+    await app.supervisor.poll();
+    const sent = sentTo(app, alpha);
+    assert.equal(sent.at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nПлан: три шага. Вопрос: слать по пятницам?`);
+    const runs = app.fake.runs(alpha);
+    assert.equal(app.store.send(runs.at(-1)!.runId)?.source, "subagent-event");
+    assert.equal(app.store.sub(thread)!.last_run_status, "completed");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, sent.length, "forwarded once");
+  });
+
+  test("failed sub-agent run is forwarded with (no text)", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.reply(thread, null, "failed");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · failed]\n(no text)`);
+  });
+
+  test("interrupted sub-agent is resumed once per run and the super agent is not bothered", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.interrupt(thread);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread), [RESUME_TEXT]);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread), [RESUME_TEXT]);
+    assert.equal(sentTo(app, alpha).length, 0);
+    assert.ok(app.store.events("resume").length === 1);
+  });
+
+  test("a deliberately interrupted sub-agent is reported, not resumed", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.interrupt(thread, "Stopped by user");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread), []);
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · interrupted]\n(Stopped by user)`);
+  });
+
+  test("resuming gives up after three interruptions in a row", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    for (let i = 0; i < 4; i += 1) {
+      app.fake.interrupt(thread);
+      await app.supervisor.poll();
+    }
+    assert.equal(sentTo(app, thread).length, 3);
+    assert.match(sentTo(app, alpha).at(-1)!, /Interrupted 4 times in a row; Crew stopped resuming it/);
+  });
+
+  test("pending T3 prompts on a sub-agent are forwarded once per request", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.addRequest(thread, "user_input", { questions: ["Какой цвет?"] });
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const blocked = sentTo(app, alpha).filter((m) => m.includes("blocked on a T3 prompt"));
+    assert.equal(blocked.length, 1);
+    assert.match(blocked[0]!, new RegExp(`^\\[Sub-agent ${thread} «Сделать рассылку» · blocked on a T3 prompt\\]\\nKind: user_input\\nPayload: .*Какой цвет`));
+  });
+
+  test("done sub-agents are no longer forwarded", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.subs.mark("alpha", thread, "done");
+    app.fake.reply(thread, "Готово");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 0);
+  });
+
+  test("an unreadable T3 database becomes a banner and an event, and polling recovers", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const frames: { t: string; text?: string }[] = [];
+    const original = app.hub.broadcast.bind(app.hub);
+    app.hub.broadcast = (msg: object) => {
+      frames.push(msg as { t: string });
+      original(msg);
+    };
+    app.fake.dbError = "database is locked";
+    await app.supervisor.poll();
+    assert.ok(frames.some((f) => f.t === "banner" && f.text === "Crew не может прочитать данные T3, статусы агентов могут отставать."));
+    assert.equal(app.store.events("t3-db-error").length, 1);
+    await app.supervisor.poll();
+    assert.equal(app.store.events("t3-db-error").length, 1);
+    app.fake.dbError = null;
+    await app.actions.andreiText("alpha", "ты жив?");
+    app.fake.reply(alpha, "Да.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Да."]);
+    assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("a failing T3 CLI send becomes a notice and the message is retried later", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.failNextSend = "t3 thread send failed (exit 1): connection refused";
+    const { result } = await app.actions.andreiText("alpha", "Проверка");
+    assert.deepEqual(result, { ok: true, runId: null, queued: true }, "a message waiting for a retry counts as queued");
+    assert.ok(notices(app, "alpha").includes("Сообщение пока не дошло до агента. Crew отправит его ещё раз."));
+    assert.equal(notices(app, "alpha").some((t) => /connection refused|exit 1/.test(t)), false);
+    assert.ok(app.store.events("send-failed").some((e) => /connection refused/.test(JSON.stringify(e.detail))));
+    assert.equal(app.store.outbox("alpha").length, 1);
+    assert.equal(app.hub.bannerFrame().text, "T3 сейчас не принимает сообщения. Crew повторит отправку.");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 1, "the failed attempt only");
+    const second = await app.actions.andreiText("alpha", "Второе");
+    assert.equal(second.result.ok && second.result.queued, true, "a later message waits behind the failed one");
+    assert.equal(sentTo(app, alpha).length, 1);
+    app.clock.advance(31_000);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nПроверка", "[Andrei · text]\nВторое"]);
+    assert.equal(app.store.outbox("alpha").length, 0);
+    assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("restart: history is not replayed, runs that ended while Crew was down are handled", async () => {
+    const clock = new Clock("2026-12-01T10:00:00.000Z");
+    const fake = new FakeT3({ now: clock.now });
+    const fx = fixture();
+    const first = makeApp({ fx, clock, fake });
+    const { alpha } = await boot(first);
+    first.supervisor.start();
+    first.supervisor.stop();
+    await first.actions.andreiText("alpha", "до рестарта");
+    fake.reply(alpha, "ответ до рестарта");
+    await first.supervisor.poll();
+    await first.stop();
+
+    clock.advance(30_000);
+    await fake.send(alpha, "[Andrei · text]\nпока Crew лежал");
+    fake.reply(alpha, "ответ, пока Crew лежал");
+
+    app = makeApp({ fx, clock, fake });
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["ответ до рестарта", "ответ, пока Crew лежал"]);
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["ответ до рестарта", "ответ, пока Crew лежал"]);
+  });
+
+  test("restart: terminal runs before the last heartbeat that were never processed are skipped", async () => {
+    const clock = new Clock("2026-12-01T10:00:00.000Z");
+    const fake = new FakeT3({ now: clock.now });
+    const fx = fixture();
+    const first = makeApp({ fx, clock, fake });
+    const { alpha } = await boot(first);
+    await fake.send(alpha, "[Andrei · text]\nстарое");
+    fake.reply(alpha, "старый ответ из истории");
+    clock.advance(10_000);
+    first.store.heartbeat();
+    await first.stop();
+    clock.advance(10_000);
+    app = makeApp({ fx, clock, fake });
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), []);
+    const startup = app.store.events("startup")[0]!.detail as { skipped: number };
+    assert.equal(startup.skipped, 1);
+  });
+
+  test("fake mode: a fresh fake T3 after a restart gives an agent a new thread with its next input and stops unknown sub-agents", async () => {
+    const clock = new Clock();
+    const fx = fixture();
+    const first = makeApp({ fx, clock });
+    const { alpha } = await boot(first);
+    const thread = (await first.subs.start("alpha", { title: "Старый", brief: "b" })).threadId;
+    await first.stop();
+    first.fake.close();
+    app = makeApp({ fx, clock });
+    assert.equal(app.store.agent("alpha")!.current_thread_id, null);
+    assert.equal(app.store.sub(thread)!.state, "stopped");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.current_thread_id, null, "no context without an input");
+    await app.actions.andreiText("alpha", "снова здесь");
+    const fresh = app.store.agent("alpha")!.current_thread_id;
+    assert.ok(fresh && fresh !== alpha && app.fake.threads.has(fresh));
+  });
+
+  test("agent status: waiting-for-you with open questions, working during a run, idle otherwise", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    assert.equal(app.supervisor.agentView("alpha").status, "idle");
+    await app.actions.andreiText("alpha", "работай");
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
+    app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Слать?", recommendation: "Да", ifNoAnswer: "Жду" });
+    assert.equal(app.supervisor.agentView("alpha").status, "waiting-for-you");
+    assert.equal(app.supervisor.agentView("alpha").openQuestions, 1);
+    app.fake.reply(alpha, "ok");
+    await app.supervisor.poll();
+    const view = app.supervisor.agentView("alpha");
+    assert.equal(view.unread, 2);
+    assert.equal(view.link, app.fake.link(alpha));
+    assert.equal(view.model, "claude-opus-5-5");
+  });
+});

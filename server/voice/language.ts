@@ -1,0 +1,70 @@
+const THREE_LETTER: Record<string, string> = {
+  rus: "ru",
+  eng: "en",
+  ukr: "uk",
+  bel: "be",
+  deu: "de",
+  ger: "de",
+  fra: "fr",
+  fre: "fr",
+  spa: "es",
+  ita: "it",
+  por: "pt",
+  pol: "pl",
+  nld: "nl",
+  dut: "nl",
+  ces: "cs",
+  cze: "cs",
+  slk: "sk",
+  slo: "sk",
+  bul: "bg",
+  srp: "sr",
+  hrv: "hr",
+  ron: "ro",
+  rum: "ro",
+  hun: "hu",
+  tur: "tr",
+  ell: "el",
+  gre: "el",
+  heb: "he",
+  ara: "ar",
+  fas: "fa",
+  per: "fa",
+  hin: "hi",
+  jpn: "ja",
+  kor: "ko",
+  zho: "zh",
+  chi: "zh",
+  cmn: "zh",
+  vie: "vi",
+  tha: "th",
+  ind: "id",
+  msa: "ms",
+  may: "ms",
+  swe: "sv",
+  nor: "no",
+  nob: "no",
+  dan: "da",
+  fin: "fi",
+  est: "et",
+  lav: "lv",
+  lit: "lt",
+  kaz: "kk",
+  uzb: "uz",
+  aze: "az",
+  kat: "ka",
+  geo: "ka",
+  hye: "hy",
+  arm: "hy",
+};
+
+export function normalizeLanguage(code: unknown): string | null {
+  if (typeof code !== "string") return null;
+  const wanted = code.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  if (/^[a-z]{2}$/.test(wanted)) return wanted;
+  return THREE_LETTER[wanted] ?? null;
+}
+
+export function guessLanguage(text: string): string {
+  return /\p{Script=Cyrillic}/u.test(text) ? "ru" : "en";
+}
