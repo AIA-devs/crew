@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { T3Cli, T3CliError } from "../server/t3/cli.ts";
@@ -97,6 +98,28 @@ describe("T3 CLI wrapper", () => {
     const t3 = new RealT3({ db: join(dir, "none.sqlite"), bin, environmentIdFile: join(dir, "environment-id") });
     const result = await t3.startThread({ projectRoot: "/p", message: "m", title: "t" });
     assert.equal(result.link, "https://app.t3.codes/threads/env-9/th-1");
+    t3.close();
+  });
+
+  test("RealT3 drops --provider/--model when T3's default already is the wanted selection with its effort, and always asks T3 to record it", async () => {
+    rmSync(log, { force: true });
+    const home = join(dir, "selection");
+    mkdirSync(home, { recursive: true });
+    const dbPath = join(home, "state.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT, workspace_root TEXT, default_model_selection_json TEXT, created_at TEXT, deleted_at TEXT)");
+    db.prepare("INSERT INTO projection_projects VALUES ('p1', '/own', ?, '2026-12-01', NULL)").run(JSON.stringify({ instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] }));
+    db.prepare("INSERT INTO projection_projects VALUES ('p2', '/plain', NULL, '2026-12-01', NULL)").run();
+    db.close();
+    writeFileSync(join(home, "settings.json"), JSON.stringify({ defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } }));
+    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile: join(home, "missing-runtime.json") });
+    const plain = await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", effort: "xhigh" });
+    await t3.startThread({ projectRoot: "/own", message: "m", title: "t", model: "claude-opus-5-5", effort: "xhigh" });
+    await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-fable-5-2", effort: "xhigh" });
+    await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", provider: "claudeCrew" });
+    const args = calls().map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
+    assert.deepEqual(args, [[], ["--provider=claudeAgent", "--model=claude-opus-5-5"], ["--provider=claudeAgent", "--model=claude-fable-5-2"], ["--provider=claudeCrew", "--model=claude-opus-5-5"]]);
+    assert.match(plain.selectionError ?? "", /not running/);
     t3.close();
   });
 

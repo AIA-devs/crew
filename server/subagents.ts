@@ -5,7 +5,7 @@ import { DEFAULT_MODEL, MODEL_SLUGS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import type { T3 } from "./t3/types.ts";
+import type { StartResult as T3StartResult, T3 } from "./t3/types.ts";
 import { isTerminal } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 
@@ -72,6 +72,7 @@ function cut(text: string, max: number): string {
 }
 
 export const START_ADOPT_MS = 10 * 60 * 1000;
+export const SUBAGENT_EFFORT = "xhigh";
 
 type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string };
 
@@ -160,7 +161,7 @@ export class Subagents {
   private async startNow(agentId: string, p: Prepared, placeholder: string | null): Promise<{ threadId: string; link: string }> {
     const key = `${agentId}\n${p.title}`;
     const failedAt = this.failedStarts.get(key);
-    let started: { threadId: string; runId: string; link: string } | null = null;
+    let started: T3StartResult | null = null;
     let branch = p.branch;
     if (failedAt && this.now() - failedAt < START_ADOPT_MS) {
       const found = this.deps.t3.findThread({ projectRoot: p.projectRoot, title: p.title, since: new Date(failedAt - 60_000).toISOString() });
@@ -177,8 +178,10 @@ export class Subagents {
           message: p.message,
           title: p.title,
           model: p.model,
+          effort: SUBAGENT_EFFORT,
           ...(p.base && p.branch ? { worktreeBase: p.base, branch: p.branch } : {}),
         });
+        if (started.selectionError) this.deps.store.addEvent("subagent-effort-failed", agentId, { threadId: started.threadId, error: started.selectionError });
       } catch (error) {
         const message = errorText(error);
         if (!this.failedStarts.has(key)) this.failedStarts.set(key, this.now());

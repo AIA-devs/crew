@@ -21,7 +21,22 @@ export type T3Thread = {
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
-export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; worktreeBase?: string; branch?: string };
+export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; effort?: string; worktreeBase?: string; branch?: string };
+
+export type ModelSelection = { instanceId: string; model: string; options?: { id: string; value: unknown }[] };
+
+export type StartResult = { threadId: string; runId: string; link: string; selectionError?: string };
+
+export function wantedSelection(input: StartInput): ModelSelection | null {
+  if (!input.model || !input.effort) return null;
+  return { instanceId: input.provider || "claudeAgent", model: input.model, options: [{ id: "effort", value: input.effort }] };
+}
+
+export function sameSelection(a: ModelSelection | null, b: ModelSelection | null): boolean {
+  if (!a || !b || a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const norm = (s: ModelSelection) => JSON.stringify([...(s.options ?? [])].map((o) => [o.id, o.value]).sort());
+  return norm(a) === norm(b);
+}
 
 export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
 
@@ -43,7 +58,7 @@ export interface T3 {
   runActivity(runId: string): { at: string; text: string } | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
   link(threadId: string): string;
-  startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }>;
+  startThread(input: StartInput): Promise<StartResult>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
   prewarmSend?(threadId: string): void;

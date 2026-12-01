@@ -2,16 +2,19 @@ import { dirname, join } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { T3Organizer } from "./organize.ts";
 import { T3Reader } from "./read.ts";
-import type { StartInput, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import { readFileSync } from "node:fs";
+import { type ModelSelection, sameSelection, type StartInput, type StartResult, type T3, type T3Health, type T3Message, type T3Request, type T3Run, type T3Thread, wantedSelection } from "./types.ts";
 
 export class RealT3 implements T3 {
   readonly reader: T3Reader;
   readonly cli: T3Cli;
   readonly organizer: T3Organizer;
+  private readonly settingsFile: string;
 
   constructor(opts: { db: string; bin: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number }) {
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
     this.cli = new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs });
+    this.settingsFile = join(dirname(opts.db), "settings.json");
     this.organizer = new T3Organizer({ cli: new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile: opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json") });
   }
 
@@ -83,15 +86,41 @@ export class RealT3 implements T3 {
     return this.reader.link(threadId);
   }
 
-  async startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }> {
-    const result = await this.cli.startThread(input);
+  defaultSelection(projectRoot: string): ModelSelection | null {
+    let project: ModelSelection | null = null;
+    try {
+      project = this.reader.projectDefaultSelection(projectRoot);
+    } catch {
+      return null;
+    }
+    if (project) return project;
+    try {
+      const settings = JSON.parse(readFileSync(this.settingsFile, "utf8")) as { defaultModelSelection?: ModelSelection | null };
+      return settings.defaultModelSelection ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async startThread(input: StartInput): Promise<StartResult> {
+    const wanted = wantedSelection(input);
+    const viaDefault = wanted !== null && sameSelection(wanted, this.defaultSelection(input.projectRoot));
+    const result = await this.cli.startThread(viaDefault ? { ...input, model: undefined, provider: undefined } : input);
+    let selectionError: string | undefined;
+    if (wanted) {
+      try {
+        await this.organizer.setModelSelection(result.threadId, wanted);
+      } catch (error) {
+        selectionError = (error as Error).message;
+      }
+    }
     let runId = result.runId;
     if (!runId) {
       try {
         runId = this.reader.latestRun(result.threadId)?.runId ?? "";
       } catch {}
     }
-    return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId) };
+    return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId), ...(selectionError ? { selectionError } : {}) };
   }
 
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {

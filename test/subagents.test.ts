@@ -68,6 +68,7 @@ describe("Subagents", () => {
     assert.equal(call.input.worktreeBase, "feature/x");
     assert.equal(call.input.branch, "crew/alpha/novyy-ekran-q1w2");
     assert.equal(call.input.model, "claude-opus-5-5");
+    assert.equal(call.input.effort, "xhigh");
     assert.equal(call.input.message, "# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\nСделай экран входа.\n");
     const row = app.store.sub(started.threadId)!;
     assert.equal(row.state, "active");
