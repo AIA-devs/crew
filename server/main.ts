@@ -17,6 +17,7 @@ import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
+import { Settler } from "./settler.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
@@ -240,7 +241,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs });
+  const settler = new Settler({ store, t3, clock });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
   const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake });

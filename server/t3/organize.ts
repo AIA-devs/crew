@@ -1,0 +1,129 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import WebSocket from "ws";
+import type { T3Cli } from "./cli.ts";
+
+export class T3OrganizeError extends Error {}
+
+type Session = { id: string; token: string; expiresAt: number };
+
+const RENEW_BEFORE_MS = 3_600_000;
+const SESSION_LABEL = "Crew";
+
+export class T3Organizer {
+  private readonly cli: T3Cli;
+  private readonly runtimeFile: string;
+  private readonly timeoutMs: number;
+  private readonly now: () => number;
+  private session: Session | null = null;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; now?: () => number }) {
+    this.cli = opts.cli;
+    this.runtimeFile = opts.runtimeFile;
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
+    this.now = opts.now ?? Date.now;
+  }
+
+  settle(threadId: string, expectedLatestRunId: string): Promise<void> {
+    return this.serial(() => this.dispatch({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
+  }
+
+  private serial<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(task, task);
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  private origin(): string {
+    let parsed: { origin?: unknown };
+    try {
+      parsed = JSON.parse(readFileSync(this.runtimeFile, "utf8"));
+    } catch (error) {
+      throw new T3OrganizeError(`T3 server is not running: ${(error as Error).message}`);
+    }
+    if (typeof parsed.origin !== "string" || !parsed.origin) throw new T3OrganizeError("T3 server runtime file has no origin");
+    return parsed.origin;
+  }
+
+  private async token(): Promise<string> {
+    const current = this.session;
+    if (current && current.expiresAt - this.now() > RENEW_BEFORE_MS) return current.token;
+    const issued = await this.cli.issueSession(SESSION_LABEL);
+    this.session = { id: issued.sessionId, token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
+    if (current) await this.cli.revokeSession(current.id).catch(() => {});
+    return issued.token;
+  }
+
+  private async ticket(origin: string): Promise<string> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const token = await this.token();
+      const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", origin), {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (response.status === 401 || response.status === 403) {
+        this.session = null;
+        continue;
+      }
+      if (!response.ok) throw new T3OrganizeError(`T3 refused a WebSocket ticket (HTTP ${response.status})`);
+      const body = (await response.json()) as { ticket?: unknown };
+      if (typeof body.ticket !== "string") throw new T3OrganizeError("T3 returned no WebSocket ticket");
+      return body.ticket;
+    }
+    throw new T3OrganizeError("T3 rejected Crew's session");
+  }
+
+  private async dispatch(command: Record<string, unknown>): Promise<void> {
+    const origin = this.origin();
+    const ticket = await this.ticket(origin);
+    const url = new URL("/ws", origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("orchestrationProtocol", "2");
+    url.searchParams.set("wsTicket", ticket);
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(url);
+      let done = false;
+      const finish = (error: Error | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        ws.removeAllListeners();
+        ws.on("error", () => {});
+        ws.terminate();
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new T3OrganizeError(`${command.type}: T3 did not answer in ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs);
+      ws.on("open", () => {
+        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: command, headers: [] }));
+      });
+      ws.on("message", (data: WebSocket.RawData) => {
+        let frame: any;
+        try {
+          frame = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        for (const message of Array.isArray(frame) ? frame : [frame]) {
+          if (message?._tag !== "Exit" || message.requestId !== "1") continue;
+          if (message.exit?._tag === "Success") finish(null);
+          else finish(new T3OrganizeError(`${command.type}: ${failureText(message.exit)}`));
+        }
+      });
+      ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(new T3OrganizeError(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));
+      ws.on("error", (error: Error) => finish(new T3OrganizeError(`T3 WebSocket: ${error.message}`)));
+      ws.on("close", () => finish(new T3OrganizeError(`${command.type}: T3 closed the connection without an answer`)));
+    });
+  }
+}
+
+function failureText(exit: any): string {
+  const causes = Array.isArray(exit?.cause) ? exit.cause : [exit?.cause];
+  for (const cause of causes) {
+    const message = cause?.error?.message ?? cause?.defect?.message ?? cause?.message;
+    if (typeof message === "string" && message) return message;
+  }
+  return JSON.stringify(exit ?? null).slice(0, 300);
+}

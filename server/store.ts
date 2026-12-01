@@ -215,6 +215,13 @@ export class Store {
     return row?.started_at ? String(row.started_at) : null;
   }
 
+  crewThreadIds(): string[] {
+    const rows = this.db
+      .prepare("SELECT current_thread_id AS id FROM agents WHERE current_thread_id IS NOT NULL UNION SELECT thread_id FROM agent_threads UNION SELECT thread_id FROM subagents")
+      .all();
+    return rows.map((row) => String(row.id));
+  }
+
   agentForThread(threadId: string): string | null {
     const current = this.db.prepare("SELECT id FROM agents WHERE current_thread_id = ?").get(threadId);
     if (current) return String(current.id);

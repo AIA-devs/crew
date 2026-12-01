@@ -36,7 +36,7 @@ export class T3Cli {
     this.timeoutMs = opts.timeoutMs ?? 90_000;
   }
 
-  run(args: string[], input: string): Promise<CliResult> {
+  run(args: string[], input: string, opts: { json?: boolean } = {}): Promise<CliResult> {
     const label = `t3 ${args.slice(0, 2).join(" ")}`;
     return new Promise<CliResult>((resolve, reject) => {
       let stdout = "";
@@ -78,7 +78,7 @@ export class T3Cli {
           return;
         }
         try {
-          const result = parseJson(stdout);
+          const result = opts.json === false ? {} : parseJson(stdout);
           settled = true;
           this.lastError = null;
           this.lastOkAt = new Date().toISOString();
@@ -112,6 +112,17 @@ export class T3Cli {
       runId: typeof result.runId === "string" ? result.runId : "",
       link: typeof result.link === "string" ? result.link : null,
     };
+  }
+
+  async issueSession(label: string): Promise<{ sessionId: string; token: string; expiresAt: string }> {
+    const result = await this.run(["auth", "session", "issue", "--ttl=1d", `--label=${label}`, "--scope=orchestration:read", "--scope=orchestration:operate", "--json"], "");
+    const { sessionId, token, expiresAt } = result;
+    if (typeof sessionId !== "string" || typeof token !== "string" || typeof expiresAt !== "string") throw new T3CliError("t3 auth session issue returned no session");
+    return { sessionId, token, expiresAt };
+  }
+
+  async revokeSession(sessionId: string): Promise<void> {
+    await this.run(["auth", "session", "revoke", sessionId], "", { json: false });
   }
 
   async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {

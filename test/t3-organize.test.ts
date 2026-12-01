@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { after, before, beforeEach, describe, test } from "node:test";
+import { WebSocketServer } from "ws";
+import { T3Cli } from "../server/t3/cli.ts";
+import { T3Organizer } from "../server/t3/organize.ts";
+import { tempDir } from "./helpers.ts";
+
+const dir = tempDir();
+const log = join(dir, "calls.jsonl");
+const bin = join(dir, "t3");
+const runtimeFile = join(dir, "server-runtime.json");
+
+writeFileSync(
+  bin,
+  `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const n = fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").length;
+if (args[0] === "auth" && args[2] === "issue") {
+  const expiresAt = new Date(Number(process.env.FAKE_NOW || Date.now()) + 86400000).toISOString();
+  process.stdout.write(JSON.stringify({ sessionId: "s" + n, method: "bearer-access-token", token: "tok" + n, expiresAt }));
+}
+`,
+);
+chmodSync(bin, 0o755);
+
+function cliCalls(): string[][] {
+  try {
+    return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
+type Seen = { bearer: string | null; query: Record<string, string>; request: any };
+
+let server: Server;
+let wss: WebSocketServer;
+let seen: Seen[] = [];
+let valid = new Set<string>();
+let answer: (request: any) => object | null = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { sequence: 7 } } });
+
+before(async () => {
+  wss = new WebSocketServer({ noServer: true });
+  server = createServer((req, res) => {
+    const bearer = req.headers.authorization?.replace(/^Bearer /, "") ?? null;
+    if (req.method === "POST" && req.url === "/api/auth/websocket-ticket/rpc") {
+      if (!bearer || !valid.has(bearer)) {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ticket: `ticket-for-${bearer}`, expiresAt: "x" }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    if (url.pathname !== "/ws" || !url.searchParams.get("wsTicket")?.startsWith("ticket-for-")) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("message", (data) => {
+        const request = JSON.parse(data.toString());
+        seen.push({ bearer: url.searchParams.get("wsTicket")!.slice("ticket-for-".length), query: Object.fromEntries(url.searchParams), request });
+        ws.send(JSON.stringify({ _tag: "Chunk", requestId: "0", values: [] }));
+        const reply = answer(request);
+        if (reply) ws.send(JSON.stringify(reply));
+      });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  writeFileSync(runtimeFile, JSON.stringify({ origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }));
+});
+
+after(async () => {
+  wss.close();
+  await new Promise((resolve) => server.close(resolve));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  rmSync(log, { force: true });
+  seen = [];
+  valid = new Set(["tok1", "tok2", "tok3"]);
+  answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { sequence: 7 } } });
+});
+
+describe("T3Organizer settles a thread through T3's own command API", () => {
+  test("it issues one Crew session, then dispatches thread.settle with the expected run over the WebSocket", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await organizer.settle("mcp:abc", "run:thread:mcp%3Aabc:ordinal:4");
+    await organizer.settle("mcp:def", "run:thread:mcp%3Adef:ordinal:1");
+    assert.deepEqual(cliCalls(), [["auth", "session", "issue", "--ttl=1d", "--label=Crew", "--scope=orchestration:read", "--scope=orchestration:operate", "--json"]]);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0]!.bearer, "tok1");
+    assert.equal(seen[0]!.query.orchestrationProtocol, "2");
+    assert.equal(seen[0]!.request._tag, "Request");
+    assert.equal(seen[0]!.request.tag, "orchestration.dispatchCommand");
+    const { commandId, ...command } = seen[0]!.request.payload;
+    assert.match(commandId, /^crew:settle:/);
+    assert.deepEqual(command, { type: "thread.settle", threadId: "mcp:abc", expectedLatestRunId: "run:thread:mcp%3Aabc:ordinal:4" });
+    assert.notEqual(seen[1]!.request.payload.commandId, commandId);
+  });
+
+  test("T3's refusal comes back as the error message", async () => {
+    answer = () => ({
+      _tag: "Exit",
+      requestId: "1",
+      exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "OrchestrationV2DispatchCommandError", message: "Thread x is still running. Stop it before settling." } }] },
+    });
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await assert.rejects(organizer.settle("x", "r"), /thread\.settle: Thread x is still running/);
+  });
+
+  test("a session T3 no longer accepts is replaced", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await organizer.settle("a", "r");
+    valid.delete("tok1");
+    await organizer.settle("b", "r");
+    assert.equal(seen[1]!.bearer, "tok2");
+    assert.equal(cliCalls().filter((args) => args[2] === "issue").length, 2);
+  });
+
+  test("a session near its expiry is renewed and the old one revoked", async () => {
+    let now = Date.now();
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, now: () => now });
+    await organizer.settle("a", "r");
+    now += 23.5 * 3_600_000;
+    await organizer.settle("b", "r");
+    assert.deepEqual(cliCalls().map((args) => args.slice(0, 3).concat(args[2] === "revoke" ? [args[3]!] : [])), [
+      ["auth", "session", "issue"],
+      ["auth", "session", "issue"],
+      ["auth", "session", "revoke", "s1"],
+    ]);
+    assert.equal(seen[1]!.bearer, "tok2");
+  });
+
+  test("no answer times out instead of hanging Crew", async () => {
+    answer = () => null;
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await assert.rejects(organizer.settle("a", "r"), /did not answer/);
+  });
+
+  test("T3 not running is a clear error", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile: join(dir, "missing.json") });
+    await assert.rejects(organizer.settle("a", "r"), /T3 server is not running/);
+  });
+});

@@ -19,6 +19,7 @@ export class FakeT3 implements T3 {
   readonly cacheExpiry = new Map<string, string | null>();
   cacheTtlMs = 3_600_000;
   readonly calls: FakeCall[] = [];
+  readonly settles: { threadId: string; runId: string; error: string | null }[] = [];
   readonly environmentId = "fake-env";
   autoReply: ((threadId: string, userText: string) => string | null) | null = null;
   autoReplyDelayMs = 1000;
@@ -190,12 +191,28 @@ export class FakeT3 implements T3 {
     if (thread.archivedAt) throw new Error(`t3 thread send failed (exit 1): thread ${threadId} is archived`);
     const busy = this.activeRun(threadId) !== null;
     const runId = this.enqueueRun(threadId, message);
+    thread.settled = null;
     if (this.failAfterSend) {
       const error = this.failAfterSend;
       this.failAfterSend = null;
       throw new Error(error);
     }
     return { runId, delivery: busy ? "queued" : "started" };
+  }
+
+  async settle(threadId: string, expectedLatestRunId: string): Promise<void> {
+    const thread = this.threads.get(threadId);
+    const runs = this.runList.get(threadId) ?? [];
+    const latest = runs[runs.length - 1];
+    const error = !thread || thread.deletedAt ? `Thread ${threadId} not found` : thread.archivedAt ? `Thread ${threadId} is archived.` : latest?.runId !== expectedLatestRunId ? "The thread received another run before settlement." : this.activeRun(threadId) ? `Thread ${threadId} is still running. Stop it before settling.` : this.requests.some((r) => r.threadId === threadId && r.status === "pending") ? `Thread ${threadId} is waiting on an approval or question. Answer it before settling.` : null;
+    this.settles.push({ threadId, runId: expectedLatestRunId, error });
+    if (error) throw new Error(`thread.settle: ${error}`);
+    thread!.settled = "settled";
+  }
+
+  unsettle(threadId: string): void {
+    const thread = this.threads.get(threadId);
+    if (thread) thread.settled = "active";
   }
 
   health(): T3Health {
@@ -221,6 +238,8 @@ export class FakeT3 implements T3 {
       createdAt: this.iso(),
       archivedAt: null,
       deletedAt: null,
+      settled: null,
+      limitAutoResume: false,
       projectRoot,
     });
     this.runList.set(threadId, []);

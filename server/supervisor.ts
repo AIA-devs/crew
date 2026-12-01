@@ -30,6 +30,7 @@ export type SupervisorDeps = {
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
   subs?: { pump(agentId: string): Promise<void> };
+  settler?: { kick(): Promise<void> };
 };
 
 export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
@@ -203,6 +204,9 @@ export class Supervisor {
       }
     }
     this.setDb(readError === null, readError);
+    if (scanned && readError === null && this.deps.settler) {
+      this.deps.settler.kick().catch((error) => note(error, null, null));
+    }
     for (const agent of this.deps.agents.list) {
       try {
         this.pushAgent(agent.id);

@@ -103,6 +103,8 @@ export class T3Reader {
       createdAt: String(row.created_at ?? ""),
       archivedAt: str(row.archived_at),
       deletedAt: str(row.deleted_at),
+      settled: payload.settledOverride === "settled" || payload.settledOverride === "active" ? payload.settledOverride : null,
+      limitAutoResume: payload.limitRecovery?.autoResume === true,
     };
   }
 

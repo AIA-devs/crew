@@ -28,8 +28,9 @@ function build(): void {
   const thread = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?)");
   thread.run("t1", "p1", "Crew · HeartBit", "2026-12-01T09:59:00.000Z", null, null, JSON.stringify({ modelSelection: { model: "claude-opus-5-5" }, worktreePath: "/wt/x", branch: "crew/heartbit/x-ab12" }));
   thread.run("t2", "p1", "Archived one", "2026-12-01T09:00:00.000Z", "2026-12-01T09:30:00.000Z", null, "{}");
-  thread.run("t3", "p1", "Crew · HeartBit", "2026-11-30T09:00:00.000Z", null, null, "{}");
+  thread.run("t3", "p1", "Crew · HeartBit", "2026-11-30T09:00:00.000Z", null, null, JSON.stringify({ settledOverride: "settled", settledAt: "2026-11-30T10:00:00.000Z" }));
   thread.run("t4", "p1", "Deleted one", "2026-12-01T09:00:00.000Z", null, "2026-12-01T09:40:00.000Z", "{}");
+  thread.run("t5", "p1", "Kept open", "2026-12-01T09:00:00.000Z", null, null, JSON.stringify({ settledOverride: "active", limitRecovery: { runId: "rx", resetAt: "2026-12-01T12:00:00.000Z", autoResume: true } }));
   const run = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, '{}')");
   run.run("r1", "t1", 1, "completed", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z");
   run.run("r2", "t1", 2, "interrupted", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z");
@@ -76,7 +77,12 @@ describe("T3Reader on a fixture database", () => {
       createdAt: "2026-12-01T09:59:00.000Z",
       archivedAt: null,
       deletedAt: null,
+      settled: null,
+      limitAutoResume: false,
     });
+    assert.equal(reader.thread("t3")!.settled, "settled");
+    assert.equal(reader.thread("t5")!.settled, "active");
+    assert.equal(reader.thread("t5")!.limitAutoResume, true);
     assert.equal(reader.thread("t2")!.archivedAt, "2026-12-01T09:30:00.000Z");
     assert.equal(reader.thread("t4")!.deletedAt, "2026-12-01T09:40:00.000Z");
     assert.equal(reader.thread("missing"), null);

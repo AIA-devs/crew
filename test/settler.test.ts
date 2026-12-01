@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { after, beforeEach, describe, test } from "node:test";
+import { INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
+import { Store } from "../server/store.ts";
+import { FakeT3 } from "../server/t3/fake.ts";
+import { boot, Clock, makeApp, tempDir, waitFor } from "./helpers.ts";
+
+const dir = tempDir();
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("Settler keeps Crew's T3 threads settled", () => {
+  let clock: Clock;
+  let t3: FakeT3;
+  let store: Store;
+  let settler: Settler;
+  let n = 0;
+
+  beforeEach(() => {
+    clock = new Clock();
+    t3 = new FakeT3({ now: clock.now });
+    store = new Store(join(dir, `crew-${(n += 1)}.sqlite`), clock.now);
+    settler = new Settler({ store, t3, clock: clock.now });
+  });
+
+  function sub(title: string, state: "active" | "done" = "active"): string {
+    const threadId = t3.createThread({ title });
+    store.addSub({ thread_id: threadId, agent_id: "alpha", title, project_root: "/p", branch: null, link: t3.link(threadId), model: "claude-opus-5-5", state });
+    return threadId;
+  }
+
+  test("a finished turn is settled, a new message unsettles, and the next finished turn is settled again", async () => {
+    const id = sub("Fix the tests");
+    await t3.send(id, "brief");
+    await settler.kick();
+    assert.equal(t3.settles.length, 0);
+    assert.equal(t3.thread(id)!.settled, null);
+    const first = t3.reply(id, "done");
+    await settler.kick();
+    assert.deepEqual(t3.settles, [{ threadId: id, runId: first, error: null }]);
+    assert.equal(t3.thread(id)!.settled, "settled");
+    await settler.kick();
+    assert.equal(t3.settles.length, 1);
+    await t3.send(id, "one more thing");
+    assert.equal(t3.thread(id)!.settled, null);
+    await settler.kick();
+    assert.equal(t3.settles.length, 1);
+    const second = t3.reply(id, "done again");
+    await settler.kick();
+    assert.equal(t3.settles[1]!.runId, second);
+    assert.equal(t3.thread(id)!.settled, "settled");
+  });
+
+  test("super agent threads, current and past, and sub-agents in every state are covered", async () => {
+    store.ensureAgent("alpha", "Alpha");
+    const current = t3.createThread({ title: "Alpha · Crew" });
+    const past = t3.createThread({ title: "Alpha · Crew" });
+    store.updateAgent("alpha", { current_thread_id: current });
+    store.addAgentThread(past, "alpha", "first");
+    store.endAgentThread(past, "replaced");
+    const done = sub("Finished", "done");
+    for (const id of [current, past, done]) {
+      await t3.send(id, "x");
+      t3.reply(id, "ok");
+    }
+    await settler.kick();
+    assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([current, past, done]));
+  });
+
+  test("a thread Andrei kept open, an archived one, or one waiting on a T3 prompt is left alone", async () => {
+    const kept = sub("Kept");
+    const archived = sub("Archived");
+    const blocked = sub("Blocked");
+    for (const id of [kept, archived, blocked]) {
+      await t3.send(id, "x");
+      t3.reply(id, "ok");
+    }
+    t3.unsettle(kept);
+    t3.archive(archived);
+    t3.addRequest(blocked, "user_input", {});
+    await settler.kick();
+    assert.deepEqual(t3.settles, []);
+  });
+
+  test("a usage-limit failure that T3 resumes by itself stays; other failures and cancels are settled", async () => {
+    const limited = sub("Limited");
+    const failed = sub("Failed");
+    const cancelled = sub("Cancelled");
+    for (const id of [limited, failed, cancelled]) await t3.send(id, "x");
+    t3.reply(limited, null, "failed");
+    t3.reply(failed, null, "failed");
+    t3.reply(cancelled, null, "cancelled");
+    t3.threads.get(limited)!.limitAutoResume = true;
+    await settler.kick();
+    assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([failed, cancelled]));
+  });
+
+  test("an interrupted run waits so a resume can happen first", async () => {
+    const id = sub("Interrupted");
+    await t3.send(id, "x");
+    t3.interrupt(id);
+    await settler.kick();
+    assert.equal(t3.settles.length, 0);
+    clock.advance(INTERRUPTED_GRACE_MS);
+    await settler.kick();
+    assert.equal(t3.settles.length, 1);
+  });
+
+  test("a refused settle is logged once and retried after the back-off", async () => {
+    const id = sub("Refused");
+    await t3.send(id, "x");
+    t3.reply(id, "ok");
+    const real = t3.settle.bind(t3);
+    t3.settle = async () => {
+      throw new Error("thread.settle: T3 is restarting");
+    };
+    await settler.kick();
+    await settler.kick();
+    assert.equal(store.events("settle-error").length, 1);
+    assert.equal(store.events("settle-error")[0]!.agentId, "alpha");
+    t3.settle = real;
+    clock.advance(SETTLE_RETRY_MS);
+    await settler.kick();
+    assert.equal(t3.thread(id)!.settled, "settled");
+  });
+});
+
+describe("Crew's poll settles threads", () => {
+  test("a super agent's finished turn is settled by the next poll", async () => {
+    const app = makeApp();
+    try {
+      const { alpha } = await boot(app);
+      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
+      await app.agents.sendToAgent("alpha", "[Andrei · text]\nещё", "andrei-text");
+      assert.equal(app.fake.thread(alpha)!.settled, null);
+      app.fake.reply(alpha, "[[topic: general]]\nок");
+      await app.supervisor.poll();
+      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
+    } finally {
+      await app.cleanup();
+    }
+  });
+});

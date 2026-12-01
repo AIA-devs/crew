@@ -15,6 +15,8 @@ export type T3Thread = {
   createdAt: string;
   archivedAt: string | null;
   deletedAt: string | null;
+  settled: "settled" | "active" | null;
+  limitAutoResume: boolean;
 };
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
@@ -41,6 +43,7 @@ export interface T3 {
   link(threadId: string): string;
   startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
+  settle(threadId: string, expectedLatestRunId: string): Promise<void>;
   health(): T3Health;
   close(): void;
 }

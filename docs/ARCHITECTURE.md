@@ -48,12 +48,14 @@ server/config.ts          env and paths
 server/store.ts           Crew database
 server/t3/read.ts         read-only queries on T3's database
 server/t3/cli.ts          T3 CLI wrapper
+server/t3/organize.ts     settles a thread through T3's own command API (section 4.1)
 server/t3/fake.ts         in-memory fake T3 (same interface) for tests and UI development
 server/agents.ts          super agent registry, folders, outbox delivery, bootstrap, drops and keep-alive
 server/context.ts         the pure decision: keep-alive, checkpoint, prepare or drop
 server/protocol.ts        header time stamps, the topic line, Crew's own messages
 server/subagents.ts       sub-agent start, send, list
 server/supervisor.ts      polling loop: run completion, forwarding, statuses
+server/settler.ts         keeps Crew's T3 threads settled (section 10, step 8)
 server/watchdog.ts        30-minute health pass
 server/api.ts             HTTP API used by the `crew` CLI
 server/ws.ts              browser WebSocket protocol
@@ -127,7 +129,7 @@ One interface, two implementations (`server/t3/read.ts` + `server/t3/cli.ts` com
 type RunStatus = "queued" | "starting" | "running" | "completed" | "failed" | "interrupted" | "cancelled" | "rolled_back" | string;
 type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
 type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean };
-type T3Thread = { threadId: string; projectId: string; title: string; model: string; worktreePath: string | null; branch: string | null; link: string };
+type T3Thread = { threadId: string; projectId: string; title: string; model: string; worktreePath: string | null; branch: string | null; link: string; settled: "settled" | "active" | null; limitAutoResume: boolean };
 interface T3 {
   thread(threadId: string): T3Thread | null;
   runs(threadId: string, afterOrdinal?: number): T3Run[];
@@ -141,6 +143,7 @@ interface T3 {
   projectIdForRoot(root: string): string | null;
   startThread(input: { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string }): Promise<{ threadId: string; runId: string; link: string }>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
+  settle(threadId: string, expectedLatestRunId: string): Promise<void>;
 }
 ```
 
@@ -155,8 +158,18 @@ Facts verified on claude-box on 2026-12-01 (T3 0.1.10):
 - Threads started this way run Claude Opus 5.5 with effort `xhigh` and runtime mode `full-access` by default. Model slugs: `claude-opus-5-5`, `claude-fable-5-2`.
 - CLAUDE.md `@imports` of files outside the project are not loaded in T3 threads, which is why rules are delivered in the bootstrap message.
 - Inside a T3 thread the env var `T3CODE_THREAD_ID` holds the thread id, and `~/.local/bin` is on `PATH`.
-- `cacheExpiresAt()` returns `tokenUsage.promptCacheExpiresAt` of the thread's latest provider turn (the cache lifetime is one hour, `promptCacheTtlMs` 3 600 000). T3 stops a thread's Claude process after 30 idle minutes; the next message restarts it and the cache survives. An archived thread rejects `t3 thread send`; T3 0.1.10 has no CLI command for archiving.
+- `cacheExpiresAt()` returns `tokenUsage.promptCacheExpiresAt` of the thread's latest provider turn (the cache lifetime is one hour, `promptCacheTtlMs` 3 600 000). T3 stops a thread's Claude process after 30 idle minutes; the next message restarts it and the cache survives. An archived thread rejects `t3 thread send`; T3 0.1.10 has no CLI command for archiving or settling (section 4.1).
 - Implementation extras used by Crew: `thread()` also returns `createdAt`, `archivedAt`, `deletedAt`; `runUserText(runId)`, `runActivity(runId)` (newest reasoning or assistant turn item of a run), `interruptReason(runId)`, `findThread({ projectRoot, title, since })`.
+
+### 4.1 Settling threads
+
+Settled threads leave the active part of T3's thread list, so Crew settles its own threads after every turn; it never archives a thread that is still in use. Facts verified on claude-box on 2026-12-01 (T3 0.1.10):
+
+- A thread's `payload_json` has `settledOverride` (`"settled"`, `"active"` after an un-settle in T3, or `null`), `settledAt` and `limitRecovery { autoResume }`. `T3Thread.settled` and `T3Thread.limitAutoResume` read them.
+- Every new message (including `t3 thread send`) sets `settledOverride` back to `null` and wakes a snoozed thread, so a thread shows up again while it works. T3 refuses `thread.settle` while a run is preparing, starting, running, waiting or queued, or a non-message request is pending. With `expectedLatestRunId` it also refuses when another run arrived since: Crew passes the run it saw, so a settle never hides a newer message.
+- Settling stops PR watches, turns off usage-limit auto-resume and blocks T3's restart continuation; it runs project scripts with `runOnSettle` and closes terminals with `stopOnSettle` (no project has either), and lets storage cleanup remove worktrees of settled threads when `storageCleanup.worktreeSettledAfterDays` is set (it is not). Sub-agent threads of a sub-agent (`delegate_task`, native sub-agents) are not in T3's list anyway.
+- The CLI has no settle command, and the HTTP MCP endpoint (`/mcp`) refuses `t3_thread_organize` on full-access threads for a session issued with `t3 auth session issue` (its runtime-mode ceiling is `approval-required`). What works is the command API T3's own UI uses: `T3Organizer` issues a bearer session once (`t3 auth session issue --ttl=1d --label=Crew --scope=orchestration:read --scope=orchestration:operate --json`, renewed an hour before it expires and the old one revoked; it lives only in Crew's memory, so a restart leaves the old one to expire within a day), takes a ticket with `POST /api/auth/websocket-ticket/rpc` (bearer), opens `ws://<origin>/ws?orchestrationProtocol=2&wsTicket=<ticket>` (origin from `server-runtime.json` next to the database), sends `{"_tag":"Request","id":"1","tag":"orchestration.dispatchCommand","payload":{"type":"thread.settle","commandId":"crew:settle:<uuid>","threadId":…,"expectedLatestRunId":…},"headers":[]}` and waits up to 15 s for `{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success"|"Failure",…}}`. A 401 on the ticket replaces the session once. Requests are serialized.
+- The fake T3 has `settle()` with the same refusals and `unsettle()`; `send()` resets `settled` to `null`.
 
 The fake T3 keeps threads, runs and messages in memory, accepts `startThread`/`send`, and lets tests script replies: `fake.reply(threadId, text, status?)` completes the oldest active run with that final text; `fake.autoReply = (threadId, userText) => string | null` answers automatically after a short delay. In `CREW_T3=fake` mode the server uses it with an autoReply that echoes a plausible answer, so the UI can be developed without Claude.
 
@@ -319,6 +332,7 @@ Every `pollMs`:
 5. Section 8.2 and 8.3 (drops, checkpoints, keep-alive) for every agent, after its runs are handled.
 6. **Sub-agent cap.** A sub-agent is running while its latest T3 run is not terminal. Per agent: queued `send` rows whose target is running are delivered at once; then, while fewer than three are running, the oldest executable row is executed: a `start` starts the thread (the placeholder row takes the real thread id, its alias keeps the placeholder), a `send` delivers every queued `send` row for that sub-agent as one message, in order, separated by blank lines.
 7. Update view state (agent status, sub-agent run status, activity line = first line of the newest reasoning or assistant turn item of the active run, context tokens) and broadcast changes over the WebSocket.
+8. **Settling.** After a poll without read errors, the settler runs in the background (one pass at a time). Its threads are every super agent's current thread, every thread in `agent_threads` and every sub-agent in any state. A thread is settled with `t3.settle(threadId, latestRunId)` when it is not archived, deleted or missing, its `settled` is `null` (`"active"` means Andrei un-settled it in T3: left alone until the next message, which resets it to `null`), it has no pending T3 request, and its latest run is `completed`, `cancelled`, `rolled_back`, `failed` (unless T3 will resume a usage-limit failure by itself, `limitAutoResume`), or `interrupted` for at least 10 minutes (so T3's and Crew's own resume come first). One attempt per run; a refused one is logged as `settle-error` and retried after 5 minutes. Archived and deleted threads are skipped until Crew restarts.
 
 On startup the supervisor marks every already-terminal run as processed **except** runs that ended after the last time Crew was running (store `events` row `kind = "heartbeat"` every minute and use the last one) or after this process started, so a restart neither replays history nor loses what happened while Crew was down.
 
