@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 
 export type LeftPanel = "open" | "rail" | "hidden";
 export type RightPanel = "open" | "hidden";
@@ -35,11 +36,14 @@ export function setPrefs(patch: Partial<Prefs>): void {
   } catch {
     void 0;
   }
-  if (themeChanged) applyTheme(true);
-  for (const fn of listeners) fn();
+  const notify = () => {
+    for (const fn of listeners) fn();
+  };
+  if (themeChanged) applyTheme(true, notify);
+  else notify();
 }
 
-export function usePrefs(): Prefs {
+export function usePref<K extends keyof Prefs>(key: K): Prefs[K] {
   return useSyncExternalStore(
     (fn) => {
       listeners.add(fn);
@@ -47,7 +51,7 @@ export function usePrefs(): Prefs {
         listeners.delete(fn);
       };
     },
-    () => prefs
+    () => prefs[key]
   );
 }
 
@@ -58,17 +62,34 @@ export function resolvedTheme(): "light" | "dark" {
   return darkQuery?.matches ? "dark" : "light";
 }
 
-let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => unknown };
 
-export function applyTheme(animate: boolean): void {
+export function applyTheme(animate: boolean, also?: () => void): void {
   const root = document.documentElement;
   const theme = resolvedTheme();
-  if (root.dataset.theme === theme) return;
-  if (animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    root.classList.add("theme-fade");
-    if (fadeTimer) clearTimeout(fadeTimer);
-    fadeTimer = setTimeout(() => root.classList.remove("theme-fade"), 320);
+  if (root.dataset.theme === theme) {
+    also?.();
+    return;
   }
+  const run = () =>
+    flushSync(() => {
+      setTheme(theme);
+      also?.();
+    });
+  const doc = document as ViewTransitionDocument;
+  if (animate && doc.startViewTransition && document.visibilityState === "visible" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    try {
+      doc.startViewTransition(run);
+      return;
+    } catch {
+      void 0;
+    }
+  }
+  run();
+}
+
+function setTheme(theme: "light" | "dark"): void {
+  const root = document.documentElement;
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');

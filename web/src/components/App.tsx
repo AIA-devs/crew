@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
 import { chime, closeNotification, notify } from "../notify.ts";
-import { setPrefs, usePrefs } from "../prefs.ts";
+import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
 import { toast, useToasts } from "../toast.ts";
 import type { Message } from "../types.ts";
@@ -125,7 +125,8 @@ function Banner({ level, text, inert }: { level: "info" | "error"; text: string;
 export function App() {
   const state = useSyncExternalStore(client.subscribe, client.getState);
   const session = useSyncExternalStore(calls.subscribe, calls.getState);
-  const prefs = usePrefs();
+  const prefLeft = usePref("left");
+  const prefRight = usePref("right");
   const narrow = useMedia("(max-width: 760px)");
   const docked = useMedia("(min-width: 1100px)");
   const attention = useAttention();
@@ -155,8 +156,11 @@ export function App() {
   }, [state.ready, narrow, route.id, route.info, selectedId, select]);
 
   const sessionKey = session ? `${session.agentId}:${session.since}` : null;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
   useEffect(() => {
     setMinimized(false);
+    if (session && session.agentId !== selectedRef.current) select(session.agentId);
   }, [sessionKey]);
 
   const viewRef = useRef({ id: selectedId, view, attention });
@@ -266,8 +270,8 @@ export function App() {
   const modal = stageOpen || (!!incoming && narrow);
   const bannerParts = state.banner ? splitBanner(state.banner.text) : { call: [], other: [] };
   const topBanner = state.banner && bannerParts.other.length ? { level: state.banner.level, text: bannerParts.other.join(" · ") } : null;
-  const left = narrow ? "open" : prefs.left;
-  const right = narrow ? "hidden" : prefs.right;
+  const left = narrow ? "open" : prefLeft;
+  const right = narrow ? "hidden" : prefRight;
   const ringingIds = useMemo(() => new Set(ringing.map((c) => c.agentId)), [ringing]);
 
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -331,7 +335,7 @@ export function App() {
       onBack={back}
       onInfo={() => select(selected.id, true)}
       onShowLeft={() => setPrefs({ left: "open" })}
-      onToggleRight={() => setPrefs({ right: prefs.right === "open" ? "hidden" : "open" })}
+      onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
       onSend={(text) => {
         client.sendText(selected.id, text);
         bump();

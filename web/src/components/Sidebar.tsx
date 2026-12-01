@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { ConnState } from "../client.ts";
-import { setPrefs, usePrefs, type LeftPanel, type Theme } from "../prefs.ts";
+import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { duration, listTime } from "../time.ts";
 import type { AgentView, Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
@@ -187,17 +188,47 @@ const THEMES: { value: Theme; label: string; icon: ReactNode }[] = [
   { value: "dark", label: "Dark", icon: <MoonIcon size={15} /> }
 ];
 
+type Placement = "above" | "right" | "below";
+
+function placeMenu(button: HTMLElement): { placement: Placement; style: CSSProperties } {
+  const r = button.getBoundingClientRect();
+  const gap = 8;
+  if (button.closest(".sidebar-rail")) return { placement: "right", style: { left: r.right + gap + 4, bottom: Math.max(gap, window.innerHeight - r.bottom) } };
+  if (button.closest(".phone-top")) return { placement: "below", style: { top: r.bottom + 6, right: Math.max(gap, window.innerWidth - r.right) } };
+  return { placement: "above", style: { bottom: window.innerHeight - r.top + gap, right: Math.max(gap, window.innerWidth - r.right) } };
+}
+
 export function SettingsButton({ className }: { className?: string }) {
-  const prefs = usePrefs();
+  const theme = usePref("theme");
   const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<{ placement: Placement; style: CSSProperties } | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !button.current) {
+      setPlace(null);
+      return;
+    }
+    const update = () => button.current && setPlace(placeMenu(button.current));
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (box.current?.contains(t) || menu.current?.contains(t)) return;
+      setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("keydown", key);
@@ -206,26 +237,30 @@ export function SettingsButton({ className }: { className?: string }) {
       document.removeEventListener("keydown", key);
     };
   }, [open]);
+
   return (
     <div className={cls("settings", open && "is-open", className)} ref={box}>
-      <button type="button" className="icon-btn" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="dialog" aria-label="Settings" title="Settings">
+      <button type="button" ref={button} className="icon-btn" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="dialog" aria-label="Settings" title="Settings">
         <SettingsIcon size={18} />
       </button>
-      {open && (
-        <div className="settings-menu" role="dialog" aria-label="Settings">
-          <div className="settings-group">
-            <span className="settings-label">Theme</span>
-            <div className="segmented" role="radiogroup" aria-label="Theme">
-              {THEMES.map((t) => (
-                <button key={t.value} type="button" role="radio" aria-checked={prefs.theme === t.value} className={cls(prefs.theme === t.value && "is-on")} onClick={() => setPrefs({ theme: t.value })}>
-                  {t.icon}
-                  {t.label}
-                </button>
-              ))}
+      {open &&
+        place &&
+        createPortal(
+          <div ref={menu} className={cls("settings-menu", `from-${place.placement}`)} style={place.style} role="dialog" aria-label="Settings">
+            <div className="settings-group">
+              <span className="settings-label">Theme</span>
+              <div className="segmented" role="radiogroup" aria-label="Theme">
+                {THEMES.map((t) => (
+                  <button key={t.value} type="button" role="radio" aria-checked={theme === t.value} className={cls(theme === t.value && "is-on")} onClick={() => setPrefs({ theme: t.value })}>
+                    {t.icon}
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -60,11 +60,14 @@ export function QuestionCard({
   const answered = b.status === "answered";
   const failed = !!pending?.failed && !answered;
   const busy = !!pending && !pending.failed && !answered;
-  const picked = busy && pending?.kind === "answer" ? pending.text : null;
+  const [choice, setChoice] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const lastSending = useRef<string | null>(null);
   const options = (b.options ?? []).filter((o) => typeof o === "string" && o.trim() && !(b.recommendation && duplicatesYes(o, b.recommendation)));
   const questionText = truncate(plainText(b.question ?? ""), 120);
   const [view, setView] = useState<View>(answered ? "answered" : "open");
   const clickedAt = useRef(0);
+  const picked = failed ? null : (choice ?? (answered ? (isYesAnswer(b.answer) ? "yes" : (b.answer ?? "").trim()) : null));
   const bodies = useRef<HTMLDivElement>(null);
   const full = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLDivElement>(null);
@@ -80,10 +83,21 @@ export function QuestionCard({
       setView("answered");
       return;
     }
-    const wait = Math.max(0, clickedAt.current + 420 - Date.now());
+    const wait = Math.max(0, clickedAt.current + 600 - Date.now());
     const t = setTimeout(() => setView("closing"), wait);
     return () => clearTimeout(t);
   }, [answered]);
+
+  useEffect(() => {
+    if (failed) setChoice(null);
+  }, [failed]);
+
+  useEffect(() => {
+    setSlow(false);
+    if (!pending || pending.failed || pending.ackedAt !== null) return;
+    const t = setTimeout(() => setSlow(true), 1500);
+    return () => clearTimeout(t);
+  }, [pending?.clientId, pending?.ackedAt, pending?.failed]);
 
   useLayoutEffect(() => {
     const box = bodies.current;
@@ -109,8 +123,9 @@ export function QuestionCard({
   }, [typing]);
 
   const answer = (value: string) => {
-    if (busy) return;
+    if (busy || answered) return;
     clickedAt.current = Date.now();
+    setChoice(value);
     onAnswer(value);
   };
 
@@ -135,6 +150,11 @@ export function QuestionCard({
   const answerLabel = yesAnswer ? "Yes" : (b.answer ?? "").trim();
   const note = yesAnswer && b.recommendation ? plainText(b.recommendation) : "";
   const hasText = text.trim().length > 0;
+  const locked = busy || !!mine || view !== "open" || answered;
+  const sendingNow = busy && pending && (pending.kind === "voice" || !online || slow) ? pendingText(pending, online) : null;
+  if (sendingNow) lastSending.current = sendingNow;
+  else if (!answered) lastSending.current = null;
+  const sending = sendingNow ?? (answered && view !== "answered" ? lastSending.current : null);
 
   return (
     <article
@@ -165,8 +185,8 @@ export function QuestionCard({
                 </div>
                 <button
                   type="button"
-                  className={cls("btn-yes", (picked === "yes" || (view === "closing" && yesAnswer)) && "is-done")}
-                  disabled={busy || !!mine || view !== "open"}
+                  className={cls("btn-yes", picked === "yes" && "is-done")}
+                  disabled={locked}
                   onClick={() => answer("yes")}
                   aria-label={`Yes — ${questionText}`}
                   title="Yes, as recommended"
@@ -180,51 +200,50 @@ export function QuestionCard({
             )}
             <div className="qcard-options" role="group" aria-label="Options">
               {options.map((o) => (
-                <button key={o} type="button" className={cls("btn-option", picked === o && "is-chosen")} disabled={busy || !!mine || view !== "open"} onClick={() => answer(o)}>
+                <button key={o} type="button" className={cls("btn-option", picked === o && "is-chosen")} disabled={locked} onClick={() => answer(o)}>
                   {o}
                 </button>
               ))}
-              <button type="button" className={cls("btn-option chip", "chip-voice")} onClick={startRec} disabled={busy || !!session || !!mine || view !== "open"}>
+              <button type="button" className={cls("btn-option chip", "chip-voice")} onClick={startRec} disabled={locked || !!session}>
                 <MicIcon size={15} />
                 Voice
               </button>
-              <button type="button" className={cls("btn-option chip", "chip-type", typing && "is-on")} onClick={() => setTyping((v) => !v)} disabled={busy || !!mine || view !== "open"} aria-expanded={typing}>
+              <button type="button" className={cls("btn-option chip", "chip-type", typing && "is-on")} onClick={() => setTyping((v) => !v)} disabled={locked} aria-expanded={typing}>
                 Type a reply
               </button>
             </div>
-            {view === "open" &&
-              (mine ? (
-                <div className="qcard-recording recording" role="status">
-                  <button type="button" className="round-btn cancel-btn" onClick={() => recorder.cancel(owner)} aria-label="Cancel the voice answer" title="Cancel">
-                    <CloseIcon size={16} />
+            {mine && view === "open" ? (
+              <div className="qcard-recording recording" role="status">
+                <button type="button" className="round-btn cancel-btn" onClick={() => recorder.cancel(owner)} aria-label="Cancel the voice answer" title="Cancel">
+                  <CloseIcon size={16} />
+                </button>
+                <span className="rec-dot" aria-hidden="true" />
+                <RecTimer since={mine.since} />
+                {mine.since === null ? <span className="rec-hint">Turning on the microphone…</span> : <LevelBars active count={60} />}
+                <button type="button" className="round-btn send-btn" onClick={() => void stopRec()} disabled={mine.since === null} aria-label="Send voice answer" title="Send voice answer">
+                  <ArrowUpIcon size={18} />
+                </button>
+              </div>
+            ) : (
+              <form
+                className={cls("qcard-free", typing && "is-typing", hasText && "has-text")}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitText();
+                }}
+              >
+                <input ref={input} type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Reply in your own words" aria-label="Reply in your own words" disabled={locked} />
+                <span className="swap">
+                  <button type="button" className="round-btn mic-btn" onClick={startRec} disabled={locked || !!session} aria-label="Answer by voice" title="Answer by voice" tabIndex={hasText ? -1 : 0}>
+                    <MicIcon size={18} />
                   </button>
-                  <span className="rec-dot" aria-hidden="true" />
-                  <RecTimer since={mine.since} />
-                  {mine.since === null ? <span className="rec-hint">Turning on the microphone…</span> : <LevelBars active count={60} />}
-                  <button type="button" className="round-btn send-btn" onClick={() => void stopRec()} disabled={mine.since === null} aria-label="Send voice answer" title="Send voice answer">
-                    <ArrowUpIcon size={18} />
+                  <button type="submit" className="round-btn send-btn" disabled={locked || !hasText} aria-label="Send reply" title="Send reply" tabIndex={hasText ? 0 : -1}>
+                    <ArrowUpIcon size={16} />
                   </button>
-                </div>
-              ) : (
-                <form
-                  className={cls("qcard-free", typing && "is-typing", hasText && "has-text")}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    submitText();
-                  }}
-                >
-                  <input ref={input} type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Reply in your own words" aria-label="Reply in your own words" disabled={busy} />
-                  <span className="swap">
-                    <button type="button" className="round-btn mic-btn" onClick={startRec} disabled={busy || !!session} aria-label="Answer by voice" title="Answer by voice" tabIndex={hasText ? -1 : 0}>
-                      <MicIcon size={18} />
-                    </button>
-                    <button type="submit" className="round-btn send-btn" disabled={busy || !hasText} aria-label="Send reply" title="Send reply" tabIndex={hasText ? 0 : -1}>
-                      <ArrowUpIcon size={16} />
-                    </button>
-                  </span>
-                </form>
-              ))}
-            {busy && pending && <p className="qcard-sending">{pendingText(pending, online)}</p>}
+                </span>
+              </form>
+            )}
+            {sending && <p className="qcard-sending">{sending}</p>}
             {failed && pending && (
               <p className="qcard-failed" role="alert">
                 {pending.kind === "voice" ? "The voice answer wasn’t delivered" : `Answer “${truncate(chosen(pending.text), 60)}” wasn’t delivered`}

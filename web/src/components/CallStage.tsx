@@ -223,7 +223,6 @@ export function CallStage({
   const root = useRef<HTMLDivElement>(null);
   const tr = useRef<HTMLDivElement>(null);
   const hangup = useRef<HTMLButtonElement>(null);
-  const pinned = useRef(true);
   const sessionKey = session ? `${session.agentId}:${session.since}` : null;
 
   useEffect(() => {
@@ -233,7 +232,7 @@ export function CallStage({
     }
     if (!kept) return;
     setEntered(false);
-    const t = setTimeout(() => setKept(null), prefersReducedMotion() ? 130 : 330);
+    const t = setTimeout(() => setKept(null), prefersReducedMotion() ? 140 : 540);
     return () => clearTimeout(t);
   }, [session, agentName, call, phase, minimized]);
 
@@ -266,7 +265,7 @@ export function CallStage({
   const open = !!session && !minimized;
 
   useEffect(() => {
-    if (open && entered) hangup.current?.focus();
+    if (open && entered) hangup.current?.focus({ focusVisible: false } as FocusOptions);
   }, [open, entered]);
 
   const stage = live ? stagePhase(live.session, live.phase, offline) : "connecting";
@@ -275,14 +274,16 @@ export function CallStage({
   const transcript = live?.call?.transcript ?? [];
   useLayoutEffect(() => {
     const el = tr.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [transcript.length, live?.session.mic, live?.session.micError, offline, live?.session.queued, !!otherRing, voiceWarning]);
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    el.classList.toggle("is-overflow", el.scrollHeight > el.clientHeight + 1);
+  });
 
   if (!live) return null;
   const s = live.session;
   const name = live.agentName;
   const since = startOf(s, live.call);
-  const visible = transcript.slice(-40);
+  const visible = transcript.slice(-3);
   const offset = transcript.length - visible.length;
   const micErr = s.micError ? splitError(s.micError, name) : null;
   const sub = !s.micError && s.mic === "starting" ? (s.micNote ?? "Turning on the microphone…") : !s.micError && s.muted ? "Your microphone is off" : "";
@@ -399,10 +400,6 @@ export function CallStage({
           ref={tr}
           role="log"
           aria-label="Transcript"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
         >
           {visible.length === 0 ? (
             <p className="call-hint">{s.callId ? "Speak any time. You can interrupt." : `You can start talking, ${name} will catch up`}</p>
@@ -437,6 +434,7 @@ export function CallStage({
             className={cls("ctl", "ctl-mute", "st-in", s.muted && "is-on", s.mic === "error" && "is-dim")}
             style={{ ["--i" as string]: 4 }}
             onClick={() => calls.toggleMute()}
+            disabled={s.mic === "error"}
             aria-pressed={s.muted}
             aria-label={s.muted ? "Unmute microphone" : "Mute microphone"}
           >
@@ -558,7 +556,7 @@ export function IncomingCall({
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    accept.current?.focus();
+    accept.current?.focus({ focusVisible: false } as FocusOptions);
     setLeaving(false);
     const r = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(r);

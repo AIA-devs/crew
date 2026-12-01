@@ -7,6 +7,13 @@ import { applyTheme } from "./prefs.ts";
 import "./styles.css";
 
 applyTheme(false);
+document.documentElement.dataset.input = "pointer";
+window.addEventListener("keydown", (e) => {
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) document.documentElement.dataset.input = "keyboard";
+}, true);
+window.addEventListener("pointerdown", () => {
+  document.documentElement.dataset.input = "pointer";
+}, true);
 client.start();
 primeOnFirstGesture();
 

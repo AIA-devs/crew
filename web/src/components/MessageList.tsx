@@ -191,9 +191,15 @@ function Typing({ leaving }: { leaving: boolean }) {
 const TYPING_WINDOW = 10 * 60 * 1000;
 
 function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], inCall: boolean, now: number): boolean {
-  if (agent.status !== "working" || inCall) return false;
+  if ((agent.status !== "working" && agent.status !== "refreshing") || inCall) return false;
   if (pending.some((p) => !p.failed)) return pending.some((p) => p.ackedAt !== null && p.kind === "text");
-  const last = shown[shown.length - 1];
+  let last: Message | undefined;
+  for (let i = shown.length - 1; i >= 0; i--) {
+    const m = shown[i];
+    if (m.kind === "notice" || m.role === "system") continue;
+    last = m;
+    break;
+  }
   if (!last) return false;
   const fromAndrei = (last.role === "andrei" && last.kind === "text") || (last.kind === "question" && last.body?.status === "answered");
   if (!fromAndrei) return false;
