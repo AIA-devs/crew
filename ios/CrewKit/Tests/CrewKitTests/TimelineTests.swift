@@ -117,6 +117,28 @@ final class TimelineTests: XCTestCase {
         XCTAssertFalse(state.wantsTyping(agentId: "rvn", outbox: outbox.items, now: now))
     }
 
+    func testPendingBubbleStatus() {
+        var outbox = Outbox()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let text = outbox.addText(agentId: "rvn", text: "hi", now: now)
+        XCTAssertEqual(outbox.item(text.clientId)?.chatStatus(online: false), "waiting for connection…")
+        XCTAssertEqual(outbox.item(text.clientId)?.chatStatus(online: true), "sending…")
+        outbox.markSent([text.clientId], now: now)
+        XCTAssertEqual(outbox.item(text.clientId)?.chatStatus(online: false), "sending…")
+        outbox.ack(clientId: text.clientId, error: nil, answered: false, now: now)
+        XCTAssertEqual(outbox.item(text.clientId)?.chatStatus(online: true), "delivered")
+        let voice = outbox.addVoice(agentId: "rvn", mime: "audio/wav", data: Data([1]), questionId: nil, now: now)
+        outbox.markSent([voice.clientId], now: now)
+        outbox.ack(clientId: voice.clientId, error: nil, answered: false, now: now)
+        XCTAssertEqual(outbox.item(voice.clientId)?.chatStatus(online: true), "recognizing…")
+        outbox.ack(clientId: voice.clientId, error: "too long", answered: false, now: now)
+        XCTAssertEqual(outbox.item(voice.clientId)?.chatStatus(online: true), "not delivered: too long")
+        let late = outbox.addText(agentId: "rvn", text: "late", now: now)
+        outbox.markSent([late.clientId], now: now)
+        outbox.tick(now: now.addingTimeInterval(50))
+        XCTAssertEqual(outbox.item(late.clientId)?.chatStatus(online: true), "not delivered")
+    }
+
     func testTypingAfterAnAnsweredCardAndNotInACall() throws {
         var state = CrewState()
         state.apply(try Fixture.frame("snapshot-empty.json"))

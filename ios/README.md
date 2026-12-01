@@ -7,16 +7,46 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
 - `Crew.xcodeproj` — generated from `project.yml`; open it in Xcode 26, pick a Team, press Run.
 - `project.yml` — XcodeGen spec (app target `Crew`, iOS 17, Swift 5 language mode, local package `CrewKit`).
 - `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number.
-- `App/` — the SwiftUI app: `CrewModel` (an `@Observable` wrapper around `CrewConnection`), agent list, chat, settings, `Assets.xcassets` (1024 px app icon, accent colour). A synchronized folder: new files in it are picked up by Xcode without regenerating.
+- `App/` — the SwiftUI app, kept thin (the logic is in CrewKit). A synchronized folder: new files in it are picked up by Xcode without regenerating.
+  - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground).
+  - `AgentListView.swift` — the agent list (avatar with status dot, name, time, preview, amber attention or grey unread counter), the "open questions" row, `AvatarView` (asset `<agentId>-avatar` if the catalog has one, otherwise initials).
+  - `ChatView.swift` — the chat: header (name, status line, `CallButton`, avatar that opens the agent panel), message list (scrolls to the bottom on open and on new messages while at the bottom, "New messages" button otherwise, jump to a quoted original with a flash), composer (reply bar, field, send, `VoiceMessageButton`).
+  - `MessageViews.swift` — day pills, text and voice bubbles (swipe either way or long-press → Reply; Copy), quote blocks, pending bubbles ("sending…", "not delivered · Retry"), notices (amber T3 request with "Open in T3"), call rows (expand to the transcript, live timer and phase), typing indicator.
+  - `QuestionCardView.swift` — the interactive question card: Yes, options, an answer in words, `VoiceMessageButton` with the `questionId`, pending and failed states, collapsed "You answered …".
+  - `AgentPanelView.swift` — the agent sheet: sub-agents (a row opens its T3 link in Safari), "Completed · N", voice (shown only), model and context size.
+  - `MarkdownView.swift` — renders CrewKit's Markdown blocks; `Style.swift` — design colours (light and dark), time texts, inline spans → `AttributedString`.
+  - `Audio/`, `Call/` — voice messages and calls (`VoiceMessageButton`, `CallButton`, `CallController`).
+  - `Assets.xcassets` — 1024 px app icon, accent colour. No agent avatar art yet: `web/src/brand/art/` has only SVGs, so the app shows initials.
 - `CrewKit/` — Swift package, Foundation only, builds and is tested on Linux:
   - `Models.swift`, `MessageBody.swift`, `JSONValue.swift` — the types of ARCHITECTURE.md section 13; message bodies stay raw JSON with typed accessors.
   - `Frames.swift` — `ServerFrame` (decoded by `t`, unknown types become `.unknown`) and `ClientFrame` (including `device.register` and `presence`).
   - `CrewState.swift` — pure reducer: `apply(_ frame:)`.
   - `Outbox.swift` — section 13.1 delivery: `clientId` per input, resend after reconnect until acked, "not delivered" after 45 s; `Liveness` (dead after 60 s of silence) and `Backoff`.
-  - `Presentation.swift` — agent rows (status dot, preview, counter), chat items, initials.
+  - `Presentation.swift` — agent rows (status dot, preview, counter, ringing and call timer), chat items, initials.
+  - `Reply.swift` — `ReplyRef` (the quote of a text message: plain text, at most 280 characters, as the server makes it), `Message.replyTo`, reply targets per agent (cleared when a send carries them), composer drafts per agent.
+  - `MarkdownParser.swift` — the web's Markdown subset as blocks (paragraphs, headings, code, quotes, rules, nested lists, tables) and inline spans (bold, italics, strike, code, links, bare URLs).
+  - `Timeline.swift` — the chat timeline: day pills ("Today", "Yesterday", "November 28"), messages without call texts, pending bubbles, the typing rule of the web, list times and durations, pending bubble status.
+  - `QuestionCardModel.swift` — question card state: options without duplicates of Yes, picked answer, pending and failed texts, "You answered …".
+  - `CallPresentation.swift` — call rows (title, status or duration, reason, phase, alignment), the voice bubble wave.
+  - `AgentPanel.swift` — sub-agent tones and labels, "needs you" matching, model and context labels, header status line.
+  - `SnapshotStore.swift` — offline cache: agents, voices and the last 200 messages per agent as JSON in Application Support, ignored when it was saved for another server.
   - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames.
   - `Transport.swift` — `URLSessionWebSocketTransport` (default URL `wss://claude-box.tail44dc01.ts.net:8443/ws`).
   - `Tests/CrewKitTests/Fixtures/` — frames captured from a real Crew server in fake mode; `Scripts/capture-fixtures.mjs` captures them again.
+
+## What M1a covers
+
+The build Andrei installs from his Mac with a free Apple ID (Personal Team): no entitlements, no push, no iCloud.
+
+- Agent list as in the design: status dots (amber waiting, green working or in a call, grey idle, violet refreshing, red error), the open question as the preview, amber attention or grey unread counters, call timer and ringing reason.
+- Chat: day pills, Markdown in the agent's bubbles, voice-message bubbles (mic badge and transcript), call rows, notices, the typing indicator, pending sends with "not delivered · Retry".
+- Replies: swipe a text or voice bubble (either direction) or long-press → Reply; the composer shows the target; `send` and `voice.message` carry `replyTo`; the quote in the sent bubble scrolls to the original and flashes it. Target and draft are kept per agent.
+- Question cards: Yes, options, an answer in words or by voice, pending until the ack and the server's update, then "You answered …".
+- Agent sheet: sub-agents, completed ones, voice, model and context size.
+- Offline cache: the list and the last messages show at launch before the connection is up.
+- Voice messages and outgoing calls while the app is open (`Audio/`, `Call/`).
+
+Not compiled on claude-box: the app target needs Xcode. CrewKit holds the logic and is tested on Linux.
 
 ## Tests on Linux
 
@@ -53,6 +83,7 @@ xcodegen generate
 ## Not done yet
 
 - Push notifications (APNs, PushKit) and the entitlements for them: need the paid Apple Developer Program.
-- Calls (CallKit, audio capture and playback), voice messages, answering question cards from the app.
-- Sub-agents panel, voices, reply to a message, offline cache of the outbox across app restarts.
+- Calls with the app closed or the phone locked (PushKit, CallKit): M2.
+- Changing an agent's voice from the app (the agent sheet shows it only).
+- Offline cache of the outbox across app restarts (an unsent message is lost if the app is killed).
 - Authentication of the native client (the server accepts it without an `Origin` header for now).

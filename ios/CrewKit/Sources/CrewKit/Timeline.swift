@@ -155,3 +155,15 @@ extension CrewState {
         messages(for: agentId).first { $0.id == id }
     }
 }
+
+extension OutboxItem {
+    public func chatStatus(online: Bool) -> String {
+        if failed {
+            if let error, !error.isEmpty { return "not delivered: \(error)" }
+            return "not delivered"
+        }
+        if ackedAt != nil { return kind == .voice ? "recognizing…" : "delivered" }
+        if sentAt == nil && !online { return "waiting for connection…" }
+        return "sending…"
+    }
+}

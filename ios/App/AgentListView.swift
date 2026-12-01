@@ -17,18 +17,25 @@ struct AgentListView: View {
                         }
                     }
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Palette.canvas)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                 }
                 ForEach(model.state.agentRows()) { row in
                     NavigationLink(value: row.id) {
                         AgentRowView(row: row)
                     }
+                    .listRowBackground(Palette.canvas)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 64 }
                 }
                 if model.state.ready && model.state.agents.isEmpty {
                     Text("No agents yet")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.text2)
+                        .listRowBackground(Palette.canvas)
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Palette.canvas)
             .navigationTitle("Crew")
             .navigationDestination(for: String.self) { agentId in
                 ChatView(agentId: agentId)
@@ -87,30 +94,48 @@ struct AvatarView: View {
     let initials: String
     let dot: StatusDot?
     var size: CGFloat = 52
+    var agentId: String? = nil
+
+    private var art: UIImage? {
+        guard let agentId else { return nil }
+        return UIImage(named: "\(agentId)-avatar")
+    }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill(Palette.avatar)
+            face
                 .frame(width: size, height: size)
+                .clipShape(Circle())
+            if let dot {
+                Circle()
+                    .fill(Palette.dot(dot))
+                    .frame(width: size * 0.27, height: size * 0.27)
+                    .overlay {
+                        Circle().stroke(Palette.canvas, lineWidth: max(2, size * 0.045))
+                    }
+                    .offset(x: size * 0.02, y: size * 0.02)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var face: some View {
+        if let art {
+            Image(uiImage: art)
+                .resizable()
+                .scaledToFill()
+        } else {
+            LinearGradient(colors: [Palette.avatarTop, Palette.avatar], startPoint: .top, endPoint: .bottom)
                 .overlay {
                     Text(initials)
                         .font(.system(size: size * 0.34, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                        .padding(4)
+                        .padding(size * 0.08)
                 }
-            if let dot {
-                Circle()
-                    .fill(Palette.dot(dot))
-                    .frame(width: size * 0.28, height: size * 0.28)
-                    .overlay {
-                        Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2)
-                    }
-            }
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -119,35 +144,61 @@ struct AgentRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(initials: row.initials, dot: row.dot)
+            AvatarView(initials: row.initials, dot: row.dot, size: 52, agentId: row.id)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(row.name)
                         .font(.headline)
+                        .foregroundStyle(Palette.text)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Text(TimeText.short(row.time))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(row.counterIsAttention ? Palette.attention : Palette.text3)
                 }
-                HStack(alignment: .center) {
-                    Text(row.preview)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(alignment: .center, spacing: 6) {
+                    previewLine
                     Spacer(minLength: 8)
                     if row.counter > 0 {
                         Text("\(row.counter)")
                             .font(.caption.weight(.bold))
+                            .monospacedDigit()
                             .foregroundStyle(Color.white)
-                            .padding(.horizontal, 7)
+                            .padding(.horizontal, 6)
                             .frame(minWidth: 22, minHeight: 22)
                             .background(row.counterIsAttention ? Palette.attention : Palette.quietBadge, in: Capsule())
                     }
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var previewLine: some View {
+        if let since = row.callStartedAt {
+            TimelineView(.periodic(from: Date(), by: 1)) { context in
+                Label(ChatDay.duration(context.date.timeIntervalSince(since)), systemImage: "phone.fill")
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.work)
+            }
+        } else if row.ringing {
+            Label(row.preview, systemImage: "phone.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.work)
+                .lineLimit(1)
+        } else if row.previewIsVoice {
+            Label(row.preview, systemImage: "mic.fill")
+                .font(.subheadline)
+                .foregroundStyle(Palette.text2)
+                .lineLimit(1)
+        } else {
+            Text(row.preview.isEmpty ? "No messages yet" : row.preview)
+                .font(.subheadline)
+                .foregroundStyle(Palette.text2)
+                .lineLimit(1)
+        }
     }
 }

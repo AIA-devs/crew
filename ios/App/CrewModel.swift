@@ -14,16 +14,28 @@ final class CrewModel {
     private(set) var serverURL: URL
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
+    private(set) var replyTargets: ReplyTargets = ReplyTargets()
 
     private let connection: CrewConnection
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var started: Bool = false
+    @ObservationIgnored private var drafts: ComposerDrafts = ComposerDrafts()
+    @ObservationIgnored private var seenOutbox: SeenOutbox = SeenOutbox()
+    @ObservationIgnored private var cachedState: CrewState?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    private let snapshots: SnapshotStore?
 
     init() {
         let stored: URL? = UserDefaults.standard.string(forKey: CrewModel.urlKey).flatMap { URL(string: $0) }
         let url: URL = stored ?? URLSessionWebSocketTransport.defaultURL
         serverURL = url
         connection = CrewConnection(url: url)
+        let store: SnapshotStore? = SnapshotStore.applicationSupport()
+        snapshots = store
+        if let cached = store?.load(server: url.absoluteString) {
+            state = cached
+            cachedState = cached
+        }
     }
 
     var defaultURL: URL { URLSessionWebSocketTransport.defaultURL }
@@ -39,7 +51,11 @@ final class CrewModel {
             }
         }
         let registration = CrewModel.deviceRegistration()
+        let cached: CrewState? = cachedState
         Task {
+            if let cached {
+                await connection.restore(cached)
+            }
             await connection.register(registration)
             await connection.setPresence(visible: true, agentId: nil)
             await connection.start()
@@ -51,6 +67,8 @@ final class CrewModel {
         case .changed(let snapshot):
             state = snapshot.state
             outbox = snapshot.outbox
+            noteOutbox(snapshot.outbox)
+            scheduleSave()
         case .frame(let frame):
             if case .message(let message) = frame, message.agentId == openAgentId, isForeground, message.role != .andrei {
                 markRead(message.agentId)
@@ -79,6 +97,9 @@ final class CrewModel {
     func scenePhaseChanged(active: Bool) {
         isForeground = active
         let connection = self.connection
+        if !active {
+            saveSnapshot()
+        }
         if active {
             Task { await connection.reconnectNow() }
             if let agentId = openAgentId { markRead(agentId) }
@@ -101,8 +122,70 @@ final class CrewModel {
     func send(text: String, to agentId: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let replyTo: Int? = replyTargets.reply(for: agentId)?.id
+        clearReply(agentId: agentId)
+        drafts.set("", for: agentId)
         let connection = self.connection
-        Task { _ = await connection.sendText(agentId: agentId, text: trimmed) }
+        Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo) }
+    }
+
+    func answer(agentId: String, questionId: String, value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let connection = self.connection
+        Task { _ = await connection.answer(agentId: agentId, questionId: questionId, value: trimmed) }
+    }
+
+    func setReply(_ message: Message) {
+        var next = replyTargets
+        guard next.set(message), next != replyTargets else { return }
+        replyTargets = next
+    }
+
+    func clearReply(agentId: String) {
+        guard replyTargets.reply(for: agentId) != nil else { return }
+        var next = replyTargets
+        next.clear(agentId: agentId)
+        replyTargets = next
+    }
+
+    func draft(for agentId: String) -> String {
+        drafts.text(for: agentId)
+    }
+
+    func setDraft(_ text: String, for agentId: String) {
+        drafts.set(text, for: agentId)
+    }
+
+    private func noteOutbox(_ items: [OutboxItem]) {
+        let fresh: [OutboxItem] = seenOutbox.fresh(items)
+        guard !fresh.isEmpty else { return }
+        var next = replyTargets
+        next.clearSent(fresh)
+        if next != replyTargets {
+            replyTargets = next
+        }
+    }
+
+    private func scheduleSave() {
+        guard saveTask == nil, snapshots != nil, state.ready else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.saveTask = nil
+            self.saveSnapshot()
+        }
+    }
+
+    private func saveSnapshot() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard let store = snapshots, state.ready else { return }
+        let current: CrewState = state
+        let server: String = serverURL.absoluteString
+        Task.detached(priority: .utility) {
+            try? store.save(current, server: server)
+        }
     }
 
     func retry(_ clientId: String) {
@@ -126,6 +209,10 @@ final class CrewModel {
             UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
         }
         serverURL = url
+        saveTask?.cancel()
+        saveTask = nil
+        cachedState = nil
+        snapshots?.clear()
         let connection = self.connection
         Task { await connection.setURL(url) }
         return true
