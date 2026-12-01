@@ -4,7 +4,7 @@ import { Downsampler } from "../web/src/audio/downsampler.ts";
 import { EnergyDetector, frameDb } from "../web/src/audio/energy.ts";
 import { FramePace, NORMAL, PACE_WINDOW, SpeechPipeline, WHILE_PLAYING, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
 import { echoGuard, setPlaying, setSounding, type EchoGuard } from "../web/src/audio/playback.ts";
-import { FRAME_SAMPLES, Segmenter, type SegmentEvent } from "../web/src/audio/segmenter.ts";
+import { FRAME_MS, FRAME_SAMPLES, Segmenter, type SegmentEvent } from "../web/src/audio/segmenter.ts";
 import { clampSpeechRate, stretchChannels } from "../web/src/audio/stretch.ts";
 
 const OPTIONS = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250, redemptionMs: 1100, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
@@ -294,6 +294,11 @@ describe("call audio pipeline", () => {
     assert.deepEqual([seen.maybe, seen.starts, seen.gone, seen.utterances.length], [2, 1, 1, 1]);
   });
 
+  test("an utterance ends after 0.6 s of silence, in and out of the agent's speech", () => {
+    assert.equal(NORMAL.redemptionMs, 600);
+    assert.equal(WHILE_PLAYING.redemptionMs, 600);
+  });
+
   test("over the agent's own speech, speech is confirmed after 250 ms instead of 500", () => {
     assert.equal(WHILE_PLAYING.minSpeechMs, 250);
     assert.ok(WHILE_PLAYING.positiveSpeechThreshold > NORMAL.positiveSpeechThreshold, "still a stricter threshold against echo");
@@ -315,7 +320,7 @@ describe("call audio pipeline", () => {
     const frames = markers(seen.utterances[0]!);
     assert.ok(frames[0]! <= 20, `starts at frame ${frames[0]}`);
     assert.deepEqual(frames, Array.from({ length: frames.length }, (_, n) => frames[0]! + n));
-    assert.ok(frames.at(-1)! >= 80 + 30);
+    assert.ok(frames.at(-1)! >= 80 + Math.floor(NORMAL.redemptionMs / FRAME_MS) - 1);
     assert.ok(frames.at(-1)! < count());
     assert.ok(seen.diag.some((line) => /^detector silero replayed=(\d+)\/\1 wasSpeaking=true speaking=true/.test(line)), seen.diag.join("\n"));
   });
