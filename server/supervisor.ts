@@ -10,6 +10,8 @@ import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView } from "./voice/call.ts";
 
+const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
+
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
@@ -80,6 +82,7 @@ export class Supervisor {
   private readonly sentViews = new Map<string, string>();
   private readonly resuming = new Set<string>();
   private readonly blocked = new Map<string, number>();
+  private readonly direct = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private polling: Promise<void> | null = null;
@@ -255,6 +258,7 @@ export class Supervisor {
     const row = this.deps.store.agent(agentId);
     const threadId = row?.current_thread_id ?? null;
     if (threadId) {
+      this.noticeDirect(agentId, threadId);
       await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
       const latest = this.deps.t3.latestRun(threadId);
       this.agentActive.set(agentId, (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(threadId) > 0);
@@ -269,6 +273,23 @@ export class Supervisor {
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
     await this.deps.agents.checkTriggers(agentId);
     if (this.deps.subs) await this.deps.subs.pump(agentId);
+  }
+
+  private noticeDirect(agentId: string, threadId: string): void {
+    const store = this.deps.store;
+    const after = this.lastOrdinal.get(threadId) ?? 0;
+    for (const run of this.deps.t3.runs(threadId, after)) {
+      const key = `direct:${run.runId}`;
+      if (store.send(run.runId) || store.isProcessed(run.runId) || store.isProcessed(key)) continue;
+      if (this.deps.agents.deliveryPending(threadId)) return;
+      store.markProcessed(key, threadId);
+      const text = (this.deps.t3.runUserText(run.runId) ?? "").trim();
+      if (!text || text === COMPACT_TEXT || CREW_HEADER.test(text)) continue;
+      const message = this.deps.chat.post(agentId, "andrei", "text", { text, via: "text", direct: true });
+      this.direct.set(run.runId, message.id);
+      this.deps.agents.noteAndrei(agentId);
+      store.addEvent("andrei-direct", agentId, { threadId, runId: run.runId, messageId: message.id });
+    }
   }
 
   private recordStart(agentId: string, threadId: string): void {
@@ -358,6 +379,8 @@ export class Supervisor {
     const store = this.deps.store;
     const send = store.send(run.runId);
     const callId = send?.call_id ?? null;
+    const direct = this.direct.get(run.runId);
+    this.direct.delete(run.runId);
     if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
@@ -367,13 +390,14 @@ export class Supervisor {
       const text = parsed.text;
       const silent = text === "" || text === SILENT;
       const ids: number[] = [];
+      if (direct !== undefined) ids.push(direct);
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: source === "andrei-call" ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
       if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : text);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;
     }
-    this.fileTopic(agentId, threadId, null, send, []);
+    this.fileTopic(agentId, threadId, null, send, direct !== undefined ? [direct] : []);
     if (run.status === "failed") {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);

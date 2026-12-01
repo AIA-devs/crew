@@ -60,6 +60,12 @@ describe("T3 CLI wrapper", () => {
     });
   });
 
+  test("thread start passes the provider instance it is given", async () => {
+    rmSync(log, { force: true });
+    await new T3Cli(bin).startThread({ projectRoot: "/p", message: "m", title: "T", model: "claude-opus-5-5", provider: "claudeCrew" });
+    assert.deepEqual(calls()[0]!.args, ["thread", "start", "--title=T", "--json", "--provider=claudeCrew", "--model=claude-opus-5-5", "/p", "-"]);
+  });
+
   test("worktree start passes --worktree and --branch", async () => {
     rmSync(log, { force: true });
     await new T3Cli(bin).startThread({ projectRoot: "/p", message: "brief", title: "T", model: "claude-fable-5-2", worktreeBase: "main", branch: "crew/alpha/t-ab12" });

@@ -94,6 +94,7 @@ test/e2e/                 Playwright tests
 | sttModel | `CREW_STT_MODEL` | `scribe_v3` |
 | pollMs | `CREW_POLL_MS` | `1500` |
 | capTokens | `CREW_CAP_TOKENS` | `300000`: a context this large is refreshed even while warm (after a prepare turn) |
+| provider | `CREW_PROVIDER` | empty = `claudeAgent`. The T3 provider instance super agent threads start on (`t3 thread start --provider`), and the `instanceId` their rules and effort line use with `t3_thread_configure`. Sub-agents always start on `claudeAgent`. Meant for a Claude instance whose launch arguments are `--settings <repo>/config/super-agent.settings.json`: no Artifact or Workflow tools, no bundled or claude.ai skills, no claude.ai connectors, no plan mode, cron or AskUserQuestion (measured in the RVN folder: a plain start 45.8k → 21.0k tokens) |
 | startWarnTokens | `CREW_START_WARN_TOKENS` | `70000`: a new context whose first turn is larger leaves a notice in the agent's chat (8.1, start cost) |
 | idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `200000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
 | keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
@@ -142,7 +143,7 @@ interface T3 {
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): { id: string; kind: string; createdAt: string; payload: unknown }[];
   projectIdForRoot(root: string): string | null;
-  startThread(input: { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string }): Promise<{ threadId: string; runId: string; link: string }>;
+  startThread(input: { projectRoot: string; message: string; title: string; model?: string; provider?: string; worktreeBase?: string; branch?: string }): Promise<{ threadId: string; runId: string; link: string }>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
 }
@@ -199,7 +200,7 @@ client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEX
 
 Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
 
-- `text`: `{ text, via: "text" | "voice" | "call" | "event", language?, clientId?, urgent? }`
+- `text`: `{ text, via: "text" | "voice" | "call" | "event", language?, clientId?, urgent?, direct? }` (`direct: true`: Andrei typed it straight into the agent's T3 thread)
 - `question`: `{ questionId, task, context, question, options: string[], recommendation, ifNoAnswer, urgent, status: "open" | "answered", answer?: string, answeredAt?, closedBy?: "card" | "chat", clientId? }`
 - `call`: `{ callId, direction: "in" | "out", status: "ringing" | "active" | "ended" | "missed" | "declined", reason?, startedAt, endedAt?, transcript: { who: "andrei" | "agent", text, at }[] }`
 - `notice`: `{ text, clientId?, t3Request?: { kind, link } }` (system lines such as "context refreshed from memory", "sub-agent started"; `clientId` when it answers a failed voice message, `t3Request` when the agent is blocked in T3)
@@ -232,6 +233,7 @@ Several events (sources `subagent-event`, `watchdog`, `external`) that wait for 
 - If the run was triggered by a call utterance (the `sends` row has `source = "andrei-call"`), the text without the topic line is also spoken in that call (the CallManager strips a topic line again before text-to-speech).
 - Runs with the sources `keepalive`, `checkpoint` and `prepare` are never shown (a text other than `(silent)` is logged as an event).
 - The `crew` CLI adds structured output during a turn (section 9): question cards, rings, sub-agents, drop requests.
+- A run on the agent's current thread with no `sends` row and a user text that is not `/compact` and does not start with a Crew header is a message Andrei typed straight into the thread in T3. As soon as the supervisor sees it (and no Crew send to that thread is in flight), it posts that text once as his `text` message with `direct: true`, records `last_andrei_at`, and logs an `andrei-direct` event; the run's final text is then shown like any answer (source `other`) and both are filed under its topic. The rules tell the agent that a message without a header is his.
 - A failed or interrupted run of a super agent produces a `notice` and is handled by the supervisor/watchdog; it is never shown as an agent message.
 
 ## 8. Contexts: creation, drops, keep-alive
@@ -266,7 +268,7 @@ Now handle this message in this same turn:
 ```
 
 - The carried input is the oldest deliverable outbox item (a run of waiting events is merged as in 8.5). The `sends` row of the first run gets the carried input's source, call id and payload, so the supervisor treats its final text exactly like the answer to that input; in a call it is spoken.
-- Title of the thread: `<Name> · Crew` (the same for every context; old threads are archived); model from `agents.model` (default `claude-opus-5-5`); recorded in `agent_threads`, `current_thread_id` switched, `stale = 0`, `notice` "Контекст обновлён из памяти". Inputs that arrive while the first run is active are sent to it with `send` as usual (T3 queues them as next turns).
+- Title of the thread: `<Name> · Crew` (the same for every context; old threads are archived); model from `agents.model` (default `claude-opus-5-5`) on the provider instance `provider` (section 3); recorded in `agent_threads`, `current_thread_id` switched, `stale = 0`, `notice` "Контекст обновлён из памяти". Inputs that arrive while the first run is active are sent to it with `send` as usual (T3 queues them as next turns).
 - Start cost. When the first run of the agent's current thread has ended and T3 has the usage of its first provider turn (`usedTokens` of the earliest provider turn with usage), the supervisor writes one `events` row of kind `context-start` with `{ threadId, tokens, budget }` (`budget` is `startWarnTokens`). Above the budget it also posts the notice "<Name> started a new context at <tokens/1000>k tokens, above the <budget/1000>k budget." in the agent's chat. `crew status` shows it (section 9).
 - If `t3 thread start` fails, the input stays queued and the start is retried after a minute with the same title; a thread with that title created by the failed call in the last 10 minutes is adopted instead of starting another.
 
@@ -297,7 +299,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 ### 8.6 RULES.md
 
-`RULES.md` is rendered from `agents/SHARED.md` + `agents/<id>.md` with placeholders `{{name}}`, `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}` replaced. It is re-rendered on every server start and pasted into every bootstrap.
+`RULES.md` is rendered from `agents/SHARED.md` + `agents/<id>.md` with placeholders `{{name}}`, `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}` (section 3) replaced. It is re-rendered on every server start and pasted into every bootstrap.
 
 ## 9. The `crew` CLI (used by super agents through Bash)
 

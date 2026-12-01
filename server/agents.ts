@@ -239,7 +239,12 @@ export class Agents {
       .replaceAll("{{name}}", agent.name)
       .replaceAll("{{id}}", agent.id)
       .replaceAll("{{projectRoot}}", agent.projectRoot)
-      .replaceAll("{{memoryDir}}", this.memoryDir(agent.id));
+      .replaceAll("{{memoryDir}}", this.memoryDir(agent.id))
+      .replaceAll("{{provider}}", this.provider());
+  }
+
+  provider(): string {
+    return this.deps.cfg.provider || "claudeAgent";
   }
 
   renderRules(agent: AgentConfig): string {
@@ -618,7 +623,7 @@ export class Agents {
       .filter((line): line is string => line !== null)
       .slice(-Math.max(0, this.deps.cfg.tailMessages));
     const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];
-    const effort = (this.row(agentId).model || DEFAULT_MODEL) === DEFAULT_MODEL ? [CREW_MESSAGES.effort] : [];
+    const effort = (this.row(agentId).model || DEFAULT_MODEL) === DEFAULT_MODEL ? [CREW_MESSAGES.effort(this.provider())] : [];
     const previous = this.row(agentId).current_thread_id;
     let archive: string[] = [];
     if (previous) {
@@ -684,7 +689,7 @@ export class Agents {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const message = this.bootstrapText(agentId, unit);
         const model = this.row(agentId).model || DEFAULT_MODEL;
-        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model });
+        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: this.provider() });
       }
       const fresh = started;
       store.tx(() => {

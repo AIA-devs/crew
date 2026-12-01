@@ -5,7 +5,7 @@ import { afterEach, describe, test } from "node:test";
 import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } from "../server/protocol.ts";
-import { boot, BOOT_INPUT, Clock, makeApp, sentTo, type TestApp, unstamp, userMessages } from "./helpers.ts";
+import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages } from "./helpers.ts";
 
 const MIN = 60_000;
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
@@ -284,14 +284,28 @@ describe("new contexts", () => {
     const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
     assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
     assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · https:\/\/app\.t3\.codes\//);
-    assert.equal(first.split("\n")[1], CREW_MESSAGES.effort, "an Opus context is told to switch itself to effort medium");
+    assert.equal(first.split("\n")[1], CREW_MESSAGES.effort("claudeAgent"), "an Opus context is told to switch itself to effort medium");
     app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
     app.fake.reply(fresh, "[[topic: t1]]\nок");
     await app.supervisor.poll();
     app.agents.dropContext("alpha", "test");
     await app.actions.andreiText("alpha", "четвёртое");
     const fable = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.ok(!fable.includes(CREW_MESSAGES.effort), "a Fable context keeps xhigh");
+    assert.ok(!fable.includes(CREW_MESSAGES.effort("claudeAgent")), "a Fable context keeps xhigh");
+  });
+
+  test("CREW_PROVIDER starts super agent threads on that T3 provider instance and names it in the rules; sub-agents keep the default", async () => {
+    const fx = fixture({ CREW_PROVIDER: "claudeCrew" });
+    writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nSwitch with instanceId {{provider}}.\n");
+    app = makeApp({ fx });
+    await boot(app);
+    const starts = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string } }).input);
+    assert.equal(starts[0]!.provider, "claudeCrew");
+    assert.ok(starts[0]!.message.includes(CREW_MESSAGES.effort("claudeCrew")));
+    assert.ok(starts[0]!.message.includes("Switch with instanceId claudeCrew."));
+    await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." });
+    const sub = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; title: string } }).input).find((input) => input.title === "Рассылка")!;
+    assert.equal(sub.provider, undefined);
   });
 
   test("a new context is told to archive the thread it replaces, unless that thread already archived itself", async () => {

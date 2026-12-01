@@ -21,7 +21,7 @@ export type T3Thread = {
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
-export type StartInput = { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string };
+export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; worktreeBase?: string; branch?: string };
 
 export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
 
