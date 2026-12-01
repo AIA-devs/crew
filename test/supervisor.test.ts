@@ -60,7 +60,7 @@ describe("supervisor", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("Что сейчас происходит?"), "audio/wav");
     const sent = sentTo(app, alpha);
-    assert.match(sent[sent.length - 1]!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\(Live call\. Answer in 1 to 3 short spoken sentences/);
+    assert.match(sent[sent.length - 1]!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\(Live call\. Answer in one short spoken sentence, two at most/);
     app.fake.reply(alpha, "Сейчас два саб-агента работают.");
     await app.supervisor.poll();
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Сейчас два саб-агента работают." });
