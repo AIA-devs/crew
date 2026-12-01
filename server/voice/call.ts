@@ -11,7 +11,7 @@ export type CallView = { id: string; agentId: string; direction: "in" | "out"; s
 export type CallDeps = {
   voice: VoiceProvider;
   home: string;
-  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string, opts?: { interrupt?: boolean }): Promise<void>;
+  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string, opts?: { steer?: boolean }): Promise<void>;
   saveCall(call: CallView): void;
   postMissedReason(agentId: string, reason: string): void;
   broadcast(msg: object): void;
@@ -431,7 +431,8 @@ export class CallManager {
     live.quietSince = Date.now();
     const dropped = live.held.splice(0).filter((request) => request.kind === "reply");
     for (const request of dropped) if (request.turn) this.logTurn(live, request.turn, null, "dropped");
-    const waiting = this.pendingCount(live) > 0 && live.pending.every((turn) => !turn.spoke);
+    const busy = this.pendingCount(live) > 0;
+    const waiting = busy && live.pending.every((turn) => !turn.spoke);
     if (outcome.heard.language) live.language = outcome.heard.language;
     live.view.transcript.push({ who: "andrei", text, at: this.stamp() });
     this.save(live);
@@ -453,7 +454,7 @@ export class CallManager {
       this.armFiller(live);
     }
     try {
-      await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id, waiting && dropped.length === 0 ? { interrupt: true } : undefined);
+      await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id, busy && dropped.length === 0 ? { steer: true } : undefined);
       turn.sendMs = Date.now() - heardTextAt;
     } catch (error) {
       console.error(`call ${live.view.id}: could not reach the agent: ${(error as Error).message}`);

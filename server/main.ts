@@ -234,7 +234,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     voice,
     home: cfg.home,
     sendToAgent: async (agentId, text, source, callId, opts) => {
-      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.interrupt ? { interrupt: true } : undefined });
+      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.steer ? { steer: true } : undefined });
       if (!result.ok) throw new Error(result.error);
     },
     saveCall: (call) => actions.saveCall(call),

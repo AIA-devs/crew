@@ -8,7 +8,7 @@ import { CallManager, estimateMs, type CallView } from "../server/voice/call.ts"
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 
 type Entry =
-  | { kind: "agent"; agentId: string; text: string; source: string; callId: string; interrupt: boolean }
+  | { kind: "agent"; agentId: string; text: string; source: string; callId: string; steer: boolean }
   | { kind: "save"; call: CallView }
   | { kind: "missed"; agentId: string; reason: string }
   | { kind: "broadcast"; msg: Record<string, unknown> }
@@ -140,7 +140,7 @@ function harness(options: Options = {}) {
     voice,
     home,
     async sendToAgent(agentId, text, source, callId, opts) {
-      log.push({ kind: "agent", agentId, text, source, callId, interrupt: opts?.interrupt === true });
+      log.push({ kind: "agent", agentId, text, source, callId, steer: opts?.steer === true });
       if (options.failSend) throw new Error("T3 is down");
     },
     saveCall(call) {
@@ -254,7 +254,7 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.said(), ["Да, слушаю."]);
   });
 
-  test("the first utterance tells the agent he just called; words that come before its answer restart its turn with both", async () => {
+  test("the first utterance tells the agent he just called; words that come before its answer are steered into its turn", async () => {
     const h = harness();
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Что сейчас происходит?"), "audio/wav");
@@ -263,12 +263,12 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(sent.length, 2);
     assert.equal(sent[0]!.text, `[Andrei · call]\n(he just called you)\nЧто сейчас происходит?\n${CALL_LINE}`);
     assert.equal(sent[1]!.text, `[Andrei · call]\n(he kept talking before you answered: answer his earlier words and these together)\nИ ещё вопрос\n${CALL_LINE}`);
-    assert.deepEqual(sent.map((entry) => entry.interrupt), [false, true], "the unanswered turn is restarted with his new words");
+    assert.deepEqual(sent.map((entry) => entry.steer), [false, true], "his new words are steered into the running turn");
     await h.manager.agentReply(call.id, "(silent)");
     await h.manager.agentReply(call.id, "Отвечаю на оба.");
     await h.manager.utterance(call.id, speech("Понял"), "audio/wav");
     assert.equal(h.calls()[2]!.text, `[Andrei · call]\nПонял\n${CALL_LINE}`, "after an answer the next words are an ordinary turn");
-    assert.equal(h.calls()[2]!.interrupt, false);
+    assert.equal(h.calls()[2]!.steer, false);
     assert.ok(sent.every((entry) => entry.callId === call.id && entry.agentId === "heartbit"));
     assert.deepEqual(h.transcript(call.id).slice(1, 3), [
       ["andrei", "Что сейчас происходит?"],
@@ -351,7 +351,7 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), [], "held while he talks");
     await h.manager.utterance(call.id, speech("И ещё, проверь отчёты"), "audio/wav");
     assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken: «Рассылка готова.». Answer all of it together.)\nИ ещё, проверь отчёты\n${CALL_LINE}`);
-    assert.equal(h.calls()[1]!.interrupt, false, "nothing to restart: that turn already ended");
+    assert.equal(h.calls()[1]!.steer, false, "nothing to steer into: that turn already ended");
     await h.manager.agentReply(call.id, "Готова, отчёты смотрю.");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Готова, отчёты смотрю."]);
@@ -377,7 +377,8 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), ["Да, запускаю в фоне."]);
     assert.equal(h.events("call-turn").length, 1, "the turn's time counts to its first spoken words");
     await h.manager.utterance(call.id, speech("И ещё одно"), "audio/wav");
-    assert.equal(h.calls()[1]!.interrupt, false, "a turn that already spoke is not restarted");
+    assert.equal(h.calls()[1]!.steer, true, "words during a turn that already spoke still go straight into it");
+    assert.doesNotMatch(h.calls()[1]!.text, /kept talking/, "but without the line about an unanswered turn");
     assert.equal(h.manager.quiet("heartbit"), false, "two turns are open");
     await h.manager.agentReply(call.id, "(silent)");
     await h.manager.agentReply(call.id, "Ок.");

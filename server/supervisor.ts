@@ -451,9 +451,8 @@ export class Supervisor {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
     }
-    if (run.status === "interrupted" && this.deps.agents.wasSuperseded(run.runId)) {
-      this.spokenEarly.delete(run.runId);
-      store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, superseded: true });
+    if (typeof send?.payload.steeredInto === "string" && run.status === "cancelled") {
+      store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, steeredInto: send.payload.steeredInto });
       if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }

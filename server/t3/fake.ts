@@ -205,6 +205,26 @@ export class FakeT3 implements T3 {
     return { runId: this.enqueueRun(threadId, message) };
   }
 
+  readonly steered: { threadId: string; message: string; into: string | null }[] = [];
+
+  async steer(threadId: string, message: string): Promise<{ runId: string }> {
+    if (this.failNextSend) {
+      const error = this.failNextSend;
+      this.failNextSend = null;
+      throw new Error(error);
+    }
+    const active = this.activeRun(threadId);
+    this.calls.push({ kind: "send", threadId, message });
+    this.steered.push({ threadId, message, into: active?.runId ?? null });
+    if (!active) return { runId: this.enqueueRun(threadId, message) };
+    const runs = this.runList.get(threadId)!;
+    const ordinal = runs.length + 1;
+    const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
+    runs.push({ runId, threadId, ordinal, status: "cancelled", requestedAt: this.iso(), completedAt: this.iso(), interruptReason: null });
+    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: active.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
+    return { runId };
+  }
+
   async stop(threadId: string, reason: string): Promise<void> {
     const run = this.activeRun(threadId);
     if (run) this.finishRun(run, null, "interrupted", reason);

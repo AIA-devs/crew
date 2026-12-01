@@ -99,37 +99,36 @@ describe("run handling", () => {
     assert.deepEqual(texts(app, "alpha").at(-1), "Хорошо.");
   });
 
-  test("words that interrupt an unanswered call turn restart it; the interrupted run is closed quietly", async () => {
+  test("his words during a running call turn are steered into it; T3's placeholder run is closed quietly", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     const first = app.fake.activeRun(alpha)!.runId;
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", { interrupt: true });
-    const runs = app.fake.runs(alpha);
-    assert.equal(runs.find((run) => run.runId === first)!.status, "interrupted");
-    const second = app.fake.activeRun(alpha)!;
-    assert.equal(app.store.send(second.runId)?.source, "andrei-call");
-    assert.equal(app.store.events("restart").length, 1);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", { steer: true });
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [first]);
+    assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе\n/);
+    assert.equal(app.fake.activeRun(alpha)!.runId, first, "the running turn goes on with his new words");
+    assert.equal(app.store.events("steer").length, 1);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "(silent)" }], "the placeholder answers nothing");
     app.fake.reply(alpha, "Отвечаю на оба.");
     await app.supervisor.pollCalls();
-    assert.deepEqual(app.stub.replies, [
-      { callId: call.id, text: "(silent)" },
-      { callId: call.id, text: "Отвечаю на оба." },
-    ]);
-    assert.ok(!notices(app, "alpha").some((text) => /interrupted|прерван|остановлен/i.test(text)), "no notice and no resend for a superseded run");
-    assert.equal(app.fake.sentTo(alpha).filter((text) => text.includes("первое")).length, 1, "the first words are not sent again");
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Отвечаю на оба." });
+    assert.ok(!notices(app, "alpha").some((text) => /прерван|остановлен|повтор|resent|interrupted/i.test(text)), "no notice and no resend for the placeholder");
+    assert.equal(app.fake.sentTo(alpha).length, 2, "each of his words was sent once");
+    assert.equal(app.store.events("resend").length, 0);
   });
 
-  test("interrupt words after the turn already ended are an ordinary send", async () => {
+  test("steer words after the turn already ended are an ordinary send", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     app.fake.reply(alpha, "Ответ.");
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", { interrupt: true });
-    assert.equal(app.store.events("restart").length, 0);
-    assert.equal(app.fake.runs(alpha).filter((run) => run.status === "interrupted").length, 0);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", { steer: true });
+    assert.equal(app.store.events("steer").length, 0);
+    assert.deepEqual(app.fake.steered, []);
   });
 
   test("a sub-agent result during a call is told as soon as the call is quiet, and spoken", async () => {

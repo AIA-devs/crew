@@ -179,7 +179,6 @@ export class Agents {
   private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
   private readonly effortDue = new Map<string, { threadId: string; attempts: number; retryAt: number }>();
   private readonly warmed = new Map<string, string>();
-  private readonly superseded = new Set<string>();
 
   constructor(deps: AgentsDeps) {
     this.deps = deps;
@@ -587,9 +586,9 @@ export class Agents {
       return "delivered";
     }
     const attemptAt = this.deps.clock().toISOString();
-    const target = unit.payload.interrupt === true ? this.restartTarget(threadId, unit.callId) : null;
-    const restarted = target ? await this.rawRestart(agentId, threadId, target, unit) : null;
-    const result = restarted ?? (await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload));
+    const target = unit.payload.steer === true ? this.steerTarget(threadId, unit.callId) : null;
+    const steered = target ? await this.rawSteer(agentId, threadId, target, unit) : null;
+    const result = steered ?? (await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload));
     if (result.ok) {
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
@@ -622,40 +621,33 @@ export class Agents {
     return "retry";
   }
 
-  private restartTarget(threadId: string, callId: string | null): string | null {
-    if (!this.deps.t3.restart || !callId) return null;
+  private steerTarget(threadId: string, callId: string | null): string | null {
+    if (!this.deps.t3.steer || !callId) return null;
     try {
       const latest = this.deps.t3.latestRun(threadId);
       if (!latest || isTerminal(latest.status)) return null;
-      const send = this.deps.store.send(latest.runId);
-      return send?.source === "andrei-call" && send.call_id === callId ? latest.runId : null;
+      return this.deps.store.send(latest.runId)?.call_id === callId ? latest.runId : null;
     } catch {
       return null;
     }
   }
 
-  private async rawRestart(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
+  private async rawSteer(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
-      this.superseded.add(target);
-      const result = await this.deps.t3.restart!(threadId, target, unit.text);
-      this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: unit.payload });
-      this.deps.store.addEvent("restart", agentId, { threadId, from: target, to: result.runId });
+      const result = await this.deps.t3.steer!(threadId, unit.text);
+      this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
+      this.deps.store.addEvent("steer", agentId, { threadId, into: target, runId: result.runId });
       this.deps.onChange(agentId);
       return { ok: true, runId: result.runId, queued: false };
     } catch (error) {
-      this.superseded.delete(target);
-      this.deps.store.addEvent("restart-failed", agentId, { threadId, target, error: errorText(error) });
+      this.deps.store.addEvent("steer-failed", agentId, { threadId, target, error: errorText(error) });
       return null;
     } finally {
       const left = (this.inflight.get(threadId) ?? 1) - 1;
       if (left <= 0) this.inflight.delete(threadId);
       else this.inflight.set(threadId, left);
     }
-  }
-
-  wasSuperseded(runId: string): boolean {
-    return this.superseded.delete(runId);
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
