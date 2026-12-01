@@ -11,6 +11,8 @@ export type Stall = "permission" | "opening" | "suspended" | "silent" | "no-audi
 export type CallAudioOptions = {
   onUtterance(wav: ArrayBuffer): void;
   onSpeechStart(): void;
+  onSpeechMaybe?(): void;
+  onSpeechGone?(): void;
   onLevel?(level: number): void;
   onDiag?(event: string, detail: string): void;
   onStall?(reason: Stall, leftMs: number | null): void;
@@ -96,6 +98,8 @@ class CallCapture {
     this.opts = opts;
     this.pipeline = new SpeechPipeline({
       onSpeechStart: () => this.safely(() => this.opts.onSpeechStart()),
+      onSpeechMaybe: () => this.safely(() => this.opts.onSpeechMaybe?.()),
+      onSpeechGone: () => this.safely(() => this.opts.onSpeechGone?.()),
       onUtterance: (audio) => {
         const wav = encodeWav(audio);
         this.safely(() => this.opts.onUtterance(wav));

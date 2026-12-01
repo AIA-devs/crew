@@ -7,13 +7,15 @@ export type SpeechScore = { probability: number; ms: number };
 export type SpeechStream = { process(frame: Float32Array): Promise<SpeechScore> };
 export type PipelineHooks = {
   onSpeechStart(): void;
+  onSpeechMaybe?(): void;
+  onSpeechGone?(): void;
   onUtterance(audio: Float32Array): void;
   diag(event: string, detail: string): void;
 };
 
 const SHARED = { redemptionMs: 1100, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
 export const NORMAL: SegmenterOptions = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250, ...SHARED };
-export const WHILE_PLAYING: SegmenterOptions = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 500, ...SHARED };
+export const WHILE_PLAYING: SegmenterOptions = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 250, ...SHARED };
 export const PACE_WINDOW = 32;
 export const SLOW_FRAME_MS = 24;
 export const MAX_BACKLOG = 600;
@@ -208,7 +210,9 @@ export class SpeechPipeline {
 
   private handle(events: SegmentEvent[]): void {
     for (const event of events) {
-      if (event.type === "real-start") {
+      if (event.type === "start") {
+        this.hooks.onSpeechMaybe?.();
+      } else if (event.type === "real-start") {
         if (this.inSpeech) continue;
         this.inSpeech = true;
         this.speechStarts += 1;
@@ -222,6 +226,7 @@ export class SpeechPipeline {
       } else if (event.type === "misfire") {
         this.inSpeech = false;
         this.misfires += 1;
+        this.hooks.onSpeechGone?.();
         if (this.misfires <= 3) this.hooks.diag("misfire", `n=${this.misfires} detector=${this.detector}`);
       }
     }

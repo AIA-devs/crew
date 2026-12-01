@@ -16,7 +16,7 @@ export function prewarmCallAudio(): Promise<void> {
   return prewarm();
 }
 
-export function createPlayer(opts: { rate?: () => number } = {}): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
+export function createPlayer(opts: { rate?: () => number } = {}): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
   return player(opts);
 }
 

@@ -5,7 +5,7 @@ import { toast } from "./toast.ts";
 import type { CallView } from "./types.ts";
 import { joinWavs } from "./wavJoin.ts";
 
-type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 type Capture = { stop(): void; setMuted(muted: boolean): void };
 
 export type Session = {
@@ -28,6 +28,7 @@ const RECONNECT_GRACE = 15000;
 const silentPlayer: Player = {
   enqueue() {},
   stopAll() {},
+  duck() {},
   isPlaying() {
     return false;
   },
@@ -331,6 +332,8 @@ class CallSessions {
       p = audio.startCallAudio({
         onUtterance: (wav) => this.onUtterance(wav),
         onSpeechStart: () => this.onSpeechStart(),
+        onSpeechMaybe: () => this.onSpeechMaybe(),
+        onSpeechGone: () => this.player?.duck(false),
         onLevel: (level) => this.onLevel(level),
         onDiag: (event, detail) => this.diag(event, detail),
         onStall: (reason, leftMs) => {
@@ -398,6 +401,12 @@ class CallSessions {
     if (this.session && this.session.queued !== this.buffered.length) this.patch({ queued: this.buffered.length });
   }
 
+  private onSpeechMaybe(): void {
+    const s = this.session;
+    if (!s?.callId || s.muted) return;
+    if (this.player?.isPlaying()) this.player.duck(true);
+  }
+
   private onSpeechStart(): void {
     const s = this.session;
     if (!s?.callId || s.muted) return;
@@ -408,6 +417,7 @@ class CallSessions {
       if (s.speaking) this.patch({ speaking: false });
       client.callFrame({ t: "call.bargein", callId: s.callId });
     } else {
+      this.player?.duck(false);
       client.callFrame({ t: "call.hearing", callId: s.callId });
     }
   }

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
 import { Downsampler } from "../web/src/audio/downsampler.ts";
 import { EnergyDetector, frameDb } from "../web/src/audio/energy.ts";
-import { FramePace, PACE_WINDOW, SpeechPipeline, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
+import { FramePace, NORMAL, PACE_WINDOW, SpeechPipeline, WHILE_PLAYING, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
 import { echoGuard, setPlaying, setSounding, type EchoGuard } from "../web/src/audio/playback.ts";
 import { FRAME_SAMPLES, Segmenter, type SegmentEvent } from "../web/src/audio/segmenter.ts";
 import { clampSpeechRate, stretchChannels } from "../web/src/audio/stretch.ts";
@@ -238,10 +238,16 @@ describe("call audio pipeline", () => {
   }
 
   function setup() {
-    const seen = { starts: 0, utterances: [] as Float32Array[], diag: [] as string[] };
+    const seen = { starts: 0, maybe: 0, gone: 0, utterances: [] as Float32Array[], diag: [] as string[] };
     const pipeline = new SpeechPipeline({
       onSpeechStart: () => {
         seen.starts += 1;
+      },
+      onSpeechMaybe: () => {
+        seen.maybe += 1;
+      },
+      onSpeechGone: () => {
+        seen.gone += 1;
       },
       onUtterance: (audio) => seen.utterances.push(audio),
       diag: (event, detail) => seen.diag.push(`${event} ${detail}`),
@@ -275,6 +281,23 @@ describe("call audio pipeline", () => {
     };
     return fake;
   }
+
+  test("the first speech frame announces possible speech at once; a blip that never becomes speech is called off", async () => {
+    const { seen, feed } = setup();
+    await feed(10, "quiet");
+    await feed(3, "speech");
+    assert.deepEqual([seen.maybe, seen.starts], [1, 0], "possible speech is known within the first frames, before it is confirmed");
+    await feed(60, "quiet");
+    assert.deepEqual([seen.gone, seen.starts, seen.utterances.length], [1, 0, 0]);
+    await feed(40, "speech");
+    await feed(60, "quiet");
+    assert.deepEqual([seen.maybe, seen.starts, seen.gone, seen.utterances.length], [2, 1, 1, 1]);
+  });
+
+  test("over the agent's own speech, speech is confirmed after 250 ms instead of 500", () => {
+    assert.equal(WHILE_PLAYING.minSpeechMs, 250);
+    assert.ok(WHILE_PLAYING.positiveSpeechThreshold > NORMAL.positiveSpeechThreshold, "still a stricter threshold against echo");
+  });
 
   test("Silero taking over in the middle of a phrase loses no audio and does not repeat the speech start", async () => {
     const { pipeline, seen, feed, count } = setup();
