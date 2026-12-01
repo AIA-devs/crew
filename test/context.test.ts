@@ -332,14 +332,14 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
   }
 
   test("keep-alive every 50 minutes for 3 hours; it never moves last_real_turn_at and its reply is never shown", async () => {
-    const alpha = await conversation(60_000);
+    const alpha = await conversation(150_000);
     const realTurn = app.store.agent("alpha")!.last_real_turn_at;
     const at = await keepAlives(alpha);
     assert.deepEqual(at, [50, 100, 150]);
     assert.equal(app.store.agent("alpha")!.last_real_turn_at, realTurn);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "keepalive");
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
-    assert.equal(app.store.agent("alpha")!.stale, 0, "a small context stays after the window");
+    assert.equal(app.store.agent("alpha")!.stale, 0, "a context below 200 000 tokens stays after the window");
     await app.actions.andreiText("alpha", "я вернулся");
     assert.equal(app.store.agent("alpha")!.current_thread_id, alpha, "the next input goes to the same thread");
   });
@@ -366,7 +366,7 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
   });
 
   test("a cold and large context gets a checkpoint, inputs wait for it, and the next context carries them", async () => {
-    const alpha = await conversation(120_000);
+    const alpha = await conversation(220_000);
     await keepAlives(alpha);
     const sent = sentTo(app, alpha);
     assert.equal(sent.at(-1), CREW_MESSAGES.checkpoint);
@@ -391,7 +391,7 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
   });
 
   test("a cold and large context whose cache has already died is dropped without a checkpoint", async () => {
-    const alpha = await conversation(150_000);
+    const alpha = await conversation(250_000);
     app.clock.advance(5 * HOUR);
     await app.supervisor.poll();
     assert.equal(app.store.agent("alpha")!.stale, 1);
@@ -400,7 +400,7 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
   });
 
   test("the size cap prepares even while warm, and drops the context after that run", async () => {
-    const alpha = await conversation(185_000);
+    const alpha = await conversation(305_000);
     assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · prepare")).length, 0, "not within 2 minutes of Andrei");
     app.clock.advance(3 * MIN);
     await app.supervisor.poll();

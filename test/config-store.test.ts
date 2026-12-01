@@ -26,8 +26,8 @@ describe("config", () => {
     assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
     assert.equal(cfg.pollMs, 1500);
-    assert.equal(cfg.capTokens, 180000);
-    assert.equal(cfg.idleDropTokens, 100000);
+    assert.equal(cfg.capTokens, 300000);
+    assert.equal(cfg.idleDropTokens, 200000);
     assert.equal(cfg.keepWarmMs, 10800000);
     assert.equal(cfg.keepAliveEveryMs, 3000000);
     assert.equal(cfg.tailMessages, 6);

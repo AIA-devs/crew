@@ -180,7 +180,7 @@ describe("crew CLI", () => {
     assert.equal(run.code, 0);
     const lines = run.stdout.trim().split("\n");
     assert.match(lines[0]!, /^Alpha \(alpha\) · \S+ · model claude-fable-5-2$/);
-    assert.equal(lines[1], "context: 123456 tokens (cap 180000)");
+    assert.equal(lines[1], "context: 123456 tokens (cap 300000)");
     assert.equal(lines[2], `Thread: ${alpha}`);
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
     assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 1 finished/);

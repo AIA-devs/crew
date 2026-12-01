@@ -91,8 +91,8 @@ test/e2e/                 Playwright tests
 | voicesFile | `CREW_VOICES` | `config/voices.json` in the repo |
 | sttModel | `CREW_STT_MODEL` | `scribe_v3` |
 | pollMs | `CREW_POLL_MS` | `1500` |
-| capTokens | `CREW_CAP_TOKENS` | `180000`: a context this large is refreshed even while warm (after a prepare turn) |
-| idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `100000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
+| capTokens | `CREW_CAP_TOKENS` | `300000`: a context this large is refreshed even while warm (after a prepare turn) |
+| idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `200000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
 | keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
 | keepAliveEveryMs | `CREW_KEEPALIVE_MS` | `3000000` (50 min between keep-alive messages; must stay below the cache lifetime) |
 | tailMessages | `CREW_TAIL` | `6` chat messages pasted into a bootstrap |
