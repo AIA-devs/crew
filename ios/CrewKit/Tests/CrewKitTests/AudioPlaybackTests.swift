@@ -160,12 +160,19 @@ final class AudioCaptureTests: XCTestCase {
         for (seconds, speech) in [(1.0, false), (1.5, true), (2.0, false)] {
             let count = Int(seconds * 48000 / 1024)
             for index in 0..<count {
-                let block: [Float] = speech
-                    ? (0..<1024).map { Float(2.0.squareRoot() * 0.1 * sin(Double($0 + index * 1024) * 0.0577)) }
-                    : (0..<1024).map { _ in
-                        state.value = (state.value * 1103515245 + 12345).truncatingRemainder(dividingBy: 2147483648)
-                        return Float(3.0.squareRoot() * pow(10, -70.0 / 20) * (2 * (state.value / 2147483648) - 1))
+                let block: [Float]
+                if speech {
+                    block = (0..<1024).map { (sample: Int) -> Float in
+                        let phase: Double = Double(sample + index * 1024) * 0.0577
+                        return Float(2.0.squareRoot() * 0.1 * sin(phase))
                     }
+                } else {
+                    let amplitude: Double = 3.0.squareRoot() * pow(10, -70.0 / 20)
+                    block = (0..<1024).map { (_: Int) -> Float in
+                        state.value = (state.value * 1103515245 + 12345).truncatingRemainder(dividingBy: 2147483648)
+                        return Float(amplitude * (2 * (state.value / 2147483648) - 1))
+                    }
+                }
                 events.append(contentsOf: capture.push(block, rate: 48000, guard: .none, now: now))
                 now += 1024.0 / 48000
             }
