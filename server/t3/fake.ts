@@ -24,6 +24,7 @@ export class FakeT3 implements T3 {
   readonly environmentId = "fake-env";
   autoReply: ((threadId: string, userText: string) => string | null) | null = null;
   autoReplyDelayMs = 1000;
+  readonly warm = new Set<string>();
   dbError: string | null = null;
   cliError: string | null = null;
   failNextStart: string | null = null;
@@ -185,7 +186,17 @@ export class FakeT3 implements T3 {
     return { threadId, runId, link: this.link(threadId) };
   }
 
+  prewarmSend(threadId: string): void {
+    this.warm.add(threadId);
+  }
+
+  dropWarmSend(threadId?: string): void {
+    if (threadId === undefined) this.warm.clear();
+    else this.warm.delete(threadId);
+  }
+
   async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+    this.warm.delete(threadId);
     this.calls.push({ kind: "send", threadId, message });
     if (this.failNextSend || this.cliError) {
       const error = this.failNextSend ?? this.cliError!;

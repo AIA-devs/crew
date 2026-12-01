@@ -93,8 +93,10 @@ test/e2e/                 Playwright tests
 | voicesFile | `CREW_VOICES` | `config/voices.json` in the repo |
 | sttModel | `CREW_STT_MODEL` | `scribe_v3` |
 | pollMs | `CREW_POLL_MS` | `1500` |
+| callPollMs | `CREW_CALL_POLL_MS` | `250`: during an active call the caller's thread is polled this often for finished runs (`0` or not below `pollMs` turns it off) |
+| effortTurn | `CREW_EFFORT_TURN` | on; `0` turns off the `[Crew · effort]` turn after a bootstrap (section 8.1) |
 | capTokens | `CREW_CAP_TOKENS` | `300000`: a context this large is refreshed even while warm (after a prepare turn) |
-| provider | `CREW_PROVIDER` | empty = `claudeAgent`. The T3 provider instance super agent threads start on (`t3 thread start --provider`), and the `instanceId` their rules and effort line use with `t3_thread_configure`. Sub-agents always start on `claudeAgent`. Meant for a Claude instance whose launch arguments are `--settings <repo>/config/super-agent.settings.json`: no Artifact or Workflow tools, no bundled or claude.ai skills, no claude.ai connectors, no plan mode, cron or AskUserQuestion (measured in the RVN folder: a plain start 45.8k → 21.0k tokens) |
+| provider | `CREW_PROVIDER` | empty = `claudeAgent`. The T3 provider instance super agent threads start on (`t3 thread start --provider`), and the `instanceId` their rules and the `[Crew · effort]` turn use with `t3_thread_configure`. Sub-agents always start on `claudeAgent`. Meant for a Claude instance whose launch arguments are `--settings <repo>/config/super-agent.settings.json`: no Artifact or Workflow tools, no bundled or claude.ai skills, no claude.ai connectors, no plan mode, cron or AskUserQuestion (measured in the RVN folder: a plain start 45.8k → 21.0k tokens) |
 | startWarnTokens | `CREW_START_WARN_TOKENS` | `70000`: a new context whose first turn is larger leaves a notice in the agent's chat (8.1, start cost) |
 | idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `200000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
 | keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
@@ -156,8 +158,8 @@ Facts verified on claude-box on 2026-12-01 (T3 0.1.10):
 - Run statuses seen: completed, failed, interrupted, cancelled, rolled_back, running. Treat anything not terminal as active.
 - The final answer of a turn is the last `assistant` message with that `run_id` (earlier assistant messages in the same run are narration and must be ignored).
 - Thread link: `https://app.t3.codes/threads/<environment-id>/<encodeURIComponent(threadId)>`, environment id in `~/.t3/userdata/environment-id`. `t3 thread send --json` also returns `link`.
-- CLI: `t3 thread start <projectRoot> - --title <t> --json [--model <slug>] [--worktree <base> --branch <name>]` with the message on stdin, returns `{threadId, runId, status, ...}` (without `--wait` it returns at once). `t3 thread send <threadId> - --json` (message on stdin) returns `{threadId, link, messageId, runId, status, delivery}`; a busy thread gets the message as its next turn. Each CLI call costs about 1.8 s of CPU, so the CLI is used only to write, never to poll.
-- Threads started this way run Claude Opus 5.5 with effort `xhigh` and runtime mode `full-access` by default. Model slugs: `claude-opus-5-5`, `claude-fable-5-2`.
+- CLI: `t3 thread start <projectRoot> - --title <t> --json [--model <slug>] [--worktree <base> --branch <name>]` with the message on stdin, returns `{threadId, runId, status, ...}` (without `--wait` it returns at once). `t3 thread send <threadId> - --json` (message on stdin) returns `{threadId, link, messageId, runId, status, delivery}`; a busy thread gets the message as its next turn. Each CLI call costs about 1.8 s of CPU, so the CLI is used only to write, never to poll. About 1.45 s of each call is loading the `t3` binary before it reads stdin, so during an active call Crew keeps one `t3 thread send --json <threadId> -` process per calling agent already started and waiting on stdin (`prewarmSend`); the next send to that thread writes its message there and returns in about 0.3 s instead of 1.75 s. A used process is replaced at once; the warm process is killed when the call ends, the agent's thread changes, after 10 minutes unused, or on shutdown. A killed process or one whose stdin closes empty sends nothing.
+- Threads started this way run Claude Opus 5.5 with effort `xhigh` and runtime mode `full-access` by default: `t3 thread start --model` passes the model without options (T3 0.1.10 has no effort flag), and Claude Code then uses its own default effort. Model slugs: `claude-opus-5-5`, `claude-fable-5-2`.
 - CLAUDE.md `@imports` of files outside the project are not loaded in T3 threads, which is why rules are delivered in the bootstrap message.
 - Inside a T3 thread the env var `T3CODE_THREAD_ID` holds the thread id, and `~/.local/bin` is on `PATH`.
 - `cacheExpiresAt()` returns `tokenUsage.promptCacheExpiresAt` of the thread's latest provider turn (the cache lifetime is one hour, `promptCacheTtlMs` 3 600 000). T3 stops a thread's Claude process after 30 idle minutes; the next message restarts it and the cache survives. An archived thread rejects `t3 thread send`; T3 0.1.10 has no CLI command for archiving or settling (section 4.1).
@@ -246,7 +248,6 @@ The first message of the new thread:
 
 ```
 [Crew · new context · <time>]
-<effort line: an Opus context is told to switch its thread to effort medium with t3_thread_configure>
 <archive line: when the replaced thread is not archived yet, it is named to be archived with t3_thread_organize>
 <full text of CREW_HOME/agents/<id>/RULES.md>
 
@@ -270,6 +271,7 @@ Now handle this message in this same turn:
 - The carried input is the oldest deliverable outbox item (a run of waiting events is merged as in 8.5). The `sends` row of the first run gets the carried input's source, call id and payload, so the supervisor treats its final text exactly like the answer to that input; in a call it is spoken.
 - Title of the thread: `<Name> · Crew` (the same for every context; old threads are archived); model from `agents.model` (default `claude-opus-5-5`) on the provider instance `provider` (section 3); recorded in `agent_threads`, `current_thread_id` switched, `stale = 0`, `notice` "Контекст обновлён из памяти". Inputs that arrive while the first run is active are sent to it with `send` as usual (T3 queues them as next turns).
 - Start cost. When the first run of the agent's current thread has ended and T3 has the usage of its first provider turn (`usedTokens` of the earliest provider turn with usage), the supervisor writes one `events` row of kind `context-start` with `{ threadId, tokens, budget }` (`budget` is `startWarnTokens`). Above the budget it also posts the notice "<Name> started a new context at <tokens/1000>k tokens, above the <budget/1000>k budget." in the agent's chat. `crew status` shows it (section 9).
+- **Effort.** Right after the thread is started (agents on the default Opus model, `effortTurn` on), Crew sends `[Crew · effort]` (source `effort`) before any other input; T3 queues it behind the first run. It tells the agent to switch its own thread to effort medium with `t3_thread_configure` and reply `(silent)`. So the first turn runs at xhigh (unavoidable with the T3 CLI) without spending time on the switch, and every later turn, also in a call, runs at medium. Its final text is never shown or spoken and it is not a real turn (`last_real_turn_at` is unchanged). A failed send is retried by the poll after 30 s, at most three attempts (events `effort`, `effort-failed`).
 - If `t3 thread start` fails, the input stays queued and the start is retried after a minute with the same title; a thread with that title created by the failed call in the last 10 minutes is adopted instead of starting another.
 
 ### 8.2 When a context is dropped
@@ -330,13 +332,15 @@ The API is the same set of endpoints, JSON in and out, under `/api/cli/`.
 Every `pollMs`:
 
 1. For each super agent's current thread and each sub-agent with state `active`: read runs newer than the last handled one. For every run that reached a terminal status and is not in `processed_runs`, handle it once and record it. T3's own `/compact` runs (user message exactly `/compact`, or interrupted with "Skipped compaction") are marked processed without anything else. A read error inside a handler leaves the run unprocessed for the next poll.
-2. Super agent run completed: look up `sends` by run id for the source. Apply section 7 (topic line, `(silent)`, topic filing). For `andrei-call` hand the text to the CallManager. `keepalive`, `checkpoint`, `prepare`: never shown; a checkpoint or prepare run that ended (in any status) sets `stale = 1`. Every terminal run except `keepalive` sets `last_real_turn_at`. Failed: `notice`. Interrupted without an interrupt request, or cancelled, when the source was Andrei's message: re-send that message once.
+2. Super agent run completed: look up `sends` by run id for the source. Apply section 7 (topic line, `(silent)`, topic filing). For `andrei-call` hand the text to the CallManager. `keepalive`, `effort`, `checkpoint`, `prepare`: never shown; a checkpoint or prepare run that ended (in any status) sets `stale = 1`. Every terminal run except `keepalive` and `effort` sets `last_real_turn_at`. Failed: `notice`. Interrupted without an interrupt request, or cancelled, when the source was Andrei's message: re-send that message once.
 3. Sub-agent run completed or failed: forward `[Sub-agent …]` with the final text to the super agent (source `subagent-event`, with a one-line summary for 8.1), update the sub-agent row. Interrupted: re-send `[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.` to the sub-agent once per run (recorded before sending), log an event. A sub-agent whose thread is archived, deleted or missing is set to `stopped` and its super agent gets one message.
 4. Pending runtime requests on a sub-agent: forward once per request id. On a super agent's own thread: a notice with `t3Request` and the status `waiting-for-you`.
 5. Section 8.2 and 8.3 (drops, checkpoints, keep-alive) for every agent, after its runs are handled.
 6. **Sub-agent cap.** A sub-agent is running while its latest T3 run is not terminal. Per agent: queued `send` rows whose target is running are delivered at once; then, while fewer than three are running, the oldest executable row is executed: a `start` starts the thread (the placeholder row takes the real thread id, its alias keeps the placeholder), a `send` delivers every queued `send` row for that sub-agent as one message, in order, separated by blank lines.
 7. Update view state (agent status, sub-agent run status, activity line = first line of the newest reasoning or assistant turn item of the active run, context tokens) and broadcast changes over the WebSocket.
 8. **Settling.** After a poll without read errors, the settler runs in the background (one pass at a time). Its threads are every super agent's current thread, every thread in `agent_threads` and every sub-agent in any state. A thread is settled with `t3.settle(threadId, latestRunId)` when it is not archived, deleted or missing, its `settled` is `null` (`"active"` means Andrei un-settled it in T3: left alone until the next message, which resets it to `null`), it has no pending T3 request, and its latest run is `completed`, `cancelled`, `rolled_back`, `failed` (unless T3 will resume a usage-limit failure by itself, `limitAutoResume`), or `interrupted` for at least 10 minutes (so T3's and Crew's own resume come first). One attempt per run; a refused one is logged as `settle-error` and retried after 5 minutes. Archived and deleted threads are skipped until Crew restarts.
+
+Between full polls, every `callPollMs` while an agent has an active call, only that agent's thread runs are read and handled (step 1 and 2), so a call answer is handed to the CallManager within a quarter of a second of the run's end instead of up to `pollMs` later; the same tick keeps the warm send process of section 4 in step with the call.
 
 On startup the supervisor marks every already-terminal run as processed **except** runs that ended after the last time Crew was running (store `events` row `kind = "heartbeat"` every minute and use the last one) or after this process started, so a restart neither replays history nor loses what happened while Crew was down.
 
@@ -377,6 +381,7 @@ interface VoiceProvider {
 - `start(agentId)` (Andrei calls): creates a `call` message (direction `in`, status `active`) and plays a short local greeting; nothing is sent to the agent until his first utterance, which carries the line `(he just called you)`.
 - `ring(agentId, reason)` (from `crew call`): `call` message direction `out`, status `ringing`, browser notification and ringtone; after 60 s without an answer → `missed`, the reason becomes an urgent question-less text message, and the agent gets `[Andrei · missed the call]`. `accept` → `active`, the reason is spoken at once, then the call continues normally. `decline` → `declined`, the agent gets `[Andrei · declined the call]`.
 - `utterance(callId, audio, mime)`: transcribe; ignore empty or one-character results; append to the transcript; send `[Andrei · call]` with source `andrei-call`; phase `thinking`; if `fillerDelayMs` > 0 and no reply within it, play the filler in the detected language; when the supervisor hands over the final text, phase `speaking`, split into sentences (at most 4 sentences or about 500 characters, then «Подробности в чате.»), stream each sentence in the agent's voice and send every chunk as an audio frame the moment it arrives, append to the transcript, phase `listening` after the last frame. The next sentence is already streaming into a buffer while the current one is sent (two requests at most); its chunks go out only after the current sentence's last chunk, so the order holds.
+- Every utterance that got an answer logs one `call-turn` event when the first audio chunk of the answer goes out (or at once for `(silent)`, or when speaking ends without audio): `{ callId, runId, outcome: "spoken" | "silent" | "cut" | "failed" | "done", sttMs (audio received → text, includes waiting for the previous utterance), sendMs (text → T3 accepted the message), runMs (T3 run requested → completed), agentMs (sent → answer handed over), noticeMs (run completed → answer handed over), ttsMs (answer handed over → first audio chunk sent), totalMs (audio received → first audio chunk sent) }`. The client's own end-of-speech wait (`redemptionMs` 1100) and playback start are not in it.
 - `bargeIn(callId)`: drop audio not yet sent for that call, abort the open TTS streams and tell the client to stop playback.
 - `end(callId)`: status `ended`, transcript saved, agent gets `[Andrei · call ended]`.
 - Voice messages (not calls): `transcribe` and then they are handled like a text message with `via: "voice"` and header `[Andrei · voice message]`.
@@ -415,7 +420,9 @@ export type CallDeps = {
   ringTimeoutMs?: number;
   fillerDelayMs?: number;
   voiceFor?(agentId: string): string | null;
+  log?(kind: string, agentId: string, detail: object): void;
 };
+export type RunTimes = { runId: string; requestedAt: string; completedAt: string | null };
 export class CallManager {
   constructor(deps: CallDeps);
   start(agentId: string): CallView;
@@ -425,13 +432,13 @@ export class CallManager {
   end(callId: string): void;
   utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
   bargeIn(callId: string): void;
-  agentReply(callId: string, text: string): Promise<void>;
+  agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
   get(callId: string): CallView | null;
 }
 ```
 
-`saveCall` is implemented by the core: it creates or updates the `call` message (the call id is the string form used in `body.callId`) and broadcasts `{ t: "message" }` and `{ t: "call" }`. The CallManager broadcasts `call.phase` and `call.stopAudio` itself and sends audio through `sendAudio`. The core's supervisor calls `agentReply(callId, text)` when a run with source `andrei-call` completes (also for `(silent)`, which then speaks nothing and returns to `listening`).
+`saveCall` is implemented by the core: it creates or updates the `call` message (the call id is the string form used in `body.callId`) and broadcasts `{ t: "message" }` and `{ t: "call" }`. The CallManager broadcasts `call.phase` and `call.stopAudio` itself and sends audio through `sendAudio`. The core's supervisor calls `agentReply(callId, text, run)` (run id and T3 times, for the `call-turn` event) when a run with source `andrei-call` completes (also for `(silent)`, which then speaks nothing and returns to `listening`).
 
 ### 12.2 Voices
 

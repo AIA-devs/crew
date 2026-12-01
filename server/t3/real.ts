@@ -98,12 +98,21 @@ export class RealT3 implements T3 {
     return this.organizer.settle(threadId, expectedLatestRunId);
   }
 
+  prewarmSend(threadId: string): void {
+    this.cli.prewarm(threadId);
+  }
+
+  dropWarmSend(threadId?: string): void {
+    this.cli.dropWarm(threadId);
+  }
+
   health(): T3Health {
     const dbOk = this.reader.probe();
     return { dbOk, dbError: dbOk ? null : this.reader.lastError, cliOk: this.cli.lastError === null, cliError: this.cli.lastError, cliErrorAt: this.cli.lastErrorAt };
   }
 
   close(): void {
+    this.cli.dropWarm();
     this.reader.close();
   }
 }

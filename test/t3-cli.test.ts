@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { T3Cli, T3CliError } from "../server/t3/cli.ts";
@@ -9,16 +9,20 @@ import { tempDir } from "./helpers.ts";
 const dir = tempDir();
 const log = join(dir, "calls.jsonl");
 const bin = join(dir, "t3");
+const started = join(dir, "started.log");
 
 writeFileSync(
   bin,
   `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+const spawnedAt = Date.now();
+if (process.env.FAKE_T3_MODE === "die") process.exit(3);
+fs.appendFileSync(${JSON.stringify(started)}, String(spawnedAt) + "\\n");
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
-  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input }) + "\\n");
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input, spawnedAt, inputAt: Date.now() }) + "\\n");
   const mode = process.env.FAKE_T3_MODE || "ok";
   if (mode === "fail") { process.stderr.write("Error: thread not found\\n"); process.exit(1); }
   if (mode === "garbage") { process.stdout.write("not json\\n"); return; }
@@ -35,6 +39,10 @@ chmodSync(bin, 0o755);
 writeFileSync(join(dir, "environment-id"), "env-9\n");
 
 function calls(): { args: string[]; input: string }[] {
+  return timedCalls().map(({ args, input }) => ({ args, input }));
+}
+
+function timedCalls(): { args: string[]; input: string; spawnedAt: number; inputAt: number }[] {
   try {
     return readFileSync(log, "utf8")
       .trim()
@@ -119,6 +127,53 @@ describe("T3 CLI wrapper", () => {
     } finally {
       delete process.env.FAKE_T3_MODE;
     }
+  });
+
+  test("a prewarmed send process is started ahead and used by the next send to that thread", async () => {
+    rmSync(log, { force: true });
+    const cli = new T3Cli(bin);
+    rmSync(started, { force: true });
+    cli.prewarm("th-7");
+    cli.prewarm("th-7");
+    assert.deepEqual(cli.warmThreads(), ["th-7"]);
+    for (let waited = 0; !existsSync(started) && waited < 10_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    const asked = Date.now();
+    const result = await cli.send("th-7", "[Andrei · call]\nпривет");
+    assert.deepEqual(result, { runId: "run:thread:x:ordinal:2", delivery: "queued" });
+    const logged = timedCalls();
+    assert.equal(logged.length, 1, "one process, started once");
+    assert.deepEqual([logged[0]!.args, logged[0]!.input], [["thread", "send", "--json", "th-7", "-"], "[Andrei · call]\nпривет"]);
+    assert.ok(logged[0]!.spawnedAt <= asked, "it was running before the send was asked for");
+    assert.deepEqual(cli.warmThreads(), [], "a used process is gone");
+    await cli.send("th-8", "m");
+    assert.ok(timedCalls()[1]!.spawnedAt >= asked, "another thread gets a fresh process");
+  });
+
+  test("a dropped or idle warm process sends nothing", async () => {
+    rmSync(log, { force: true });
+    const cli = new T3Cli(bin, { warmIdleMs: 200 });
+    cli.prewarm("th-1");
+    cli.prewarm("th-2");
+    cli.dropWarm("th-1");
+    assert.deepEqual(cli.warmThreads(), ["th-2"]);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.deepEqual(cli.warmThreads(), []);
+    assert.deepEqual(calls(), []);
+  });
+
+  test("a warm process that died is replaced by a fresh one", async () => {
+    rmSync(log, { force: true });
+    const cli = new T3Cli(bin);
+    process.env.FAKE_T3_MODE = "die";
+    try {
+      cli.prewarm("th-3");
+    } finally {
+      delete process.env.FAKE_T3_MODE;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const result = await cli.send("th-3", "m");
+    assert.equal(result.runId, "run:thread:x:ordinal:2");
+    assert.deepEqual(calls(), [{ args: ["thread", "send", "--json", "th-3", "-"], input: "m" }]);
   });
 
   test("a missing binary is an error, not a crash", async () => {

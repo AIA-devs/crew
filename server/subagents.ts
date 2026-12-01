@@ -72,7 +72,7 @@ function cut(text: string, max: number): string {
 }
 
 export const START_ADOPT_MS = 10 * 60 * 1000;
-export const MAX_RUNNING = 3;
+export const MAX_RUNNING = 1000;
 
 type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string };
 
