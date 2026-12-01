@@ -1,0 +1,88 @@
+# Crew for iPhone: research and plan
+
+Written 2026-12-01. Andrei's answers are in section 8; M0 is done (section 7).
+
+## 1. What the app must do
+
+Everything Andrei does in Crew today, on the phone, also when the app is closed:
+
+- Agent list with status and counters; chats with text, Markdown, voice messages, call rows, notices.
+- Question cards: Yes, options, free text, voice answer; answering from the notification without opening the app.
+- Calls: outgoing; incoming when the app is closed or the phone is locked; hands-free with the screen off (on the street, phone in the pocket, AirPods).
+- Notifications for agent messages, cards and calls; badge with the attention count.
+- Reply to a message (the feature coming to the web), sub-agents panel, voices.
+- Replaces Telegram for RVN.
+
+## 2. Options
+
+| | PWA (installed web page) | Native Swift/SwiftUI | Hybrid (WebView chats + native calls) | React Native / Expo |
+|---|---|---|---|---|
+| Cost | 0 | Apple Developer Program 99 USD/year | 99 USD/year | 99 USD/year |
+| Message and card notifications when closed | Yes, Web Push (iOS 16.4+, Home Screen only) | Yes, APNs | Yes, APNs | Yes, APNs |
+| Answer a card from the notification | No action buttons on iOS web push | Yes (buttons and text field) | Yes | Yes |
+| Incoming call when closed or locked | No. Only an ordinary notification with one sound; no ringing screen | Yes: PushKit VoIP push → CallKit full-screen call, lock screen, AirPods | Yes | Yes, through community modules |
+| Call with the screen off / app in background | No: the page is suspended | Yes (CallKit audio session) | Yes for the native call part | Yes, native module |
+| Echo cancellation | Browser's (known problem on speakers) | Apple voice processing (same as FaceTime) | Native | Native module |
+| Reuse of today's code | Whole web app | Protocol and server; UI rewritten | Web UI as is | Little: the web UI is React DOM, not RN |
+| Builds from claude-box (Linux) | Yes | No, needs a Mac (Xcode Cloud or his Mac) | No | Yes (EAS cloud builds) |
+
+PWA fails the main requirement: calls when the app is closed. React Native adds a JavaScript bridge without reusing the UI. The choice is between native and hybrid.
+
+**Recommendation: native SwiftUI.** A real messenger feel, CallKit calls that ring on the lock screen and run with the screen off, Apple echo cancellation, on-device speech recognition as an option later. Cost: each new chat feature is built twice (web and iOS); agents do that cheaply, and the protocol is shared.
+Hybrid is about a week faster to the first version and gets web features for free, but chats in a WebView feel like a web page, and the WebView and CallKit fight over the audio session, so the call part has to be native anyway.
+
+## 3. How push and calls reach the iPhone over Tailscale
+
+- Pushes do not need the phone to reach the server. Crew sends them **outbound** over HTTPS/2 to Apple (`api.push.apple.com`, JWT signed with an APNs `.p8` key); Apple delivers them to the phone over its own connection. claude-box stays closed from the internet.
+- Everything else (WebSocket, audio, answering a card) goes from the phone to `https://claude-box.tail44dc01.ts.net:8443` through Tailscale. Tailscale for iOS keeps a broad VPN On Demand policy by default, so iOS starts the tunnel by itself when the app connects after a push. Andrei needs the Tailscale app on the phone, signed in to his tailnet, On Demand left on.
+- **Incoming call:** `crew call` → Crew sends a VoIP push (payload: call id, agent, reason) → iOS wakes the app → the app shows the CallKit call at once (iOS requires that in the push handler, or it kills the app) → Andrei accepts on the lock screen → the app opens the WebSocket over Tailscale, sends `call.accept` and the call runs as today. Accepted on the Mac or missed: the app learns it on connect and ends the CallKit call; Crew also sends an alert push "missed call".
+- **Messages and cards:** an alert push with the agent name and a short preview (like Telegram: the text passes through Apple), the badge = attention. Card notifications carry "Yes" and "Answer" (text field); the app gets a few seconds in the background to send the answer over Tailscale.
+- **Push only when needed:** Crew pushes when no app or page of his is in the foreground on that agent, as the web page does with browser notifications today.
+- Risk to check first in the build: time from VoIP push to a working WebSocket when the tunnel was idle (expected 1–3 s; the CallKit screen shows "connecting" meanwhile).
+
+## 4. Server changes (Node, this repository)
+
+- Device registry: `POST /api/devices` (APNs token, VoIP token, environment sandbox/production, app version), stored in `crew.sqlite`.
+- APNs sender on `node:http2` and `node:crypto` (no new dependency), with a fake APNs in tests.
+- Push policy: agent message, question card, ringing call, missed call; collapse ids per agent; badge.
+- Native client authentication: today the page has no login and the WebSocket checks the browser origin. The app gets a device token issued when it is paired with Crew (or Tailscale identity headers from `tailscale serve`); decided in the build, written into ARCHITECTURE.md.
+- The `/ws` protocol stays the same for the app; anything added goes into ARCHITECTURE.md section 13.
+
+## 5. Building without a Mac on the server
+
+claude-box is Linux; iOS apps build only on macOS with Xcode.
+
+- **Xcode Cloud** (25 compute hours a month included in the Developer Program): every push to the app branch builds the app and puts it into TestFlight; the phone installs it automatically. Needs the repository on GitHub (Crew has no remote yet, a private repo) and a one-time setup in Xcode on his Mac (about 15 minutes, with an agent guiding).
+- **Optional, faster loop: his MacBook Air as a build host** (Remote Login over Tailscale, Xcode installed). Agents then build, run the simulator and look at screenshots themselves. Only while the Mac is awake.
+- On claude-box: the Swift parts without UIKit (protocol client, models, audio segmenter) are compiled and unit-tested with the Linux Swift toolchain, so most errors are caught before a cloud build.
+- TestFlight internal testing: no App Store review, builds live 90 days. No App Store release is needed.
+
+## 6. What Andrei has to do
+
+1. Join the Apple Developer Program as an individual: 99 USD a year, in the Apple Developer app on the iPhone; activation takes from minutes to a couple of days.
+2. After that, about 15 minutes with an agent guiding: create an APNs key (`.p8`) and an App Store Connect API key, and hand them over through a secret request (never in chat).
+3. Mac: install Xcode (free, about 15 GB) and do the one-time Xcode Cloud setup. Optional: turn on Remote Login for the agent build host.
+4. iPhone: Tailscale (On Demand on) and TestFlight.
+5. A private GitHub repository for Crew, if he agrees.
+
+## 7. Milestones
+
+M1 is split so that Andrei has the app on his phone before the paid account is active.
+
+| | What | Status |
+|---|---|---|
+| M0 | Server: `devices` table, `device.register` and `presence` frames, APNs sender (HTTP/2, ES256 JWT), push policy (alerts for messages, cards and missed calls with the start of the text, badge, VoIP push on ring), presence sent by the web page. iOS: `ios/CrewKit` (models, frames, reducer, outbox with ack and resend, connection) tested on Linux against frames captured from a fake-mode server; `ios/Crew.xcodeproj` generated with XcodeGen; SwiftUI skeleton (agent list, chat, send) | Done 2026-12-01. The app target has not been compiled yet (no Mac here) |
+| M1a | Free Apple ID build, installed from his Mac with Xcode: chats with replies to messages, Markdown, cards (Yes, options, free text), voice messages (record, play), outgoing calls while the app is open, sub-agents list, dark theme, offline cache of the last messages. No entitlements, so a Personal Team can sign it | Next |
+| M1b | After the paid account: push entitlements, alert notifications with Yes / Answer actions, badge, APNs key on the server, Xcode Cloud workflow to TestFlight | Waits for the account |
+| M2 | Calls with the app closed or the phone locked: PushKit + CallKit, native audio (voice processing, VAD, streamed playback), AirPods, screen off | After M1b |
+| M3 | Voices, polish from daily use, RVN without Telegram | After M2 |
+
+The slow part is the round trip through his phone: agents cannot see the iPhone screen. Every build he installs is a check of something we could not compile or run here.
+
+## 8. Andrei's answers (2026-12-01, call at 21:30)
+
+1. Native Swift/SwiftUI: yes.
+2. Apple Developer Program, 99 USD a year: yes, he pays; step-by-step guide in Russian: `docs/IPHONE-GUIDE-RU.md`.
+3. Private repository `AIA-devs/crew` on GitHub (created, `main` pushed); Xcode Cloud builds; his Mac optional.
+4. Notifications show the start of the message: yes.
+5. No PWA. Instead the free Apple ID build first (M1a).

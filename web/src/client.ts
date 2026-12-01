@@ -200,6 +200,7 @@ export class CrewClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAt = 0;
   private callActive = false;
+  private presence: { visible: boolean; agentId: string | null } | null = null;
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
@@ -301,6 +302,7 @@ export class CrewClient {
       this.lastRx = Date.now();
       this.set({ conn: "open" });
       this.resendAll();
+      if (this.presence) this.rawSend({ t: "presence", ...this.presence });
       this.emit("open");
     };
     ws.onmessage = (ev) => {
@@ -482,6 +484,12 @@ export class CrewClient {
 
   setVoice(agentId: string, voiceId: string): boolean {
     return this.rawSend({ t: "agent.voice", agentId, voiceId });
+  }
+
+  setPresence(visible: boolean, agentId: string | null): void {
+    if (this.presence && this.presence.visible === visible && this.presence.agentId === agentId) return;
+    this.presence = { visible, agentId };
+    this.rawSend({ t: "presence", visible, agentId });
   }
 
   markRead(agentId: string): void {

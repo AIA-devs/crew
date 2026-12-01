@@ -1,0 +1,17 @@
+{
+  "t": "message",
+  "message": {
+    "id": 5,
+    "agentId": "rvn",
+    "role": "andrei",
+    "kind": "text",
+    "body": {
+      "text": "тестовая фраза",
+      "via": "voice",
+      "clientId": "fixture-voice-1",
+      "language": "ru"
+    },
+    "createdAt": "2026-12-01T17:55:00.988Z",
+    "topic": null
+  }
+}

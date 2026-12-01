@@ -82,6 +82,23 @@ export type OutboxRow = {
 
 export type ClientFrameRow = { clientId: string; kind: string; agentId: string | null; ack: Record<string, unknown>; createdAt: string };
 
+export type DeviceEnv = "sandbox" | "production";
+
+export type DeviceInput = { deviceId: string; platform: "ios"; env: DeviceEnv; bundleId: string; apnsToken?: string; voipToken?: string; appVersion?: string };
+
+export type DeviceRow = {
+  deviceId: string;
+  platform: string;
+  env: DeviceEnv;
+  bundleId: string;
+  apnsToken: string | null;
+  voipToken: string | null;
+  appVersion: string | null;
+  lastBadge: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
 const SCHEMA = `
@@ -108,6 +125,7 @@ CREATE INDEX IF NOT EXISTS client_frames_created_idx ON client_frames(created_at
 CREATE TABLE IF NOT EXISTS subagent_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, thread_id TEXT, kind TEXT, payload_json TEXT, created_at TEXT);
 CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, id);
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
+CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -565,6 +583,78 @@ export class Store {
       agentId: row.agent_id == null ? null : String(row.agent_id),
       detail: parse(row.detail_json),
     }));
+  }
+
+  registerDevice(input: DeviceInput): DeviceRow {
+    const now = this.now();
+    return this.tx(() => {
+      if (input.apnsToken) this.db.prepare("UPDATE devices SET apns_token = NULL, last_badge = NULL, updated_at = ? WHERE apns_token = ? AND device_id <> ?").run(now, input.apnsToken, input.deviceId);
+      if (input.voipToken) this.db.prepare("UPDATE devices SET voip_token = NULL, updated_at = ? WHERE voip_token = ? AND device_id <> ?").run(now, input.voipToken, input.deviceId);
+      this.db
+        .prepare(
+          `INSERT INTO devices(device_id, platform, env, bundle_id, apns_token, voip_token, app_version, last_badge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+           ON CONFLICT(device_id) DO UPDATE SET platform = excluded.platform, env = excluded.env, bundle_id = excluded.bundle_id,
+             last_badge = CASE WHEN excluded.apns_token IS NOT NULL AND excluded.apns_token IS NOT apns_token THEN NULL WHEN excluded.env IS NOT env OR excluded.bundle_id IS NOT bundle_id THEN NULL ELSE last_badge END,
+             apns_token = COALESCE(excluded.apns_token, apns_token), voip_token = COALESCE(excluded.voip_token, voip_token),
+             app_version = COALESCE(excluded.app_version, app_version), updated_at = excluded.updated_at`,
+        )
+        .run(input.deviceId, input.platform, input.env, input.bundleId, input.apnsToken ?? null, input.voipToken ?? null, input.appVersion ?? null, now, now);
+      return this.device(input.deviceId)!;
+    });
+  }
+
+  private toDevice(row: Record<string, unknown>): DeviceRow {
+    return {
+      deviceId: String(row.device_id),
+      platform: String(row.platform),
+      env: row.env === "production" ? "production" : "sandbox",
+      bundleId: String(row.bundle_id ?? ""),
+      apnsToken: row.apns_token == null ? null : String(row.apns_token),
+      voipToken: row.voip_token == null ? null : String(row.voip_token),
+      appVersion: row.app_version == null ? null : String(row.app_version),
+      lastBadge: row.last_badge == null ? null : Number(row.last_badge),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  device(deviceId: string): DeviceRow | null {
+    const row = this.db.prepare("SELECT * FROM devices WHERE device_id = ?").get(deviceId);
+    return row ? this.toDevice(row) : null;
+  }
+
+  devices(): DeviceRow[] {
+    return this.db
+      .prepare("SELECT * FROM devices ORDER BY created_at, device_id")
+      .all()
+      .map((row) => this.toDevice(row));
+  }
+
+  clearDeviceToken(deviceId: string, kind: "apns" | "voip", token: string): boolean {
+    const column = kind === "apns" ? "apns_token" : "voip_token";
+    const result = this.db.prepare(`UPDATE devices SET ${column} = NULL, updated_at = ? WHERE device_id = ? AND ${column} = ?`).run(this.now(), deviceId, token);
+    return Number(result.changes) > 0;
+  }
+
+  setDeviceBadge(deviceId: string, badge: number | null): void {
+    this.db.prepare("UPDATE devices SET last_badge = ? WHERE device_id = ?").run(badge, deviceId);
+  }
+
+  badgeOverlap(agentId: string, afterId: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND role = 'agent' AND id > ? AND (
+           (kind = 'question' AND json_extract(body_json, '$.status') = 'open')
+           OR (kind = 'call' AND json_extract(body_json, '$.status') IN ('ringing', 'missed'))
+           OR (kind = 'text' AND json_extract(body_json, '$.via') = 'event'))`,
+      )
+      .get(agentId, afterId);
+    return Number(row?.n ?? 0);
+  }
+
+  maxMessageId(): number {
+    const row = this.db.prepare("SELECT MAX(id) AS id FROM messages").get();
+    return Number(row?.id ?? 0);
   }
 
   heartbeat(): void {

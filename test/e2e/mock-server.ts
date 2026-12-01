@@ -726,7 +726,7 @@ server.on("upgrade", (req, socket, head) => {
         ignored.push(record);
         return;
       }
-      if (config.dropNext > 0 && frame.t !== "pong" && frame.t !== "read") {
+      if (config.dropNext > 0 && frame.t !== "pong" && frame.t !== "read" && frame.t !== "presence") {
         config.dropNext--;
         ignored.push(record);
         return;

@@ -1,0 +1,195 @@
+{
+  "t": "snapshot",
+  "agents": [
+    {
+      "id": "heartbit",
+      "name": "HeartBit",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "EDpEYNf6XIeKYRzYcx4I",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "recapp",
+      "name": "RECAPP",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "SAz9YHcvj6GT2YYXdXww",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "rvn",
+      "name": "RVN",
+      "status": "idle",
+      "unread": 2,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "MWyJiWDobXN8FX3CJTdE",
+      "link": "https://app.t3.codes/threads/fake-env/5b40d316-d85f-4322-8b52-de28ad5318eb",
+      "subagents": []
+    },
+    {
+      "id": "yourproblemsuka",
+      "name": "Yourproblemsuka",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "d60rsXo2p0OwikDR5bS7",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "claude-workers",
+      "name": "Claude Workers",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "ogi2DyUAKJb7CEdqqvlU",
+      "link": null,
+      "subagents": []
+    }
+  ],
+  "messages": {
+    "heartbit": [],
+    "recapp": [],
+    "rvn": [
+      {
+        "id": 1,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "Привет! Как дела с **выгрузкой**?",
+          "via": "text",
+          "clientId": "fixture-send-1"
+        },
+        "createdAt": "2026-12-01T17:54:58.686Z",
+        "topic": "general"
+      },
+      {
+        "id": 2,
+        "agentId": "rvn",
+        "role": "system",
+        "kind": "notice",
+        "body": {
+          "text": "Context refreshed from memory"
+        },
+        "createdAt": "2026-12-01T17:54:58.900Z",
+        "topic": null
+      },
+      {
+        "id": 3,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "text",
+        "body": {
+          "text": "Понял: «Привет! Как дела с **выгрузкой**?». Сейчас разберусь и вернусь с планом.\n\n(получено: [Andrei · text])",
+          "via": "text"
+        },
+        "createdAt": "2026-12-01T17:54:59.973Z",
+        "topic": "general"
+      },
+      {
+        "id": 4,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "question",
+        "body": {
+          "questionId": "q4",
+          "task": "Миграция отчётов",
+          "context": "Саб-агент закончил первую часть работы и ждёт решения.",
+          "question": "Выкатывать сегодня вечером?",
+          "options": [
+            "Подождать сверки",
+            "Только для меня"
+          ],
+          "recommendation": "Выкатить в 19:00",
+          "ifNoAnswer": "Выкачу завтра в 10:00",
+          "urgent": false,
+          "status": "answered",
+          "answer": "Да — принимаю рекомендацию: Выкатить в 19:00",
+          "answeredAt": "2026-12-01T17:55:00.081Z",
+          "closedBy": "card",
+          "clientId": "fixture-answer-1"
+        },
+        "createdAt": "2026-12-01T17:55:00.052Z",
+        "topic": "general"
+      },
+      {
+        "id": 5,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "тестовая фраза",
+          "via": "voice",
+          "clientId": "fixture-voice-1",
+          "language": "ru"
+        },
+        "createdAt": "2026-12-01T17:55:00.988Z",
+        "topic": "general"
+      },
+      {
+        "id": 6,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "call",
+        "body": {
+          "callId": "cmx4zyrzd2b2e83",
+          "direction": "out",
+          "status": "declined",
+          "reason": "Нужно решение по выгрузке",
+          "startedAt": "2026-12-01T17:55:01.034Z",
+          "endedAt": "2026-12-01T17:55:01.065Z",
+          "transcript": []
+        },
+        "createdAt": "2026-12-01T17:55:01.034Z",
+        "topic": null
+      },
+      {
+        "id": 7,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "text",
+        "body": {
+          "text": "Принято, продолжаю.\n\n(получено: [Andrei · answer · question q4 · task «Миграция отчётов»])",
+          "via": "text"
+        },
+        "createdAt": "2026-12-01T17:55:02.976Z",
+        "topic": "general"
+      },
+      {
+        "id": 8,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "text",
+        "body": {
+          "text": "Понял: «тестовая фраза». Сейчас разберусь и вернусь с планом.\n\n(получено: [Andrei · voice message])",
+          "via": "text"
+        },
+        "createdAt": "2026-12-01T17:55:03.012Z",
+        "topic": "general"
+      }
+    ],
+    "yourproblemsuka": [],
+    "claude-workers": []
+  }
+}

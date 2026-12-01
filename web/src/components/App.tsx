@@ -167,7 +167,9 @@ export function App() {
   viewRef.current = { id: selectedId, view, attention };
 
   useEffect(() => {
-    setPresence({ attention, agentId: view === "chat" || view === "both" ? selectedId : null });
+    const viewed = view === "chat" || view === "both" ? selectedId : null;
+    setPresence({ attention, agentId: viewed });
+    client.setPresence(attention, viewed);
   }, [attention, view, selectedId]);
 
   useEffect(() => {

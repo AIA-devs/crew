@@ -44,6 +44,11 @@ export type Config = {
   rulesDir: string;
   webDist: string;
   repoRoot: string;
+  apnsKeyFile: string | null;
+  apnsKeyId: string | null;
+  apnsTeamId: string | null;
+  apnsHost: string | null;
+  iosBundleId: string;
 };
 
 export function expandHome(path: string): string {
@@ -104,6 +109,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),
     repoRoot,
+    apnsKeyFile: env.CREW_APNS_KEY_FILE?.trim() ? absolute(env.CREW_APNS_KEY_FILE.trim(), process.cwd()) : null,
+    apnsKeyId: env.CREW_APNS_KEY_ID?.trim() || null,
+    apnsTeamId: env.CREW_APNS_TEAM_ID?.trim() || null,
+    apnsHost: env.CREW_APNS_HOST?.trim().replace(/\/+$/, "") || null,
+    iosBundleId: env.CREW_IOS_BUNDLE_ID?.trim() || "dev.aiadevs.crew",
   };
 }
 

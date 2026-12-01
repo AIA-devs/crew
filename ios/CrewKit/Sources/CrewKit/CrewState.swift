@@ -1,0 +1,121 @@
+import Foundation
+
+public enum ConnectionStatus: String, Hashable, Sendable {
+    case connecting
+    case open
+    case offline
+}
+
+public struct Banner: Hashable, Sendable {
+    public var level: BannerLevel
+    public var text: String
+
+    public init(level: BannerLevel, text: String) {
+        self.level = level
+        self.text = text
+    }
+}
+
+public struct CrewState: Hashable, Sendable {
+    public static let maxMessages = 600
+
+    public var connection: ConnectionStatus = .connecting
+    public var ready: Bool = false
+    public var agents: [AgentView] = []
+    public var voices: [VoiceView] = []
+    public var messages: [String: [Message]] = [:]
+    public var calls: [String: CallView] = [:]
+    public var phases: [String: CallPhase] = [:]
+    public var banner: Banner?
+    public var webVersion: String?
+
+    public init() {}
+
+    public func agent(_ id: String) -> AgentView? {
+        agents.first { $0.id == id }
+    }
+
+    public func messages(for agentId: String) -> [Message] {
+        messages[agentId] ?? []
+    }
+
+    public func isAnswered(agentId: String, questionId: String) -> Bool {
+        messages(for: agentId).contains { $0.kind == .question && $0.questionId == questionId && $0.question?.isOpen == false }
+    }
+
+    public var totalAttention: Int {
+        agents.reduce(0) { $0 + $1.attention }
+    }
+
+    public mutating func apply(_ frame: ServerFrame) {
+        switch frame {
+        case .snapshot(let agents, let lists):
+            var sortedLists: [String: [Message]] = [:]
+            var calls: [String: CallView] = [:]
+            for (agentId, list) in lists {
+                var seen = Set<Int>()
+                var unique: [Message] = []
+                for message in list.sorted(by: { $0.id < $1.id }) where !seen.contains(message.id) {
+                    seen.insert(message.id)
+                    unique.append(message)
+                }
+                if unique.count > CrewState.maxMessages {
+                    unique.removeFirst(unique.count - CrewState.maxMessages)
+                }
+                sortedLists[agentId] = unique
+                for message in unique {
+                    if let call = message.call { calls[call.id] = call }
+                }
+            }
+            self.agents = agents
+            self.messages = sortedLists
+            self.calls = calls
+            self.phases = [:]
+            self.ready = true
+        case .voices(let voices):
+            self.voices = voices
+        case .agent(let agent):
+            if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+                agents[index] = agent
+            } else {
+                agents.append(agent)
+            }
+        case .message(let message):
+            upsert(message)
+        case .call(let call):
+            calls[call.id] = call
+        case .callPhase(let callId, let phase):
+            phases[callId] = phase
+        case .banner(let level, let text):
+            banner = text.isEmpty ? nil : Banner(level: level, text: text)
+        case .version(let web):
+            webVersion = web
+        case .callAudio, .callStopAudio, .callMoved, .ack, .ping, .unknown:
+            break
+        }
+    }
+
+    @discardableResult
+    public mutating func upsert(_ message: Message) -> Bool {
+        var list = messages[message.agentId] ?? []
+        var isNew = true
+        if let index = list.firstIndex(where: { $0.id == message.id }) {
+            list[index] = message
+            isNew = false
+        } else {
+            var position = list.count
+            while position > 0 && list[position - 1].id > message.id {
+                position -= 1
+            }
+            list.insert(message, at: position)
+            if list.count > CrewState.maxMessages {
+                list.removeFirst(list.count - CrewState.maxMessages)
+            }
+        }
+        messages[message.agentId] = list
+        if let call = message.call {
+            calls[call.id] = call
+        }
+        return isNew
+    }
+}

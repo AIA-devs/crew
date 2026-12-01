@@ -1,0 +1,29 @@
+{
+  "t": "message",
+  "message": {
+    "id": 4,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "question",
+    "body": {
+      "questionId": "q4",
+      "task": "Миграция отчётов",
+      "context": "Саб-агент закончил первую часть работы и ждёт решения.",
+      "question": "Выкатывать сегодня вечером?",
+      "options": [
+        "Подождать сверки",
+        "Только для меня"
+      ],
+      "recommendation": "Выкатить в 19:00",
+      "ifNoAnswer": "Выкачу завтра в 10:00",
+      "urgent": false,
+      "status": "answered",
+      "answer": "Да — принимаю рекомендацию: Выкатить в 19:00",
+      "answeredAt": "2026-12-01T17:55:00.081Z",
+      "closedBy": "card",
+      "clientId": "fixture-answer-1"
+    },
+    "createdAt": "2026-12-01T17:55:00.052Z",
+    "topic": null
+  }
+}

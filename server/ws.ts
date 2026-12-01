@@ -5,8 +5,9 @@ import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
 import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
+import { parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
 import { humanError } from "./texts.ts";
-import type { Message, Store } from "./store.ts";
+import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
 import type { VoiceView } from "./voice/voices.ts";
 
@@ -16,6 +17,11 @@ export class Hub {
   readonly clients = new Set<WebSocket>();
   private readonly banners = new Map<string, { level: Level; text: string }>();
   readonly callSockets = new CallSockets<WebSocket>();
+  readonly presence = new Map<WebSocket, Presence>();
+
+  presences(): Presence[] {
+    return [...this.presence.entries()].filter(([client]) => this.clients.has(client)).map(([, presence]) => presence);
+  }
 
   broadcast(msg: object): void {
     const data = JSON.stringify(msg);
@@ -87,6 +93,7 @@ export type WsDeps = {
   webVersion?(): string | null;
   voices?(): VoiceView[];
   setVoice?(agentId: string, voiceId: string): void;
+  deviceRegistered?(device: DeviceRow): void;
   now?(): number;
   pingMs?: number;
   deadMs?: number;
@@ -190,6 +197,7 @@ export class WsServer {
 
   private disconnect(socket: WebSocket): void {
     this.deps.hub.clients.delete(socket);
+    this.deps.hub.presence.delete(socket);
     this.liveness.forget(socket);
     for (const callId of this.deps.hub.unbindSocket(socket)) {
       try {
@@ -246,6 +254,22 @@ export class WsServer {
       case "read":
         actions.markRead(agentId);
         return;
+      case "device.register": {
+        const input = parseDeviceFrame(frame);
+        if (!input) {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad device frame" });
+          return;
+        }
+        const device = this.deps.store.registerDevice(input);
+        this.deps.log("device-registered", null, { device: device.deviceId, env: device.env, bundleId: device.bundleId, appVersion: device.appVersion, apns: device.apnsToken !== null, voip: device.voipToken !== null });
+        this.deps.deviceRegistered?.(device);
+        return;
+      }
+      case "presence": {
+        const presence = parsePresence(frame);
+        if (presence && this.deps.hub.clients.has(socket)) this.deps.hub.presence.set(socket, presence);
+        return;
+      }
       case "agent.voice":
         this.deps.setVoice?.(agentId, str(frame.voiceId));
         return;

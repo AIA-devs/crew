@@ -1,0 +1,15 @@
+{
+  "t": "message",
+  "message": {
+    "id": 3,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "text",
+    "body": {
+      "text": "Понял: «Привет! Как дела с **выгрузкой**?». Сейчас разберусь и вернусь с планом.\n\n(получено: [Andrei · text])",
+      "via": "text"
+    },
+    "createdAt": "2026-12-01T17:54:59.973Z",
+    "topic": null
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "t": "snapshot",
+  "agents": [
+    {
+      "id": "heartbit",
+      "name": "HeartBit",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "EDpEYNf6XIeKYRzYcx4I",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "recapp",
+      "name": "RECAPP",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "SAz9YHcvj6GT2YYXdXww",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "rvn",
+      "name": "RVN",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "MWyJiWDobXN8FX3CJTdE",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "yourproblemsuka",
+      "name": "Yourproblemsuka",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "d60rsXo2p0OwikDR5bS7",
+      "link": null,
+      "subagents": []
+    },
+    {
+      "id": "claude-workers",
+      "name": "Claude Workers",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "ogi2DyUAKJb7CEdqqvlU",
+      "link": null,
+      "subagents": []
+    }
+  ],
+  "messages": {
+    "heartbit": [],
+    "recapp": [],
+    "rvn": [],
+    "yourproblemsuka": [],
+    "claude-workers": []
+  }
+}

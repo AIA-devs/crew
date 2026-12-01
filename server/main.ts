@@ -13,6 +13,7 @@ import { type AgentConfig, type Config, loadAgents, loadConfig } from "./config.
 import { errorText } from "./errors.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { CREW_MESSAGES } from "./protocol.ts";
+import { Push, type PushSender } from "./push/push.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
@@ -40,6 +41,7 @@ export type AppOverrides = {
   agents?: AgentConfig[];
   voices?: Voice[];
   random?: () => number;
+  push?: { badgeDelayMs?: number; sender?: PushSender };
 };
 
 export type App = {
@@ -58,6 +60,7 @@ export type App = {
   ws: WsServer;
   server: Server;
   calls: CallLike;
+  push: Push;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -165,7 +168,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin });
   const hub = new Hub();
   const banner = (key: string, level: "info" | "error", text: string | null) => hub.setBanner(key, level, text);
-  const broadcast = (msg: object) => hub.broadcast(msg);
+  let push: Push | null = null;
+  const broadcast = (msg: object) => {
+    hub.broadcast(msg);
+    push?.observe(msg);
+  };
   const chat = new Chat(store, broadcast);
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
@@ -252,6 +259,18 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       store.addEvent(kind, agentId, detail);
     } catch {}
   };
+  push = new Push({
+    cfg,
+    store,
+    views: () => supervisor!.views(),
+    agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId,
+    presences: () => hub.presences(),
+    log,
+    now: clock,
+    badgeDelayMs: overrides.push?.badgeDelayMs,
+    sender: overrides.push?.sender,
+  });
+  store.addEvent("push-config", null, push.status);
   const ws = new WsServer({
     hub,
     store,
@@ -264,6 +283,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     webVersion: () => webBundle(cfg.webDist),
     voices: () => voiceViews(voices),
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
+    deviceRegistered: () => push?.scheduleBadge(),
     now: () => clock().getTime(),
   });
   const startedAt = clock().toISOString();
@@ -306,6 +326,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     ws,
     server,
     calls,
+    push,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
@@ -326,6 +347,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       supervisor!.stop();
       watchdog.stop();
       await supervisor!.idle();
+      push!.stop();
       ws.close();
       await new Promise<void>((resolve) => {
         if (!server.listening) return resolve();
@@ -360,6 +382,7 @@ if (isMain()) {
     const port = await app.listen();
     app.start();
     console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents)`);
+    console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);
     process.exit(1);

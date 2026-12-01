@@ -1,0 +1,16 @@
+{
+  "t": "agent",
+  "agent": {
+    "id": "rvn",
+    "name": "RVN",
+    "status": "refreshing",
+    "unread": 0,
+    "openQuestions": 0,
+    "attention": 0,
+    "contextTokens": null,
+    "model": "claude-opus-5-5",
+    "voiceId": "MWyJiWDobXN8FX3CJTdE",
+    "link": null,
+    "subagents": []
+  }
+}

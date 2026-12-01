@@ -1,0 +1,241 @@
+import Foundation
+
+public struct CallAudioHeader: Hashable, Sendable {
+    public var callId: String
+    public var seq: Int
+    public var mime: String
+    public var kind: String?
+
+    public init(callId: String, seq: Int, mime: String, kind: String? = nil) {
+        self.callId = callId
+        self.seq = seq
+        self.mime = mime
+        self.kind = kind
+    }
+}
+
+public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let info = BannerLevel(rawValue: "info")
+    public static let error = BannerLevel(rawValue: "error")
+}
+
+public enum ServerFrame: Hashable, Sendable {
+    case snapshot(agents: [AgentView], messages: [String: [Message]])
+    case voices([VoiceView])
+    case agent(AgentView)
+    case message(Message)
+    case call(CallView)
+    case callPhase(callId: String, phase: CallPhase)
+    case callAudio(CallAudioHeader)
+    case callStopAudio(callId: String)
+    case callMoved(callId: String)
+    case banner(level: BannerLevel, text: String)
+    case ack(clientId: String, callId: String?, error: String?)
+    case ping
+    case version(web: String)
+    case unknown(type: String)
+
+    public var type: String {
+        switch self {
+        case .snapshot: return "snapshot"
+        case .voices: return "voices"
+        case .agent: return "agent"
+        case .message: return "message"
+        case .call: return "call"
+        case .callPhase: return "call.phase"
+        case .callAudio: return "call.audio"
+        case .callStopAudio: return "call.stopAudio"
+        case .callMoved: return "call.moved"
+        case .banner: return "banner"
+        case .ack: return "ack"
+        case .ping: return "ping"
+        case .version: return "version"
+        case .unknown(let type): return type
+        }
+    }
+
+    public static func decode(_ text: String) -> ServerFrame? {
+        decode(Data(text.utf8))
+    }
+
+    public static func decode(_ data: Data) -> ServerFrame? {
+        guard let raw = try? JSONDecoder().decode(RawFrame.self, from: data) else { return nil }
+        return raw.frame
+    }
+}
+
+private struct RawFrame: Decodable {
+    let frame: ServerFrame
+
+    enum Keys: String, CodingKey {
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let type = c.lenient(String.self, .t) ?? ""
+        frame = RawFrame.parse(type, c) ?? .unknown(type: type)
+    }
+
+    static func parse(_ type: String, _ c: KeyedDecodingContainer<Keys>) -> ServerFrame? {
+        switch type {
+        case "snapshot":
+            let agents = (c.lenient([Lossy<AgentView>].self, .agents) ?? []).compactMap(\.value)
+            let lists = c.lenient([String: [Lossy<Message>]].self, .messages) ?? [:]
+            var messages: [String: [Message]] = [:]
+            for (agentId, list) in lists {
+                messages[agentId] = list.compactMap(\.value)
+            }
+            return .snapshot(agents: agents, messages: messages)
+        case "voices":
+            return .voices((c.lenient([Lossy<VoiceView>].self, .voices) ?? []).compactMap(\.value))
+        case "agent":
+            return c.lenient(AgentView.self, .agent).map { .agent($0) }
+        case "message":
+            return c.lenient(Message.self, .message).map { .message($0) }
+        case "call":
+            return c.lenient(CallView.self, .call).map { .call($0) }
+        case "call.phase":
+            guard let callId = c.lenient(String.self, .callId), let phase = c.lenient(CallPhase.self, .phase) else { return nil }
+            return .callPhase(callId: callId, phase: phase)
+        case "call.audio":
+            guard let callId = c.lenient(String.self, .callId) else { return nil }
+            let header = CallAudioHeader(
+                callId: callId,
+                seq: c.lenient(Int.self, .seq) ?? 0,
+                mime: c.lenient(String.self, .mime) ?? "audio/mpeg",
+                kind: c.lenient(String.self, .kind)
+            )
+            return .callAudio(header)
+        case "call.stopAudio":
+            return c.lenient(String.self, .callId).map { .callStopAudio(callId: $0) }
+        case "call.moved":
+            return c.lenient(String.self, .callId).map { .callMoved(callId: $0) }
+        case "banner":
+            return .banner(level: c.lenient(BannerLevel.self, .level) ?? .info, text: c.lenient(String.self, .text) ?? "")
+        case "ack":
+            guard let clientId = c.lenient(String.self, .clientId) else { return nil }
+            let error = c.lenient(String.self, .error)
+            return .ack(clientId: clientId, callId: c.lenient(String.self, .callId), error: (error?.isEmpty ?? true) ? nil : error)
+        case "ping":
+            return .ping
+        case "version":
+            return .version(web: c.lenient(String.self, .web) ?? "")
+        default:
+            return nil
+        }
+    }
+}
+
+public struct DeviceRegistration: Hashable, Sendable {
+    public var deviceId: String
+    public var platform: String
+    public var env: String
+    public var bundleId: String
+    public var apnsToken: String?
+    public var voipToken: String?
+    public var appVersion: String?
+
+    public init(deviceId: String, env: String, bundleId: String, apnsToken: String? = nil, voipToken: String? = nil, appVersion: String? = nil, platform: String = "ios") {
+        self.deviceId = deviceId
+        self.platform = platform
+        self.env = env
+        self.bundleId = bundleId
+        self.apnsToken = apnsToken
+        self.voipToken = voipToken
+        self.appVersion = appVersion
+    }
+}
+
+public enum ClientFrame: Hashable, Sendable {
+    case send(agentId: String, text: String, clientId: String)
+    case answer(agentId: String, questionId: String, value: String, clientId: String)
+    case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?)
+    case callStart(agentId: String, clientId: String?)
+    case callAccept(callId: String)
+    case callDecline(callId: String)
+    case callEnd(callId: String)
+    case callUtterance(callId: String, mime: String)
+    case callBargeIn(callId: String)
+    case read(agentId: String)
+    case pong
+    case agentVoice(agentId: String, voiceId: String)
+    case deviceRegister(DeviceRegistration)
+    case presence(visible: Bool, agentId: String?)
+
+    public var clientId: String? {
+        switch self {
+        case .send(_, _, let clientId): return clientId
+        case .answer(_, _, _, let clientId): return clientId
+        case .voiceMessage(_, _, let clientId, _): return clientId
+        case .callStart(_, let clientId): return clientId
+        default: return nil
+        }
+    }
+
+    public func with(clientId: String) -> ClientFrame {
+        switch self {
+        case .send(let agentId, let text, _): return .send(agentId: agentId, text: text, clientId: clientId)
+        case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
+        case .voiceMessage(let agentId, let mime, _, let questionId): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId)
+        case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
+        default: return self
+        }
+    }
+
+    public var json: JSONValue {
+        switch self {
+        case .send(let agentId, let text, let clientId):
+            return ["t": "send", "agentId": .string(agentId), "text": .string(text), "clientId": .string(clientId)]
+        case .answer(let agentId, let questionId, let value, let clientId):
+            return ["t": "answer", "agentId": .string(agentId), "questionId": .string(questionId), "value": .string(value), "clientId": .string(clientId)]
+        case .voiceMessage(let agentId, let mime, let clientId, let questionId):
+            var object: [String: JSONValue] = ["t": "voice.message", "agentId": .string(agentId), "mime": .string(mime), "clientId": .string(clientId)]
+            if let questionId { object["questionId"] = .string(questionId) }
+            return .object(object)
+        case .callStart(let agentId, let clientId):
+            var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId)]
+            if let clientId { object["clientId"] = .string(clientId) }
+            return .object(object)
+        case .callAccept(let callId):
+            return ["t": "call.accept", "callId": .string(callId)]
+        case .callDecline(let callId):
+            return ["t": "call.decline", "callId": .string(callId)]
+        case .callEnd(let callId):
+            return ["t": "call.end", "callId": .string(callId)]
+        case .callUtterance(let callId, let mime):
+            return ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
+        case .callBargeIn(let callId):
+            return ["t": "call.bargein", "callId": .string(callId)]
+        case .read(let agentId):
+            return ["t": "read", "agentId": .string(agentId)]
+        case .pong:
+            return ["t": "pong"]
+        case .agentVoice(let agentId, let voiceId):
+            return ["t": "agent.voice", "agentId": .string(agentId), "voiceId": .string(voiceId)]
+        case .deviceRegister(let device):
+            var object: [String: JSONValue] = [
+                "t": "device.register",
+                "deviceId": .string(device.deviceId),
+                "platform": .string(device.platform),
+                "env": .string(device.env),
+                "bundleId": .string(device.bundleId),
+            ]
+            if let token = device.apnsToken { object["apnsToken"] = .string(token) }
+            if let token = device.voipToken { object["voipToken"] = .string(token) }
+            if let version = device.appVersion { object["appVersion"] = .string(version) }
+            return .object(object)
+        case .presence(let visible, let agentId):
+            return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]
+        }
+    }
+
+    public func encoded() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(json), let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+}
