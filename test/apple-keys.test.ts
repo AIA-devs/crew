@@ -215,6 +215,40 @@ describe("scripts/asc.ts", () => {
     assert.deepEqual(Object.keys(claims).sort(), ["aud", "exp", "iat", "iss"]);
   });
 
+  test("runs prints the Xcode Cloud build runs and, for a failed one, its actions and issues", async () => {
+    respond = (request) => {
+      if (request.path === "/v1/apps") return { status: 200, body: { data: APPS.data.filter((app) => app.attributes.bundleId === request.query.get("filter[bundleId]")) } };
+      if (request.path === "/v1/apps/6700000001/ciProduct") return { status: 200, body: { data: { type: "ciProducts", id: "cp1", attributes: { name: "Crew" } } } };
+      if (request.path === "/v1/ciProducts/cp1/buildRuns")
+        return {
+          status: 200,
+          body: {
+            data: [
+              { type: "ciBuildRuns", id: "r2", attributes: { number: 2, startedDate: "2026-12-01T23:43:00Z", finishedDate: "2026-12-01T23:51:00Z", executionProgress: "COMPLETE", completionStatus: "FAILED", issueCounts: { errors: 1, warnings: 0 } } },
+              { type: "ciBuildRuns", id: "r1", attributes: { number: 1, startedDate: "2026-12-01T22:00:00Z", finishedDate: null, executionProgress: "RUNNING", completionStatus: null } },
+            ],
+          },
+        };
+      if (request.path === "/v1/ciBuildRuns/r2/actions") return { status: 200, body: { data: [{ type: "ciBuildActions", id: "a1", attributes: { name: "Archive - iOS", actionType: "ARCHIVE", completionStatus: "FAILED", issueCounts: { errors: 1 } } }] } };
+      if (request.path === "/v1/ciBuildActions/a1/issues") return { status: 200, body: { data: [{ type: "ciIssues", id: "i1", attributes: { issueType: "ERROR", message: "Provisioning profile  doesn't include\n the aps-environment entitlement." } }] } };
+      return { status: 404, body: {} };
+    };
+    const run = await script("asc.ts", ["runs", "--limit", "2"], env());
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(
+      run.stdout,
+      [
+        "AIA Crew · Xcode Cloud",
+        "#2 · COMPLETE · FAILED · started 2026-12-01 23:43 UTC · finished 2026-12-01 23:51 UTC · errors 1",
+        "  Archive - iOS · FAILED · errors 1",
+        "    ERROR: Provisioning profile doesn't include the aps-environment entitlement.",
+        "#1 · RUNNING · - · started 2026-12-01 22:00 UTC · finished -",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(seen.find((request) => request.path === "/v1/ciProducts/cp1/buildRuns")!.query.get("sort"), "-number");
+  });
+
   test("apps lists the team's apps; an unknown bundle id and Apple's errors are one-line errors", async () => {
     respond = () => ({ status: 200, body: APPS });
     const run = await script("asc.ts", ["apps"], env());

@@ -8,6 +8,7 @@ const USAGE = `usage: node --no-warnings scripts/asc.ts <command>
 
   builds [--limit N]   the latest builds of the app (bundle id CREW_IOS_BUNDLE_ID, default dev.aiadevs.crew):
                        version (build number), processing state, upload date, TestFlight internal state
+  runs [--limit N]     the latest Xcode Cloud build runs of the app (at most 5), with the actions and issues of a failed one
   apps                 the team's apps: id, bundle id, name
 
 env: CREW_ASC_KEY_ID, CREW_ASC_ISSUER_ID, CREW_ASC_KEY_FILE (default ~/.config/crew/keys/asc-AuthKey_<keyId>.p8),
@@ -89,10 +90,48 @@ async function apps(cfg: ReturnType<typeof settings>, jwt: string): Promise<stri
   return rows.length > 0 ? rows.join("\n") : "no apps";
 }
 
-async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: number): Promise<string> {
+async function findApp(cfg: ReturnType<typeof settings>, jwt: string): Promise<Resource> {
   const found = await get(cfg.host, jwt, "/v1/apps", { "filter[bundleId]": cfg.bundleId, "fields[apps]": "bundleId,name", limit: "200" });
   const app = list(found).find((item) => attr(item, "bundleId") === cfg.bundleId);
   if (!app) throw new AscError(`no app with bundle id ${cfg.bundleId} in App Store Connect (scripts/asc.ts apps lists them)`);
+  return app;
+}
+
+function counts(resource: Resource): string {
+  const raw = resource.attributes?.issueCounts;
+  if (!raw || typeof raw !== "object") return "";
+  const parts = Object.entries(raw as Record<string, unknown>).filter(([, value]) => typeof value === "number" && value > 0).map(([name, value]) => `${name} ${value}`);
+  return parts.length > 0 ? ` · ${parts.join(", ")}` : "";
+}
+
+async function runs(cfg: ReturnType<typeof settings>, jwt: string, limit: number): Promise<string> {
+  const app = await findApp(cfg, jwt);
+  const product = list(await get(cfg.host, jwt, `/v1/apps/${app.id}/ciProduct`, { "fields[ciProducts]": "name" }))[0];
+  if (!product) return `${attr(app, "name") ?? cfg.bundleId}: no Xcode Cloud product yet`;
+  const doc = await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/buildRuns`, {
+    sort: "-number",
+    limit: String(limit),
+    "fields[ciBuildRuns]": "number,createdDate,startedDate,finishedDate,executionProgress,completionStatus,issueCounts",
+  });
+  const lines: string[] = [`${attr(app, "name") ?? cfg.bundleId} · Xcode Cloud`];
+  const found = list(doc);
+  if (found.length === 0) lines.push("no build runs yet");
+  for (const run of found) {
+    lines.push(`#${attr(run, "number") ?? "?"} · ${attr(run, "executionProgress") ?? "-"} · ${attr(run, "completionStatus") ?? "-"} · started ${when(attr(run, "startedDate"))} · finished ${when(attr(run, "finishedDate"))}${counts(run)}`);
+    const status = attr(run, "completionStatus");
+    if (status !== "FAILED" && status !== "ERRORED") continue;
+    const actions = list(await get(cfg.host, jwt, `/v1/ciBuildRuns/${run.id}/actions`, { "fields[ciBuildActions]": "name,actionType,executionProgress,completionStatus,issueCounts" }));
+    for (const action of actions) {
+      lines.push(`  ${attr(action, "name") ?? attr(action, "actionType") ?? "action"} · ${attr(action, "completionStatus") ?? "-"}${counts(action)}`);
+      const issues = list(await get(cfg.host, jwt, `/v1/ciBuildActions/${action.id}/issues`, { "fields[ciIssues]": "issueType,message", limit: "10" }));
+      for (const issue of issues) lines.push(`    ${attr(issue, "issueType") ?? "-"}: ${(attr(issue, "message") ?? "").replace(/\s+/g, " ").slice(0, 400)}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: number): Promise<string> {
+  const app = await findApp(cfg, jwt);
   const doc = await get(cfg.host, jwt, "/v1/builds", {
     "filter[app]": app.id,
     sort: "-uploadedDate",
@@ -120,18 +159,19 @@ async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: numb
 async function main(argv: string[]): Promise<string> {
   const [command, ...rest] = argv;
   if (!command || command === "--help" || command === "-h" || command === "help") return USAGE;
-  if (command !== "builds" && command !== "apps") throw new AscError(`unknown command ${command} (scripts/asc.ts --help)`);
+  if (command !== "builds" && command !== "apps" && command !== "runs") throw new AscError(`unknown command ${command} (scripts/asc.ts --help)`);
   let limit = 10;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!;
     const value = arg === "--limit" ? rest[(i += 1)] : arg.startsWith("--limit=") ? arg.slice(8) : null;
-    if (command !== "builds" || value === null) throw new AscError(`unexpected argument ${arg} (scripts/asc.ts --help)`);
+    if ((command !== "builds" && command !== "runs") || value === null) throw new AscError(`unexpected argument ${arg} (scripts/asc.ts --help)`);
     limit = Number(value);
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new AscError("--limit must be a whole number from 1 to 200");
   }
   const cfg = settings(process.env);
   const jwt = token(cfg, Date.now());
-  return command === "apps" ? apps(cfg, jwt) : builds(cfg, jwt, limit);
+  if (command === "apps") return apps(cfg, jwt);
+  return command === "runs" ? runs(cfg, jwt, Math.min(limit, 5)) : builds(cfg, jwt, limit);
 }
 
 main(process.argv.slice(2)).then(
