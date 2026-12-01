@@ -32,7 +32,6 @@ export type Config = {
   pollMs: number;
   callPollMs: number;
   callFreshTokens: number;
-  callEffort: string;
   effortTurn: boolean;
   capTokens: number;
   idleDropTokens: number;
@@ -115,7 +114,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),
     callFreshTokens: int(env.CREW_CALL_FRESH_TOKENS, 80000),
-    callEffort: ["low", "medium", "high", "xhigh"].includes(env.CREW_CALL_EFFORT ?? "") ? env.CREW_CALL_EFFORT! : "medium",
     effortTurn: env.CREW_EFFORT_TURN !== "0",
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),

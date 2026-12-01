@@ -153,7 +153,7 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
   });
 
   test("a send can carry the turn's model selection", async () => {
-    const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "low" }] };
+    const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
     await t3.send("th-9", "в звонке", { modelSelection });
     assert.deepEqual(commands.map((c) => [c.type, c.modelSelection]), [["message.dispatch", modelSelection]]);
   });

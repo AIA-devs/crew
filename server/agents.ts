@@ -653,17 +653,16 @@ export class Agents {
     }
   }
 
-  selectionFor(agentId: string, source: string, callId: string | null): ModelSelection | null {
+  selectionFor(agentId: string): ModelSelection | null {
     const model = this.row(agentId).model || DEFAULT_MODEL;
     if (model !== DEFAULT_MODEL) return null;
-    const effort = callId !== null && source !== "call-control" ? this.deps.cfg.callEffort : CHAT_EFFORT;
-    return { instanceId: this.provider(), model, options: [{ id: "effort", value: effort }] };
+    return { instanceId: this.provider(), model, options: [{ id: "effort", value: CHAT_EFFORT }] };
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
-      const modelSelection = this.selectionFor(agentId, source, callId);
+      const modelSelection = this.selectionFor(agentId);
       const result = await this.deps.t3.send(threadId, text, modelSelection ? { modelSelection } : {});
       this.syncWarm(agentId);
       this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });

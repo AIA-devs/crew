@@ -161,38 +161,21 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Пока, удачи!\n[[hangup]]" }]);
   });
 
-  test("call turns run at medium by default, like the chat, with the effort set on every message", async () => {
+  test("call turns run at medium like the chat, with the effort set on every message; Fable is left alone", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
     const sent = app.fake.selections.find((entry) => entry.threadId === alpha && entry.message.includes("как дела?"))!;
-    assert.equal(sent.modelSelection?.options?.[0]?.value, "medium");
-  });
-
-  test("with CREW_CALL_EFFORT=low call turns run at low and everything else at medium; Fable is left alone", async () => {
-    app = makeApp({ env: { CREW_CALL_EFFORT: "low" } });
-    const { alpha } = await boot(app);
-    const effortOf = (needle: string) => app.fake.selections.filter((entry) => entry.threadId === alpha && entry.message.includes(needle)).map((entry) => entry.modelSelection?.options?.[0]?.value ?? null);
-    await app.actions.andreiText("alpha", "текст до звонка");
+    assert.deepEqual(sent.modelSelection, { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] });
     app.fake.reply(alpha, "ок");
-    const call = app.stub.start("alpha");
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
-    app.fake.reply(alpha, "Хорошо.");
     app.stub.end(call.id);
     await app.agents.kick("alpha");
+    assert.equal(app.fake.selections.find((entry) => entry.message.includes("[Andrei · call ended"))?.modelSelection?.options?.[0]?.value, "medium");
     app.fake.reply(alpha, "(silent)");
-    await app.actions.andreiText("alpha", "текст после звонка");
-    assert.deepEqual(effortOf("текст до звонка"), ["medium"]);
-    assert.deepEqual(effortOf("как дела?"), ["low"]);
-    assert.deepEqual(effortOf("[Andrei · call ended"), ["medium"], "memory is written after the call at medium");
-    assert.deepEqual(effortOf("текст после звонка"), ["medium"]);
-    const selection = app.fake.selections.find((entry) => entry.message.includes("как дела?"))!.modelSelection!;
-    assert.deepEqual([selection.instanceId, selection.model], ["claudeAgent", "claude-opus-5-5"]);
     app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
-    app.fake.reply(alpha, "ок");
     await app.actions.andreiText("alpha", "на фейбле");
-    assert.deepEqual(effortOf("на фейбле"), [null]);
+    assert.equal(app.fake.selections.find((entry) => entry.message.includes("на фейбле"))?.modelSelection, null);
   });
 
   test("a call to an agent with a large context starts a fresh one first and resolves when it is up; a small or busy one is kept", async () => {
