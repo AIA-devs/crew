@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
+import { renderChatLine } from "../server/agents.ts";
 import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, fakeVoice, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
@@ -54,6 +55,30 @@ describe("intake: acks and duplicate frames", () => {
     assert.equal(mine.length, 1);
     assert.equal(mine[0]!.body.clientId, "c-1");
     assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nПривет"]);
+  });
+
+  test("a reply carries a quote of the original in the chat and to the agent; a reply to another agent's message is sent as plain text", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const agentText = app.chat.post("alpha", "agent", "text", { text: "**План** готов:\n\n- шаг `один`\n- шаг два", via: "text" });
+    const other = app.chat.post("beta", "agent", "text", { text: "чужое", via: "text" });
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "Делай второй шаг", clientId: "r-1", replyTo: agentText.id }).run();
+    const mine = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei");
+    assert.deepEqual(mine[0]!.body.replyTo, { id: agentText.id, role: "agent", text: "План готов: - шаг один - шаг два" });
+    const sent = sentTo(app, alpha).at(-1)!;
+    assert.equal(renderChatLine(mine[0]!, () => "T"), "T · Andrei (in reply to «План готов: - шаг один - шаг два»): Делай второй шаг");
+    assert.match(sent, /^\[Andrei · text\]\n\(he replies to your message of \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2}: «План готов: - шаг один - шаг два»\)\nДелай второй шаг$/);
+    await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "r-2", replyTo: mine[0]!.id }, Buffer.from("FAKE:и третий")).run();
+    const voice = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.deepEqual(voice.body.replyTo, { id: mine[0]!.id, role: "andrei", text: "Делай второй шаг" });
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · voice message\]\n\(he replies to his own message of [^:]+:\d{2}: «Делай второй шаг»\)\nи третий$/);
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "мимо", clientId: "r-3", replyTo: other.id }).run();
+    const plain = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.equal(plain.body.replyTo, undefined);
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nмимо");
+    const long = app.chat.post("alpha", "agent", "text", { text: "а".repeat(400), via: "text" });
+    assert.equal(app.actions.replyRef("alpha", long.id)!.text.length, 280);
+    assert.equal(app.actions.replyRef("alpha", "nope"), null);
   });
 
   test("frames without a clientId still work but get no ack; invalid frames are acked with an error", async () => {

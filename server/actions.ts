@@ -23,7 +23,7 @@ export type CallControl = {
   start?(agentId: string): CallView;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
@@ -33,6 +33,21 @@ export const STALE_CALL_NOTICE_MS = 15 * 60 * 1000;
 
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
+
+export const QUOTE_CHARS = 280;
+
+export function quoteText(text: string): string {
+  const flat = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_~#>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > QUOTE_CHARS ? `${flat.slice(0, QUOTE_CHARS - 1).trimEnd()}…` : flat;
 }
 
 export type ActionsDeps = {
@@ -46,7 +61,7 @@ export type ActionsDeps = {
   broadcast(msg: object): void;
 };
 
-const CALL_LINE = "(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
 
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;
@@ -76,7 +91,8 @@ export class Actions {
     if (kind === "send") {
       const text = str(frame.text).trim();
       if (!text) return reject(INTAKE_ERRORS.emptyMessage);
-      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiText(agentId, text, clientId) };
+      const replyTo = this.replyRef(agentId, frame.replyTo);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiText(agentId, text, clientId, replyTo) };
     }
     if (kind === "answer") {
       const questionId = str(frame.questionId);
@@ -90,7 +106,8 @@ export class Actions {
       if (!bytes || bytes.length === 0) return reject(INTAKE_ERRORS.noAudio);
       const mime = str(frame.mime) || "audio/webm";
       const questionId = str(frame.questionId) || null;
-      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiVoice(agentId, bytes, mime, questionId, clientId) };
+      const replyTo = questionId ? null : this.replyRef(agentId, frame.replyTo);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiVoice(agentId, bytes, mime, questionId, clientId, replyTo) };
     }
     if (kind === "call.start") {
       const calls = this.deps.calls();
@@ -105,18 +122,37 @@ export class Actions {
     if (!this.deps.agents.has(agentId)) throw new UserError(`unknown agent ${agentId}`, 404);
   }
 
-  async andreiText(agentId: string, text: string, clientId: string | null = null): Promise<{ message: Message; result: SendResult }> {
+  replyRef(agentId: string, raw: unknown): ReplyRef | null {
+    const id = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const original = this.deps.store.message(id);
+    if (!original || original.agentId !== agentId || original.kind !== "text") return null;
+    if (original.role !== "andrei" && original.role !== "agent") return null;
+    const text = quoteText(String(original.body?.text ?? ""));
+    if (!text) return null;
+    return { id, role: original.role, text, ...(original.body?.via === "voice" ? { via: "voice" as const } : {}) };
+  }
+
+  private replyLine(reply: ReplyRef | null): string {
+    if (!reply) return "";
+    const original = this.deps.store.message(reply.id);
+    const when = original ? ` of ${this.deps.agents.stamp(new Date(original.createdAt))}` : "";
+    const whose = reply.role === "agent" ? "your message" : reply.via === "voice" ? "his own voice message" : "his own message";
+    return `(he replies to ${whose}${when}: «${reply.text}»)\n`;
+  }
+
+  async andreiText(agentId: string, text: string, clientId: string | null = null, replyTo: ReplyRef | null = null): Promise<{ message: Message; result: SendResult }> {
     this.requireAgent(agentId);
     const clean = (text ?? "").trim();
     if (!clean) throw new UserError("empty message");
-    const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}) });
+    const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) });
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const result = await this.deps.agents.sendToAgent(agentId, `[Andrei · text]\n${clean}`, "andrei-text", { payload: { messageId: message.id } });
+    const result = await this.deps.agents.sendToAgent(agentId, `[Andrei · text]\n${this.replyLine(replyTo)}${clean}`, "andrei-text", { payload: { messageId: message.id } });
     return { message, result };
   }
 
-  async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null): Promise<Message | null> {
+  async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null, replyTo: ReplyRef | null = null): Promise<Message | null> {
     this.requireAgent(agentId);
     this.deps.agents.noteAndrei(agentId);
     const tag = clientId ? { clientId } : {};
@@ -139,9 +175,10 @@ export class Actions {
     }
     const body: Record<string, unknown> = { text, via: "voice", ...tag };
     if (heard.language) body.language = heard.language;
+    if (replyTo) body.replyTo = replyTo;
     const message = this.deps.chat.post(agentId, "andrei", "text", body);
     this.markRead(agentId);
-    await this.deps.agents.sendToAgent(agentId, `[Andrei · voice message]\n${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
+    await this.deps.agents.sendToAgent(agentId, `[Andrei · voice message]\n${this.replyLine(replyTo)}${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
     return message;
   }
 

@@ -1,4 +1,4 @@
-import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ServerFrame, VoiceView } from "./types.ts";
+import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, VoiceView } from "./types.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
@@ -10,6 +10,7 @@ export type Outgoing = {
   agentId: string;
   text: string;
   questionId: string | null;
+  replyTo?: ReplyRef | null;
   createdAt: string;
   sentAt: number | null;
   ackedAt: number | null;
@@ -438,18 +439,18 @@ export class CrewClient {
     return { clientId: newClientId(), kind, agentId, text, questionId, createdAt: new Date().toISOString(), sentAt: null, ackedAt: null, failed: false, error: null };
   }
 
-  sendText(agentId: string, text: string): string {
-    const item = this.makeItem("text", agentId, text, null);
-    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId } }, true);
+  sendText(agentId: string, text: string, replyTo: ReplyRef | null = null): string {
+    const item = { ...this.makeItem("text", agentId, text, null), ...(replyTo ? { replyTo } : {}) };
+    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) } }, true);
     return item.clientId;
   }
 
-  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null): string {
+  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null, replyTo: ReplyRef | null = null): string {
     if (questionId) this.dropFailedAnswers(questionId);
-    const item = this.makeItem("voice", agentId, "", questionId);
+    const item = { ...this.makeItem("voice", agentId, "", questionId), ...(replyTo && !questionId ? { replyTo } : {}) };
     const frame: ClientFrame = questionId
       ? { t: "voice.message", agentId, mime, clientId: item.clientId, questionId }
-      : { t: "voice.message", agentId, mime, clientId: item.clientId };
+      : { t: "voice.message", agentId, mime, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) };
     this.add(item, { frame, binary: data }, true);
     return item.clientId;
   }
@@ -493,6 +494,10 @@ export class CrewClient {
 
   markRead(agentId: string): void {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
+  }
+
+  diag(agentId: string, event: string, detail: string): boolean {
+    return this.rawSend({ t: "diag", agentId, event, detail });
   }
 
   callFrame(frame: ClientFrame, binary?: ArrayBuffer): boolean {

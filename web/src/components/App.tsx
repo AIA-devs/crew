@@ -338,12 +338,12 @@ export function App() {
       onInfo={() => select(selected.id, true)}
       onShowLeft={() => setPrefs({ left: "open" })}
       onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
-      onSend={(text) => {
-        client.sendText(selected.id, text);
+      onSend={(text, replyTo) => {
+        client.sendText(selected.id, text, replyTo);
         bump();
       }}
-      onVoice={(data, mime) => {
-        client.sendVoice(selected.id, mime, data);
+      onVoice={(data, mime, replyTo) => {
+        client.sendVoice(selected.id, mime, data, null, replyTo);
         bump();
       }}
       onAnswer={(qid, value) => {

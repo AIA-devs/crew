@@ -1141,8 +1141,85 @@ a {
   padding: 16px 0 8px;
 }
 .row {
+  position: relative;
   display: flex;
   min-width: 0;
+  border-radius: 12px;
+  touch-action: pan-y;
+  transition: background-color 600ms var(--ease-standard);
+}
+.row.is-flash {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  transition: none;
+}
+.swipe-hint {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--muted);
+  color: var(--text2);
+  opacity: 0;
+  pointer-events: none;
+  transition: background-color var(--d-fade), color var(--d-fade);
+}
+.swipe-hint.is-armed {
+  background: var(--accent);
+  color: #fff;
+}
+.quote {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  margin: 1px 0 6px;
+  padding: 3px 10px 4px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px 8px 8px 4px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  text-align: left;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.quote:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.bubble-voice .quote {
+  margin: 0;
+}
+.quote-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.quote-who {
+  color: var(--accent-text);
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.quote-text {
+  color: var(--text2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.quote-text svg {
+  display: inline-block;
+  margin: 0 4px -1px 0;
+  vertical-align: baseline;
 }
 .row-me {
   justify-content: flex-end;
@@ -1829,6 +1906,24 @@ a {
   display: flex;
   align-items: flex-end;
   gap: 10px;
+}
+.reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 6px 6px 0 14px;
+}
+.reply-bar-icon {
+  flex: none;
+  color: var(--accent);
+}
+.reply-bar .quote-body {
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+.field.has-reply .lay-rec {
+  top: 46px;
 }
 .lay-empty {
   padding: 5px 5px 5px 18px;

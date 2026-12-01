@@ -43,6 +43,26 @@ describe("supervisor", () => {
     assert.deepEqual(texts(app, "alpha"), ["Всё по плану."]);
   });
 
+  test("a message Andrei types straight into the agent's T3 thread is shown in his chat once and answered there", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.clock.ms += 5 * 60_000;
+    await app.fake.send(alpha, "Как там рассылка?");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const andrei = app.store.recentMessages("alpha", 100).filter((m) => m.role === "andrei" && m.kind === "text");
+    assert.equal(andrei.filter((m) => m.body.text === "Как там рассылка?").length, 1);
+    assert.equal(app.store.agent("alpha")!.last_andrei_at, app.clock.now().toISOString());
+    app.fake.reply(alpha, "[[topic: mailing]]\nИдёт.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha").slice(-1), ["Идёт."]);
+    const shown = app.store.recentMessages("alpha", 100).filter((m) => m.body.text === "Как там рассылка?" || m.body.text === "Идёт.");
+    assert.deepEqual(shown.map((m) => m.topic), ["mailing", "mailing"]);
+    await app.fake.send(alpha, "/compact");
+    await app.supervisor.poll();
+    assert.equal(app.store.recentMessages("alpha", 100).filter((m) => m.body.text === "/compact").length, 0);
+  });
+
   test("each run is handled once even across repeated polls", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
@@ -60,7 +80,7 @@ describe("supervisor", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("Что сейчас происходит?"), "audio/wav");
     const sent = sentTo(app, alpha);
-    assert.match(sent[sent.length - 1]!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\(Live call\. Answer in 1 to 3 short spoken sentences/);
+    assert.match(sent[sent.length - 1]!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\(Live call\. Answer in one short spoken sentence, two at most/);
     app.fake.reply(alpha, "Сейчас два саб-агента работают.");
     await app.supervisor.poll();
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Сейчас два саб-агента работают." });

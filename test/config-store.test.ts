@@ -26,6 +26,8 @@ describe("config", () => {
     assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
     assert.equal(cfg.pollMs, 1500);
+    assert.equal(cfg.callPollMs, 250);
+    assert.equal(cfg.effortTurn, true);
     assert.equal(cfg.capTokens, 300000);
     assert.equal(cfg.idleDropTokens, 200000);
     assert.equal(cfg.keepWarmMs, 10800000);
@@ -45,6 +47,7 @@ describe("config", () => {
       ["/tmp/x", 4831, "fake", "fake", 1000, 500, 60000, 7200000, 4, "Europe/Minsk", "23-07", 1500],
     );
     assert.equal(loadConfig({ CREW_TZ: "Not/AZone" }).timezone, "UTC");
+    assert.deepEqual([loadConfig({ CREW_CALL_POLL_MS: "100", CREW_EFFORT_TURN: "0" })].map((c) => [c.callPollMs, c.effortTurn])[0], [100, false]);
     const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
     assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
   });

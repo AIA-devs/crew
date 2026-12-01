@@ -13,8 +13,11 @@ export const CREW_MESSAGES = {
   keepalive: ["[Crew · keepalive]", "Nothing happened. Reply (silent) and do nothing else."].join("\n"),
   migration: "Old memory files handoff.md, tasks.md, notes.md, decisions.md, log.md are in the folder: move their content into the new layout in this turn, then delete handoff.md, tasks.md and notes.md.",
   handle: "Now handle this message in this same turn:",
-  effort:
-    'Effort: T3 starts this thread at effort xhigh; Andrei wants you at medium. In this turn, before your answer, load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure") and call it with no threadId and modelSelection {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}. If the message below is a live call, do it in the [Andrei · call ended] turn instead.',
+  effortFor: (provider: string) =>
+    [
+      "[Crew · effort]",
+      `T3 starts every thread at effort xhigh; Andrei wants you at medium. Load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure"), call it with no threadId and modelSelection {"instanceId": "${provider}", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}, then reply (silent) and do nothing else.`,
+    ].join("\n"),
   archivePrevious: (threadId: string) =>
     `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the [Andrei · call ended] turn instead.`,
   indexOver: (lines: number, chars: number, maxLines: number, maxChars: number) =>

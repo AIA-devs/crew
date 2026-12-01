@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Session } from "../callSession.ts";
 import { callFromBody, type Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
-import type { AgentView, CallView, Message, Phase, TextBody } from "../types.ts";
+import { setReply } from "../reply.ts";
+import { toast } from "../toast.ts";
+import type { AgentView, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
-import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, SparkleIcon } from "./icons.tsx";
+import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
 const PHASE_WORD: Record<Phase, string> = { listening: "is listening", thinking: "is thinking", speaking: "is speaking" };
@@ -133,13 +135,99 @@ function VoiceHead({ seed, label }: { seed: string; label: ReactNode }) {
   );
 }
 
-function TextBubble({ message, enter }: { message: Message; enter: string }) {
+const SWIPE_REPLY = 56;
+const SWIPE_MAX = 80;
+
+function useSwipeReply(onReply: () => void) {
+  const start = useRef<{ id: number; x: number; y: number; dx: number; horizontal: boolean | null } | null>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const hint = useRef<HTMLSpanElement>(null);
+  const paint = (dx: number, settle: boolean) => {
+    const el = bubble.current;
+    if (el) {
+      el.style.transition = settle ? "transform 200ms var(--ease-standard)" : "none";
+      el.style.transform = dx ? `translateX(${dx}px)` : "";
+    }
+    const h = hint.current;
+    if (h) {
+      h.style.opacity = String(Math.min(1, -dx / SWIPE_REPLY));
+      h.classList.toggle("is-armed", -dx >= SWIPE_REPLY);
+    }
+  };
+  const end = () => {
+    const s = start.current;
+    start.current = null;
+    if (!s) return;
+    paint(0, true);
+    if (s.horizontal && -s.dx >= SWIPE_REPLY) onReply();
+  };
+  return {
+    bubble,
+    hint,
+    handlers: {
+      onPointerDown: (e: ReactPointerEvent) => {
+        if (e.pointerType !== "touch" || !e.isPrimary) return;
+        start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, horizontal: null };
+      },
+      onPointerMove: (e: ReactPointerEvent) => {
+        const s = start.current;
+        if (!s || s.id !== e.pointerId) return;
+        const dx = e.clientX - s.x;
+        const dy = e.clientY - s.y;
+        if (s.horizontal === null) {
+          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+          s.horizontal = Math.abs(dx) > Math.abs(dy) && dx < 0;
+          if (!s.horizontal) {
+            start.current = null;
+            return;
+          }
+        }
+        s.dx = Math.max(-SWIPE_MAX, Math.min(0, dx));
+        paint(s.dx, false);
+      },
+      onPointerUp: end,
+      onPointerCancel: end
+    }
+  };
+}
+
+function Quote({ reply, agentName, onJump }: { reply: ReplyRef; agentName: string; onJump: (id: number) => void }) {
+  return (
+    <button type="button" className="quote" data-quote={reply.id} onClick={() => onJump(reply.id)} title="Show the original message">
+      <span className="quote-who">{reply.role === "agent" ? agentName : "You"}</span>
+      <span className="quote-text">
+        {reply.via === "voice" && <MicIcon size={12} strokeWidth={2} />}
+        {reply.text}
+      </span>
+    </button>
+  );
+}
+
+function TextBubble({ message, agentName, enter, onJump }: { message: Message; agentName: string; enter: string; onJump: (id: number) => void }) {
   const b = (message.body ?? { text: "" }) as TextBody;
   const mine = message.role === "andrei";
   const voice = b.via === "voice";
+  const reply = () => setReply(message.agentId, message);
+  const swipe = useSwipeReply(reply);
   return (
-    <div className={cls("row", mine ? "row-me" : "row-agent", enter)} data-message={message.id}>
-      <div className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice")} title={clock(message.createdAt)}>
+    <div className={cls("row", mine ? "row-me" : "row-agent", enter)} data-message={message.id} {...swipe.handlers}>
+      <span className="swipe-hint" ref={swipe.hint} aria-hidden="true">
+        <ReplyIcon size={18} />
+      </span>
+      <div
+        ref={swipe.bubble}
+        className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice")}
+        title={clock(message.createdAt)}
+        onMouseDown={(e) => {
+          if (e.detail === 2) e.preventDefault();
+        }}
+        onDoubleClick={(e) => {
+          if ((e.target as Element).closest("a, button")) return;
+          window.getSelection()?.removeAllRanges();
+          reply();
+        }}
+      >
+        {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
         {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
         {mine ? <div className={cls("plain", voice && "voice-text")}>{voice ? `«${b.text}»` : b.text}</div> : <Markdown text={b.text ?? ""} />}
         <time className="meta sr-only" dateTime={message.createdAt}>
@@ -156,10 +244,11 @@ function pendingStatus(item: Outgoing, online: boolean): string {
   return "sending…";
 }
 
-function PendingBubble({ item, online, onRetry, enter }: { item: Outgoing; online: boolean; onRetry: (clientId: string) => void; enter: string }) {
+function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { item: Outgoing; agentName: string; online: boolean; onRetry: (clientId: string) => void; onJump: (id: number) => void; enter: string }) {
   return (
     <div className={cls("row row-me", enter)} data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
       <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice")}>
+        {item.replyTo && <Quote reply={item.replyTo} agentName={agentName} onJump={onJump} />}
         {item.kind === "voice" ? <VoiceHead seed={item.clientId} label="Voice" /> : <div className="plain">{item.text}</div>}
         {item.failed ? (
           <span className="meta meta-failed" role="alert">
@@ -393,6 +482,23 @@ export function MessageList({
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  const jumpTo = (id: number) => {
+    const el = ref.current;
+    const node = el?.querySelector<HTMLElement>(`[data-message="${id}"]`);
+    if (!el || !node) {
+      toast("The original message is no longer in this chat");
+      return;
+    }
+    node.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    for (const old of el.querySelectorAll(".is-flash")) old.classList.remove("is-flash");
+    void node.offsetWidth;
+    node.classList.add("is-flash");
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => node.classList.remove("is-flash"), 1600);
+  };
+
   const items: ReactNode[] = [];
   let lastDay = "";
   for (const m of shown) {
@@ -428,10 +534,10 @@ export function MessageList({
       const c = fromBody ? (calls[fromBody.id] ?? fromBody) : null;
       if (c) items.push(<CallRow key={m.id} message={m} call={c} agentName={agent.name} phase={session?.callId === c.id ? phase : undefined} now={now} enter={enter(key)} />);
     } else {
-      items.push(<TextBubble key={m.id} message={m} enter={enter(key, quiet)} />);
+      items.push(<TextBubble key={m.id} message={m} agentName={agent.name} enter={enter(key, quiet)} onJump={jumpTo} />);
     }
   }
-  for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} online={online} onRetry={onRetry} enter={enter(`p${p.clientId}`)} />);
+  for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} agentName={agent.name} online={online} onRetry={onRetry} onJump={jumpTo} enter={enter(`p${p.clientId}`)} />);
   if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} />);
 
   return (

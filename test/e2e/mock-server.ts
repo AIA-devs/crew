@@ -304,6 +304,13 @@ function post(agentId: string, role: Message["role"], kind: Message["kind"], bod
   return m;
 }
 
+function replyRef(agentId: string, raw: unknown): object | undefined {
+  const m = messages.find((x) => x.id === Number(raw) && x.agentId === agentId && x.kind === "text" && (x.role === "andrei" || x.role === "agent"));
+  if (!m) return undefined;
+  const flat = String(m.body?.text ?? "").replace(/[*_~#>`]+/g, "").replace(/\s+/g, " ").trim();
+  return { id: m.id, role: m.role, text: flat.length > 280 ? `${flat.slice(0, 279)}…` : flat, ...(m.body?.via === "voice" ? { via: "voice" } : {}) };
+}
+
 function saveCall(c: CallView): void {
   calls.set(c.id, c);
   const m = messages.find((x) => x.kind === "call" && x.body?.callId === c.id);
@@ -393,7 +400,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
     case "send": {
       const text = String(frame.text ?? "").trim();
       if (!text || !agentById(agentId)) return;
-      post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined });
+      post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined, replyTo: replyRef(agentId, frame.replyTo) });
       if (clientId) ack(ws, clientId);
       updateAgent(agentId, { status: "working", unread: 0 });
       later(replyDelay, () => {
@@ -428,7 +435,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
           answerQuestion(q, text);
           return;
         }
-        post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined });
+        post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined, replyTo: frame.questionId ? undefined : replyRef(agentId, frame.replyTo) });
       });
       return;
     }

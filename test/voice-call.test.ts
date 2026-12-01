@@ -13,7 +13,8 @@ type Entry =
   | { kind: "missed"; agentId: string; reason: string }
   | { kind: "broadcast"; msg: Record<string, unknown> }
   | { kind: "banner"; key: string; text: string | null }
-  | { kind: "audio"; callId: string; seq: number; mime: string; text: string };
+  | { kind: "audio"; callId: string; seq: number; mime: string; text: string }
+  | { kind: "event"; event: string; agentId: string; detail: Record<string, unknown> };
 
 type Options = {
   voice?: ScriptedVoice | StreamingVoice;
@@ -40,7 +41,7 @@ const FIXED = new Set([
   "Подробности в чате.",
   "Details are in the chat.",
 ]);
-const CALL_LINE = "(Live call. Answer in 1 to 3 short spoken sentences in the language he used. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
 const homes: string[] = [];
 
 after(() => {
@@ -155,6 +156,9 @@ function harness(options: Options = {}) {
     },
     lastAgentText: () => options.lastAgentText ?? null,
     voiceFor: options.voiceFor,
+    log(event, agentId, detail) {
+      log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
+    },
     sendAudio(callId, header, bytes) {
       if (options.failAudio) throw new Error("socket closed");
       assert.equal(header.t, "call.audio");
@@ -185,6 +189,7 @@ function harness(options: Options = {}) {
     stops: () => of("broadcast").filter((entry) => entry.msg.t === "call.stopAudio"),
     banners: () => of("banner"),
     missed: () => of("missed"),
+    events: (name: string) => of("event").filter((entry) => entry.event === name),
     transcript: (callId: string) => manager.get(callId)!.transcript.map((line) => [line.who, line.text]),
     async begin(agentId = "heartbit") {
       const call = manager.start(agentId);
@@ -296,6 +301,37 @@ describe("CallManager: Andrei calls", () => {
     ]);
     assert.deepEqual(h.lastSave()!.transcript, h.manager.get(call.id)!.transcript);
     assert.ok(h.voice.spoken.filter((line) => !FIXED.has(line.text)).every((line) => line.language === "ru"));
+  });
+
+  test("every answered utterance logs a call-turn event with where its time went", async () => {
+    const voice = scriptedVoice({ hold: true });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Как дела?", 40), "audio/wav");
+    await h.manager.utterance(call.id, speech("Ок"), "audio/wav");
+    const sent = Date.now();
+    const run = { runId: "run-1", requestedAt: new Date(sent).toISOString(), completedAt: new Date(sent + 30).toISOString() };
+    await pause(60);
+    await h.manager.agentReply(call.id, "Всё идёт по плану.", run);
+    assert.equal(h.events("call-turn").length, 0, "logged when the first audio goes out, not before");
+    await waitFor(() => voice.held().length === 1);
+    await pause(20);
+    voice.release();
+    await waitFor(() => h.events("call-turn").length === 1);
+    const first = h.events("call-turn")[0]!;
+    assert.equal(first.agentId, "heartbit");
+    const d = first.detail as Record<string, number | string | null>;
+    assert.deepEqual([d.callId, d.runId, d.outcome], [call.id, "run-1", "spoken"]);
+    assert.ok((d.sttMs as number) >= 35, `stt ${d.sttMs}`);
+    assert.ok((d.sendMs as number) >= 0);
+    assert.equal(d.runMs, 30);
+    assert.ok((d.noticeMs as number) >= 25, `notice ${d.noticeMs}`);
+    assert.ok((d.ttsMs as number) >= 15, `tts ${d.ttsMs}`);
+    assert.ok((d.totalMs as number) >= (d.sttMs as number) + (d.ttsMs as number));
+    await h.manager.agentReply(call.id, "(silent)", null);
+    await h.manager.settled(call.id);
+    const second = h.events("call-turn")[1]!.detail;
+    assert.deepEqual([second.outcome, second.runId, second.ttsMs, second.runMs], ["silent", null, null, null]);
   });
 
   test("the spoken language: English text in English, Ukrainian only with Ukrainian letters", async () => {

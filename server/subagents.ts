@@ -72,7 +72,6 @@ function cut(text: string, max: number): string {
 }
 
 export const START_ADOPT_MS = 10 * 60 * 1000;
-export const MAX_RUNNING = 3;
 
 type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string };
 
@@ -154,29 +153,8 @@ export class Subagents {
 
   async start(agentId: string, input: SubStartInput): Promise<StartResult> {
     const prepared = await this.prepare(agentId, input);
-    if (this.runningCount(agentId) < MAX_RUNNING) {
-      const started = await this.startNow(agentId, prepared, null);
-      return { threadId: started.threadId, link: started.link, branch: prepared.branch, base: prepared.base, queued: false };
-    }
-    const placeholder = `pending-${(this.deps.randomSuffix ?? randomSuffix)()}${randomSuffix()}`;
-    this.deps.store.tx(() => {
-      this.deps.store.addSub({
-        thread_id: placeholder,
-        agent_id: agentId,
-        title: prepared.title,
-        project_root: prepared.projectRoot,
-        branch: prepared.branch,
-        link: "",
-        model: prepared.model,
-        state: "queued",
-        task: prepared.task,
-      });
-      this.deps.store.enqueueSub(agentId, placeholder, "start", prepared as unknown as Record<string, unknown>);
-    });
-    this.deps.store.addEvent("subagent-queued", agentId, { id: placeholder, title: prepared.title, task: prepared.task });
-    this.deps.chat.notice(agentId, TEXT.subQueued(prepared.title));
-    this.deps.onChange(agentId);
-    return { threadId: placeholder, link: null, branch: prepared.branch, base: prepared.base, queued: true };
+    const started = await this.startNow(agentId, prepared, null);
+    return { threadId: started.threadId, link: started.link, branch: prepared.branch, base: prepared.base, queued: false };
   }
 
   private async startNow(agentId: string, p: Prepared, placeholder: string | null): Promise<{ threadId: string; link: string }> {
@@ -252,7 +230,7 @@ export class Subagents {
     const sub = this.resolve(agentId, id);
     const message = (text ?? "").trim();
     if (!message) throw new UserError("the message is empty");
-    if (sub.state === "queued" || (!this.isRunning(sub) && this.runningCount(agentId) >= MAX_RUNNING)) {
+    if (sub.state === "queued") {
       this.deps.store.enqueueSub(agentId, sub.thread_id, "send", { text: message });
       this.deps.store.addEvent("subagent-send-queued", agentId, { threadId: sub.thread_id });
       this.deps.onChange(agentId);
@@ -312,9 +290,7 @@ export class Subagents {
           }
         }
       }
-      let running = this.runningCount(agentId);
       for (;;) {
-        if (running >= MAX_RUNNING) return;
         const rows = store.subQueue(agentId);
         const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && store.sub(r.thread_id)?.state !== "queued"));
         if (!row) return;
@@ -333,12 +309,8 @@ export class Subagents {
               store.enqueueSub(agentId, placeholder, "start", row.payload);
               throw error;
             }
-            running += 1;
           } else {
-            const sub = store.sub(row.thread_id!);
-            const wasRunning = sub ? this.isRunning(sub) : false;
-            const delivered = await this.deliverQueued(agentId, row.thread_id!);
-            if (delivered && !wasRunning) running += 1;
+            await this.deliverQueued(agentId, row.thread_id!);
           }
         } catch (error) {
           store.addEvent("subagent-queue-failed", agentId, { rowId: row.id, kind: row.kind, error: errorText(error) });
@@ -358,7 +330,7 @@ export class Subagents {
   show(agentId: string, id: string, count = 6): { sub: SubRow; text: string } {
     const sub = this.resolve(agentId, id);
     const header = `${sub.thread_id} · ${sub.state} · ${sub.last_run_status ?? "-"} · «${sub.title}»`;
-    if (sub.state === "queued") return { sub, text: `${header}\n(not started yet: waiting for a free slot)` };
+    if (sub.state === "queued") return { sub, text: `${header}\n(not started yet: Crew starts it with its next check)` };
     const limit = Math.max(1, Math.min(50, Math.trunc(count) || 6));
     const messages = this.deps.t3.messages(sub.thread_id, { limit });
     const blocks = messages.map((m) => `--- ${m.role} · ${m.createdAt.slice(0, 16).replace("T", " ")}\n${cut(m.text.trim(), 1500)}`);

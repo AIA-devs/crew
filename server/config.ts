@@ -27,9 +27,12 @@ export type Config = {
   ttsFallbackModel: string;
   sttModel: string;
   pollMs: number;
+  callPollMs: number;
+  effortTurn: boolean;
   capTokens: number;
   idleDropTokens: number;
   startWarnTokens: number;
+  provider: string;
   keepWarmMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
@@ -89,9 +92,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ttsFallbackModel: env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
     sttModel: env.CREW_STT_MODEL || "scribe_v3",
     pollMs: int(env.CREW_POLL_MS, 1500),
+    callPollMs: int(env.CREW_CALL_POLL_MS, 250),
+    effortTurn: env.CREW_EFFORT_TURN !== "0",
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
+    provider: (env.CREW_PROVIDER ?? "").trim(),
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),

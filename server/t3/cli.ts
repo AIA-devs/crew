@@ -24,77 +24,162 @@ function parseJson(stdout: string): CliResult {
   }
 }
 
+export const WARM_IDLE_MS = 10 * 60 * 1000;
+
+type Launched = { readonly exited: boolean; finish(input: string, opts?: { json?: boolean }): Promise<CliResult>; kill(): void };
+
 export class T3Cli {
   private readonly bin: string;
   private readonly timeoutMs: number;
+  private readonly warmIdleMs: number;
+  private readonly warm = new Map<string, { launched: Launched; timer: ReturnType<typeof setTimeout> }>();
   lastError: string | null = null;
   lastErrorAt: string | null = null;
   lastOkAt: string | null = null;
 
-  constructor(bin: string, opts: { timeoutMs?: number } = {}) {
+  constructor(bin: string, opts: { timeoutMs?: number; warmIdleMs?: number } = {}) {
     this.bin = bin;
     this.timeoutMs = opts.timeoutMs ?? 90_000;
+    this.warmIdleMs = opts.warmIdleMs ?? WARM_IDLE_MS;
   }
 
   run(args: string[], input: string, opts: { json?: boolean } = {}): Promise<CliResult> {
+    return this.launch(args).finish(input, opts);
+  }
+
+  private launch(args: string[]): Launched {
     const label = `t3 ${args.slice(0, 2).join(" ")}`;
-    return new Promise<CliResult>((resolve, reject) => {
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      const fail = (message: string) => {
-        if (settled) return;
-        settled = true;
-        this.lastError = message;
-        this.lastErrorAt = new Date().toISOString();
-        reject(new T3CliError(message));
-      };
-      let child;
-      try {
-        child = spawn(this.bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
-      } catch (error) {
-        fail(`${label}: ${(error as Error).message}`);
-        return;
-      }
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        fail(`${label}: timed out after ${Math.round(this.timeoutMs / 1000)} s`);
-      }, this.timeoutMs);
-      child.stdout.on("data", (chunk: Buffer) => {
+    let stdout = "";
+    let stderr = "";
+    let exited = false;
+    let failure: string | null = null;
+    let child: ReturnType<typeof spawn> | null = null;
+    let onClose: ((code: number | null) => void) | null = null;
+    let code: number | null | undefined;
+    try {
+      child = spawn(this.bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
+    } catch (error) {
+      exited = true;
+      failure = `${label}: ${(error as Error).message}`;
+    }
+    if (child) {
+      child.stdout!.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
       });
-      child.stderr.on("data", (chunk: Buffer) => {
+      child.stderr!.on("data", (chunk: Buffer) => {
         stderr += chunk.toString("utf8");
       });
       child.on("error", (error: Error) => {
-        clearTimeout(timer);
-        fail(`${label}: ${error.message}`);
-      });
-      child.on("close", (code: number | null) => {
-        clearTimeout(timer);
-        if (settled) return;
-        if (code !== 0) {
-          fail(`${label} failed (exit ${code}): ${lastLine(stderr) || lastLine(stdout) || "no output"}`);
-          return;
-        }
-        try {
-          const result = opts.json === false ? {} : parseJson(stdout);
-          settled = true;
-          this.lastError = null;
-          this.lastOkAt = new Date().toISOString();
-          resolve(result);
-        } catch (error) {
-          fail(`${label}: ${(error as Error).message}`);
+        failure ??= `${label}: ${error.message}`;
+        exited = true;
+        if (code === undefined) {
+          code = null;
+          onClose?.(null);
         }
       });
-      child.stdin.on("error", () => {});
-      child.stdin.end(input);
-    });
+      child.on("close", (closed: number | null) => {
+        exited = true;
+        if (code !== undefined) return;
+        code = closed;
+        onClose?.(closed);
+      });
+      child.stdin!.on("error", () => {});
+    }
+    const fail = (message: string, reject: (error: Error) => void) => {
+      this.lastError = message;
+      this.lastErrorAt = new Date().toISOString();
+      reject(new T3CliError(message));
+    };
+    return {
+      get exited() {
+        return exited;
+      },
+      kill: () => {
+        if (!exited) child?.kill("SIGKILL");
+      },
+      finish: (input: string, opts: { json?: boolean } = {}) =>
+        new Promise<CliResult>((resolve, reject) => {
+          if (!child) {
+            fail(failure ?? `${label}: could not start`, reject);
+            return;
+          }
+          let settled = false;
+          const timer = setTimeout(() => {
+            settled = true;
+            child.kill("SIGKILL");
+            fail(`${label}: timed out after ${Math.round(this.timeoutMs / 1000)} s`, reject);
+          }, this.timeoutMs);
+          const done = (closed: number | null) => {
+            clearTimeout(timer);
+            if (settled) return;
+            settled = true;
+            if (failure) {
+              fail(failure, reject);
+              return;
+            }
+            if (closed !== 0) {
+              fail(`${label} failed (exit ${closed}): ${lastLine(stderr) || lastLine(stdout) || "no output"}`, reject);
+              return;
+            }
+            try {
+              const result = opts.json === false ? {} : parseJson(stdout);
+              this.lastError = null;
+              this.lastOkAt = new Date().toISOString();
+              resolve(result);
+            } catch (error) {
+              fail(`${label}: ${(error as Error).message}`, reject);
+            }
+          };
+          if (code !== undefined) {
+            done(code);
+            return;
+          }
+          onClose = done;
+          child.stdin!.end(input);
+        }),
+    };
+  }
+
+  sendArgs(threadId: string): string[] {
+    return ["thread", "send", "--json", threadId, "-"];
+  }
+
+  prewarm(threadId: string): void {
+    const held = this.warm.get(threadId);
+    if (held && !held.launched.exited) return;
+    if (held) this.dropWarm(threadId);
+    const launched = this.launch(this.sendArgs(threadId));
+    if (launched.exited) return;
+    const timer = setTimeout(() => this.dropWarm(threadId), this.warmIdleMs);
+    timer.unref?.();
+    this.warm.set(threadId, { launched, timer });
+  }
+
+  dropWarm(threadId?: string): void {
+    for (const [id, held] of this.warm) {
+      if (threadId !== undefined && id !== threadId) continue;
+      clearTimeout(held.timer);
+      held.launched.kill();
+      this.warm.delete(id);
+    }
+  }
+
+  warmThreads(): string[] {
+    return [...this.warm.keys()];
+  }
+
+  private takeWarm(threadId: string): Launched | null {
+    const held = this.warm.get(threadId);
+    if (!held) return null;
+    clearTimeout(held.timer);
+    this.warm.delete(threadId);
+    if (held.launched.exited) return null;
+    return held.launched;
   }
 
   startArgs(input: StartInput): string[] {
     const args = ["thread", "start", `--title=${input.title}`, "--json"];
-    if (input.model) args.push("--provider=claudeAgent", `--model=${input.model}`);
+    if (input.model) args.push(`--provider=${input.provider || "claudeAgent"}`, `--model=${input.model}`);
     if (input.worktreeBase) {
       args.push(`--worktree=${input.worktreeBase}`);
       if (input.branch) args.push(`--branch=${input.branch}`);
@@ -126,7 +211,8 @@ export class T3Cli {
   }
 
   async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
-    const result = await this.run(["thread", "send", "--json", threadId, "-"], message);
+    const launched = this.takeWarm(threadId) ?? this.launch(this.sendArgs(threadId));
+    const result = await launched.finish(message);
     const runId = typeof result.runId === "string" ? result.runId : "";
     if (!runId) throw new T3CliError("t3 thread send returned no runId");
     return { runId, delivery: typeof result.delivery === "string" ? result.delivery : String(result.status ?? "") };

@@ -162,6 +162,18 @@ describe("WebSocket protocol", () => {
     assert.equal((latest!.detail as { detail: string }).detail.length, 600);
   });
 
+  test("input diagnostics from the page are logged as client-diag, trimmed, with a known agent only", async () => {
+    const { client } = await connect();
+    client.send({ t: "diag", agentId: "alpha", event: "paste-missing", detail: "12 keydown key=v" });
+    client.send({ t: "diag", agentId: "nobody", event: "paste-no-text", detail: "x".repeat(9000) });
+    await waitFor(() => app.store.events("client-diag").length === 2);
+    const [latest, first] = app.store.events("client-diag");
+    assert.equal(first!.agentId, "alpha");
+    assert.deepEqual(first!.detail, { event: "paste-missing", detail: "12 keydown key=v" });
+    assert.equal(latest!.agentId, null);
+    assert.equal((latest!.detail as { detail: string }).detail.length, 4000);
+  });
+
   test("call frames are routed to the CallManager; audio goes as JSON then binary", async () => {
     const { client } = await connect();
     client.send({ t: "call.start", agentId: "alpha" });

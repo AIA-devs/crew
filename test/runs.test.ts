@@ -55,6 +55,29 @@ describe("run handling", () => {
     assert.equal(app.hub.bannerFrame().text, "");
   });
 
+  test("during a call only the caller's thread is polled fast, and a send process is kept warm for it", async () => {
+    app = makeApp();
+    const { alpha, beta } = await boot(app);
+    await app.supervisor.poll();
+    assert.deepEqual([...app.fake.warm], [], "no warm process without a call");
+    await app.supervisor.pollCalls();
+    const call = app.stub.start("alpha");
+    await app.supervisor.pollCalls();
+    assert.deepEqual([...app.fake.warm], [alpha], "the caller's thread gets a warm send process");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
+    assert.deepEqual([...app.fake.warm], [alpha], "a new one replaces the process the send used");
+    await app.actions.andreiText("beta", "текст");
+    app.fake.reply(beta, "ответ бете");
+    app.fake.reply(alpha, "Всё хорошо.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё хорошо." }], "the call reply is handed over by the fast poll");
+    assert.deepEqual(texts(app, "beta"), [], "other agents wait for the normal poll");
+    app.stub.end(call.id);
+    await app.supervisor.poll();
+    assert.deepEqual([...app.fake.warm], [], "the warm process is dropped when the call ends");
+    assert.deepEqual(texts(app, "beta"), ["ответ бете"]);
+  });
+
   test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
     app = makeApp();
     const { beta } = await boot(app);

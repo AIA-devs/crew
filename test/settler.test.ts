@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, describe, test } from "node:test";
-import { INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
+import { BACKGROUND_CAP_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
 import { Store } from "../server/store.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, makeApp, tempDir, waitFor } from "./helpers.ts";
@@ -105,6 +105,25 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     clock.advance(INTERRUPTED_GRACE_MS);
     await settler.kick();
     assert.equal(t3.settles.length, 1);
+  });
+
+  test("a thread with background work still running is left alone until it ends, at most an hour after the turn", async () => {
+    const waiting = sub("Waiting for e2e");
+    const stuck = sub("Stuck background task");
+    for (const id of [waiting, stuck]) {
+      await t3.send(id, "x");
+      t3.reply(id, "ok");
+      t3.background.set(id, 1);
+    }
+    await settler.kick();
+    assert.equal(t3.settles.length, 0);
+    clock.advance(BACKGROUND_CAP_MS - 1000);
+    t3.background.set(waiting, 0);
+    await settler.kick();
+    assert.deepEqual(t3.settles.map((s) => s.threadId), [waiting]);
+    clock.advance(1000);
+    await settler.kick();
+    assert.deepEqual(t3.settles.map((s) => s.threadId), [waiting, stuck]);
   });
 
   test("a refused settle is logged once and retried after the back-off", async () => {

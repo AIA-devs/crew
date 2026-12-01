@@ -21,7 +21,7 @@ export type T3Thread = {
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
-export type StartInput = { projectRoot: string; message: string; title: string; model?: string; worktreeBase?: string; branch?: string };
+export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; worktreeBase?: string; branch?: string };
 
 export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
 
@@ -36,6 +36,7 @@ export interface T3 {
   cacheExpiresAt(threadId: string): string | null;
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];
+  backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
   interruptReason(runId: string): string | null;
   runUserText(runId: string): string | null;
@@ -45,6 +46,8 @@ export interface T3 {
   startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
+  prewarmSend?(threadId: string): void;
+  dropWarmSend?(threadId?: string): void;
   health(): T3Health;
   close(): void;
 }
