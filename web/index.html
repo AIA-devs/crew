@@ -1,13 +1,23 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%233b6fd8'/%3E%3Cpath d='M9 12.5a3.5 3.5 0 0 1 3.5-3.5h7a3.5 3.5 0 0 1 3.5 3.5v4a3.5 3.5 0 0 1-3.5 3.5H15l-4 3v-3.2a3.5 3.5 0 0 1-2-3.3z' fill='white'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#F2F2EF" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Crew" />
+    <link rel="icon" type="image/svg+xml" href="/src/brand/art/app-icon.svg" />
+    <link rel="apple-touch-icon" href="/src/brand/art/app-icon.png" />
     <title>Crew</title>
+    <script>
+      try {
+        var p = JSON.parse(localStorage.getItem("crew.ui") || "{}");
+        var t = p.theme === "light" || p.theme === "dark" ? p.theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,12 +1,36 @@
+import { useEffect, useState } from "react";
 import type { ConnState, Outgoing } from "../client.ts";
 import { calls as callSessions, type Session } from "../callSession.ts";
-import type { AgentView, CallView, Message } from "../types.ts";
-import { cls, modelLabel, plural, safeUrl, statusLabel, tokensLabel } from "../util.ts";
+import { duration, parseTime } from "../time.ts";
+import type { AgentView, CallView, Message, Phase } from "../types.ts";
+import { useNow } from "../useNow.ts";
+import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
+import { CallBar, markCallOrigin } from "./CallStage.tsx";
 import { Composer } from "./Composer.tsx";
-import { BackIcon, ExternalIcon, PhoneIcon } from "./icons.tsx";
+import { ChevronLeftIcon, ExternalIcon, PanelLeftIcon, PanelRightIcon, PhoneIcon } from "./icons.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConnIndicator } from "./Sidebar.tsx";
+
+function HeaderTimer({ since }: { since: number }) {
+  const now = useNow(1000);
+  return <>{duration(now - since)}</>;
+}
+
+export function callStart(session: Session, call: CallView | null): number {
+  return call?.direction === "in" ? (parseTime(call.startedAt) ?? session.since) : session.since;
+}
+
+export function statusParts(agent: AgentView): string[] {
+  const parts: string[] = [];
+  const attention = attentionOf(agent);
+  if (agent.openQuestions > 0) parts.push(count(agent.openQuestions, "question"));
+  else if (attention > 0) parts.push("waiting for you");
+  const subs = (agent.subagents ?? []).filter((s) => s.state === "active" || s.state === "queued").length;
+  if (subs > 0) parts.push(count(subs, "sub-agent"));
+  if (parts.length === 0) parts.push(statusLabel(agent.status));
+  return parts;
+}
 
 export function ChatPane({
   agent,
@@ -14,93 +38,168 @@ export function ChatPane({
   outbox,
   calls,
   session,
+  sessionCall,
+  sessionAgentName,
+  phase,
+  minimized,
   liveCall,
   narrow,
+  leftHidden,
+  rightOpen,
   conn,
   now,
+  focusRequest,
   onBack,
+  onInfo,
+  onShowLeft,
+  onToggleRight,
   onSend,
   onVoice,
   onAnswer,
   onVoiceAnswer,
   onRetry,
   onCall,
+  onMaximize,
   scrollRequest
 }: {
   agent: AgentView;
+  agents: AgentView[];
   messages: Message[];
   outbox: Outgoing[];
   calls: Record<string, CallView>;
   session: Session | null;
+  sessionCall: CallView | null;
+  sessionAgentName: string;
+  phase: Phase | undefined;
+  minimized: boolean;
   liveCall: CallView | null;
   narrow: boolean;
+  leftHidden: boolean;
+  rightOpen: boolean;
   conn: ConnState;
   now: number;
+  focusRequest: number;
   onBack: () => void;
+  onInfo: () => void;
+  onShowLeft: () => void;
+  onToggleRight: () => void;
   onSend: (text: string) => void;
   onVoice: (data: ArrayBuffer, mime: string) => void;
   onAnswer: (questionId: string, value: string) => void;
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
   onRetry: (clientId: string) => void;
-  onCall: () => void;
+  onCall: (from: Element | null) => void;
+  onMaximize: () => void;
   scrollRequest: number;
 }) {
-  const activeSubs = (agent.subagents ?? []).filter((s) => s.state === "active").length;
-  const queuedSubs = (agent.subagents ?? []).filter((s) => s.state === "queued").length;
   const link = safeUrl(agent.link);
-  const details = [modelLabel(agent.model ?? ""), tokensLabel(agent.contextTokens)].filter(Boolean).join(" · ");
+  const inCall = !!session && session.agentId === agent.id;
+  const dot = agentDot(agent, inCall);
   const strip = liveCall && liveCall.status === "active" && liveCall.id !== session?.callId ? liveCall : null;
+  const parts = statusParts(agent);
+  const [stripShown, setStripShown] = useState(!!strip);
+  useEffect(() => setStripShown(!!strip), [strip?.id]);
+
+  const status = (
+    <p className={cls("chat-sub", inCall && "is-call")}>
+      <span className={cls("dot", `dot-${dot}`)} aria-hidden="true" />
+      {inCall && session && (
+        <span className="chat-sub-call">
+          <PhoneIcon size={12} strokeWidth={2.2} />
+          <HeaderTimer since={callStart(session, sessionCall)} />
+        </span>
+      )}
+      <span className="chat-sub-text">
+        {inCall ? "· " : ""}
+        {parts.join(" · ")}
+      </span>
+    </p>
+  );
 
   return (
-    <section className="chat" aria-label={`Чат с ${agent.name}`}>
-      <header className="chat-head">
-        {narrow && (
-          <button type="button" className="icon-btn back-btn" onClick={onBack} aria-label="К списку агентов">
-            <BackIcon />
+    <section className={cls("chat", narrow && "chat-phone")} aria-label={`Chat with ${agent.name}`}>
+      {narrow ? (
+        <header className="chat-head phone-head">
+          <button type="button" className="back-btn" onClick={onBack} aria-label="Back to agents">
+            <ChevronLeftIcon size={28} strokeWidth={2.2} />
+            <span>Crew</span>
           </button>
-        )}
-        <Avatar id={agent.id} name={agent.name} size={38} />
-        <div className="chat-title">
-          <h1 className="chat-name">{agent.name}</h1>
-          <p className="chat-sub">
-            <span className={cls("status", `status-${agent.status}`)}>{statusLabel(agent.status)}</span>
-            {activeSubs > 0 && (
-              <span className="chat-subcount">
-                {" · "}
-                {activeSubs} {plural(activeSubs, "саб-агент", "саб-агента", "саб-агентов")}
-              </span>
-            )}
-            {queuedSubs > 0 && <span className="chat-subcount">{` · ${queuedSubs} в очереди`}</span>}
-          </p>
-        </div>
-        {narrow && conn !== "open" && <ConnIndicator conn={conn} />}
-        <div className="chat-tools">
-          {details && !narrow && <span className="chat-details">{details}</span>}
+          <button type="button" className="phone-head-title" onClick={onInfo} aria-label={`${agent.name}: details and sub-agents`}>
+            <span className="chat-name">{agent.name}</span>
+            {status}
+          </button>
+          <div className="phone-head-tools">
+            {conn !== "open" && <ConnIndicator conn={conn} />}
+            <button type="button" className="icon-btn accent call-btn" onClick={(e) => onCall(e.currentTarget)} disabled={!!session || !!liveCall} aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`}>
+              <PhoneIcon size={22} strokeWidth={2} />
+            </button>
+            <button type="button" className="avatar-btn" onClick={onInfo} aria-label={`About ${agent.name}`}>
+              <Avatar id={agent.id} name={agent.name} size={36} />
+            </button>
+          </div>
+        </header>
+      ) : (
+        <header className="chat-head">
+          <button type="button" className="icon-btn show-left" onClick={onShowLeft} aria-label="Show agents panel" title="Show agents panel" tabIndex={leftHidden ? 0 : -1} aria-hidden={!leftHidden}>
+            <PanelLeftIcon size={18} />
+          </button>
+          <Avatar id={agent.id} name={agent.name} size={32} />
+          <div className="chat-title">
+            <h1 className="chat-name">{agent.name}</h1>
+            {status}
+          </div>
           {link && (
-            <a className="icon-btn" href={link} target="_blank" rel="noopener noreferrer" aria-label="Открыть поток в T3" title="Открыть поток в T3">
+            <a className="icon-btn" href={link} target="_blank" rel="noopener noreferrer" aria-label="Open in T3" title="Open in T3">
               <ExternalIcon size={18} />
             </a>
           )}
-        </div>
-      </header>
-      {strip && (
-        <div className="call-strip" role="status">
-          <PhoneIcon size={16} />
-          <span>Идёт звонок</span>
-          <button type="button" className="btn-plain small" onClick={() => callSessions.rejoin(strip)} disabled={!!session}>
-            Подключиться
+          <button
+            type="button"
+            className={cls("icon-btn", "toggle-right", rightOpen && "is-on")}
+            onClick={onToggleRight}
+            aria-pressed={rightOpen}
+            aria-label="Sub-agents panel"
+            title={rightOpen ? "Hide sub-agents" : "Show sub-agents"}
+          >
+            <PanelRightIcon size={18} />
           </button>
-          <button type="button" className="btn-plain small danger" onClick={() => callSessions.endRemote(strip)}>
-            Завершить
-          </button>
-        </div>
+        </header>
       )}
+      <CallBar
+        session={minimized ? session : null}
+        agentName={sessionAgentName}
+        call={sessionCall}
+        phase={phase}
+        offline={conn !== "open"}
+        onMaximize={onMaximize}
+      />
+      <div className={cls("call-strip-wrap", stripShown && "is-open")}>
+        {strip && (
+          <div className="call-strip" role="status">
+            <span className="bar-dot" aria-hidden="true" />
+            <span className="bar-title">Call in progress</span>
+            <span className="bar-note">on another device</span>
+            <span className="bar-fill" />
+            <button type="button" className="pill-btn" onClick={(e) => {
+              markCallOrigin(e.currentTarget);
+              callSessions.rejoin(strip);
+            }} disabled={!!session}>
+              Join
+            </button>
+            <button type="button" className="pill-btn danger" onClick={() => callSessions.endRemote(strip)}>
+              End
+            </button>
+          </div>
+        )}
+      </div>
       <MessageList
         agent={agent}
         messages={messages}
         outbox={outbox}
         calls={calls}
         online={conn === "open"}
+        session={session}
+        phase={phase}
         onAnswer={onAnswer}
         onVoiceAnswer={onVoiceAnswer}
         onRetry={onRetry}
@@ -111,7 +210,9 @@ export function ChatPane({
         key={agent.id}
         agentId={agent.id}
         agentName={agent.name}
+        showCall={!narrow}
         callDisabled={!!session || !!liveCall}
+        focusRequest={focusRequest}
         onSend={onSend}
         onVoice={onVoice}
         onCall={onCall}

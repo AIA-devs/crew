@@ -37,25 +37,25 @@ const silentPlayer: Player = {
 const PREWARM_DELAY = 1500;
 
 const STALL_NOTES: Record<Exclude<audio.Stall, "no-audio">, string> = {
-  permission: "Жду разрешения на микрофон — ответь на запрос браузера.",
-  opening: "Микрофон включается дольше обычного…",
-  suspended: "Браузер приостановил звук — нажми в любом месте окна.",
-  silent: "Микрофон пока не даёт звук — пробую другой способ…"
+  permission: "Waiting for microphone permission: answer the browser’s prompt.",
+  opening: "The microphone is taking longer than usual…",
+  suspended: "The browser paused audio: click anywhere in the window.",
+  silent: "No sound from the microphone yet, trying another way…"
 };
 
 function stallNote(reason: audio.Stall, leftMs: number | null): string {
   if (reason !== "no-audio") return STALL_NOTES[reason];
   const seconds = Math.max(1, Math.ceil((leftMs ?? 0) / 1000));
-  return `Микрофон не даёт звук — проверь, не выключен ли он в системе. Жду ещё ${seconds} с.`;
+  return `No sound from the microphone. Check it isn’t muted in the system. Waiting ${seconds} s more.`;
 }
 
 function micErrorText(err: unknown): string {
   const name = (err as { name?: string } | null)?.name;
-  if (!window.isSecureContext) return "Микрофон работает только по HTTPS.";
-  if (name === "NotAllowedError" || name === "SecurityError") return "Нет доступа к микрофону. Разреши его в настройках браузера.";
-  if (name === "NotFoundError") return "Микрофон не найден.";
-  if (name === "NoAudioError") return "Микрофон не передаёт звук.";
-  return "Микрофон недоступен.";
+  if (!window.isSecureContext) return "The microphone needs HTTPS.";
+  if (name === "NotAllowedError" || name === "SecurityError") return "No access to the microphone. Allow it for Crew in your browser settings.";
+  if (name === "NotFoundError") return "Microphone not found.";
+  if (name === "NoAudioError") return "The microphone gives no sound.";
+  return "The microphone is unavailable.";
 }
 
 class CallSessions {
@@ -86,7 +86,7 @@ class CallSessions {
     client.on("moved", (callId) => {
       if (this.session?.callId !== callId) return;
       this.release();
-      toast("Звонок продолжен на другом устройстве");
+      toast("The call continues on another device");
     });
     client.on("audio", (h, data) => {
       if (this.session?.callId !== h.callId) return;
@@ -199,7 +199,7 @@ class CallSessions {
     this.ensurePlayer();
     const clientId = newClientId();
     if (!client.callFrame({ t: "call.start", agentId, clientId })) {
-      toast("Нет связи с сервером — звонок не начат");
+      toast("No connection to the server, the call didn’t start");
       return;
     }
     this.startClientId = clientId;
@@ -207,7 +207,7 @@ class CallSessions {
     this.connectTimer = setTimeout(() => {
       this.connectTimer = null;
       if (this.session && !this.session.callId) {
-        toast("Не удалось начать звонок");
+        toast("Couldn’t start the call");
         this.abandon();
         this.teardown();
       }
@@ -219,7 +219,7 @@ class CallSessions {
     this.unlock();
     this.ensurePlayer();
     if (!client.callFrame({ t: "call.accept", callId: call.id })) {
-      toast("Нет связи с сервером");
+      toast("No connection to the server");
       return;
     }
     this.begin(call.agentId, call.id);
@@ -251,7 +251,7 @@ class CallSessions {
     const joined = phrases.length > 0 ? joinWavs(phrases) : null;
     if (joined) {
       client.sendVoice(s.agentId, "audio/wav", joined);
-      toast("Сказанное без связи отправлю сообщением", 6000);
+      toast("What you said offline will be sent as a message", 6000);
     }
   }
 
@@ -308,7 +308,7 @@ class CallSessions {
     if (error || !callId) {
       this.startClientId = null;
       if (s.callId) return;
-      toast(error ? `Не удалось начать звонок: ${error}` : "Не удалось начать звонок");
+      toast(error ? `Couldn’t start the call: ${error}` : "Couldn’t start the call");
       this.teardown();
       return;
     }
@@ -457,10 +457,10 @@ class CallSessions {
     const joined = phrases.length > 0 ? joinWavs(phrases) : null;
     if (joined) {
       client.sendVoice(s.agentId, "audio/wav", joined);
-      toast(lost ? "Звонок оборвался. Сказанное отправил сообщением." : "Звонок завершён. Сказанное отправил сообщением.", 7000);
+      toast(lost ? "The call dropped. What you said was sent as a message." : "Call ended. What you said was sent as a message.", 7000);
       return;
     }
-    toast(lost ? "Звонок оборвался" : "Звонок завершён", 5000);
+    toast(lost ? "The call dropped" : "Call ended", 5000);
   }
 
   private teardown(): void {

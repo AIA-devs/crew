@@ -1,125 +1,260 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConnState } from "../client.ts";
-import type { AgentView, SubView } from "../types.ts";
-import { relativeShort } from "../time.ts";
-import { attentionOf, cls, plural, safeUrl, statusLabel, SUB_LABEL, subTone } from "../util.ts";
-import { Avatar } from "./Avatar.tsx";
-import { PhoneIcon } from "./icons.tsx";
+import { setPrefs, usePrefs, type LeftPanel, type Theme } from "../prefs.ts";
+import { duration, listTime } from "../time.ts";
+import type { AgentView, Message } from "../types.ts";
+import { useNow } from "../useNow.ts";
+import { agentDot, attentionOf, cls, count, plainText, prefersReducedMotion, type Dot } from "../util.ts";
+import { Avatar, CrewLogo } from "./Avatar.tsx";
+import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, PanelLeftIcon, PhoneIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
-const CONN_LABEL: Record<ConnState, string> = { open: "онлайн", connecting: "подключаюсь…", closed: "нет связи" };
+const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
+
+export const DOT_LABEL: Record<Dot, string> = {
+  wait: "waiting for you",
+  work: "working",
+  quiet: "idle",
+  call: "in a call",
+  error: "error",
+  refresh: "refreshing memory"
+};
 
 export function ConnIndicator({ conn }: { conn: ConnState }) {
   return (
     <span className={cls("conn", `conn-${conn}`)} role="status" aria-live="polite" data-conn={conn}>
-      <span className="conn-dot" />
-      {CONN_LABEL[conn]}
+      <span className="conn-dot" aria-hidden="true" />
+      <span className="conn-label">{CONN_LABEL[conn]}</span>
     </span>
   );
 }
 
-function SubRow({ sub, now }: { sub: SubView; now: number }) {
-  const tone = subTone(sub);
-  const href = tone === "queued" ? undefined : safeUrl(sub.link);
-  const time = relativeShort(sub.activityAt, now);
-  const body = (
-    <>
-      <span className={cls("dot", `dot-${tone}`)} role="img" aria-label={SUB_LABEL[tone]} />
-      <span className="sub-main">
-        <span className="sub-title">{sub.title}</span>
-        <span className="sub-bottom">
-          <span className="sub-activity">{tone === "queued" ? SUB_LABEL.queued : sub.activity || SUB_LABEL[tone]}</span>
-          {time && <span className="sub-time">{time}</span>}
-        </span>
-      </span>
-    </>
-  );
+export function Counter({ value, tone, label }: { value: number; tone: "wait" | "quiet"; label: string }) {
+  const [shown, setShown] = useState(value);
+  const [anim, setAnim] = useState<"" | "in" | "pop" | "out">("");
+  const [popKey, setPopKey] = useState(0);
+  const prev = useRef(value);
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = value;
+    if (before === value) return;
+    if (prefersReducedMotion()) {
+      setShown(value);
+      setAnim("");
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (before <= 0 && value > 0) {
+      setShown(value);
+      setAnim("in");
+      setPopKey((k) => k + 1);
+    } else if (value <= 0) {
+      setAnim("out");
+      timer = setTimeout(() => {
+        setShown(0);
+        setAnim("");
+      }, 180);
+    } else {
+      setAnim("pop");
+      setPopKey((k) => k + 1);
+      timer = setTimeout(() => setShown(value), 90);
+    }
+    return () => clearTimeout(timer);
+  }, [value]);
+  if (shown <= 0) return null;
   return (
-    <li>
-      {href ? (
-        <a className={cls("sub", `sub-${tone}`)} href={href} target="_blank" rel="noopener noreferrer" title={`${sub.title} · ${SUB_LABEL[tone]} · открыть в T3`} data-sub={sub.id}>
-          {body}
-        </a>
-      ) : (
-        <div className={cls("sub", `sub-${tone}`)} title={`${sub.title} · ${SUB_LABEL[tone]}`} data-sub={sub.id}>
-          {body}
-        </div>
-      )}
-    </li>
+    <span key={popKey} className={cls("badge", `badge-${tone}`, anim && `is-${anim}`)} role="img" aria-label={label} onAnimationEnd={() => setAnim((a) => (a === "out" ? a : ""))}>
+      {shown}
+    </span>
   );
 }
 
-function AgentEntry({
+function lastVisible(messages: Message[]): Message | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.kind === "text" && m.body?.via === "call") continue;
+    return m;
+  }
+  return null;
+}
+
+function previewOf(m: Message | null, agentName: string): { text: string; at: string | null } {
+  if (!m) return { text: "", at: null };
+  const b = m.body ?? {};
+  if (m.kind === "question") return { text: plainText(String(b.question ?? "")), at: m.createdAt };
+  if (m.kind === "call") {
+    const status = b.status === "missed" ? "Missed call" : b.status === "declined" ? "Declined call" : b.direction === "in" ? "Outgoing call" : "Incoming call";
+    return { text: status, at: m.createdAt };
+  }
+  if (m.kind === "notice" || m.role === "system") return { text: String(b.text ?? ""), at: m.createdAt };
+  const text = plainText(String(b.text ?? ""));
+  if (m.role === "andrei") return { text: b.via === "voice" ? `You: voice message` : `You: ${text}`, at: m.createdAt };
+  return { text: text || agentName, at: m.createdAt };
+}
+
+function CallTimer({ since }: { since: number }) {
+  const now = useNow(1000);
+  return <>{duration(now - since)}</>;
+}
+
+function AgentRow({
   agent,
+  messages,
   selected,
   inCall,
+  callSince,
+  ringing,
+  rail,
+  phone,
   onSelect,
   now
 }: {
   agent: AgentView;
+  messages: Message[];
   selected: boolean;
   inCall: boolean;
+  callSince: number | null;
+  ringing: boolean;
+  rail: boolean;
+  phone: boolean;
   onSelect: (id: string) => void;
   now: number;
 }) {
-  const [showDone, setShowDone] = useState(false);
-  const subs = agent.subagents ?? [];
   const attention = attentionOf(agent);
-  const active = [...subs.filter((s) => s.state === "active"), ...subs.filter((s) => s.state === "queued")];
-  const finished = subs.filter((s) => s.state !== "active" && s.state !== "queued");
+  const dot = agentDot(agent, inCall || ringing);
+  const openQuestion = [...messages].reverse().find((m) => m.kind === "question" && m.body?.status === "open");
+  const last = lastVisible(messages);
+  const preview = openQuestion ? previewOf(openQuestion, agent.name) : previewOf(last, agent.name);
+  const lastAt = last?.createdAt ?? preview.at;
+  const counterValue = attention > 0 ? attention : agent.unread;
+  const counterTone = attention > 0 ? "wait" : "quiet";
+  const counterLabel = attention > 0 ? `${attention} ${attention === 1 ? "needs" : "need"} you` : `${agent.unread} unread`;
+  const ringCall = ringing ? [...messages].reverse().find((m) => m.kind === "call" && m.body?.status === "ringing") : undefined;
+  let line: ReactNode;
+  if (inCall && callSince !== null) {
+    line = (
+      <span className="contact-preview is-call">
+        <PhoneIcon size={13} strokeWidth={2.2} />
+        <CallTimer since={callSince} />
+      </span>
+    );
+  } else if (ringing) {
+    line = (
+      <span className="contact-preview is-ring">
+        <PhoneIcon size={13} strokeWidth={2.2} />
+        <span className="contact-preview-text">{ringCall?.body?.reason || "is calling you"}</span>
+      </span>
+    );
+  } else {
+    line = (
+      <span className="contact-preview">
+        {preview.text === "You: voice message" && <MicIcon size={13} />}
+        <span className="contact-preview-text">{preview.text || "No messages yet"}</span>
+      </span>
+    );
+  }
   return (
-    <div className={cls("contact-group", selected && "is-selected")}>
-      <button
-        type="button"
-        className="contact"
-        onClick={() => onSelect(agent.id)}
-        aria-current={selected ? "page" : undefined}
-        data-agent={agent.id}
-      >
-        <span className="contact-avatar">
-          <Avatar id={agent.id} name={agent.name} size={42} />
-          <span className={cls("presence", `presence-${agent.status}`)} />
+    <button
+      type="button"
+      className={cls("contact", selected && "is-selected", ringing && "is-ringing")}
+      onClick={() => onSelect(agent.id)}
+      aria-current={selected ? "page" : undefined}
+      aria-label={rail ? `${agent.name}, ${DOT_LABEL[dot]}${counterValue > 0 ? `, ${counterLabel}` : ""}` : undefined}
+      title={rail ? agent.name : undefined}
+      data-agent={agent.id}
+      data-dot={dot}
+    >
+      <span className="contact-avatar">
+        <Avatar id={agent.id} name={agent.name} size={phone ? 52 : 44} />
+        <span className={cls("dot", `dot-${dot}`)} role="img" aria-label={DOT_LABEL[dot]} />
+      </span>
+      <span className="contact-main">
+        <span className="contact-top">
+          <span className="contact-name">{agent.name}</span>
+          <span className="contact-time">{listTime(lastAt, now)}</span>
         </span>
-        <span className="contact-main">
-          <span className="contact-top">
-            <span className="contact-name">{agent.name}</span>
-            {agent.unread > 0 && (
-              <span className="badge" role="img" aria-label={`${agent.unread} непрочитанных`}>
-                {agent.unread}
-              </span>
-            )}
-          </span>
-          <span className="contact-bottom">
-            {inCall ? (
-              <span className="status status-call">
-                <PhoneIcon size={12} /> в звонке
-              </span>
-            ) : (
-              <span className={cls("status", `status-${agent.status}`)}>{statusLabel(agent.status)}</span>
-            )}
-            {attention > 0 && (
-              <span className="q-pill">
-                {attention === agent.openQuestions
-                  ? `${attention} ${plural(attention, "вопрос", "вопроса", "вопросов")}`
-                  : `${attention} ${plural(attention, "ждёт", "ждут", "ждут")} ответа`}
-              </span>
-            )}
-          </span>
-        </span>
+        <span className="contact-bottom">{line}</span>
+      </span>
+      <span className="counter-slot">
+        <Counter value={counterValue} tone={counterTone} label={counterLabel} />
+      </span>
+    </button>
+  );
+}
+
+const THEMES: { value: Theme; label: string; icon: ReactNode }[] = [
+  { value: "system", label: "Auto", icon: <MonitorIcon size={15} /> },
+  { value: "light", label: "Light", icon: <SunIcon size={15} /> },
+  { value: "dark", label: "Dark", icon: <MoonIcon size={15} /> }
+];
+
+const LEFTS: { value: LeftPanel; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "rail", label: "Rail" },
+  { value: "hidden", label: "Hidden" }
+];
+
+export function SettingsButton({ phone, className }: { phone: boolean; className?: string }) {
+  const prefs = usePrefs();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return (
+    <div className={cls("settings", open && "is-open", className)} ref={box}>
+      <button type="button" className="icon-btn" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="dialog" aria-label="Settings" title="Settings">
+        <SettingsIcon size={18} />
       </button>
-      {subs.length > 0 && (
-        <ul className="subs" aria-label={`Саб-агенты ${agent.name}`}>
-          {active.map((s) => (
-            <SubRow key={s.id} sub={s} now={now} />
-          ))}
-          {finished.length > 0 && (
-            <li>
-              <button type="button" className="subs-more" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
-                {showDone ? "Скрыть завершённых" : `Завершённые · ${finished.length}`}
-              </button>
-            </li>
+      {open && (
+        <div className="settings-menu" role="dialog" aria-label="Settings">
+          <div className="settings-group">
+            <span className="settings-label">Theme</span>
+            <div className="segmented" role="radiogroup" aria-label="Theme">
+              {THEMES.map((t) => (
+                <button key={t.value} type="button" role="radio" aria-checked={prefs.theme === t.value} className={cls(prefs.theme === t.value && "is-on")} onClick={() => setPrefs({ theme: t.value })}>
+                  {t.icon}
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!phone && (
+            <>
+              <div className="settings-group">
+                <span className="settings-label">Agents panel</span>
+                <div className="segmented" role="radiogroup" aria-label="Agents panel">
+                  {LEFTS.map((t) => (
+                    <button key={t.value} type="button" role="radio" aria-checked={prefs.left === t.value} className={cls(prefs.left === t.value && "is-on")} onClick={() => setPrefs({ left: t.value })}>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="settings-group">
+                <span className="settings-label">Sub-agents panel</span>
+                <div className="segmented" role="radiogroup" aria-label="Sub-agents panel">
+                  {(["open", "hidden"] as const).map((v) => (
+                    <button key={v} type="button" role="radio" aria-checked={prefs.right === v} className={cls(prefs.right === v && "is-on")} onClick={() => setPrefs({ right: v })}>
+                      {v === "open" ? "Shown" : "Hidden"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
-          {showDone && finished.map((s) => <SubRow key={s.id} sub={s} now={now} />)}
-        </ul>
+        </div>
       )}
     </div>
   );
@@ -127,41 +262,98 @@ function AgentEntry({
 
 export function Sidebar({
   agents,
+  messages,
   ready,
   selectedId,
   callAgentId,
+  callSince,
+  ringingIds,
   conn,
+  mode,
   onSelect,
   now
 }: {
   agents: AgentView[];
+  messages: Record<string, Message[]>;
   ready: boolean;
   selectedId: string | null;
   callAgentId: string | null;
+  callSince: number | null;
+  ringingIds: Set<string>;
   conn: ConnState;
+  mode: LeftPanel | "phone";
   onSelect: (id: string) => void;
   now: number;
 }) {
+  const phone = mode === "phone";
+  const rail = mode === "rail";
+  const waiting = agents.reduce((n, a) => n + attentionOf(a), 0);
+  const firstWaiting = agents.find((a) => attentionOf(a) > 0);
+  const list = (
+    <nav className="contacts" aria-label="Agents">
+      {agents.map((a) => (
+        <AgentRow
+          key={a.id}
+          agent={a}
+          messages={messages[a.id] ?? []}
+          selected={a.id === selectedId}
+          inCall={a.id === callAgentId}
+          callSince={a.id === callAgentId ? callSince : null}
+          ringing={ringingIds.has(a.id) && a.id !== callAgentId}
+          rail={rail}
+          phone={phone}
+          onSelect={onSelect}
+          now={now}
+        />
+      ))}
+      {!ready && <p className="contacts-empty">Loading…</p>}
+      {ready && agents.length === 0 && <p className="contacts-empty">No agents yet</p>}
+    </nav>
+  );
+
+  if (phone) {
+    return (
+      <aside className="sidebar sidebar-phone" aria-label="Crew">
+        <div className="phone-top">
+          <ConnIndicator conn={conn} />
+          <SettingsButton phone />
+        </div>
+        <h1 className="phone-title">
+          <CrewLogo kind="lockup" height={34} />
+        </h1>
+        {waiting > 0 && firstWaiting && (
+          <button type="button" className="waiting-row" onClick={() => onSelect(firstWaiting.id)}>
+            <span className="waiting-dot" aria-hidden="true" />
+            <span className="waiting-text">{count(waiting, "open question")}</span>
+            <ChevronRightIcon size={18} strokeWidth={2.2} />
+          </button>
+        )}
+        {list}
+      </aside>
+    );
+  }
+
   return (
-    <aside className="sidebar">
-      <header className="sidebar-head">
-        <span className="brand">Crew</span>
-        <ConnIndicator conn={conn} />
-      </header>
-      <nav className="contacts" aria-label="Агенты">
-        {agents.map((a) => (
-          <AgentEntry
-            key={a.id}
-            agent={a}
-            selected={a.id === selectedId}
-            inCall={a.id === callAgentId}
-            onSelect={onSelect}
-            now={now}
-          />
-        ))}
-        {!ready && <p className="contacts-empty">Загружаю…</p>}
-        {ready && agents.length === 0 && <p className="contacts-empty">Агентов пока нет</p>}
-      </nav>
+    <aside className={cls("left", "sidebar", `sidebar-${mode}`)} aria-label="Agents panel" inert={mode === "hidden"}>
+      <div className="left-inner">
+        <header className="sidebar-head">
+          <span className="brand">
+            <CrewLogo kind="lockup" height={28} className="brand-lockup" />
+            <CrewLogo kind="mark" height={30} className="brand-mark" />
+          </span>
+          <button type="button" className="icon-btn collapse-btn" onClick={() => setPrefs({ left: "rail" })} aria-label="Collapse to avatars" title="Collapse to avatars" tabIndex={rail ? -1 : 0}>
+            <PanelLeftIcon size={18} />
+          </button>
+        </header>
+        {list}
+        <footer className="sidebar-foot">
+          <ConnIndicator conn={conn} />
+          <SettingsButton phone={false} />
+          <button type="button" className="icon-btn expand-btn" onClick={() => setPrefs({ left: "open" })} aria-label="Expand agents panel" title="Expand agents panel" tabIndex={rail ? 0 : -1}>
+            <PanelLeftIcon size={18} />
+          </button>
+        </footer>
+      </div>
     </aside>
   );
 }
