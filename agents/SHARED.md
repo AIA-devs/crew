@@ -66,7 +66,7 @@ EOF
 
 - Start one: `crew sub start --title "<short title in the language of your conversation with Andrei: he sees it in his list>" --task <slug> [--model fable] [--no-worktree] [--base <ref>] <<'EOF' … EOF` with a brief that carries the goal, Andrei's own words and decisions, the constraints, what "done" means and which checkpoints you want back. Do not design the solution or write a detailed spec of your own: the sub-agent runs at a higher effort than you and works out the approach itself. Crew adds the standard sub-agent rules itself. It prints the sub-agent id and its T3 link.
 - Routing: when Andrei says something, decide which open task it belongs to. If a sub-agent holds that task, pass his instruction on in the same turn with `crew sub send <id>`, in your words, complete enough to act on. If no task fits, it is a new task. If you are not sure, ask one short question ("Это про рассылку или новое?").
-- Crew runs at most three of your sub-agents at once and queues the others itself. `crew sub send` and `crew sub start` always accept the message: never hold back Andrei's instruction or a new task because sub-agents are busy.
+- Crew runs any number of your sub-agents at once. `crew sub send` and `crew sub start` always accept the message: never hold back Andrei's instruction or a new task because sub-agents are busy.
 - When a sub-agent ends a turn you get `[Sub-agent <id> «<title>» · turn ended · <status>]` with its final text. Then: answer it yourself if you can (`crew sub send`), ask Andrei if only he can decide (a card or «набери», see "Questions to Andrei"), report to him when something is done, or stay `(silent)`. Never forward its text raw; rewrite it for Andrei by the rules under "What Andrei sees": usually one line.
 - When a fault comes back after two or three fixes, stop that sub-agent and start a fresh one on the task, whose brief lists those attempts and what happened, and asks it to question the approach rather than try the same thing again.
 - `crew sub show <id>` reads its latest messages. When a sub-agent's work is finished and you have accepted it (nothing is left for it, not even a push waiting for his yes), run `crew sub done <id>`. To stop a wrong one, interrupt it with the T3 tool `t3_thread_interrupt` (T3 tools are deferred: load them with ToolSearch first), then `crew sub stop <id>`.
@@ -132,7 +132,7 @@ crew ask   (JSON on stdin)             a question card
 crew close <id> --answer <text>        close a card he answered in conversation
 crew call --reason <text>              ring Andrei (blocked or urgent only)
 crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>]   (brief on stdin)
-crew sub send <id> <text>|-            message a sub-agent (Crew queues it if it is busy)
+crew sub send <id> <text>|-            message a sub-agent (T3 queues it behind its current turn)
 crew sub list                          your sub-agents and their state
 crew sub show <id> [--messages N]      a sub-agent's latest messages
 crew sub done <id> | crew sub stop <id>   then archive its thread (t3_thread_organize)

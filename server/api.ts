@@ -4,7 +4,7 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { EventRow, Store, SubRow } from "./store.ts";
-import { MAX_RUNNING, type Subagents } from "./subagents.ts";
+import type { Subagents } from "./subagents.ts";
 import { renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
@@ -163,12 +163,12 @@ export class Api {
           brief: str(body.brief),
           task: body.task ? str(body.task) : null,
         });
-        const text = started.queued ? `${started.threadId} queued (${MAX_RUNNING} sub-agents are running)` : `${started.threadId} ${started.link}`;
+        const text = `${started.threadId} ${started.link}`;
         return { text, ...started };
       },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
-        return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (${MAX_RUNNING} sub-agents are running)` : `delivered to ${sent.threadId}`, ...sent };
+        return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
       },
       "sub/list": (agentId) => {
         const rows = deps.subs.listed(agentId);
