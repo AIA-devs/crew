@@ -14,5 +14,6 @@ let package = Package(
             dependencies: ["CrewKit"],
             resources: [.copy("Fixtures")]
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )
