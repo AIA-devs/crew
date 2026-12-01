@@ -45,6 +45,8 @@ export interface T3 {
   startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
+  prewarmSend?(threadId: string): void;
+  dropWarmSend?(threadId?: string): void;
   health(): T3Health;
   close(): void;
 }

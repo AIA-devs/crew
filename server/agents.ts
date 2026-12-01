@@ -24,6 +24,8 @@ export const ADOPT_WINDOW_MS = 10 * 60 * 1000;
 export const RECHECK_AFTER_FAILURES = 3;
 export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
+export const EFFORT_RETRY_MS = 30_000;
+export const EFFORT_ATTEMPTS = 3;
 export const SINCE_CHARS = 260;
 export const TAIL_CHARS = 700;
 export const INDEX_MAX_LINES = 60;
@@ -65,6 +67,7 @@ export type SendSource =
   | "prepare"
   | "checkpoint"
   | "keepalive"
+  | "effort"
   | "call-control"
   | "other";
 
@@ -73,6 +76,7 @@ export type SendResult = { ok: true; runId: string | null; queued: boolean } | {
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
 const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "other"]);
+const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive", "effort"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
@@ -171,6 +175,8 @@ export class Agents {
   private readonly holdRun = new Map<string, { runId: string; threadId: string }>();
   private readonly cliMessages = new Map<string, number[]>();
   private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
+  private readonly effortDue = new Map<string, { threadId: string; attempts: number; retryAt: number }>();
+  private readonly warmed = new Map<string, string>();
 
   constructor(deps: AgentsDeps) {
     this.deps = deps;
@@ -436,10 +442,15 @@ export class Agents {
   }
 
   private async drain(agentId: string, force: boolean): Promise<void> {
+    let effortTried = false;
     for (;;) {
       if (this.refreshing.has(agentId)) return;
       const row = this.row(agentId);
       if (row.prepare_run_id) return;
+      if (this.effortDue.has(agentId) && !effortTried) {
+        effortTried = true;
+        await this.sendEffort(agentId, row);
+      }
       const items = this.deps.store.outbox(agentId);
       if (items.length === 0) {
         this.outboxRetryAt.delete(agentId);
@@ -464,6 +475,7 @@ export class Agents {
         const retryAt = this.retryAt.get(agentId);
         if (!force && retryAt && now < retryAt) return;
         if (!(await this.bootstrap(agentId, unit))) return;
+        effortTried = false;
         continue;
       }
       const retryAt = this.outboxRetryAt.get(agentId);
@@ -473,6 +485,51 @@ export class Agents {
         return;
       }
     }
+  }
+
+  private async sendEffort(agentId: string, row: AgentRow): Promise<void> {
+    const due = this.effortDue.get(agentId)!;
+    const threadId = row.current_thread_id;
+    if (threadId !== due.threadId || row.stale !== 0 || this.gone.has(agentId)) {
+      this.effortDue.delete(agentId);
+      return;
+    }
+    if (this.deps.clock().getTime() < due.retryAt) return;
+    const text = CREW_MESSAGES.effort;
+    const result = await this.rawSend(agentId, threadId, text, "effort", null, { text });
+    due.attempts += 1;
+    if (result.ok) {
+      this.effortDue.delete(agentId);
+      this.deps.store.addEvent("effort", agentId, { runId: result.runId, threadId });
+      return;
+    }
+    due.retryAt = this.deps.clock().getTime() + EFFORT_RETRY_MS;
+    if (due.attempts >= EFFORT_ATTEMPTS) this.effortDue.delete(agentId);
+    this.deps.store.addEvent("effort-failed", agentId, { threadId, attempts: due.attempts, error: result.error });
+  }
+
+  effortPending(agentId: string): boolean {
+    return this.effortDue.has(agentId);
+  }
+
+  syncWarm(agentId: string): void {
+    const t3 = this.deps.t3;
+    if (!t3.prewarmSend) return;
+    let want: string | null = null;
+    try {
+      const row = this.row(agentId);
+      if (row.current_thread_id && row.stale === 0 && !this.gone.has(agentId) && !this.refreshing.has(agentId) && this.deps.callActive(agentId)) want = row.current_thread_id;
+    } catch {
+      want = null;
+    }
+    const had = this.warmed.get(agentId);
+    if (had && had !== want) {
+      t3.dropWarmSend?.(had);
+      this.warmed.delete(agentId);
+    }
+    if (!want) return;
+    t3.prewarmSend(want);
+    this.warmed.set(agentId, want);
   }
 
   private alreadyReached(threadId: string, unit: Unit): string | null {
@@ -550,6 +607,7 @@ export class Agents {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
       const result = await this.deps.t3.send(threadId, text);
+      this.syncWarm(agentId);
       this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
       this.sendFailures.delete(agentId);
       this.deps.banner("t3cli", "info", null);
@@ -557,6 +615,7 @@ export class Agents {
       return { ok: true, runId: result.runId, queued: false };
     } catch (error) {
       const message = errorText(error);
+      this.syncWarm(agentId);
       this.deps.store.addEvent("send-failed", agentId, { source, threadId, error: message });
       this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
       return { ok: false, error: message };
@@ -618,7 +677,6 @@ export class Agents {
       .filter((line): line is string => line !== null)
       .slice(-Math.max(0, this.deps.cfg.tailMessages));
     const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];
-    const effort = (this.row(agentId).model || DEFAULT_MODEL) === DEFAULT_MODEL ? [CREW_MESSAGES.effort] : [];
     const previous = this.row(agentId).current_thread_id;
     let archive: string[] = [];
     if (previous) {
@@ -631,7 +689,6 @@ export class Agents {
     }
     return [
       `[Crew · new context · ${this.stamp()}]`,
-      ...effort,
       ...archive,
       this.renderRules(agent).trim(),
       "",
@@ -678,12 +735,12 @@ export class Agents {
     try {
       const now = this.deps.clock();
       const { title, retry } = this.startTitle(agent, now);
+      const model = before.model || DEFAULT_MODEL;
       let started = retry ? this.adoptable(agent, title, retry.at) : null;
       const adopted = started !== null;
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const message = this.bootstrapText(agentId, unit);
-        const model = this.row(agentId).model || DEFAULT_MODEL;
         started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model });
       }
       const fresh = started;
@@ -695,6 +752,8 @@ export class Agents {
         for (const item of unit.items) store.dequeue(item.id);
       });
       this.pendingStart.delete(agentId);
+      if (model === DEFAULT_MODEL && this.deps.cfg.effortTurn) this.effortDue.set(agentId, { threadId: fresh.threadId, attempts: 0, retryAt: 0 });
+      else this.effortDue.delete(agentId);
       this.gone.delete(agentId);
       this.holdRun.delete(agentId);
       this.retryAt.delete(agentId);
@@ -785,7 +844,7 @@ export class Agents {
   }
 
   recordRun(agentId: string, run: T3Run, source: string): void {
-    if (source !== "keepalive" && run.completedAt) this.deps.store.updateAgent(agentId, { last_real_turn_at: run.completedAt });
+    if (!QUIET_SOURCES.has(source) && run.completedAt) this.deps.store.updateAgent(agentId, { last_real_turn_at: run.completedAt });
     this.releaseRun(agentId, run.runId);
   }
 
@@ -811,7 +870,7 @@ export class Agents {
       const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
       runActive = runs.some((run) => !isTerminal(run.status)) || this.inflightFor(threadId) > 0;
       unprocessed = runs.some((run) => isTerminal(run.status) && !store.isProcessed(run.runId));
-      failedTwice = lastTwoFailed(runs.filter((run) => store.send(run.runId)?.source !== "keepalive"));
+      failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "")));
       contextUsed = t3.contextTokens(threadId)?.used ?? null;
       const expires = t3.cacheExpiresAt(threadId);
       cacheExpiresAt = expires ? Date.parse(expires) : null;
@@ -856,6 +915,7 @@ export class Agents {
     if (this.refreshing.has(agentId) || this.checking.has(agentId)) return { action: "none" };
     this.checking.add(agentId);
     try {
+      if (this.effortDue.has(agentId)) await this.kick(agentId);
       const input = this.contextInput(agentId);
       const decision = decideContext(input);
       if (decision.action === "stale") {

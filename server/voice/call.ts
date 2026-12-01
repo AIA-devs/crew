@@ -25,14 +25,18 @@ export type CallDeps = {
   idleTimeoutMs?: number;
   pendingTimeoutMs?: number;
   voiceFor?(agentId: string): string | null;
+  log?(kind: string, agentId: string, detail: object): void;
 };
+
+export type RunTimes = { runId: string; requestedAt: string; completedAt: string | null };
 
 type Phase = "listening" | "thinking" | "speaking";
 type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number };
-type Request = { kind: Kind; text: string; language: string | null; fixed: boolean };
+type Turn = { at: number; heardAt: number; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean };
+type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn };
 type Heard = { heard: { text: string; language: string | null } | null; error: Error | null };
 
 type Live = {
@@ -40,7 +44,7 @@ type Live = {
   phase: Phase;
   seq: number;
   generation: number;
-  pending: number[];
+  pending: Turn[];
   language: string | null;
   bound: boolean;
   justCalled: boolean;
@@ -242,7 +246,8 @@ export class CallManager {
       (heard) => ({ heard, error: null }),
       (error: Error) => ({ heard: null, error }),
     );
-    const step = live.inbound.then(() => this.receive(live, transcribed));
+    const heardAt = Date.now();
+    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt));
     live.inbound = step.catch((error: Error) => this.fail(live, "handle an utterance", error));
     return step;
   }
@@ -274,13 +279,18 @@ export class CallManager {
     this.setPhase(live, this.pendingCount(live) > 0 ? "thinking" : "listening");
   }
 
-  async agentReply(callId: string, text: string): Promise<void> {
+  async agentReply(callId: string, text: string, run: RunTimes | null = null): Promise<void> {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
-    live.pending.shift();
+    const turn = live.pending.shift();
+    if (turn) {
+      turn.run = run;
+      turn.replyAt = Date.now();
+    }
     this.schedulePending(live);
     const said = stripTopic(text);
     if (said === "" || said === "(silent)") {
+      if (turn) this.logTurn(live, turn, null, "silent");
       if (this.pendingCount(live) === 0) {
         this.clearFiller(live);
         if (live.phase === "thinking") this.setPhase(live, "listening");
@@ -288,7 +298,7 @@ export class CallManager {
       return;
     }
     this.clearFiller(live);
-    this.say(live, { kind: "reply", text: said, language: live.language, fixed: false }).catch((error: Error) => this.fail(live, "speak the reply", error));
+    this.say(live, { kind: "reply", text: said, language: live.language, fixed: false, turn }).catch((error: Error) => this.fail(live, "speak the reply", error));
   }
 
   activeCall(agentId: string): CallView | null {
@@ -330,8 +340,9 @@ export class CallManager {
     }
   }
 
-  private async receive(live: Live, transcribed: Promise<Heard>): Promise<void> {
+  private async receive(live: Live, transcribed: Promise<Heard>, heardAt: number): Promise<void> {
     const outcome = await transcribed;
+    const heardTextAt = Date.now();
     if (live.view.status !== "active") return;
     if (!outcome.heard) {
       const message = outcome.error?.message ?? "unknown error";
@@ -355,7 +366,8 @@ export class CallManager {
     lines.push(text, CALL_LINE);
     live.justCalled = false;
     live.interrupted = false;
-    live.pending.push(Date.now());
+    const turn: Turn = { at: Date.now(), heardAt, sttMs: heardTextAt - heardAt, sendMs: null, run: null, replyAt: null, logged: false };
+    live.pending.push(turn);
     this.schedulePending(live);
     if (live.phase !== "speaking") {
       this.setPhase(live, "thinking");
@@ -363,11 +375,13 @@ export class CallManager {
     }
     try {
       await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id);
+      turn.sendMs = Date.now() - heardTextAt;
     } catch (error) {
       console.error(`call ${live.view.id}: could not reach the agent: ${(error as Error).message}`);
       live.justCalled ||= justCalled;
       live.interrupted ||= interrupted;
-      live.pending.pop();
+      const index = live.pending.indexOf(turn);
+      if (index >= 0) live.pending.splice(index, 1);
       this.schedulePending(live);
       if (live.view.status === "active" && this.pendingCount(live) === 0) {
         this.clearFiller(live);
@@ -483,8 +497,9 @@ export class CallManager {
       if (parts.length === 0) return;
       this.track(live, item);
       this.setPhase(live, "speaking");
-      outcome = await this.speakParts(live, item, parts, language, generation, this.voiceFor(live.view.agentId));
+      outcome = await this.speakParts(live, item, parts, language, generation, this.voiceFor(live.view.agentId), request.turn);
     } finally {
+      if (request.turn) this.logTurn(live, request.turn, null, outcome);
       this.afterSpeech(live, item, outcome);
     }
   }
@@ -506,7 +521,7 @@ export class CallManager {
     return parts;
   }
 
-  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null): Promise<Outcome> {
+  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null, turn?: Turn): Promise<Outcome> {
     const abort = new AbortController();
     live.abort = abort;
     const jobs: (Prefetch | undefined)[] = [];
@@ -535,6 +550,7 @@ export class CallManager {
           if (!pulled.chunk) break;
           this.setBanner("voice-tts", null);
           this.send(live, pulled.chunk, item, first ? parts[index]!.text : null);
+          if (turn && !turn.logged) this.logTurn(live, turn, Date.now(), "spoken");
           first = false;
         }
         synth(index + LOOKAHEAD);
@@ -582,6 +598,31 @@ export class CallManager {
     this.deps.sendAudio(live.view.id, { t: "call.audio", callId: live.view.id, seq: live.seq, mime: chunk.mime }, chunk.bytes);
   }
 
+  private logTurn(live: Live, turn: Turn, audioAt: number | null, outcome: string): void {
+    if (turn.logged) return;
+    turn.logged = true;
+    if (!this.deps.log) return;
+    const requested = turn.run ? Date.parse(turn.run.requestedAt) : NaN;
+    const completed = turn.run?.completedAt ? Date.parse(turn.run.completedAt) : NaN;
+    const ms = (value: number) => (Number.isFinite(value) ? Math.round(value) : null);
+    const sentAt = turn.sendMs === null ? NaN : turn.heardAt + turn.sttMs + turn.sendMs;
+    const end = audioAt ?? turn.replyAt ?? NaN;
+    try {
+      this.deps.log("call-turn", live.view.agentId, {
+        callId: live.view.id,
+        runId: turn.run?.runId ?? null,
+        outcome,
+        sttMs: ms(turn.sttMs),
+        sendMs: ms(turn.sendMs ?? NaN),
+        runMs: ms(completed - requested),
+        agentMs: ms((turn.replyAt ?? NaN) - sentAt),
+        noticeMs: ms((turn.replyAt ?? NaN) - completed),
+        ttsMs: ms(audioAt === null ? NaN : audioAt - (turn.replyAt ?? NaN)),
+        totalMs: ms(end - turn.heardAt),
+      });
+    } catch {}
+  }
+
   private armFiller(live: Live): void {
     if (this.fillerDelayMs <= 0 || live.fillerUsed || live.timers.has("filler")) return;
     const token = live.fillerToken;
@@ -618,14 +659,14 @@ export class CallManager {
 
   private pendingCount(live: Live): number {
     const oldest = Date.now() - this.pendingTimeoutMs;
-    while (live.pending.length > 0 && live.pending[0]! <= oldest) live.pending.shift();
+    while (live.pending.length > 0 && live.pending[0]!.at <= oldest) live.pending.shift();
     return live.pending.length;
   }
 
   private schedulePending(live: Live): void {
     this.clearTimer(live, "pending");
     if (this.pendingCount(live) === 0 || live.view.status !== "active") return;
-    const wait = Math.max(0, live.pending[0]! + this.pendingTimeoutMs - Date.now()) + 5;
+    const wait = Math.max(0, live.pending[0]!.at + this.pendingTimeoutMs - Date.now()) + 5;
     this.setTimer(live, "pending", wait, () => {
       if (live.view.status !== "active") return;
       if (this.pendingCount(live) > 0) {

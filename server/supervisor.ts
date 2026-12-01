@@ -8,14 +8,14 @@ import type { T3, T3Run } from "./t3/types.ts";
 import { parseTopic } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
-import type { CallView } from "./voice/call.ts";
+import type { CallView, RunTimes } from "./voice/call.ts";
 
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
 
 export type CallHooks = {
-  agentReply(callId: string, text: string): Promise<void>;
+  agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
 };
 
@@ -82,6 +82,7 @@ export class Supervisor {
   private readonly blocked = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private callTimer: ReturnType<typeof setInterval> | null = null;
   private polling: Promise<void> | null = null;
   private again: Promise<void> | null = null;
   private scanned = false;
@@ -105,12 +106,19 @@ export class Supervisor {
     this.heartbeatTimer.unref?.();
     this.timer = setInterval(() => void this.poll(), this.deps.cfg.pollMs);
     this.timer.unref?.();
+    const callPollMs = this.deps.cfg.callPollMs;
+    if (callPollMs > 0 && callPollMs < this.deps.cfg.pollMs) {
+      this.callTimer = setInterval(() => void this.pollCalls(), callPollMs);
+      this.callTimer.unref?.();
+    }
     void this.poll();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.callTimer) clearInterval(this.callTimer);
+    this.callTimer = null;
     this.timer = null;
     this.heartbeatTimer = null;
   }
@@ -164,6 +172,29 @@ export class Supervisor {
       this.polling = null;
     });
     return this.polling;
+  }
+
+  pollCalls(): Promise<void> {
+    if (this.polling || !this.scanned) return Promise.resolve();
+    const inCall = this.deps.agents.list.filter((agent) => this.deps.calls().activeCall(agent.id)?.status === "active").map((agent) => agent.id);
+    if (inCall.length === 0) return Promise.resolve();
+    this.polling = (async () => {
+      for (const agentId of inCall) {
+        try {
+          await this.pollCallAgent(agentId);
+        } catch {}
+      }
+    })().finally(() => {
+      this.polling = null;
+    });
+    return this.polling;
+  }
+
+  private async pollCallAgent(agentId: string): Promise<void> {
+    const threadId = this.deps.store.agent(agentId)?.current_thread_id ?? null;
+    if (!threadId) return;
+    await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+    this.deps.agents.syncWarm(agentId);
   }
 
   private setDb(ok: boolean, error: string | null): void {
@@ -268,6 +299,7 @@ export class Supervisor {
     }
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
     await this.deps.agents.checkTriggers(agentId);
+    this.deps.agents.syncWarm(agentId);
     if (this.deps.subs) await this.deps.subs.pump(agentId);
   }
 
@@ -323,8 +355,8 @@ export class Supervisor {
       const text = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "").text;
       if (text && text !== SILENT) store.addEvent(`${source}-text`, agentId, { runId: run.runId, text: text.slice(0, 500) });
     }
-    if (source === "keepalive") {
-      if (run.status !== "completed") store.addEvent("keepalive-ended", agentId, { runId: run.runId, status: run.status });
+    if (source === "keepalive" || source === "effort") {
+      if (run.status !== "completed") store.addEvent(`${source}-ended`, agentId, { runId: run.runId, status: run.status });
       return;
     }
     let archived = false;
@@ -358,7 +390,7 @@ export class Supervisor {
     const store = this.deps.store;
     const send = store.send(run.runId);
     const callId = send?.call_id ?? null;
-    if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
+    if (source === "keepalive" || source === "effort" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
     }
@@ -369,7 +401,7 @@ export class Supervisor {
       const ids: number[] = [];
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: source === "andrei-call" ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
-      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : text);
+      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : text, run);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;
     }
@@ -377,14 +409,14 @@ export class Supervisor {
     if (run.status === "failed") {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);
-      if (source === "andrei-call" && callId) await this.reply(callId, "Не получилось ответить. Повтори, пожалуйста.");
+      if (source === "andrei-call" && callId) await this.reply(callId, "Не получилось ответить. Повтори, пожалуйста.", run);
       return;
     }
     const reason = run.status === "interrupted" ? this.deps.t3.interruptReason(run.runId) : null;
     const latest = run.status === "interrupted" ? this.deps.t3.latestRun(threadId) : null;
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, reason });
     if (run.status !== "interrupted" && run.status !== "cancelled") {
-      if (source === "andrei-call" && callId) await this.reply(callId, SILENT);
+      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }
     const newer = latest !== null && latest.ordinal > run.ordinal;
@@ -393,7 +425,7 @@ export class Supervisor {
     const resend = fromAndrei && (run.status === "cancelled" || (reason === null && !newer));
     if (!resend) {
       if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
-      if (source === "andrei-call" && callId) await this.reply(callId, SILENT);
+      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }
     this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
@@ -402,9 +434,9 @@ export class Supervisor {
     await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
   }
 
-  private async reply(callId: string, text: string): Promise<void> {
+  private async reply(callId: string, text: string, run: T3Run | null = null): Promise<void> {
     try {
-      await this.deps.calls().agentReply(callId, text);
+      await this.deps.calls().agentReply(callId, text, run ? { runId: run.runId, requestedAt: run.requestedAt, completedAt: run.completedAt } : null);
     } catch (error) {
       this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
     }
