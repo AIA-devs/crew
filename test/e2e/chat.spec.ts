@@ -145,3 +145,15 @@ test("a queued sub-agent shows «queued» without a link in the sub-agents panel
   await expect(started.locator(".sub-meta")).toHaveText("working · now");
   await expect(panel.locator('[data-sub="pending-7f3a"]')).toHaveCount(0);
 });
+
+test("the typing indicator shows after his message even when a notice follows it", async ({ page, request }) => {
+  await open(page, "#/recapp");
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "working" } });
+  await request.post("/__mock/message", { data: { agentId: "recapp", role: "andrei", kind: "text", body: { text: "Как дела с демо?", via: "text" } } });
+  await request.post("/__mock/message", { data: { agentId: "recapp", role: "system", kind: "notice", body: { text: "Context refreshed from memory" } } });
+  await expect(page.locator(".notice").last()).toContainText("Context refreshed from memory");
+  await expect(page.locator(".typing-row")).toBeVisible();
+  await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "text", body: { text: "Демо почти готово.", via: "text" } } });
+  await expect(page.locator(".bubble-agent").last()).toContainText("Демо почти готово.");
+  await expect(page.locator(".typing-row")).toHaveCount(0);
+});

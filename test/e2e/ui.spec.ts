@@ -118,6 +118,31 @@ test.describe("desktop", () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("crew.ui") ?? "{}"))).toEqual({ left: "open", right: "open", theme: "system" });
   });
 
+  test("from the rail the settings menu opens fully beside the rail and can be used", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "rail", right: "open", theme: "system" })));
+    await open(page, "#/rvn");
+    await expect.poll(() => width(page, ".left")).toBe(76);
+    await page.getByRole("button", { name: "Settings" }).click();
+    const menu = page.getByRole("dialog", { name: "Settings" });
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    expect(box?.x ?? 0).toBeGreaterThanOrEqual(76);
+    const dark = menu.getByRole("radio", { name: "Dark" });
+    await expect(dark).toBeInViewport({ ratio: 1 });
+    const reachable = await dark.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!hit && el.contains(hit);
+    });
+    expect(reachable).toBe(true);
+    await shot(page, "desktop-light-rail-settings");
+    await dark.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
+  });
+
   test("the settings hold only the theme, which can be forced and stays after a reload", async ({ page }) => {
     await open(page, "#/rvn");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -241,8 +266,11 @@ test.describe("desktop", () => {
     const yes = card.getByRole("button", { name: "Yes — Выкатывать новую выгрузку сегодня вечером?" });
     await expect(yes).toBeVisible();
     await yes.click();
+    await expect(card.locator(".btn-yes")).toHaveClass(/is-done/);
+    await expect(card.locator(".qcard-sending")).toHaveCount(0);
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q2", value: "yes" });
     await expect(card).toHaveAttribute("data-status", "answered");
+    await expect(card.locator(".btn-yes")).toHaveClass(/is-done/);
     await expect(card.locator(".qcard-answer")).toContainText("You answered Yes");
     await expect(card.locator(".qans-note")).toContainText("Выкатить сегодня в 19:00");
     await expect(card.getByRole("button", { name: /^Yes — / })).toHaveCount(0);
@@ -315,6 +343,28 @@ test.describe("desktop", () => {
     await call.getByRole("button", { name: "End call" }).click();
     await expectFrame(request, { t: "call.end", callId: ring.id });
     await expect(call).toBeHidden();
+  });
+
+  test("accepting a call while another agent's chat is open switches the chat and the panel to the caller", async ({ page, request }) => {
+    await open(page, "#/heartbit");
+    await expect(page.locator(".chat-name")).toHaveText("HeartBit");
+    await expect(page.locator(".right .voice-card .voice-name")).toContainText("Artem Lebedev");
+    const ring = await (await request.post("/__mock/ring", { data: { agentId: "rvn", reason: "Нужно решение по доступу" } })).json();
+    await page.getByRole("alertdialog", { name: "RVN is calling" }).getByRole("button", { name: "Accept call" }).click();
+    await expectFrame(request, { t: "call.accept", callId: ring.id });
+    const call = page.getByRole("dialog", { name: "Call with RVN" });
+    await expect(call).toBeVisible();
+    await expect(page.locator('.contact[data-agent="rvn"]')).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('.contact[data-agent="heartbit"]')).not.toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL(/#\/rvn$/);
+    await expect(page.locator(".chat-name")).toHaveText("RVN");
+    await expect(page.locator(".right .voice-card .voice-name")).toContainText("River");
+    await expect(page.locator(".right .model-card")).toContainText("84k tokens in context");
+    await call.getByRole("button", { name: "Minimize call" }).click();
+    await expect(call).toBeHidden();
+    await expect(page.locator(`[data-call="${ring.id}"]`)).toBeInViewport();
+    await page.getByRole("region", { name: "Call with RVN" }).getByRole("button", { name: "End call" }).click();
+    await expectFrame(request, { t: "call.end", callId: ring.id });
   });
 
   test("reply with a message declines the call and focuses the composer of that agent", async ({ page, request }) => {
