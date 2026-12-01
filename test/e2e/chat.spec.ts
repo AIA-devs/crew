@@ -230,6 +230,23 @@ test("a double click on a message makes it the reply target; the sent message qu
   await expectFrame(request, { t: "voice.message", agentId: "heartbit", replyTo: sentId });
   await expect(bar).toHaveCount(0);
   await expect(page.locator(".row-me .bubble-voice .quote").last()).toContainText("Почему третий?");
+
+  await page.getByRole("textbox", { name: "Message HeartBit" }).fill("черновик");
+  await original.locator(".bubble").dblclick();
+  await page.locator('[data-agent="rvn"]').click();
+  const rvnInput = page.getByRole("textbox", { name: "Message RVN" });
+  await expect(bar).toHaveCount(0);
+  const rvnOriginal = page.locator(".row-agent", { has: page.locator(".bubble-agent") }).last();
+  const rvnId = Number(await rvnOriginal.getAttribute("data-message"));
+  await rvnOriginal.locator(".bubble").dblclick({ position: { x: 8, y: 8 } });
+  await expect(bar).toContainText("Reply to RVN");
+  await rvnInput.fill("Это про RVN");
+  await rvnInput.press("Enter");
+  await expectFrame(request, { t: "send", agentId: "rvn", text: "Это про RVN", replyTo: rvnId });
+  await expect(page.locator(".row-me", { hasText: "Это про RVN" }).locator(".quote")).toContainText("RVN");
+  await page.locator('[data-agent="heartbit"]').click();
+  await expect(bar).toContainText("Reply to HeartBit");
+  await expect(page.getByRole("textbox", { name: "Message HeartBit" })).toHaveValue("черновик");
 });
 
 test.describe("on a touch phone", () => {
