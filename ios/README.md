@@ -6,8 +6,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
 
 - `Crew.xcodeproj` — generated from `project.yml`; open it in Xcode 26, pick a Team, press Run.
 - `project.yml` — XcodeGen spec (app target `Crew`, iOS 17, Swift 5 language mode, local package `CrewKit`).
-- `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number, and the push switch: `CREW_TEAM_ID` (→ `DEVELOPMENT_TEAM`) and `CREW_ENTITLEMENTS` (→ `CODE_SIGN_ENTITLEMENTS`), both empty until the paid account is active.
-- `Config/Crew.entitlements` — `aps-environment: development` (an export to TestFlight turns it into `production`); used only when `CREW_ENTITLEMENTS` names it.
+- `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number. The team (`DEVELOPMENT_TEAM = KMW2MBWU83`, Andrei's paid account) and `CODE_SIGN_ENTITLEMENTS` are set in `project.yml`.
+- `Config/Crew.entitlements` — `aps-environment: development` (an export to TestFlight turns it into `production`).
 - `App/` — the SwiftUI app, kept thin (the logic is in CrewKit). A synchronized folder: new files in it are picked up by Xcode without regenerating.
   - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground).
   - `AgentListView.swift` — the agent list (avatar with status dot, name, time, preview, amber attention or grey unread counter), the "open questions" row, `AvatarView` (asset `<agentId>-avatar` if the catalog has one, otherwise initials).
@@ -94,16 +94,7 @@ xcodegen generate
 
 ## Push notifications (M1b)
 
-Built and off until the paid Apple Developer account is active. The free Personal Team build has no entitlements: it still asks for the notification permission after the first connect, `registerForRemoteNotifications` fails ("no valid aps-environment entitlement"), and the app sends one `diag` frame (`event: "apns-register-failed"`, logged by the server as `client-diag`) and carries on.
-
-Switching on: set these two lines in `Config/Crew.xcconfig` (Team ID: developer.apple.com → Account → Membership details), commit, push:
-
-```
-CREW_TEAM_ID = ABCDE12345
-CREW_ENTITLEMENTS = Config/Crew.entitlements
-```
-
-No regeneration is needed: `project.yml` and `Crew.xcodeproj` already read both variables.
+On since 2026-12-01: the project is signed by Andrei's paid team `KMW2MBWU83` with `Config/Crew.entitlements` (push). A build signed by a free Personal Team no longer works; if iOS refuses to register the app for push, it sends one `diag` frame (`event: "apns-register-failed"`, logged by the server as `client-diag`) and carries on.
 
 - `AppDelegate` makes `PushCenter` the `UNUserNotificationCenter` delegate at launch and registers the categories: `QUESTION` with "Yes" (`answer` with `value: "yes"`) and "Answer" (text field, button "Send", placeholder "Your answer"); `MESSAGE` with "Reply" (text field; a plain `send` to that agent). The actions run in the background without opening the app.
 - After the first open connection of each launch the app requests alert, badge and sound permission (iOS asks once) and, when granted, registers for remote notifications. The token goes into `device.register` at once and on every reconnect. `env` is `sandbox` in Debug builds and `production` in Release builds (TestFlight).

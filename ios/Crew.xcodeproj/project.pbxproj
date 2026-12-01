@@ -102,7 +102,7 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					CC93C24CF23B8F456819F3FB = {
-						DevelopmentTeam = "$(CREW_TEAM_ID)";
+						DevelopmentTeam = KMW2MBWU83;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -276,10 +276,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = "$(CREW_ENTITLEMENTS)";
+				CODE_SIGN_ENTITLEMENTS = Config/Crew.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = "$(CREW_TEAM_ID)";
+				DEVELOPMENT_TEAM = KMW2MBWU83;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
@@ -312,10 +312,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = "$(CREW_ENTITLEMENTS)";
+				CODE_SIGN_ENTITLEMENTS = Config/Crew.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = "$(CREW_TEAM_ID)";
+				DEVELOPMENT_TEAM = KMW2MBWU83;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
