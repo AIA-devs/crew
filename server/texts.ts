@@ -17,7 +17,6 @@ export const TEXT = {
   voiceKeyMissing: "Voice is unavailable: the server has no ElevenLabs key.",
   actionFailed: "Something went wrong. Try again.",
   subStarted: (title: string) => `Sub-agent “${title}” started`,
-  subQueued: (title: string) => `Sub-agent “${title}” queued: three are already running.`,
   subDone: (title: string) => `Sub-agent “${title}” finished`,
   subStopped: (title: string) => `Sub-agent “${title}” stopped`,
   subActive: (title: string) => `Sub-agent “${title}” is active again`,
