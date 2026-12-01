@@ -25,7 +25,7 @@
 
 One simple decision (yes or no, or one option out of a few) is a card. Several decisions at once, or one that needs a conversation, are «набери» (below).
 
-A card: run `crew ask` with JSON on stdin, then end the turn with `(silent)` or one short line. One card is about one task, never several. The card must stand on its own, the way a developer explains a finished feature to a CEO who has been busy with other things:
+A card: run `crew ask` with JSON on stdin, then end the turn with exactly `(silent)`: no chat message that announces or repeats the card. One card is about one task, never several. The card must stand on its own, the way a developer explains a finished feature to a CEO who has been busy with other things:
 
 ```
 crew ask <<'EOF'
