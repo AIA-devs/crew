@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
 import { stripTopic } from "../protocol.ts";
-import { fillerPhrase, splitSentences, type VoiceProvider } from "./provider.ts";
+import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
+import { Prefetch, single } from "./stream.ts";
 
 export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 
@@ -22,6 +23,7 @@ export type CallDeps = {
   orphanTimeoutMs?: number;
   idleTimeoutMs?: number;
   pendingTimeoutMs?: number;
+  voiceFor?(agentId: string): string | null;
 };
 
 type Phase = "listening" | "thinking" | "speaking";
@@ -49,9 +51,9 @@ type Live = {
   timers: Map<string, ReturnType<typeof setTimeout>>;
   inbound: Promise<void>;
   speech: Promise<void>;
+  abort: AbortController | null;
 };
 
-const MIME = "audio/mpeg";
 const LOOKAHEAD = 2;
 const MAX_SPOKEN_CHARS = 500;
 const MAX_SPOKEN_SENTENCES = 4;
@@ -167,7 +169,7 @@ export class CallManager {
     this.save(live);
     this.setPhase(live, "listening");
     this.touch(live);
-    this.warm();
+    this.warm(agentId);
     const language = textLanguage(this.lastAgentText(agentId));
     this.say(live, { kind: "greeting", text: GREETING[language]!, language, fixed: true }).catch((error: Error) => this.fail(live, "greet", error));
     return copy(live.view);
@@ -186,7 +188,7 @@ export class CallManager {
     const live = this.create(agentId, "out", "ringing", reason);
     this.setTimer(live, "ring", this.ringTimeoutMs, () => this.miss(live));
     this.save(live);
-    this.warm();
+    this.warm(agentId);
     return copy(live.view);
   }
 
@@ -251,6 +253,7 @@ export class CallManager {
     const now = Date.now();
     const unheard = this.unheardItems(live, now);
     live.generation += 1;
+    live.abort?.abort();
     this.clearFiller(live);
     live.playbackEnd = now;
     for (const item of live.items) item.ends = Math.min(item.ends, now);
@@ -412,6 +415,7 @@ export class CallManager {
       timers: new Map(),
       inbound: Promise.resolve(),
       speech: Promise.resolve(),
+      abort: null,
     };
     this.calls.set(id, live);
     return live;
@@ -445,6 +449,7 @@ export class CallManager {
     for (const timer of live.timers.values()) clearTimeout(timer);
     live.timers.clear();
     live.generation += 1;
+    live.abort?.abort();
     live.fillerToken += 1;
     live.pending = [];
     live.view.status = status;
@@ -477,7 +482,7 @@ export class CallManager {
       if (parts.length === 0) return;
       this.track(live, item);
       this.setPhase(live, "speaking");
-      outcome = await this.speakParts(live, item, parts, language, generation);
+      outcome = await this.speakParts(live, item, parts, language, generation, this.voiceFor(live.view.agentId));
     } finally {
       this.afterSpeech(live, item, outcome);
     }
@@ -500,34 +505,50 @@ export class CallManager {
     return parts;
   }
 
-  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number): Promise<Outcome> {
-    const jobs: (Promise<{ audio: Buffer | null; error: Error | null }> | undefined)[] = [];
+  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null): Promise<Outcome> {
+    const abort = new AbortController();
+    live.abort = abort;
+    const jobs: (Prefetch | undefined)[] = [];
     const synth = (index: number) => {
       const part = parts[index];
       if (!part || jobs[index]) return;
-      const audio = part.fixed ? cachedSpeech(this.deps.voice, this.deps.home, part.text, phraseLanguage(language)) : this.deps.voice.speak(part.text, language);
-      jobs[index] = audio.then(
-        (bytes) => ({ audio: bytes, error: null }),
-        (error: Error) => ({ audio: null, error }),
+      jobs[index] = new Prefetch(() =>
+        part.fixed ? single(async () => ({ mime: MP3_MIME, bytes: await cachedSpeech(this.deps.voice, this.deps.home, part.text, phraseLanguage(language), voiceId) })) : this.stream(part.text, language, voiceId, abort.signal),
       );
     };
-    for (let index = 0; index < Math.min(LOOKAHEAD, parts.length); index += 1) synth(index);
-    for (let index = 0; index < parts.length; index += 1) {
-      synth(index);
-      const result = await jobs[index]!;
-      if (live.generation !== generation || item.cut) return "cut";
-      if (live.view.status !== "active") return "done";
-      if (!result.audio) {
-        const message = result.error?.message ?? "unknown error";
-        console.error(`call ${live.view.id}: speech failed: ${message}`);
-        this.setBanner("voice-tts", "Голос агента сейчас недоступен.");
-        return "failed";
+    try {
+      for (let index = 0; index < Math.min(LOOKAHEAD, parts.length); index += 1) synth(index);
+      for (let index = 0; index < parts.length; index += 1) {
+        synth(index);
+        const job = jobs[index]!;
+        let first = true;
+        for (;;) {
+          const pulled = await job.next();
+          if (live.generation !== generation || item.cut) return "cut";
+          if (live.view.status !== "active") return "done";
+          if (!pulled.chunk && pulled.error) {
+            console.error(`call ${live.view.id}: speech failed: ${pulled.error.message}`);
+            this.setBanner("voice-tts", "Голос агента сейчас недоступен.");
+            return "failed";
+          }
+          if (!pulled.chunk) break;
+          this.setBanner("voice-tts", null);
+          this.send(live, pulled.chunk, item, first ? parts[index]!.text : null);
+          first = false;
+        }
+        synth(index + LOOKAHEAD);
       }
-      this.setBanner("voice-tts", null);
-      synth(index + LOOKAHEAD);
-      this.send(live, result.audio, item, parts[index]!.text);
+      return "done";
+    } finally {
+      abort.abort();
+      if (live.abort === abort) live.abort = null;
     }
-    return "done";
+  }
+
+  private stream(text: string, language: string, voiceId: string | null, signal: AbortSignal): AsyncIterable<SpeechChunk> {
+    const voice = this.deps.voice;
+    if (voice.speakStream) return voice.speakStream(text, language, voiceId, signal);
+    return single(async () => ({ mime: MP3_MIME, bytes: await voice.speak(text, language, voiceId, signal) }));
   }
 
   private afterSpeech(live: Live, item: Item, outcome: Outcome): void {
@@ -550,13 +571,14 @@ export class CallManager {
     }
   }
 
-  private send(live: Live, audio: Buffer, item: Item, text: string): void {
-    const now = Date.now();
-    live.playbackEnd = Math.max(now, live.playbackEnd) + estimateMs(text);
-    item.spoken.push(text);
-    item.ends = live.playbackEnd;
+  private send(live: Live, chunk: SpeechChunk, item: Item, text: string | null): void {
+    if (text !== null) {
+      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text);
+      item.spoken.push(text);
+      item.ends = live.playbackEnd;
+    }
     live.seq += 1;
-    this.deps.sendAudio(live.view.id, { t: "call.audio", callId: live.view.id, seq: live.seq, mime: MIME }, audio);
+    this.deps.sendAudio(live.view.id, { t: "call.audio", callId: live.view.id, seq: live.seq, mime: chunk.mime }, chunk.bytes);
   }
 
   private armFiller(live: Live): void {
@@ -572,7 +594,7 @@ export class CallManager {
     const text = fillerPhrase(language);
     let audio: Buffer;
     try {
-      audio = await cachedSpeech(this.deps.voice, this.deps.home, text, language);
+      audio = await cachedSpeech(this.deps.voice, this.deps.home, text, language, this.voiceFor(live.view.agentId));
     } catch (error) {
       this.fail(live, "prepare the filler", error as Error);
       return;
@@ -580,7 +602,7 @@ export class CallManager {
     if (token !== live.fillerToken || live.phase !== "thinking" || live.view.status !== "active") return;
     const item: Item = { kind: "filler", text, spoken: [], line: null, cut: false, ends: Date.now() };
     this.track(live, item);
-    this.send(live, audio, item, text);
+    this.send(live, { mime: MP3_MIME, bytes: audio }, item, text);
   }
 
   private track(live: Live, item: Item): void {
@@ -638,13 +660,24 @@ export class CallManager {
     live.timers.delete(name);
   }
 
-  private warm(): void {
+  private warm(agentId: string): void {
+    const voiceId = this.voiceFor(agentId);
     for (const language of ["ru", "en"] as const) {
-      for (const text of [fillerPhrase(language), GREETING[language]!, APOLOGY[language]!, DETAILS[language]!]) {
-        cachedSpeech(this.deps.voice, this.deps.home, text, language).catch((error: Error) => {
+      const phrases = [GREETING[language]!, APOLOGY[language]!, DETAILS[language]!];
+      if (this.fillerDelayMs > 0) phrases.push(fillerPhrase(language));
+      for (const text of phrases) {
+        cachedSpeech(this.deps.voice, this.deps.home, text, language, voiceId).catch((error: Error) => {
           console.error(`voice cache: ${error.message}`);
         });
       }
+    }
+  }
+
+  private voiceFor(agentId: string): string | null {
+    try {
+      return this.deps.voiceFor?.(agentId) ?? null;
+    } catch {
+      return null;
     }
   }
 

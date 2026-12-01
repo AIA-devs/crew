@@ -1,3 +1,5 @@
+import { pcmToWav } from "./wav.ts";
+
 const FRAME_BYTES = 104;
 const FRAMES = 12;
 
@@ -11,4 +13,8 @@ export function silentMp3(): Buffer {
     audio[at + 3] = 0xc4;
   }
   return audio;
+}
+
+export function silentWav(ms: number, sampleRate: number): Buffer {
+  return pcmToWav(Buffer.alloc(Math.round((sampleRate * ms) / 1000) * 2), sampleRate);
 }

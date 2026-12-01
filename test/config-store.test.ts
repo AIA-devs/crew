@@ -22,7 +22,8 @@ describe("config", () => {
     assert.equal(cfg.t3Mode, "real");
     assert.equal(cfg.voiceMode, "elevenlabs");
     assert.equal(cfg.voiceId, "SAz9YHcvj6GT2YYXdXww");
-    assert.equal(cfg.ttsModel, "eleven_flash_v2_5");
+    assert.equal(cfg.ttsModel, "eleven_v4_turbo");
+    assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.capTokens, 180000);
@@ -34,6 +35,7 @@ describe("config", () => {
     assert.equal(cfg.quietHours, "");
     assert.equal(cfg.watchdogMs, 1800000);
     assert.equal(cfg.agentsFile, join(repoRoot, "config/agents.json"));
+    assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
   });
 
   test("env overrides", () => {
@@ -43,6 +45,8 @@ describe("config", () => {
       ["/tmp/x", 4831, "fake", "fake", 1000, 500, 60000, 7200000, 4, "Europe/Minsk", "23-07", 1500],
     );
     assert.equal(loadConfig({ CREW_TZ: "Not/AZone" }).timezone, "UTC");
+    const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
+    assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
   });
 
   test("the repository's agents.json loads with identities resolved against the repo", () => {

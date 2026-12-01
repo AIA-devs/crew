@@ -190,7 +190,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   if (overrides.voice) voice = overrides.voice;
   else {
     try {
-      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, sttModel: cfg.sttModel, home: cfg.home });
+      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, home: cfg.home });
       if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey()) {
         store.addEvent("voice-unavailable", null, { error: "ElevenLabs key not found" });
         banner("voice-key", "error", TEXT.voiceKeyMissing);

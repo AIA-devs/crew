@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
-import type { VoiceProvider } from "../server/voice/provider.ts";
+import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 
 type Entry =
   | { kind: "agent"; agentId: string; text: string; source: string; callId: string }
@@ -16,7 +16,7 @@ type Entry =
   | { kind: "audio"; callId: string; seq: number; mime: string; text: string };
 
 type Options = {
-  voice?: ScriptedVoice;
+  voice?: ScriptedVoice | StreamingVoice;
   ringTimeoutMs?: number;
   fillerDelayMs?: number;
   orphanTimeoutMs?: number;
@@ -25,9 +25,10 @@ type Options = {
   failSend?: boolean;
   failAudio?: boolean;
   lastAgentText?: string | null;
+  voiceFor?: (agentId: string) => string | null;
 };
 
-type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
+type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
 
 const FIXED = new Set([
   "Да, слушаю.",
@@ -50,11 +51,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function scriptedVoice(options: { speakDelayMs?: number; failSpeak?: (text: string) => boolean; failTranscribe?: boolean; hold?: boolean } = {}): ScriptedVoice {
   const spoken: { text: string; language: string | null }[] = [];
+  const voiced: { text: string; voiceId: string | null }[] = [];
   const waiting: { text: string; go: () => void }[] = [];
   let holding = options.hold ?? false;
   return {
     identity: "scripted",
     spoken,
+    voiced,
     held: () => waiting.map((entry) => entry.text),
     releaseOne: () => waiting.shift()?.go(),
     release() {
@@ -69,14 +72,60 @@ function scriptedVoice(options: { speakDelayMs?: number; failSpeak?: (text: stri
       const text = match[2]!.trim();
       return { text, language: /\p{Script=Cyrillic}/u.test(text) ? "ru" : "en" };
     },
-    async speak(text, language) {
+    async speak(text, language, voiceId) {
       spoken.push({ text, language });
+      voiced.push({ text, voiceId: voiceId ?? null });
       if (holding && !FIXED.has(text)) await new Promise<void>((go) => waiting.push({ text, go }));
       if (options.speakDelayMs) await pause(options.speakDelayMs);
       if (options.failSpeak?.(text)) throw new Error("quota exceeded");
       return Buffer.from(`AUDIO:${text}`);
     },
   };
+}
+
+type Stream = { text: string; voiceId: string | null; signal: AbortSignal | undefined; push(count?: number): void; end(): void; fail(error: Error): void };
+type StreamingVoice = ScriptedVoice & { streams: Stream[]; stream(text: string): Stream | undefined };
+
+function streamingVoice(options: { manual?: boolean } = {}): StreamingVoice {
+  const base = scriptedVoice();
+  const streams: Stream[] = [];
+  return Object.assign(base, {
+    identity: "streaming",
+    streams,
+    stream: (text: string) => streams.find((entry) => entry.text === text),
+    async *speakStream(text: string, _language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncGenerator<SpeechChunk> {
+      const queue: (string | Error | null)[] = [];
+      let wake: (() => void) | null = null;
+      let count = 0;
+      const put = (entry: string | Error | null) => {
+        queue.push(entry);
+        wake?.();
+      };
+      const stream: Stream = {
+        text,
+        voiceId: voiceId ?? null,
+        signal,
+        push: (times = 1) => {
+          for (let index = 0; index < times; index += 1) put(`AUDIO:${text}#${(count += 1)}`);
+        },
+        end: () => put(null),
+        fail: (error) => put(error),
+      };
+      streams.push(stream);
+      signal?.addEventListener("abort", () => put(new Error("aborted")), { once: true });
+      if (!options.manual) {
+        stream.push(2);
+        stream.end();
+      }
+      for (;;) {
+        while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
+        const next = queue.shift()!;
+        if (next === null) return;
+        if (next instanceof Error) throw next;
+        yield { mime: "audio/wav", bytes: Buffer.from(next) };
+      }
+    },
+  });
 }
 
 function harness(options: Options = {}) {
@@ -105,6 +154,7 @@ function harness(options: Options = {}) {
       log.push({ kind: "banner", key, text });
     },
     lastAgentText: () => options.lastAgentText ?? null,
+    voiceFor: options.voiceFor,
     sendAudio(callId, header, bytes) {
       if (options.failAudio) throw new Error("socket closed");
       assert.equal(header.t, "call.audio");
@@ -757,5 +807,170 @@ describe("CallManager: the agent calls", () => {
     await h.manager.utterance(call.id, speech("Привет"), "audio/wav");
     assert.deepEqual(firstSave.transcript, []);
     assert.deepEqual(call.transcript, []);
+  });
+});
+
+describe("CallManager: voices", () => {
+  test("each agent speaks with its own voice and its greeting is cached per voice", async () => {
+    const voices: Record<string, string> = { heartbit: "voice-a", recapp: "voice-b" };
+    const voice = scriptedVoice();
+    const h = harness({ voice, voiceFor: (agentId) => voices[agentId] ?? null });
+    const first = await h.begin("heartbit");
+    await h.manager.utterance(first.id, speech("Как дела?"), "audio/wav");
+    await h.manager.agentReply(first.id, "Всё хорошо.");
+    await h.manager.settled(first.id);
+    h.manager.end(first.id);
+    const second = await h.begin("recapp");
+    await h.manager.settled(second.id);
+    h.manager.end(second.id);
+    const greetings = voice.voiced.filter((entry) => entry.text === "Да, слушаю.").map((entry) => entry.voiceId);
+    assert.deepEqual(greetings.sort(), ["voice-a", "voice-b"]);
+    assert.deepEqual(voice.voiced.filter((entry) => entry.text === "Всё хорошо."), [{ text: "Всё хорошо.", voiceId: "voice-a" }]);
+    const pathA = cachePath(h.home, voice, "Да, слушаю.", "ru", "voice-a");
+    const pathB = cachePath(h.home, voice, "Да, слушаю.", "ru", "voice-b");
+    assert.notEqual(pathA, pathB);
+    assert.ok(existsSync(pathA) && existsSync(pathB));
+    assert.ok(!existsSync(cachePath(h.home, voice, "Да, слушаю.", "ru")));
+    const again = await h.begin("heartbit");
+    await h.manager.settled(again.id);
+    assert.equal(voice.voiced.filter((entry) => entry.text === "Да, слушаю.").length, 2);
+    assert.deepEqual(h.said().filter((text) => text === "Да, слушаю.").length, 3);
+  });
+
+  test("a changed voice is used from the next phrase on, with its own greeting and filler", async () => {
+    const voices: Record<string, string> = { heartbit: "voice-a" };
+    const voice = scriptedVoice();
+    const h = harness({ voice, voiceFor: (agentId) => voices[agentId] ?? null, fillerDelayMs: 30 });
+    const first = await h.begin();
+    h.manager.end(first.id);
+    voices.heartbit = "voice-c";
+    const second = await h.begin();
+    await h.manager.utterance(second.id, speech("Что там?"), "audio/wav");
+    await waitFor(() => h.said().includes("Секунду, смотрю."));
+    await h.manager.agentReply(second.id, "Готово.");
+    await h.manager.settled(second.id);
+    assert.deepEqual(voice.voiced.filter((entry) => entry.text === "Да, слушаю.").map((entry) => entry.voiceId).sort(), ["voice-a", "voice-c"]);
+    assert.ok(existsSync(cachePath(h.home, voice, "Секунду, смотрю.", "ru", "voice-c")));
+    assert.deepEqual(voice.voiced.filter((entry) => entry.text === "Готово."), [{ text: "Готово.", voiceId: "voice-c" }]);
+  });
+
+  test("the filler is not synthesised in advance while it is switched off", async () => {
+    const voice = scriptedVoice();
+    const h = harness({ voice, fillerDelayMs: 0 });
+    const call = await h.begin();
+    await pause(20);
+    await h.manager.settled(call.id);
+    assert.ok(!voice.spoken.some((entry) => entry.text === "Секунду, смотрю." || entry.text === "One moment, let me check."));
+    assert.ok(voice.spoken.some((entry) => entry.text === "Не расслышал, повтори, пожалуйста."));
+  });
+});
+
+describe("CallManager: streamed speech", () => {
+  test("chunks go out as soon as they arrive, sentence by sentence, in order", async () => {
+    const voice = streamingVoice({ manual: true });
+    const h = harness({ voice, voiceFor: () => "voice-a" });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что нового?"), "audio/wav");
+    await h.manager.agentReply(call.id, "Один. Два.");
+    await waitFor(() => voice.streams.length === 2);
+    assert.deepEqual(voice.streams.map((stream) => [stream.text, stream.voiceId]), [
+      ["Один.", "voice-a"],
+      ["Два.", "voice-a"],
+    ]);
+    voice.stream("Два.")!.push(2);
+    voice.stream("Два.")!.end();
+    await pause(20);
+    assert.deepEqual(h.replies(), []);
+    voice.stream("Один.")!.push();
+    await waitFor(() => h.replies().length === 1);
+    assert.deepEqual(h.replies(), ["Один.#1"]);
+    assert.equal(h.phases().at(-1), "speaking");
+    voice.stream("Один.")!.push();
+    await waitFor(() => h.replies().length === 2);
+    voice.stream("Один.")!.end();
+    await h.manager.settled(call.id);
+    const frames = h.audio();
+    assert.deepEqual(frames.map((frame) => [frame.seq, frame.mime, frame.text]), [
+      [1, "audio/mpeg", "Да, слушаю."],
+      [2, "audio/wav", "Один.#1"],
+      [3, "audio/wav", "Один.#2"],
+      [4, "audio/wav", "Два.#1"],
+      [5, "audio/wav", "Два.#2"],
+    ]);
+    assert.deepEqual(h.transcript(call.id).at(-1), ["agent", "Один. Два."]);
+    assert.equal(h.phases().at(-1), "listening");
+  });
+
+  test("a long streamed reply keeps the cap and ends with the cached pointer to the chat", async () => {
+    const voice = streamingVoice();
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Расскажи всё"), "audio/wav");
+    await h.manager.agentReply(call.id, "Раз. Два. Три. Четыре. Пять. Шесть.");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said().slice(1), ["Раз.#1", "Раз.#2", "Два.#1", "Два.#2", "Три.#1", "Три.#2", "Четыре.#1", "Четыре.#2", "Подробности в чате."]);
+    assert.deepEqual(h.audio().map((frame) => frame.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.ok(!voice.streams.some((stream) => stream.text === "Пять."));
+  });
+
+  test("barge-in mid-stream stops the chunks, aborts the open streams and marks the line", async () => {
+    const voice = streamingVoice({ manual: true });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Расскажи"), "audio/wav");
+    await h.manager.agentReply(call.id, "Первое. Второе.");
+    await waitFor(() => voice.streams.length === 2);
+    voice.stream("Первое.")!.push();
+    await waitFor(() => h.replies().length === 1);
+    h.manager.bargeIn(call.id);
+    voice.stream("Первое.")!.push(2);
+    voice.stream("Второе.")!.push(2);
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), ["Первое.#1"]);
+    assert.ok(voice.streams.every((stream) => stream.signal?.aborted));
+    assert.deepEqual(h.stops().map((entry) => entry.msg), [{ t: "call.stopAudio", callId: call.id }]);
+    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. … (прервано)");
+    assert.equal(h.phases().at(-1), "listening");
+    await h.manager.utterance(call.id, speech("Другое"), "audio/wav");
+    assert.match(h.calls().at(-1)!.text, /\(he interrupted your previous answer\)/);
+    await h.manager.agentReply(call.id, "Слушаю.");
+    await waitFor(() => voice.streams.length === 3);
+    voice.stream("Слушаю.")!.push();
+    voice.stream("Слушаю.")!.end();
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.audio().slice(-1).map((frame) => [frame.seq, frame.text]), [[3, "Слушаю.#1"]]);
+  });
+
+  test("ending the call during a stream sends nothing more and aborts it", async () => {
+    const voice = streamingVoice({ manual: true });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Говори"), "audio/wav");
+    await h.manager.agentReply(call.id, "Первое.");
+    await waitFor(() => voice.streams.length === 1);
+    voice.stream("Первое.")!.push();
+    await waitFor(() => h.replies().length === 1);
+    h.manager.end(call.id);
+    voice.stream("Первое.")!.push();
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), ["Первое.#1"]);
+    assert.ok(voice.streams[0]!.signal?.aborted);
+  });
+
+  test("a stream that breaks after its first chunk stops the reply with the voice banner", async () => {
+    const voice = streamingVoice({ manual: true });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что там?"), "audio/wav");
+    await h.manager.agentReply(call.id, "Первое. Второе.");
+    await waitFor(() => voice.streams.length === 2);
+    voice.stream("Первое.")!.push();
+    voice.stream("Первое.")!.fail(new Error("connection reset"));
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), ["Первое.#1"]);
+    assert.deepEqual(h.banners().map((entry) => [entry.key, entry.text]), [["voice-tts", "Голос агента сейчас недоступен."]]);
+    assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе.");
+    assert.equal(h.phases().at(-1), "listening");
+    assert.ok(voice.stream("Второе.")!.signal?.aborted);
   });
 });

@@ -1,20 +1,35 @@
 import { readElevenLabsKey } from "./key.ts";
 import { guessLanguage, normalizeLanguage } from "./language.ts";
-import { silentMp3 } from "./silence.ts";
+import { silentMp3, silentWav } from "./silence.ts";
+import { pcmToWav, WAV_MIME } from "./wav.ts";
 
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; sttModel: string; home: string };
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; home: string };
+
+export type SpeechChunk = { mime: string; bytes: Buffer };
 
 export interface VoiceProvider {
   transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>;
-  speak(text: string, language: string | null): Promise<Buffer>;
+  speak(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): Promise<Buffer>;
+  speakStream?(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncIterable<SpeechChunk>;
 }
 
-type IdentifiedVoice = VoiceProvider & { identity: string };
+type IdentifiedVoice = VoiceProvider & { identity: string; defaultVoiceId: string };
 
+export const MP3_MIME = "audio/mpeg";
+export const STREAM_SAMPLE_RATE = 24_000;
 const API = "https://api.elevenlabs.io";
 const OUTPUT_FORMAT = "mp3_44100_128";
+const STREAM_FORMAT = `pcm_${STREAM_SAMPLE_RATE}`;
+const FIRST_CHUNK_BYTES = (STREAM_SAMPLE_RATE * 2) / 10;
+const STREAM_CHUNK_BYTES = (STREAM_SAMPLE_RATE * 2) / 4;
 const TIMEOUT_MS = 30_000;
 const BUSY_RETRY_MS = 800;
+const FAKE_CHUNK_MS = 120;
+const degradedAudio = new WeakSet<Buffer>();
+
+export function isDegraded(audio: Buffer): boolean {
+  return degradedAudio.has(audio);
+}
 const FAKE_PREFIX = "FAKE:";
 const FAKE_TEXT = "тестовая фраза";
 
@@ -63,6 +78,7 @@ function push(sentences: string[], chunk: string): void {
 function fakeVoice(): IdentifiedVoice {
   return {
     identity: "fake",
+    defaultVoiceId: "fake",
     async transcribe(audio) {
       const head = audio.subarray(0, FAKE_PREFIX.length).toString("latin1");
       if (head === FAKE_PREFIX) {
@@ -73,6 +89,10 @@ function fakeVoice(): IdentifiedVoice {
     },
     async speak() {
       return silentMp3();
+    },
+    async *speakStream() {
+      yield { mime: WAV_MIME, bytes: silentWav(FAKE_CHUNK_MS, STREAM_SAMPLE_RATE) };
+      yield { mime: WAV_MIME, bytes: silentWav(FAKE_CHUNK_MS, STREAM_SAMPLE_RATE) };
     },
   };
 }
@@ -109,9 +129,121 @@ function extension(mime: string): string {
   return "bin";
 }
 
+type SpeechRequest = { key: string; voiceId: string; model: string; text: string; code: string | null; stream: boolean; signal?: AbortSignal };
+
+function within(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
+async function requestSpeech(request: SpeechRequest): Promise<Response> {
+  const { key, voiceId, model, text, code, stream, signal } = request;
+  const path = stream ? `/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=${STREAM_FORMAT}` : `/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${OUTPUT_FORMAT}`;
+  const send = (withLanguage: boolean) => {
+    const body: Record<string, unknown> = { text, model_id: model };
+    if (withLanguage && code) body.language_code = code;
+    return fetch(`${API}${path}`, {
+      method: "POST",
+      headers: { "xi-api-key": key, "content-type": "application/json", accept: stream ? "*/*" : "audio/mpeg" },
+      body: JSON.stringify(body),
+      signal: within(signal),
+    });
+  };
+  let response = await send(true);
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => {});
+    await pause(BUSY_RETRY_MS, signal);
+    response = await send(true);
+  }
+  if (!response.ok && code && retryable(response.status)) {
+    await response.body?.cancel().catch(() => {});
+    response = await send(false);
+  }
+  if (!response.ok) throw await refusal(response, "to speak");
+  return response;
+}
+
+async function* pcmChunks(response: Response): AsyncGenerator<SpeechChunk> {
+  if (!response.body) throw new Error("ElevenLabs answered without audio");
+  const reader = response.body.getReader();
+  let pending = Buffer.alloc(0);
+  let sent = 0;
+  const take = (): SpeechChunk => {
+    const even = pending.length - (pending.length % 2);
+    const pcm = Buffer.from(pending.subarray(0, even));
+    pending = Buffer.from(pending.subarray(even));
+    sent += pcm.length;
+    return { mime: WAV_MIME, bytes: pcmToWav(pcm, STREAM_SAMPLE_RATE) };
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+      pending = pending.length > 0 ? Buffer.concat([pending, value]) : Buffer.from(value);
+      if (pending.length >= (sent === 0 ? FIRST_CHUNK_BYTES : STREAM_CHUNK_BYTES)) yield take();
+    }
+    if (pending.length >= 2) yield take();
+    if (sent === 0) throw new Error("ElevenLabs answered without audio");
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+function statusOf(error: unknown): number | null {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" ? status : null;
+}
+
+function canFallBack(error: unknown, signal: AbortSignal | undefined): boolean {
+  return !signal?.aborted && statusOf(error) !== 401;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
+  const fallbackModel = cfg.fallbackModel && cfg.fallbackModel !== cfg.ttsModel ? cfg.fallbackModel : null;
+
+  const speakFull = async (text: string, language: string | null, voiceId: string | null | undefined, signal: AbortSignal | undefined): Promise<Buffer> => {
+    const key = await elevenLabsKey();
+    const base = { key, voiceId: voiceId || cfg.voiceId, text, code: normalizeLanguage(language), stream: false, signal };
+    const fetchAudio = async (model: string) => {
+      const response = await requestSpeech({ ...base, model });
+      const audio = Buffer.from(await response.arrayBuffer());
+      if (audio.length === 0) throw new Error("ElevenLabs answered without audio");
+      return audio;
+    };
+    try {
+      return await fetchAudio(cfg.ttsModel);
+    } catch (error) {
+      if (!fallbackModel || !canFallBack(error, signal)) throw error;
+      console.error(`voice: ${cfg.ttsModel} failed (${message(error)}), speaking with ${fallbackModel}`);
+      const audio = await fetchAudio(fallbackModel);
+      degradedAudio.add(audio);
+      return audio;
+    }
+  };
+
   return {
-    identity: `elevenlabs:${cfg.voiceId}:${cfg.ttsModel}`,
+    identity: `elevenlabs:${cfg.ttsModel}`,
+    defaultVoiceId: cfg.voiceId,
 
     async transcribe(audio, mime) {
       const key = await elevenLabsKey();
@@ -131,33 +263,25 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
       return { text, language: normalizeLanguage(parsed.language_code) };
     },
 
-    async speak(text, language) {
+    speak(text, language, voiceId, signal) {
+      return speakFull(text, language, voiceId, signal);
+    },
+
+    async *speakStream(text, language, voiceId, signal) {
       const key = await elevenLabsKey();
-      const code = normalizeLanguage(language);
-      const send = (withLanguage: boolean) => {
-        const body: Record<string, unknown> = { text, model_id: cfg.ttsModel };
-        if (withLanguage && code) body.language_code = code;
-        return fetch(`${API}/v1/text-to-speech/${encodeURIComponent(cfg.voiceId)}?output_format=${OUTPUT_FORMAT}`, {
-          method: "POST",
-          headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-      };
-      let response = await send(true);
-      if (response.status === 429) {
-        await response.body?.cancel().catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
-        response = await send(true);
+      let started = false;
+      try {
+        const response = await requestSpeech({ key, voiceId: voiceId || cfg.voiceId, model: cfg.ttsModel, text, code: normalizeLanguage(language), stream: true, signal });
+        for await (const chunk of pcmChunks(response)) {
+          started = true;
+          yield chunk;
+        }
+        return;
+      } catch (error) {
+        if (started || !canFallBack(error, signal)) throw error;
+        console.error(`voice: streaming ${cfg.ttsModel} failed (${message(error)}), using the full request`);
       }
-      if (!response.ok && code && retryable(response.status)) {
-        await response.body?.cancel().catch(() => {});
-        response = await send(false);
-      }
-      if (!response.ok) throw await refusal(response, "to speak");
-      const audio = Buffer.from(await response.arrayBuffer());
-      if (audio.length === 0) throw new Error("ElevenLabs answered without audio");
-      return audio;
+      yield { mime: MP3_MIME, bytes: await speakFull(text, language, voiceId, signal) };
     },
   };
 }

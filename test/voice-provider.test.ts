@@ -6,7 +6,7 @@ import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { cachedSpeech, cachePath } from "../server/voice/cache.ts";
 import { readElevenLabsKey } from "../server/voice/key.ts";
 import { normalizeLanguage } from "../server/voice/language.ts";
-import { createVoiceProvider, fillerPhrase, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
+import { createVoiceProvider, fillerPhrase, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
 
 const homes: string[] = [];
 
@@ -186,6 +186,151 @@ describe("ElevenLabs provider", () => {
     assert.equal(requests.length, 1);
   });
 
+  function turbo(): VoiceConfig {
+    return { mode: "elevenlabs", voiceId: "voice-1", ttsModel: "eleven_v4_turbo", fallbackModel: "eleven_flash_v2_5", sttModel: "scribe_v3", home: tempHome() };
+  }
+
+  function pcm(length: number, start = 0): Buffer {
+    return Buffer.from(Array.from({ length }, (_, index) => (start + index) % 251));
+  }
+
+  function streamed(pieces: Buffer[], fail?: Error): Response {
+    const queue = [...pieces];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const piece = queue.shift();
+        if (piece) controller.enqueue(new Uint8Array(piece));
+        else if (fail) controller.error(fail);
+        else controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  }
+
+  async function drain(chunks: AsyncIterable<SpeechChunk>): Promise<SpeechChunk[]> {
+    const all: SpeechChunk[] = [];
+    for await (const chunk of chunks) all.push(chunk);
+    return all;
+  }
+
+  function body(index: number): Record<string, unknown> {
+    return JSON.parse(String(requests[index]!.init.body)) as Record<string, unknown>;
+  }
+
+  test("speakStream asks for PCM on the streaming endpoint with the agent's voice and turns it into WAV chunks", async () => {
+    const source = pcm(30_001);
+    answers.push(streamed([source.subarray(0, 3001), source.subarray(3001, 5000), source.subarray(5000, 20_000), source.subarray(20_000)]));
+    const voice = createVoiceProvider(turbo());
+    const chunks = await drain(voice.speakStream!("Привет", "rus", "voice-9"));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/voice-9/stream?output_format=pcm_24000");
+    assert.deepEqual(body(0), { text: "Привет", model_id: "eleven_v4_turbo", language_code: "ru" });
+    assert.ok(chunks.length >= 3);
+    for (const chunk of chunks) {
+      assert.equal(chunk.mime, "audio/wav");
+      assert.equal(chunk.bytes.toString("ascii", 0, 4), "RIFF");
+      assert.equal(chunk.bytes.toString("ascii", 8, 12), "WAVE");
+      assert.equal(chunk.bytes.readUInt16LE(20), 1);
+      assert.equal(chunk.bytes.readUInt16LE(22), 1);
+      assert.equal(chunk.bytes.readUInt32LE(24), 24_000);
+      assert.equal(chunk.bytes.readUInt16LE(34), 16);
+      assert.equal(chunk.bytes.readUInt32LE(40), chunk.bytes.length - 44);
+      assert.equal((chunk.bytes.length - 44) % 2, 0);
+      assert.equal(chunk.bytes.readUInt32LE(4), chunk.bytes.length - 8);
+    }
+    assert.ok(chunks[0]!.bytes.length - 44 >= 4800 && chunks[0]!.bytes.length - 44 < 6000);
+    assert.deepEqual(Buffer.concat(chunks.map((chunk) => chunk.bytes.subarray(44))), source.subarray(0, 30_000));
+  });
+
+  test("speakStream hands over the first chunk before the stream has finished", async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    answers.push(new Response(new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) }), { status: 200 }));
+    const voice = createVoiceProvider(turbo());
+    const iterator = voice.speakStream!("Привет", "ru")[Symbol.asyncIterator]();
+    const first = iterator.next();
+    controller.enqueue(new Uint8Array(pcm(6000)));
+    const got = await first;
+    assert.equal(got.done, false);
+    assert.equal(got.value!.bytes.length - 44, 6000);
+    assert.equal(requests[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/voice-1/stream?output_format=pcm_24000");
+    controller.close();
+    assert.equal((await iterator.next()).done, true);
+  });
+
+  test("a refused stream falls back to the full request on the same model", async () => {
+    answers.push(new Response("server error", { status: 500 }));
+    answers.push(new Response(new Uint8Array([0xff, 0xfb, 7]), { status: 200 }));
+    const voice = createVoiceProvider(turbo());
+    const chunks = await drain(voice.speakStream!("Привет", "ru", "voice-2"));
+    assert.deepEqual(chunks.map((chunk) => [chunk.mime, [...chunk.bytes]]), [["audio/mpeg", [0xff, 0xfb, 7]]]);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]!.url, "https://api.elevenlabs.io/v1/text-to-speech/voice-2?output_format=mp3_44100_128");
+    assert.equal(body(1).model_id, "eleven_v4_turbo");
+    assert.equal(isDegraded(chunks[0]!.bytes), false);
+  });
+
+  test("a stream without audio falls back as well", async () => {
+    answers.push(streamed([]));
+    answers.push(new Response(new Uint8Array([0xff, 0xfb]), { status: 200 }));
+    const voice = createVoiceProvider(turbo());
+    const chunks = await drain(voice.speakStream!("Привет", "ru"));
+    assert.deepEqual(chunks.map((chunk) => chunk.mime), ["audio/mpeg"]);
+    assert.equal(requests.length, 2);
+  });
+
+  test("when the full request fails too, Flash speaks and its audio is marked as a fallback", async () => {
+    answers.push(new Response("server error", { status: 500 }));
+    answers.push(new Response("server error", { status: 503 }));
+    answers.push(new Response(new Uint8Array([0xff, 0xfb, 9]), { status: 200 }));
+    const voice = createVoiceProvider(turbo());
+    const chunks = await drain(voice.speakStream!("Привет", "ru", "voice-3"));
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2]!.url, "https://api.elevenlabs.io/v1/text-to-speech/voice-3?output_format=mp3_44100_128");
+    assert.deepEqual(body(2), { text: "Привет", model_id: "eleven_flash_v2_5", language_code: "ru" });
+    assert.deepEqual([...chunks[0]!.bytes], [0xff, 0xfb, 9]);
+    assert.equal(isDegraded(chunks[0]!.bytes), true);
+  });
+
+  test("a stream that breaks after its first chunk is not repeated", async () => {
+    answers.push(streamed([pcm(6000)], new Error("connection reset")));
+    const voice = createVoiceProvider(turbo());
+    const seen: SpeechChunk[] = [];
+    await assert.rejects(async () => {
+      for await (const chunk of voice.speakStream!("Привет", "ru")) seen.push(chunk);
+    }, /connection reset/);
+    assert.equal(seen.length, 1);
+    assert.equal(requests.length, 1);
+  });
+
+  test("a rejected key or an aborted stream gets no fallback", async () => {
+    answers.push(new Response(JSON.stringify({ detail: { message: "invalid api key" } }), { status: 401 }));
+    const voice = createVoiceProvider(turbo());
+    await assert.rejects(drain(voice.speakStream!("Привет", "ru")), /401/);
+    assert.equal(requests.length, 1);
+    requests = [];
+    const abort = new AbortController();
+    abort.abort();
+    answers.push(new Response("server error", { status: 500 }));
+    await assert.rejects(drain(voice.speakStream!("Привет", "ru", null, abort.signal)), /500/);
+    assert.equal(requests.length, 1);
+  });
+
+  test("speak falls back to Flash, and a Flash answer never reaches the audio cache", async () => {
+    const cfg = turbo();
+    const voice = createVoiceProvider(cfg);
+    answers.push(new Response("overloaded", { status: 503 }));
+    answers.push(new Response(new Uint8Array([0xff, 0xfb, 1]), { status: 200 }));
+    const degraded = await cachedSpeech(voice, cfg.home, "Да, слушаю.", "ru", "voice-4");
+    assert.deepEqual([...degraded], [0xff, 0xfb, 1]);
+    assert.deepEqual([body(0).model_id, body(1).model_id], ["eleven_v4_turbo", "eleven_flash_v2_5"]);
+    assert.ok(!existsSync(cachePath(cfg.home, voice, "Да, слушаю.", "ru", "voice-4")));
+    answers.push(new Response(new Uint8Array([0xff, 0xfb, 2]), { status: 200 }));
+    await cachedSpeech(voice, cfg.home, "Да, слушаю.", "ru", "voice-4");
+    assert.ok(existsSync(cachePath(cfg.home, voice, "Да, слушаю.", "ru", "voice-4")));
+    assert.equal(requests.length, 3);
+    assert.match(requests[2]!.url, /\/v1\/text-to-speech\/voice-4\?/);
+  });
+
   test("transcribe uploads the audio with the model and normalises the language", async () => {
     answers.push(new Response(JSON.stringify({ text: " Привет, как дела? ", language_code: "rus", language_probability: 0.99 }), { status: 200 }));
     const voice = createVoiceProvider(config("elevenlabs"));
@@ -270,6 +415,19 @@ describe("filler cache", () => {
     ]);
     assert.equal(paths.size, 5);
     for (const path of paths) assert.ok(path.startsWith(join(home, "audio-cache")));
+  });
+
+  test("keys the cache by the agent's voice and the model", () => {
+    const home = tempHome();
+    const turbo = createVoiceProvider({ ...config("elevenlabs"), ttsModel: "eleven_v4_turbo" });
+    const flash = createVoiceProvider(config("elevenlabs"));
+    const paths = new Set([
+      cachePath(home, turbo, "Да, слушаю.", "ru", "voice-a"),
+      cachePath(home, turbo, "Да, слушаю.", "ru", "voice-b"),
+      cachePath(home, flash, "Да, слушаю.", "ru", "voice-a"),
+    ]);
+    assert.equal(paths.size, 3);
+    assert.equal(cachePath(home, turbo, "Да, слушаю.", "ru", null), cachePath(home, turbo, "Да, слушаю.", "ru", "voice-1"));
   });
 
   test("the real providers carry distinct cache identities", () => {

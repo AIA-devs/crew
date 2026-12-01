@@ -6,6 +6,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, createServer as createViteServer } from "vite";
 import { silentMp3 } from "../../../server/voice/silence.ts";
+import { pcmToWav } from "../../../server/voice/wav.ts";
 import { vadAssetNames } from "../../../web/vite.config.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -218,6 +219,23 @@ test("the player plays queued mp3 clips in order, back to back, and reports idle
   expect(c!.when).toBeCloseTo(b!.when + b!.duration, 3);
   expect(result.idle).toBe(2);
   expect(result.idleAfterMs[0]!).toBeGreaterThan(1700);
+  expect(result.playingAtEnd).toBe(false);
+});
+
+test("the player plays streamed 24 kHz WAV chunks back to back without gaps", async () => {
+  const tone = Buffer.alloc(24_000 * 2 * 1.2);
+  for (let index = 0; index < tone.length / 2; index += 1) tone.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * index) / 24_000) * 8000), index * 2);
+  const sizes = [4_800, 12_000, 12_000, 12_000, tone.length - 40_800];
+  const chunks: string[] = [];
+  let at = 0;
+  for (const size of sizes) {
+    chunks.push(pcmToWav(tone.subarray(at, at + size), 24_000).toString("base64"));
+    at += size;
+  }
+  const result = await page.evaluate((clips) => window.crew.player(clips, null), chunks);
+  expect(result.started.length).toBe(sizes.length + 1);
+  sizes.forEach((size, index) => expect(result.started[index]!.duration).toBeCloseTo(size / 2 / 24_000, 3));
+  for (let index = 1; index < sizes.length; index += 1) expect(result.started[index]!.when).toBeCloseTo(result.started[index - 1]!.when + result.started[index - 1]!.duration, 4);
   expect(result.playingAtEnd).toBe(false);
 });
 

@@ -24,6 +24,7 @@ export type Config = {
   voiceMode: "elevenlabs" | "fake";
   voiceId: string;
   ttsModel: string;
+  ttsFallbackModel: string;
   sttModel: string;
   pollMs: number;
   capTokens: number;
@@ -35,6 +36,7 @@ export type Config = {
   quietHours: string;
   watchdogMs: number;
   agentsFile: string;
+  voicesFile: string;
   rulesDir: string;
   webDist: string;
   repoRoot: string;
@@ -77,7 +79,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
-    ttsModel: env.CREW_TTS_MODEL || "eleven_flash_v2_5",
+    ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
+    ttsFallbackModel: env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
     sttModel: env.CREW_STT_MODEL || "scribe_v3",
     pollMs: int(env.CREW_POLL_MS, 1500),
     capTokens: int(env.CREW_CAP_TOKENS, 180000),
@@ -89,6 +92,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     quietHours: (env.CREW_QUIET_HOURS ?? "").trim(),
     watchdogMs: int(env.CREW_WATCHDOG_MS, 1800000),
     agentsFile: absolute(env.CREW_AGENTS || "config/agents.json", repoRoot),
+    voicesFile: absolute(env.CREW_VOICES || "config/voices.json", repoRoot),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),
     repoRoot,
