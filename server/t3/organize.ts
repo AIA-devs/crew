@@ -29,6 +29,41 @@ export class T3Organizer {
     return this.serial(() => this.dispatch({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
   }
 
+  createThread(input: { threadId: string; projectId: string; title: string; modelSelection: Record<string, unknown>; branch?: string | null; worktreePath?: string | null }): Promise<void> {
+    return this.serial(() =>
+      this.dispatch({
+        type: "thread.create",
+        commandId: `crew:create:${randomUUID()}`,
+        threadId: input.threadId,
+        projectId: input.projectId,
+        title: input.title,
+        modelSelection: input.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: input.branch ?? null,
+        worktreePath: input.worktreePath ?? null,
+        createdBy: "user",
+        creationSource: "server",
+      }),
+    );
+  }
+
+  sendMessage(input: { threadId: string; messageId: string; text: string; mode: { type: "start_immediately" } }): Promise<void> {
+    return this.serial(() =>
+      this.dispatch({
+        type: "message.dispatch",
+        commandId: `crew:send:${randomUUID()}`,
+        threadId: input.threadId,
+        messageId: input.messageId,
+        text: input.text,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+        dispatchMode: input.mode,
+      }),
+    );
+  }
+
   setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
     return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
   }

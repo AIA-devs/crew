@@ -232,6 +232,11 @@ export class T3Reader {
     return row ? Number(row.n ?? 0) : 0;
   }
 
+  runForMessage(threadId: string, messageId: string): { runId: string; status: string } | null {
+    const row = this.query((sql) => sql("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_extract(payload_json, '$.userMessageId') = ? LIMIT 1").get(threadId, messageId));
+    return row ? { runId: String(row.run_id), status: String(row.status) } : null;
+  }
+
   projectDefaultSelection(root: string): ModelSelection | null {
     const row = this.query((sql) => sql("SELECT default_model_selection_json AS selection FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get(root));
     if (!row || typeof row.selection !== "string") return null;

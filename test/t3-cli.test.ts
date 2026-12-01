@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { T3Cli, T3CliError } from "../server/t3/cli.ts";
@@ -120,6 +121,52 @@ describe("T3 CLI wrapper", () => {
     const args = calls().map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
     assert.deepEqual(args, [[], ["--provider=claudeAgent", "--model=claude-opus-5-5"], ["--provider=claudeAgent", "--model=claude-fable-5-2"], ["--provider=claudeCrew", "--model=claude-opus-5-5"]]);
     assert.match(plain.selectionError ?? "", /not running/);
+    t3.close();
+  });
+
+  test("RealT3 starts a thread with an effort through thread.create on a worktree it adds itself, and falls back to the CLI, cleaned up, when T3 refuses", async () => {
+    rmSync(log, { force: true });
+    const home = join(dir, "create");
+    const repo = join(home, "repo");
+    mkdirSync(repo, { recursive: true });
+    const sh = (args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+    sh(["init", "-q", "-b", "main"]);
+    sh(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    const dbPath = join(home, "state.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT, default_model_selection_json TEXT, created_at TEXT, deleted_at TEXT)");
+    db.exec("CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, payload_json TEXT)");
+    db.prepare("INSERT INTO projection_projects VALUES ('p1', ?, NULL, '2026-12-01', NULL)").run(repo);
+    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile: join(home, "missing.json"), worktreesDir: join(home, "worktrees") });
+    t3.runWaitMs = 300;
+    const created: Record<string, unknown>[] = [];
+    let refuse = false;
+    t3.organizer.createThread = async (input) => {
+      if (refuse) throw new Error("refused");
+      created.push(input);
+    };
+    t3.organizer.sendMessage = async (input) => {
+      db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'running', ?)").run(`run:${input.threadId}:1`, input.threadId, JSON.stringify({ userMessageId: input.messageId }));
+    };
+    const started = await t3.startThread({ projectRoot: repo, message: "brief", title: "Sub", model: "claude-opus-5-5", effort: "xhigh", worktreeBase: "main", branch: "crew/alpha/sub-ab12" });
+    assert.equal(created.length, 1);
+    const input = created[0] as { threadId: string; projectId: string; modelSelection: unknown; branch: string; worktreePath: string };
+    assert.deepEqual(input.modelSelection, { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] });
+    assert.equal(input.projectId, "p1");
+    assert.equal(input.branch, "crew/alpha/sub-ab12");
+    assert.ok(input.worktreePath.startsWith(join(home, "worktrees", "repo", "crew-alpha-sub-ab12-")));
+    assert.equal(execFileSync("git", ["-C", input.worktreePath, "branch", "--show-current"], { encoding: "utf8" }).trim(), "crew/alpha/sub-ab12");
+    assert.equal(started.threadId, input.threadId);
+    assert.equal(started.runId, `run:${input.threadId}:1`);
+    assert.deepEqual(calls(), [], "the CLI is not used");
+    refuse = true;
+    const fallback = await t3.startThread({ projectRoot: repo, message: "brief", title: "Sub 2", model: "claude-opus-5-5", effort: "xhigh", worktreeBase: "main", branch: "crew/alpha/sub-cd34" });
+    assert.equal(fallback.threadId, "th-1");
+    assert.match(fallback.selectionError ?? "", /thread\.create: refused/);
+    assert.ok(calls()[0]!.args.includes("--branch=crew/alpha/sub-cd34"));
+    assert.equal(sh(["branch", "--list", "crew/alpha/sub-cd34"]), "", "the branch Crew made for the refused start is gone");
+    assert.equal(sh(["worktree", "list"]).split("\n").length, 2, "only the repo and the first worktree remain");
+    db.close();
     t3.close();
   });
 
