@@ -6,7 +6,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
 
 - `Crew.xcodeproj` — generated from `project.yml`; open it in Xcode 26, pick a Team, press Run.
 - `project.yml` — XcodeGen spec (app target `Crew`, iOS 17, Swift 5 language mode, local package `CrewKit`).
-- `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number.
+- `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number, and the push switch: `CREW_TEAM_ID` (→ `DEVELOPMENT_TEAM`) and `CREW_ENTITLEMENTS` (→ `CODE_SIGN_ENTITLEMENTS`), both empty until the paid account is active.
+- `Config/Crew.entitlements` — `aps-environment: development` (an export to TestFlight turns it into `production`); used only when `CREW_ENTITLEMENTS` names it.
 - `App/` — the SwiftUI app, kept thin (the logic is in CrewKit). A synchronized folder: new files in it are picked up by Xcode without regenerating.
   - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground).
   - `AgentListView.swift` — the agent list (avatar with status dot, name, time, preview, amber attention or grey unread counter), the "open questions" row, `AvatarView` (asset `<agentId>-avatar` if the catalog has one, otherwise initials).
@@ -16,6 +17,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
   - `AgentPanelView.swift` — the agent sheet: sub-agents (a row opens its T3 link in Safari), "Completed · N", voice (shown only), model and context size.
   - `MarkdownView.swift` — renders CrewKit's Markdown blocks; `Style.swift` — design colours (light and dark), time texts, inline spans → `AttributedString`.
   - `Audio/`, `Call/` — voice messages and calls (`VoiceMessageButton`, `CallButton`, `CallController`).
+  - `AppDelegate.swift` — owns `CrewModel` and `PushCenter` (through `@UIApplicationDelegateAdaptor` in `CrewApp.swift`, so a background launch for a notification action has a model without any scene); the APNs token and registration failure callbacks.
+  - `Push/PushCenter.swift` — notifications: categories, permission, actions, foreground banners (see "Push notifications" below).
   - `Assets.xcassets` — 1024 px app icon, accent colour. No agent avatar art yet: `web/src/brand/art/` has only SVGs, so the app shows initials.
 - `CrewKit/` — Swift package, Foundation only, builds and is tested on Linux:
   - `Models.swift`, `MessageBody.swift`, `JSONValue.swift` — the types of ARCHITECTURE.md section 13; message bodies stay raw JSON with typed accessors.
@@ -30,7 +33,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
   - `CallPresentation.swift` — call rows (title, status or duration, reason, phase, alignment), the voice bubble wave.
   - `AgentPanel.swift` — sub-agent tones and labels, "needs you" matching, model and context labels, header status line.
   - `SnapshotStore.swift` — offline cache: agents, voices and the last 200 messages per agent as JSON in Application Support, ignored when it was saved for another server.
-  - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames.
+  - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames; `setAPNsToken` puts the token into `device.register` (sent at once and on every connect); `waitForAck(clientId:timeout:)` returns when the server acks or rejects the frame, when it settles, or at the timeout; `diag` sends a `diag` frame.
+  - `Push.swift` — the push payload (`agentId`, `questionId`, `callId`; `aps.thread-id` as a fallback for the agent), notification actions → intents (answer, send, open chat), the foreground banner rule, the token as lower-case hex.
   - `Transport.swift` — `URLSessionWebSocketTransport` (default URL `wss://claude-box.tail44dc01.ts.net:8443/ws`).
   - `Tests/CrewKitTests/Fixtures/` — frames captured from a real Crew server in fake mode; `Scripts/capture-fixtures.mjs` captures them again.
 
@@ -88,9 +92,27 @@ xcodegen generate
 - `App/Call/`: `CallController` (`model.calls`, drives `CallMachine` and the audio), `CallScreen`, `IncomingCallView` (ringtone, Accept, Decline, Message), `CallBar` (green bar at the top while the call is minimised), `CallButton(agentId:)` and `CallOverlay`, added at the root in `CrewApp.swift`. "Chat", "Type in chat" and "Message" set `model.calls.chatRequest` to the agent whose chat should open.
 - `Config/Info.plist` holds only `UIBackgroundModes: audio` (Xcode merges it with the generated keys), so a call keeps running when the screen locks. Calls start and ring only while the app is open; calls with the app closed are M2 (PushKit, CallKit).
 
+## Push notifications (M1b)
+
+Built and off until the paid Apple Developer account is active. The free Personal Team build has no entitlements: it still asks for the notification permission after the first connect, `registerForRemoteNotifications` fails ("no valid aps-environment entitlement"), and the app sends one `diag` frame (`event: "apns-register-failed"`, logged by the server as `client-diag`) and carries on.
+
+Switching on: set these two lines in `Config/Crew.xcconfig` (Team ID: developer.apple.com → Account → Membership details), commit, push:
+
+```
+CREW_TEAM_ID = ABCDE12345
+CREW_ENTITLEMENTS = Config/Crew.entitlements
+```
+
+No regeneration is needed: `project.yml` and `Crew.xcodeproj` already read both variables.
+
+- `AppDelegate` makes `PushCenter` the `UNUserNotificationCenter` delegate at launch and registers the categories: `QUESTION` with "Yes" (`answer` with `value: "yes"`) and "Answer" (text field, button "Send", placeholder "Your answer"); `MESSAGE` with "Reply" (text field; a plain `send` to that agent). The actions run in the background without opening the app.
+- After the first open connection of each launch the app requests alert, badge and sound permission (iOS asks once) and, when granted, registers for remote notifications. The token goes into `device.register` at once and on every reconnect. `env` is `sandbox` in Debug builds and `production` in Release builds (TestFlight).
+- An action: `PushCenter` starts the model if no scene did (presence `visible: false` unless the app is active), holds a background task, sends the frame through the outbox and waits for the ack; after 10 s without one on an open socket it reconnects (a socket that died while the app was suspended) and waits up to 15 s more, then ends the background task.
+- A tap on a notification (message, card or missed call) opens that agent's chat through `model.calls.chatRequest`.
+- In the foreground: nothing is shown while the app is active with that agent's chat open (the badge still updates), otherwise a banner with sound. The server already skips message and card alerts while any client reports `presence.visible`.
+
 ## Not done yet
 
-- Push notifications (APNs, PushKit) and the entitlements for them: need the paid Apple Developer Program.
 - Calls with the app closed or the phone locked (PushKit, CallKit): M2.
 - Changing an agent's voice from the app (the agent sheet shows it only).
 - Offline cache of the outbox across app restarts (an unsent message is lost if the app is killed).

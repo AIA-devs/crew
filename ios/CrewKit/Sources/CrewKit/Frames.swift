@@ -170,6 +170,7 @@ public enum ClientFrame: Hashable, Sendable {
     case agentVoice(agentId: String, voiceId: String)
     case deviceRegister(DeviceRegistration)
     case presence(visible: Bool, agentId: String?)
+    case diag(agentId: String?, event: String, detail: String)
     case settingsSpeechRate(rate: Double)
 
     public var clientId: String? {
@@ -251,6 +252,8 @@ public enum ClientFrame: Hashable, Sendable {
             return .object(object)
         case .presence(let visible, let agentId):
             return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]
+        case .diag(let agentId, let event, let detail):
+            return ["t": "diag", "agentId": JSONValue(agentId), "event": .string(event), "detail": .string(detail)]
         case .settingsSpeechRate(let rate):
             return ["t": "settings.speechRate", "rate": .number(rate)]
         }

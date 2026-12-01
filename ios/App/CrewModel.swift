@@ -16,7 +16,7 @@ final class CrewModel {
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
 
-    private let connection: CrewConnection
+    let connection: CrewConnection
     let calls: CallController
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var started: Bool = false
@@ -43,9 +43,11 @@ final class CrewModel {
 
     var defaultURL: URL { URLSessionWebSocketTransport.defaultURL }
 
-    func start() {
+    func start(visible: Bool = true) {
         guard !started else { return }
         started = true
+        if !visible { isForeground = false }
+        let foreground: Bool = isForeground
         let connection = self.connection
         eventsTask = Task { [weak self] in
             for await event in connection.events {
@@ -60,7 +62,7 @@ final class CrewModel {
                 await connection.restore(cached)
             }
             await connection.register(registration)
-            await connection.setPresence(visible: true, agentId: nil)
+            await connection.setPresence(visible: foreground, agentId: nil)
             await connection.start()
         }
     }

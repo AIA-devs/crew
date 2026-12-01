@@ -3,17 +3,18 @@ import CrewKit
 
 @main
 struct CrewApp: App {
-    @State private var model: CrewModel = CrewModel()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(model)
+            RootView(push: delegate.push)
+                .environment(delegate.model)
         }
     }
 }
 
 struct RootView: View {
+    let push: PushCenter
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
 
@@ -28,8 +29,13 @@ struct RootView: View {
             .task {
                 model.start()
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase, initial: true) { _, phase in
                 model.scenePhaseChanged(active: phase == .active)
+            }
+            .onChange(of: model.state.connection, initial: true) { _, status in
+                if status == .open {
+                    push.connected()
+                }
             }
     }
 }

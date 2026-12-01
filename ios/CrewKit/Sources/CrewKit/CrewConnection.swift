@@ -18,6 +18,19 @@ public enum CrewEvent: Sendable {
     case moved(callId: String)
 }
 
+public enum AckResult: Hashable, Sendable {
+    case delivered
+    case rejected(String)
+    case notDelivered
+    case timedOut
+}
+
+private struct AckWaiter {
+    let clientId: String
+    let continuation: CheckedContinuation<AckResult, Never>
+    let timer: Task<Void, Never>
+}
+
 public struct ConnectionSettings: Hashable, Sendable {
     public var retryBase: TimeInterval = 0.5
     public var retryCap: TimeInterval = 10
@@ -54,6 +67,9 @@ public actor CrewConnection {
     private var expectBinary: CallAudioHeader?
     private var registration: DeviceRegistration?
     private var presence: (visible: Bool, agentId: String?)?
+    private var apnsToken: String?
+    private var ackWaiters: [Int: AckWaiter] = [:]
+    private var nextWaiter = 0
 
     public init(url: URL = URLSessionWebSocketTransport.defaultURL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -195,8 +211,58 @@ public actor CrewConnection {
     }
 
     public func register(_ device: DeviceRegistration) {
+        var device = device
+        if device.apnsToken == nil { device.apnsToken = apnsToken }
         registration = device
         _ = rawSend(.deviceRegister(device))
+    }
+
+    public func setAPNsToken(_ token: String) {
+        let token = token.lowercased()
+        guard !token.isEmpty, token != apnsToken else { return }
+        apnsToken = token
+        guard var device = registration else { return }
+        device.apnsToken = token
+        registration = device
+        _ = rawSend(.deviceRegister(device))
+    }
+
+    public func diag(event: String, detail: String, agentId: String? = nil) {
+        _ = rawSend(.diag(agentId: agentId, event: event, detail: detail))
+    }
+
+    public func waitForAck(clientId: String, timeout: TimeInterval) async -> AckResult {
+        if let result = ackResult(clientId) { return result }
+        nextWaiter += 1
+        let id = nextWaiter
+        return await withCheckedContinuation { (continuation: CheckedContinuation<AckResult, Never>) in
+            let timer = Task.detached { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.finishWaiter(id, with: .timedOut)
+            }
+            ackWaiters[id] = AckWaiter(clientId: clientId, continuation: continuation, timer: timer)
+        }
+    }
+
+    private func ackResult(_ clientId: String) -> AckResult? {
+        guard let item = outbox.item(clientId) else { return .delivered }
+        if item.ackedAt != nil { return .delivered }
+        if item.failed { return item.error.map { .rejected($0) } ?? .notDelivered }
+        return nil
+    }
+
+    private func finishWaiter(_ id: Int, with result: AckResult) {
+        guard let waiter = ackWaiters.removeValue(forKey: id) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: result)
+    }
+
+    private func resolveAckWaiters() {
+        guard !ackWaiters.isEmpty else { return }
+        for (id, waiter) in ackWaiters {
+            if let result = ackResult(waiter.clientId) { finishWaiter(id, with: result) }
+        }
     }
 
     public func setPresence(visible: Bool, agentId: String?) {
@@ -377,5 +443,6 @@ public actor CrewConnection {
 
     private func publish() {
         continuation.yield(.changed(snapshot))
+        resolveAckWaiters()
     }
 }
