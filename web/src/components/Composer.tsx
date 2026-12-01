@@ -10,6 +10,12 @@ const drafts = new Map<string, string>();
 let focusHandled = 0;
 const BARS = 90;
 
+function isEditable(node: EventTarget | null): boolean {
+  if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) return true;
+  if (node instanceof HTMLInputElement) return !["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"].includes(node.type);
+  return node instanceof HTMLElement && node.isContentEditable;
+}
+
 export function RecTimer({ since }: { since: number | null }) {
   const now = useNow(250);
   return <span className="rec-time">{since === null ? "0:00" : duration(now - since)}</span>;
@@ -96,6 +102,39 @@ export function Composer({
   }, [text]);
 
   useEffect(() => () => recorder.cancel(owner), [owner]);
+
+  useEffect(() => {
+    const usable = (): HTMLTextAreaElement | null => {
+      const el = ta.current;
+      if (!el || el.closest("[inert]") || el.getClientRects().length === 0) return null;
+      return el;
+    };
+    const focusEnd = (el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || (e.code !== "KeyV" && e.key.toLowerCase() !== "v")) return;
+      if (isEditable(document.activeElement)) return;
+      const el = usable();
+      if (el) focusEnd(el);
+    };
+    const paste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || isEditable(e.target) || isEditable(document.activeElement)) return;
+      const el = usable();
+      const pasted = e.clipboardData?.getData("text/plain") ?? "";
+      if (!el || !pasted) return;
+      e.preventDefault();
+      focusEnd(el);
+      if (!document.execCommand("insertText", false, pasted)) setText(el.value + pasted);
+    };
+    window.addEventListener("keydown", key, true);
+    document.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      document.removeEventListener("paste", paste);
+    };
+  }, [agentId]);
 
   useEffect(() => {
     if (focusRequest <= focusHandled) return;

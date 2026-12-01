@@ -157,3 +157,28 @@ test("the typing indicator shows after his message even when a notice follows it
   await expect(page.locator(".bubble-agent").last()).toContainText("Демо почти готово.");
   await expect(page.locator(".typing-row")).toHaveCount(0);
 });
+
+test("a dictation app's paste lands in the message box when the focus is elsewhere on the page", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, "#/heartbit");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Начало. ");
+  await page.locator('[data-agent="heartbit"]').click();
+  await expect(input).not.toBeFocused();
+  await page.evaluate(() => navigator.clipboard.writeText("Продиктованный текст"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Начало. Продиктованный текст");
+
+  await page.locator(".messages").click({ position: { x: 5, y: 5 } });
+  await expect(input).not.toBeFocused();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", " и ещё");
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Начало. Продиктованный текст и ещё");
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", text: "Начало. Продиктованный текст и ещё" });
+});
