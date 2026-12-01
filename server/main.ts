@@ -81,7 +81,7 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
+const SILENT_HEADERS = ["[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 
 export function fakeReply(text: string): string | null {
@@ -256,6 +256,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       return typeof last?.body?.text === "string" ? last.body.text : null;
     },
     voiceFor: (agentId) => agents.voiceId(agentId),
+    prepareCall: (agentId, callId) => agents.prepareCall(agentId, callId),
     speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   };

@@ -491,13 +491,14 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
         phase(c.id, "listening");
-      } else if (!existing && !ringing && config.greetingMs > 0) {
+      } else if (!existing && !ringing) {
+        const greetingMs = config.greetingMs > 0 ? config.greetingMs : 200;
         phase(c.id, "speaking");
         send(ws, { t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
-        if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(silenceMp3(config.greetingMs), { binary: true });
+        if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(silenceMp3(greetingMs), { binary: true });
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
-        later(config.greetingMs, () => {
+        later(greetingMs, () => {
           if (calls.get(c.id)?.status === "active") phase(c.id, "listening");
         });
       }

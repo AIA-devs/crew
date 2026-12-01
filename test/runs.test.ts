@@ -186,6 +186,34 @@ describe("run handling", () => {
     assert.deepEqual(effortOf("на фейбле"), [null]);
   });
 
+  test("a call to an agent with a large context starts a fresh one first and resolves when it is up; a small or busy one is kept", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.setTokens(alpha, 50_000);
+    assert.equal(await app.agents.prepareCall("alpha", "call-1"), "kept");
+    assert.equal(app.store.agent("alpha")!.current_thread_id, alpha);
+    app.fake.setTokens(alpha, 120_000);
+    let settled = false;
+    const prepared = app.agents.prepareCall("alpha", "call-1", 5_000).then((result) => {
+      settled = true;
+      return result;
+    });
+    for (let waited = 0; app.store.agent("alpha")!.current_thread_id === alpha && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha, "a new context was started");
+    const first = app.fake.userMessages(fresh)[0]!;
+    assert.match(first, /^\[Crew · new context/);
+    assert.match(first, /Now handle this message in this same turn:\n\n\[Crew · call starting\]/);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(settled, false, "the call waits while the new context loads");
+    app.fake.reply(fresh, "(silent)");
+    assert.equal(await prepared, "fresh");
+    assert.equal(app.store.events("call-fresh-context").length, 1);
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "занят?");
+    assert.equal(await app.agents.prepareCall("alpha", "call-2"), "busy", "an agent in the middle of a turn is not interrupted");
+  });
+
   test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
     app = makeApp();
     const { beta } = await boot(app);

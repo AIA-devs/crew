@@ -20,6 +20,7 @@ export const CREW_MESSAGES = {
     ARCHIVE_LINE,
   ].join("\n"),
   prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
+  callStarting: ["[Crew · call starting]", "Andrei is calling you; Crew rings while this context starts and greets him when you are ready. Reply (silent) and do nothing else; his words come next."].join("\n"),
   keepalive: ["[Crew · keepalive]", "Nothing happened. Reply (silent) and do nothing else."].join("\n"),
   migration: "Old memory files handoff.md, tasks.md, notes.md, decisions.md, log.md are in the folder: move their content into the new layout in this turn, then delete handoff.md, tasks.md and notes.md.",
   handle: "Now handle this message in this same turn:",

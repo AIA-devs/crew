@@ -25,6 +25,8 @@ export const RECHECK_AFTER_FAILURES = 3;
 export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
 export const CALL_EFFORT = "low";
+export const CALL_PREP_MAX_MS = 120_000;
+export const CALL_PREP_POLL_MS = 250;
 export const CHAT_EFFORT = "medium";
 export const EFFORT_RETRY_MS = 30_000;
 export const EFFORT_ATTEMPTS = 3;
@@ -835,6 +837,42 @@ export class Agents {
     } finally {
       this.refreshing.delete(agentId);
       this.deps.onChange(agentId);
+    }
+  }
+
+  async prepareCall(agentId: string, callId: string, maxWaitMs = CALL_PREP_MAX_MS): Promise<"fresh" | "kept" | "busy"> {
+    const row = this.row(agentId);
+    const threadId = row.current_thread_id;
+    const usable = threadId !== null && row.stale === 0 && !this.gone.has(agentId);
+    let used = 0;
+    if (usable) {
+      try {
+        if (this.threadBusy(threadId)) return "busy";
+        used = this.deps.t3.contextTokens(threadId)?.used ?? 0;
+      } catch {
+        return "kept";
+      }
+      if (used <= this.deps.cfg.callFreshTokens) return "kept";
+      this.deps.store.updateAgent(agentId, { stale: 1, prepare_run_id: null, reset_requested_at: null, reset_reason: `call start at ${used} tokens` });
+      this.deps.store.addEvent("context-dropped", agentId, { reason: "call start", tokens: used, threadId });
+      this.holdRun.delete(agentId);
+    }
+    this.queue(agentId, CREW_MESSAGES.callStarting, "call-control", { callId, payload: { callStart: true } });
+    await this.kick(agentId);
+    const fresh = this.row(agentId).current_thread_id;
+    if (!fresh || fresh === threadId) return "kept";
+    this.deps.store.addEvent("call-fresh-context", agentId, { from: threadId, to: fresh, tokens: used });
+    const until = Date.now() + maxWaitMs;
+    for (;;) {
+      let done = true;
+      try {
+        const run = this.deps.t3.latestRun(fresh);
+        done = run !== null && isTerminal(run.status);
+      } catch {
+        done = false;
+      }
+      if (done || Date.now() >= until) return "fresh";
+      await new Promise((resolve) => setTimeout(resolve, CALL_PREP_POLL_MS));
     }
   }
 

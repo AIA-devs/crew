@@ -4,7 +4,7 @@ import { setPlaying, setSounding } from "./playback.ts";
 import { stretchBuffer } from "./stretch.ts";
 
 export type EnqueueOptions = { greeting?: boolean };
-export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 
 export const DUCKED_GAIN = 0.15;
 export type PlayerOptions = { rate?: () => number };
@@ -123,6 +123,13 @@ export function createPlayer(options: PlayerOptions = {}): Player {
     },
     duck(on: boolean) {
       setGain(on);
+    },
+    resumeIn(seconds: number) {
+      try {
+        nextStart = sharedContext().currentTime + seconds;
+      } catch {
+        return;
+      }
     },
     holdFor(seconds: number) {
       try {

@@ -26,6 +26,7 @@ export type CallDeps = {
   idleTimeoutMs?: number;
   pendingTimeoutMs?: number;
   voiceFor?(agentId: string): string | null;
+  prepareCall?(agentId: string, callId: string): Promise<unknown>;
   speechRate?(): number;
   log?(kind: string, agentId: string, detail: object): void;
 };
@@ -63,6 +64,7 @@ type Live = {
   hearing: boolean;
   held: Request[];
   streams: Map<string, Stream>;
+  preparing: Promise<void>;
   quietSince: number;
 };
 
@@ -196,7 +198,18 @@ export class CallManager {
     this.touch(live);
     this.warm(agentId);
     const language = textLanguage(this.lastAgentText(agentId));
-    this.say(live, { kind: "greeting", text: GREETING[language]!, language, fixed: true }).catch((error: Error) => this.fail(live, "greet", error));
+    const greet = () => {
+      if (live.view.status !== "active") return;
+      this.say(live, { kind: "greeting", text: GREETING[language]!, language, fixed: true }).catch((error: Error) => this.fail(live, "greet", error));
+    };
+    const prepare = this.deps.prepareCall;
+    if (!prepare) greet();
+    else {
+      live.preparing = Promise.resolve()
+        .then(() => prepare(agentId, live.view.id))
+        .catch((error: Error) => console.error(`call ${live.view.id}: preparing the agent failed: ${error.message}`))
+        .then(greet);
+    }
     return copy(live.view);
   }
 
@@ -453,6 +466,7 @@ export class CallManager {
   async settled(callId: string): Promise<void> {
     const live = this.calls.get(callId);
     if (!live) return;
+    await live.preparing;
     for (;;) {
       const inbound = live.inbound;
       const speech = live.speech;
@@ -569,6 +583,7 @@ export class CallManager {
       hearing: false,
       held: [],
       streams: new Map(),
+      preparing: Promise.resolve(),
       quietSince: Date.now(),
     };
     this.calls.set(id, live);

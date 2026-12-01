@@ -31,6 +31,7 @@ export type Config = {
   speechRate: number;
   pollMs: number;
   callPollMs: number;
+  callFreshTokens: number;
   effortTurn: boolean;
   capTokens: number;
   idleDropTokens: number;
@@ -112,6 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     speechRate: speechRate(env.CREW_SPEECH_RATE),
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),
+    callFreshTokens: int(env.CREW_CALL_FRESH_TOKENS, 80000),
     effortTurn: env.CREW_EFFORT_TURN !== "0",
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),

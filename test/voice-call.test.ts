@@ -28,6 +28,7 @@ type Options = {
   lastAgentText?: string | null;
   voiceFor?: (agentId: string) => string | null;
   speechRate?: number | (() => number);
+  prepareCall?: (agentId: string, callId: string) => Promise<unknown>;
 };
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
@@ -157,6 +158,7 @@ function harness(options: Options = {}) {
     },
     lastAgentText: () => options.lastAgentText ?? null,
     voiceFor: options.voiceFor,
+    prepareCall: options.prepareCall,
     speechRate: typeof options.speechRate === "number" ? () => options.speechRate as number : options.speechRate,
     log(event, agentId, detail) {
       log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
@@ -243,6 +245,31 @@ describe("CallManager: Andrei calls", () => {
     const russian = harness({ lastAgentText: "Сборка зелёная." });
     await russian.begin();
     assert.deepEqual(russian.said(), ["Да, слушаю."]);
+  });
+
+  test("when Andrei calls, the greeting waits until the agent is ready, and comes even if getting ready fails", async () => {
+    let ready!: () => void;
+    const asked: string[] = [];
+    const h = harness({
+      prepareCall: (agentId, callId) => {
+        asked.push(`${agentId} ${callId}`);
+        return new Promise<void>((resolve) => {
+          ready = resolve;
+        });
+      },
+    });
+    const call = h.manager.start("heartbit");
+    h.manager.clientBound(call.id);
+    await pause(100);
+    assert.deepEqual(asked, [`heartbit ${call.id}`]);
+    assert.deepEqual(h.said(), [], "no greeting while the fresh context loads");
+    ready();
+    await waitFor(() => h.said().length === 1);
+    assert.deepEqual(h.said(), ["Да, слушаю."]);
+    const failing = harness({ prepareCall: async () => Promise.reject(new Error("T3 is down")) });
+    const second = failing.manager.start("recapp");
+    failing.manager.clientBound(second.id);
+    await waitFor(() => failing.said().length === 1);
   });
 
   test("start returns the existing active call instead of a second one", async () => {

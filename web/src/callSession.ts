@@ -5,7 +5,7 @@ import { toast } from "./toast.ts";
 import type { CallView } from "./types.ts";
 import { joinWavs } from "./wavJoin.ts";
 
-type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 type Capture = { stop(): void; setMuted(muted: boolean): void };
 
 export type Session = {
@@ -19,6 +19,7 @@ export type Session = {
   queued: number;
   unspoken: number[];
   speaking?: boolean;
+  ringing?: boolean;
 };
 
 const MAX_QUEUED = 6;
@@ -30,6 +31,7 @@ const silentPlayer: Player = {
   stopAll() {},
   duck() {},
   holdFor() {},
+  resumeIn() {},
   isPlaying() {
     return false;
   },
@@ -37,6 +39,8 @@ const silentPlayer: Player = {
 };
 
 const PREWARM_DELAY = 1500;
+const RINGBACK_HOLD_SECONDS = 3600;
+const RINGBACK_MAX_MS = 150_000;
 const STREAM_CHUNK_SAMPLES = 1600;
 
 const STALL_NOTES: Record<Exclude<audio.Stall, "no-audio">, string> = {
@@ -85,7 +89,8 @@ class CallSessions {
   private pendingEnds = new Set<string>();
   private endsSent = new Set<string>();
   private greetingOpen = false;
-  private intro: { stop(): void } | null = null;
+  private ringback: audio.Ringback | null = null;
+  private ringbackTimer: ReturnType<typeof setTimeout> | null = null;
   private greetingPlayed = false;
   private reconnectedAt = 0;
   private dropped = false;
@@ -102,6 +107,7 @@ class CallSessions {
     });
     client.on("audio", (h, data) => {
       if (this.session?.callId !== h.callId) return;
+      this.pickUp();
       if (h.kind ? h.kind !== "filler" : client.phase(h.callId) === "speaking") this.spokenAudio++;
       const greeting = h.kind ? h.kind === "greeting" : this.greetingOpen;
       if (greeting) this.greetingPlayed = true;
@@ -117,6 +123,7 @@ class CallSessions {
     client.on("snapshot", () => this.onSnapshot());
     client.subscribe(() => {
       const s = this.session;
+      if (this.ringback && s?.callId && client.phase(s.callId) === "speaking") this.pickUp();
       if (!s) return;
       const state = client.getState();
       if (state.conn !== "open") this.dropped = true;
@@ -215,14 +222,15 @@ class CallSessions {
       return;
     }
     try {
-      const intro = audio.playCallIntro();
-      this.intro = intro;
-      player.holdFor(intro.seconds);
+      this.ringback = audio.startRingback();
+      player.holdFor(RINGBACK_HOLD_SECONDS);
+      this.ringbackTimer = setTimeout(() => this.pickUp(), RINGBACK_MAX_MS);
     } catch (err) {
       console.error(err);
     }
     this.startClientId = clientId;
     this.begin(agentId, null);
+    if (this.ringback) this.patch({ ringing: true });
     this.connectTimer = setTimeout(() => {
       this.connectTimer = null;
       if (this.session && !this.session.callId) {
@@ -446,6 +454,16 @@ class CallSessions {
     if (this.session && this.session.queued !== this.buffered.length) this.patch({ queued: this.buffered.length });
   }
 
+  private pickUp(): void {
+    const ringback = this.ringback;
+    if (!ringback) return;
+    this.ringback = null;
+    if (this.ringbackTimer) clearTimeout(this.ringbackTimer);
+    this.ringbackTimer = null;
+    this.player?.resumeIn(ringback.pickUp());
+    if (this.session?.ringing) this.patch({ ringing: false });
+  }
+
   private onSpeechMaybe(): void {
     const s = this.session;
     if (!s?.callId || s.muted) return;
@@ -538,8 +556,10 @@ class CallSessions {
       console.error(err);
     }
     this.capture = null;
-    this.intro?.stop();
-    this.intro = null;
+    this.ringback?.stop();
+    this.ringback = null;
+    if (this.ringbackTimer) clearTimeout(this.ringbackTimer);
+    this.ringbackTimer = null;
     try {
       this.player?.stopAll();
     } catch (err) {

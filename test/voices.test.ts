@@ -169,6 +169,8 @@ describe("voices per agent", () => {
     const used: (string | null)[] = [];
     const voice: VoiceProvider = { ...fakeVoice, speak: async (text, _language, voiceId) => (used.push(text === "Да, слушаю." ? (voiceId ?? null) : "other"), Buffer.from("mp3")) };
     app = makeApp({ overrides: { voices: catalogue(4), random: seeded(5), voice, calls: undefined } });
+    app.fake.autoReplyDelayMs = 10;
+    app.fake.autoReply = () => "(silent)";
     const calls = app.calls as unknown as { start(agentId: string): { id: string }; end(callId: string): void; settled(callId: string): Promise<void> };
     const first = calls.start("alpha");
     await calls.settled(first.id);

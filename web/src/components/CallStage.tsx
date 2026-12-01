@@ -49,7 +49,7 @@ function callButtonCenter(): { x: number; y: number } | null {
 
 export function stagePhase(session: Session, phase: Phase | undefined, offline: boolean): StagePhase {
   if (offline) return "offline";
-  if (!session.callId) return "connecting";
+  if (!session.callId || session.ringing) return "connecting";
   if (session.mic === "error") return "nomic";
   const agent: Phase = session.speaking ? "speaking" : (phase ?? "listening");
   if (session.muted && agent === "listening") return "muted";
