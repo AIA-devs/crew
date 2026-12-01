@@ -63,7 +63,6 @@ export function ChatPane({
   scrollRequest
 }: {
   agent: AgentView;
-  agents: AgentView[];
   messages: Message[];
   outbox: Outgoing[];
   calls: Record<string, CallView>;

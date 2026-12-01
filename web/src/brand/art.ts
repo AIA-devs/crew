@@ -4,7 +4,7 @@ const imageFiles = import.meta.glob("./art/*.{png,webp,jpg,jpeg,gif,avif}", { qu
 export type Figure = "avatar" | "full";
 export type ArtState = "idle" | "listening" | "thinking" | "speaking";
 
-type Svg = { kind: "svg"; key: string; body: string; ids: string[]; ratio: number; color: string | null };
+type Svg = { kind: "svg"; key: string; body: string; ids: string[]; ratio: number };
 type Image = { kind: "img"; key: string; url: string };
 type Art = Svg | Image;
 
@@ -37,8 +37,7 @@ function prepare(key: string, raw: string): Svg {
     .replace(/^<svg/, '<svg width="100%" height="100%" aria-hidden="true" focusable="false"');
   body = cleaned + body.slice(open.length);
   const ids = [...body.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
-  const color = /style="[^"]*\bcolor:\s*(#[0-9a-fA-F]{3,8})/.exec(open)?.[1] ?? /class="bg"[^>]*fill="(#[0-9a-fA-F]{3,8})"/.exec(body)?.[1] ?? null;
-  return { kind: "svg", key, body, ids, ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 1, color };
+  return { kind: "svg", key, body, ids, ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 1 };
 }
 
 for (const [path, url] of Object.entries(imageFiles)) {
@@ -87,11 +86,6 @@ export function agentArt(agentId: string, figure: Figure, state: ArtState): Art 
   const avatar = [`${id}-avatar-${state}`, `${id}-avatar`];
   const full = [`${id}-${state}`, id];
   return first(figure === "avatar" ? [...avatar, ...full] : [...full, ...avatar]);
-}
-
-export function agentColor(agentId: string): string | null {
-  const art = agentArt(agentId, "avatar", "idle");
-  return art?.kind === "svg" ? art.color : null;
 }
 
 export function logoArt(kind: "lockup" | "mark", dark: boolean): Art | null {

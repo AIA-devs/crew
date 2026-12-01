@@ -87,7 +87,10 @@ test("another agent ringing during a call shows a line to hang up and answer", a
   const first = page.getByRole("dialog", { name: "Call with RVN" });
   await expect(first.locator(".call-phase-label")).toHaveText("listening");
   const rvnCall = await page.locator(".callrow").last().getAttribute("data-call");
+  await first.getByRole("button", { name: "Minimize call" }).click();
+  await expect(first).toBeHidden();
   const ring = await (await request.post("/__mock/ring", { data: { agentId: "recapp", reason: "Готов эпизод" } })).json();
+  await expect(first).toBeVisible();
   const line = first.locator(".call-other");
   await expect(line).toContainText("RECAPP is calling");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);

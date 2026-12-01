@@ -255,6 +255,9 @@ export function App() {
   const incoming = !session ? ringing[0] : undefined;
   const otherRingCall = session ? (ringing.find((c) => c.agentId !== session.agentId) ?? null) : null;
   const otherRing = otherRingCall ? { call: otherRingCall, agentName: state.agents.find((a) => a.id === otherRingCall.agentId)?.name ?? otherRingCall.agentId } : null;
+  useEffect(() => {
+    if (otherRingCall) setMinimized(false);
+  }, [otherRingCall?.id]);
   const liveCall = selected
     ? (Object.values(state.calls).find((c) => c.agentId === selected.id && (c.status === "active" || c.status === "ringing")) ?? null)
     : null;
@@ -310,7 +313,6 @@ export function App() {
   const chatPane = selected ? (
     <ChatPane
       agent={selected}
-      agents={state.agents}
       messages={state.messages[selected.id] ?? EMPTY}
       outbox={state.outbox.filter((o) => o.agentId === selected.id)}
       calls={state.calls}
