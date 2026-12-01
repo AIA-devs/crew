@@ -202,6 +202,10 @@ final class CrewModel {
         Task { await connection.discard(clientId: clientId) }
     }
 
+    func setSpeechRate(_ rate: Double) async -> Bool {
+        await connection.setSpeechRate(rate)
+    }
+
     func setServerURL(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "ws" || scheme == "wss", url.host != nil else {

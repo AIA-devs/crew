@@ -49,7 +49,7 @@ enum AudioTaps {
         }
     }
 
-    static func finished(_ sink: AsyncStream<Int>.Continuation, token: Int) -> AVAudioPlayerNodeCompletionHandler {
+    static func finished(_ sink: AsyncStream<Int>.Continuation, token: Int) -> @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void {
         return { _ in
             sink.yield(token)
         }
@@ -70,9 +70,19 @@ final class CallAudioEngine {
 
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
+    private var stretch: AVAudioUnitTimePitch?
+    private var voice: AVAudioMixerNode?
+    private var tones: AVAudioPlayerNode?
     private var queue = PlaybackQueue()
     private var echo = EchoGuardState()
     private var buffers: [Int: AVAudioPCMBuffer] = [:]
+    private var deferred: [Int] = []
+    private var holdTask: Task<Void, Never>?
+    private var speechRate: Double = SpeechRate.min
+    private var introRequestedAt: TimeInterval?
+    private var introSounding: Bool = false
+    private var introTask: Task<Void, Never>?
+    private lazy var introBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.callIntro(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
     private var captureTask: Task<Void, Never>?
     private var finishedTask: Task<Void, Never>?
     private var finishedSink: AsyncStream<Int>.Continuation?
@@ -102,27 +112,44 @@ final class CallAudioEngine {
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw CallAudioError.noInput }
+        let playback: AVAudioFormat = AudioDecoding.playbackFormat
         let player = AVAudioPlayerNode()
+        let stretch = AVAudioUnitTimePitch()
+        let voice = AVAudioMixerNode()
+        let tones = AVAudioPlayerNode()
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: AudioDecoding.playbackFormat)
+        engine.attach(stretch)
+        engine.attach(voice)
+        engine.attach(tones)
+        engine.connect(player, to: stretch, format: playback)
+        engine.connect(stretch, to: voice, format: playback)
+        engine.connect(voice, to: engine.mainMixerNode, format: playback)
+        engine.connect(tones, to: engine.mainMixerNode, format: playback)
+        stretch.rate = Float(speechRate)
+        stretch.bypass = speechRate <= SpeechRate.min
+        voice.outputVolume = Float(queue.gain)
         let (blocks, blockSink) = AsyncStream.makeStream(of: CaptureBlock.self, bufferingPolicy: .bufferingNewest(400))
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: AudioTaps.capture(blockSink))
-        player.installTap(onBus: 0, bufferSize: 1024, format: nil, block: AudioTaps.meter(playbackMeter))
+        voice.installTap(onBus: 0, bufferSize: 1024, format: nil, block: AudioTaps.meter(playbackMeter))
         let (finished, finishedSink) = AsyncStream.makeStream(of: Int.self, bufferingPolicy: .unbounded)
         engine.prepare()
         do {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            player.removeTap(onBus: 0)
+            voice.removeTap(onBus: 0)
             blockSink.finish()
             finishedSink.finish()
             throw error
         }
         if muted && voiceProcessing { input.isVoiceProcessingInputMuted = true }
         player.play()
+        tones.play()
         self.engine = engine
         self.player = player
+        self.stretch = stretch
+        self.voice = voice
+        self.tones = tones
         self.inputRate = format.sampleRate
         self.finishedSink = finishedSink
         running = true
@@ -137,6 +164,10 @@ final class CallAudioEngine {
             }
         }
         observe(engine)
+        if let requested = introRequestedAt {
+            introRequestedAt = nil
+            if now - requested < Tones.ringbackSeconds { startIntro() }
+        }
     }
 
     func stop() {
@@ -144,7 +175,31 @@ final class CallAudioEngine {
         teardownEngine()
         running = false
         restarts = []
+        introRequestedAt = nil
         AudioSession.deactivate(.call)
+    }
+
+    func setSpeechRate(_ rate: Double) {
+        let clamped: Double = SpeechRate.clamp(rate)
+        guard clamped != speechRate else { return }
+        speechRate = clamped
+        queue.rate = clamped
+        stretch?.rate = Float(clamped)
+        stretch?.bypass = clamped <= SpeechRate.min
+    }
+
+    func duck(_ on: Bool) {
+        queue.duck(on)
+        applyGain()
+    }
+
+    func playIntro() {
+        if running {
+            introRequestedAt = nil
+            startIntro()
+        } else {
+            introRequestedAt = now
+        }
     }
 
     func resetSpeaker() {
@@ -190,8 +245,13 @@ final class CallAudioEngine {
         let hadSources = !queue.playingTokens.isEmpty
         queue.stopAll()
         buffers.removeAll()
+        deferred = []
+        holdTask?.cancel()
+        holdTask = nil
+        applyGain()
         if let player {
             player.stop()
+            stretch?.reset()
             if running, engine?.isRunning == true { player.play() }
         }
         playbackMeter.set(0)
@@ -204,12 +264,63 @@ final class CallAudioEngine {
     }
 
     private func schedule(_ token: Int) {
+        if !deferred.isEmpty || queue.isHeld(now: now) {
+            deferred.append(token)
+            waitForHold()
+            return
+        }
         guard let player, let buffer = buffers.removeValue(forKey: token), let sink = finishedSink else {
             queue.ended(token: token)
             return
         }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack, completionHandler: AudioTaps.finished(sink, token: token))
         if !player.isPlaying, engine?.isRunning == true { player.play() }
+    }
+
+    private func waitForHold() {
+        guard holdTask == nil else { return }
+        let wait: TimeInterval = max(0, queue.heldUntil - now)
+        holdTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.releaseHold()
+        }
+    }
+
+    private func releaseHold() {
+        holdTask = nil
+        let tokens = deferred
+        deferred = []
+        for token in tokens where queue.playingTokens.contains(token) {
+            schedule(token)
+        }
+        settle()
+    }
+
+    private func startIntro() {
+        guard let tones, let buffer = introBuffer else { return }
+        tones.scheduleBuffer(buffer, completionHandler: nil)
+        if !tones.isPlaying, engine?.isRunning == true { tones.play() }
+        queue.hold(until: now + Tones.introSeconds)
+        introSounding = true
+        signal()
+        let seconds: TimeInterval = Double(buffer.frameLength) / buffer.format.sampleRate
+        introTask?.cancel()
+        introTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.introEnded()
+        }
+    }
+
+    private func introEnded() {
+        introTask = nil
+        introSounding = false
+        signal()
+    }
+
+    private func applyGain() {
+        voice?.outputVolume = Float(queue.gain)
     }
 
     private func ended(_ token: Int) {
@@ -220,7 +331,7 @@ final class CallAudioEngine {
 
     private func signal() {
         echo.setPlaying(queue.loud, now: now)
-        echo.setSounding(queue.busy, now: now)
+        echo.setSounding(queue.busy || introSounding, now: now)
     }
 
     private func settle() {
@@ -242,10 +353,17 @@ final class CallAudioEngine {
         finishedTask = nil
         finishedSink?.finish()
         finishedSink = nil
+        introTask?.cancel()
+        introTask = nil
+        if introSounding {
+            introSounding = false
+            signal()
+        }
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
-            player?.removeTap(onBus: 0)
+            voice?.removeTap(onBus: 0)
             player?.stop()
+            tones?.stop()
             engine.stop()
             if voiceProcessing {
                 try? engine.inputNode.setVoiceProcessingEnabled(false)
@@ -253,6 +371,9 @@ final class CallAudioEngine {
         }
         engine = nil
         player = nil
+        stretch = nil
+        voice = nil
+        tones = nil
         buffers.removeAll()
     }
 

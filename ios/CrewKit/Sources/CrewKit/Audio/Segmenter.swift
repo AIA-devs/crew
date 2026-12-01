@@ -18,7 +18,7 @@ public struct SegmenterOptions: Hashable, Sendable {
     }
 
     public static let normal = SegmenterOptions(positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250)
-    public static let whilePlaying = SegmenterOptions(positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 500)
+    public static let whilePlaying = SegmenterOptions(positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.35, minSpeechMs: 250)
 }
 
 public enum SegmentEvent: Hashable, Sendable {

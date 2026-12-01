@@ -17,7 +17,12 @@ public struct PlaybackQueue: Hashable, Sendable {
         var duration: TimeInterval?
     }
 
+    public static let duckedGain: Double = 0.15
+
     public var lead: TimeInterval = 0.02
+    public var rate: Double = 1
+    public private(set) var ducked: Bool = false
+    public private(set) var heldUntil: TimeInterval = -.infinity
     private var entries: [Entry] = []
     private var playing: [Int: Bool] = [:]
     private var nextToken: Int = 0
@@ -33,6 +38,21 @@ public struct PlaybackQueue: Hashable, Sendable {
     public var waiting: Int { entries.count }
 
     public var playingTokens: [Int] { playing.keys.sorted() }
+
+    public var gain: Double { ducked ? PlaybackQueue.duckedGain : 1 }
+
+    public func isHeld(now: TimeInterval) -> Bool {
+        now < heldUntil
+    }
+
+    public mutating func hold(until time: TimeInterval) {
+        nextStart = max(nextStart, time)
+        heldUntil = max(heldUntil, time)
+    }
+
+    public mutating func duck(_ on: Bool) {
+        ducked = on
+    }
 
     public mutating func enqueue(seq: Int, greeting: Bool) -> Int? {
         if let lastSeq, seq < lastSeq { return nil }
@@ -51,10 +71,11 @@ public struct PlaybackQueue: Hashable, Sendable {
             entries.removeFirst()
             lastSeq = max(lastSeq ?? first.seq, first.seq)
             guard let duration = first.duration, duration > 0 else { continue }
+            let played: TimeInterval = duration / SpeechRate.clamp(rate)
             let at = max(now + lead, nextStart)
-            nextStart = at + duration
+            nextStart = at + played
             playing[first.token] = first.greeting
-            starts.append(Start(token: first.token, seq: first.seq, at: at, duration: duration, greeting: first.greeting))
+            starts.append(Start(token: first.token, seq: first.seq, at: at, duration: played, greeting: first.greeting))
         }
         return starts
     }
@@ -69,6 +90,8 @@ public struct PlaybackQueue: Hashable, Sendable {
         entries = []
         playing = [:]
         nextStart = 0
+        heldUntil = -.infinity
+        ducked = false
         return tokens
     }
 

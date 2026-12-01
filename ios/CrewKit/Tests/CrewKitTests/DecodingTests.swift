@@ -16,7 +16,7 @@ final class DecodingTests: XCTestCase {
     }
 
     func testSnapshot() throws {
-        guard case .snapshot(let agents, let messages) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
         XCTAssertGreaterThanOrEqual(agents.count, 3)
         let rvn = try XCTUnwrap(agents.first { $0.id == "rvn" })
         XCTAssertEqual(rvn.name, "RVN")
@@ -31,7 +31,7 @@ final class DecodingTests: XCTestCase {
     }
 
     func testEmptySnapshot() throws {
-        guard case .snapshot(let agents, let messages) = try Fixture.frame("snapshot-empty.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _) = try Fixture.frame("snapshot-empty.json") else { return XCTFail("not a snapshot") }
         XCTAssertFalse(agents.isEmpty)
         XCTAssertTrue(messages.values.allSatisfy { $0.isEmpty })
     }
@@ -150,7 +150,7 @@ final class DecodingTests: XCTestCase {
 
     func testLenientFields() throws {
         let text = #"{"t":"snapshot","agents":[{"id":"a","status":"brand-new"},{"name":"no id"}],"messages":{"a":[{"id":2,"agentId":"a","role":"agent","kind":"poll","body":{"n":1.5,"ok":true,"list":[1,"x",null]},"createdAt":"2026-12-01T10:00:00Z"},{"broken":true}]}}"#
-        guard case .snapshot(let agents, let messages) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
         XCTAssertEqual(agents.count, 1)
         XCTAssertEqual(agents[0].status.rawValue, "brand-new")
         XCTAssertEqual(agents[0].name, "a")

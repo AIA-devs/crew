@@ -4,6 +4,8 @@ public final class CallCapture {
     public enum Event: Hashable, Sendable {
         case firstFrame
         case level(Double)
+        case speechMaybe
+        case speechGone
         case speechStart
         case utterance(Data)
         case diag(event: String, detail: String)
@@ -104,6 +106,10 @@ public final class CallCapture {
         if muted { return events }
         for event in pipeline.feed(frame, guard: echo) {
             switch event {
+            case .speechMaybe:
+                events.append(.speechMaybe)
+            case .speechGone:
+                events.append(.speechGone)
             case .speechStart:
                 events.append(.speechStart)
             case .utterance(let audio):

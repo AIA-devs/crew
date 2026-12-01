@@ -125,10 +125,55 @@ final class AudioCallMachineTests: XCTestCase {
         _ = machine.receive(.callPhase(callId: "c7", phase: .speaking), now: at(2))
         XCTAssertEqual(machine.speechStarted(playing: false), [.stopPlayback, .send(.callBargeIn(callId: "c7"), nil)])
         _ = machine.receive(.callPhase(callId: "c7", phase: .listening), now: at(3))
-        XCTAssertEqual(machine.speechStarted(playing: false), [])
         XCTAssertEqual(machine.speechStarted(playing: true), [.stopPlayback, .send(.callBargeIn(callId: "c7"), nil)])
         _ = machine.toggleMute()
         XCTAssertEqual(machine.speechStarted(playing: true), [])
+    }
+
+    func testSpeechConfirmedWhileNothingPlaysSendsHearing() {
+        var machine = linked()
+        _ = machine.receive(.callPhase(callId: "c7", phase: .listening), now: at(2))
+        XCTAssertEqual(machine.speechStarted(playing: false), [.duck(false), .send(.callHearing(callId: "c7"), nil)])
+        _ = machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(3))
+        XCTAssertEqual(machine.speechStarted(playing: false), [.duck(false), .send(.callHearing(callId: "c7"), nil)])
+        _ = machine.toggleMute()
+        XCTAssertEqual(machine.speechStarted(playing: false), [])
+    }
+
+    func testNoHearingOrBargeInBeforeTheCallIsLinked() {
+        var machine = online()
+        _ = machine.start(agentId: "rvn", clientId: "k1", now: t0)
+        XCTAssertEqual(machine.speechStarted(playing: false), [])
+        XCTAssertEqual(machine.speechStarted(playing: true), [])
+        XCTAssertEqual(machine.speechMaybe(playing: true), [])
+    }
+
+    func testTheFirstSpeechFrameDucksTheAgentAndABlipBringsItBack() {
+        var machine = linked()
+        XCTAssertEqual(machine.speechMaybe(playing: true), [.duck(true)])
+        XCTAssertEqual(machine.speechMaybe(playing: false), [])
+        XCTAssertEqual(machine.speechGone(), [.duck(false)])
+        XCTAssertEqual(machine.speechMaybe(playing: true), [.duck(true)])
+        XCTAssertEqual(machine.speechStarted(playing: true), [.stopPlayback, .send(.callBargeIn(callId: "c7"), nil)])
+        _ = machine.toggleMute()
+        XCTAssertEqual(machine.speechMaybe(playing: true), [])
+    }
+
+    func testCallingAnAgentPlaysTheIntroButAnsweringOrRejoiningDoesNot() {
+        var machine = online()
+        let effects = machine.start(agentId: "rvn", clientId: "k1", now: t0)
+        let intro = effects.firstIndex(of: .playIntro)
+        let mic = effects.firstIndex(of: .openMic(token: 1))
+        XCTAssertNotNil(intro)
+        XCTAssertNotNil(mic)
+        XCTAssertLessThan(intro ?? 99, mic ?? 0)
+        XCTAssertFalse(machine.hangUp(now: at(1)).contains(.playIntro))
+        let ring = call("c9", agentId: "hb", direction: .outgoing, status: .ringing)
+        XCTAssertFalse(machine.accept(ring, now: at(2)).contains(.playIntro))
+        _ = machine.hangUp(now: at(3))
+        XCTAssertFalse(machine.rejoin(call("c7"), now: at(4)).contains(.playIntro))
+        var offline = CallMachine()
+        XCTAssertFalse(offline.start(agentId: "rvn", now: t0).contains(.playIntro))
     }
 
     func testAgentAudioPlaysAndTheGreetingIsMarked() {
@@ -180,6 +225,26 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertTrue(effects.contains(.closeMic))
         XCTAssertEqual(toasts(effects), ["Call ended"])
         XCTAssertNil(machine.session)
+    }
+
+    func testTheAgentHangingUpAfterItsGoodbyeClosesTheCallCleanly() {
+        var machine = linked()
+        let goodbye = CallAudioHeader(callId: "c7", seq: 4, mime: "audio/wav", kind: "reply")
+        _ = machine.audio(goodbye, Data([1]))
+        XCTAssertEqual(machine.session?.speaking, true)
+        XCTAssertEqual(machine.receive(.callStopAudio(callId: "c7"), now: at(20)), [.stopPlayback])
+        XCTAssertEqual(machine.session?.speaking, false)
+        let ended = machine.receive(.message(callMessage(call(status: .ended))), now: at(20.1))
+        XCTAssertEqual(calls(ended), [])
+        XCTAssertTrue(ended.contains(.closeMic))
+        XCTAssertTrue(ended.contains(.stopPlayback))
+        XCTAssertTrue(ended.contains(.endTone))
+        XCTAssertEqual(toasts(ended), ["Call ended"])
+        XCTAssertNil(machine.session)
+        XCTAssertEqual(machine.receive(.call(call(status: .ended)), now: at(20.2)), [])
+        XCTAssertEqual(machine.audio(CallAudioHeader(callId: "c7", seq: 5, mime: "audio/wav"), Data([2])), [])
+        XCTAssertEqual(machine.speechStarted(playing: false), [])
+        XCTAssertNil(machine.liveCall(agentId: "rvn"))
     }
 
     func testHangingUpOfflineSendsWhatWasSaidAsAVoiceMessageAndTheEndAfterReconnect() throws {
@@ -248,7 +313,7 @@ final class AudioCallMachineTests: XCTestCase {
 
     func testMuteStopsSendingAndShowsMuted() {
         var machine = linked()
-        XCTAssertEqual(machine.toggleMute(), [.setMuted(true)])
+        XCTAssertEqual(machine.toggleMute(), [.setMuted(true), .duck(false)])
         XCTAssertEqual(CallStagePhase.of(machine.session!, phase: .listening, offline: false), .muted)
         XCTAssertEqual(CallStagePhase.of(machine.session!, phase: .thinking, offline: false), .thinking)
         XCTAssertEqual(CallStagePhase.subtitle(machine.session!), "Your microphone is off")

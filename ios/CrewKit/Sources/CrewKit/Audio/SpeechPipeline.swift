@@ -39,6 +39,8 @@ public struct EchoGuardState: Hashable, Sendable {
 }
 
 public enum PipelineEvent: Hashable, Sendable {
+    case speechMaybe
+    case speechGone
     case speechStart
     case utterance([Float])
     case diag(event: String, detail: String)
@@ -97,11 +99,12 @@ public final class SpeechPipeline {
             case .misfire:
                 inSpeech = false
                 misfires += 1
+                out.append(.speechGone)
                 if misfires <= 3 {
                     out.append(.diag(event: "misfire", detail: "n=\(misfires) detector=\(detector)"))
                 }
             case .start:
-                continue
+                out.append(.speechMaybe)
             }
         }
         return out

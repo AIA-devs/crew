@@ -41,7 +41,7 @@ enum AudioSession {
     private(set) static var use: AudioSessionUse?
 
     static func callOptions(speaker: Bool) -> AVAudioSession.CategoryOptions {
-        let bluetooth: AVAudioSession.CategoryOptions = [.allowBluetooth, .allowBluetoothA2DP]
+        let bluetooth: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
         return speaker ? bluetooth.union(.defaultToSpeaker) : bluetooth
     }
 
@@ -52,11 +52,11 @@ enum AudioSession {
             do {
                 try session.setCategory(.playAndRecord, mode: .voiceChat, options: callOptions(speaker: speaker))
             } catch {
-                try session.setCategory(.playAndRecord, mode: .voiceChat, options: speaker ? [.defaultToSpeaker, .allowBluetooth] : [.allowBluetooth])
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: speaker ? [.defaultToSpeaker, .allowBluetoothHFP] : [.allowBluetoothHFP])
             }
             try? session.setPreferredIOBufferDuration(0.02)
         case .recording:
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         case .tone:
             try session.setCategory(.soloAmbient, mode: .default, options: [])
         }

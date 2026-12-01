@@ -94,6 +94,7 @@ final class CallController {
     func handle(_ event: CrewEvent) {
         switch event {
         case .changed(let snapshot):
+            engine.setSpeechRate(snapshot.state.speechRate)
             let status = snapshot.state.connection
             guard status != connection else { return }
             connection = status
@@ -212,6 +213,10 @@ final class CallController {
                 if muted { micLevel = 0 }
             case .stopPlayback:
                 engine.stopPlayback()
+            case .duck(let on):
+                engine.duck(on)
+            case .playIntro:
+                engine.playIntro()
             case .play(let header, let data, let greeting):
                 engine.play(data, header: header, greeting: greeting)
             case .toast(let text):
@@ -315,6 +320,10 @@ final class CallController {
                 apply(machine.micOpened(token: token))
             case .level(let level):
                 micLevel = level
+            case .speechMaybe:
+                apply(machine.speechMaybe(playing: engine.isPlaying))
+            case .speechGone:
+                apply(machine.speechGone())
             case .speechStart:
                 apply(machine.speechStarted(playing: engine.isPlaying))
             case .utterance(let wav):

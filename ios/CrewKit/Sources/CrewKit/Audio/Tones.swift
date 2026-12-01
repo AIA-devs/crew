@@ -54,6 +54,47 @@ public enum Tones {
         return out
     }
 
+    public static let ringbackSeconds: Double = 1.0
+    public static let pickupAt: Double = 1.15
+    public static let introSeconds: Double = 1.35
+    public static let ringbackHz: Double = 425
+    public static let clickSeconds: Double = 0.06
+
+    public static func callIntro(sampleRate: Int = 24000) -> [Float] {
+        let rate = Double(sampleRate)
+        let volume = 0.12
+        let fadeIn = 0.03
+        let fadeOut = 0.04
+        let clickStart = Int(pickupAt * rate)
+        let clickCount = Int((clickSeconds * rate).rounded())
+        var out = [Float](repeating: 0, count: clickStart + clickCount)
+        let toneCount = Int(ringbackSeconds * rate)
+        for index in 0..<toneCount {
+            let t = Double(index) / rate
+            let envelope: Double
+            if t < fadeIn {
+                envelope = exponential(from: 0.0001, to: volume, progress: t / fadeIn)
+            } else if t < ringbackSeconds - fadeOut {
+                envelope = volume
+            } else {
+                envelope = exponential(from: volume, to: 0.0001, progress: (t - (ringbackSeconds - fadeOut)) / fadeOut)
+            }
+            let wave: Double = sin(2 * Double.pi * ringbackHz * t)
+            out[index] = Float(wave * envelope)
+        }
+        var seed: UInt32 = 0x2545_F491
+        for index in 0..<clickCount {
+            let t = Double(index) / rate
+            let decay: Double = exp(-t * 90)
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let noise: Double = Double(seed) / Double(UInt32.max) * 2 - 1
+            let ping: Double = sin(2 * Double.pi * 1400 * t)
+            let value: Double = (noise * 0.35 + ping * 0.15) * decay
+            out[clickStart + index] = Float(value)
+        }
+        return out
+    }
+
     private static func exponential(from start: Double, to end: Double, progress: Double) -> Double {
         start * pow(end / start, min(1, max(0, progress)))
     }

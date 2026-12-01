@@ -22,8 +22,9 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]])
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil)
     case voices([VoiceView])
+    case settings(speechRate: Double)
     case agent(AgentView)
     case message(Message)
     case call(CallView)
@@ -41,6 +42,7 @@ public enum ServerFrame: Hashable, Sendable {
         switch self {
         case .snapshot: return "snapshot"
         case .voices: return "voices"
+        case .settings: return "settings"
         case .agent: return "agent"
         case .message: return "message"
         case .call: return "call"
@@ -70,7 +72,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate
     }
 
     init(from decoder: Decoder) throws {
@@ -88,9 +90,11 @@ private struct RawFrame: Decodable {
             for (agentId, list) in lists {
                 messages[agentId] = list.compactMap(\.value)
             }
-            return .snapshot(agents: agents, messages: messages)
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)))
         case "voices":
             return .voices((c.lenient([Lossy<VoiceView>].self, .voices) ?? []).compactMap(\.value))
+        case "settings":
+            return .settings(speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)))
         case "agent":
             return c.lenient(AgentView.self, .agent).map { .agent($0) }
         case "message":
@@ -159,12 +163,14 @@ public enum ClientFrame: Hashable, Sendable {
     case callEnd(callId: String)
     case callUtterance(callId: String, mime: String)
     case callBargeIn(callId: String)
+    case callHearing(callId: String)
     case callDiag(agentId: String, callId: String, event: String, detail: String)
     case read(agentId: String)
     case pong
     case agentVoice(agentId: String, voiceId: String)
     case deviceRegister(DeviceRegistration)
     case presence(visible: Bool, agentId: String?)
+    case settingsSpeechRate(rate: Double)
 
     public var clientId: String? {
         switch self {
@@ -221,6 +227,8 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
         case .callBargeIn(let callId):
             return ["t": "call.bargein", "callId": .string(callId)]
+        case .callHearing(let callId):
+            return ["t": "call.hearing", "callId": .string(callId)]
         case .callDiag(let agentId, let callId, let event, let detail):
             return ["t": "call.diag", "agentId": .string(agentId), "callId": .string(callId), "event": .string(event), "detail": .string(detail)]
         case .read(let agentId):
@@ -243,6 +251,8 @@ public enum ClientFrame: Hashable, Sendable {
             return .object(object)
         case .presence(let visible, let agentId):
             return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]
+        case .settingsSpeechRate(let rate):
+            return ["t": "settings.speechRate", "rate": .number(rate)]
         }
     }
 

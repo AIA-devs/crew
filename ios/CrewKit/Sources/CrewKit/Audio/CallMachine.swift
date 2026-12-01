@@ -66,6 +66,8 @@ public enum CallEffect: Hashable, Sendable {
     case closeMic
     case setMuted(Bool)
     case stopPlayback
+    case duck(Bool)
+    case playIntro
     case play(CallAudioHeader, Data, greeting: Bool)
     case toast(String)
     case endTone
@@ -168,6 +170,7 @@ public struct CallMachine: Sendable {
                 return
             }
             $0.send(.callStart(agentId: agentId, clientId: clientId))
+            $0.effects.append(.playIntro)
             $0.startClientId = clientId
             $0.begin(agentId: agentId, callId: nil, now: now)
             $0.connectDeadline = now.addingTimeInterval(CallMachine.connectTimeout)
@@ -228,6 +231,7 @@ public struct CallMachine: Sendable {
             guard let session = $0.session else { return }
             let muted = !session.muted
             $0.effects.append(.setMuted(muted))
+            if muted { $0.effects.append(.duck(false)) }
             $0.session?.muted = muted
         }
     }
@@ -285,6 +289,17 @@ public struct CallMachine: Sendable {
         }
     }
 
+    public mutating func speechMaybe(playing: Bool) -> [CallEffect] {
+        run {
+            guard let session = $0.session, session.callId != nil, !session.muted else { return }
+            if playing { $0.effects.append(.duck(true)) }
+        }
+    }
+
+    public mutating func speechGone() -> [CallEffect] {
+        run { $0.effects.append(.duck(false)) }
+    }
+
     public mutating func speechStarted(playing: Bool) -> [CallEffect] {
         run {
             guard let session = $0.session, let callId = session.callId, !session.muted else { return }
@@ -293,6 +308,9 @@ public struct CallMachine: Sendable {
                 $0.effects.append(.stopPlayback)
                 if session.speaking { $0.session?.speaking = false }
                 $0.send(.callBargeIn(callId: callId))
+            } else {
+                $0.effects.append(.duck(false))
+                $0.send(.callHearing(callId: callId))
             }
         }
     }
@@ -356,7 +374,7 @@ public struct CallMachine: Sendable {
     public mutating func receive(_ frame: ServerFrame, now: Date) -> [CallEffect] {
         run {
             switch frame {
-            case .snapshot(_, let lists):
+            case .snapshot(_, let lists, _):
                 let previous = $0.calls
                 var calls: [String: CallView] = [:]
                 for list in lists.values {

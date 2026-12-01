@@ -88,7 +88,7 @@ final class AudioSegmenterTests: XCTestCase {
         let segmenter = Segmenter(options)
         var raised = options
         raised.positiveSpeechThreshold = 0.8
-        raised.minSpeechMs = 500
+        raised.minSpeechMs = 250
         segmenter.setOptions(raised)
         XCTAssertEqual(run(segmenter, repeated(0.7, 30) + repeated(0, 40)).events, [])
         XCTAssertEqual(run(segmenter, repeated(0.9, 30) + repeated(0, 40)).events.map(\.name), ["start", "real-start", "end"])
@@ -113,7 +113,7 @@ final class AudioSegmenterTests: XCTestCase {
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.redemptionMs), 34)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.preSpeechPadMs), 12)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.maxSpeechMs), 1875)
-        XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.whilePlaying.minSpeechMs), 15)
+        XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.whilePlaying.minSpeechMs), 7)
         XCTAssertEqual(SegmenterOptions.normal.negativeSpeechThreshold, 0.35)
         XCTAssertEqual(SegmenterOptions.whilePlaying.positiveSpeechThreshold, 0.8)
     }
@@ -256,6 +256,8 @@ final class AudioEchoGuardTests: XCTestCase {
 final class AudioPipelineTests: XCTestCase {
     struct Seen {
         var starts = 0
+        var maybe = 0
+        var gone = 0
         var utterances: [[Float]] = []
         var diag: [String] = []
     }
@@ -277,6 +279,8 @@ final class AudioPipelineTests: XCTestCase {
                 for event in pipeline.feed(frame, guard: echo) {
                     switch event {
                     case .speechStart: seen.starts += 1
+                    case .speechMaybe: seen.maybe += 1
+                    case .speechGone: seen.gone += 1
                     case .utterance(let audio): seen.utterances.append(audio)
                     case .diag(let name, let detail): seen.diag.append("\(name) \(detail)")
                     }
@@ -284,6 +288,23 @@ final class AudioPipelineTests: XCTestCase {
                 index += 1
             }
         }
+    }
+
+    func testTheFirstSpeechFrameAnnouncesPossibleSpeechAtOnceAndABlipIsCalledOff() {
+        let harness = Harness()
+        harness.feed(10, "quiet")
+        harness.feed(3, "speech")
+        XCTAssertEqual([harness.seen.maybe, harness.seen.starts], [1, 0], "possible speech is known within the first frames, before it is confirmed")
+        harness.feed(60, "quiet")
+        XCTAssertEqual([harness.seen.gone, harness.seen.starts, harness.seen.utterances.count], [1, 0, 0])
+        harness.feed(40, "speech")
+        harness.feed(60, "quiet")
+        XCTAssertEqual([harness.seen.maybe, harness.seen.starts, harness.seen.gone, harness.seen.utterances.count], [2, 1, 1, 1])
+    }
+
+    func testOverTheAgentsOwnSpeechSpeechIsConfirmedAfter250msInsteadOf500() {
+        XCTAssertEqual(SegmenterOptions.whilePlaying.minSpeechMs, 250)
+        XCTAssertGreaterThan(SegmenterOptions.whilePlaying.positiveSpeechThreshold, SegmenterOptions.normal.positiveSpeechThreshold, "still a stricter threshold against echo")
     }
 
     func testOnTheEnergyDetectorAGreetingRaisesTheBar() {

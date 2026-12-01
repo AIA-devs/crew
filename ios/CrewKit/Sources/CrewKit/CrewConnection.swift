@@ -186,6 +186,10 @@ public actor CrewConnection {
         rawSend(.agentVoice(agentId: agentId, voiceId: voiceId))
     }
 
+    public func setSpeechRate(_ rate: Double) -> Bool {
+        rawSend(.settingsSpeechRate(rate: SpeechRate.clamp(rate)))
+    }
+
     public func sendCallFrame(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
         rawSend(frame, binary: binary)
     }
@@ -353,7 +357,7 @@ public actor CrewConnection {
         }
         state.apply(frame)
         switch frame {
-        case .snapshot(_, let lists):
+        case .snapshot(_, let lists, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
             outbox.settle(with: all)
         case .message(let message):
