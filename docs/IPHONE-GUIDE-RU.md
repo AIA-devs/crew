@@ -67,7 +67,7 @@
 2. Меню **Integrate → Create Workflow…** (или ⌘9 → вкладка **Cloud** → **Get Started**). Выбрать **Crew** → Next.
 3. Xcode предложит создать приложение в App Store Connect. Name: `AIA Crew` (просто «Crew» в App Store занято; на телефоне всё равно будет «Crew»; если и это занято — любое другое). Bundle ID `dev.aiadevs.crew`. **Complete**.
 4. **Grant Access** к GitHub: в браузере поставить «Xcode Cloud» в организацию **AIA-devs**, только репозиторий **crew** → вернуться в Xcode.
-5. Workflow: Start Conditions → **Branch Changes**, ветка `main`. Actions → **Archive – iOS**, Deployment Preparation **TestFlight (Internal Testing Only)**. Post-Actions → **+ → TestFlight Internal Testing** → в Groups **+** создать группу `Me` и добавить себя. **Save**.
+5. Workflow: Start Conditions → **Branch Changes**, ветка `release` (агент обновляет её только на крупных этапах). Actions → только **Archive – iOS**, Deployment Preparation **TestFlight (Internal Testing Only)**. Post-Actions → **+ → TestFlight Internal Testing** → в Groups **+** создать группу `Me` и добавить себя. **Save**.
 6. **Start Build**. Минут 10–15, потом придёт письмо, что сборка в TestFlight.
 
 **Г. iPhone**

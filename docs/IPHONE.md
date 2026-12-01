@@ -95,3 +95,9 @@ The slow part is the round trip through his phone: agents cannot see the iPhone 
 4. Coordinator: install the drop-in from `deploy/crew-apns.conf.example` with the real ids, `systemctl --user daemon-reload`, restart crew.service; `crew devices` shows push on.
 5. Andrei: guide section 3 В and Г (Xcode Cloud workflow, TestFlight install, allow notifications).
 6. `crew devices` shows his iPhone with a production APNs token; `crew push-test` → 200 and he confirms the notification; then a card answered with Yes from the lock screen.
+
+## 10. Branches and builds
+
+- `main` on `AIA-devs/crew`: pushed at milestones; GitHub Actions (`.github/workflows/ios.yml`) compiles the app without signing on every push that changes `ios/`.
+- `release`: Xcode Cloud archives it and puts the build into TestFlight (internal testing). Moved to a checked `main` only at significant milestones (a slice Andrei should install). Created 2026-12-01 at `64d0426`.
+- Watching a build: `CREW_ASC_KEY_ID=SDSMS57LFM CREW_ASC_ISSUER_ID=5a720110-1f7e-4ad8-a902-28c967920f1a node --no-warnings scripts/asc.ts builds` (key in `~/.config/crew/keys/`).
