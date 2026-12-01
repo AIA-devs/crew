@@ -123,7 +123,7 @@ class CallSessions {
     client.on("snapshot", () => this.onSnapshot());
     client.subscribe(() => {
       const s = this.session;
-      if (this.ringback && s?.callId && client.phase(s.callId) === "speaking") this.pickUp();
+      if (this.ringback && s?.callId && (client.phase(s.callId) === "speaking" || client.getState().calls[s.callId]?.direction === "out")) this.pickUp();
       if (!s) return;
       const state = client.getState();
       if (state.conn !== "open") this.dropped = true;
