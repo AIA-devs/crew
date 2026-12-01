@@ -12,7 +12,7 @@ import type { CallView } from "./voice/call.ts";
 
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
-export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
 
 export type CallHooks = {
   agentReply(callId: string, text: string): Promise<void>;
@@ -584,6 +584,7 @@ export class Supervisor {
       attention: openQuestions + blocked + ringing + missedUnseen,
       contextTokens: this.tokens.get(agentId) ?? null,
       model: row.model || DEFAULT_MODEL,
+      voiceId: row.voice_id ?? null,
       link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
       subagents,
     };

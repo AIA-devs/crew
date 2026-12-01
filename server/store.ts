@@ -27,6 +27,7 @@ export type AgentRow = {
   last_real_turn_at: string | null;
   last_andrei_at: string | null;
   last_keepalive_at: string | null;
+  voice_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -126,6 +127,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "last_real_turn_at", "ALTER TABLE agents ADD COLUMN last_real_turn_at TEXT"],
   ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
   ["agents", "last_keepalive_at", "ALTER TABLE agents ADD COLUMN last_keepalive_at TEXT"],
+  ["agents", "voice_id", "ALTER TABLE agents ADD COLUMN voice_id TEXT"],
 ];
 
 function parse(json: unknown): any {

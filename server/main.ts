@@ -23,6 +23,7 @@ import type { T3 } from "./t3/types.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
+import { loadVoices, type Voice } from "./voice/voices.ts";
 import { Watchdog } from "./watchdog.ts";
 import { type CallActions, Hub, WsServer } from "./ws.ts";
 
@@ -36,6 +37,8 @@ export type AppOverrides = {
   randomSuffix?: () => string;
   clock?: () => Date;
   agents?: AgentConfig[];
+  voices?: Voice[];
+  random?: () => number;
 };
 
 export type App = {
@@ -125,6 +128,16 @@ function unavailableVoice(reason: string): VoiceProvider {
   };
 }
 
+function catalogue(cfg: Config, store: Store): Voice[] {
+  try {
+    return loadVoices(cfg.voicesFile, cfg.repoRoot);
+  } catch (error) {
+    console.error(`crew: voice catalogue not loaded: ${errorText(error)}`);
+    store.addEvent("voices-unavailable", null, { file: cfg.voicesFile, error: errorText(error) });
+    return [];
+  }
+}
+
 function gitVersion(repoRoot: string): string | null {
   try {
     return execFileSync("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).toString().trim() || null;
@@ -156,6 +169,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
+  const voices = overrides.voices ?? catalogue(cfg, store);
   const pushAgent = (agentId: string) => {
     try {
       supervisor?.pushAgent(agentId);
@@ -172,8 +186,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     callActive: (agentId) => calls?.activeCall(agentId)?.status === "active",
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
+    voices,
+    random: overrides.random,
   });
   agents.init();
+  agents.assignVoices();
   if (fake) forgetUnknownFakeThreads(store, fake, agents);
   subs = new Subagents({
     store,
@@ -218,6 +235,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       const last = store.recentMessages(agentId, 50).filter((message) => message.role === "agent" && message.kind === "text").at(-1);
       return typeof last?.body?.text === "string" ? last.body.text : null;
     },
+    voiceFor: (agentId) => agents.voiceId(agentId),
   };
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();

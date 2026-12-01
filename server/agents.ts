@@ -10,6 +10,7 @@ import type { AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
 import { isTerminal, T3ReadError, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
+import { pickVoice, type Voice } from "./voice/voices.ts";
 
 export { ANDREI_QUIET_MS } from "./context.ts";
 
@@ -125,6 +126,8 @@ export type AgentsDeps = {
   callActive(agentId: string): boolean;
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
+  voices?: Voice[];
+  random?: () => number;
 };
 
 export class Agents {
@@ -709,6 +712,45 @@ export class Agents {
   requestReset(agentId: string, reason: string): void {
     this.deps.store.updateAgent(agentId, { reset_requested_at: this.deps.clock().toISOString(), reset_reason: reason || "reset requested" });
     this.deps.store.addEvent("reset-requested", agentId, { reason });
+  }
+
+  get voices(): Voice[] {
+    return this.deps.voices ?? [];
+  }
+
+  voiceId(agentId: string): string | null {
+    return this.deps.store.agent(agentId)?.voice_id ?? null;
+  }
+
+  assignVoices(): string[] {
+    const known = new Set(this.voices.map((voice) => voice.id));
+    const taken: string[] = [];
+    const missing: { id: string; previous: string | null }[] = [];
+    for (const agent of this.list) {
+      const current = this.voiceId(agent.id);
+      if (current && known.has(current)) taken.push(current);
+      else missing.push({ id: agent.id, previous: current });
+    }
+    const assigned: string[] = [];
+    for (const { id, previous } of missing) {
+      const voiceId = pickVoice(this.voices, taken, this.deps.random);
+      if (!voiceId) continue;
+      taken.push(voiceId);
+      this.deps.store.updateAgent(id, { voice_id: voiceId });
+      this.deps.store.addEvent("voice-assigned", id, { voiceId, previous });
+      assigned.push(id);
+    }
+    return assigned;
+  }
+
+  setVoice(agentId: string, voiceId: string): boolean {
+    this.config(agentId);
+    if (!this.voices.some((voice) => voice.id === voiceId)) throw new UserError(`unknown voice ${voiceId}`);
+    if (this.voiceId(agentId) === voiceId) return false;
+    this.deps.store.updateAgent(agentId, { voice_id: voiceId });
+    this.deps.store.addEvent("voice", agentId, { voiceId });
+    this.deps.onChange(agentId);
+    return true;
   }
 
   setModel(agentId: string, model: string): string {

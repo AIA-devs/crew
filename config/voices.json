@@ -1,0 +1,128 @@
+[
+  {
+    "id": "SAz9YHcvj6GT2YYXdXww",
+    "name": "River",
+    "gender": "neutral",
+    "description": "Relaxed, calm and neutral; an American premade voice that also speaks Russian. RECAPP's voice.",
+    "samples": { "ru": "research/voice-samples/ru-elevenlabs-v4-turbo-river.mp3", "en": "research/voice-samples/en-elevenlabs-v4-turbo-river.mp3" }
+  },
+  {
+    "id": "rQOBu7YxCDxGiFdTm28w",
+    "name": "Artem Lebedev",
+    "gender": "male",
+    "description": "Rich, calm and commanding Russian podcast voice; middle-aged.",
+    "samples": { "ru": "research/voice-samples/ru-elevenlabs-v4-turbo-artem-lebedev.mp3", "en": "research/voice-samples/en-elevenlabs-v4-turbo-artem-lebedev.mp3" }
+  },
+  {
+    "id": "Jbte7ht1CqapnZvc4KpK",
+    "name": "Kari",
+    "gender": "female",
+    "description": "Young, warm and thoughtful; clear and natural Russian.",
+    "samples": { "ru": "research/voice-samples/ru-elevenlabs-v4-turbo-kari.mp3", "en": "research/voice-samples/en-elevenlabs-v4-turbo-kari.mp3" }
+  },
+  {
+    "id": "ymDCYd8puC7gYjxIamPt",
+    "name": "Marina",
+    "gender": "female",
+    "description": "Soft, gentle and warm with rich intonation; middle-aged.",
+    "samples": { "ru": "research/voice-samples/library/01-marina-ru.mp3", "en": "research/voice-samples/library/01-marina-en.mp3" }
+  },
+  {
+    "id": "EDpEYNf6XIeKYRzYcx4I",
+    "name": "Mariia",
+    "gender": "female",
+    "description": "Measured, calm and friendly; a professional host, about 30.",
+    "samples": { "ru": "research/voice-samples/library/02-mariia-ru.mp3", "en": "research/voice-samples/library/02-mariia-en.mp3" }
+  },
+  {
+    "id": "t6lBrEl93uCiLR1Lgm8v",
+    "name": "Alisa",
+    "gender": "female",
+    "description": "Young, natural and friendly with neutral pronunciation.",
+    "samples": { "ru": "research/voice-samples/library/03-alisa-ru.mp3", "en": "research/voice-samples/library/03-alisa-en.mp3" }
+  },
+  {
+    "id": "YjESejviApN7SHrbfnA2",
+    "name": "Nastya",
+    "gender": "female",
+    "description": "Young and casual, conversational.",
+    "samples": { "ru": "research/voice-samples/library/04-nastya-ru.mp3", "en": "research/voice-samples/library/04-nastya-en.mp3" }
+  },
+  {
+    "id": "AB9XsbSA4eLG12t2myjN",
+    "name": "Larisa",
+    "gender": "female",
+    "description": "Young, upbeat and confident, with social-media energy.",
+    "samples": { "ru": "research/voice-samples/library/05-larisa-ru.mp3", "en": "research/voice-samples/library/05-larisa-en.mp3" }
+  },
+  {
+    "id": "0ArNnoIAWKlT4WweaVMY",
+    "name": "Elena Gromova",
+    "gender": "female",
+    "description": "Warm and confident, a natural talk-show voice; middle-aged.",
+    "samples": { "ru": "research/voice-samples/library/06-elena-gromova-ru.mp3", "en": "research/voice-samples/library/06-elena-gromova-en.mp3" }
+  },
+  {
+    "id": "d60rsXo2p0OwikDR5bS7",
+    "name": "Olga Orlova",
+    "gender": "female",
+    "description": "Clear, calm and serious; middle-aged.",
+    "samples": { "ru": "research/voice-samples/library/07-olga-orlova-ru.mp3", "en": "research/voice-samples/library/07-olga-orlova-en.mp3" }
+  },
+  {
+    "id": "KzqxCy7zSSePwgb1Cz0Q",
+    "name": "Liza",
+    "gender": "female",
+    "description": "Empathetic and conversational; middle-aged, Moscow.",
+    "samples": { "ru": "research/voice-samples/library/08-liza-ru.mp3", "en": "research/voice-samples/library/08-liza-en.mp3" }
+  },
+  {
+    "id": "3EuKHIEZbSzrHGNmdYsx",
+    "name": "Nikolay",
+    "gender": "male",
+    "description": "Confident and clear; the most used Russian library voice.",
+    "samples": { "ru": "research/voice-samples/library/09-nikolay-ru.mp3", "en": "research/voice-samples/library/09-nikolay-en.mp3" }
+  },
+  {
+    "id": "6YjFofyVXU1ASguf2hTJ",
+    "name": "Maxim",
+    "gender": "male",
+    "description": "Calm and authentic, not announcer-like; made for voice agents.",
+    "samples": { "ru": "research/voice-samples/library/10-maxim-ru.mp3", "en": "research/voice-samples/library/10-maxim-en.mp3" }
+  },
+  {
+    "id": "UIaC9QMb6UP5hfzy6uOD",
+    "name": "Leonid",
+    "gender": "male",
+    "description": "Warm and articulate, between professional and casual.",
+    "samples": { "ru": "research/voice-samples/library/11-leonid-ru.mp3", "en": "research/voice-samples/library/11-leonid-en.mp3" }
+  },
+  {
+    "id": "qJBO8ZmKp4te7NTtYgzz",
+    "name": "Egor T",
+    "gender": "male",
+    "description": "Soothing and friendly; made for chats and assistants.",
+    "samples": { "ru": "research/voice-samples/library/12-egor-t-ru.mp3", "en": "research/voice-samples/library/12-egor-t-en.mp3" }
+  },
+  {
+    "id": "MWyJiWDobXN8FX3CJTdE",
+    "name": "Oleg",
+    "gender": "male",
+    "description": "Young, calm, pleasant and clear.",
+    "samples": { "ru": "research/voice-samples/library/13-oleg-ru.mp3", "en": "research/voice-samples/library/13-oleg-en.mp3" }
+  },
+  {
+    "id": "kwajW3Xh5svCeKU5ky2S",
+    "name": "Dmitry",
+    "gender": "male",
+    "description": "Young, cheerful and energetic.",
+    "samples": { "ru": "research/voice-samples/library/14-dmitry-ru.mp3", "en": "research/voice-samples/library/14-dmitry-en.mp3" }
+  },
+  {
+    "id": "ogi2DyUAKJb7CEdqqvlU",
+    "name": "Stanislav",
+    "gender": "male",
+    "description": "Deep, empathetic and warm storyteller; middle-aged, Moscow.",
+    "samples": { "ru": "research/voice-samples/library/15-stanislav-ru.mp3", "en": "research/voice-samples/library/15-stanislav-en.mp3" }
+  }
+]
