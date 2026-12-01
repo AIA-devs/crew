@@ -1,0 +1,15 @@
+{
+  "t": "message",
+  "message": {
+    "id": 9,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "text",
+    "body": {
+      "text": "**Готово.** Что сделал:\n\n- перенёс `exports` на новый API\n- сверил ноябрь\n  - кроме двух строк с НДС\n\n1. выкатить\n2. проверить\n\nПодробности: [отчёт](https://example.com/report) и _завтра_ ~~сегодня~~.",
+      "via": "text"
+    },
+    "createdAt": "2026-12-01T19:38:41.511Z",
+    "topic": null
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "t": "message",
+  "message": {
+    "id": 11,
+    "agentId": "rvn",
+    "role": "andrei",
+    "kind": "text",
+    "body": {
+      "text": "тестовая фраза",
+      "via": "voice",
+      "clientId": "fixture-voice-reply-1",
+      "language": "ru",
+      "replyTo": {
+        "id": 1,
+        "role": "andrei",
+        "text": "Привет! Как дела с выгрузкой?"
+      }
+    },
+    "createdAt": "2026-12-01T19:38:41.549Z",
+    "topic": null
+  }
+}

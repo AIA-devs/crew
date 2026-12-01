@@ -1,0 +1,21 @@
+{
+  "t": "message",
+  "message": {
+    "id": 10,
+    "agentId": "rvn",
+    "role": "andrei",
+    "kind": "text",
+    "body": {
+      "text": "Да, выкатывай",
+      "via": "text",
+      "clientId": "fixture-reply-1",
+      "replyTo": {
+        "id": 9,
+        "role": "agent",
+        "text": "Готово. Что сделал: - перенёс exports на новый API - сверил ноябрь - кроме двух строк с НДС 1. выкатить 2. проверить Подробности: отчёт и завтра сегодня."
+      }
+    },
+    "createdAt": "2026-12-01T19:38:41.522Z",
+    "topic": null
+  }
+}

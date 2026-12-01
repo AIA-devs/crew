@@ -131,8 +131,8 @@ public actor CrewConnection {
     }
 
     @discardableResult
-    public func sendText(agentId: String, text: String) -> String {
-        let item = outbox.addText(agentId: agentId, text: text, now: now())
+    public func sendText(agentId: String, text: String, replyTo: Int? = nil) -> String {
+        let item = outbox.addText(agentId: agentId, text: text, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, now: now())
         transmit([item.clientId])
         publish()
         return item.clientId
@@ -147,11 +147,24 @@ public actor CrewConnection {
     }
 
     @discardableResult
-    public func sendVoice(agentId: String, mime: String, data: Data, questionId: String? = nil) -> String {
-        let item = outbox.addVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, now: now())
+    public func sendVoice(agentId: String, mime: String, data: Data, questionId: String? = nil, replyTo: Int? = nil) -> String {
+        let item = outbox.addVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, now: now())
         transmit([item.clientId])
         publish()
         return item.clientId
+    }
+
+    private func replyRef(agentId: String, id: Int?) -> ReplyRef? {
+        guard let id, let message = state.messages(for: agentId).first(where: { $0.id == id }) else { return nil }
+        return ReplyRef.of(message)
+    }
+
+    public func restore(_ cached: CrewState) {
+        guard !state.ready, cached.ready else { return }
+        let connection = state.connection
+        state = cached
+        state.connection = connection
+        publish()
     }
 
     public func retry(clientId: String) {

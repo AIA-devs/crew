@@ -192,6 +192,31 @@ async function capture() {
   second.ws.close();
   rec.ws.close();
 
+  const extra = new Recorder(`ws://127.0.0.1:${port}/ws`);
+  await extra.opened();
+  await extra.waitFor((f) => f.t === "snapshot", 5000, "extra snapshot");
+  const markdownText = "**Готово.** Что сделал:\n\n- перенёс `exports` на новый API\n- сверил ноябрь\n  - кроме двух строк с НДС\n\n1. выкатить\n2. проверить\n\nПодробности: [отчёт](https://example.com/report) и _завтра_ ~~сегодня~~.";
+  const said = await dev(base, "agent-message", { agentId, text: markdownText });
+  const agentMarkdown = await extra.waitFor((f) => f.t === "message" && f.message.id === said.messageId, 5000, "agent markdown");
+  const replyId = "fixture-reply-1";
+  extra.send({ t: "send", agentId, text: "Да, выкатывай", clientId: replyId, replyTo: said.messageId });
+  const ackReply = await extra.waitFor((f) => f.t === "ack" && f.clientId === replyId, 5000, "ack reply");
+  const andreiReply = await extra.waitFor((f) => f.t === "message" && f.message.body?.clientId === replyId, 5000, "andrei reply");
+  const voiceReplyId = "fixture-voice-reply-1";
+  extra.send({ t: "voice.message", agentId, mime: "audio/wav", clientId: voiceReplyId, replyTo: andreiText.message.id });
+  extra.ws.send(wav(0.6));
+  await extra.waitFor((f) => f.t === "ack" && f.clientId === voiceReplyId, 10000, "ack voice reply");
+  const voiceReply = await extra.waitFor((f) => f.t === "message" && f.message.body?.clientId === voiceReplyId, 15000, "voice reply").catch(() => null);
+  await dev(base, "subagent", { agentId, title: "Миграция отчётов", activity: "Переносит эндпоинты", status: "running" });
+  await dev(base, "subagent", { agentId, title: "Письмо клиенту", status: "completed", state: "done" });
+  const panelQuestion = await dev(base, "question", { agentId, task: "Миграция отчётов", question: "Выкатывать новую выгрузку?", options: ["Да", "Подождать сверки"], recommendation: "Выкатить в 19:00", ifNoAnswer: "Выкачу завтра", urgent: true });
+  await extra.waitFor((f) => f.t === "message" && f.message.body?.questionId === panelQuestion.questionId, 5000, "panel question");
+  extra.ws.close();
+  const third = new Recorder(`ws://127.0.0.1:${port}/ws`);
+  await third.opened();
+  const snapshotExtra = await third.waitFor((f) => f.t === "snapshot", 5000, "snapshot extra");
+  third.ws.close();
+
   mkdirSync(out, { recursive: true });
   const write = (name, frame) => {
     if (frame) writeFileSync(join(out, name), JSON.stringify(frame, null, 2) + "\n");
@@ -215,6 +240,11 @@ async function capture() {
   write("message-call.json", callMessage);
   write("message-notice.json", notice);
   write("ping.json", ping);
+  write("message-agent-markdown.json", agentMarkdown);
+  write("ack-reply.json", ackReply);
+  write("message-andrei-reply.json", andreiReply);
+  write("message-voice-reply.json", voiceReply);
+  write("snapshot-extra.json", snapshotExtra);
   const session = rec.frames.map((f) => (f.binary !== undefined ? JSON.stringify({ binary: f.binary }) : f.raw)).join("\n") + "\n";
   writeFileSync(join(out, "session.jsonl"), session);
   console.log(`captured ${rec.frames.length} frames into ${out}`);

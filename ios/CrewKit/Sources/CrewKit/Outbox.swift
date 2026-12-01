@@ -34,6 +34,7 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
     public var error: String?
     public var frame: ClientFrame
     public var binary: Data?
+    public var replyTo: ReplyRef? = nil
 
     public var id: String { clientId }
 
@@ -64,7 +65,7 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func add(kind: OutboxItem.Kind, agentId: String, text: String, questionId: String?, frame: ClientFrame, binary: Data? = nil, clientId: String = ClientID.make(), now: Date) -> OutboxItem {
+    public mutating func add(kind: OutboxItem.Kind, agentId: String, text: String, questionId: String?, frame: ClientFrame, binary: Data? = nil, replyTo: ReplyRef? = nil, clientId: String = ClientID.make(), now: Date) -> OutboxItem {
         let item = OutboxItem(
             clientId: clientId,
             kind: kind,
@@ -77,16 +78,18 @@ public struct Outbox: Hashable, Sendable {
             failed: false,
             error: nil,
             frame: frame.with(clientId: clientId),
-            binary: binary
+            binary: binary,
+            replyTo: replyTo
         )
         items.append(item)
         return item
     }
 
     @discardableResult
-    public mutating func addText(agentId: String, text: String, now: Date) -> OutboxItem {
+    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, now: Date) -> OutboxItem {
         let clientId = ClientID.make()
-        return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId), clientId: clientId, now: now)
+        let target: Int? = replyTo?.id ?? replyToId
+        return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId, replyTo: target), replyTo: replyTo, clientId: clientId, now: now)
     }
 
     @discardableResult
@@ -97,10 +100,12 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func addVoice(agentId: String, mime: String, data: Data, questionId: String?, now: Date) -> OutboxItem {
+    public mutating func addVoice(agentId: String, mime: String, data: Data, questionId: String?, replyTo: ReplyRef? = nil, replyToId: Int? = nil, now: Date) -> OutboxItem {
         if let questionId { dropFailedAnswers(questionId: questionId) }
         let clientId = ClientID.make()
-        return add(kind: .voice, agentId: agentId, text: "", questionId: questionId, frame: .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId), binary: data, clientId: clientId, now: now)
+        let ref: ReplyRef? = questionId == nil ? replyTo : nil
+        let target: Int? = questionId == nil ? (replyTo?.id ?? replyToId) : nil
+        return add(kind: .voice, agentId: agentId, text: "", questionId: questionId, frame: .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: target), binary: data, replyTo: ref, clientId: clientId, now: now)
     }
 
     public mutating func prepareResend(now: Date) -> [OutboxItem] {
@@ -160,7 +165,7 @@ public struct Outbox: Hashable, Sendable {
         }
         items.remove(at: index)
         let fresh = ClientID.make()
-        return add(kind: item.kind, agentId: item.agentId, text: item.text, questionId: item.questionId, frame: item.frame, binary: item.binary, clientId: fresh, now: now)
+        return add(kind: item.kind, agentId: item.agentId, text: item.text, questionId: item.questionId, frame: item.frame, binary: item.binary, replyTo: item.replyTo, clientId: fresh, now: now)
     }
 
     public mutating func remove(clientId: String) {

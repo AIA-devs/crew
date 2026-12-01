@@ -150,9 +150,9 @@ public struct DeviceRegistration: Hashable, Sendable {
 }
 
 public enum ClientFrame: Hashable, Sendable {
-    case send(agentId: String, text: String, clientId: String)
+    case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil)
     case answer(agentId: String, questionId: String, value: String, clientId: String)
-    case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?)
+    case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?, replyTo: Int? = nil)
     case callStart(agentId: String, clientId: String?)
     case callAccept(callId: String)
     case callDecline(callId: String)
@@ -168,19 +168,27 @@ public enum ClientFrame: Hashable, Sendable {
 
     public var clientId: String? {
         switch self {
-        case .send(_, _, let clientId): return clientId
+        case .send(_, _, let clientId, _): return clientId
         case .answer(_, _, _, let clientId): return clientId
-        case .voiceMessage(_, _, let clientId, _): return clientId
+        case .voiceMessage(_, _, let clientId, _, _): return clientId
         case .callStart(_, let clientId): return clientId
+        default: return nil
+        }
+    }
+
+    public var replyTo: Int? {
+        switch self {
+        case .send(_, _, _, let replyTo): return replyTo
+        case .voiceMessage(_, _, _, let questionId, let replyTo): return questionId == nil ? replyTo : nil
         default: return nil
         }
     }
 
     public func with(clientId: String) -> ClientFrame {
         switch self {
-        case .send(let agentId, let text, _): return .send(agentId: agentId, text: text, clientId: clientId)
+        case .send(let agentId, let text, _, let replyTo): return .send(agentId: agentId, text: text, clientId: clientId, replyTo: replyTo)
         case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
-        case .voiceMessage(let agentId, let mime, _, let questionId): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId)
+        case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo)
         case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
         default: return self
         }
@@ -188,13 +196,16 @@ public enum ClientFrame: Hashable, Sendable {
 
     public var json: JSONValue {
         switch self {
-        case .send(let agentId, let text, let clientId):
-            return ["t": "send", "agentId": .string(agentId), "text": .string(text), "clientId": .string(clientId)]
+        case .send(let agentId, let text, let clientId, let replyTo):
+            var object: [String: JSONValue] = ["t": "send", "agentId": .string(agentId), "text": .string(text), "clientId": .string(clientId)]
+            if let replyTo { object["replyTo"] = .number(Double(replyTo)) }
+            return .object(object)
         case .answer(let agentId, let questionId, let value, let clientId):
             return ["t": "answer", "agentId": .string(agentId), "questionId": .string(questionId), "value": .string(value), "clientId": .string(clientId)]
-        case .voiceMessage(let agentId, let mime, let clientId, let questionId):
+        case .voiceMessage(let agentId, let mime, let clientId, let questionId, let replyTo):
             var object: [String: JSONValue] = ["t": "voice.message", "agentId": .string(agentId), "mime": .string(mime), "clientId": .string(clientId)]
             if let questionId { object["questionId"] = .string(questionId) }
+            if let replyTo, questionId == nil { object["replyTo"] = .number(Double(replyTo)) }
             return .object(object)
         case .callStart(let agentId, let clientId):
             var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId)]

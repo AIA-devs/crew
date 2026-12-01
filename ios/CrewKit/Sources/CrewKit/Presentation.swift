@@ -18,6 +18,9 @@ public struct AgentRow: Hashable, Sendable, Identifiable {
     public var time: Date?
     public var counter: Int
     public var counterIsAttention: Bool
+    public var ringing: Bool = false
+    public var callStartedAt: Date? = nil
+    public var previewIsVoice: Bool = false
 }
 
 public enum ChatItem: Hashable, Sendable, Identifiable {
@@ -74,21 +77,29 @@ extension CrewState {
             let openQuestion = list.last { $0.kind == .question && $0.question?.isOpen == true }
             let last = list.last { !$0.isCallText }
             let shown = openQuestion ?? last
+            let call = activeCall(agentId: agent.id)
+            let preview = CrewState.preview(of: shown, agentName: agent.name, call: call)
             return AgentRow(
                 id: agent.id,
                 name: agent.name,
                 initials: Initials.of(agent.name),
                 dot: dot(for: agent),
-                preview: CrewState.preview(of: shown, agentName: agent.name, call: activeCall(agentId: agent.id)),
+                preview: preview,
                 time: (last ?? shown)?.createdDate,
                 counter: agent.attention > 0 ? agent.attention : agent.unread,
-                counterIsAttention: agent.attention > 0
+                counterIsAttention: agent.attention > 0,
+                ringing: call?.status == .ringing,
+                callStartedAt: call?.status == .active ? CrewDate.parse(call?.startedAt ?? "") : nil,
+                previewIsVoice: call == nil && shown?.role == .andrei && shown?.isVoice == true
             )
         }
     }
 
     public static func preview(of message: Message?, agentName: String, call: CallView? = nil) -> String {
-        if let call, call.status == .ringing, let reason = call.reason, !reason.isEmpty { return reason }
+        if let call, call.status == .ringing {
+            let reason = call.reason ?? ""
+            return reason.isEmpty ? "is calling you" : reason
+        }
         if let call, call.status == .active { return "In a call" }
         guard let message else { return "" }
         switch message.kind {
