@@ -5,8 +5,10 @@ import { afterEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { cachePath } from "../server/voice/cache.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
-import { loadVoices, pickVoice, type Voice } from "../server/voice/voices.ts";
-import { fakeVoice, fixture, makeApp, type TestApp } from "./helpers.ts";
+import { loadVoices, pickVoice, PREVIEW_TEXT, type Voice } from "../server/voice/voices.ts";
+import { fakeVoice, fixture, makeApp, type TestApp, waitFor } from "./helpers.ts";
+
+type Frame = { t: string; [key: string]: any };
 
 function catalogue(size: number): Voice[] {
   return Array.from({ length: size }, (_, index) => ({ id: `voice${String(index).padStart(4, "0")}`, name: `Voice ${index}`, gender: index % 2 ? "male" : "female", description: `Voice number ${index}.`, samples: {} }));
@@ -25,6 +27,33 @@ const THREE = [
   { id: "beta", name: "Beta", projectRoot: "/tmp/beta", identity: "beta.md", worktrees: false },
   { id: "gamma", name: "Gamma", projectRoot: "/tmp/gamma", identity: "beta.md", worktrees: false },
 ];
+
+class Client {
+  readonly frames: Frame[] = [];
+  readonly socket: WebSocket;
+
+  constructor(port: number) {
+    this.socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    this.socket.addEventListener("message", (event) => {
+      if (typeof event.data === "string") this.frames.push(JSON.parse(event.data) as Frame);
+    });
+  }
+
+  open(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.socket.addEventListener("open", () => resolve());
+      this.socket.addEventListener("error", () => reject(new Error("ws error")));
+    });
+  }
+
+  send(frame: object): void {
+    this.socket.send(JSON.stringify(frame));
+  }
+
+  find(predicate: (frame: Frame) => boolean): Promise<Frame> {
+    return waitFor(() => this.frames.find(predicate));
+  }
+}
 
 describe("voice catalogue", () => {
   test("the repository catalogue has the 18 voices with names, genders, descriptions and both samples", () => {
@@ -108,6 +137,34 @@ describe("voices per agent", () => {
     assert.deepEqual(app.store.events("voice-assigned")[0]!.detail, { voiceId: "voice0001", previous: "gone-voice" });
   });
 
+  test("the agent view carries the voice; a client frame changes it, stores it and broadcasts the view", async () => {
+    app = makeApp({ overrides: { voices: catalogue(5), random: seeded(11) } });
+    const port = await app.listen();
+    const watcher = new Client(port);
+    const client = new Client(port);
+    await Promise.all([watcher.open(), client.open()]);
+    const snapshot = await client.find((frame) => frame.t === "snapshot");
+    const listed = await client.find((frame) => frame.t === "voices");
+    assert.deepEqual(listed.voices[0], { id: "voice0000", name: "Voice 0", gender: "female", description: "Voice number 0.", preview: "/voices/voice0000/preview" });
+    assert.equal(listed.voices.length, 5);
+    assert.ok(client.frames.indexOf(snapshot) < client.frames.indexOf(listed));
+    const before = snapshot.agents.find((agent: { id: string }) => agent.id === "alpha").voiceId;
+    assert.equal(before, app.store.agent("alpha")!.voice_id);
+    const target = catalogue(5).find((voice) => voice.id !== before && voice.id !== app!.store.agent("beta")!.voice_id)!.id;
+    client.send({ t: "agent.voice", agentId: "alpha", voiceId: target });
+    const pushed = await watcher.find((frame) => frame.t === "agent" && frame.agent.id === "alpha" && frame.agent.voiceId === target);
+    assert.equal(pushed.agent.name, "Alpha");
+    await client.find((frame) => frame.t === "agent" && frame.agent.voiceId === target);
+    assert.equal(app.store.agent("alpha")!.voice_id, target);
+    assert.deepEqual(app.store.events("voice")[0]!.detail, { voiceId: target });
+    client.send({ t: "agent.voice", agentId: "alpha", voiceId: "no-such-voice" });
+    const notice = await client.find((frame) => frame.t === "message" && frame.message.kind === "notice" && frame.message.body.text === "Нет такого голоса.");
+    assert.equal(notice.message.agentId, "alpha");
+    assert.equal(app.store.agent("alpha")!.voice_id, target);
+    watcher.socket.close();
+    client.socket.close();
+  });
+
   test("a voice change reaches the calls: the next greeting is spoken with the new voice", async () => {
     const used: (string | null)[] = [];
     const voice: VoiceProvider = { ...fakeVoice, speak: async (text, _language, voiceId) => (used.push(text === "Да, слушаю." ? (voiceId ?? null) : "other"), Buffer.from("mp3")) };
@@ -124,5 +181,56 @@ describe("voices per agent", () => {
     calls.end(again.id);
     assert.deepEqual(used.filter((entry) => entry !== "other"), [original, next]);
     assert.ok(cachePath(app.cfg.home, voice, "Да, слушаю.", "ru", original) !== cachePath(app.cfg.home, voice, "Да, слушаю.", "ru", next));
+  });
+});
+
+describe("voice preview route", () => {
+  let app: TestApp | null = null;
+  afterEach(async () => {
+    await app?.cleanup();
+    app = null;
+  });
+
+  test("serves the sample file, otherwise synthesises a short line once and caches it", async () => {
+    const fx = fixture();
+    const sample = join(fx.dir, "sample-ru.mp3");
+    writeFileSync(sample, Buffer.from("ID3-sample-ru"));
+    const voices: Voice[] = [
+      { id: "voice0001", name: "With sample", gender: "female", description: "Has a file.", samples: { ru: sample } },
+      { id: "voice0002", name: "No sample", gender: "male", description: "Has none.", samples: { en: join(fx.dir, "missing.mp3") } },
+    ];
+    const asked: { text: string; language: string | null; voiceId: string | null }[] = [];
+    let broken = false;
+    const voice: VoiceProvider = {
+      ...fakeVoice,
+      async speak(text, language, voiceId) {
+        if (broken) throw new Error("quota exceeded");
+        asked.push({ text, language, voiceId: voiceId ?? null });
+        return Buffer.from(`AUDIO:${voiceId}:${text}`);
+      },
+    };
+    app = makeApp({ fx, overrides: { voices, voice } });
+    const port = await app.listen();
+    const get = (path: string) => fetch(`http://127.0.0.1:${port}${path}`);
+    const fromFile = await get("/voices/voice0001/preview");
+    assert.equal(fromFile.status, 200);
+    assert.equal(fromFile.headers.get("content-type"), "audio/mpeg");
+    assert.equal(Buffer.from(await fromFile.arrayBuffer()).toString(), "ID3-sample-ru");
+    assert.deepEqual(asked, []);
+    const english = await get("/voices/voice0001/preview?lang=en");
+    assert.equal(Buffer.from(await english.arrayBuffer()).toString(), `AUDIO:voice0001:${PREVIEW_TEXT.en}`);
+    for (let round = 0; round < 2; round += 1) {
+      const made = await get("/voices/voice0002/preview?lang=en");
+      assert.equal(made.status, 200);
+      assert.equal(Buffer.from(await made.arrayBuffer()).toString(), `AUDIO:voice0002:${PREVIEW_TEXT.en}`);
+    }
+    assert.deepEqual(asked, [
+      { text: PREVIEW_TEXT.en, language: "en", voiceId: "voice0001" },
+      { text: PREVIEW_TEXT.en, language: "en", voiceId: "voice0002" },
+    ]);
+    assert.equal((await get("/voices/nobody/preview")).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/voices/voice0001/preview`, { method: "POST" })).status, 405);
+    broken = true;
+    assert.equal((await get("/voices/voice0002/preview")).status, 503);
   });
 });

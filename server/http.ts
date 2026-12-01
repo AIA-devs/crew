@@ -34,6 +34,7 @@ export type HttpDeps = {
   ws: WsServer;
   health(): object;
   log(kind: string, detail: unknown): void;
+  voicePreview?(voiceId: string, language: string | null): Promise<Buffer | null>;
   allowedOrigins?: string[];
 };
 
@@ -159,6 +160,28 @@ export function serveStatic(webDist: string, pathname: string, res: ServerRespon
   serveFile(res, index, false, req);
 }
 
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return "";
+  }
+}
+
+async function servePreview(deps: HttpDeps, res: ServerResponse, voiceId: string, language: string | null, head: boolean): Promise<void> {
+  if (!deps.voicePreview || !voiceId) return sendJson(res, 404, { ok: false, error: "not found" });
+  let audio: Buffer | null;
+  try {
+    audio = await deps.voicePreview(voiceId, language);
+  } catch (error) {
+    deps.log("voice-preview-failed", { voiceId, error: (error as Error).message });
+    return sendJson(res, 503, { ok: false, error: "voice unavailable" });
+  }
+  if (!audio) return sendJson(res, 404, { ok: false, error: "unknown voice" });
+  res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length, "cache-control": "public, max-age=86400" });
+  res.end(head ? undefined : audio);
+}
+
 export function createHttpServer(deps: HttpDeps): Server {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://crew.local");
@@ -170,6 +193,8 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+      const preview = /^\/voices\/([^/]+)\/preview\/?$/.exec(path);
+      if (preview) return servePreview(deps, res, decodeSegment(preview[1]!), url.searchParams.get("lang"), req.method === "HEAD");
       serveStatic(deps.webDist, path, res, { ifNoneMatch: header(req.headers["if-none-match"]), acceptEncoding: header(req.headers["accept-encoding"]) });
     };
     handle().catch((error: Error) => {

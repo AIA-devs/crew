@@ -8,6 +8,7 @@ import { errorText } from "./errors.ts";
 import { humanError } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
+import type { VoiceView } from "./voice/voices.ts";
 
 export type Level = "info" | "error";
 
@@ -84,6 +85,8 @@ export type WsDeps = {
   agentIds(): string[];
   log(kind: string, agentId: string | null, detail: unknown): void;
   webVersion?(): string | null;
+  voices?(): VoiceView[];
+  setVoice?(agentId: string, voiceId: string): void;
   now?(): number;
   pingMs?: number;
   deadMs?: number;
@@ -148,6 +151,8 @@ export class WsServer {
     this.liveness.track(socket);
     try {
       socket.send(JSON.stringify(snapshot(this.deps)));
+      const voices = this.deps.voices?.();
+      if (voices) socket.send(JSON.stringify({ t: "voices", voices }));
       const web = this.deps.webVersion?.() ?? null;
       if (web) socket.send(JSON.stringify({ t: "version", web }));
       if (hub.hasBanner()) socket.send(JSON.stringify(hub.bannerFrame()));
@@ -240,6 +245,9 @@ export class WsServer {
     switch (frame.t) {
       case "read":
         actions.markRead(agentId);
+        return;
+      case "agent.voice":
+        this.deps.setVoice?.(agentId, str(frame.voiceId));
         return;
       case "call.accept":
         this.bind(callId, socket);

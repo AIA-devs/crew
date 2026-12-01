@@ -23,7 +23,7 @@ import type { T3 } from "./t3/types.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
-import { loadVoices, type Voice } from "./voice/voices.ts";
+import { loadVoices, previewLanguage, type Voice, voicePreview, voiceViews } from "./voice/voices.ts";
 import { Watchdog } from "./watchdog.ts";
 import { type CallActions, Hub, WsServer } from "./ws.ts";
 
@@ -259,6 +259,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     agentIds: () => agents.list.map((agent) => agent.id),
     log,
     webVersion: () => webBundle(cfg.webDist),
+    voices: () => voiceViews(voices),
+    setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
     now: () => clock().getTime(),
   });
   const startedAt = clock().toISOString();
@@ -268,6 +270,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     api,
     ws,
     log: (kind, detail) => log(kind, null, detail),
+    voicePreview: (voiceId, language) => voicePreview(voices, voice, cfg.home, voiceId, previewLanguage(language)),
     health: () => {
       const health = t3.health();
       return {

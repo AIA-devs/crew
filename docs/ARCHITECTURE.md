@@ -39,6 +39,7 @@ Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, por
 package.json              scripts: start, dev, build, test, test:e2e, typecheck
 tsconfig.json
 config/agents.json        the super agents
+config/voices.json        the voice catalogue (section 12.2)
 agents/SHARED.md          rules every super agent follows (rendered into RULES.md)
 agents/SUBAGENT.md        preamble prepended to every sub-agent brief
 agents/<id>.md            identity of one super agent
@@ -59,6 +60,10 @@ server/ws.ts              browser WebSocket protocol
 server/http.ts            HTTP server: static web build, /healthz, /api, /ws upgrade
 server/voice/provider.ts  VoiceProvider interface, ElevenLabs implementation, fake implementation
 server/voice/call.ts      CallManager
+server/voice/voices.ts    voice catalogue, random pick, preview
+server/voice/cache.ts     audio cache of fixed phrases
+server/voice/stream.ts    prefetching of streamed speech
+server/voice/wav.ts       PCM to WAV
 cli/crew.ts               the `crew` command (symlinked to ~/.local/bin/crew)
 web/                      Vite + React + TypeScript single-page app (vite root = web/)
 web/src/audio/            browser audio: VAD capture, WAV encoding, playback queue, ringtone, voice-message recorder
@@ -80,8 +85,10 @@ test/e2e/                 Playwright tests
 | t3Db | `T3_DB` | `~/.t3/userdata/statev2.sqlite` |
 | t3Mode | `CREW_T3` | `real` (`fake` = in-memory fake T3) |
 | voiceMode | `CREW_VOICE` | `elevenlabs` (`fake` = fake provider) |
-| voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (the voice Andrei chose for RECAPP) |
-| ttsModel | `CREW_TTS_MODEL` | `eleven_flash_v2_5` |
+| voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (River); used only when an agent has no voice (empty catalogue) |
+| ttsModel | `CREW_TTS_MODEL` | `eleven_v4_turbo` (streamed) |
+| ttsFallbackModel | `CREW_TTS_FALLBACK_MODEL` | `eleven_flash_v2_5` (used when `ttsModel` fails) |
+| voicesFile | `CREW_VOICES` | `config/voices.json` in the repo |
 | sttModel | `CREW_STT_MODEL` | `scribe_v3` |
 | pollMs | `CREW_POLL_MS` | `1500` |
 | capTokens | `CREW_CAP_TOKENS` | `180000`: a context this large is refreshed even while warm (after a prepare turn) |
@@ -155,7 +162,7 @@ The fake T3 keeps threads, runs and messages in memory, accepts `startThread`/`s
 
 ```sql
 agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT,
-       read_message_id INTEGER, stale INTEGER, last_real_turn_at TEXT, last_andrei_at TEXT, last_keepalive_at TEXT)
+       read_message_id INTEGER, stale INTEGER, last_real_turn_at TEXT, last_andrei_at TEXT, last_keepalive_at TEXT, voice_id TEXT)
 agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT)
 messages(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, role TEXT, kind TEXT, body_json TEXT, created_at TEXT, updated_at TEXT, topic TEXT)
 sends(run_id TEXT PRIMARY KEY, agent_id TEXT, thread_id TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT)
@@ -167,7 +174,7 @@ events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, agent_id TEXT, 
 client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEXT, created_at TEXT)
 ```
 
-- `agents.stale = 1`: the current thread must not be used again; the next input starts a new thread. `prepare_run_id` holds the run of a checkpoint or prepare turn in flight; `reset_reason` the reason of the last drop or reset request. `last_real_turn_at`: completion time of the last run on the current thread whose source is not `keepalive`. `last_andrei_at`: when a message of Andrei (text, voice, call utterance, answer) was last queued for the agent. `last_nightly_date` is no longer used.
+- `agents.stale = 1`: the current thread must not be used again; the next input starts a new thread. `prepare_run_id` holds the run of a checkpoint or prepare turn in flight; `reset_reason` the reason of the last drop or reset request. `last_real_turn_at`: completion time of the last run on the current thread whose source is not `keepalive`. `last_andrei_at`: when a message of Andrei (text, voice, call utterance, answer) was last queued for the agent. `last_nightly_date` is no longer used. `voice_id`: the agent's voice, an id from the catalogue (section 12.2).
 - `messages.topic`: the slug from the topic line (section 7), or NULL.
 - `subagents.state`: `active`, `queued` (started by `crew sub start` while three were running; its id is a placeholder `pending-…` until it starts, then the row takes the real thread id and keeps the placeholder in `alias`), `done`, `stopped`. `subagents.task`: the `--task` slug.
 - `subagent_queue.kind`: `start` (payload: the whole prepared start input; `thread_id` = the placeholder) or `send` (payload `{ text }`).
@@ -329,22 +336,28 @@ A repeated finding backs off: 3 hours, then 12 hours, then every 24 hours, and s
 ## 12. Voice (`server/voice/`)
 
 ```ts
+type SpeechChunk = { mime: string; bytes: Buffer };
 interface VoiceProvider {
   transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>;
-  speak(text: string, language: string | null): Promise<Buffer>;
+  speak(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): Promise<Buffer>;
+  speakStream?(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncIterable<SpeechChunk>;
 }
 ```
 
-- ElevenLabs implementation: read `~/.t3/projects/talkable/src/voice/elevenlabs.ts` and `config.ts` for the exact API usage RECAPP already uses. Speech-to-text: model `scribe_v3`. Text-to-speech: model `eleven_flash_v2_5`, voice `CREW_VOICE_ID`, mp3 output, `language_code` passed when known.
-- Fake implementation: `transcribe` returns `{ text: "тестовая фраза", language: "ru" }` (or, if the audio buffer starts with the ASCII bytes `FAKE:`, the text after it); `speak` returns a short valid silent mp3.
-- Filler phrases ("Секунду, смотрю." / "One moment, let me check.") are off by default since 2026-12-01 (Andrei found them annoying; `fillerDelayMs` 0); when enabled they are synthesised once and cached in `CREW_HOME/audio-cache/` keyed by a hash of voice, model and text.
+- ElevenLabs implementation: read `~/.t3/projects/talkable/src/voice/elevenlabs.ts` and `config.ts` for the exact API usage RECAPP already uses. Speech-to-text: model `scribe_v3`. `language_code` is passed when known (dropped and retried once on a 4xx other than 401/403/429; a 429 is retried once after 800 ms).
+- Text-to-speech (since 2026-12-01): model `ttsModel` (`eleven_v4_turbo`), the agent's voice (`voiceId` argument; `CREW_VOICE_ID` only when none is given).
+  - `speakStream` (replies and reasons in calls): `POST /v1/text-to-speech/<voice>/stream?output_format=pcm_24000`. The 16-bit mono PCM is cut into chunks, each wrapped into its own WAV file (`audio/wav`, 44-byte header, even length): the first as soon as 0.1 s of audio is there, then every 0.25 s, the rest at the end. The first chunk comes about 0.15–0.2 s after the request.
+  - If the stream fails before its first chunk (refused, network error, no audio): the full request on the same model (`/v1/text-to-speech/<voice>?output_format=mp3_44100_128`, one `audio/mpeg` chunk), and if that fails too, the full request on `ttsFallbackModel` (Flash). No fallback for a 401 (key or quota) or an aborted request; a stream that breaks after a chunk was handed over is not repeated (the reply stops as on any TTS failure).
+  - `speak` (cached phrases and previews): the full mp3 request on `ttsModel`, then on `ttsFallbackModel`. Audio made by the fallback model is never written to the cache.
+- Fake implementation: `transcribe` returns `{ text: "тестовая фраза", language: "ru" }` (or, if the audio buffer starts with the ASCII bytes `FAKE:`, the text after it); `speak` returns a short valid silent mp3; `speakStream` yields two silent 120 ms WAV chunks.
+- Fixed phrases (greeting, apology, "details are in the chat", the filler) are synthesised once and cached in `CREW_HOME/audio-cache/`, keyed by a hash of provider and model, voice id, language and text, so every voice has its own copies. They are prepared at call start (`ring` and `start`) in the agent's voice; the filler only while it is switched on. Filler phrases ("Секунду, смотрю." / "One moment, let me check.") are off by default since 2026-12-01 (Andrei found them annoying; `fillerDelayMs` 0).
 
 `CallManager` (`server/voice/call.ts`), constructed with `{ voice, store, sendToAgent(agentId, text, source, callId), broadcast(json), sendAudio(callId, json, bytes) }`:
 
 - `start(agentId)` (Andrei calls): creates a `call` message (direction `in`, status `active`) and plays a short local greeting; nothing is sent to the agent until his first utterance, which carries the line `(he just called you)`.
 - `ring(agentId, reason)` (from `crew call`): `call` message direction `out`, status `ringing`, browser notification and ringtone; after 60 s without an answer → `missed`, the reason becomes an urgent question-less text message, and the agent gets `[Andrei · missed the call]`. `accept` → `active`, the reason is spoken at once, then the call continues normally. `decline` → `declined`, the agent gets `[Andrei · declined the call]`.
-- `utterance(callId, audio, mime)`: transcribe; ignore empty or one-character results; append to the transcript; send `[Andrei · call]` with source `andrei-call`; phase `thinking`; if `fillerDelayMs` > 0 and no reply within it, play the filler in the detected language; when the supervisor hands over the final text, phase `speaking`, split into sentences, synthesise each and send as audio frames in order, append to the transcript, phase `listening` after the last frame.
-- `bargeIn(callId)`: drop audio not yet sent for that call and tell the client to stop playback.
+- `utterance(callId, audio, mime)`: transcribe; ignore empty or one-character results; append to the transcript; send `[Andrei · call]` with source `andrei-call`; phase `thinking`; if `fillerDelayMs` > 0 and no reply within it, play the filler in the detected language; when the supervisor hands over the final text, phase `speaking`, split into sentences (at most 4 sentences or about 500 characters, then «Подробности в чате.»), stream each sentence in the agent's voice and send every chunk as an audio frame the moment it arrives, append to the transcript, phase `listening` after the last frame. The next sentence is already streaming into a buffer while the current one is sent (two requests at most); its chunks go out only after the current sentence's last chunk, so the order holds.
+- `bargeIn(callId)`: drop audio not yet sent for that call, abort the open TTS streams and tell the client to stop playback.
 - `end(callId)`: status `ended`, transcript saved, agent gets `[Andrei · call ended]`.
 - Voice messages (not calls): `transcribe` and then they are handled like a text message with `via: "voice"` and header `[Andrei · voice message]`.
 
@@ -353,9 +366,15 @@ interface VoiceProvider {
 `server/voice/provider.ts`:
 
 ```ts
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; sttModel: string; home: string };
-export interface VoiceProvider { transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>; speak(text: string, language: string | null): Promise<Buffer> }
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; home: string };
+export type SpeechChunk = { mime: string; bytes: Buffer };
+export interface VoiceProvider {
+  transcribe(audio: Buffer, mime: string): Promise<{ text: string; language: string | null }>;
+  speak(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): Promise<Buffer>;
+  speakStream?(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncIterable<SpeechChunk>;
+}
 export function createVoiceProvider(cfg: VoiceConfig): VoiceProvider;
+export function isDegraded(audio: Buffer): boolean;
 export function fillerPhrase(language: string | null): string;
 export function splitSentences(text: string): string[];
 ```
@@ -375,6 +394,7 @@ export type CallDeps = {
   now?(): Date;
   ringTimeoutMs?: number;
   fillerDelayMs?: number;
+  voiceFor?(agentId: string): string | null;
 };
 export class CallManager {
   constructor(deps: CallDeps);
@@ -393,6 +413,13 @@ export class CallManager {
 
 `saveCall` is implemented by the core: it creates or updates the `call` message (the call id is the string form used in `body.callId`) and broadcasts `{ t: "message" }` and `{ t: "call" }`. The CallManager broadcasts `call.phase` and `call.stopAudio` itself and sends audio through `sendAudio`. The core's supervisor calls `agentReply(callId, text)` when a run with source `andrei-call` completes (also for `(silent)`, which then speaks nothing and returns to `listening`).
 
+### 12.2 Voices
+
+- `config/voices.json` is the catalogue: `[{ id, name, gender: "female" | "male" | "neutral", description, samples: { ru?, en? } }]`. `id` is the ElevenLabs voice id (library voices are used by id, none is added to the account), `name` the display name, `description` a short English line, `samples` paths (relative to the repo) of existing mp3 samples. It holds 18 voices: River, Artem Lebedev, Kari and the 15 Russian library voices of `research/voice-samples/library/index.md`. The samples live in `research/voice-samples/`, which is not in git; a missing file is replaced by a synthesised line.
+- Each agent has its voice in `agents.voice_id`. On start every agent without a voice, or with an id that is no longer in the catalogue, gets a random catalogue voice that no other agent has while one is free (event `voice-assigned`). Andrei changes it from the page (section 13); event `voice`. Agents (the `crew` CLI) do not choose voices.
+- The `CallManager` asks `voiceFor(agentId)` for every phrase, so a change applies from the next phrase on, also in a running call.
+- Preview: `GET /voices/<voiceId>/preview?lang=ru|en` (default `ru`) answers `audio/mpeg`: the sample file when it exists, otherwise «Привет! Так звучит мой голос.» / "Hi! This is how my voice sounds." synthesised once in that voice and cached. Unknown voice → 404; synthesis failed → 503.
+
 ## 13. Browser WebSocket protocol (`/ws`)
 
 JSON text frames; audio travels as one binary frame immediately after the JSON frame that announces it.
@@ -400,11 +427,12 @@ JSON text frames; audio travels as one binary frame immediately after the JSON f
 Server → browser:
 
 - `{ t: "snapshot", agents: AgentView[], messages: Record<agentId, Message[]> }` on connect (last 200 messages per agent).
+- `{ t: "voices", voices: VoiceView[] }` on connect, right after the snapshot: the voice catalogue in display order.
 - `{ t: "agent", agent: AgentView }`
 - `{ t: "message", message: Message }` (new, or updated with the same id)
 - `{ t: "call", call: CallView }`
 - `{ t: "call.phase", callId, phase: "listening" | "thinking" | "speaking" }`
-- `{ t: "call.audio", callId, seq, mime: "audio/mpeg" }` + binary frame
+- `{ t: "call.audio", callId, seq, mime: "audio/wav" | "audio/mpeg" }` + binary frame (see "Call audio" below)
 - `{ t: "call.stopAudio", callId }`
 - `{ t: "banner", level: "info" | "error", text }` (`text: ""` clears it)
 
@@ -417,17 +445,29 @@ Browser → server:
 - `{ t: "call.utterance", callId, mime: "audio/wav" }` + binary frame
 - `{ t: "call.bargein", callId }`
 - `{ t: "read", agentId }`
+- `{ t: "agent.voice", agentId, voiceId }`: set the agent's voice (see "Voices" below)
 
 Types:
 
 ```ts
 type SubView = { id: string; title: string; state: "active" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null };
-type AgentView = { id: string; name: string; status: "idle" | "working" | "waiting-for-you" | "refreshing" | "error"; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; link: string | null; subagents: SubView[] };
+type AgentView = { id: string; name: string; status: "idle" | "working" | "waiting-for-you" | "refreshing" | "error"; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
+type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 ```
 
 Call ids are strings (`c` + message id is fine). Question ids are `q<number>`.
+
+Voices (added 2026-12-01):
+- `AgentView.voiceId` is the agent's current voice, one of the `VoiceView.id`s (`null` only when the catalogue is empty).
+- `{ t: "agent.voice", agentId, voiceId }` sets it. The server stores it and broadcasts `{ t: "agent", agent }` with the new `voiceId` to every client, the sender included; that frame is the confirmation. Setting the voice the agent already has changes nothing and broadcasts nothing. An unknown agent or voice changes nothing; an unknown voice posts the notice «Нет такого голоса.» in that agent's chat. No `clientId`, no ack. The new voice is used from the agent's next phrase, also in a call that is running.
+- `VoiceView.preview` is the URL of a short mp3 sample of the voice: `GET /voices/<voiceId>/preview` (Russian) or `…/preview?lang=en` (English), `content-type: audio/mpeg`, `cache-control: public, max-age=86400`; 404 for an unknown voice, 503 when it had to be synthesised and synthesis failed. Most voices have a sample file; for one without, the first request synthesises a line and costs ElevenLabs credits, so fetch a preview only when Andrei asks to hear it, never all of them up front.
+
+Call audio (changed 2026-12-01, streaming):
+- Every `call.audio` frame is followed by one binary frame that is a complete audio file the browser can decode on its own (`decodeAudioData`). Replies and call reasons are streamed: each sentence arrives as several `audio/wav` frames (16-bit mono PCM, 24 kHz; the first about 0.1 s of audio, then about 0.25 s each). Fixed phrases (greeting, apology, «Подробности в чате.», the filler) and the TTS fallbacks arrive as one `audio/mpeg` frame each.
+- `seq` grows by one per frame within a call. Play the frames of a call in `seq` order, each starting exactly where the previous one ends (schedule on the `AudioContext` clock, as `createPlayer` does); then the WAV chunks join without gaps.
+- `call.stopAudio` still means: stop and drop everything queued for that call. No frame of the interrupted answer follows it.
 
 - `attention` = open question cards + pending T3 runtime requests on the agent's own thread (it is blocked in T3) + a ringing call + missed calls Andrei has not seen. The page title sums it over all agents. Any of these makes `status` `waiting-for-you`.
 - `unread` counts agent messages after the last `read`, except texts with `body.via === "call"` (shown inside the call, not in the chat); Andrei's messages and notices never count.

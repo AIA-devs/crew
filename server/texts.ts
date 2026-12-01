@@ -33,12 +33,14 @@ export const INTAKE_ERRORS = {
   emptyAnswer: "Пустой ответ.",
   noAudio: "Запись пустая.",
   noCalls: "Звонки сейчас недоступны.",
+  unknownVoice: "Нет такого голоса.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [
   [/^unknown agent/, INTAKE_ERRORS.unknownAgent],
   [/^empty message/, INTAKE_ERRORS.emptyMessage],
   [/^no question/, INTAKE_ERRORS.noQuestion],
+  [/^unknown voice/, INTAKE_ERRORS.unknownVoice],
   [/^empty answer/, INTAKE_ERRORS.emptyAnswer],
 ];
 
