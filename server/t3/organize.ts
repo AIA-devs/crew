@@ -29,6 +29,10 @@ export class T3Organizer {
     return this.serial(() => this.dispatch({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
   }
 
+  setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
+    return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
+  }
+
   private serial<T>(task: () => Promise<T>): Promise<T> {
     const next = this.chain.then(task, task);
     this.chain = next.catch(() => {});

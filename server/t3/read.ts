@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { ModelSelection, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
 import { T3ReadError, threadLink } from "./types.ts";
 
 export { T3ReadError };
@@ -230,6 +230,16 @@ export class T3Reader {
       sql("SELECT COALESCE(SUM(json_array_length(payload_json, '$.pendingBackgroundTasks')), 0) AS n FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? AND json_type(payload_json, '$.pendingBackgroundTasks') = 'array'").get(threadId),
     );
     return row ? Number(row.n ?? 0) : 0;
+  }
+
+  projectDefaultSelection(root: string): ModelSelection | null {
+    const row = this.query((sql) => sql("SELECT default_model_selection_json AS selection FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get(root));
+    if (!row || typeof row.selection !== "string") return null;
+    try {
+      return JSON.parse(row.selection) as ModelSelection;
+    } catch {
+      return null;
+    }
   }
 
   projectIdForRoot(root: string): string | null {

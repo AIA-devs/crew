@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { StartInput, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string };
@@ -176,7 +176,7 @@ export class FakeT3 implements T3 {
     return null;
   }
 
-  async startThread(input: StartInput): Promise<{ threadId: string; runId: string; link: string }> {
+  async startThread(input: StartInput): Promise<StartResult> {
     this.calls.push({ kind: "start", input: { ...input } });
     if (this.failNextStart || this.cliError) {
       const message = this.failNextStart ?? this.cliError!;
