@@ -274,6 +274,9 @@ export class WsServer {
         this.deps.log("call-diag", owner, { callId: callId || null, event: str(frame.event).slice(0, 60), detail: str(frame.detail).slice(0, 600) });
         return;
       }
+      case "diag":
+        this.deps.log("client-diag", this.deps.agentIds().includes(agentId) ? agentId : null, { event: str(frame.event).slice(0, 60), detail: str(frame.detail).slice(0, 4000) });
+        return;
       default:
         return;
     }

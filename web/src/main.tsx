@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { client } from "./client.ts";
 import { App } from "./components/App.tsx";
+import { watchInput } from "./inputDiag.ts";
 import { primeOnFirstGesture } from "./notify.ts";
 import { applyTheme } from "./prefs.ts";
 import "./styles.css";
@@ -15,6 +16,7 @@ window.addEventListener("pointerdown", () => {
   document.documentElement.dataset.input = "pointer";
 }, true);
 client.start();
+watchInput();
 primeOnFirstGesture();
 
 createRoot(document.getElementById("root") as HTMLElement).render(

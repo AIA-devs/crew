@@ -117,6 +117,7 @@ export type ClientFrame =
   | { t: "call.utterance"; callId: string; mime: string }
   | { t: "call.bargein"; callId: string }
   | { t: "call.diag"; agentId: string; callId: string; event: string; detail: string }
+  | { t: "diag"; agentId: string; event: string; detail: string }
   | { t: "read"; agentId: string }
   | { t: "agent.voice"; agentId: string; voiceId: string }
   | { t: "pong" };

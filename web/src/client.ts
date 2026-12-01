@@ -488,6 +488,10 @@ export class CrewClient {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
   }
 
+  diag(agentId: string, event: string, detail: string): boolean {
+    return this.rawSend({ t: "diag", agentId, event, detail });
+  }
+
   callFrame(frame: ClientFrame, binary?: ArrayBuffer): boolean {
     if (frame.t !== "call.start") return this.rawSend(frame, binary);
     if (!this.isOpen()) return false;
