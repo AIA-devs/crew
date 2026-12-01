@@ -80,6 +80,13 @@ xcodegen generate
 
 `xcodegen` (2.49.0, built from source with the Linux Swift toolchain) is in `~/.local/bin` on claude-box. Commit `project.yml` and `Crew.xcodeproj` together.
 
+## Audio and calls
+
+- `CrewKit/Sources/CrewKit/Audio/` (Linux-tested, `Audio*Tests`) holds the web's call audio rules: `Downsampler` (hardware rate to 16 kHz frames of 512 samples), `EnergyDetector`, `Segmenter` and `SpeechPipeline` (start ≥ 0.5, stop < 0.35, 250 ms of speech, 1.1 s redemption, 400 ms pad, 0.8 and 500 ms while guarded against echo, cut at 60 s; energy detector only, no Silero), `EchoGuardState`, `Wav` (16 kHz mono 16-bit utterances, the server's 24 kHz chunks, joining phrases), `Resampler`, `PlaybackQueue` (`seq` order, chunks back to back), `CallCapture` (frames to utterances, levels, `call.diag` events), `CallMachine` (`web/src/callSession.ts` as a pure state machine that returns effects) and `Tones` (ringtone, end tone). `AudioDetectionTests` is the port of the segmenter, energy, downsampler, echo guard and energy pipeline cases of `test/call-audio.test.ts`.
+- `App/Audio/`: `AudioSession` (`.playAndRecord`, `.voiceChat`, speaker, Bluetooth), `CallAudioEngine` (`AVAudioEngine` with voice processing, which is Apple's echo cancellation; the input tap feeds `CallCapture`; an `AVAudioPlayerNode` plays the decoded `call.audio` chunks; rebuilt on route changes, paused by interruptions), `AudioDecoding` (WAV through CrewKit, MP3 through `AVAudioFile` and `AVAudioConverter`), `TonePlayer`, `VoiceRecorder` (AAC `.m4a`, sent as `audio/mp4`) and `VoiceMessageButton`.
+- `App/Call/`: `CallController` (`model.calls`, drives `CallMachine` and the audio), `CallScreen`, `IncomingCallView` (ringtone, Accept, Decline, Message), `CallBar` (green bar at the top while the call is minimised), `CallButton(agentId:)` and `CallOverlay`, added at the root in `CrewApp.swift`. "Chat", "Type in chat" and "Message" set `model.calls.chatRequest` to the agent whose chat should open.
+- `Config/Info.plist` holds only `UIBackgroundModes: audio` (Xcode merges it with the generated keys), so a call keeps running when the screen locks. Calls start and ring only while the app is open; calls with the app closed are M2 (PushKit, CallKit).
+
 ## Not done yet
 
 - Push notifications (APNs, PushKit) and the entitlements for them: need the paid Apple Developer Program.

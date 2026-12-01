@@ -228,3 +228,17 @@ final class AudioCaptureTests: XCTestCase {
         XCTAssertEqual(capture.frames, 6)
     }
 }
+
+final class AudioResamplerTests: XCTestCase {
+    func testAnMp3RateBecomesThePlayerRateKeepingDurationAndPitch() {
+        let input: [Float] = (0..<44100).map { Float(sin(2 * Double.pi * 300 * Double($0) / 44100) * 0.5) }
+        let output = Resampler.linear(input, from: 44100, to: 24000)
+        XCTAssertEqual(output.count, 24000)
+        for index in stride(from: 0, to: 24000, by: 997) {
+            XCTAssertEqual(output[index], Float(sin(2 * Double.pi * 300 * Double(index) / 24000) * 0.5), accuracy: 0.01)
+        }
+        XCTAssertEqual(Resampler.linear(input, from: 24000, to: 24000), input)
+        XCTAssertEqual(Resampler.linear([], from: 44100, to: 24000), [])
+        XCTAssertEqual(Resampler.linear([0, 1], from: 1, to: 4), [0, 0.25, 0.5, 0.75, 1, 1, 1, 1])
+    }
+}

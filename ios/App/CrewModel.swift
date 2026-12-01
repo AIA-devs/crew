@@ -17,6 +17,7 @@ final class CrewModel {
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
 
     private let connection: CrewConnection
+    let calls: CallController
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var started: Bool = false
     @ObservationIgnored private var drafts: ComposerDrafts = ComposerDrafts()
@@ -29,7 +30,9 @@ final class CrewModel {
         let stored: URL? = UserDefaults.standard.string(forKey: CrewModel.urlKey).flatMap { URL(string: $0) }
         let url: URL = stored ?? URLSessionWebSocketTransport.defaultURL
         serverURL = url
-        connection = CrewConnection(url: url)
+        let connection = CrewConnection(url: url)
+        self.connection = connection
+        calls = CallController(connection: connection)
         let store: SnapshotStore? = SnapshotStore.applicationSupport()
         snapshots = store
         if let cached = store?.load(server: url.absoluteString) {
@@ -63,6 +66,7 @@ final class CrewModel {
     }
 
     private func handle(_ event: CrewEvent) {
+        calls.handle(event)
         switch event {
         case .changed(let snapshot):
             state = snapshot.state

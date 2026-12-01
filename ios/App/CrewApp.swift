@@ -19,6 +19,12 @@ struct RootView: View {
 
     var body: some View {
         AgentListView()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                CallBar()
+            }
+            .overlay {
+                CallOverlay()
+            }
             .task {
                 model.start()
             }
