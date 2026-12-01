@@ -193,7 +193,8 @@ type Placement = "above" | "right" | "below";
 function placeMenu(button: HTMLElement): { placement: Placement; style: CSSProperties } {
   const r = button.getBoundingClientRect();
   const gap = 8;
-  if (button.closest(".sidebar-rail")) return { placement: "right", style: { left: r.right + gap + 4, bottom: Math.max(gap, window.innerHeight - r.bottom) } };
+  const rail = button.closest(".sidebar-rail");
+  if (rail) return { placement: "right", style: { left: rail.getBoundingClientRect().right + gap, bottom: Math.max(gap, window.innerHeight - r.bottom) } };
   if (button.closest(".phone-top")) return { placement: "below", style: { top: r.bottom + 6, right: Math.max(gap, window.innerWidth - r.right) } };
   return { placement: "above", style: { bottom: window.innerHeight - r.top + gap, right: Math.max(gap, window.innerWidth - r.right) } };
 }
