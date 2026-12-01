@@ -153,7 +153,7 @@ function reset(): void {
     { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", link: null, subagents: [] }
   ];
 
-  msg("rvn", "system", "notice", { text: "Контекст обновлён из памяти" }, 26 * 60);
+  msg("rvn", "system", "notice", { text: "Context refreshed from memory" }, 26 * 60);
   msg("rvn", "andrei", "text", { text: "Проверь, что с отчётами для бухгалтерии, и запусти миграцию, если всё готово", via: "voice" }, 25 * 60 + 50);
   msg(
     "rvn",
@@ -171,7 +171,7 @@ function reset(): void {
     ["andrei", "Хорошо, вечером покажи разницу в выгрузках."],
     ["agent", "Договорились, напишу, когда будет готово."]
   ]);
-  msg("rvn", "system", "notice", { text: "Саб-агент «Письмо клиенту по счёту» запущен" }, 120);
+  msg("rvn", "system", "notice", { text: "Sub-agent “Письмо клиенту по счёту” started" }, 120);
   msg(
     "rvn",
     "agent",
@@ -242,7 +242,7 @@ function reset(): void {
   callMsg("heartbit", "out", "declined", 30, 0, "Хотел показать экран онбординга", []);
   msg("heartbit", "agent", "text", { text: "Ок, позже. Продолжаю с пустым состоянием.", via: "text" }, 29);
 
-  msg("life", "system", "notice", { text: "Обновляю память — вернусь через минуту" }, 2);
+  msg("life", "system", "notice", { text: "Refreshing memory, back in a minute" }, 2);
 }
 
 reset();
@@ -407,7 +407,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       if (clientId) ack(ws, clientId);
       later(300, () => {
         if (config.voiceFail) {
-          post(agentId, "system", "notice", { text: "Голосовое сообщение не распознано: пустая запись", clientId: clientId || undefined });
+          post(agentId, "system", "notice", { text: "Couldn’t recognize the voice message. Try again.", clientId: clientId || undefined });
           return;
         }
         const text = transcribe(bytes);
@@ -446,7 +446,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       if (!existing) phase(c.id, "listening");
       if (!existing && !ringing && config.ttsDown) {
         phase(c.id, "speaking");
-        broadcast({ t: "banner", level: "error", text: "Голос агента сейчас недоступен." });
+        broadcast({ t: "banner", level: "error", text: "The agent’s voice is unavailable right now." });
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
         phase(c.id, "listening");
@@ -545,7 +545,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
         c.endedAt = new Date().toISOString();
         missedUnseen.set(c.agentId, (missedUnseen.get(c.agentId) ?? 0) + 1);
         saveCall(c);
-        if (c.reason) post(c.agentId, "agent", "text", { text: `Не дозвонился: ${c.reason}`, via: "event", urgent: true });
+        if (c.reason) post(c.agentId, "agent", "text", { text: `Missed call. Reason: ${c.reason}`, via: "event", urgent: true });
         updateAgent(c.agentId, { status: "waiting-for-you" });
       });
       return json(res, 200, c);
@@ -583,7 +583,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       const name = agentById(agentId)?.name ?? agentId;
       t3Pending.set(agentId, (t3Pending.get(agentId) ?? 0) + 1);
       const m = post(agentId, "system", "notice", {
-        text: body.text ?? `${name} ждёт ответа в T3: вопрос`,
+        text: body.text ?? `${name} is waiting in T3: a question`,
         t3Request: { kind: body.kind ?? "user_input", link: body.link ?? `${T3}/${agentId}-main` }
       });
       refresh(agentId);
