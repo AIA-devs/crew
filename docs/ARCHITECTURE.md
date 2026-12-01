@@ -573,6 +573,6 @@ Call audio must not wait for a download (added 2026-12-01, after a call stayed a
 
 ## 15. Deployment
 
-- `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`. Installed into `~/.config/systemd/user/`, enabled. Lingering is already on.
+- `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`, `CREW_TZ=Asia/Tbilisi`, `CREW_PROVIDER=claudeCrew`. Installed into `~/.config/systemd/user/` (copy the file there and `systemctl --user daemon-reload` after a change), enabled. The T3 provider instance `claudeCrew` («Claude · Crew», driver `claudeAgent`, launch arguments `--settings /home/orchestrator/projects/claude-workers/config/super-agent.settings.json`) exists in T3's settings since 2026-12-01; it was added through T3's own settings RPC `server.updateSettings` with `providerInstanceMutation` (session scope `providers:manage`). Lingering is already on.
 - HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443`. Done by the coordinator only.
 - `~/.local/bin/crew` → symlink to `cli/crew.ts`.
