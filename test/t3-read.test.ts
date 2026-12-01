@@ -20,6 +20,7 @@ function build(): void {
     CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
   `);
@@ -47,6 +48,11 @@ function build(): void {
   const req = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?, ?, ?)");
   req.run("rq1", "t1", "user_input", "pending", "2026-12-01T10:05:00.000Z", JSON.stringify({ id: "rq1", nodeId: "n", responseCapability: {}, kind: "user_input", questions: ["Какой цвет?"] }));
   req.run("rq2", "t1", "command", "resolved", "2026-12-01T10:01:00.000Z", JSON.stringify({}));
+  const pthread = db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)");
+  pthread.run("pth1", "t1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "b1", kind: "command" }, { taskId: "b2", kind: "command" }] }));
+  pthread.run("pth2", "t1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "b3", kind: "command" }] }));
+  pthread.run("pth3", "t2", JSON.stringify({ pendingBackgroundTasks: [] }));
+  pthread.run("pth4", "t3", JSON.stringify({}));
   const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)");
   item.run("ti1", "t1", "r2", 2000002, "run_interrupt_request", "2026-12-01T10:03:00.000Z", JSON.stringify({ message: "Stopped by user" }));
   item.run("ti2", "t1", "r3", 3000001, "reasoning", "2026-12-01T10:04:10.000Z", JSON.stringify({ text: "Looking at the tests" }));
@@ -120,9 +126,13 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.firstContextTokens("none"), null);
   });
 
-  test("last activity, pending requests, project lookup and interrupt reason", () => {
+  test("last activity, pending requests, background tasks, project lookup and interrupt reason", () => {
     assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:00.000Z", text: "Пишу тесты" });
     assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);
+    assert.equal(reader.backgroundTasks("t1"), 3);
+    assert.equal(reader.backgroundTasks("t2"), 0);
+    assert.equal(reader.backgroundTasks("t3"), 0);
+    assert.equal(reader.backgroundTasks("none"), 0);
     assert.equal(reader.projectIdForRoot("/projects/heartbit"), "p1");
     assert.equal(reader.projectIdForRoot("/projects/old"), null);
     assert.equal(reader.interruptReason("r2"), "Stopped by user");

@@ -36,6 +36,7 @@ export interface T3 {
   cacheExpiresAt(threadId: string): string | null;
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];
+  backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
   interruptReason(runId: string): string | null;
   runUserText(runId: string): string | null;

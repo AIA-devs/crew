@@ -5,6 +5,7 @@ import type { T3 } from "./t3/types.ts";
 
 export const SETTLE_RETRY_MS = 5 * 60_000;
 export const INTERRUPTED_GRACE_MS = 10 * 60_000;
+export const BACKGROUND_CAP_MS = 60 * 60_000;
 
 export type SettlerDeps = { store: Store; t3: T3; clock: () => Date };
 
@@ -43,6 +44,10 @@ export class Settler {
       if (!(now - endedAt >= INTERRUPTED_GRACE_MS)) return null;
     } else if (!["completed", "cancelled", "failed", "rolled_back"].includes(run.status)) return null;
     if (t3.pendingRequests(threadId).length > 0) return null;
+    if (t3.backgroundTasks(threadId) > 0) {
+      const endedAt = Date.parse(run.completedAt ?? run.requestedAt);
+      if (!(now - endedAt >= BACKGROUND_CAP_MS)) return null;
+    }
     const at = this.tried.get(`${threadId} ${run.runId}`);
     if (at !== undefined && now - at < SETTLE_RETRY_MS) return null;
     return run.runId;

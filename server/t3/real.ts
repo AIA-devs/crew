@@ -55,6 +55,10 @@ export class RealT3 implements T3 {
     return this.reader.pendingRequests(threadId);
   }
 
+  backgroundTasks(threadId: string): number {
+    return this.reader.backgroundTasks(threadId);
+  }
+
   projectIdForRoot(root: string): string | null {
     return this.reader.projectIdForRoot(root);
   }

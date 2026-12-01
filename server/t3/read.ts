@@ -225,6 +225,13 @@ export class T3Reader {
     });
   }
 
+  backgroundTasks(threadId: string): number {
+    const row = this.query((sql) =>
+      sql("SELECT COALESCE(SUM(json_array_length(payload_json, '$.pendingBackgroundTasks')), 0) AS n FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? AND json_type(payload_json, '$.pendingBackgroundTasks') = 'array'").get(threadId),
+    );
+    return row ? Number(row.n ?? 0) : 0;
+  }
+
   projectIdForRoot(root: string): string | null {
     const row = this.query((sql) => sql("SELECT project_id FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get(root));
     return row ? String(row.project_id) : null;
