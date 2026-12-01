@@ -1,0 +1,83 @@
+[
+ {
+  "html": "birds-v2/geo/sheet.html",
+  "out": "birds-v2/geo/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/geo-rig/sheet.html",
+  "out": "birds-v2/geo-rig/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/sticker/sheet.html",
+  "out": "birds-v2/sticker/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/vinyl/sheet.html",
+  "out": "birds-v2/vinyl/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/pixel/sheet.html",
+  "out": "birds-v2/pixel/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/glow/sheet.html",
+  "out": "birds-v2/glow/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/origami/sheet.html",
+  "out": "birds-v2/origami/sheet.png",
+  "width": 1600,
+  "height": 900,
+  "scale": 1.5
+ },
+ {
+  "html": "birds-v2/compare.html",
+  "out": "birds-v2/compare.png",
+  "width": 2000,
+  "height": 900,
+  "scale": 1.25
+ },
+ {
+  "html": "birds-v2/geo-rig/index.html",
+  "out": "birds-v2/geo-rig/png/board.png",
+  "width": 1300,
+  "height": 900,
+  "scale": 1.5,
+  "wait": 900
+ },
+ {
+  "html": "birds-v2/geo-rig/index.html",
+  "out": "birds-v2/geo-rig/png/states.png",
+  "selector": ".states",
+  "width": 1300,
+  "height": 900,
+  "scale": 2,
+  "wait": 900
+ },
+ {
+  "html": "birds-v2/geo-rig/icon.html",
+  "out": "birds-v2/geo-rig/png/app-icon-1024.png",
+  "selector": "img",
+  "width": 1024,
+  "height": 1024,
+  "scale": 1
+ }
+]
