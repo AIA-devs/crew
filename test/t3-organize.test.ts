@@ -142,6 +142,40 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     assert.equal(seen[1]!.bearer, "tok2");
   });
 
+  test("it sends a message with a dispatch mode, steers into a running turn, restarts one and stops a thread, as T3's own app does", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m1", text: "привет", mode: { type: "queue_after_active" } });
+    await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m2", text: "и ещё", mode: { type: "steer" } });
+    await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m3", text: "нет, стоп", mode: { type: "restart_active", targetRunId: "run-1" } });
+    await organizer.stop("crew:t1", "Andrei interrupted");
+    const payloads = seen.map(({ request }) => {
+      const { commandId, ...rest } = request.payload;
+      assert.match(commandId, /^crew:(send|stop):/);
+      return rest;
+    });
+    const base = { threadId: "crew:t1", attachments: [], createdBy: "user", creationSource: "server" };
+    assert.deepEqual(payloads, [
+      { type: "message.dispatch", ...base, messageId: "crew:m1", text: "привет", dispatchMode: { type: "queue_after_active" } },
+      { type: "message.dispatch", ...base, messageId: "crew:m2", text: "и ещё", dispatchMode: { type: "start_immediately" }, deliveryIntent: "steer" },
+      { type: "message.dispatch", ...base, messageId: "crew:m3", text: "нет, стоп", dispatchMode: { type: "restart_active", targetRunId: "run-1" }, deliveryIntent: "restart" },
+      { type: "thread.stop", threadId: "crew:t1", reason: "Andrei interrupted" },
+    ]);
+    assert.equal(organizer.healthy, true);
+  });
+
+  test("a transport failure marks the channel unhealthy until a command succeeds; a refusal by T3 does not", async () => {
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "no" } }] } });
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await assert.rejects(organizer.stop("x", "r"), /thread\.stop: no/);
+    assert.equal(organizer.healthy, true);
+    answer = () => null;
+    await assert.rejects(organizer.settle("x", "r"), /did not answer/);
+    assert.equal(organizer.healthy, false);
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: {} } });
+    await organizer.settle("x", "r");
+    assert.equal(organizer.healthy, true);
+  });
+
   test("no answer times out instead of hanging Crew", async () => {
     answer = () => null;
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });

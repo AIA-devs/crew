@@ -5,6 +5,10 @@ import type { T3Cli } from "./cli.ts";
 
 export class T3OrganizeError extends Error {}
 
+export class T3RefusedError extends T3OrganizeError {}
+
+export type DispatchMode = { type: "queue_after_active" } | { type: "start_immediately" } | { type: "steer" } | { type: "restart_active"; targetRunId: string };
+
 type Session = { id: string; token: string; expiresAt: number };
 
 const RENEW_BEFORE_MS = 3_600_000;
@@ -17,12 +21,17 @@ export class T3Organizer {
   private readonly now: () => number;
   private session: Session | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  lastError: string | null = null;
 
   constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; now?: () => number }) {
     this.cli = opts.cli;
     this.runtimeFile = opts.runtimeFile;
     this.timeoutMs = opts.timeoutMs ?? 15_000;
     this.now = opts.now ?? Date.now;
+  }
+
+  get healthy(): boolean {
+    return this.lastError === null;
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
@@ -48,7 +57,7 @@ export class T3Organizer {
     );
   }
 
-  sendMessage(input: { threadId: string; messageId: string; text: string; mode: { type: "start_immediately" } }): Promise<void> {
+  sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode }): Promise<void> {
     return this.serial(() =>
       this.dispatch({
         type: "message.dispatch",
@@ -59,9 +68,14 @@ export class T3Organizer {
         attachments: [],
         createdBy: "user",
         creationSource: "server",
-        dispatchMode: input.mode,
+        dispatchMode: input.mode.type === "steer" ? { type: "start_immediately" } : input.mode,
+        ...(input.mode.type === "restart_active" ? { deliveryIntent: "restart" } : input.mode.type === "steer" ? { deliveryIntent: "steer" } : {}),
       }),
     );
+  }
+
+  stop(threadId: string, reason: string): Promise<void> {
+    return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
   }
 
   setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
@@ -115,6 +129,16 @@ export class T3Organizer {
   }
 
   private async dispatch(command: Record<string, unknown>): Promise<void> {
+    try {
+      await this.dispatchOnce(command);
+      this.lastError = null;
+    } catch (error) {
+      if (!(error instanceof T3RefusedError)) this.lastError = (error as Error).message;
+      throw error;
+    }
+  }
+
+  private async dispatchOnce(command: Record<string, unknown>): Promise<void> {
     const origin = this.origin();
     const ticket = await this.ticket(origin);
     const url = new URL("/ws", origin);
@@ -148,7 +172,7 @@ export class T3Organizer {
         for (const message of Array.isArray(frame) ? frame : [frame]) {
           if (message?._tag !== "Exit" || message.requestId !== "1") continue;
           if (message.exit?._tag === "Success") finish(null);
-          else finish(new T3OrganizeError(`${command.type}: ${failureText(message.exit)}`));
+          else finish(new T3RefusedError(`${command.type}: ${failureText(message.exit)}`));
         }
       });
       ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(new T3OrganizeError(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));

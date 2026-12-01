@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { after, afterEach, before, beforeEach, describe, test } from "node:test";
+import { WebSocketServer } from "ws";
+import { RealT3 } from "../server/t3/real.ts";
+import { tempDir } from "./helpers.ts";
+
+const dir = tempDir();
+const dbPath = join(dir, "statev2.sqlite");
+const runtimeFile = join(dir, "server-runtime.json");
+const log = join(dir, "cli.jsonl");
+const bin = join(dir, "t3");
+writeFileSync(join(dir, "environment-id"), "env-1\n");
+
+writeFileSync(
+  bin,
+  `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+let input = "";
+process.stdin.on("data", (c) => (input += c));
+process.stdin.on("end", () => {
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input }) + "\\n");
+  if (args[0] === "auth" && args[2] === "issue") process.stdout.write(JSON.stringify({ sessionId: "s1", token: "tok", expiresAt: new Date(Date.now() + 86400000).toISOString() }));
+  else if (args[0] === "thread" && args[1] === "start") process.stdout.write(JSON.stringify({ threadId: "cli-thread", runId: "cli-run-1" }));
+  else if (args[0] === "thread" && args[1] === "send") process.stdout.write(JSON.stringify({ runId: "cli-run-2", delivery: "queued" }));
+});
+`,
+);
+chmodSync(bin, 0o755);
+
+const db = new DatabaseSync(dbPath);
+db.exec(`
+  CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+  CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+  INSERT INTO projection_projects VALUES ('proj-1', 'Alpha', '/projects/alpha', '2026-12-01T00:00:00Z', NULL);
+`);
+
+let server: Server;
+let wss: WebSocketServer;
+let commands: any[] = [];
+let mode: "ok" | "silent-but-recorded" | "refuse" = "ok";
+
+function recordRun(threadId: string, messageId: string, status: string): void {
+  const ordinal = Number((db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id = ?").get(threadId) as { n: number }).n) + 1;
+  db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, NULL, ?)").run(`run:${threadId}:${ordinal}`, threadId, ordinal, status, new Date().toISOString(), JSON.stringify({ userMessageId: messageId }));
+}
+
+before(async () => {
+  wss = new WebSocketServer({ noServer: true });
+  server = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/api/auth/websocket-ticket/rpc") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ticket: "t" }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  server.on("upgrade", (req, socket, head) =>
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("message", (data) => {
+        const request = JSON.parse(data.toString());
+        const command = request.payload;
+        commands.push(command);
+        if (command.type === "message.dispatch") recordRun(command.threadId, command.messageId, command.dispatchMode.type === "queue_after_active" ? "queued" : "running");
+        if (mode === "silent-but-recorded") return;
+        const exit = mode === "refuse" ? { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "Thread is archived." } }] } : { _tag: "Success", value: {} };
+        ws.send(JSON.stringify({ _tag: "Exit", requestId: request.id, exit }));
+      });
+    }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+after(async () => {
+  wss.close();
+  await new Promise((resolve) => server.close(resolve));
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let t3: RealT3;
+
+beforeEach(() => {
+  commands = [];
+  mode = "ok";
+  rmSync(log, { force: true });
+  writeFileSync(runtimeFile, JSON.stringify({ origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }));
+  t3 = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 400 });
+});
+
+afterEach(() => t3.close());
+
+function cli(): { args: string[]; input: string }[] {
+  try {
+    return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
+const threadCli = () => cli().filter((call) => call.args[0] === "thread");
+
+describe("RealT3 talks to T3 over its command WebSocket and falls back to the CLI", () => {
+  test("a message is sent over the WebSocket and its run is found by the message id", async () => {
+    const sent = await t3.send("th-1", "[Andrei · call]\nну что там?");
+    assert.deepEqual(commands.map((c) => [c.type, c.threadId, c.text, c.dispatchMode.type]), [["message.dispatch", "th-1", "[Andrei · call]\nну что там?", "queue_after_active"]]);
+    assert.deepEqual(sent, { runId: "run:th-1:1", delivery: "queued" });
+    assert.deepEqual(threadCli(), []);
+  });
+
+  test("without T3's WebSocket a message is sent by the CLI", async () => {
+    rmSync(runtimeFile);
+    const sent = await t3.send("th-2", "текст");
+    assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
+    assert.deepEqual(threadCli().map((call) => call.args.slice(0, 2)), [["thread", "send"]]);
+  });
+
+  test("a refusal by T3 falls back to the CLI, which reports T3's own error", async () => {
+    mode = "refuse";
+    const sent = await t3.send("th-6", "текст");
+    assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
+  });
+
+  test("a lost answer does not send the message twice when T3 already has it", async () => {
+    mode = "silent-but-recorded";
+    const sent = await t3.send("th-3", "один раз");
+    assert.equal(sent.runId, "run:th-3:1");
+    assert.deepEqual(threadCli(), [], "no CLI resend");
+  });
+
+  test("restart replaces the running turn with new words; stop ends the thread's run", async () => {
+    const restarted = await t3.restart("th-4", "run:th-4:0", "[Andrei · call]\nнет, подожди");
+    await t3.stop("th-4", "Andrei interrupted");
+    assert.deepEqual(commands.map((c) => [c.type, c.dispatchMode ?? null, c.deliveryIntent ?? null, c.reason ?? null]), [
+      ["message.dispatch", { type: "restart_active", targetRunId: "run:th-4:0" }, "restart", null],
+      ["thread.stop", null, null, "Andrei interrupted"],
+    ]);
+    assert.equal(restarted.runId, "run:th-4:1");
+  });
+});
