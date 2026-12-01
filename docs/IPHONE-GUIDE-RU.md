@@ -39,3 +39,41 @@
 8. Первый раз iPhone скажет «Ненадёжный разработчик»: Настройки → Основные → **VPN и управление устройством** → свой Apple ID → **Доверять**. Потом открыть Crew.
 
 После первого раза можно без кабеля: Xcode → Window → Devices and Simulators → свой iPhone → **Connect via network**.
+
+## 3. После письма Welcome: около 15 минут на Mac
+
+Делать по порядку. Сайты Apple на английском, названия кнопок даны как там.
+
+**А. Ключ для уведомлений (APNs)**
+
+1. developer.apple.com/account → **Certificates, IDs & Profiles** → **Keys** → **+**.
+2. Key Name: `Crew Push`. Отметить **Apple Push Notifications service (APNs)** → **Configure**: Environment **Sandbox & Production**, Key Restriction **Team Scoped (All Topics)** → Save → Continue → **Register**.
+3. **Download**: скачается файл `AuthKey_….p8`. Скачать можно только один раз, не терять.
+4. Сказать агенту обычным сообщением два кода (они не секретные): **Key ID** (10 символов, на этой же странице) и **Team ID** (developer.apple.com/account → Membership details).
+5. Агент пришлёт окно секрета «APNs key»: открыть файл .p8 в TextEdit, скопировать всё, вставить.
+
+**Б. Ключ App Store Connect API** (агенты по нему видят сборки TestFlight и запускают их)
+
+1. appstoreconnect.apple.com → **Users and Access** → **Integrations** → **App Store Connect API**. В первый раз: **Request Access**, согласиться.
+2. **Team Keys** → **+** → Name `Crew agents`, Access **App Manager** → **Generate**.
+3. **Download API Key** (тоже один раз): файл `AuthKey_….p8`.
+4. Сообщением: **Key ID** этого ключа и **Issuer ID** (вверху страницы). Файл — в окно секрета «App Store Connect key», как в шаге А5.
+
+После А и Б агент за несколько минут переключит проект на платный аккаунт и выложит код. Дальше:
+
+**В. Xcode Cloud (сборки сами попадают в TestFlight)**
+
+1. GitHub Desktop → **Fetch origin → Pull**. Открыть `crew/ios/Crew.xcodeproj`.
+2. Меню **Integrate → Create Workflow…** (или ⌘9 → вкладка **Cloud** → **Get Started**). Выбрать **Crew** → Next.
+3. Xcode предложит создать приложение в App Store Connect. Name: `AIA Crew` (просто «Crew» в App Store занято; на телефоне всё равно будет «Crew»; если и это занято — любое другое). Bundle ID `dev.aiadevs.crew`. **Complete**.
+4. **Grant Access** к GitHub: в браузере поставить «Xcode Cloud» в организацию **AIA-devs**, только репозиторий **crew** → вернуться в Xcode.
+5. Workflow: Start Conditions → **Branch Changes**, ветка `main`. Actions → **Archive – iOS**, Deployment Preparation **TestFlight (Internal Testing Only)**. Post-Actions → **+ → TestFlight Internal Testing** → в Groups **+** создать группу `Me` и добавить себя. **Save**.
+6. **Start Build**. Минут 10–15, потом придёт письмо, что сборка в TestFlight.
+
+**Г. iPhone**
+
+1. Если стоит бесплатная версия Crew — удалить её.
+2. App Store → **TestFlight** → войти тем же Apple ID → **Crew** → **Install**. В TestFlight у Crew включить **Automatic Updates**.
+3. Открыть Crew, разрешить уведомления. Агент пришлёт пробное уведомление — сказать, дошло ли.
+
+Дальше новые версии ставятся сами; Mac и кабель больше не нужны.
