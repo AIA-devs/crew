@@ -92,7 +92,7 @@ function ModelCard({ agent, withAvatar }: { agent: AgentView; withAvatar: boolea
   const model = modelLabel(agent.model ?? "");
   const tokens = tokensLabel(agent.contextTokens);
   return (
-    <div className="panel-card">
+    <div className="panel-card model-card">
       {withAvatar && <Avatar id={agent.id} name={agent.name} size={40} />}
       <div className="panel-card-text">
         <span className="panel-card-label">Model</span>

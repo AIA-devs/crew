@@ -40,8 +40,8 @@ test.describe("desktop", () => {
     await expect(migration).toHaveClass(/sub-wait/);
     await panel.getByRole("button", { name: "Completed · 1" }).click();
     await expect(panel.locator('[data-sub="t-rvn-3"] .sub-title')).toHaveText("Аудит прав доступа");
-    await expect(panel.locator(".panel-card")).toContainText("Opus 5.5");
-    await expect(panel.locator(".panel-card")).toContainText("84k tokens in context");
+    await expect(panel.locator(".model-card")).toContainText("Opus 5.5");
+    await expect(panel.locator(".model-card")).toContainText("84k tokens in context");
     await page.locator('[data-agent="heartbit"]').click();
     await expect(panel.locator('[data-sub="t-hb-2"]')).toHaveClass(/sub-fail/);
     await expect(panel.locator('[data-sub="t-hb-2"] .sub-meta')).toContainText("failed");
