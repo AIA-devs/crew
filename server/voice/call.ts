@@ -77,7 +77,7 @@ const QUIET_MS = 1200;
 const HANGUP_SLACK_MS = 600;
 const KEPT_TALKING = "(he kept talking before you answered: answer his earlier words and these together)";
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken: «${texts.join(" ")}». Answer all of it together.)`;
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 const JUST_CALLED = "(he just called you)";
 const INTERRUPTED = "(he interrupted your previous answer)";
 const CUT_MARK = TEXT.callCut;

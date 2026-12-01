@@ -61,7 +61,7 @@ export type ActionsDeps = {
   broadcast(msg: object): void;
 };
 
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;

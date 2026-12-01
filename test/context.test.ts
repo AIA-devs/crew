@@ -8,7 +8,7 @@ import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } fro
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 const HOUR = 60 * MIN;
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
 

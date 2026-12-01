@@ -42,7 +42,7 @@ const FIXED = new Set([
   "Подробности в чате.",
   "Details are in the chat.",
 ]);
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 const homes: string[] = [];
 
 after(() => {

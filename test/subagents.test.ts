@@ -186,6 +186,7 @@ describe("Subagents", () => {
     assert.equal(call.input.worktreeBase, undefined);
     assert.equal(call.input.branch, undefined);
     assert.equal(call.input.model, "claude-opus-5-5");
+    assert.equal(call.input.effort, "xhigh", "a background job starts at the sub-agent effort, set explicitly");
     assert.equal(call.input.message, `# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\n${job}\n\n${BACKGROUND_LINE}\n`);
     assert.equal(app.store.sub(real)!.bg, 1);
     app.fake.reply(real, "Сборка зелёная.");
