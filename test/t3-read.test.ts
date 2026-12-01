@@ -60,6 +60,20 @@ function build(): void {
   item.run("ti4", "t1", "r3", 3000003, "assistant_message", "2026-12-01T10:04:30.000Z", JSON.stringify({ text: "Пишу тесты" }));
   item.run("ti5", "t1", "r3", 3000004, "reasoning", "2026-12-01T10:04:40.000Z", JSON.stringify({ text: "" }));
   item.run("ti6", "t1", "r1", 1000001, "reasoning", "2026-12-01T10:00:10.000Z", JSON.stringify({ text: "Old thought" }));
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p2", "Other", "/projects/other", "2026-11-01", null);
+  const launched = [
+    ["l1", "p1", "hb-7 · Paywall", "2026-12-01T11:00:00.000Z", null, { lineage: { parentThreadId: null } }, "orchestrator"],
+    ["l2", "p1", "Started by the CLI", "2026-12-01T11:01:00.000Z", null, {}, null],
+    ["l3", "p1", "Child of hb-7", "2026-12-01T11:02:00.000Z", null, { lineage: { parentThreadId: "l1" } }, "l1"],
+    ["l4", "p1", "hb-8 · Archived", "2026-12-01T11:03:00.000Z", "2026-12-01T11:30:00.000Z", {}, "orchestrator"],
+    ["l5", "p2", "x-1 · Other project", "2026-12-01T11:04:00.000Z", null, {}, "orchestrator"],
+    ["l6", "p1", "hb-6 · Old", "2026-11-29T11:00:00.000Z", null, {}, "orchestrator"],
+  ] as const;
+  for (const [id, project, title, created, archived, payload, sender] of launched) {
+    thread.run(id, project, title, created, archived, null, JSON.stringify(payload));
+    item.run(`${id}-u1`, id, `${id}-r1`, 1000001, "user_message", created, JSON.stringify(sender ? { text: "/ticket", senderThreadId: sender } : { text: "brief" }));
+  }
+  item.run("l1-u2", "l1", "l1-r2", 2000001, "user_message", "2026-12-01T11:10:00.000Z", JSON.stringify({ text: "later", senderThreadId: "someone-else" }));
   db.close();
 }
 
@@ -149,6 +163,15 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T10:00:00.000Z" }), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Deleted one", since: "2026-11-01T00:00:00.000Z" }), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/other", title: "Crew · HeartBit", since: "2026-11-01T00:00:00.000Z" }), null);
+  });
+
+  test("launched threads: top-level, open, in that project, since the given time, with the thread that launched them", () => {
+    const found = reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-11-30T00:00:00.000Z" });
+    assert.deepEqual(found.map((t) => [t.threadId, t.title, t.launcherThreadId]), [["l1", "hb-7 · Paywall", "orchestrator"]]);
+    assert.equal(found[0]!.link, "https://app.t3.codes/threads/env-123/l1");
+    assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l6", "l1"]);
+    assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-12-01T11:00:01.000Z" }), []);
+    assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/other", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l5"]);
   });
 
   test("the read-only connection waits for locks instead of failing at once", () => {

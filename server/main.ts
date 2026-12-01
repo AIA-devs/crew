@@ -100,7 +100,7 @@ export function fakeReply(text: string): string | null {
     return topic(`Понял: ${cut(said, 80)}. Сейчас всё идёт по плану.`);
   }
   if (header.startsWith("[Andrei · answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
-  if (header.startsWith("[Sub-agent")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
+  if (header.startsWith("[Sub-agent") || header.startsWith("[Linked thread")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
 }

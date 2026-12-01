@@ -12,6 +12,7 @@ export type AgentConfig = {
   identity: string;
   worktrees: boolean;
   connectors?: string[];
+  linkLaunched?: boolean;
 };
 
 export type Config = {
@@ -156,6 +157,7 @@ export function loadAgents(cfg: Config): AgentConfig[] {
       identity,
       worktrees: item.worktrees !== false,
       ...(Array.isArray(item.connectors) ? { connectors: item.connectors.map((name) => String(name)) } : {}),
+      ...(item.linkLaunched === true ? { linkLaunched: true } : {}),
     };
   });
 }

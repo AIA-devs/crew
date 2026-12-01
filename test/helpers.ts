@@ -14,7 +14,9 @@ export function tempDir(prefix = "crew-test-"): string {
 
 export type Fixture = { dir: string; home: string; agentsFile: string; rulesDir: string; cfg: Config };
 
-export function fixture(env: Record<string, string> = {}, agents?: object[]): Fixture {
+export type AgentsArg = object[] | ((defaults: Record<string, unknown>[]) => object[]);
+
+export function fixture(env: Record<string, string> = {}, agents?: AgentsArg): Fixture {
   const dir = tempDir();
   const home = join(dir, "home");
   const rulesDir = join(dir, "rules");
@@ -24,15 +26,11 @@ export function fixture(env: Record<string, string> = {}, agents?: object[]): Fi
   writeFileSync(join(rulesDir, "alpha.md"), "## Your area: Alpha\n\nAlpha lives in {{projectRoot}}.\n");
   writeFileSync(join(rulesDir, "beta.md"), "## Your area: Beta\n");
   const agentsFile = join(dir, "agents.json");
-  writeFileSync(
-    agentsFile,
-    JSON.stringify(
-      agents ?? [
-        { id: "alpha", name: "Alpha", projectRoot: join(dir, "projects/alpha"), identity: join(rulesDir, "alpha.md"), worktrees: true },
-        { id: "beta", name: "Beta", projectRoot: join(dir, "projects/beta"), identity: join(rulesDir, "beta.md"), worktrees: false },
-      ],
-    ),
-  );
+  const defaults: Record<string, unknown>[] = [
+    { id: "alpha", name: "Alpha", projectRoot: join(dir, "projects/alpha"), identity: join(rulesDir, "alpha.md"), worktrees: true },
+    { id: "beta", name: "Beta", projectRoot: join(dir, "projects/beta"), identity: join(rulesDir, "beta.md"), worktrees: false },
+  ];
+  writeFileSync(agentsFile, JSON.stringify(typeof agents === "function" ? agents(defaults) : (agents ?? defaults)));
   const cfg = loadConfig({
     CREW_HOME: home,
     CREW_HOST: "127.0.0.1",
@@ -199,7 +197,7 @@ export const fakeVoice: VoiceProvider = {
 
 export type TestApp = App & { fake: FakeT3; stub: StubCalls; clock: Clock; fx: Fixture; cleanup(): Promise<void> };
 
-export function makeApp(opts: { env?: Record<string, string>; agents?: object[]; clock?: Clock; fx?: Fixture; overrides?: AppOverrides; fake?: FakeT3 } = {}): TestApp {
+export function makeApp(opts: { env?: Record<string, string>; agents?: AgentsArg; clock?: Clock; fx?: Fixture; overrides?: AppOverrides; fake?: FakeT3 } = {}): TestApp {
   const fx = opts.fx ?? fixture(opts.env, opts.agents);
   const clock = opts.clock ?? new Clock();
   const fake = opts.fake ?? new FakeT3({ now: clock.now });

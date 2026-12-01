@@ -68,6 +68,19 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([current, past, done]));
   });
 
+  test("a linked thread, started outside Crew, is never settled", async () => {
+    const own = sub("Own");
+    const lead = t3.createThread({ title: "vw-311 · Lead", launchedBy: "orchestrator" });
+    store.addSub({ thread_id: lead, agent_id: "alpha", title: "vw-311 · Lead", project_root: "/p", branch: null, link: t3.link(lead), model: "claude-opus-5-5", state: "active", linked: 1 });
+    for (const id of [own, lead]) {
+      await t3.send(id, "x");
+      t3.reply(id, "ok");
+    }
+    await settler.kick();
+    assert.deepEqual(t3.settles.map((s) => s.threadId), [own]);
+    assert.equal(t3.thread(lead)!.settled, null);
+  });
+
   test("a thread Andrei kept open, an archived one, or one waiting on a T3 prompt is left alone", async () => {
     const kept = sub("Kept");
     const archived = sub("Archived");

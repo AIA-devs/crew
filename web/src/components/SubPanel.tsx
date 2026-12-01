@@ -10,7 +10,7 @@ import { VoiceCard, VoiceSheet } from "./VoicePicker.tsx";
 function metaOf(sub: SubView, tone: SubTone, now: number): string {
   if (tone === "queued") return SUB_LABEL.queued;
   const time = relativeShort(sub.activityAt, now);
-  return time ? `${SUB_LABEL[tone]} · ${time}` : SUB_LABEL[tone];
+  return [SUB_LABEL[tone], time, sub.linked ? "linked" : null].filter(Boolean).join(" · ");
 }
 
 function activityOf(sub: SubView, tone: SubTone): string {
@@ -37,7 +37,7 @@ function SubRow({ sub, waiting, now, phone }: { sub: SubView; waiting: boolean; 
   return (
     <li>
       {href ? (
-        <a className={cls("sub", `sub-${tone}`)} href={href} target="_blank" rel="noopener noreferrer" title={`${sub.title} · ${SUB_LABEL[tone]} · open in T3`} data-sub={sub.id}>
+        <a className={cls("sub", `sub-${tone}`)} href={href} target="_blank" rel="noopener noreferrer" title={`${sub.title} · ${SUB_LABEL[tone]}${sub.linked ? " · linked: started outside Crew, Crew follows it" : ""} · open in T3`} data-sub={sub.id}>
           {body}
         </a>
       ) : (

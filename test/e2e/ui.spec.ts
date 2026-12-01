@@ -45,6 +45,9 @@ test.describe("desktop", () => {
     await page.locator('[data-agent="heartbit"]').click();
     await expect(panel.locator('[data-sub="t-hb-2"]')).toHaveClass(/sub-fail/);
     await expect(panel.locator('[data-sub="t-hb-2"] .sub-meta')).toContainText("failed");
+    await expect(panel.locator('[data-sub="t-hb-2"] .sub-meta')).not.toContainText("linked");
+    await expect(panel.locator('[data-sub="mcp:launch:hb-12"] .sub-meta')).toHaveText("idle · 12 min · linked");
+    await expect(panel.locator('[data-sub="mcp:launch:hb-12"]')).toHaveAttribute("title", /linked: started outside Crew/);
     await expect(page).toHaveTitle("(2) Crew");
   });
 

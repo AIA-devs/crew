@@ -5,8 +5,10 @@ import { DEFAULT_MODEL, MODEL_SLUGS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import type { StartResult as T3StartResult, T3 } from "./t3/types.ts";
-import { isTerminal } from "./t3/types.ts";
+import { clipLinked } from "./protocol.ts";
+import { activityLine } from "./supervisor.ts";
+import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
+import { isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 
 const CYRILLIC: Record<string, string> = {
@@ -64,6 +66,24 @@ export function backgroundTitle(text: string): string {
   const cut = flat.slice(0, 48);
   const space = cut.lastIndexOf(" ");
   return `${(space >= 24 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/u, "")}…`;
+}
+
+export const LINK_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function taskFromTitle(title: string): string | null {
+  const match = /^\s*([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)\s+·\s/i.exec(title);
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+export function threadRef(ref: string): string {
+  const raw = (ref ?? "").trim();
+  const match = /^t3-thread:\/\/v\d+\/[^/]+\/([^?#\s]+)$/.exec(raw) ?? /^https?:\/\/[^/]+\/threads\/[^/]+\/([^/?#\s]+)/.exec(raw);
+  if (!match) return raw;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return match[1]!;
+  }
 }
 
 export type SubsDeps = {
@@ -125,12 +145,13 @@ export class Subagents {
   statusOf(sub: SubRow): string {
     if (sub.state === "queued") return "starting";
     if (this.isRunning(sub)) return "running";
+    if (sub.linked) return "idle";
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
     return "idle, waits for a message";
   }
 
   subLine(sub: SubRow): string {
-    return `${sub.thread_id} · ${sub.title} · ${sub.state} · ${this.statusOf(sub)} · task ${sub.task ?? "-"} · ${sub.link || "(not started yet)"}`;
+    return `${sub.thread_id} · ${sub.title} · ${sub.state}${sub.linked ? " · linked" : ""} · ${this.statusOf(sub)} · task ${sub.task ?? "-"} · ${sub.link || "(not started yet)"}`;
   }
 
   bootstrapLines(agentId: string): string[] {
@@ -288,6 +309,7 @@ export class Subagents {
 
   async send(agentId: string, id: string, text: string): Promise<SendOutcome> {
     const sub = this.resolve(agentId, id);
+    if (sub.linked) throw new UserError(`${sub.thread_id} is a linked thread: Crew only follows it and never writes to it. Reach it through whoever started it.`, 409);
     const message = (text ?? "").trim();
     if (!message) throw new UserError("the message is empty");
     if (sub.state === "queued") {
@@ -401,6 +423,77 @@ export class Subagents {
     }
   }
 
+  link(agentId: string, ref: string, opts: { task?: string | null; title?: string | null } = {}): SubRow {
+    const threadId = threadRef(ref);
+    if (!threadId) throw new UserError("usage: crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]");
+    const store = this.deps.store;
+    if (store.agentForThread(threadId)) throw new UserError(`${threadId} is a super agent thread, not one to follow`);
+    const existing = store.sub(threadId);
+    if (existing && existing.agent_id !== agentId) throw new UserError(`${threadId} is followed by another agent`);
+    if (existing && !existing.linked) throw new UserError(`${threadId} is already your sub-agent`);
+    if (existing && existing.state === "active") return existing;
+    const thread = this.deps.t3.thread(threadId);
+    const gone = threadGone(thread);
+    if (gone) throw new UserError(`${threadId}: ${gone} in T3`, 404);
+    return this.adopt(agentId, thread!, { task: opts.task ?? null, title: opts.title ?? null, launcher: null });
+  }
+
+  async adoptLaunched(): Promise<void> {
+    const since = new Date(this.now() - LINK_WINDOW_MS).toISOString();
+    for (const agent of this.deps.agents.list) {
+      if (!agent.linkLaunched) continue;
+      for (const thread of this.deps.t3.launchedThreads({ projectRoot: agent.projectRoot, since })) {
+        const store = this.deps.store;
+        if (thread.settled === "settled" || store.sub(thread.threadId) || store.agentForThread(thread.threadId)) continue;
+        const row = this.adopt(agent.id, thread, { task: null, title: null, launcher: thread.launcherThreadId });
+        await this.announce(row);
+      }
+    }
+  }
+
+  private adopt(agentId: string, thread: T3Thread, opts: { task: string | null; title: string | null; launcher: string | null }): SubRow {
+    const store = this.deps.store;
+    const runs = this.deps.t3.runs(thread.threadId, 0);
+    const latest = runs.at(-1) ?? null;
+    const ended = latest !== null && isTerminal(latest.status);
+    const finalText = ended ? (this.deps.t3.finalAssistantText(latest.runId) ?? "").trim() : "";
+    const title = opts.title?.trim() || thread.title.trim() || thread.threadId;
+    const task = opts.task?.trim() || taskFromTitle(title);
+    const fields: Partial<SubRow> = {
+      state: "active",
+      title,
+      task,
+      last_run_id: latest?.runId ?? null,
+      last_run_status: latest?.status ?? null,
+      last_handled_run_id: ended ? latest.runId : null,
+      watchdog_json: null,
+      ...(finalText ? { activity_text: activityLine(finalText), activity_at: latest!.completedAt } : {}),
+    };
+    store.tx(() => {
+      for (const run of runs) if (isTerminal(run.status)) store.markProcessed(run.runId, thread.threadId);
+      if (!store.sub(thread.threadId)) {
+        store.addSub({ thread_id: thread.threadId, agent_id: agentId, title, project_root: this.deps.agents.config(agentId).projectRoot, branch: thread.branch, link: thread.link, model: thread.model || null, state: "active", linked: 1 });
+      }
+      store.updateSub(thread.threadId, fields);
+    });
+    store.addEvent("subagent-linked", agentId, { threadId: thread.threadId, title, task, launcher: opts.launcher, how: opts.launcher ? "launched" : "manual" });
+    this.deps.chat.notice(agentId, TEXT.linked(title));
+    this.deps.onChange(agentId);
+    return store.sub(thread.threadId)!;
+  }
+
+  private async announce(sub: SubRow): Promise<void> {
+    const runId = sub.last_run_id;
+    if (!runId || (sub.last_run_status !== "completed" && sub.last_run_status !== "failed")) return;
+    const text = (this.deps.t3.finalAssistantText(runId) ?? "").trim();
+    const header = `[Linked thread ${sub.thread_id} «${sub.title}» · linked · last turn ended · ${sub.last_run_status}]`;
+    const note = "(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)";
+    await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${clipLinked(text || "(no text)", sub.thread_id)}\n${note}`, "subagent-event", {
+      payload: { subThreadId: sub.thread_id, runId, linked: true },
+      summary: `linked thread ${sub.thread_id} «${sub.title}», last turn (${sub.last_run_status}): ${cut(text.replace(/\s+/g, " ") || "(no text)", 259)}`,
+    });
+  }
+
   listed(agentId: string): SubRow[] {
     const subs = this.deps.store.subs(agentId);
     const open = subs.filter((sub) => sub.state === "active" || sub.state === "queued");
@@ -422,8 +515,9 @@ export class Subagents {
     const sub = this.resolve(agentId, id);
     this.deps.store.updateSub(sub.thread_id, { state });
     if (state === "done" || state === "stopped") this.deps.store.dropSubQueue(sub.thread_id);
-    this.deps.store.addEvent(`subagent-${state}`, agentId, { threadId: sub.thread_id });
-    this.deps.chat.notice(agentId, state === "done" ? TEXT.subDone(sub.title) : state === "stopped" ? TEXT.subStopped(sub.title) : TEXT.subActive(sub.title));
+    this.deps.store.addEvent(`subagent-${state}`, agentId, { threadId: sub.thread_id, ...(sub.linked ? { linked: true } : {}) });
+    const finished = state === "done" || state === "stopped";
+    this.deps.chat.notice(agentId, finished && sub.linked ? TEXT.linkedDone(sub.title) : state === "done" ? TEXT.subDone(sub.title) : state === "stopped" ? TEXT.subStopped(sub.title) : TEXT.subActive(sub.title));
     this.deps.onChange(agentId);
     return this.deps.store.sub(sub.thread_id)!;
   }

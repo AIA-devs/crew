@@ -42,7 +42,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -161,6 +161,28 @@ describe("crew CLI", () => {
     assert.equal(missing.stderr, "crew: no sub-agent deadbeef (see crew sub list)\n");
   });
 
+  test("sub link follows a thread started outside Crew by id or T3 link; it is listed as linked, refuses sends and done stops following it", async () => {
+    const lead = app.fake.createThread({ title: "vw-311 · Turn by turn", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
+    await app.fake.send(lead, "/ticket lead");
+    const link = await crew(["sub", "link", app.fake.link(lead)], { env });
+    assert.equal(link.code, 0, link.stderr);
+    assert.equal(link.stdout, `${lead} linked «vw-311 · Turn by turn» · task vw-311 · running\n`);
+    assert.equal(app.store.sub(lead)!.linked, 1);
+    assert.equal((await crew(["sub", "link", `t3-thread://v2/env/${lead}`], { env })).stdout, `${lead} linked «vw-311 · Turn by turn» · task vw-311 · running\n`);
+    const list = await crew(["sub", "list"], { env });
+    assert.match(list.stdout, new RegExp(`^${lead} · active · linked · running · task vw-311 · `, "m"));
+    const send = await crew(["sub", "send", lead, "Делай"], { env });
+    assert.equal(send.code, 1);
+    assert.match(send.stderr, /is a linked thread: Crew only follows it and never writes to it/);
+    assert.deepEqual(userMessages(app, lead), ["/ticket lead"]);
+    assert.match((await crew(["sub", "link", alpha], { env })).stderr, /is a super agent thread/);
+    assert.match((await crew(["sub", "link", "no-such-thread"], { env })).stderr, /no-such-thread: thread missing in T3/);
+    assert.equal((await crew(["sub", "done", lead], { env })).stdout, `${lead} marked done (Crew no longer follows it)\n`);
+    app.fake.reply(lead, "готово");
+    await app.supervisor.poll();
+    assert.ok(!sentTo(app, alpha).some((m) => m.includes(lead)));
+  });
+
   test("sub start --no-worktree for a worktree agent", async () => {
     const run = await crew(["sub", "start", "--title", "Без дерева", "--no-worktree"], { env, input: "brief" });
     assert.equal(run.code, 0);
@@ -215,7 +237,8 @@ describe("crew CLI", () => {
     assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
     assert.equal(lines[3], `Thread: ${alpha}`);
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
-    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 3 finished/);
+    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 4 finished/);
+    assert.match(run.stdout, / · done · linked · running · task vw-311 · .*«vw-311 · Turn by turn»/);
     assert.equal(lines.at(-1), "Context refresh: drop requested (тема закрыта)");
   });
 

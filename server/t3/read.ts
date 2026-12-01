@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { ModelSelection, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
 import { T3ReadError, threadLink } from "./types.ts";
 
 export { T3ReadError };
@@ -122,6 +122,15 @@ export class T3Reader {
       ).get(query.projectRoot, query.title, query.since),
     );
     return row ? this.toThread(row) : null;
+  }
+
+  launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[] {
+    const rows = this.query((sql) =>
+      sql(
+        "SELECT t.thread_id, t.project_id, t.title, t.created_at, t.archived_at, t.deleted_at, t.payload_json, (SELECT json_extract(i.payload_json, '$.senderThreadId') FROM orchestration_v2_projection_turn_items i WHERE i.thread_id = t.thread_id AND i.type = 'user_message' ORDER BY i.ordinal LIMIT 1) AS launcher FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id WHERE p.workspace_root = ? AND p.deleted_at IS NULL AND t.created_at >= ? AND t.archived_at IS NULL AND t.deleted_at IS NULL AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NULL ORDER BY t.created_at, t.thread_id",
+      ).all(query.projectRoot, query.since),
+    );
+    return rows.filter((row) => typeof row.launcher === "string" && row.launcher !== "").map((row) => ({ ...this.toThread(row), launcherThreadId: String(row.launcher) }));
   }
 
   private toRun(row: Row): T3Run {

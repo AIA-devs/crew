@@ -5,14 +5,14 @@ import type { Config } from "./config.ts";
 import { errorText } from "./errors.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
-import { EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
+import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 
-export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null };
+export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
 
@@ -34,7 +34,7 @@ export type SupervisorDeps = {
   calls: () => CallHooks;
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
-  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void> };
+  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void> };
   settler?: { kick(): Promise<void> };
 };
 
@@ -61,7 +61,11 @@ export function activityLine(text: string): string {
 }
 
 export function subHeader(sub: SubRow): string {
-  return `Sub-agent ${sub.thread_id} «${sub.title}»`;
+  return `${sub.linked ? "Linked thread" : "Sub-agent"} ${sub.thread_id} «${sub.title}»`;
+}
+
+function kindOf(sub: SubRow): string {
+  return sub.linked ? "linked thread" : "sub-agent";
 }
 
 export function summaryText(text: string): string {
@@ -261,6 +265,13 @@ export class Supervisor {
           await this.pollAgent(agent.id);
         } catch (error) {
           note(error, agent.id, null);
+        }
+      }
+      if (this.deps.subs?.adoptLaunched) {
+        try {
+          await this.deps.subs.adoptLaunched();
+        } catch (error) {
+          note(error, null, null);
         }
       }
       for (const sub of this.deps.store.activeSubs()) {
@@ -534,8 +545,9 @@ export class Supervisor {
     store.updateSub(threadId, { state: "stopped" });
     store.addEvent("subagent-gone", sub.agent_id, { threadId, reason });
     const word = GONE_WORDS[reason] ?? reason;
-    const text = [`[${subHeader(sub)} · ${reason}]`, `Its T3 thread is ${word}, so Crew marked this sub-agent stopped and no longer follows it. If its work is not finished, start a new sub-agent.`].join("\n");
-    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, gone: reason }, summary: `sub-agent ${threadId} «${sub.title}»: ${reason}, marked stopped` });
+    const advice = sub.linked ? `Its T3 thread is ${word}, so Crew marked it stopped and no longer follows it.` : `Its T3 thread is ${word}, so Crew marked this sub-agent stopped and no longer follows it. If its work is not finished, start a new sub-agent.`;
+    const text = [`[${subHeader(sub)} · ${reason}]`, advice].join("\n");
+    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, gone: reason }, summary: `${kindOf(sub)} ${threadId} «${sub.title}»: ${reason}, marked stopped` });
     this.pushAgent(sub.agent_id);
     return true;
   }
@@ -546,22 +558,23 @@ export class Supervisor {
     if (!sub || sub.state !== "active") return;
     const watch = readWatch(sub);
     if (run.status === "completed" || run.status === "failed") {
-      const text = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
+      const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
+      const text = sub.linked ? clipLinked(final, threadId) : final;
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,
         last_run_status: run.status,
-        ...(text ? { activity_text: activityLine(text), activity_at: run.completedAt } : {}),
+        ...(final ? { activity_text: activityLine(final), activity_at: run.completedAt } : {}),
         watchdog_json: JSON.stringify({ ...watch, resumes: 0 }),
       });
       const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId;
       const note = finish ? "\n(Background job: Crew marked it done and archived its thread.)" : "";
       store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status });
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId }, summary: `sub-agent ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(text || "(no text)")}` });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(final || "(no text)")}` });
       if (finish) await this.deps.subs!.finishBackground!(threadId);
       return;
     }
-    if (run.status === "interrupted") {
+    if (run.status === "interrupted" && !sub.linked) {
       await this.handleInterruptedSub(sub, run);
       return;
     }
@@ -630,7 +643,7 @@ export class Supervisor {
       const sub = store.sub(threadId);
       if (!sub) return;
       const text = [`[${subHeader(sub)} · blocked on a T3 prompt]`, `Kind: ${request.kind}`, `Payload: ${summarise(request.payload)}`, `It waits in T3 until someone answers: ${sub.link}`].join("\n");
-      const result = await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, requestId: request.id }, summary: `sub-agent ${threadId} «${sub.title}» is blocked on a T3 prompt (${request.kind})` });
+      const result = await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, requestId: request.id }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» is blocked on a T3 prompt (${request.kind})` });
       if (result.ok) {
         store.markProcessed(key, threadId);
         store.addEvent("forward-request", sub.agent_id, { threadId, requestId: request.id, kind: request.kind });
@@ -678,6 +691,7 @@ export class Supervisor {
       link: sub.link,
       branch: sub.branch,
       task: sub.task,
+      ...(sub.linked ? { linked: true } : {}),
     }));
   }
 

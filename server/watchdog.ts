@@ -12,6 +12,7 @@ export const STUCK_MS = 40 * 60 * 1000;
 export const IDLE_MS = 60 * 60 * 1000;
 export const BACKOFF_MS = [3 * 60 * 60 * 1000, 12 * 60 * 60 * 1000, 24 * 60 * 60 * 1000];
 export const CLI_ERROR_WINDOW_MS = 60 * 60 * 1000;
+export const LINKED_INTERRUPTED_MS = 10 * 60 * 1000;
 
 export type Finding = { agentId: string | null; threadId: string | null; kind: string; text: string };
 
@@ -119,18 +120,22 @@ export class Watchdog {
     const findings: Finding[] = [];
     const watch = readWatch(sub);
     const header = subHeader(sub);
-    if (latest.status === "interrupted" && watch.resumedRun !== latest.runId) {
+    if (latest.status === "interrupted" && watch.resumedRun !== latest.runId && !sub.linked) {
       const resumed = await this.deps.supervisor.handleInterruptedSub(sub, latest);
       if (resumed) findings.push({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "resumed", text: `${header}: resumed after an interrupted run` });
       return findings;
     }
     const present = new Map<string, string>();
+    const endedAgo = latest.completedAt ? now - Date.parse(latest.completedAt) : null;
     if (latest.status === "failed") {
-      present.set("failed", `${header}: its last run failed${latest.completedAt ? ` ${ago(now - Date.parse(latest.completedAt))} ago` : ""}. Look at it (crew sub show) and nudge it, restart the work or close it.`);
+      const advice = sub.linked ? "Crew does not restart threads it did not start; look at it with crew sub show." : "Look at it (crew sub show) and nudge it, restart the work or close it.";
+      present.set("failed", `${header}: its last run failed${endedAgo !== null ? ` ${ago(endedAgo)} ago` : ""}. ${advice}`);
     } else if (!isTerminal(latest.status)) {
       const activity = t3.lastActivity(sub.thread_id);
       const since = Math.max(Date.parse(latest.requestedAt), activity ? Date.parse(activity.at) : 0);
       if (now - since >= STUCK_MS) present.set("stuck", `${header}: its run is active but it has written nothing for ${ago(now - since)}. It may be stuck; check it with crew sub show.`);
+    } else if (sub.linked) {
+      if (latest.status === "interrupted" && endedAgo !== null && endedAgo >= LINKED_INTERRUPTED_MS) present.set("interrupted", `${header}: its last run was interrupted ${ago(endedAgo)} ago and nothing has resumed it. Crew does not resume threads it did not start.`);
     } else if (latest.completedAt && now - Date.parse(latest.completedAt) >= IDLE_MS) {
       present.set("idle", `${header}: idle for ${ago(now - Date.parse(latest.completedAt))} and not marked done. Nudge it, close it (crew sub done), or leave it if it waits for Andrei.`);
     }

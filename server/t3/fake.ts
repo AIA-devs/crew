@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { LaunchedThread, StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink } from "./types.ts";
 
-type FakeThread = T3Thread & { projectRoot: string };
+type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: "reasoning" | "assistant"; text: string; at: string };
@@ -53,7 +53,7 @@ export class FakeT3 implements T3 {
   }
 
   private threadView(thread: FakeThread): T3Thread {
-    const { projectRoot: _root, ...view } = thread;
+    const { projectRoot: _root, launchedBy: _launcher, parentThreadId: _parent, ...view } = thread;
     return { ...view };
   }
 
@@ -69,6 +69,14 @@ export class FakeT3 implements T3 {
       .filter((t) => t.projectRoot === query.projectRoot && t.title === query.title && t.createdAt >= query.since && !t.deletedAt)
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
     return found ? this.threadView(found) : null;
+  }
+
+  launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[] {
+    this.readCheck();
+    return [...this.threads.values()]
+      .filter((t) => t.projectRoot === query.projectRoot && t.createdAt >= query.since && !t.archivedAt && !t.deletedAt && !t.parentThreadId && t.launchedBy)
+      .sort((a, b) => (a.createdAt === b.createdAt ? (a.threadId < b.threadId ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
+      .map((t) => ({ ...this.threadView(t), launcherThreadId: t.launchedBy! }));
   }
 
   runs(threadId: string, afterOrdinal = 0): T3Run[] {
@@ -287,7 +295,7 @@ export class FakeT3 implements T3 {
     this.timers.clear();
   }
 
-  createThread(opts: { title: string; projectRoot?: string; model?: string; branch?: string | null; worktreePath?: string | null; threadId?: string }): string {
+  createThread(opts: { title: string; projectRoot?: string; model?: string; branch?: string | null; worktreePath?: string | null; threadId?: string; launchedBy?: string | null; parentThreadId?: string | null }): string {
     const threadId = opts.threadId ?? randomUUID();
     const projectRoot = opts.projectRoot ?? "/fake/project";
     this.threads.set(threadId, {
@@ -304,6 +312,8 @@ export class FakeT3 implements T3 {
       settled: null,
       limitAutoResume: false,
       projectRoot,
+      launchedBy: opts.launchedBy ?? null,
+      parentThreadId: opts.parentThreadId ?? null,
     });
     this.runList.set(threadId, []);
     this.messageList.set(threadId, []);

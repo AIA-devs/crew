@@ -20,6 +20,9 @@ const HELP = `crew: talk to Crew from a super agent thread
   crew sub list                           your sub-agents: id, state, run status, last activity, title
   crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
   crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped
+  crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]
+                                          follow a thread started outside Crew: listed as linked, its turn
+                                          ends come back as [Linked thread …] events; Crew never writes to it
   crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
   crew model opus|fable                   model for your future contexts
   crew reset --reason <text>              drop a context that has gone wrong, after this turn
@@ -212,6 +215,12 @@ async function sub(args: string[]): Promise<string> {
       const count = flag(parsed, "messages");
       return call("sub/show", { id, messages: count ? Number(count) : 6 });
     }
+    case "link": {
+      const parsed = parse(rest, ["task", "title"]);
+      const thread = parsed.positional[0];
+      if (!thread) throw new CliError("usage: crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]");
+      return call("sub/link", { thread, task: flag(parsed, "task") ?? null, title: flag(parsed, "title") ?? null });
+    }
     case "done":
     case "stop": {
       const id = rest[0];
@@ -219,7 +228,7 @@ async function sub(args: string[]): Promise<string> {
       return call(`sub/${action}`, { id });
     }
     default:
-      throw new CliError("usage: crew sub start|send|list|show|done|stop (crew --help)");
+      throw new CliError("usage: crew sub start|send|list|show|link|done|stop (crew --help)");
   }
 }
 

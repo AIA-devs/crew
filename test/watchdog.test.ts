@@ -86,6 +86,36 @@ describe("watchdog", () => {
     assert.match(watchdogMessages(app, alpha)[0]!, /«Ждёт»: idle for 61 min and not marked done/);
   });
 
+  test("a linked thread is never resumed or reported idle; a failed or long-interrupted run of it is reported", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const link = (title: string) => {
+      const id = app.fake.createThread({ title, projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
+      app.subs.link("alpha", id);
+      return id;
+    };
+    const waiting = link("vw-1 · Ждёт Андрея");
+    const broken = link("vw-2 · Падает");
+    const cut = link("vw-3 · Прервали");
+    for (const id of [waiting, broken, cut]) await app.fake.send(id, "/ticket");
+    app.fake.reply(waiting, "Жду ок на спек");
+    app.fake.reply(broken, null, "failed");
+    app.fake.interrupt(cut);
+    await app.supervisor.poll();
+    while (app.fake.activeRun(alpha)) {
+      app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+    }
+    app.clock.advance(9 * MIN);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["failed", broken]]);
+    app.clock.advance(61 * MIN);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["interrupted", cut]]);
+    const sent = watchdogMessages(app, alpha);
+    assert.match(sent[0]!, new RegExp(`^\\[Watchdog\\]\\n- Linked thread ${broken} «vw-2 · Падает»: its last run failed 9 min ago\\. Crew does not restart threads it did not start`));
+    assert.deepEqual(userMessages(app, cut), ["/ticket"]);
+    assert.ok(!sent.join("\n").includes(waiting));
+  });
+
   test("a failed last run is reported to the super agent", async () => {
     app = makeApp();
     const { alpha } = await boot(app);

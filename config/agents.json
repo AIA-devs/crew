@@ -25,7 +25,8 @@
     "connectors": [
       "Slack",
       "Figma"
-    ]
+    ],
+    "linkLaunched": true
   },
   {
     "id": "yourproblemsuka",

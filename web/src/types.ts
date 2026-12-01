@@ -10,6 +10,7 @@ export type SubView = {
   link: string;
   branch: string | null;
   task?: string | null;
+  linked?: boolean;
 };
 
 export type AgentView = {

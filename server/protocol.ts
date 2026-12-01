@@ -1,3 +1,13 @@
+export const LINKED_TEXT_MAX = 3000;
+const LINKED_HEAD = 1000;
+const LINKED_TAIL = 1800;
+
+export function clipLinked(text: string, threadId: string): string {
+  if (text.length <= LINKED_TEXT_MAX) return text;
+  const cutCount = text.length - LINKED_HEAD - LINKED_TAIL;
+  return `${text.slice(0, LINKED_HEAD)}\n\n[… ${cutCount} characters cut here; the whole text: crew sub show ${threadId} …]\n\n${text.slice(-LINKED_TAIL)}`;
+}
+
 export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer"]);
 
@@ -58,7 +68,7 @@ export function inQuietHours(date: Date, quietHours: string, timeZone: string): 
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
-const STAMPED_HEADER = /^\[(Andrei · [^\n]*|Sub-agent [^\n]*|Watchdog[^\n]*)\]$/;
+const STAMPED_HEADER = /^\[(Andrei · [^\n]*|Sub-agent [^\n]*|Linked thread [^\n]*|Watchdog[^\n]*)\]$/;
 
 export function stampHeader(text: string, stamp: string): string {
   const newline = text.indexOf("\n");

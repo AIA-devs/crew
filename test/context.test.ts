@@ -105,6 +105,7 @@ describe("protocol helpers", () => {
     assert.equal(stampHeader("[Andrei · text]\nпривет", stamp), "[Andrei · text · Tue 2026-12-01 09:14]\nпривет");
     assert.equal(stampHeader("[Andrei · answer · question q12 · task «Рассылка»]\nДа", stamp), "[Andrei · answer · question q12 · task «Рассылка» · Tue 2026-12-01 09:14]\nДа");
     assert.equal(stampHeader("[Sub-agent t1 «T» · turn ended · completed]\nok", stamp), "[Sub-agent t1 «T» · turn ended · completed · Tue 2026-12-01 09:14]\nok");
+    assert.equal(stampHeader("[Linked thread t2 «vw-1 · T» · turn ended · completed]\nok", stamp), "[Linked thread t2 «vw-1 · T» · turn ended · completed · Tue 2026-12-01 09:14]\nok");
     assert.equal(stampHeader("[Watchdog]\n- x", stamp), "[Watchdog · Tue 2026-12-01 09:14]\n- x");
     assert.equal(stampHeader("[Andrei · call ended]", stamp), "[Andrei · call ended · Tue 2026-12-01 09:14]");
     const once = stampHeader("[Andrei · text]\nx", stamp);

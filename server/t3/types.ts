@@ -19,6 +19,8 @@ export type T3Thread = {
   limitAutoResume: boolean;
 };
 
+export type LaunchedThread = T3Thread & { launcherThreadId: string };
+
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
 export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; effort?: string; worktreeBase?: string; branch?: string };
@@ -57,6 +59,7 @@ export interface T3 {
   runUserText(runId: string): string | null;
   runActivity(runId: string): { at: string; text: string } | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
+  launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   link(threadId: string): string;
   startThread(input: StartInput): Promise<StartResult>;
   send(threadId: string, message: string): Promise<{ runId: string; delivery: string }>;

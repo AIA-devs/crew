@@ -33,7 +33,7 @@ type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
 
-const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog)\b/i;
+const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -180,17 +180,21 @@ export class Api {
         const rows = deps.subs.listed(agentId);
         return { text: rows.length > 0 ? rows.map((row) => this.subLine(row)).join("\n") : "no sub-agents", subagents: rows.map((row) => this.subJson(row)) };
       },
+      "sub/link": (agentId, body) => {
+        const row = deps.subs.link(agentId, str(body.thread), { task: body.task ? str(body.task) : null, title: body.title ? str(body.title) : null });
+        return { text: `${row.thread_id} linked «${row.title}» · task ${row.task ?? "-"} · ${deps.subs.statusOf(row)}`, id: row.thread_id, title: row.title, task: row.task };
+      },
       "sub/show": (agentId, body) => {
         const shown = deps.subs.show(agentId, str(body.id), Number(body.messages ?? 6));
         return { text: shown.text, id: shown.sub.thread_id };
       },
       "sub/done": (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "done");
-        return { text: `${row.thread_id} marked done`, id: row.thread_id };
+        return { text: `${row.thread_id} marked done${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
       },
       "sub/stop": (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "stopped");
-        return { text: `${row.thread_id} marked stopped`, id: row.thread_id };
+        return { text: `${row.thread_id} marked stopped${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
       },
       model: (agentId, body) => {
         const slug = deps.agents.setModel(agentId, str(body.model));
@@ -212,14 +216,14 @@ export class Api {
   }
 
   private subJson(row: SubRow): Record<string, unknown> {
-    return { id: row.thread_id, title: row.title, state: row.state, status: this.deps.subs.statusOf(row), runStatus: row.last_run_status, activity: row.activity_text, activityAt: row.activity_at, link: row.link, branch: row.branch, task: row.task };
+    return { id: row.thread_id, title: row.title, state: row.state, status: this.deps.subs.statusOf(row), runStatus: row.last_run_status, activity: row.activity_text, activityAt: row.activity_at, link: row.link, branch: row.branch, task: row.task, linked: row.linked === 1 };
   }
 
   private subLine(row: SubRow): string {
     const now = this.deps.clock();
     const activity = row.activity_text ? ` "${short(row.activity_text, 60)}"` : "";
     const status = row.state === "active" || row.state === "queued" ? this.deps.subs.statusOf(row) : (row.last_run_status ?? "-");
-    return `${row.thread_id} · ${row.state} · ${status} · task ${row.task ?? "-"} · last ${ago(row.activity_at ?? row.updated_at, now)}${activity} · «${row.title}»`;
+    return `${row.thread_id} · ${row.state}${row.linked ? " · linked" : ""} · ${status} · task ${row.task ?? "-"} · last ${ago(row.activity_at ?? row.updated_at, now)}${activity} · «${row.title}»`;
   }
 
   private status(agentId: string): Result {
@@ -451,6 +455,14 @@ export class Api {
           if (str(body.state) === "done" || str(body.state) === "stopped") {
             for (const run of fake.runs(threadId)) deps.store.markProcessed(run.runId, threadId);
           }
+          result = { threadId, link: fake.link(threadId) };
+          break;
+        }
+        case "launch": {
+          const agent = deps.agents.config(agentId);
+          const threadId = fake.createThread({ title: str(body.title) || "vw-1 · Тестовый тикет", projectRoot: agent.projectRoot, launchedBy: str(body.launchedBy) || "fake-orchestrator" });
+          await fake.send(threadId, str(body.brief) || "/ticket https://example.invalid/issues/1 lead");
+          if (body.activity) fake.narrate(threadId, str(body.activity));
           result = { threadId, link: fake.link(threadId) };
           break;
         }

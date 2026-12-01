@@ -330,3 +330,93 @@ describe("supervisor", () => {
     assert.equal(view.model, "claude-opus-5-5");
   });
 });
+
+describe("threads another thread launches (linked)", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const LINK_ALPHA = (defaults: Record<string, unknown>[]) => defaults.map((agent) => (agent.id === "alpha" ? { ...agent, linkLaunched: true } : agent));
+
+  function linkedEvents(app: TestApp, thread: string, lead: string): string[] {
+    return sentTo(app, thread).filter((m) => m.startsWith(`[Linked thread ${lead}`));
+  }
+
+  test("a lead the orchestrator launches is followed: listed as linked, its turn ends reach the super agent, and Crew never writes to it or resumes it", async () => {
+    app = makeApp({ agents: LINK_ALPHA });
+    const { alpha } = await boot(app);
+    const root = app.agents.config("alpha").projectRoot;
+    const lead = app.fake.createThread({ title: "vw-311 · Turn by turn", projectRoot: root, launchedBy: "orchestrator" });
+    await app.fake.send(lead, "/ticket https://github.com/o/r/issues/311 lead");
+    const plain = app.fake.createThread({ title: "Started by hand", projectRoot: root });
+    await app.fake.send(plain, "hello");
+    const elsewhere = app.fake.createThread({ title: "bw-1 · Other area", projectRoot: app.agents.config("beta").projectRoot, launchedBy: "orchestrator" });
+    await app.fake.send(elsewhere, "/ticket");
+    await app.supervisor.poll();
+
+    const row = app.store.sub(lead)!;
+    assert.deepEqual([row.agent_id, row.state, row.linked, row.task, row.title], ["alpha", "active", 1, "vw-311", "vw-311 · Turn by turn"]);
+    assert.equal(app.store.sub(plain), null);
+    assert.equal(app.store.sub(elsewhere), null);
+    assert.ok(notices(app, "alpha").includes("Following “vw-311 · Turn by turn”, started outside Crew"));
+    assert.deepEqual(linkedEvents(app, alpha, lead), []);
+    const view = app.supervisor.agentView("alpha");
+    assert.equal(view.status, "working");
+    assert.deepEqual(view.subagents.map((s) => [s.id, s.linked]), [[lead, true]]);
+    assert.match(app.subs.bootstrapLines("alpha")[0]!, new RegExp(`^${lead} · vw-311 · Turn by turn · active · linked · running · task vw-311 · `));
+
+    app.fake.reply(lead, "vw-311: спек готов, нужен ок и 2 вопроса");
+    await app.supervisor.poll();
+    assert.deepEqual(linkedEvents(app, alpha, lead), [`[Linked thread ${lead} «vw-311 · Turn by turn» · turn ended · completed]\nvw-311: спек готов, нужен ок и 2 вопроса`]);
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "vw-311: спек готов, нужен ок и 2 вопроса");
+    app.fake.reply(alpha, "[[topic: vw-311]]\nПо спеку нужна твоя помощь");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").status, "idle");
+
+    await assert.rejects(app.subs.send("alpha", lead, "Делай"), /linked thread: Crew only follows it/);
+    assert.deepEqual(userMessages(app, lead), ["/ticket https://github.com/o/r/issues/311 lead"]);
+
+    await app.fake.send(lead, "Andrei, relayed by the orchestrator: ок");
+    app.fake.interrupt(lead);
+    await app.supervisor.poll();
+    await app.watchdog.pass();
+    assert.equal(userMessages(app, lead).filter((text) => text === RESUME_TEXT).length, 0);
+    assert.deepEqual(linkedEvents(app, alpha, lead).length, 1);
+  });
+
+  test("a lead found after its turn ended is announced once with its last final text; older turns, settled, old and unlinked agents' threads are left out", async () => {
+    app = makeApp({ agents: LINK_ALPHA });
+    const { alpha } = await boot(app);
+    const root = app.agents.config("alpha").projectRoot;
+    const old = app.fake.createThread({ title: "vw-1 · Old", projectRoot: root, launchedBy: "orchestrator" });
+    await app.fake.send(old, "/ticket");
+    app.fake.reply(old, "старое");
+    app.clock.advance(25 * 60 * 60_000);
+    const lead = app.fake.createThread({ title: "bw-3096 · Gallery dots", projectRoot: root, launchedBy: "orchestrator" });
+    await app.fake.send(lead, "/ticket");
+    app.fake.reply(lead, "Карта кода готова.");
+    await app.fake.send(lead, "дальше");
+    const closing = `${"Спек: ".padEnd(5000, "x")}\nЖду ок Андрея на спек и 2 вопроса.`;
+    app.fake.reply(lead, closing);
+    const done = app.fake.createThread({ title: "web-87 · Done", projectRoot: root, launchedBy: "orchestrator" });
+    await app.fake.send(done, "/ticket");
+    await app.fake.settle(done, app.fake.reply(done, "слито"));
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+
+    assert.equal(app.store.sub(old), null);
+    assert.equal(app.store.sub(done), null);
+    const events = linkedEvents(app, alpha, lead);
+    assert.equal(events.length, 1);
+    const [head, ...rest] = events[0]!.split("\n");
+    assert.equal(head, `[Linked thread ${lead} «bw-3096 · Gallery dots» · linked · last turn ended · completed]`);
+    const body = rest.join("\n");
+    assert.ok(body.startsWith("Спек: xxx"));
+    assert.ok(body.includes(`[… ${closing.length - 2800} characters cut here; the whole text: crew sub show ${lead} …]`));
+    assert.ok(body.endsWith("Жду ок Андрея на спек и 2 вопроса.\n(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)"));
+    assert.ok(!body.includes("Карта кода готова."));
+    assert.equal(app.store.sub(lead)!.task, "bw-3096");
+    assert.ok(app.store.events("forwarded").some((e) => (e.detail as { line: string }).line.startsWith(`linked thread ${lead} «bw-3096 · Gallery dots», last turn (completed): Спек:`)));
+  });
+});
