@@ -159,6 +159,7 @@ public enum ClientFrame: Hashable, Sendable {
     case callEnd(callId: String)
     case callUtterance(callId: String, mime: String)
     case callBargeIn(callId: String)
+    case callDiag(agentId: String, callId: String, event: String, detail: String)
     case read(agentId: String)
     case pong
     case agentVoice(agentId: String, voiceId: String)
@@ -209,6 +210,8 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
         case .callBargeIn(let callId):
             return ["t": "call.bargein", "callId": .string(callId)]
+        case .callDiag(let agentId, let callId, let event, let detail):
+            return ["t": "call.diag", "agentId": .string(agentId), "callId": .string(callId), "event": .string(event), "detail": .string(detail)]
         case .read(let agentId):
             return ["t": "read", "agentId": .string(agentId)]
         case .pong:

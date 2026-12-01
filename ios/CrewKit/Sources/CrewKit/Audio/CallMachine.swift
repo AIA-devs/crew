@@ -1,0 +1,565 @@
+import Foundation
+
+public enum MicState: String, Hashable, Sendable {
+    case starting
+    case on
+    case error
+}
+
+public enum MicProblem: String, Hashable, Sendable {
+    case denied
+    case noAudio
+    case interrupted
+    case unavailable
+
+    public var title: String {
+        switch self {
+        case .denied: return "No microphone access"
+        case .noAudio: return "The microphone gives no sound"
+        case .interrupted: return "Audio was interrupted"
+        case .unavailable: return "The microphone is unavailable"
+        }
+    }
+
+    public func body(agentName: String) -> String {
+        switch self {
+        case .denied: return "Turn it on in Settings → Crew → Microphone"
+        case .noAudio: return "Check it isn’t muted. Until then \(agentName) can’t hear you."
+        case .interrupted: return "Another call or app took the audio. Until then \(agentName) can’t hear you."
+        case .unavailable: return "Until then \(agentName) can’t hear you."
+        }
+    }
+
+    public var opensSettings: Bool { self == .denied }
+}
+
+public struct CallSession: Hashable, Sendable {
+    public var agentId: String
+    public var callId: String?
+    public var muted: Bool
+    public var mic: MicState
+    public var micProblem: MicProblem?
+    public var micNote: String?
+    public var since: Date
+    public var queued: Int
+    public var unspoken: [Int]
+    public var speaking: Bool
+
+    public init(agentId: String, callId: String?, since: Date) {
+        self.agentId = agentId
+        self.callId = callId
+        self.muted = false
+        self.mic = .starting
+        self.micProblem = nil
+        self.micNote = nil
+        self.since = since
+        self.queued = 0
+        self.unspoken = []
+        self.speaking = false
+    }
+}
+
+public enum CallEffect: Hashable, Sendable {
+    case send(ClientFrame, Data?)
+    case sendVoice(agentId: String, mime: String, data: Data)
+    case openMic(token: Int)
+    case closeMic
+    case setMuted(Bool)
+    case stopPlayback
+    case play(CallAudioHeader, Data, greeting: Bool)
+    case toast(String)
+    case endTone
+}
+
+public enum CallStagePhase: String, Hashable, Sendable {
+    case offline
+    case connecting
+    case listening
+    case thinking
+    case speaking
+    case muted
+    case noMicrophone
+
+    public var label: String {
+        switch self {
+        case .offline: return "offline"
+        case .connecting: return "connecting…"
+        case .listening: return "listening"
+        case .thinking: return "thinking"
+        case .speaking: return "speaking"
+        case .muted: return "muted"
+        case .noMicrophone: return "no microphone"
+        }
+    }
+
+    public static func of(_ session: CallSession, phase: CallPhase?, offline: Bool) -> CallStagePhase {
+        if offline { return .offline }
+        if session.callId == nil { return .connecting }
+        if session.mic == .error { return .noMicrophone }
+        let agent: CallStagePhase
+        if session.speaking {
+            agent = .speaking
+        } else if phase == .thinking {
+            agent = .thinking
+        } else if phase == .speaking {
+            agent = .speaking
+        } else {
+            agent = .listening
+        }
+        if session.muted && agent == .listening { return .muted }
+        return agent
+    }
+
+    public static func subtitle(_ session: CallSession) -> String {
+        if session.micProblem != nil { return "" }
+        if session.mic == .starting { return session.micNote ?? "Turning on the microphone…" }
+        if session.muted { return "Your microphone is off" }
+        return ""
+    }
+}
+
+public struct CallMachine: Sendable {
+    public static let maxQueued = 6
+    public static let connectTimeout: TimeInterval = 15
+    public static let reconnectGrace: TimeInterval = 15
+    public static let abandonWindow: TimeInterval = 30
+
+    public private(set) var session: CallSession?
+    public private(set) var connected: Bool = false
+    public private(set) var calls: [String: CallView] = [:]
+    public private(set) var phases: [String: CallPhase] = [:]
+    public private(set) var micToken: Int = 0
+    public var client: String = "ios"
+
+    private var startClientId: String?
+    private var connectDeadline: Date?
+    private var abandoned: (agentId: String, at: Date)?
+    private var abandonedStarts: Set<String> = []
+    private var pendingEnds: Set<String> = []
+    private var endsSent: Set<String> = []
+    private var greetingOpen: Bool = false
+    private var greetingPlayed: Bool = false
+    private var reconnectedAt: Date?
+    private var dropped: Bool = false
+    private var seenLines: Int = 0
+    private var spokenAudio: Int = 0
+    private var buffered: [Data] = []
+    private var effects: [CallEffect] = []
+
+    public init() {}
+
+    public var phase: CallPhase? {
+        session?.callId.flatMap { phases[$0] }
+    }
+
+    public var ringing: [CallView] {
+        calls.values.filter { $0.status == .ringing && $0.direction == .outgoing }.sorted { $0.startedAt < $1.startedAt }
+    }
+
+    public func liveCall(agentId: String) -> CallView? {
+        calls.values.first { $0.agentId == agentId && ($0.status == .active || $0.status == .ringing) }
+    }
+
+    public mutating func start(agentId: String, clientId: String = ClientID.make(), now: Date) -> [CallEffect] {
+        run {
+            guard $0.session == nil else { return }
+            guard $0.connected else {
+                $0.effects.append(.toast("No connection to the server, the call didn’t start"))
+                return
+            }
+            $0.send(.callStart(agentId: agentId, clientId: clientId))
+            $0.startClientId = clientId
+            $0.begin(agentId: agentId, callId: nil, now: now)
+            $0.connectDeadline = now.addingTimeInterval(CallMachine.connectTimeout)
+        }
+    }
+
+    public mutating func accept(_ call: CallView, now: Date) -> [CallEffect] {
+        run {
+            guard $0.session == nil else { return }
+            guard $0.connected else {
+                $0.effects.append(.toast("No connection to the server"))
+                return
+            }
+            $0.send(.callAccept(callId: call.id))
+            $0.begin(agentId: call.agentId, callId: call.id, now: now)
+        }
+    }
+
+    public mutating func rejoin(_ call: CallView, now: Date) -> [CallEffect] {
+        run {
+            guard $0.session == nil else { return }
+            $0.send(.callAccept(callId: call.id))
+            $0.begin(agentId: call.agentId, callId: call.id, now: now)
+        }
+    }
+
+    public mutating func decline(_ call: CallView) -> [CallEffect] {
+        run { $0.send(.callDecline(callId: call.id)) }
+    }
+
+    public mutating func endRemote(_ call: CallView) -> [CallEffect] {
+        run { $0.sendEnd(call.id) }
+    }
+
+    public mutating func hangUp(now: Date) -> [CallEffect] {
+        run {
+            guard let session = $0.session else { return }
+            let phrases = $0.buffered
+            if let callId = session.callId {
+                $0.sendEnd(callId)
+            } else {
+                $0.abandon(now: now)
+            }
+            $0.teardown()
+            if !phrases.isEmpty, let joined = Wav.join(phrases) {
+                $0.effects.append(.sendVoice(agentId: session.agentId, mime: Wav.mime, data: joined))
+                $0.effects.append(.toast("What you said offline will be sent as a message"))
+            }
+        }
+    }
+
+    public mutating func release(callId: String? = nil) -> [CallEffect] {
+        run { $0.releaseSession(callId: callId) }
+    }
+
+    public mutating func toggleMute() -> [CallEffect] {
+        run {
+            guard let session = $0.session else { return }
+            let muted = !session.muted
+            $0.effects.append(.setMuted(muted))
+            $0.session?.muted = muted
+        }
+    }
+
+    public mutating func micOpened(token: Int) -> [CallEffect] {
+        run {
+            guard token == $0.micToken, let session = $0.session else {
+                $0.effects.append(.closeMic)
+                return
+            }
+            $0.session?.mic = .on
+            $0.session?.micProblem = nil
+            $0.session?.micNote = nil
+            if session.muted { $0.effects.append(.setMuted(true)) }
+        }
+    }
+
+    public mutating func micFailed(token: Int, problem: MicProblem) -> [CallEffect] {
+        run {
+            guard token == $0.micToken, $0.session != nil else { return }
+            $0.session?.mic = .error
+            $0.session?.micProblem = problem
+            $0.session?.micNote = nil
+        }
+    }
+
+    public mutating func micStalled(token: Int, note: String) -> [CallEffect] {
+        run {
+            guard token == $0.micToken, $0.session?.mic == .starting else { return }
+            $0.session?.micNote = note
+        }
+    }
+
+    public mutating func retryMic() -> [CallEffect] {
+        run {
+            guard $0.session?.mic == .error else { return }
+            $0.session?.mic = .starting
+            $0.session?.micProblem = nil
+            $0.session?.micNote = nil
+            $0.openMic()
+        }
+    }
+
+    public mutating func diag(_ event: String, _ detail: String) -> [CallEffect] {
+        run { $0.sendDiag(event, detail) }
+    }
+
+    public mutating func utterance(_ wav: Data) -> [CallEffect] {
+        run {
+            guard let session = $0.session, !session.muted else { return }
+            $0.greetingOpen = false
+            $0.buffered.append(wav)
+            if $0.buffered.count > CallMachine.maxQueued { $0.buffered.removeFirst() }
+            $0.flushUtterances()
+        }
+    }
+
+    public mutating func speechStarted(playing: Bool) -> [CallEffect] {
+        run {
+            guard let session = $0.session, let callId = session.callId, !session.muted else { return }
+            $0.greetingOpen = false
+            if playing || $0.phases[callId] == .speaking {
+                $0.effects.append(.stopPlayback)
+                if session.speaking { $0.session?.speaking = false }
+                $0.send(.callBargeIn(callId: callId))
+            }
+        }
+    }
+
+    public mutating func audio(_ header: CallAudioHeader, _ data: Data) -> [CallEffect] {
+        run {
+            guard let session = $0.session, session.callId == header.callId else { return }
+            if let kind = header.kind {
+                if kind != "filler" { $0.spokenAudio += 1 }
+            } else if $0.phases[header.callId] == .speaking {
+                $0.spokenAudio += 1
+            }
+            let greeting = header.kind.map { $0 == "greeting" } ?? $0.greetingOpen
+            if greeting { $0.greetingPlayed = true }
+            $0.effects.append(.play(header, data, greeting: greeting))
+            if header.kind != "filler" && !session.speaking { $0.session?.speaking = true }
+        }
+    }
+
+    public mutating func stopAudio(callId: String) -> [CallEffect] {
+        run {
+            guard let session = $0.session, session.callId == callId else { return }
+            $0.effects.append(.stopPlayback)
+            if session.speaking { $0.session?.speaking = false }
+        }
+    }
+
+    public mutating func playbackIdle() -> [CallEffect] {
+        run {
+            if $0.greetingPlayed { $0.greetingOpen = false }
+            if $0.session?.speaking == true { $0.session?.speaking = false }
+        }
+    }
+
+    public mutating func moved(callId: String) -> [CallEffect] {
+        run {
+            guard $0.session?.callId == callId else { return }
+            $0.releaseSession(callId: nil)
+            $0.effects.append(.toast("The call continues on another device"))
+        }
+    }
+
+    public mutating func connection(_ status: ConnectionStatus) -> [CallEffect] {
+        run {
+            $0.connected = status == .open
+            if $0.session != nil && !$0.connected { $0.dropped = true }
+        }
+    }
+
+    public mutating func tick(now: Date) -> [CallEffect] {
+        run {
+            guard let deadline = $0.connectDeadline, now >= deadline else { return }
+            $0.connectDeadline = nil
+            guard let session = $0.session, session.callId == nil else { return }
+            $0.effects.append(.toast("Couldn’t start the call"))
+            $0.abandon(now: now)
+            $0.teardown()
+        }
+    }
+
+    public mutating func receive(_ frame: ServerFrame, now: Date) -> [CallEffect] {
+        run {
+            switch frame {
+            case .snapshot(_, let lists):
+                let previous = $0.calls
+                var calls: [String: CallView] = [:]
+                for list in lists.values {
+                    for message in list.sorted(by: { $0.id < $1.id }) {
+                        if let call = message.call { calls[call.id] = call }
+                    }
+                }
+                $0.calls = calls
+                $0.phases = [:]
+                for call in calls.values.sorted(by: { $0.startedAt < $1.startedAt }) where previous[call.id]?.status != call.status {
+                    $0.onCall(call, now: now)
+                }
+                $0.onSnapshot(now: now)
+            case .message(let message):
+                if let call = message.call { $0.update(call, now: now) }
+            case .call(let call):
+                $0.update(call, now: now)
+            case .callPhase(let callId, let phase):
+                $0.phases[callId] = phase
+            case .ack(let clientId, let callId, let error):
+                $0.onAck(clientId: clientId, callId: callId, error: error)
+            case .callStopAudio(let callId):
+                $0.effects.append(contentsOf: $0.stopAudio(callId: callId))
+            case .callMoved(let callId):
+                $0.effects.append(contentsOf: $0.moved(callId: callId))
+            default:
+                break
+            }
+            if let callId = $0.session?.callId, let call = $0.calls[callId], call.transcript.count != $0.seenLines {
+                $0.trackTranscript(call)
+            }
+        }
+    }
+
+    private mutating func run(_ body: (inout CallMachine) -> Void) -> [CallEffect] {
+        let outer = effects
+        effects = []
+        body(&self)
+        let produced = effects
+        effects = outer
+        return produced
+    }
+
+    private mutating func send(_ frame: ClientFrame, _ binary: Data? = nil) {
+        guard connected else { return }
+        effects.append(.send(frame, binary))
+    }
+
+    private mutating func sendDiag(_ event: String, _ detail: String) {
+        guard let session else { return }
+        send(.callDiag(agentId: session.agentId, callId: session.callId ?? "", event: event, detail: detail))
+    }
+
+    private mutating func begin(agentId: String, callId: String?, now: Date) {
+        dropped = false
+        greetingOpen = callId == nil
+        greetingPlayed = false
+        seenLines = callId.flatMap { calls[$0]?.transcript.count } ?? 0
+        spokenAudio = 0
+        session = CallSession(agentId: agentId, callId: callId, since: now)
+        openMic()
+    }
+
+    private mutating func openMic() {
+        micToken += 1
+        sendDiag("browser", client)
+        effects.append(.openMic(token: micToken))
+    }
+
+    private mutating func releaseSession(callId: String?) {
+        guard let session, callId == nil || session.callId == callId else { return }
+        if let id = session.callId { pendingEnds.remove(id) }
+        teardown()
+    }
+
+    private mutating func sendEnd(_ callId: String) {
+        guard !endsSent.contains(callId) else { return }
+        endsSent.insert(callId)
+        if connected {
+            send(.callEnd(callId: callId))
+        } else {
+            pendingEnds.insert(callId)
+        }
+    }
+
+    private mutating func abandon(now: Date) {
+        guard let session else { return }
+        abandoned = (session.agentId, now)
+        if let startClientId { abandonedStarts.insert(startClientId) }
+    }
+
+    private mutating func link(_ callId: String) {
+        connectDeadline = nil
+        startClientId = nil
+        if let session, session.callId != callId { self.session?.callId = callId }
+        if let call = calls[callId] { trackTranscript(call) }
+        flushUtterances()
+    }
+
+    private mutating func onAck(clientId: String, callId: String?, error: String?) {
+        if abandonedStarts.remove(clientId) != nil {
+            if let callId, error == nil { sendEnd(callId) }
+            return
+        }
+        guard clientId == startClientId, let session else { return }
+        guard error == nil, let callId else {
+            startClientId = nil
+            if session.callId != nil { return }
+            effects.append(.toast(error.map { "Couldn’t start the call: \($0)" } ?? "Couldn’t start the call"))
+            teardown()
+            return
+        }
+        link(callId)
+    }
+
+    private mutating func flushUtterances() {
+        if let callId = session?.callId {
+            while let first = buffered.first, connected {
+                send(.callUtterance(callId: callId, mime: Wav.mime), first)
+                buffered.removeFirst()
+            }
+        }
+        if let session, session.queued != buffered.count { self.session?.queued = buffered.count }
+    }
+
+    private mutating func update(_ call: CallView, now: Date) {
+        let previous = calls[call.id]
+        calls[call.id] = call
+        if previous?.status != call.status { onCall(call, now: now) }
+    }
+
+    private mutating func onCall(_ call: CallView, now: Date) {
+        if let session, session.callId == nil, call.agentId == session.agentId, call.direction == .incoming, call.status == .active {
+            link(call.id)
+            return
+        }
+        if let session, session.callId == call.id {
+            if call.status != .active && call.status != .ringing {
+                let recent = reconnectedAt.map { now.timeIntervalSince($0) < CallMachine.reconnectGrace } ?? false
+                finishRemote(lost: dropped || recent)
+            }
+            return
+        }
+        if let abandoned, abandoned.agentId == call.agentId, call.direction == .incoming, call.status == .active, now.timeIntervalSince(abandoned.at) < CallMachine.abandonWindow {
+            self.abandoned = nil
+            sendEnd(call.id)
+        }
+    }
+
+    private mutating func onSnapshot(now: Date) {
+        if connected {
+            for callId in pendingEnds.sorted() {
+                send(.callEnd(callId: callId))
+                pendingEnds.remove(callId)
+            }
+        }
+        guard let callId = session?.callId else { return }
+        guard let call = calls[callId], call.status == .active || call.status == .ringing else {
+            finishRemote(lost: true)
+            return
+        }
+        reconnectedAt = now
+        dropped = false
+        send(.callAccept(callId: callId))
+        flushUtterances()
+    }
+
+    private mutating func finishRemote(lost: Bool) {
+        guard let session else { return }
+        let phrases = buffered
+        if let callId = session.callId { pendingEnds.remove(callId) }
+        teardown()
+        effects.append(.endTone)
+        if !phrases.isEmpty, let joined = Wav.join(phrases) {
+            effects.append(.sendVoice(agentId: session.agentId, mime: Wav.mime, data: joined))
+            effects.append(.toast(lost ? "The call dropped. What you said was sent as a message." : "Call ended. What you said was sent as a message."))
+            return
+        }
+        effects.append(.toast(lost ? "The call dropped" : "Call ended"))
+    }
+
+    private mutating func trackTranscript(_ call: CallView) {
+        guard session != nil else { return }
+        let lines = call.transcript
+        if seenLines > lines.count { seenLines = lines.count }
+        var silent: [Int] = []
+        for index in seenLines..<lines.count where lines[index].who == "agent" {
+            if spokenAudio == 0 { silent.append(index) }
+            spokenAudio = 0
+        }
+        seenLines = lines.count
+        if !silent.isEmpty { session?.unspoken.append(contentsOf: silent) }
+    }
+
+    private mutating func teardown() {
+        micToken += 1
+        connectDeadline = nil
+        startClientId = nil
+        effects.append(.closeMic)
+        effects.append(.stopPlayback)
+        buffered = []
+        greetingOpen = false
+        greetingPlayed = false
+        session = nil
+    }
+}
