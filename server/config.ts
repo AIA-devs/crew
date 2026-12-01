@@ -26,6 +26,7 @@ export type Config = {
   ttsModel: string;
   ttsFallbackModel: string;
   sttModel: string;
+  speechRate: number;
   pollMs: number;
   callPollMs: number;
   effortTurn: boolean;
@@ -68,6 +69,15 @@ function int(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
 }
 
+export const SPEECH_RATE_MIN = 1;
+export const SPEECH_RATE_MAX = 2;
+
+export function speechRate(value: string | undefined): number {
+  const parsed = value === undefined || value.trim() === "" ? NaN : Number(value);
+  if (!Number.isFinite(parsed)) return 1.5;
+  return Math.min(SPEECH_RATE_MAX, Math.max(SPEECH_RATE_MIN, parsed));
+}
+
 export function validTimeZone(zone: string | undefined): string | null {
   if (!zone || !zone.trim()) return null;
   try {
@@ -91,6 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
     ttsFallbackModel: env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
     sttModel: env.CREW_STT_MODEL || "scribe_v3",
+    speechRate: speechRate(env.CREW_SPEECH_RATE),
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),
     effortTurn: env.CREW_EFFORT_TURN !== "0",

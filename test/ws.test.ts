@@ -83,6 +83,7 @@ describe("WebSocket protocol", () => {
     const notice = snapshot.messages.alpha[0];
     assert.deepEqual(Object.keys(notice).sort(), ["agentId", "body", "createdAt", "id", "kind", "role", "topic"]);
     assert.equal(notice.kind, "notice");
+    assert.equal(snapshot.speechRate, 1.5);
   });
 
   test("send: Andrei's message is broadcast, routed with its header, and the reply arrives as a message", async () => {

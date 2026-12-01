@@ -25,6 +25,7 @@ describe("config", () => {
     assert.equal(cfg.ttsModel, "eleven_v4_turbo");
     assert.equal(cfg.ttsFallbackModel, "eleven_flash_v2_5");
     assert.equal(cfg.sttModel, "scribe_v3");
+    assert.equal(cfg.speechRate, 1.5);
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.callPollMs, 250);
     assert.equal(cfg.effortTurn, true);
@@ -50,6 +51,7 @@ describe("config", () => {
     assert.deepEqual([loadConfig({ CREW_CALL_POLL_MS: "100", CREW_EFFORT_TURN: "0" })].map((c) => [c.callPollMs, c.effortTurn])[0], [100, false]);
     const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
     assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
+    assert.deepEqual(["1.25", "1", "2", "0.5", "3", "fast", ""].map((value) => loadConfig({ CREW_SPEECH_RATE: value }).speechRate), [1.25, 1, 2, 1, 2, 1.5, 1.5]);
   });
 
   test("the repository's agents.json loads with identities resolved against the repo", () => {

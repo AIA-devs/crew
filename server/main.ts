@@ -248,6 +248,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       return typeof last?.body?.text === "string" ? last.body.text : null;
     },
     voiceFor: (agentId) => agents.voiceId(agentId),
+    speechRate: cfg.speechRate,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   };
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
@@ -286,6 +287,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     webVersion: () => webBundle(cfg.webDist),
     voices: () => voiceViews(voices),
+    speechRate: () => cfg.speechRate,
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
     deviceRegistered: () => push?.scheduleBadge(),
     now: () => clock().getTime(),

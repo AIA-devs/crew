@@ -5,6 +5,7 @@ import { EnergyDetector, frameDb } from "../web/src/audio/energy.ts";
 import { FramePace, PACE_WINDOW, SpeechPipeline, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
 import { echoGuard, setPlaying, setSounding, type EchoGuard } from "../web/src/audio/playback.ts";
 import { FRAME_SAMPLES, Segmenter, type SegmentEvent } from "../web/src/audio/segmenter.ts";
+import { clampSpeechRate, stretchChannels } from "../web/src/audio/stretch.ts";
 
 const OPTIONS = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 250, redemptionMs: 1100, preSpeechPadMs: 400, maxSpeechMs: 60_000 };
 
@@ -395,5 +396,88 @@ describe("call audio pipeline", () => {
     await feed(40, "quiet");
     assert.equal(pipeline.detector, "silero");
     assert.ok(pipeline.sileroMs <= 3);
+  });
+});
+
+function voiced(seconds: number, sampleRate: number, pitch = 140): Float32Array {
+  const samples = new Float32Array(Math.round(seconds * sampleRate));
+  for (let index = 0; index < samples.length; index += 1) {
+    const t = index / sampleRate;
+    samples[index] = 0.4 * Math.sin(2 * Math.PI * pitch * t) + 0.2 * Math.sin(2 * Math.PI * 2 * pitch * t + 0.5) + 0.1 * Math.sin(2 * Math.PI * 3 * pitch * t + 1);
+  }
+  return samples;
+}
+
+function pitchOf(samples: Float32Array, sampleRate: number): number {
+  const middle = samples.subarray(Math.floor(samples.length / 4), Math.floor((samples.length * 3) / 4));
+  const scores: number[] = [];
+  const first = Math.floor(sampleRate / 400);
+  for (let lag = first; lag <= Math.ceil(sampleRate / 60); lag += 1) {
+    let score = 0;
+    for (let index = 0; index + lag < middle.length; index += 1) score += middle[index]! * middle[index + lag]!;
+    scores.push(score / (middle.length - lag));
+  }
+  const top = Math.max(...scores);
+  for (let index = 1; index < scores.length - 1; index += 1) {
+    if (scores[index]! >= 0.9 * top && scores[index]! >= scores[index - 1]! && scores[index]! >= scores[index + 1]!) return sampleRate / (first + index);
+  }
+  return 0;
+}
+
+function largestStep(samples: Float32Array): number {
+  let step = 0;
+  for (let index = 1; index < samples.length; index += 1) step = Math.max(step, Math.abs(samples[index]! - samples[index - 1]!));
+  return step;
+}
+
+describe("call audio speech rate", () => {
+  test("the rate is clamped to 1–2 and anything else plays at 1", () => {
+    assert.deepEqual([1.5, 0.5, 3, Number.NaN, undefined, "1.5"].map(clampSpeechRate), [1.5, 1, 2, 1, 1, 1]);
+  });
+
+  test("at rate 1 the audio is left as it is", () => {
+    const channels = [voiced(0.5, 48_000)];
+    assert.equal(stretchChannels(channels, 48_000, 1), channels);
+  });
+
+  for (const sampleRate of [24_000, 44_100, 48_000]) {
+    test(`at ${sampleRate} Hz a 2 s phrase plays 1.5x faster at the same pitch`, () => {
+      const input = voiced(2, sampleRate);
+      const [output] = stretchChannels([input], sampleRate, 1.5);
+      assert.ok(Math.abs(output!.length / (input.length / 1.5) - 1) < 0.02, `length ${output!.length} for ${input.length}`);
+      assert.ok(Math.abs(pitchOf(output!, sampleRate) / pitchOf(input, sampleRate) - 1) < 0.02, `pitch ${pitchOf(output!, sampleRate)} vs ${pitchOf(input, sampleRate)}`);
+      assert.ok(largestStep(output!) <= largestStep(input) * 1.2);
+    });
+  }
+
+  test("streamed chunks stretched one by one join without clicks and keep the total rate", () => {
+    const sampleRate = 48_000;
+    const input = voiced(1.6, sampleRate, 110);
+    const sizes = [0.1, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25].map((seconds) => Math.round(seconds * sampleRate));
+    const pieces: Float32Array[] = [];
+    let at = 0;
+    for (const size of sizes) {
+      const chunk = input.slice(at, at + size);
+      const [out] = stretchChannels([chunk], sampleRate, 1.5);
+      assert.equal(out![0], chunk[0]);
+      assert.ok(Math.abs(out!.at(-1)! - chunk.at(-1)!) < 1e-6);
+      pieces.push(out!);
+      at += size;
+    }
+    const joined = new Float32Array(pieces.reduce((sum, piece) => sum + piece.length, 0));
+    let offset = 0;
+    for (const piece of pieces) {
+      joined.set(piece, offset);
+      offset += piece.length;
+    }
+    assert.ok(Math.abs(joined.length / (at / 1.5) - 1) < 0.05, `length ${joined.length} for ${at}`);
+    assert.ok(largestStep(joined) <= largestStep(input) * 1.2);
+    assert.ok(Math.abs(pitchOf(joined, sampleRate) / 110 - 1) < 0.02);
+  });
+
+  test("every channel is stretched the same way", () => {
+    const left = voiced(1, 44_100);
+    const [a, b] = stretchChannels([left, left.slice()], 44_100, 1.5);
+    assert.deepEqual(a, b);
   });
 });

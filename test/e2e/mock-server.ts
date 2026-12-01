@@ -272,7 +272,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents, messages: byAgent };
+  return { t: "snapshot", agents, messages: byAgent, speechRate: 1.5 };
 }
 
 function agentById(id: string): AgentView | undefined {

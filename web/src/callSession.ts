@@ -168,7 +168,7 @@ class CallSessions {
   private ensurePlayer(): Player {
     if (this.player) return this.player;
     try {
-      this.player = audio.createPlayer();
+      this.player = audio.createPlayer({ rate: () => client.getState().speechRate });
       this.player.onIdle(() => {
         if (this.greetingPlayed) this.greetingOpen = false;
         if (this.session?.speaking) this.patch({ speaking: false });

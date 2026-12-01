@@ -1,11 +1,22 @@
 import { sharedContext } from "./context.ts";
 import { tapPlayback } from "./level.ts";
 import { setPlaying, setSounding } from "./playback.ts";
+import { stretchBuffer } from "./stretch.ts";
 
 export type EnqueueOptions = { greeting?: boolean };
 export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void };
+export type PlayerOptions = { rate?: () => number };
 
-export function createPlayer(): Player {
+function faster(context: AudioContext, buffer: AudioBuffer, rate: number): AudioBuffer {
+  try {
+    return stretchBuffer(context, buffer, rate);
+  } catch (error) {
+    console.error("could not speed up audio", error);
+    return buffer;
+  }
+}
+
+export function createPlayer(options: PlayerOptions = {}): Player {
   const self = {};
   const idleListeners: (() => void)[] = [];
   const sources = new Set<AudioBufferSourceNode>();
@@ -90,7 +101,7 @@ export function createPlayer(): Player {
           const buffer = await decoded;
           pending -= 1;
           if (greeting) pendingQuiet -= 1;
-          if (mine === generation && buffer) play(context, buffer, greeting);
+          if (mine === generation && buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting);
           else settle();
         })
         .catch((error: unknown) => {

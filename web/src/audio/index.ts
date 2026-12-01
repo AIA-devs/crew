@@ -1,4 +1,5 @@
 import { prewarmCallAudio as prewarm, startCallAudio as startCapture, type CallAudio, type CallAudioOptions } from "./capture.ts";
+import { playClip as clip, type Clip } from "./clip.ts";
 import { unlockAudio as unlock } from "./context.ts";
 import { playbackLevel as level } from "./level.ts";
 import { createPlayer as player } from "./player.ts";
@@ -15,8 +16,12 @@ export function prewarmCallAudio(): Promise<void> {
   return prewarm();
 }
 
-export function createPlayer(): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
-  return player();
+export function createPlayer(opts: { rate?: () => number } = {}): { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; isPlaying(): boolean; onIdle(cb: () => void): void } {
+  return player(opts);
+}
+
+export function playClip(data: ArrayBuffer, rate: number, onEnded: () => void): Promise<Clip> {
+  return clip(data, rate, onEnded);
 }
 
 export function startVoiceMessage(opts: { onLevel?: (level: number) => void } = {}): Promise<{ stop(): Promise<{ data: ArrayBuffer; mime: string }>; cancel(): void }> {

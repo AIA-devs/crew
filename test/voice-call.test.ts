@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
-import { CallManager, type CallView } from "../server/voice/call.ts";
+import { CallManager, estimateMs, type CallView } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 
 type Entry =
@@ -27,6 +27,7 @@ type Options = {
   failAudio?: boolean;
   lastAgentText?: string | null;
   voiceFor?: (agentId: string) => string | null;
+  speechRate?: number;
 };
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
@@ -156,6 +157,7 @@ function harness(options: Options = {}) {
     },
     lastAgentText: () => options.lastAgentText ?? null,
     voiceFor: options.voiceFor,
+    speechRate: options.speechRate,
     log(event, agentId, detail) {
       log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
     },
@@ -525,6 +527,28 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.transcript(call.id).at(-1)![1], "Новостей пока нет, сборка ещё идёт. … (interrupted)");
     assert.equal(h.lastSave()!.transcript.at(-1)!.text, "Новостей пока нет, сборка ещё идёт. … (interrupted)");
   });
+
+  test("speech estimates shrink by the speech rate", () => {
+    const text = "Новостей пока нет, сборка ещё идёт.";
+    assert.equal(estimateMs(text), 2625);
+    assert.equal(estimateMs(text, 1.5), 1750);
+    assert.equal(estimateMs(text, 2), 1312.5);
+    assert.equal(estimateMs("Да.", 1.5), 400);
+  });
+
+  for (const [rate, cut] of [[1, true], [1.5, false]] as const) {
+    test(`at speech rate ${rate} a barge-in 4 s after the reply went out ${cut ? "cuts" : "leaves"} the line, as the client played it ${rate}x`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T10:00:00.000Z") });
+      const h = harness({ speechRate: rate });
+      const call = await h.begin();
+      await h.manager.utterance(call.id, speech("Что нового?"), "audio/wav");
+      await h.manager.agentReply(call.id, "Новостей пока нет, сборка ещё идёт.");
+      await h.manager.settled(call.id);
+      t.mock.timers.tick(4000);
+      h.manager.bargeIn(call.id);
+      assert.equal(h.transcript(call.id).at(-1)![1], cut ? "Новостей пока нет, сборка ещё идёт. … (interrupted)" : "Новостей пока нет, сборка ещё идёт.");
+    });
+  }
 
   test("barge-in also drops a reply queued behind the one being spoken", async () => {
     const voice = scriptedVoice({ hold: true });

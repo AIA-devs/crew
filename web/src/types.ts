@@ -92,7 +92,7 @@ export type Message = {
 export type Phase = "listening" | "thinking" | "speaking";
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number }
   | { t: "voices"; voices: VoiceView[] }
   | { t: "agent"; agent: AgentView }
   | { t: "message"; message: Message }

@@ -93,6 +93,7 @@ export type WsDeps = {
   log(kind: string, agentId: string | null, detail: unknown): void;
   webVersion?(): string | null;
   voices?(): VoiceView[];
+  speechRate?(): number;
   setVoice?(agentId: string, voiceId: string): void;
   deviceRegistered?(device: DeviceRow): void;
   now?(): number;
@@ -108,10 +109,11 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> } {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number } {
   const messages: Record<string, Message[]> = {};
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
-  return { t: "snapshot", agents: deps.views(), messages };
+  const rate = deps.speechRate?.();
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }) };
 }
 
 export class WsServer {

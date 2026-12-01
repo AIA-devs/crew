@@ -25,6 +25,7 @@ export type CallDeps = {
   idleTimeoutMs?: number;
   pendingTimeoutMs?: number;
   voiceFor?(agentId: string): string | null;
+  speechRate?: number;
   log?(kind: string, agentId: string, detail: object): void;
 };
 
@@ -149,8 +150,8 @@ function clip(sentence: string): string {
   return `${(space > MAX_SPOKEN_CHARS / 2 ? head.slice(0, space) : head).replace(/[\s,;:.!?…-]+$/u, "")}…`;
 }
 
-function estimateMs(text: string): number {
-  return Math.max(MIN_PART_MS, text.length * MS_PER_CHAR);
+export function estimateMs(text: string, rate = 1): number {
+  return Math.max(MIN_PART_MS, text.length * MS_PER_CHAR) / rate;
 }
 
 export class CallManager {
@@ -673,7 +674,7 @@ export class CallManager {
 
   private send(live: Live, chunk: SpeechChunk, item: Item, text: string | null): void {
     if (text !== null) {
-      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text);
+      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text, this.deps.speechRate);
       item.spoken.push(text);
       item.ends = live.playbackEnd;
     }

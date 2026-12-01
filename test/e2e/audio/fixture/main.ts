@@ -1,7 +1,7 @@
 import { createPlayer, prewarmCallAudio, startCallAudio, startRingtone, startVoiceMessage, unlockAudio } from "../../../../web/src/audio/index.ts";
 import { playbackActive } from "../../../../web/src/audio/playback.ts";
 
-type Started = { duration: number; when: number; at: number };
+type Started = { duration: number; when: number; at: number; hz: number };
 
 const streams: MediaStream[] = [];
 const realGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -13,10 +13,18 @@ navigator.mediaDevices.getUserMedia = async (wanted?: MediaStreamConstraints) =>
   return stream;
 };
 
+function crossingHz(buffer: AudioBuffer | null): number {
+  if (!buffer || buffer.length < 2) return 0;
+  const data = buffer.getChannelData(0);
+  let crossings = 0;
+  for (let index = 1; index < data.length; index += 1) if (data[index - 1]! < 0 && data[index]! >= 0) crossings += 1;
+  return crossings / buffer.duration;
+}
+
 const started: Started[] = [];
 const realStart = AudioBufferSourceNode.prototype.start;
 AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, when?: number, offset?: number, duration?: number) {
-  started.push({ duration: this.buffer?.duration ?? 0, when: when ?? 0, at: this.context.currentTime });
+  started.push({ duration: this.buffer?.duration ?? 0, when: when ?? 0, at: this.context.currentTime, hz: crossingHz(this.buffer) });
   return realStart.call(this, when, offset, duration);
 };
 
@@ -138,10 +146,10 @@ const crew = {
   liveTracks() {
     return streams.flatMap((stream) => stream.getTracks()).filter((track) => track.readyState === "live").length;
   },
-  async player(clips: string[], stopAfterMs: number | null) {
+  async player(clips: string[], stopAfterMs: number | null, rate?: number) {
     unlockAudio();
     started.length = 0;
-    const player = createPlayer();
+    const player = createPlayer(rate === undefined ? {} : { rate: () => rate });
     let idle = 0;
     const idleAt: number[] = [];
     player.onIdle(() => {
