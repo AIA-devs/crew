@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { T3Cli } from "./cli.ts";
-import { T3Organizer, T3OrganizeError, T3RefusedError } from "./organize.ts";
+import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError } from "./organize.ts";
 import { T3Reader } from "./read.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -10,6 +10,8 @@ import { type LaunchedThread, type ModelSelection, sameSelection, type StartInpu
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
+const SENT_CHECK_MS = 1_000;
+const CHANNEL_COOLDOWN_MS = 30_000;
 
 export class RealT3 implements T3 {
   readonly reader: T3Reader;
@@ -221,8 +223,8 @@ export class RealT3 implements T3 {
     return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId), ...(selectionError ? { selectionError } : {}) };
   }
 
-  private async runStatusFor(threadId: string, messageId: string): Promise<{ runId: string; status: string } | null> {
-    for (let waited = 0; waited <= SEND_WAIT_MS; waited += SEND_POLL_MS) {
+  private async runStatusFor(threadId: string, messageId: string, waitMs = SEND_WAIT_MS): Promise<{ runId: string; status: string } | null> {
+    for (let waited = 0; waited <= waitMs; waited += SEND_POLL_MS) {
       try {
         const found = this.reader.runForMessage(threadId, messageId);
         if (found) return found;
@@ -233,20 +235,20 @@ export class RealT3 implements T3 {
   }
 
   async send(threadId: string, message: string, opts: { modelSelection?: ModelSelection } = {}): Promise<{ runId: string; delivery: string }> {
-    const messageId = `crew:${randomUUID()}`;
     const delivered = (run: { runId: string; status: string }) => ({ runId: run.runId, delivery: run.status === "queued" ? "queued" : "started" });
-    let accepted = false;
-    try {
-      await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}) });
-      accepted = true;
-      const run = await this.runStatusFor(threadId, messageId);
-      if (run) return delivered(run);
-      throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
-    } catch (error) {
-      if (accepted) throw error;
-      if (!(error instanceof T3RefusedError)) {
+    if (!this.organizer.failedWithin(CHANNEL_COOLDOWN_MS)) {
+      const messageId = `crew:${randomUUID()}`;
+      try {
+        await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}) });
         const run = await this.runStatusFor(threadId, messageId);
         if (run) return delivered(run);
+        throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
+      } catch (error) {
+        if (!(error instanceof T3NotSentError) && !(error instanceof T3RefusedError)) {
+          const run = await this.runStatusFor(threadId, messageId, SENT_CHECK_MS);
+          if (run) return delivered(run);
+          throw error;
+        }
       }
     }
     return this.cli.send(threadId, message);

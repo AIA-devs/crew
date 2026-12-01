@@ -7,12 +7,15 @@ export class T3OrganizeError extends Error {}
 
 export class T3RefusedError extends T3OrganizeError {}
 
+export class T3NotSentError extends T3OrganizeError {}
+
 export type DispatchMode = { type: "queue_after_active" } | { type: "start_immediately" } | { type: "steer" } | { type: "restart_active"; targetRunId: string };
 
 type Session = { id: string; token: string; expiresAt: number };
 
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
+const SEND_TIMEOUT_MS = 3_000;
 
 export class T3Organizer {
   private readonly cli: T3Cli;
@@ -22,16 +25,24 @@ export class T3Organizer {
   private session: Session | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   lastError: string | null = null;
+  lastErrorAt = 0;
+  private issuing: Promise<string> | null = null;
+  private readonly sendTimeoutMs: number;
 
-  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; now?: () => number }) {
+  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; sendTimeoutMs?: number; now?: () => number }) {
     this.cli = opts.cli;
     this.runtimeFile = opts.runtimeFile;
     this.timeoutMs = opts.timeoutMs ?? 15_000;
+    this.sendTimeoutMs = opts.sendTimeoutMs ?? Math.min(SEND_TIMEOUT_MS, this.timeoutMs);
     this.now = opts.now ?? Date.now;
   }
 
   get healthy(): boolean {
     return this.lastError === null;
+  }
+
+  failedWithin(ms: number): boolean {
+    return this.lastError !== null && this.now() - this.lastErrorAt < ms;
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
@@ -58,8 +69,8 @@ export class T3Organizer {
   }
 
   sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown> }): Promise<void> {
-    return this.serial(() =>
-      this.dispatch({
+    return this.dispatch(
+      {
         type: "message.dispatch",
         commandId: `crew:send:${randomUUID()}`,
         threadId: input.threadId,
@@ -71,7 +82,8 @@ export class T3Organizer {
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         dispatchMode: input.mode.type === "steer" ? { type: "start_immediately" } : input.mode,
         ...(input.mode.type === "restart_active" ? { deliveryIntent: "restart" } : input.mode.type === "steer" ? { deliveryIntent: "steer" } : {}),
-      }),
+      },
+      this.sendTimeoutMs,
     );
   }
 
@@ -104,22 +116,30 @@ export class T3Organizer {
     return parsed.origin;
   }
 
-  private async token(): Promise<string> {
+  private token(): Promise<string> {
     const current = this.session;
-    if (current && current.expiresAt - this.now() > RENEW_BEFORE_MS) return current.token;
-    const issued = await this.cli.issueSession(SESSION_LABEL);
-    this.session = { id: issued.sessionId, token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
-    if (current) await this.cli.revokeSession(current.id).catch(() => {});
-    return issued.token;
+    if (current && current.expiresAt - this.now() > RENEW_BEFORE_MS) return Promise.resolve(current.token);
+    if (this.issuing) return this.issuing;
+    const issuing = (async () => {
+      const issued = await this.cli.issueSession(SESSION_LABEL);
+      this.session = { id: issued.sessionId, token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
+      if (current) await this.cli.revokeSession(current.id).catch(() => {});
+      return issued.token;
+    })();
+    this.issuing = issuing;
+    void issuing.finally(() => {
+      if (this.issuing === issuing) this.issuing = null;
+    }).catch(() => {});
+    return issuing;
   }
 
-  private async ticket(origin: string): Promise<string> {
+  private async ticket(origin: string, limitMs: number): Promise<string> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const token = await this.token();
       const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", origin), {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(limitMs),
       });
       if (response.status === 401 || response.status === 403) {
         this.session = null;
@@ -133,19 +153,32 @@ export class T3Organizer {
     throw new T3OrganizeError("T3 rejected Crew's session");
   }
 
-  private async dispatch(command: Record<string, unknown>): Promise<void> {
+  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs): Promise<void> {
     try {
-      await this.dispatchOnce(command);
+      await this.dispatchOnce(command, limitMs);
       this.lastError = null;
     } catch (error) {
-      if (!(error instanceof T3RefusedError)) this.lastError = (error as Error).message;
+      if (!(error instanceof T3RefusedError)) {
+        this.lastError = (error as Error).message;
+        this.lastErrorAt = this.now();
+      }
       throw error;
     }
   }
 
-  private async dispatchOnce(command: Record<string, unknown>): Promise<void> {
-    const origin = this.origin();
-    const ticket = await this.ticket(origin);
+  private async dispatchOnce(command: Record<string, unknown>, limitMs: number): Promise<void> {
+    const started = this.now();
+    const left = () => Math.max(1, limitMs - (this.now() - started));
+    const notSent = (detail: string) => new T3NotSentError(`${command.type}: ${detail}`);
+    let ticket: string;
+    let origin: string;
+    try {
+      origin = this.origin();
+      ticket = await withLimit(this.ticket(origin, limitMs), left(), () => notSent(`no WebSocket ticket within ${(limitMs / 1000).toFixed(1)} s`));
+    } catch (error) {
+      if (error instanceof T3NotSentError) throw error;
+      throw notSent((error as Error).message);
+    }
     const url = new URL("/ws", origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("orchestrationProtocol", "2");
@@ -153,6 +186,7 @@ export class T3Organizer {
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       let done = false;
+      let sent = false;
       const finish = (error: Error | null) => {
         if (done) return;
         done = true;
@@ -163,8 +197,10 @@ export class T3Organizer {
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => finish(new T3OrganizeError(`${command.type}: T3 did not answer in ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs);
+      const failure = (detail: string) => (sent ? new T3OrganizeError(`${command.type}: ${detail}`) : notSent(detail));
+      const timer = setTimeout(() => finish(failure(`T3 did not answer in ${(limitMs / 1000).toFixed(limitMs < 10_000 ? 1 : 0)} s`)), left());
       ws.on("open", () => {
+        sent = true;
         ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: command, headers: [] }));
       });
       ws.on("message", (data: WebSocket.RawData) => {
@@ -180,11 +216,21 @@ export class T3Organizer {
           else finish(new T3RefusedError(`${command.type}: ${failureText(message.exit)}`));
         }
       });
-      ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(new T3OrganizeError(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));
-      ws.on("error", (error: Error) => finish(new T3OrganizeError(`T3 WebSocket: ${error.message}`)));
-      ws.on("close", () => finish(new T3OrganizeError(`${command.type}: T3 closed the connection without an answer`)));
+      ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(notSent(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));
+      ws.on("error", (error: Error) => finish(failure(`T3 WebSocket: ${error.message}`)));
+      ws.on("close", () => finish(failure("T3 closed the connection without an answer")));
     });
   }
+}
+
+function withLimit<T>(work: Promise<T>, ms: number, error: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(error()), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 function failureText(exit: any): string {

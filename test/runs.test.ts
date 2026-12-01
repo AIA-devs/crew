@@ -223,6 +223,16 @@ describe("run handling", () => {
     assert.equal(await app.agents.prepareCall("alpha", "call-2"), "busy", "an agent in the middle of a turn is not interrupted");
   });
 
+  test("a poll lets waiting requests in between agents instead of holding the server for the whole pass", async () => {
+    app = makeApp();
+    await boot(app);
+    const order: string[] = [];
+    const polling = app.supervisor.poll().then(() => order.push("poll done"));
+    setImmediate(() => order.push("request served"));
+    await polling;
+    assert.deepEqual(order, ["request served", "poll done"]);
+  });
+
   test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
     app = makeApp();
     const { beta } = await boot(app);

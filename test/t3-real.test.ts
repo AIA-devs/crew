@@ -43,7 +43,7 @@ db.exec(`
 let server: Server;
 let wss: WebSocketServer;
 let commands: any[] = [];
-let mode: "ok" | "silent-but-recorded" | "refuse" = "ok";
+let mode: "ok" | "silent-but-recorded" | "silent" | "refuse" | "hang-ticket" = "ok";
 
 function recordRun(threadId: string, messageId: string, status: string): void {
   const ordinal = Number((db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id = ?").get(threadId) as { n: number }).n) + 1;
@@ -54,6 +54,7 @@ before(async () => {
   wss = new WebSocketServer({ noServer: true });
   server = createServer((req, res) => {
     if (req.method === "POST" && req.url === "/api/auth/websocket-ticket/rpc") {
+      if (mode === "hang-ticket") return;
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ticket: "t" }));
       return;
     }
@@ -65,6 +66,7 @@ before(async () => {
         const request = JSON.parse(data.toString());
         const command = request.payload;
         commands.push(command);
+        if (mode === "silent") return;
         if (command.type === "message.dispatch") recordRun(command.threadId, command.messageId, command.dispatchMode.type === "queue_after_active" ? "queued" : "running");
         if (mode === "silent-but-recorded") return;
         const exit = mode === "refuse" ? { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "Thread is archived." } }] } : { _tag: "Success", value: {} };
@@ -123,6 +125,24 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     mode = "refuse";
     const sent = await t3.send("th-6", "текст");
     assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
+  });
+
+  test("when T3 does not take the request in time the message goes by the CLI at once, and the next sends skip the WebSocket for a while", async () => {
+    mode = "hang-ticket";
+    const started = Date.now();
+    const sent = await t3.send("th-10", "срочно");
+    assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
+    assert.ok(Date.now() - started < 4500, `the first send took ${Date.now() - started} ms`);
+    const again = Date.now();
+    await t3.send("th-10", "ещё");
+    assert.ok(Date.now() - again < 1500, `the second send took ${Date.now() - again} ms`);
+    assert.equal(threadCli().length, 2);
+  });
+
+  test("a request T3 received but did not answer is not sent again by the CLI", async () => {
+    mode = "silent";
+    await assert.rejects(t3.send("th-11", "один раз"), /did not answer/);
+    assert.deepEqual(threadCli(), [], "no second copy by the CLI");
   });
 
   test("a lost answer does not send the message twice when T3 already has it", async () => {

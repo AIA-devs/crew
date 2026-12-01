@@ -38,6 +38,10 @@ export type SupervisorDeps = {
   settler?: { kick(): Promise<void> };
 };
 
+function yieldToIo(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
 export const MAX_RESUMES = 3;
 const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call"]);
@@ -266,6 +270,7 @@ export class Supervisor {
         } catch (error) {
           note(error, agent.id, null);
         }
+        await yieldToIo();
       }
       if (this.deps.subs?.adoptLaunched) {
         try {
@@ -275,6 +280,7 @@ export class Supervisor {
         }
       }
       for (const sub of this.deps.store.activeSubs()) {
+        await yieldToIo();
         try {
           await this.pollSub(sub);
         } catch (error) {

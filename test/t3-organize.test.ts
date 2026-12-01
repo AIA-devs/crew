@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { WebSocketServer } from "ws";
 import { T3Cli } from "../server/t3/cli.ts";
-import { T3Organizer } from "../server/t3/organize.ts";
+import { T3NotSentError, T3Organizer } from "../server/t3/organize.ts";
 import { tempDir } from "./helpers.ts";
 
 const dir = tempDir();
@@ -43,12 +43,15 @@ let server: Server;
 let wss: WebSocketServer;
 let seen: Seen[] = [];
 let valid = new Set<string>();
+let settleDelayMs = 0;
+let ticketHangs = false;
 let answer: (request: any) => object | null = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { sequence: 7 } } });
 
 before(async () => {
   wss = new WebSocketServer({ noServer: true });
   server = createServer((req, res) => {
     const bearer = req.headers.authorization?.replace(/^Bearer /, "") ?? null;
+    if (req.method === "POST" && req.url === "/api/auth/websocket-ticket/rpc" && ticketHangs) return;
     if (req.method === "POST" && req.url === "/api/auth/websocket-ticket/rpc") {
       if (!bearer || !valid.has(bearer)) {
         res.writeHead(401).end();
@@ -71,7 +74,8 @@ before(async () => {
         seen.push({ bearer: url.searchParams.get("wsTicket")!.slice("ticket-for-".length), query: Object.fromEntries(url.searchParams), request });
         ws.send(JSON.stringify({ _tag: "Chunk", requestId: "0", values: [] }));
         const reply = answer(request);
-        if (reply) ws.send(JSON.stringify(reply));
+        const delay = request.payload?.type === "thread.settle" ? settleDelayMs : 0;
+        if (reply) setTimeout(() => ws.send(JSON.stringify(reply)), delay);
       });
     });
   });
@@ -176,6 +180,29 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: {} } });
     await organizer.settle("x", "r");
     assert.equal(organizer.healthy, true);
+  });
+
+  test("a send does not wait behind slow settles, and gives up in the send limit with a clear 'not sent' or 'no answer'", async () => {
+    settleDelayMs = 1500;
+    try {
+      const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, sendTimeoutMs: 400 });
+      await organizer.settle("warm-up", "r");
+      const settles = [organizer.settle("a", "r"), organizer.settle("b", "r"), organizer.settle("c", "r")];
+      const started = Date.now();
+      await organizer.sendMessage({ threadId: "t", messageId: "m", text: "срочно", mode: { type: "queue_after_active" } });
+      assert.ok(Date.now() - started < 1000, `the send took ${Date.now() - started} ms behind three slow settles`);
+      await Promise.all(settles);
+      answer = () => null;
+      const silent = Date.now();
+      await assert.rejects(organizer.sendMessage({ threadId: "t", messageId: "m2", text: "x", mode: { type: "queue_after_active" } }), (error: Error) => !(error instanceof T3NotSentError) && /did not answer in 0\.4 s/.test(error.message));
+      assert.ok(Date.now() - silent < 1500);
+      ticketHangs = true;
+      await assert.rejects(organizer.sendMessage({ threadId: "t", messageId: "m3", text: "x", mode: { type: "queue_after_active" } }), (error: Error) => error instanceof T3NotSentError);
+      assert.equal(organizer.failedWithin(30_000), true);
+    } finally {
+      settleDelayMs = 0;
+      ticketHangs = false;
+    }
   });
 
   test("no answer times out instead of hanging Crew", async () => {
