@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { relativeShort } from "../time.ts";
-import type { AgentView, Message, SubView } from "../types.ts";
+import type { AgentView, Message, SubView, VoiceView } from "../types.ts";
 import { agentDot, cls, modelLabel, safeUrl, SUB_LABEL, subTone, tokensLabel, waitingSubs, type SubTone } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
 import { statusParts } from "./ChatPane.tsx";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, PhoneIcon } from "./icons.tsx";
+import { VoiceCard, VoiceSheet } from "./VoicePicker.tsx";
 
 function metaOf(sub: SubView, tone: SubTone, now: number): string {
   if (tone === "queued") return SUB_LABEL.queued;
@@ -102,8 +103,24 @@ function ModelCard({ agent, withAvatar }: { agent: AgentView; withAvatar: boolea
   );
 }
 
-export function SubPanel({ agent, messages, now, open, overlay, onClose }: { agent: AgentView; messages: Message[]; now: number; open: boolean; overlay: boolean; onClose: () => void }) {
+function useVoiceSheet(agentId: string, shown: boolean) {
+  const [open, setOpen] = useState(false);
+  const [refocus, setRefocus] = useState(0);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => setOpen(false), [agentId, shown]);
+  useEffect(() => {
+    if (refocus) opener.current?.focus({ preventScroll: true });
+  }, [refocus]);
+  const close = () => {
+    setOpen(false);
+    setRefocus((n) => n + 1);
+  };
+  return { open, opener, show: () => setOpen(true), close };
+}
+
+export function SubPanel({ agent, messages, voices, now, open, overlay, onClose }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; open: boolean; overlay: boolean; onClose: () => void }) {
   const { active } = useSubs(agent, messages);
+  const sheet = useVoiceSheet(agent.id, open);
   return (
     <aside className={cls("right", overlay && "is-overlay")} aria-label="Sub-agents panel" inert={!open} aria-hidden={!open}>
       <div className="right-inner">
@@ -116,17 +133,22 @@ export function SubPanel({ agent, messages, now, open, overlay, onClose }: { age
             </button>
           )}
         </header>
-        <div className="panel-scroll">
+        <div className="panel-scroll" inert={sheet.open}>
           <SubList agent={agent} messages={messages} now={now} phone={false} />
         </div>
-        <ModelCard agent={agent} withAvatar />
+        <div className="panel-foot" inert={sheet.open}>
+          <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone={false} opener={sheet.opener} />
+          <ModelCard agent={agent} withAvatar />
+        </div>
+        <VoiceSheet agent={agent} voices={voices} open={sheet.open} phone={false} onClose={sheet.close} />
       </div>
     </aside>
   );
 }
 
-export function AgentInfo({ agent, messages, now, inCall, onBack, onCall }: { agent: AgentView; messages: Message[]; now: number; inCall: boolean; onBack: () => void; onCall: (from: Element | null) => void }) {
+export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; inCall: boolean; onBack: () => void; onCall: (from: Element | null) => void }) {
   const { active } = useSubs(agent, messages);
+  const sheet = useVoiceSheet(agent.id, true);
   const link = safeUrl(agent.link);
   const dot = agentDot(agent, inCall);
   return (
@@ -162,9 +184,14 @@ export function AgentInfo({ agent, messages, now, inCall, onBack, onCall }: { ag
         <div className="info-group">
           <SubList agent={agent} messages={messages} now={now} phone />
         </div>
+        <h2 className="info-section">Voice</h2>
+        <div className="info-group">
+          <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone opener={sheet.opener} />
+        </div>
         <h2 className="info-section">Model</h2>
         <ModelCard agent={agent} withAvatar={false} />
       </div>
+      <VoiceSheet agent={agent} voices={voices} open={sheet.open} phone onClose={sheet.close} />
     </section>
   );
 }

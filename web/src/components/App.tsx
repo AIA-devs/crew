@@ -382,13 +382,14 @@ export function App() {
             <AgentInfo
               agent={selected}
               messages={state.messages[selected.id] ?? EMPTY}
+              voices={state.voices}
               now={now}
               inCall={callAgentId === selected.id}
               onBack={back}
               onCall={(from) => startCall(selected.id, from)}
             />
           )}
-          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} now={now} open={right === "open"} overlay={!docked} onClose={() => setPrefs({ right: "hidden" })} />}
+          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} onClose={() => setPrefs({ right: "hidden" })} />}
         </div>
         <CallStage
           session={session}

@@ -53,6 +53,11 @@ export function trackPage(test: TestType<any, any>): void {
   });
 }
 
+export async function previews(request: APIRequestContext): Promise<string[]> {
+  const res = await request.get("/__mock/previews");
+  return (await res.json()) as string[];
+}
+
 export async function ignoredFrames(request: APIRequestContext): Promise<Frame[]> {
   const res = await request.get("/__mock/ignored");
   return (await res.json()) as Frame[];

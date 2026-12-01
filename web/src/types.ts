@@ -21,8 +21,17 @@ export type AgentView = {
   attention: number;
   contextTokens: number | null;
   model: string;
+  voiceId?: string | null;
   link: string | null;
   subagents: SubView[];
+};
+
+export type VoiceView = {
+  id: string;
+  name: string;
+  gender: "female" | "male" | "neutral";
+  description: string;
+  preview: string;
 };
 
 export type CallStatus = "ringing" | "active" | "ended" | "missed" | "declined";
@@ -82,6 +91,7 @@ export type Phase = "listening" | "thinking" | "speaking";
 
 export type ServerFrame =
   | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]> }
+  | { t: "voices"; voices: VoiceView[] }
   | { t: "agent"; agent: AgentView }
   | { t: "message"; message: Message }
   | { t: "call"; call: CallView }
@@ -106,4 +116,5 @@ export type ClientFrame =
   | { t: "call.bargein"; callId: string }
   | { t: "call.diag"; agentId: string; callId: string; event: string; detail: string }
   | { t: "read"; agentId: string }
+  | { t: "agent.voice"; agentId: string; voiceId: string }
   | { t: "pong" };

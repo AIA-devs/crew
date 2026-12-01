@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectFrame, frames, open, shot, trackPage } from "./helpers.ts";
+import { expectFrame, frames, open, previews, shot, trackPage } from "./helpers.ts";
 
 trackPage(test);
 
@@ -131,6 +131,48 @@ test.describe("desktop", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const bg = await page.locator(".chat").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(bg).toBe("rgb(14, 14, 16)");
+  });
+
+  test("the agent's voice is previewed on demand and changed from the panel", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    const card = panel.locator(".voice-card");
+    await expect(card.locator(".voice-name")).toContainText("River");
+    await expect(card).toContainText("Neutral");
+    await expect(card).toContainText("Relaxed, calm and neutral");
+    await card.getByRole("button", { name: "Change" }).click();
+    const sheet = page.getByRole("dialog", { name: "Voice for RVN" });
+    await expect(sheet).toBeVisible();
+    const list = sheet.getByRole("radiogroup", { name: "Voices" });
+    await expect(list.getByRole("radio")).toHaveCount(4);
+    await expect(list.getByRole("radio", { name: /River/ })).toHaveAttribute("aria-checked", "true");
+    await expect(list.getByRole("radio", { name: /River/ })).toBeFocused();
+    const kari = list.getByRole("radio", { name: /Kari/ });
+    await expect(kari).toContainText("Female");
+    await expect(kari).toContainText("Young, warm and thoughtful");
+    await expect(kari).toHaveAttribute("aria-checked", "false");
+    expect(await previews(request)).toEqual([]);
+    await shot(page, "desktop-light-voices");
+
+    await sheet.getByRole("button", { name: "Play the Kari sample", exact: true }).click();
+    await expect.poll(() => previews(request)).toEqual(["v-kari:ru"]);
+    await sheet.getByRole("radiogroup", { name: "Sample language" }).getByRole("radio", { name: "English" }).click();
+    await sheet.getByRole("button", { name: "Play the Kari sample in English" }).click();
+    await expect.poll(() => previews(request)).toEqual(["v-kari:ru", "v-kari:en"]);
+
+    await kari.click();
+    await expectFrame(request, { t: "agent.voice", agentId: "rvn", voiceId: "v-kari" });
+    await expect(kari).toHaveAttribute("aria-checked", "true");
+    await expect(list.getByRole("radio", { name: /River/ })).toHaveAttribute("aria-checked", "false");
+    await expect(sheet.locator(".voice-row.is-pending")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(card.getByRole("button", { name: "Change" })).toBeFocused();
+    await expect(card.locator(".voice-name")).toContainText("Kari");
+    await page.locator('[data-agent="heartbit"]').click();
+    await expect(card.locator(".voice-name")).toContainText("Artem Lebedev");
+    expect((await frames(request)).filter((f) => f.t === "agent.voice")).toHaveLength(1);
+    expect(await previews(request)).toEqual(["v-kari:ru", "v-kari:en"]);
   });
 
   test("agent markdown renders safely", async ({ page, request }) => {
@@ -463,6 +505,16 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.locator(".info-name")).toHaveText("RVN");
       await expect(page.locator('.info [data-sub="t-rvn-1"] .sub-title')).toHaveText("Миграция отчётов на новый API");
       await shot(page, `phone-${scheme}-agent`);
+      await page.getByRole("button", { name: "Voice: River. Change voice" }).click();
+      const sheet = page.getByRole("dialog", { name: "Voice for RVN" });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole("radio", { name: /Marina/ }).click();
+      await expectFrame(request, { t: "agent.voice", agentId: "rvn", voiceId: "v-marina" });
+      await expect(sheet.getByRole("radio", { name: /Marina/ })).toHaveAttribute("aria-checked", "true");
+      await shot(page, `phone-${scheme}-voices`);
+      await sheet.getByRole("button", { name: "Close voices" }).click();
+      await expect(sheet).toBeHidden();
+      await expect(page.locator(".info .voice-card .voice-name")).toContainText("Marina");
       await page.getByRole("button", { name: "Back to the chat" }).click();
       await expect(page.locator(".chat-name")).toHaveText("RVN");
       await page.getByRole("button", { name: "Back to agents" }).click();
