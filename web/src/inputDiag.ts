@@ -74,19 +74,30 @@ export function watchInput(): void {
     },
     opts
   );
+  let pasteBefore: string | null = null;
+  window.addEventListener(
+    "paste",
+    () => {
+      lastPasteSeq = pasteSeq;
+      pasteBefore = composer()?.value ?? null;
+    },
+    opts
+  );
   document.addEventListener(
     "paste",
     (e) => {
-      lastPasteSeq = pasteSeq;
-      const types = e.clipboardData ? Array.from(e.clipboardData.types).join(",") : "none";
+      const types = e.clipboardData ? Array.from(e.clipboardData.types) : [];
       const size = e.clipboardData?.getData("text/plain").length ?? -1;
       const target = e.target;
-      const before = composer()?.value ?? null;
-      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types} textLen=${size} len=${len()}`);
+      const before = pasteBefore;
+      const handled = e.defaultPrevented;
+      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types.join(",") || "none"} textLen=${size} handled=${+handled} len=${len()}`);
       setTimeout(() => {
         const after = composer()?.value ?? null;
-        note(`after paste prevented=${+e.defaultPrevented} len=${len()}`);
-        if (size > 0 && after === before && !(target instanceof HTMLInputElement)) report("paste-no-text");
+        note(`after paste len=${len()}`);
+        if (after !== before || target instanceof HTMLInputElement) return;
+        if (handled || size > 0) report("paste-no-text");
+        else if (types.includes("text/plain")) report("paste-empty");
       }, 200);
     },
     opts

@@ -52,6 +52,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 - **Delivery:** every message from the page is acknowledged by the server and re-sent after a reconnect; nothing is lost when the Mac sleeps or the network drops. A call that drops sends what he said as a voice message.
 - **RVN:** RVN already has its own orchestrator, lead threads, board, timer and Telegram bot «Анатолий». Until Andrei decides how the RVN super agent fits in, it only reads (board, lead threads) and asks him before starting any work.
 - **Linked threads (2026-12-02):** any agent can follow a thread started outside Crew with `crew sub link`; for RVN Crew links the orchestrator's leads by itself. Only threads launched in the last 24 hours and not settled are taken, so finished leads from before the change stay out. A lead's final text above 3000 characters reaches RVN cut in the middle (head and closing lines). The fix for the failing lead → orchestrator messages belongs to the RVN workspace (the `/ticket` skill) and waits for Andrei.
+- **Pasting (2026-12-02):** the page inserts pasted plain text into its text fields itself instead of leaving it to the browser. Andrei's Chrome 155 on macOS drops most pastes from his dictation app and some quick pastes after copying in another app (a Chromium bug fixed in Chrome 157). Updating the browser also fixes it; the page workaround stays for any browser with the bug. Details: `docs/ARCHITECTURE.md` 14 (Composer).
 
 ## Memory and context of super agents (built from the memory lab)
 
