@@ -7,22 +7,15 @@
   "scale": 1.5
  },
  {
-  "html": "birds-v2/flock-hd/sheet.html",
-  "out": "birds-v2/flock-hd/sheet.png",
+  "html": "birds-v2/flock-tri/sheet.html",
+  "out": "birds-v2/flock-tri/sheet.png",
   "width": 1600,
   "height": 900,
   "scale": 1.5
  },
  {
-  "html": "birds-v2/flock-hd-tri/sheet.html",
-  "out": "birds-v2/flock-hd-tri/sheet.png",
-  "width": 1600,
-  "height": 900,
-  "scale": 1.5
- },
- {
-  "html": "birds-v2/flock-tri-hand/sheet.html",
-  "out": "birds-v2/flock-tri-hand/sheet.png",
+  "html": "birds-v2/flock-mix/sheet.html",
+  "out": "birds-v2/flock-mix/sheet.png",
   "width": 1600,
   "height": 900,
   "scale": 1.5

@@ -7,23 +7,18 @@ export const IDS = ['heartbit', 'recapp', 'rvn'];
 
 export const STYLES = {
   'flock-orig': {
-    n: 'A', title: 'Flock, original', faces: 'right',
-    line: 'The first birds from the splash and the icon, hand-made vector. For reference.',
+    n: 'A', title: 'Round', faces: 'right',
+    line: 'The original Flock birds from the splash and the icon: round body, big eye, two-part beak, the crest shows the area.',
     av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
-  'flock-hd': {
-    n: 'B', title: 'Flock, polished', faces: 'right',
-    line: 'Recraft redrew the same birds from the original: same colours and crests, cleaner shapes, a feathered wing, a real sail with a jib.',
+  'flock-tri': {
+    n: 'B', title: 'Triangle', faces: 'right',
+    line: 'The same bird with a soft rounded triangle body; the crest sits on the point. Same parts, so the Flock animation carries over.',
     av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
-  'flock-hd-tri': {
-    n: 'C', title: 'Flock, triangle', faces: 'right',
-    line: 'The same polished birds with a soft rounded triangle body; the crest sits on the point.',
-    av: { k: 0.9, foot: 0.08, cx: 0.06 },
-  },
-  'flock-tri-hand': {
-    n: 'D', title: 'Flock, triangle by hand', faces: 'right',
-    line: 'My quick triangle sketch of the original that Recraft got as a reference. Closest to the original look.',
+  'flock-mix': {
+    n: 'C', title: 'Mixed flock', faces: 'right',
+    line: 'Shape as a second cue: HeartBit stays round and soft, RECAPP and RVN are triangles like the REC antenna and the sail.',
     av: { k: 0.9, foot: 0.08, cx: 0.06 },
   },
 };

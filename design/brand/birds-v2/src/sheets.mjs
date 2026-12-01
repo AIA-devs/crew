@@ -146,7 +146,7 @@ h1{font-size:42px;font-weight:700;letter-spacing:-.025em}
 .hero{background:transparent}
 .ic{background:#fff;box-shadow:inset 0 0 0 1px ${LIGHT.border}}
 </style></head><body>
-<h1>Crew birds v2 · Flock, redrawn</h1>
+<h1>Crew birds v2 · Flock, round and triangle</h1>
 <p class="lead">Same three agents in every style: HeartBit (pixel heart), RECAPP (antenna with a REC light), RVN (sail). Avatars at 32 and 64 px with the status dot, the call-screen size on dark, and the app icon.</p>
 <div class="hd"><span>Style</span><span>Family</span><span>Avatars, light</span><span>Avatars, dark</span><span>Call screen</span><span>App icon</span></div>
 ${keys.map(row).join('')}
