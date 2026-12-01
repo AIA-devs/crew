@@ -57,7 +57,7 @@ export class T3Organizer {
     );
   }
 
-  sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode }): Promise<void> {
+  sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown> }): Promise<void> {
     return this.serial(() =>
       this.dispatch({
         type: "message.dispatch",
@@ -68,6 +68,7 @@ export class T3Organizer {
         attachments: [],
         createdBy: "user",
         creationSource: "server",
+        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         dispatchMode: input.mode.type === "steer" ? { type: "start_immediately" } : input.mode,
         ...(input.mode.type === "restart_active" ? { deliveryIntent: "restart" } : input.mode.type === "steer" ? { deliveryIntent: "steer" } : {}),
       }),

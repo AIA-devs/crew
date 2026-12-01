@@ -232,12 +232,12 @@ export class RealT3 implements T3 {
     return null;
   }
 
-  async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+  async send(threadId: string, message: string, opts: { modelSelection?: ModelSelection } = {}): Promise<{ runId: string; delivery: string }> {
     const messageId = `crew:${randomUUID()}`;
     const delivered = (run: { runId: string; status: string }) => ({ runId: run.runId, delivery: run.status === "queued" ? "queued" : "started" });
     let accepted = false;
     try {
-      await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" } });
+      await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}) });
       accepted = true;
       const run = await this.runStatusFor(threadId, messageId);
       if (run) return delivered(run);

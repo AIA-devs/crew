@@ -132,6 +132,12 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     assert.deepEqual(threadCli(), [], "no CLI resend");
   });
 
+  test("a send can carry the turn's model selection", async () => {
+    const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "low" }] };
+    await t3.send("th-9", "в звонке", { modelSelection });
+    assert.deepEqual(commands.map((c) => [c.type, c.modelSelection]), [["message.dispatch", modelSelection]]);
+  });
+
   test("steer sends his words into the running turn the way T3's own app does", async () => {
     const steered = await t3.steer("th-5", "[Andrei · call]\nи ещё");
     assert.deepEqual(commands.map((c) => [c.type, c.text, c.dispatchMode, c.deliveryIntent]), [["message.dispatch", "[Andrei · call]\nи ещё", { type: "start_immediately" }, "steer"]]);

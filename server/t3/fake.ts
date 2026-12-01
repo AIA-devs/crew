@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { LaunchedThread, ModelSelection, StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
@@ -249,7 +249,10 @@ export class FakeT3 implements T3 {
     else this.warm.delete(threadId);
   }
 
-  async send(threadId: string, message: string): Promise<{ runId: string; delivery: string }> {
+  readonly selections: { threadId: string; message: string; modelSelection: ModelSelection | null }[] = [];
+
+  async send(threadId: string, message: string, opts: { modelSelection?: ModelSelection } = {}): Promise<{ runId: string; delivery: string }> {
+    this.selections.push({ threadId, message, modelSelection: opts.modelSelection ?? null });
     this.warm.delete(threadId);
     this.calls.push({ kind: "send", threadId, message });
     if (this.failNextSend || this.cliError) {

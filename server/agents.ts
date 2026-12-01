@@ -7,7 +7,7 @@ import { type ContextDecision, type ContextInput, decideContext } from "./contex
 import { errorText, UserError } from "./errors.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, stampHeader } from "./protocol.ts";
 import type { AgentRow, Message, OutboxRow, Store } from "./store.ts";
-import type { T3, T3Run } from "./t3/types.ts";
+import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
 import { isTerminal, T3ReadError, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import { pickVoice, type Voice } from "./voice/voices.ts";
@@ -24,6 +24,8 @@ export const ADOPT_WINDOW_MS = 10 * 60 * 1000;
 export const RECHECK_AFTER_FAILURES = 3;
 export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
+export const CALL_EFFORT = "low";
+export const CHAT_EFFORT = "medium";
 export const EFFORT_RETRY_MS = 30_000;
 export const EFFORT_ATTEMPTS = 3;
 export const SINCE_CHARS = 260;
@@ -650,10 +652,18 @@ export class Agents {
     }
   }
 
+  selectionFor(agentId: string, source: string, callId: string | null): ModelSelection | null {
+    const model = this.row(agentId).model || DEFAULT_MODEL;
+    if (model !== DEFAULT_MODEL) return null;
+    const effort = callId !== null && source !== "call-control" ? CALL_EFFORT : CHAT_EFFORT;
+    return { instanceId: this.provider(), model, options: [{ id: "effort", value: effort }] };
+  }
+
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
-      const result = await this.deps.t3.send(threadId, text);
+      const modelSelection = this.selectionFor(agentId, source, callId);
+      const result = await this.deps.t3.send(threadId, text, modelSelection ? { modelSelection } : {});
       this.syncWarm(agentId);
       this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
       this.sendFailures.delete(agentId);

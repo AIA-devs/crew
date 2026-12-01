@@ -161,6 +161,31 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Пока, удачи!\n[[hangup]]" }]);
   });
 
+  test("call turns run at effort low and everything else at medium, set on every message; Fable is left alone", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const effortOf = (needle: string) => app.fake.selections.filter((entry) => entry.threadId === alpha && entry.message.includes(needle)).map((entry) => entry.modelSelection?.options?.[0]?.value ?? null);
+    await app.actions.andreiText("alpha", "текст до звонка");
+    app.fake.reply(alpha, "ок");
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
+    app.fake.reply(alpha, "Хорошо.");
+    app.stub.end(call.id);
+    await app.agents.kick("alpha");
+    app.fake.reply(alpha, "(silent)");
+    await app.actions.andreiText("alpha", "текст после звонка");
+    assert.deepEqual(effortOf("текст до звонка"), ["medium"]);
+    assert.deepEqual(effortOf("как дела?"), ["low"]);
+    assert.deepEqual(effortOf("[Andrei · call ended"), ["medium"], "memory is written after the call at medium");
+    assert.deepEqual(effortOf("текст после звонка"), ["medium"]);
+    const selection = app.fake.selections.find((entry) => entry.message.includes("как дела?"))!.modelSelection!;
+    assert.deepEqual([selection.instanceId, selection.model], ["claudeAgent", "claude-opus-5-5"]);
+    app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
+    app.fake.reply(alpha, "ок");
+    await app.actions.andreiText("alpha", "на фейбле");
+    assert.deepEqual(effortOf("на фейбле"), [null]);
+  });
+
   test("a non-read error in one agent does not stop the others and raises no T3 banner", async () => {
     app = makeApp();
     const { beta } = await boot(app);
