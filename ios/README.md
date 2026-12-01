@@ -36,10 +36,10 @@ Live round trip against a fake-mode server:
 
 ```sh
 node ios/CrewKit/Scripts/capture-fixtures.mjs --serve
-CREW_LIVE_URL=ws://127.0.0.1:<port>/ws swift test --filter LiveTests
+CREW_LIVE_URL=ws://127.0.0.1:<port>/ws LD_LIBRARY_PATH=~/.local/share/curl-ws/lib swift test --filter LiveTests
 ```
 
-The Linux `URLSessionWebSocketTask` needs a libcurl built with WebSocket support; Ubuntu 24.04's libcurl 8.5 has none, so on this server the live tests need `LD_LIBRARY_PATH` pointing at a libcurl 8.11+ build. On iOS the transport uses Apple's own implementation.
+The Linux `URLSessionWebSocketTask` needs a libcurl with WebSocket support. Ubuntu 24.04's libcurl 8.5 has none ("WebSockets not supported by libcurl"), so the live tests load the curl 8.11.1 build in `~/.local/share/curl-ws` (plain `ws://` only, no TLS). On iOS the transport uses Apple's own implementation.
 
 ## Regenerate the Xcode project
 
@@ -48,7 +48,7 @@ cd ios
 xcodegen generate
 ```
 
-XcodeGen is built from source with the Linux Swift toolchain (`swift build -c release` in a clone of `yonaskolb/XcodeGen`). Commit `project.yml` and `Crew.xcodeproj` together.
+`xcodegen` (2.49.0, built from source with the Linux Swift toolchain) is in `~/.local/bin` on claude-box. Commit `project.yml` and `Crew.xcodeproj` together.
 
 ## Not done yet
 
