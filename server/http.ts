@@ -189,6 +189,8 @@ export function createHttpServer(deps: HttpDeps): Server {
     const handle = async () => {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
       if (path === "/api/notify") return deps.api.notify(req, res);
+      if (path === "/api/devices") return deps.api.devices(req, res);
+      if (path === "/api/push-test") return deps.api.pushTest(req, res);
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });

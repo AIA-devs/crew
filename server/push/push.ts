@@ -1,10 +1,11 @@
 import type { Config } from "../config.ts";
 import { errorText } from "../errors.ts";
-import type { DeviceRow, Store } from "../store.ts";
+import type { DeviceEnv, DeviceRow, Store } from "../store.ts";
 import type { AgentView } from "../supervisor.ts";
 import type { CallView } from "../voice/call.ts";
 import { ApnsClient, type ApnsRequest, type ApnsResult, deadToken } from "./apns.ts";
-import { type BadgeInput, badgePayload, badgeTotal, planFrame, type Presence, type PushPlan, suppressed, withBadge } from "./policy.ts";
+import { keyFileProblem } from "./keys.ts";
+import { type BadgeInput, badgePayload, badgeTotal, planFrame, type Presence, preview, type PushPlan, suppressed, withBadge } from "./policy.ts";
 
 export type PushSender = { send(request: ApnsRequest): Promise<ApnsResult>; close(): void };
 
@@ -22,6 +23,14 @@ export type PushDeps = {
 
 export type PushStatus = { enabled: boolean; missing: string[] };
 
+export type Delivery = { status: number | null; reason: string | null; tokenCleared: boolean };
+
+export type TestPushResult = { deviceId: string; env: DeviceEnv; token: string | null; skipped: string | null } & Delivery;
+
+export const TEST_TEXT = "Test notification from Crew";
+
+const SETTING_NAMES: Record<string, string> = { CREW_APNS_KEY_FILE: "key file", CREW_APNS_KEY_ID: "key id", CREW_APNS_TEAM_ID: "team id" };
+
 const ALERT_TTL_S = 24 * 60 * 60;
 const BADGE_TTL_S = 60 * 60;
 const VOIP_TTL_S = 60;
@@ -34,7 +43,11 @@ export function pushStatus(cfg: PushDeps["cfg"]): PushStatus {
   return { enabled: missing.length === 0, missing };
 }
 
-function tail(token: string): string {
+export function pushOffText(status: PushStatus): string {
+  return `push is off: missing ${status.missing.map((name) => `${SETTING_NAMES[name] ?? name} (${name})`).join(", ")}`;
+}
+
+export function tail(token: string): string {
   return `…${token.slice(-6)}`;
 }
 
@@ -113,7 +126,45 @@ export class Push {
   }
 
   private devices(): DeviceRow[] {
-    return this.deps.store.devices().filter((device) => device.platform === "ios" && device.bundleId === this.deps.cfg.iosBundleId);
+    return this.deps.store.devices().filter((device) => this.skipReason(device) === null);
+  }
+
+  get bundleId(): string {
+    return this.deps.cfg.iosBundleId;
+  }
+
+  skipReason(device: DeviceRow): string | null {
+    if (device.platform !== "ios") return `platform ${device.platform} is not ios`;
+    if (device.bundleId !== this.deps.cfg.iosBundleId) return `bundle id ${device.bundleId} is not ${this.deps.cfg.iosBundleId}`;
+    return null;
+  }
+
+  keyProblem(): string | null {
+    return this.deps.cfg.apnsKeyFile ? keyFileProblem(this.deps.cfg.apnsKeyFile) : null;
+  }
+
+  async sendTest(text: string): Promise<TestPushResult[]> {
+    const devices = this.deps.store.devices();
+    const badge = this.sender ? this.badge() : 0;
+    const body = preview(text) || TEST_TEXT;
+    return Promise.all(
+      devices.map(async (device): Promise<TestPushResult> => {
+        const base = { deviceId: device.deviceId, env: device.env, token: device.apnsToken };
+        const skipped = this.skipReason(device) ?? (device.apnsToken ? null : "no APNs token");
+        if (skipped || !this.sender || this.stopped) return { ...base, skipped: skipped ?? "push is off", status: null, reason: null, tokenCleared: false };
+        this.deps.store.setDeviceBadge(device.deviceId, badge);
+        const delivery = await this.deliver(device, "apns", device.apnsToken!, null, { purpose: "test", badge }, {
+          token: device.apnsToken!,
+          env: device.env,
+          topic: this.deps.cfg.iosBundleId,
+          pushType: "alert",
+          priority: 10,
+          expiration: this.expiration(ALERT_TTL_S),
+          payload: { aps: { alert: { title: "Crew", body }, sound: "default", badge }, test: true },
+        });
+        return { ...base, skipped: null, ...delivery };
+      }),
+    );
   }
 
   badge(): number {
@@ -217,7 +268,7 @@ export class Push {
     while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
   }
 
-  private async deliver(device: DeviceRow, kind: "apns" | "voip", token: string, agentId: string | null, detail: Record<string, unknown>, request: ApnsRequest): Promise<void> {
+  private async deliver(device: DeviceRow, kind: "apns" | "voip", token: string, agentId: string | null, detail: Record<string, unknown>, request: ApnsRequest): Promise<Delivery> {
     let result: ApnsResult;
     try {
       result = await this.sender!.send(request);
@@ -239,6 +290,7 @@ export class Push {
       reason: result.reason,
       ...(cleared ? { tokenCleared: true } : {}),
     });
+    return { status: result.status, reason: result.reason, tokenCleared: cleared };
   }
 
   stop(): void {

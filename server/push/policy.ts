@@ -4,6 +4,7 @@ import type { CallView } from "../voice/call.ts";
 
 export const PREVIEW_MAX = 180;
 export const QUESTION_CATEGORY = "QUESTION";
+export const MESSAGE_CATEGORY = "MESSAGE";
 
 export type Presence = { visible: boolean; agentId: string | null };
 
@@ -79,7 +80,7 @@ export function messageAlert(message: Message, agentName: string): PushPlan | nu
     agentId: message.agentId,
     collapseId: null,
     suppressible: true,
-    payload: { aps: { alert: { title: agentName, body }, ...base }, agentId: message.agentId, messageId: message.id },
+    payload: { aps: { alert: { title: agentName, body }, ...base, category: MESSAGE_CATEGORY }, agentId: message.agentId, messageId: message.id },
   };
 }
 

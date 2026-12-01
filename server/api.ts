@@ -3,7 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
-import type { EventRow, Store, SubRow } from "./store.ts";
+import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
+import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
 import { renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -22,6 +23,7 @@ export type ApiDeps = {
   watchdog: Watchdog;
   clock: () => Date;
   fake: FakeT3 | null;
+  push: Push;
 };
 
 type Body = Record<string, unknown>;
@@ -107,6 +109,10 @@ function startLine(event: EventRow | null, threadId: string | null): string {
 
 function cutText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function shortId(id: string): string {
+  return id.length > 8 ? id.slice(0, 8) : id;
 }
 
 function tokenEqual(given: string, expected: string): boolean {
@@ -274,13 +280,22 @@ export class Api {
     }
   }
 
-  async notify(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async tokenOnly(req: IncomingMessage, res: ServerResponse, run: (body: Body) => Promise<Result> | Result): Promise<void> {
     try {
       const auth = str(req.headers.authorization);
       const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
       if (!tokenEqual(given, this.deps.token())) return sendJson(res, 401, { ok: false, error: "bad or missing token" });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
-      const body = await readBody(req);
+      const result = await run(await readBody(req));
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      const status = error instanceof UserError ? error.status : 500;
+      sendJson(res, status, { ok: false, error: errorText(error) });
+    }
+  }
+
+  notify(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, (body) => {
       const agentId = str(body.agent).trim();
       if (!this.deps.agents.list.some((agent) => agent.id === agentId)) throw new UserError(`unknown agent ${agentId || "(none)"}`);
       const text = str(body.text).trim();
@@ -292,11 +307,78 @@ export class Api {
       const header = `[${from}${re ? ` · re ${re}` : ""}]`;
       const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });
       void this.deps.agents.kick(agentId).catch(() => {});
-      sendJson(res, 200, { ok: true, text: `queued for ${agentId}`, outboxId: id });
-    } catch (error) {
-      const status = error instanceof UserError ? error.status : 500;
-      sendJson(res, status, { ok: false, error: errorText(error) });
-    }
+      return { text: `queued for ${agentId}`, outboxId: id };
+    });
+  }
+
+  private pushLine(): string {
+    const push = this.deps.push;
+    if (!push.enabled) return pushOffText(push.status);
+    const problem = push.keyProblem();
+    return `push on (bundle ${push.bundleId})${problem ? `, but ${problem}` : ""}`;
+  }
+
+  private deviceLine(device: DeviceRow): string {
+    const skipped = this.deps.push.skipReason(device);
+    const parts = [
+      shortId(device.deviceId),
+      device.env,
+      device.bundleId,
+      `app ${device.appVersion ?? "-"}`,
+      `apns ${device.apnsToken ? tail(device.apnsToken) : "none"}`,
+      `voip ${device.voipToken ? tail(device.voipToken) : "none"}`,
+      `updated ${this.deps.agents.stamp(new Date(device.updatedAt))} (${ago(device.updatedAt, this.deps.clock())})`,
+    ];
+    if (skipped) parts.push(`no pushes: ${skipped}`);
+    return parts.join(" · ");
+  }
+
+  devices(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, () => {
+      const devices = this.deps.store.devices();
+      const lines = [this.pushLine(), ...(devices.length > 0 ? devices.map((device) => this.deviceLine(device)) : ["no devices registered yet: open Crew on the iPhone"])];
+      return {
+        text: lines.join("\n"),
+        push: { enabled: this.deps.push.enabled, missing: this.deps.push.status.missing },
+        devices: devices.map((device) => ({
+          deviceId: device.deviceId,
+          env: device.env,
+          bundleId: device.bundleId,
+          appVersion: device.appVersion,
+          apnsToken: device.apnsToken ? tail(device.apnsToken) : null,
+          voipToken: device.voipToken ? tail(device.voipToken) : null,
+          updatedAt: device.updatedAt,
+          pushes: this.deps.push.skipReason(device) === null,
+        })),
+      };
+    });
+  }
+
+  private testLine(result: TestPushResult): string {
+    const head = `${shortId(result.deviceId)} · ${result.env} · apns ${result.token ? tail(result.token) : "none"}`;
+    if (result.skipped) return `${head} · skipped: ${result.skipped}`;
+    const outcome = result.status === null ? `no response${result.reason ? ` (${result.reason})` : ""}` : `${result.status}${result.reason ? ` ${result.reason}` : result.status === 200 ? " OK" : ""}`;
+    return `${head} · ${outcome}${result.tokenCleared ? " · token cleared" : ""}`;
+  }
+
+  pushTest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, async (body) => {
+      const push = this.deps.push;
+      if (!push.enabled) throw new UserError(pushOffText(push.status), 409);
+      const problem = push.keyProblem();
+      if (problem) throw new UserError(`push is on, but ${problem}`, 409);
+      const text = str(body.text).trim() || TEST_TEXT;
+      if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
+      const results = await push.sendTest(text);
+      if (!results.some((result) => !result.skipped)) {
+        const why = results.length === 0 ? "no devices registered yet: open Crew on the iPhone" : `no device can get a push: ${results.map((result) => `${shortId(result.deviceId)} ${result.skipped}`).join("; ")}`;
+        throw new UserError(why, 409);
+      }
+      return {
+        text: results.map((result) => this.testLine(result)).join("\n"),
+        results: results.map((result) => ({ ...result, token: result.token ? tail(result.token) : null })),
+      };
+    });
   }
 
   async dev(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {

@@ -35,12 +35,14 @@ function base64url(input: Buffer | string): string {
   return Buffer.from(input).toString("base64url");
 }
 
-export function signJwt(key: KeyObject, keyId: string, teamId: string, iat: number): string {
-  const header = base64url(JSON.stringify({ alg: "ES256", kid: keyId }));
-  const claims = base64url(JSON.stringify({ iss: teamId, iat }));
-  const data = `${header}.${claims}`;
+export function signEs256(key: KeyObject, header: object, claims: object): string {
+  const data = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
   const signature = sign("sha256", Buffer.from(data), { key, dsaEncoding: "ieee-p1363" });
   return `${data}.${base64url(signature)}`;
+}
+
+export function signJwt(key: KeyObject, keyId: string, teamId: string, iat: number): string {
+  return signEs256(key, { alg: "ES256", kid: keyId }, { iss: teamId, iat });
 }
 
 export class ApnsClient {

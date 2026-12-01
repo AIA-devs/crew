@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createServer, type Http2Server, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { repoRoot } from "../server/config.ts";
 import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/push/apns.ts";
 import {
   agentBadge,
@@ -94,6 +96,20 @@ function call(fields: Partial<CallView>): CallView {
   return { id: "c1", agentId: "alpha", direction: "out", status: "ringing", reason: "Deploy is stuck", startedAt: "2026-12-01T10:00:00.000Z", endedAt: null, transcript: [], ...fields };
 }
 
+type Run = { code: number | null; stdout: string; stderr: string };
+
+function crewCli(args: string[], env: Record<string, string>): Promise<Run> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--no-warnings", join(repoRoot, "cli", "crew.ts"), ...args], { env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end("");
+  });
+}
+
 const APNS = "ab12".repeat(16);
 const VOIP = "cd34".repeat(16);
 const OTHER = "ef56".repeat(16);
@@ -108,10 +124,10 @@ describe("push policy (pure)", () => {
     assert.equal(long.endsWith("…"), true);
   });
 
-  test("agent texts and questions alert; call texts, event texts, Andrei's and notices do not", () => {
+  test("agent texts alert with the MESSAGE category and questions with QUESTION; call texts, event texts, Andrei's and notices do not", () => {
     const text = messageAlert(msg({ body: { text: "**Готово.** Тесты зелёные.", via: "text" } }), "Alpha");
     assert.ok(text && text.type === "alert");
-    assert.deepEqual(text.payload, { aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные." }, sound: "default", "thread-id": "alpha" }, agentId: "alpha", messageId: 10 });
+    assert.deepEqual(text.payload, { aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные." }, sound: "default", "thread-id": "alpha", category: "MESSAGE" }, agentId: "alpha", messageId: 10 });
     assert.equal(text.suppressible, true);
     const question = messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship it on Friday?", status: "open", options: [] } }), "Alpha");
     assert.ok(question && question.type === "alert");
@@ -291,6 +307,107 @@ describe("push to the iPhone app", () => {
 
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  async function cliEnv(target: TestApp): Promise<Record<string, string>> {
+    const port = target.server.listening ? (target.server.address() as AddressInfo).port : await target.listen();
+    return { CREW_HOME: target.fx.home, CREW_PORT: String(port) };
+  }
+
+  const PHONE = "1A2B3C4D-0000-4000-8000-00000000AAAA";
+  const PAD = "5E6F7A8B-0000-4000-8000-00000000BBBB";
+
+  test("crew push-test alerts every iPhone with an APNs token even while Andrei looks, one line per device, with the token tail only", async () => {
+    const { app, apns, publicKey } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, voipToken: VOIP, appVersion: "0.1" });
+    register(app, PAD, { apnsToken: OTHER });
+    register(app, "no-token", {});
+    register(app, "free-build", { bundleId: "com.example.crew", apnsToken: "9876".repeat(16) });
+    apns.respond = (seen) => (seen.path.endsWith(OTHER) ? { status: 410, reason: "Unregistered" } : { status: 200 });
+    const ws = await socket(app);
+    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
+    await waitFor(() => app.hub.presences().some((p) => p.visible));
+    const env = await cliEnv(app);
+    const run = await crewCli(["push-test"], env);
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(run.stdout.trimEnd().split("\n").sort(), [
+      `1A2B3C4D · sandbox · apns …${APNS.slice(-6)} · 200 OK`,
+      `5E6F7A8B · sandbox · apns …${OTHER.slice(-6)} · 410 Unregistered · token cleared`,
+      `free-bui · sandbox · apns …${"9876".repeat(16).slice(-6)} · skipped: bundle id com.example.crew is not dev.aiadevs.crew`,
+      "no-token · sandbox · apns none · skipped: no APNs token",
+    ].sort());
+    assert.equal(apns.seen.length, 2);
+    for (const seen of apns.seen) {
+      assert.equal(seen.headers["apns-topic"], BUNDLE);
+      assert.equal(seen.headers["apns-push-type"], "alert");
+      assert.equal(seen.headers["apns-priority"], "10");
+      assert.deepEqual(seen.body, { aps: { alert: { title: "Crew", body: "Test notification from Crew" }, sound: "default", badge: 0 }, test: true });
+      assert.deepEqual(decodeJwt(bearer(seen), publicKey).header, { alg: "ES256", kid: "KEY1234567" });
+    }
+    assert.equal(app.store.device(PAD)!.apnsToken, null);
+    const events = app.store.events("push").map((e) => e.detail as Record<string, unknown>);
+    assert.deepEqual(events.map((e) => e.purpose), ["test", "test"]);
+    assert.equal(JSON.stringify(app.store.events()).includes(APNS), false);
+    assert.equal(run.stdout.includes(APNS), false);
+    const custom = await crewCli(["push-test", "Привет", "с", "сервера"], env);
+    assert.equal(custom.code, 0, custom.stderr);
+    assert.equal(apns.seen.at(-1)!.body.aps.alert.body, "Привет с сервера");
+  });
+
+  test("crew devices lists every registered device with token tails and says whether push is on", async () => {
+    const { app } = await start({ badgeDelayMs: 60_000 });
+    const env = await cliEnv(app);
+    const empty = await crewCli(["devices"], env);
+    assert.equal(empty.code, 0, empty.stderr);
+    assert.equal(empty.stdout, "push on (bundle dev.aiadevs.crew)\nno devices registered yet: open Crew on the iPhone\n");
+    const none = await crewCli(["push-test"], env);
+    assert.deepEqual([none.code, none.stderr], [1, "crew: no devices registered yet: open Crew on the iPhone\n"]);
+    register(app, "free-build", { bundleId: "com.example.crew" });
+    const nobody = await crewCli(["push-test"], env);
+    assert.deepEqual([nobody.code, nobody.stderr], [1, "crew: no device can get a push: free-bui bundle id com.example.crew is not dev.aiadevs.crew\n"]);
+    register(app, PHONE, { apnsToken: APNS, voipToken: VOIP, appVersion: "0.1" });
+    const run = await crewCli(["devices"], env);
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(
+      run.stdout,
+      [
+        "push on (bundle dev.aiadevs.crew)",
+        `1A2B3C4D · sandbox · dev.aiadevs.crew · app 0.1 · apns …${APNS.slice(-6)} · voip …${VOIP.slice(-6)} · updated Tue 2026-12-01 10:00 (just now)`,
+        "free-bui · sandbox · com.example.crew · app - · apns none · voip none · updated Tue 2026-12-01 10:00 (just now) · no pushes: bundle id com.example.crew is not dev.aiadevs.crew",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(run.stdout.includes(APNS) || run.stdout.includes(VOIP), false);
+  });
+
+  test("crew devices and crew push-test say which key setting is missing, or that the key file cannot be read", async () => {
+    app = makeApp({ fx: fixture({ CREW_APNS_KEY_ID: "KEY1234567" }), overrides: { push: { badgeDelayMs: 60_000 } } });
+    register(app, PHONE, { apnsToken: APNS });
+    const env = await cliEnv(app);
+    const off = "push is off: missing key file (CREW_APNS_KEY_FILE), team id (CREW_APNS_TEAM_ID)";
+    const devices = await crewCli(["devices"], env);
+    assert.equal(devices.code, 0, devices.stderr);
+    assert.equal(devices.stdout.split("\n")[0], off);
+    const refused = await crewCli(["push-test"], env);
+    assert.deepEqual([refused.code, refused.stdout, refused.stderr], [1, "", `crew: ${off}\n`]);
+    await app.cleanup();
+    const missing = join(tempDir(), "AuthKey_MISSING.p8");
+    ({ app } = await start({ env: { CREW_APNS_KEY_FILE: missing } }));
+    register(app, PHONE, { apnsToken: APNS });
+    const env2 = await cliEnv(app);
+    const unreadable = await crewCli(["push-test"], env2);
+    assert.deepEqual([unreadable.code, unreadable.stderr], [1, `crew: push is on, but the key file ${missing} cannot be read\n`]);
+    assert.equal(apns!.seen.length, 0);
+    const listed = await crewCli(["devices"], env2);
+    assert.equal(listed.stdout.split("\n")[0], `push on (bundle dev.aiadevs.crew), but the key file ${missing} cannot be read`);
+    const rsa = join(tempDir(), "AuthKey_RSA.p8");
+    writeFileSync(rsa, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }));
+    await app.cleanup();
+    await apns!.stop();
+    ({ app } = await start({ env: { CREW_APNS_KEY_FILE: rsa } }));
+    register(app, PHONE, { apnsToken: APNS });
+    const wrongKey = await crewCli(["push-test"], await cliEnv(app));
+    assert.deepEqual([wrongKey.code, wrongKey.stderr], [1, `crew: push is on, but the key file ${rsa} is not usable: the key is not an EC P-256 private key\n`]);
+  });
+
   test("an agent message becomes an alert with a verified JWT, the right headers, payload and badge; the event keeps only the token tail", async () => {
     const { app, apns, publicKey } = await start();
     register(app, "phone", { apnsToken: APNS, voipToken: VOIP });
@@ -308,7 +425,7 @@ describe("push to the iPhone app", () => {
     assert.deepEqual(jwt.header, { alg: "ES256", kid: "KEY1234567" });
     assert.deepEqual(jwt.claims, { iss: "TEAM123456", iat: Math.floor(app.clock.ms / 1000) });
     assert.deepEqual(seen.body, {
-      aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные, PR открыт." }, sound: "default", "thread-id": "alpha", badge: 1 },
+      aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные, PR открыт." }, sound: "default", "thread-id": "alpha", category: "MESSAGE", badge: 1 },
       agentId: "alpha",
       messageId: message.id,
     });

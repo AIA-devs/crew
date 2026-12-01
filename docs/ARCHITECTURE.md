@@ -62,7 +62,8 @@ server/ws.ts              browser WebSocket protocol
 server/http.ts            HTTP server: static web build, /healthz, /api, /ws upgrade
 server/push/policy.ts     the pure push policy: which frame makes which push, suppression, badge, frame validation (section 16)
 server/push/apns.ts       APNs client: HTTP/2 sessions, ES256 JWT
-server/push/push.ts       push service: watches broadcasts, devices, badge debounce, token cleanup
+server/push/push.ts       push service: watches broadcasts, devices, badge debounce, token cleanup, test push
+server/push/keys.ts       .p8 handling: normalize a pasted key, check EC P-256, public key fingerprint
 server/voice/provider.ts  VoiceProvider interface, ElevenLabs implementation, fake implementation
 server/voice/call.ts      CallManager
 server/voice/voices.ts    voice catalogue, random pick, preview
@@ -73,6 +74,9 @@ cli/crew.ts               the `crew` command (symlinked to ~/.local/bin/crew)
 web/                      Vite + React + TypeScript single-page app (vite root = web/)
 web/src/audio/            browser audio: VAD capture, WAV encoding, playback queue, ringtone, voice-message recorder
 deploy/crew.service       systemd user unit
+deploy/crew-apns.conf.example  systemd drop-in with the APNs settings (section 16, Turning push on)
+scripts/install-apple-key.ts   installs an Apple .p8 key (APNs or App Store Connect) under ~/.config/crew/keys
+scripts/asc.ts            App Store Connect API: apps, latest builds (section 15)
 test/                     node --test tests
 test/e2e/                 Playwright tests
 ```
@@ -355,7 +359,9 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 The API is the same set of endpoints, JSON in and out, under `/api/cli/`.
 
-`crew notify <agent> [--from <name>] [--re <id>] <text>|-` is the one command for local tools outside agent threads: it needs only the token, no `X-Crew-Thread`, and calls `POST /api/notify` with `{ agent, from, re, text }` (text at most 8000 characters). The server queues an `external` event for that agent (section 6).
+`crew notify <agent> [--from <name>] [--re <id>] <text>|-` is for local tools outside agent threads: it needs only the token, no `X-Crew-Thread`, and calls `POST /api/notify` with `{ agent, from, re, text }` (text at most 8000 characters). The server queues an `external` event for that agent (section 6).
+
+`crew devices` and `crew push-test [text]` are token-only the same way, for checking push to the iPhone from any shell on the server (section 16). `crew devices` calls `POST /api/devices`: the first line is `push on (bundle <id>)`, `push on (bundle <id>), but the key file <path> cannot be read` (or `… is not usable: <why>`), or `push is off: missing key file (CREW_APNS_KEY_FILE), key id (CREW_APNS_KEY_ID), team id (CREW_APNS_TEAM_ID)` naming only what is missing; then one line per registered device: the first 8 characters of its id, env, bundle id, `app <version>`, `apns …<last 6>` and `voip …<last 6>` (or `none`), `updated <stamp> (<ago>)`, and `no pushes: <why>` for a device push skips (another bundle id). `crew push-test [text]` calls `POST /api/push-test` with `{ text }` (empty = "Test notification from Crew") and prints one line per device: `<short id> · <env> · apns …<last 6> · 200 OK`, `· <status> <reason>` (`· token cleared` when the answer cleared it), `· no response (<reason>)`, or `· skipped: no APNs token` / `skipped: bundle id …`. It fails with a one-line error when push is off (the same text as above), when the key file cannot be used, when no device is registered, or when no device can get a push.
 
 ## 10. Supervisor (`server/supervisor.ts`)
 
@@ -626,12 +632,26 @@ Call audio must not wait for a download (added 2026-12-01, after a call stayed a
 - `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`, `CREW_TZ=Asia/Tbilisi`, `CREW_PROVIDER=claudeCrew`. Installed into `~/.config/systemd/user/` (copy the file there and `systemctl --user daemon-reload` after a change), enabled. The T3 provider instance `claudeCrew` («Claude · Crew», driver `claudeAgent`, launch arguments `--settings /home/orchestrator/projects/claude-workers/config/super-agent.settings.json`) exists in T3's settings since 2026-12-01; it was added through T3's own settings RPC `server.updateSettings` with `providerInstanceMutation` (session scope `providers:manage`). Lingering is already on.
 - HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443`. Done by the coordinator only.
 - `~/.local/bin/crew` → symlink to `cli/crew.ts`.
+- Push to the iPhone app: a systemd drop-in `~/.config/systemd/user/crew.service.d/apns.conf` made from `deploy/crew-apns.conf.example` (steps in section 16, Turning push on).
+- App Store Connect API for agents: `scripts/asc.ts` (`builds [--limit N]`: the latest builds of the app with bundle id `CREW_IOS_BUNDLE_ID`, default `dev.aiadevs.crew`, newest first: `<version> (<build number>) · <processing state> · uploaded <UTC time> · TestFlight internal <state>`; `apps`: `<id> · <bundle id> · <name>`). Env: `CREW_ASC_KEY_ID`, `CREW_ASC_ISSUER_ID`, `CREW_ASC_KEY_FILE` (default `~/.config/crew/keys/asc-AuthKey_<KeyID>.p8`, where `scripts/install-apple-key.ts asc <KeyID> <secret file>` puts the key), `CREW_ASC_HOST` (tests). Each run signs an ES256 JWT (`kid` = key id; `iss` = issuer id, `aud: "appstoreconnect-v1"`, `exp` 15 minutes after `iat`). Errors are one line: Apple's status, code, title and detail. Not yet run against Apple (no key until the developer account is active).
 
 ## 16. Push to the iPhone app (`server/push/`)
 
 Crew sends pushes outbound to Apple (APNs over HTTP/2, `node:http2`, no dependency). The phone does not need to reach the server for a push; it connects over Tailscale after it.
 
-Turning it on: put the APNs key (`.p8`) on the server outside the repo (mode 600) and set `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` (and `CREW_IOS_BUNDLE_ID` if the bundle id is not `dev.aiadevs.crew`) in the service environment. On start Crew logs `crew: push to iPhone on (…)` or `… off (missing …)` once and writes a `push-config` event. Without all three keys nothing is sent; devices are still recorded.
+Push is on when `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID` and `CREW_APNS_TEAM_ID` are all set in the service environment (and `CREW_IOS_BUNDLE_ID` if the bundle id is not `dev.aiadevs.crew`). On start Crew logs `crew: push to iPhone on (…)` or `… off (missing …)` once and writes a `push-config` event. Without all three nothing is sent; devices are still recorded.
+
+### Turning push on
+
+Andrei hands over the APNs key file `AuthKey_<KeyID>.p8` through a secret window delivered as a file, plus the Key ID and the Team ID in a message (`docs/IPHONE-GUIDE-RU.md`, section 3А). Then, from the repository:
+
+1. `node --no-warnings scripts/install-apple-key.ts apns <KeyID> <secret file>`. It drops the BEGIN/END lines and all whitespace from the paste (lost newlines, spaces, CR), wraps the base64 at 64 characters, checks with `node:crypto` that it is an EC P-256 private key and writes `~/.config/crew/keys/apns-AuthKey_<KeyID>.p8` (folder 700, file 600). It prints only `installed: <path>` and `public key sha256:<16 hex>`. The same key again prints `already installed: <path>`; a different key at that path is refused unless `--force`.
+2. `mkdir -p ~/.config/systemd/user/crew.service.d && sed -e 's/REPLACE_KEY_ID/<KeyID>/g' -e 's/REPLACE_TEAM_ID/<TeamID>/' deploy/crew-apns.conf.example > ~/.config/systemd/user/crew.service.d/apns.conf`
+3. `systemctl --user daemon-reload`. The coordinator restarts the service (`systemctl --user restart crew`); `journalctl --user -u crew -n 20` then shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`.
+4. `crew devices`: `push on (bundle dev.aiadevs.crew)` and the iPhone with `apns …<last 6>` (open the app once to register the token).
+5. `crew push-test`: `<short id> · production · apns …<last 6> · 200 OK`, and the notification arrives.
+
+Reading a failure: `403 InvalidProviderToken` = the Key ID or the Team ID does not match the key; `400 BadDeviceToken` = the token is from the other APNs environment (Debug builds from Xcode register `sandbox`, TestFlight and App Store builds `production`); `400 DeviceTokenNotForTopic` or `TopicDisallowed` = the bundle id. A dead-token answer clears the token as for any push; the app registers it again on its next connection.
 
 Devices and hosts: every `devices` row with `platform = "ios"` and `bundle_id = CREW_IOS_BUNDLE_ID` gets pushes; any other bundle id (a free-signing build) is skipped. `env = sandbox` goes to `https://api.sandbox.push.apple.com`, `production` to `https://api.push.apple.com` (`CREW_APNS_HOST` overrides both). One persistent HTTP/2 session per host, opened again after an error, `GOAWAY` or close. Each request: `POST /3/device/<token>`, `authorization: bearer <JWT>` (ES256, header `{ alg: "ES256", kid: keyId }`, claims `{ iss: teamId, iat }`, reused and signed again after 40 minutes or after `ExpiredProviderToken` / `InvalidProviderToken`), `apns-topic`, `apns-push-type`, `apns-priority`, `apns-expiration` (unix seconds), `apns-collapse-id` where noted.
 
@@ -639,7 +659,7 @@ What is pushed (the policy is `server/push/policy.ts`, pure; `server/push/push.t
 
 | Event | Push | Suppressed while Andrei looks |
 |---|---|---|
-| New agent message: role `agent`, kind `text` (not `via: "call"`, not `via: "event"`, not empty) | alert to `apnsToken`s, priority 10, expires in 24 h | yes |
+| New agent message: role `agent`, kind `text` (not `via: "call"`, not `via: "event"`, not empty) | alert with `category: "MESSAGE"` (the app offers Reply) to `apnsToken`s, priority 10, expires in 24 h | yes |
 | New question card (role `agent`, kind `question`) | alert with `category: "QUESTION"` (the app adds Yes / Answer), priority 10, expires in 24 h | yes |
 | A call Crew rang (`direction: "out"`) becomes `missed` | alert "Missed call. Reason: …", priority 10, expires in 24 h, `apns-collapse-id: call-<callId>` | no |
 | A call Crew rings (`crew call`, status becomes `ringing`, `direction: "out"`) | VoIP push to `voipToken`s, topic `<bundleId>.voip`, priority 10, expires in 60 s | no |
@@ -647,7 +667,7 @@ What is pushed (the policy is `server/push/policy.ts`, pure; `server/push/push.t
 
 - Only messages created after the server started alert (an update of a message, e.g. an answered card, never does). The text with `via: "event"` is the missed-call reason Crew posts next to the missed call; the missed-call alert covers it. Nothing is pushed when a ring ends: the app learns that over the WebSocket.
 - "Andrei looks" = any connected socket's last `presence` has `visible: true` (the Mac page in front, or the app in the foreground). Then message and card alerts are skipped (an event `push-suppressed`); the badge-only push still follows.
-- Alert payload: `{ aps: { alert: { title: <agent name>, body }, badge, sound: "default", "thread-id": <agentId>, category?: "QUESTION" }, agentId, messageId, questionId? (cards), callId? (missed calls) }`. `body` is the message text without Markdown markers (code fences, backticks, link syntax, list bullets, `* _ ~ # > |`), whitespace collapsed, cut at 180 characters with "…"; for a card the question; for a missed call `Missed call. Reason: <reason>` (or `Missed call.`). `messageId` of a missed call is the call's message.
+- Alert payload: `{ aps: { alert: { title: <agent name>, body }, badge, sound: "default", "thread-id": <agentId>, category? }, agentId, messageId, questionId? (cards), callId? (missed calls) }`; `category` is `"MESSAGE"` for a text message, `"QUESTION"` for a card, none for a missed call. `body` is the message text without Markdown markers (code fences, backticks, link syntax, list bullets, `* _ ~ # > |`), whitespace collapsed, cut at 180 characters with "…"; for a card the question; for a missed call `Missed call. Reason: <reason>` (or `Missed call.`). `messageId` of a missed call is the call's message.
 - VoIP payload: `{ callId, agentId, agentName, reason }` (no `aps`).
 - Badge-only payload: `{ aps: { badge } }`.
 
@@ -663,4 +683,6 @@ overlap = the agent's unread messages (role agent, id > read mark) that attentio
 
 Token cleanup: a response `410`, or reason `BadDeviceToken`, `Unregistered` or `DeviceTokenNotForTopic`, clears that token (the APNs one for an alert, the VoIP one for a VoIP push) from the device row; other errors keep it.
 
-Log: every send is an `events` row of kind `push` with the agent id (none for badge-only) and `detail: { purpose: "message" | "question" | "missed-call" | "ring" | "badge", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.
+- Test push (`crew push-test`, section 9): an alert to every device that gets pushes and has an APNs token, sent at once and never suppressed by presence, priority 10, expires in 24 h, payload `{ aps: { alert: { title: "Crew", body }, sound: "default", badge }, test: true }` (no agent, no category), the same badge bookkeeping and token cleanup as any alert.
+
+Log: every send is an `events` row of kind `push` with the agent id (none for badge-only and test pushes) and `detail: { purpose: "message" | "question" | "missed-call" | "ring" | "badge" | "test", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.

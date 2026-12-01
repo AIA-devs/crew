@@ -266,7 +266,6 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
     try {
       store.addEvent(kind, agentId, detail);
@@ -284,6 +283,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push });
   const ws = new WsServer({
     hub,
     store,

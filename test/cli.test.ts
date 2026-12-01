@@ -42,7 +42,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });

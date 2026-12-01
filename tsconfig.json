@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["server/**/*.ts", "cli/**/*.ts", "test/**/*.ts"],
+  "include": ["server/**/*.ts", "cli/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
   "exclude": ["test/e2e/**"]
 }
