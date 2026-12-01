@@ -74,7 +74,7 @@ The lab itself used about 190 M input tokens (96% from cache) and 1.9 M output, 
 
 ## Deferred
 
-1. **Speech recognition upgrades:** Scribe realtime streaming (words while he speaks), Gemini transcription (cheaper), local GigaAM-v4, Apple on-device recognition in a native app.
+1. **Speech recognition upgrades:** Scribe realtime streaming (words while he speaks), Gemini transcription (cheaper), local GigaAM-v4, Apple on-device recognition in a native app (Andrei's idea for calls in the iPhone app, 2026-12-01: decide after the call-latency measurements show how much speech-to-text adds to a turn).
 2. **Call latency:** a Claude turn takes seconds (2 to 4 s for a plain answer, much more with tool calls; a new context about a minute). Options: effort medium for super agents, a fast model that keeps the conversation going, streaming speech as the answer is written.
 3. **Echo:** on laptop speakers the agent can hear itself; the browser's echo cancellation and Crew's echo guard help, headphones are safer. Needs a real check on his Mac.
 4. **Phone:** decided 2026-12-01: a native iPhone app (see "iPhone app" above). Until it ships, the page works in a phone browser over Tailscale without notifications while closed.
