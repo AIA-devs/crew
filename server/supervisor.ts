@@ -5,7 +5,7 @@ import type { Config } from "./config.ts";
 import { errorText } from "./errors.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
-import { parseTopic } from "./protocol.ts";
+import { EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -19,6 +19,9 @@ export type AgentView = { id: string; name: string; status: AgentStatus; unread:
 export type CallHooks = {
   agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
+  agentInterim?(callId: string, text: string): void;
+  agentSays?(callId: string, text: string): void;
+  quiet?(agentId: string): boolean;
 };
 
 export type SupervisorDeps = {
@@ -83,6 +86,7 @@ export class Supervisor {
   private readonly resuming = new Set<string>();
   private readonly blocked = new Map<string, number>();
   private readonly direct = new Map<string, number>();
+  private readonly spokenEarly = new Map<string, Set<string>>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private callTimer: ReturnType<typeof setInterval> | null = null;
@@ -198,7 +202,35 @@ export class Supervisor {
     if (!threadId) return;
     this.noticeDirect(agentId, threadId);
     await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+    this.speakEarly(agentId, threadId);
     this.deps.agents.syncWarm(agentId);
+    if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
+  }
+
+  private speakEarly(agentId: string, threadId: string): void {
+    const calls = this.deps.calls();
+    const call = calls.activeCall(agentId);
+    if (!call || call.status !== "active" || !calls.agentInterim) return;
+    const latest = this.deps.t3.latestRun(threadId);
+    if (!latest || isTerminal(latest.status)) return;
+    const send = this.deps.store.send(latest.runId);
+    if (!send || send.call_id !== call.id) return;
+    const spoken = this.spokenEarly.get(latest.runId) ?? new Set<string>();
+    for (const message of this.deps.t3.messages(threadId, { runId: latest.runId })) {
+      if (message.role !== "assistant" || message.streaming || spoken.has(message.id) || !message.text.trim()) continue;
+      spoken.add(message.id);
+      this.spokenEarly.set(latest.runId, spoken);
+      if (send.source === "andrei-call") calls.agentInterim(call.id, message.text);
+      else calls.agentSays?.(call.id, message.text);
+    }
+  }
+
+  private finalSpokenEarly(threadId: string, runId: string): boolean {
+    const spoken = this.spokenEarly.get(runId);
+    this.spokenEarly.delete(runId);
+    if (!spoken) return false;
+    const last = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant").at(-1);
+    return last !== undefined && spoken.has(last.id);
   }
 
   private setDb(ok: boolean, error: string | null): void {
@@ -292,6 +324,7 @@ export class Supervisor {
     if (threadId) {
       this.noticeDirect(agentId, threadId);
       await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+      this.speakEarly(agentId, threadId);
       const latest = this.deps.t3.latestRun(threadId);
       this.agentActive.set(agentId, (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(threadId) > 0);
       this.tokens.set(agentId, this.deps.t3.contextTokens(threadId)?.used ?? null);
@@ -418,15 +451,25 @@ export class Supervisor {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
     }
+    if (run.status === "interrupted" && this.deps.agents.wasSuperseded(run.runId)) {
+      this.spokenEarly.delete(run.runId);
+      store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, superseded: true });
+      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+      return;
+    }
     if (run.status === "completed") {
       const parsed = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "");
-      const text = parsed.text;
+      const spoken = splitHangup(parsed.text);
+      const text = spoken.text;
       const silent = text === "" || text === SILENT;
+      const early = this.finalSpokenEarly(threadId, run.runId);
+      const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
       const ids: number[] = [];
       if (direct !== undefined) ids.push(direct);
-      if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: source === "andrei-call" ? "call" : "text" }).id);
+      if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
-      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : text, run);
+      if (source === "andrei-call" && callId) await this.reply(callId, early || silent ? SILENT : parsed.text, run);
+      else if (inCall && !early && !silent) this.says(callId!, parsed.text);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;
     }
@@ -457,6 +500,14 @@ export class Supervisor {
     store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status });
     const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
     await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+  }
+
+  private says(callId: string, text: string): void {
+    try {
+      this.deps.calls().agentSays?.(callId, text);
+    } catch (error) {
+      this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
+    }
   }
 
   private async reply(callId: string, text: string, run: T3Run | null = null): Promise<void> {

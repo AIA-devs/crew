@@ -129,10 +129,10 @@ export class StubCalls implements CallLike {
     }
   }
 
-  async utterance(callId: string, audio: Buffer, mime: string): Promise<void> {
+  async utterance(callId: string, audio: Buffer, mime: string, opts?: { interrupt?: boolean }): Promise<void> {
     this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}`);
     const call = this.calls.get(callId);
-    if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId);
+    if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId, opts);
   }
 
   bargeIn(callId: string): void {
@@ -149,6 +149,26 @@ export class StubCalls implements CallLike {
 
   async agentReply(callId: string, text: string): Promise<void> {
     this.replies.push({ callId, text });
+  }
+
+  readonly interims: { callId: string; text: string }[] = [];
+  readonly says: { callId: string; text: string }[] = [];
+  quietNow = false;
+
+  agentInterim(callId: string, text: string): void {
+    this.interims.push({ callId, text });
+  }
+
+  agentSays(callId: string, text: string): void {
+    this.says.push({ callId, text });
+  }
+
+  quiet(agentId: string): boolean {
+    return this.quietNow && this.activeCall(agentId)?.status === "active";
+  }
+
+  hearing(callId: string): void {
+    this.log.push(`hearing ${callId}`);
   }
 
   activeCall(agentId: string): CallView | null {

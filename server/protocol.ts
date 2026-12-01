@@ -24,7 +24,8 @@ export const CREW_MESSAGES = {
     `(index.md is ${lines} lines and ${chars} characters, over the budget of ${maxLines} lines and ${maxChars} characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)`,
   moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
-  duringCall: "[Crew · arrived during the call] Answer him first; if one of these says work is done, add one short spoken sentence about it.",
+  duringCall: "[Crew · arrived during the call] Start your spoken answer with one short sentence about what finished or needs him in these, if anything does; then answer his words.",
+  quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
 } as const;
 
 export function formatStamp(date: Date, timeZone: string): string {
@@ -77,6 +78,13 @@ export function parseTopic(text: string): { topic: string | null; text: string }
   if (!match) return { topic: null, text: text.trim() };
   const topic = match[1]!.trim();
   return { topic: topic || null, text: text.slice(match[0].length).trim() };
+}
+
+const HANGUP = /\n?[ \t]*\[\[hangup\]\][ \t]*/gi;
+
+export function splitHangup(text: string): { text: string; hangup: boolean } {
+  const hangup = /\[\[hangup\]\]/i.test(text);
+  return { text: hangup ? text.replace(HANGUP, "").trim() : text, hangup };
 }
 
 export function stripTopic(text: string): string {

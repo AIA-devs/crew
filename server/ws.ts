@@ -76,6 +76,7 @@ export type CallActions = {
   end(callId: string): void;
   utterance(callId: string, audio: Buffer, mime: string): Promise<void>;
   bargeIn(callId: string): void;
+  hearing?(callId: string): void;
   get(callId: string): { agentId: string } | null;
   clientBound?(callId: string): void;
   clientGone?(callId: string): void;
@@ -292,6 +293,10 @@ export class WsServer {
       case "call.bargein":
         this.bind(callId, socket);
         this.deps.calls().bargeIn(callId);
+        return;
+      case "call.hearing":
+        this.bind(callId, socket);
+        this.deps.calls().hearing?.(callId);
         return;
       case "call.diag": {
         const owner = agentId || this.deps.calls().get(callId)?.agentId || null;

@@ -240,7 +240,8 @@ describe("T3 CLI wrapper", () => {
     } finally {
       delete process.env.FAKE_T3_MODE;
     }
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    for (let waited = 0; cli.warmThreads().length > 0 && waited < 10_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(cli.warmThreads(), []);
     const result = await cli.send("th-3", "m");
     assert.equal(result.runId, "run:thread:x:ordinal:2");
     assert.deepEqual(calls(), [{ args: ["thread", "send", "--json", "th-3", "-"], input: "m" }]);

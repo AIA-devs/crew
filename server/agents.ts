@@ -151,6 +151,7 @@ export type AgentsDeps = {
   clock: () => Date;
   banner(key: string, level: "info" | "error", text: string | null): void;
   callActive(agentId: string): boolean;
+  callQuiet?(agentId: string): string | null;
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
   voices?: Voice[];
@@ -178,6 +179,7 @@ export class Agents {
   private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
   private readonly effortDue = new Map<string, { threadId: string; attempts: number; retryAt: number }>();
   private readonly warmed = new Map<string, string>();
+  private readonly superseded = new Set<string>();
 
   constructor(deps: AgentsDeps) {
     this.deps = deps;
@@ -425,7 +427,14 @@ export class Agents {
     }
   }
 
-  private nextUnit(items: OutboxRow[], holdEvents: boolean, inCall: boolean): Unit | null {
+  private nextUnit(items: OutboxRow[], holdEvents: boolean, inCall: boolean, quietCall: string | null = null): Unit | null {
+    const unit = this.plainUnit(items, holdEvents && quietCall === null, inCall);
+    if (!unit || quietCall === null || !EVENT_SOURCES.has(unit.source)) return unit;
+    const text = `${CREW_MESSAGES.quietCall}\n\n${unit.text}`;
+    return { ...unit, text, callId: quietCall, payload: { ...unit.payload, text } };
+  }
+
+  private plainUnit(items: OutboxRow[], holdEvents: boolean, inCall: boolean): Unit | null {
     if (inCall) {
       const next = items.findIndex((item) => !EVENT_SOURCES.has(item.source));
       const words = next > 0 ? items[next]! : null;
@@ -466,15 +475,17 @@ export class Agents {
       const usable = threadId !== null && row.stale === 0 && !this.gone.has(agentId);
       let holdEvents: boolean;
       let inCall: boolean;
+      let quietCall: string | null = null;
       const callEndWaiting = items.some((item) => item.source === "call-control" && isCallEnded(item.text));
       try {
         inCall = this.deps.callActive(agentId);
         holdEvents = inCall || callEndWaiting || (usable && (this.holdingForCallEnd(agentId, row) || this.threadBusy(threadId!)));
+        if (inCall && usable && !callEndWaiting && !this.threadBusy(threadId!)) quietCall = this.deps.callQuiet?.(agentId) ?? null;
       } catch (error) {
         this.deps.store.addEvent("drain-read-failed", agentId, { error: errorText(error) });
         return;
       }
-      const unit = this.nextUnit(items, holdEvents, inCall);
+      const unit = this.nextUnit(items, holdEvents, inCall, quietCall);
       if (!unit) return;
       const now = this.deps.clock().getTime();
       if (!usable) {
@@ -576,7 +587,9 @@ export class Agents {
       return "delivered";
     }
     const attemptAt = this.deps.clock().toISOString();
-    const result = await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload);
+    const target = unit.payload.interrupt === true ? this.restartTarget(threadId, unit.callId) : null;
+    const restarted = target ? await this.rawRestart(agentId, threadId, target, unit) : null;
+    const result = restarted ?? (await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload));
     if (result.ok) {
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
@@ -607,6 +620,42 @@ export class Agents {
     if (ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, TEXT.notDelivered);
     for (const item of dropped) this.settle(item.id, result);
     return "retry";
+  }
+
+  private restartTarget(threadId: string, callId: string | null): string | null {
+    if (!this.deps.t3.restart || !callId) return null;
+    try {
+      const latest = this.deps.t3.latestRun(threadId);
+      if (!latest || isTerminal(latest.status)) return null;
+      const send = this.deps.store.send(latest.runId);
+      return send?.source === "andrei-call" && send.call_id === callId ? latest.runId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async rawRestart(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
+    this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
+    try {
+      this.superseded.add(target);
+      const result = await this.deps.t3.restart!(threadId, target, unit.text);
+      this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: unit.payload });
+      this.deps.store.addEvent("restart", agentId, { threadId, from: target, to: result.runId });
+      this.deps.onChange(agentId);
+      return { ok: true, runId: result.runId, queued: false };
+    } catch (error) {
+      this.superseded.delete(target);
+      this.deps.store.addEvent("restart-failed", agentId, { threadId, target, error: errorText(error) });
+      return null;
+    } finally {
+      const left = (this.inflight.get(threadId) ?? 1) - 1;
+      if (left <= 0) this.inflight.delete(threadId);
+      else this.inflight.set(threadId, left);
+    }
+  }
+
+  wasSuperseded(runId: string): boolean {
+    return this.superseded.delete(runId);
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {

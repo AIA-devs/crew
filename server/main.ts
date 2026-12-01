@@ -192,6 +192,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     banner,
     callActive: (agentId) => calls?.activeCall(agentId)?.status === "active",
+    callQuiet: (agentId) => {
+      const call = calls?.activeCall(agentId);
+      return call?.status === "active" && calls?.quiet?.(agentId) ? call.id : null;
+    },
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     voices,
@@ -229,8 +233,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
-    sendToAgent: async (agentId, text, source, callId) => {
-      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId });
+    sendToAgent: async (agentId, text, source, callId, opts) => {
+      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.interrupt ? { interrupt: true } : undefined });
       if (!result.ok) throw new Error(result.error);
     },
     saveCall: (call) => actions.saveCall(call),

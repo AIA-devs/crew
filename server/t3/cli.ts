@@ -165,7 +165,7 @@ export class T3Cli {
   }
 
   warmThreads(): string[] {
-    return [...this.warm.keys()];
+    return [...this.warm].filter(([, held]) => !held.launched.exited).map(([threadId]) => threadId);
   }
 
   private takeWarm(threadId: string): Launched | null {

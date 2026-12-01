@@ -407,6 +407,8 @@ class CallSessions {
       this.player?.stopAll();
       if (s.speaking) this.patch({ speaking: false });
       client.callFrame({ t: "call.bargein", callId: s.callId });
+    } else {
+      client.callFrame({ t: "call.hearing", callId: s.callId });
     }
   }
 

@@ -193,6 +193,23 @@ export class FakeT3 implements T3 {
     return { threadId, runId, link: this.link(threadId) };
   }
 
+  async restart(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }> {
+    if (this.failNextSend) {
+      const error = this.failNextSend;
+      this.failNextSend = null;
+      throw new Error(error);
+    }
+    this.calls.push({ kind: "send", threadId, message });
+    const run = this.activeRun(threadId);
+    if (run && run.runId === targetRunId) this.finishRun(run, null, "interrupted", null);
+    return { runId: this.enqueueRun(threadId, message) };
+  }
+
+  async stop(threadId: string, reason: string): Promise<void> {
+    const run = this.activeRun(threadId);
+    if (run) this.finishRun(run, null, "interrupted", reason);
+  }
+
   prewarmSend(threadId: string): void {
     this.warm.add(threadId);
   }
