@@ -60,6 +60,9 @@ server/watchdog.ts        30-minute health pass
 server/api.ts             HTTP API used by the `crew` CLI
 server/ws.ts              browser WebSocket protocol
 server/http.ts            HTTP server: static web build, /healthz, /api, /ws upgrade
+server/push/policy.ts     the pure push policy: which frame makes which push, suppression, badge, frame validation (section 16)
+server/push/apns.ts       APNs client: HTTP/2 sessions, ES256 JWT
+server/push/push.ts       push service: watches broadcasts, devices, badge debounce, token cleanup
 server/voice/provider.ts  VoiceProvider interface, ElevenLabs implementation, fake implementation
 server/voice/call.ts      CallManager
 server/voice/voices.ts    voice catalogue, random pick, preview
@@ -103,6 +106,13 @@ test/e2e/                 Playwright tests
 | quietHours | `CREW_QUIET_HOURS` | empty; e.g. `23-07` in `timezone`: no keep-alive in these hours |
 | watchdogMs | `CREW_WATCHDOG_MS` | `1800000` |
 | agentsFile | `CREW_AGENTS` | `config/agents.json` in the repo |
+| apnsKeyFile | `CREW_APNS_KEY_FILE` | none: path to the APNs auth key (`AuthKey_<id>.p8`); read when the first push is sent, never logged |
+| apnsKeyId | `CREW_APNS_KEY_ID` | none: the key id (JWT header `kid`) |
+| apnsTeamId | `CREW_APNS_TEAM_ID` | none: the Apple team id (JWT claim `iss`) |
+| iosBundleId | `CREW_IOS_BUNDLE_ID` | `dev.aiadevs.crew`: `apns-topic`; VoIP pushes use `<bundleId>.voip` |
+| apnsHost | `CREW_APNS_HOST` | none: overrides both APNs hosts (tests; `http://` means HTTP/2 without TLS) |
+
+Push to the iPhone app is on only when `apnsKeyFile`, `apnsKeyId` and `apnsTeamId` are all set (section 16).
 
 `config/agents.json`:
 
@@ -188,6 +198,7 @@ outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, source TE
 processed_runs(run_id TEXT PRIMARY KEY, thread_id TEXT, handled_at TEXT)
 events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, agent_id TEXT, detail_json TEXT)
 client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEXT, created_at TEXT)
+devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT)
 ```
 
 - `agents.stale = 1`: the current thread must not be used again; the next input starts a new thread. `prepare_run_id` holds the run of a checkpoint or prepare turn in flight; `reset_reason` the reason of the last drop or reset request. `last_real_turn_at`: completion time of the last run on the current thread whose source is not `keepalive`. `last_andrei_at`: when a message of Andrei (text, voice, call utterance, answer) was last queued for the agent. `last_nightly_date` is no longer used. `voice_id`: the agent's voice, an id from the catalogue (section 12.2).
@@ -195,6 +206,7 @@ client_frames(client_id TEXT PRIMARY KEY, kind TEXT, agent_id TEXT, ack_json TEX
 - `subagents.state`: `active`, `queued` (started by `crew sub start` while three were running; its id is a placeholder `pending-…` until it starts, then the row takes the real thread id and keeps the placeholder in `alias`), `done`, `stopped`. `subagents.task`: the `--task` slug.
 - `subagent_queue.kind`: `start` (payload: the whole prepared start input; `thread_id` = the placeholder) or `send` (payload `{ text }`).
 - `outbox`: every message to a super agent goes through it (section 8.5); `thread_id`, `first_attempt_at`, `attempts` track a failed delivery so a retry can tell whether the first attempt reached T3.
+- `devices`: one row per iPhone app install (`device.register`, section 13). `env` is `sandbox` or `production`; tokens are lower-case hex; a token is held by one device only (registering it elsewhere clears it from the other row); `last_badge` is the badge last pushed to that device (NULL = unknown).
 - `sends.source`: `andrei-text`, `andrei-voice`, `andrei-call`, `answer`, `subagent-event`, `watchdog`, `call-control`, `checkpoint`, `prepare`, `keepalive`, `other`. A bootstrap run gets the source of the input it carries (payload `bootstrap: true`).
 
 Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
@@ -464,6 +476,13 @@ Browser → server:
 - `{ t: "call.bargein", callId }`
 - `{ t: "read", agentId }`
 - `{ t: "agent.voice", agentId, voiceId }`: set the agent's voice (see "Voices" below)
+- `{ t: "device.register", deviceId, platform: "ios", env: "sandbox" | "production", bundleId, apnsToken?, voipToken?, appVersion? }`: the iPhone app (section 16)
+- `{ t: "presence", visible: boolean, agentId: string | null }`: whether Andrei is looking at this client (section 16)
+
+iPhone app frames (added 2026-12-01). Neither has a `clientId` or an ack; a malformed frame is ignored (logged as `ws-rejected`).
+- `device.register`: the app sends it after every connect and whenever a token changes. `deviceId` is the app's own stable id (1–200 characters), `bundleId` its bundle id, tokens are hex strings (16–400 characters, any case; stored lower case), `appVersion` at most 64 characters. The server upserts the `devices` row by `deviceId`: a token present in the frame replaces the stored one and is cleared from any other device that held it; a token missing from the frame keeps the stored one; a frame with neither token just records the device.
+- `presence`: per socket, replaced by each new frame, forgotten when the socket closes. `visible` = the page is visible and focused (the web page: `document.visibilityState === "visible" && document.hasFocus()`; the app: in the foreground and active); `agentId` = the chat on screen, `null` for the list. The web page sends it on every connect and whenever visibility, focus or the selected agent changes.
+- The WebSocket accepts connections without an `Origin` header (native clients); browsers must come from an allowed origin as before.
 
 Types:
 
@@ -567,3 +586,41 @@ Call audio must not wait for a download (added 2026-12-01, after a call stayed a
 - `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`. Installed into `~/.config/systemd/user/`, enabled. Lingering is already on.
 - HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443`. Done by the coordinator only.
 - `~/.local/bin/crew` → symlink to `cli/crew.ts`.
+
+## 16. Push to the iPhone app (`server/push/`)
+
+Crew sends pushes outbound to Apple (APNs over HTTP/2, `node:http2`, no dependency). The phone does not need to reach the server for a push; it connects over Tailscale after it.
+
+Turning it on: put the APNs key (`.p8`) on the server outside the repo (mode 600) and set `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` (and `CREW_IOS_BUNDLE_ID` if the bundle id is not `dev.aiadevs.crew`) in the service environment. On start Crew logs `crew: push to iPhone on (…)` or `… off (missing …)` once and writes a `push-config` event. Without all three keys nothing is sent; devices are still recorded.
+
+Devices and hosts: every `devices` row with `platform = "ios"` and `bundle_id = CREW_IOS_BUNDLE_ID` gets pushes; any other bundle id (a free-signing build) is skipped. `env = sandbox` goes to `https://api.sandbox.push.apple.com`, `production` to `https://api.push.apple.com` (`CREW_APNS_HOST` overrides both). One persistent HTTP/2 session per host, opened again after an error, `GOAWAY` or close. Each request: `POST /3/device/<token>`, `authorization: bearer <JWT>` (ES256, header `{ alg: "ES256", kid: keyId }`, claims `{ iss: teamId, iat }`, reused and signed again after 40 minutes or after `ExpiredProviderToken` / `InvalidProviderToken`), `apns-topic`, `apns-push-type`, `apns-priority`, `apns-expiration` (unix seconds), `apns-collapse-id` where noted.
+
+What is pushed (the policy is `server/push/policy.ts`, pure; `server/push/push.ts` applies it to every frame Crew broadcasts):
+
+| Event | Push | Suppressed while Andrei looks |
+|---|---|---|
+| New agent message: role `agent`, kind `text` (not `via: "call"`, not `via: "event"`, not empty) | alert to `apnsToken`s, priority 10, expires in 24 h | yes |
+| New question card (role `agent`, kind `question`) | alert with `category: "QUESTION"` (the app adds Yes / Answer), priority 10, expires in 24 h | yes |
+| A call Crew rang (`direction: "out"`) becomes `missed` | alert "Missed call. Reason: …", priority 10, expires in 24 h, `apns-collapse-id: call-<callId>` | no |
+| A call Crew rings (`crew call`, status becomes `ringing`, `direction: "out"`) | VoIP push to `voipToken`s, topic `<bundleId>.voip`, priority 10, expires in 60 s | no |
+| The badge total changes without an alert | badge-only push, push type `alert`, priority 5, expires in 1 h, `apns-collapse-id: badge` | no |
+
+- Only messages created after the server started alert (an update of a message, e.g. an answered card, never does). The text with `via: "event"` is the missed-call reason Crew posts next to the missed call; the missed-call alert covers it. Nothing is pushed when a ring ends: the app learns that over the WebSocket.
+- "Andrei looks" = any connected socket's last `presence` has `visible: true` (the Mac page in front, or the app in the foreground). Then message and card alerts are skipped (an event `push-suppressed`); the badge-only push still follows.
+- Alert payload: `{ aps: { alert: { title: <agent name>, body }, badge, sound: "default", "thread-id": <agentId>, category?: "QUESTION" }, agentId, messageId, questionId? (cards), callId? (missed calls) }`. `body` is the message text without Markdown markers (code fences, backticks, link syntax, list bullets, `* _ ~ # > |`), whitespace collapsed, cut at 180 characters with "…"; for a card the question; for a missed call `Missed call. Reason: <reason>` (or `Missed call.`). `messageId` of a missed call is the call's message.
+- VoIP payload: `{ callId, agentId, agentName, reason }` (no `aps`).
+- Badge-only payload: `{ aps: { badge } }`.
+
+Badge: the number of things Andrei still has to look at, the same items the web page counts:
+
+```
+badge = Σ over agents  attention + unread − overlap
+overlap = the agent's unread messages (role agent, id > read mark) that attention already counts:
+          open question cards, ringing or missed calls, and the missed-call reason text (via "event")
+```
+
+`attention` and `unread` are the `AgentView` fields (section 13). So an unread open card counts once, a card Andrei has read but not answered still counts, and a missed call with its reason text counts once. Every alert carries the badge computed at that moment and stores it as the device's `last_badge`. After any `agent` frame Crew waits 3 s (one timer for a burst of changes), computes the badge and sends a badge-only push to each device whose `last_badge` differs. Registering a device also schedules this check. A failed send resets `last_badge` to unknown.
+
+Token cleanup: a response `410`, or reason `BadDeviceToken`, `Unregistered` or `DeviceTokenNotForTopic`, clears that token (the APNs one for an alert, the VoIP one for a VoIP push) from the device row; other errors keep it.
+
+Log: every send is an `events` row of kind `push` with the agent id (none for badge-only) and `detail: { purpose: "message" | "question" | "missed-call" | "ring" | "badge", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.

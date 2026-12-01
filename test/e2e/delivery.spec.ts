@@ -180,3 +180,18 @@ test("after a reconnect, one notification covers the questions that arrived whil
   await expect.poll(async () => (await notes(page)).filter((n) => n.title === "RVN").length).toBe(2);
   expect(new Set((await notes(page)).filter((n) => n.title === "RVN").map((n) => n.tag))).toEqual(new Set(["crew-rvn"]));
 });
+
+test("the page reports its presence on connect, when the selected agent changes and when it loses focus", async ({ page, request }) => {
+  await open(page, "#/heartbit");
+  const presence = async () => (await frames(request)).filter((f) => f.t === "presence");
+  await expect.poll(async () => (await presence()).some((f) => f.agentId === "heartbit" && f.visible === true)).toBe(true);
+  await page.locator('.contact[data-agent="rvn"]').click();
+  await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: true, agentId: "rvn" });
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { value: () => false, configurable: true });
+    window.dispatchEvent(new Event("blur"));
+  });
+  await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: false, agentId: "rvn" });
+  await request.post("/__mock/drop");
+  await expect.poll(async () => (await frames(request)).filter((f) => f.t === "presence" && f.visible === false).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+});
