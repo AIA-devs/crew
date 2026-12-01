@@ -123,7 +123,8 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
     const who = message.role === "andrei" ? "Andrei" : message.role === "agent" ? "you" : null;
     if (!who) return null;
     const via = body.via === "voice" ? " (voice)" : "";
-    return `${at} · ${who}${via}: ${cut(String(body.text ?? ""), TAIL_CHARS)}`;
+    const re = typeof body.replyTo?.text === "string" ? ` (in reply to «${cut(body.replyTo.text, 120)}»)` : "";
+    return `${at} · ${who}${via}${re}: ${cut(String(body.text ?? ""), TAIL_CHARS)}`;
   }
   if (message.kind === "question") {
     const pending = pendingAnswers.has(String(body.questionId));

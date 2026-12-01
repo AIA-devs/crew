@@ -182,3 +182,87 @@ test("a dictation app's paste lands in the message box when the focus is elsewhe
   await input.press("Enter");
   await expectFrame(request, { t: "send", text: "Начало. Продиктованный текст и ещё" });
 });
+
+test("a double click on a message makes it the reply target; the sent message quotes it and the quote leads back to it", async ({ page, request }) => {
+  await fill(request, "heartbit", 25);
+  await open(page, "#/heartbit");
+  const original = page.locator(".row-agent", { hasText: "Отчёт 3" }).first();
+  const originalId = Number(await original.getAttribute("data-message"));
+  await original.locator(".bubble").dblclick();
+  const bar = page.locator(".composer .reply-bar");
+  await expect(bar).toContainText("Reply to HeartBit");
+  await expect(bar).toContainText("Отчёт 3 Подробности по пункту 3.");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await expect(input).toBeFocused();
+  expect(await page.evaluate(() => getSelection()?.toString() ?? "")).toBe("");
+  await input.press("Escape");
+  await expect(bar).toHaveCount(0);
+
+  await original.locator(".bubble").dblclick();
+  await expect(bar).toBeVisible();
+  await shot(page, "reply-composer");
+  await input.fill("Почему третий?");
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", text: "Почему третий?", replyTo: originalId });
+  await expect(bar).toHaveCount(0);
+  const sent = page.locator(".row-me", { hasText: "Почему третий?" });
+  await expect(sent.locator(".quote")).toContainText("HeartBit");
+  await expect(sent.locator(".quote")).toContainText("Отчёт 3 Подробности по пункту 3.");
+  await expect(sent).toHaveAttribute("data-message", /\d+/);
+  await shot(page, "reply-sent");
+  await expect.poll(() => offsetInView(page, originalId).then((y) => y < 0)).toBe(true);
+  await sent.locator(".quote").click();
+  await expect(original).toHaveClass(/is-flash/);
+  await expect.poll(async () => {
+    const y = await offsetInView(page, originalId);
+    const h = await page.locator(".messages").evaluate((el) => el.clientHeight);
+    return y > 0 && y < h;
+  }).toBe(true);
+
+  const sentId = Number(await sent.getAttribute("data-message"));
+  await sent.locator(".plain").dblclick();
+  await expect(bar).toContainText("Reply to yourself");
+  await expect(bar).toContainText("Почему третий?");
+  await page.getByRole("button", { name: "Record a voice message" }).click();
+  await expect(page.locator(".composer .recording")).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Send voice message" }).click();
+  await expectFrame(request, { t: "voice.message", agentId: "heartbit", replyTo: sentId });
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator(".row-me .bubble-voice .quote").last()).toContainText("Почему третий?");
+});
+
+test.describe("on a touch phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("swiping a message to the left makes it the reply target; a short or vertical swipe does not", async ({ page, request }) => {
+    await open(page);
+    await page.locator('[data-agent="heartbit"]').click();
+    await page.getByRole("textbox", { name: "Message" }).fill("Тест");
+    await page.getByRole("textbox", { name: "Message" }).press("Enter");
+    const bubble = page.locator(".row-agent .bubble", { hasText: "Принял" }).last();
+    await expect(bubble).toBeVisible();
+    const swipe = (dx: number, dy: number) =>
+      bubble.evaluate(
+        (el, [dx, dy]) => {
+          const r = el.getBoundingClientRect();
+          const x = r.left + r.width / 2;
+          const y = r.top + r.height / 2;
+          const fire = (type: string, px: number, py: number) => el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, clientX: px, clientY: py, bubbles: true }));
+          fire("pointerdown", x, y);
+          for (let i = 1; i <= 6; i++) fire("pointermove", x + (dx * i) / 6, y + (dy * i) / 6);
+          fire("pointerup", x + dx, y + dy);
+        },
+        [dx, dy]
+      );
+    const bar = page.locator(".composer .reply-bar");
+    await swipe(-30, 0);
+    await expect(bar).toHaveCount(0);
+    await swipe(-10, 60);
+    await expect(bar).toHaveCount(0);
+    await swipe(-90, 4);
+    await expect(bar).toContainText("Reply to HeartBit");
+    await expect(bar).toContainText("Принял: «Тест»");
+    await shot(page, "reply-phone");
+  });
+});

@@ -49,7 +49,9 @@ export type CallView = {
   transcript: TranscriptLine[];
 };
 
-export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string };
+export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
+
+export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef };
 
 export type QuestionBody = {
   questionId: string;
@@ -105,9 +107,9 @@ export type ServerFrame =
   | { t: "version"; web: string };
 
 export type ClientFrame =
-  | { t: "send"; agentId: string; text: string; clientId: string }
+  | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
-  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string }
+  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number }
   | { t: "call.start"; agentId: string; clientId?: string }
   | { t: "call.accept"; callId: string }
   | { t: "call.decline"; callId: string }

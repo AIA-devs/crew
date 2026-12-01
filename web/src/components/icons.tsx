@@ -54,6 +54,7 @@ export const PanelRightIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a
 export const PanelLeftIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M9 3v18"]);
 export const CheckIcon = stroke(["M20 6L9 17l-5-5"]);
 export const CloseIcon = stroke(["M18 6L6 18", "M6 6l12 12"]);
+export const ReplyIcon = stroke(["M9 17l-5-5 5-5", "M20 18v-2a4 4 0 0 0-4-4H4"]);
 export const AlertIcon = stroke(["M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z", "M12 9v4", "M12 17h.01"]);
 export const MinimizeIcon = stroke(["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M3 21l7-7"]);
 export const MaximizeIcon = stroke(["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"]);
