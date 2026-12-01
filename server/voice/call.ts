@@ -259,6 +259,7 @@ export class CallManager {
     live.hearing = true;
     this.clearTimer(live, "hangup");
     this.setTimer(live, "hearing", HEARING_MAX_MS, () => this.release(live));
+    if (live.phase === "thinking") this.setPhase(live, "listening");
   }
 
   quiet(agentId: string): boolean {
@@ -298,6 +299,7 @@ export class CallManager {
     live.hearing = false;
     live.quietSince = Date.now();
     const held = live.held.splice(0);
+    if (held.length === 0 && live.phase === "listening" && this.pendingCount(live) > 0) this.setPhase(live, "thinking");
     for (const request of held) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
   }
 
@@ -342,7 +344,7 @@ export class CallManager {
     }
     if (changed) this.save(live);
     this.deps.broadcast({ t: "call.stopAudio", callId });
-    this.setPhase(live, this.pendingCount(live) > 0 ? "thinking" : "listening");
+    this.setPhase(live, "listening");
   }
 
   async agentReply(callId: string, text: string, run: RunTimes | null = null): Promise<void> {
