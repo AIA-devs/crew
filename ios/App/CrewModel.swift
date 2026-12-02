@@ -298,6 +298,11 @@ final class CrewModel {
         Task { await connection.removeAgendaItem(agentId: agentId, itemId: itemId) }
     }
 
+    func cancelSchedule(agentId: String, itemId: String) {
+        let connection = self.connection
+        Task { await connection.cancelSchedule(agentId: agentId, itemId: itemId) }
+    }
+
     func setSleep(_ on: Bool) {
         let connection = self.connection
         Task { await connection.setSleep(on) }
