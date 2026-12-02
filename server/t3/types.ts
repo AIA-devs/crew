@@ -143,6 +143,13 @@ export function threadGone(thread: T3Thread | null): "thread missing" | "thread 
 
 export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
 
+const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
+const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+
+export function waitsOnPrompt(item: { type: string; status: string } | null): boolean {
+  return item !== null && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status);
+}
+
 export function isTerminal(status: RunStatus): boolean {
   return TERMINAL_STATUSES.has(status);
 }

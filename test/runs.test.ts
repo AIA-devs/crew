@@ -185,6 +185,78 @@ describe("run handling", () => {
     assert.deepEqual(app.fake.steered, []);
   });
 
+  test("his chat message while the agent works on a sub-agent report goes into that running turn: no run of its own, read at once, answered by that turn and filed under its topic", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nпрогон идёт", "subagent-event");
+    const report = app.fake.activeRun(alpha)!.runId;
+    const runs = app.fake.runs(alpha).length;
+    const { message, result } = await app.actions.andreiText("alpha", "а что с тестами?");
+    assert.ok(result.ok && !result.queued);
+    assert.equal(app.fake.runs(alpha).length, runs, "no queued run of its own");
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [report]);
+    assert.equal(unstamp(app.fake.steered[0]!.message), `[Andrei · text]\n${CREW_MESSAGES.steered}\nа что с тестами?`);
+    const view = app.supervisor.agentView("alpha");
+    assert.deepEqual([view.deliveredUpTo, view.readUpTo], [message.id, message.id]);
+    assert.equal(view.activity?.kind, "thinking");
+    app.fake.reply(alpha, "[[topic: tests]]\nТесты ещё идут, минут пять.");
+    await app.supervisor.poll();
+    const agent = app.store.recentMessages("alpha", 50).filter((m) => m.role === "agent" && m.kind === "text");
+    assert.equal(agent.at(-1)!.body.text, "Тесты ещё идут, минут пять.");
+    assert.equal(app.store.message(message.id)!.topic, "tests", "his message is filed with the turn that answered it");
+    assert.equal(app.fake.runs(alpha).length, runs);
+  });
+
+  test("his chat message is queued as before during a call, behind a call-ended turn, behind a turn waiting on a T3 prompt, and sub-agents are never steered", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Проверка» · turn ended · completed]\nвсё зелёное", "subagent-event");
+    app.stub.quietNow = true;
+    await app.supervisor.pollCalls();
+    assert.equal(app.store.send(app.fake.activeRun(alpha)!.runId)?.source, "subagent-event");
+    await app.actions.andreiText("alpha", "ссылку кидаю текстом");
+    assert.deepEqual(app.fake.steered, [], "a call has its own steering, also while the agent tells him a report");
+    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
+    app.fake.reply(alpha, "[[topic: checks]]\nКстати, всё зелёное.");
+    app.fake.reply(alpha, "[[topic: general]]\nВижу.");
+    app.stub.end(call.id);
+    await app.agents.kick("alpha");
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · call ended/);
+    await app.actions.andreiText("alpha", "после звонка");
+    assert.deepEqual(app.fake.steered, [], "the call-ended turn writes memory and answers (silent)");
+    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    app.fake.reply(alpha, "[[topic: general]]\nДа.");
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "подключи ключ");
+    app.fake.requestSecret(alpha, { label: "API key" });
+    await app.actions.andreiText("alpha", "ну что там?");
+    assert.deepEqual(app.fake.steered, [], "a turn that waits on a T3 prompt takes nothing in");
+    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
+    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
+    await app.subs.send("alpha", sub, "и ещё вот это");
+    assert.equal(sentTo(app, sub).at(-1), "и ещё вот это");
+    assert.deepEqual(app.fake.steered, [], "a sub-agent's thread is never steered");
+  });
+
+  test("when the turn his message was steered into is cancelled or cut off, Crew sends it again", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nпрогон идёт", "subagent-event");
+    await app.actions.andreiText("alpha", "а что с тестами?");
+    assert.equal(app.fake.steered.length, 1);
+    const sent = sentTo(app, alpha).length;
+    app.fake.interrupt(alpha);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha).slice(sent), ["[Andrei · text]\nа что с тестами?"]);
+    assert.ok(notices(app, "alpha").includes(TEXT.resent(false)));
+    assert.equal(app.store.events("resend").length, 1);
+    app.fake.reply(alpha, "[[topic: tests]]\nИдут.");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, sent + 1, "sent again once");
+  });
+
   test("a sub-agent result during a call is told as soon as the call is quiet, and spoken", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
@@ -393,18 +465,21 @@ describe("delivery order", () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const original = app.fake.send.bind(app.fake);
+    const originalSteer = app.fake.steer.bind(app.fake);
     let inFlight = 0;
     let maxInFlight = 0;
-    app.fake.send = async (threadId: string, message: string) => {
+    const serial = async <T>(go: () => Promise<T>): Promise<T> => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 5));
       try {
-        return await original(threadId, message);
+        return await go();
       } finally {
         inFlight -= 1;
       }
     };
+    app.fake.send = (threadId: string, message: string) => serial(() => original(threadId, message));
+    app.fake.steer = (threadId: string, message: string) => serial(() => originalSteer(threadId, message));
     await Promise.all([
       app.actions.andreiText("alpha", "1"),
       app.actions.andreiText("alpha", "2"),
@@ -412,8 +487,8 @@ describe("delivery order", () => {
       app.actions.andreiText("alpha", "4"),
     ]);
     assert.equal(maxInFlight, 1);
-    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\n1", "[Andrei · text]\n2", "[Andrei · text]\n4"], "Andrei's messages in order; the watchdog line waits while the thread is busy");
-    for (let i = 0; i < 3; i += 1) app.fake.reply(alpha, "[[topic: general]]\nок");
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\n1", `[Andrei · text]\n${CREW_MESSAGES.steered}\n2`, `[Andrei · text]\n${CREW_MESSAGES.steered}\n4`], "Andrei's messages in order, the later ones into the running turn; the watchdog line waits while the thread is busy");
+    app.fake.reply(alpha, "[[topic: general]]\nок");
     await app.supervisor.poll();
     assert.deepEqual(sentTo(app, alpha).at(-1), "[Watchdog]\n- 3");
   });

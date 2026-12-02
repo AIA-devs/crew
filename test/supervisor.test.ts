@@ -4,7 +4,8 @@ import { classifyActivity } from "../server/activity.ts";
 import { type AgentView, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
 import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import { boot, Clock, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
+import { CREW_MESSAGES } from "../server/protocol.ts";
+import { boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
   return app.store
@@ -268,7 +269,7 @@ describe("supervisor", () => {
     assert.equal(sentTo(app, alpha).length, 1);
     app.clock.advance(31_000);
     await app.supervisor.poll();
-    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nПроверка", "[Andrei · text]\nВторое"]);
+    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nПроверка", `[Andrei · text]\n${CREW_MESSAGES.steered}\nВторое`]);
     assert.equal(app.store.outbox("alpha").length, 0);
     assert.equal(app.hub.bannerFrame().text, "");
   });
@@ -689,8 +690,10 @@ describe("delivery ticks from the run poll", () => {
     };
     const first = (await app.actions.andreiText("alpha", "первое")).message;
     await app.supervisor.poll();
-    const second = (await app.actions.andreiText("alpha", "второе")).message;
-    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
+    const shot = app.files.save("alpha", "shot.png", "image/png", png(10, 10));
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "второе", clientId: "q-2", attachments: [shot.id] }).run();
+    const second = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued", "a picture cannot be steered into the running turn, so T3 queues it");
     assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [second.id, first.id]);
     await app.supervisor.poll();
     assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [second.id, first.id], "still waiting behind the running turn");
@@ -710,7 +713,9 @@ describe("delivery ticks from the run poll", () => {
     const { alpha } = await boot(first);
     const one = (await first.actions.andreiText("alpha", "первое")).message;
     await first.supervisor.poll();
-    const two = (await first.actions.andreiText("alpha", "второе")).message;
+    const shot = first.files.save("alpha", "shot.png", "image/png", png(10, 10));
+    await first.actions.intake({ t: "send", agentId: "alpha", text: "второе", clientId: "q-2", attachments: [shot.id] }).run();
+    const two = first.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
     await first.stop();
     fake.reply(alpha, "ответ на первое");
     clock.advance(5_000);

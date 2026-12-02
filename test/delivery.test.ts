@@ -5,6 +5,7 @@ import { renderChatLine, tickOf } from "../server/agents.ts";
 import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { AUDIO_MAX_BYTES } from "../server/files.ts";
+import { CREW_MESSAGES } from "../server/protocol.ts";
 import { boot, Clock, fakeVoice, fixture, m4a, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 describe("Liveness and call sockets", () => {
@@ -70,10 +71,12 @@ describe("intake: acks and duplicate frames", () => {
     const sent = sentTo(app, alpha).at(-1)!;
     assert.equal(renderChatLine(mine[0]!, () => "T"), "T · Andrei (in reply to «План готов: - шаг один - шаг два»): Делай второй шаг");
     assert.match(sent, /^\[Andrei · text\]\n\(he replies to your message of \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2}: «План готов: - шаг один - шаг два»\)\nДелай второй шаг$/);
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "r-2", replyTo: mine[0]!.id }, Buffer.from("FAKE:и третий")).run();
     const voice = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
     assert.deepEqual(voice.body.replyTo, { id: mine[0]!.id, role: "andrei", text: "Делай второй шаг" });
     assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · voice message\]\n\(he replies to his own message of [^:]+:\d{2}: «Делай второй шаг»\)\nи третий$/);
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.actions.intake({ t: "send", agentId: "alpha", text: "мимо", clientId: "r-3", replyTo: other.id }).run();
     const plain = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
     assert.equal(plain.body.replyTo, undefined);
@@ -105,6 +108,7 @@ describe("intake: acks and duplicate frames", () => {
     assert.deepEqual(app.fake.images.at(-1)!.images.map((image) => image.path), [shotPath], "only the picture goes to T3 as an image");
     assert.equal(app.store.events("images-attached").length, 1);
     assert.equal(renderChatLine(message, () => "T", new Set(), app.agents.filesDir()), `T · Andrei: Вот что падает (attached: ${shotPath}, ${logPath})`);
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "f-2", attachments: [log.id] }).run();
     assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${logPath})`);
     const bare = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
@@ -114,6 +118,7 @@ describe("intake: acks and duplicate frames", () => {
     await app.actions.intake({ t: "send", agentId: "alpha", text: "ещё раз", clientId: "f-3", attachments: [shot.id] }).run();
     assert.match(sentTo(app, alpha).at(-1)!, /\(attached: .*shot\.png\)\nещё раз$/);
     assert.equal(app.store.events("images-path-only").length, 1);
+    assert.deepEqual(app.fake.steered, [], "a message with a picture is never steered into the running turn: a steer cannot hand T3 an image");
   });
 
   test("a recording waits for its transcript, Andrei's later words wait behind it, reports do not; the agent gets the recording and the transcript by path", async () => {
@@ -149,12 +154,13 @@ describe("intake: acks and duplicate frames", () => {
       "# Transcript of Новая запись 12.m4a\n\n- Length: 00:05\n- Language: Russian\n- Speakers: 2 (told apart by the transcriber, who may mix them up)\n- Words: 11\n\n[00:00] Speaker 1: Привет, это планёрка. Решили выпускать в пятницу.\n\n[00:03] Speaker 2: Хорошо, я беру тесты.\n",
     );
     assert.deepEqual(sentTo(app, alpha).slice(before + 1), [
-      `[Andrei · text]\n(attached: ${app.files.pathOf(memo)})\n(transcript of Новая запись 12.m4a: ${transcriptPath} · 2 min · Russian · 2 speakers · 11 words)\nРазбери запись`,
-      "[Andrei · text]\nИ ещё: тесты важнее",
-    ]);
+      `[Andrei · text]\n${CREW_MESSAGES.steered}\n(attached: ${app.files.pathOf(memo)})\n(transcript of Новая запись 12.m4a: ${transcriptPath} · 2 min · Russian · 2 speakers · 11 words)\nРазбери запись`,
+      `[Andrei · text]\n${CREW_MESSAGES.steered}\nИ ещё: тесты важнее`,
+    ], "both reach the report's running turn at once");
     assert.equal(renderChatLine(app.store.message(posted.id)!, () => "T", new Set(), app.agents.filesDir()), `T · Andrei: Разбери запись (attached: ${app.files.pathOf(memo)} with its transcript ${transcriptPath})`);
     assert.equal(app.store.events("transcribed").length, 1);
 
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     const broken = await upload("broken.m4a", m4a(60, "[fail]"));
     await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "a-3", attachments: [broken.id] }).run();
     await app.transcripts.idle();
@@ -163,6 +169,7 @@ describe("intake: acks and duplicate frames", () => {
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!.body.attachments[0].transcript.state, "failed");
     assert.equal(app.store.events("transcribe-file-failed").length, 1);
 
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     const saveText = app.files.saveText.bind(app.files);
     app.files.saveText = () => {
       throw new Error("ENOSPC: no space left on device");
@@ -175,6 +182,7 @@ describe("intake: acks and duplicate frames", () => {
     assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(unsaved)})\n(no transcript of full-disk.m4a: Transcription failed.)`, "an error after the transcriber answered still lets the message go");
     assert.equal(app.files.get(unsaved.id)!.transcript?.state, "failed");
 
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     const marathon = await upload("conference.m4a", m4a(5 * 3600, "не должно расшифроваться"));
     await app.actions.intake({ t: "send", agentId: "alpha", text: "это просто сохрани", clientId: "a-4", attachments: [marathon.id] }).run();
     assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(marathon)})\n(no transcript of conference.m4a: Longer than 4 hours: not transcribed.)\nэто просто сохрани`);
@@ -290,6 +298,7 @@ describe("intake: acks and duplicate frames", () => {
     const { alpha } = await boot(app);
     const card = app.actions.ask("alpha", { task: "T", context: "", question: "Q?", recommendation: "R", ifNoAnswer: "" });
     await app.actions.answer("alpha", card.body.questionId, "yes");
+    app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-9", questionId: card.body.questionId }, Buffer.from("FAKE:и ещё")).run();
     assert.equal(sentTo(app, alpha).at(-1), "[Andrei · voice message]\nи ещё");
   });
@@ -418,10 +427,8 @@ describe("delivery ticks: deliveredUpTo and readUpTo", () => {
     assert.deepEqual(ticks(), [null, null]);
     app.clock.advance(31_000);
     await app.supervisor.poll();
-    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nпервое", "[Andrei · text]\nвторое"]);
-    assert.deepEqual(ticks(), [second.id, null]);
-    await app.supervisor.poll();
-    assert.deepEqual(ticks(), [second.id, first.id], "the second waits in T3 behind the first");
+    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nпервое", `[Andrei · text]\n${CREW_MESSAGES.steered}\nвторое`]);
+    assert.deepEqual(ticks(), [second.id, second.id], "the second went into the first one's running turn, so the agent has both");
     app.fake.reply(alpha, "ответ");
     await app.supervisor.poll();
     assert.deepEqual(ticks(), [second.id, second.id]);
@@ -440,7 +447,7 @@ describe("delivery ticks: deliveredUpTo and readUpTo", () => {
     await app.supervisor.poll();
     const { message } = await app.actions.andreiText("alpha", "и ещё");
     await app.actions.answer("alpha", older.body.questionId, "Нет");
-    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · answer · question ${older.body.questionId} · task «Старое»]\nНет`);
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · answer · question ${older.body.questionId} · task «Старое»]\n${CREW_MESSAGES.steered}\nНет`);
     assert.deepEqual(ticks(), [message.id, card.id]);
     await app.supervisor.poll();
     assert.deepEqual(ticks(), [message.id, message.id]);

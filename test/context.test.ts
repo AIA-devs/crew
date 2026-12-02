@@ -604,8 +604,8 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     assert.equal(app.store.agent("alpha")!.stale, 1);
     await app.actions.andreiText("alpha", "новый разговор");
     const fresh = app.store.agent("alpha")!.current_thread_id!;
-    await app.actions.andreiText("alpha", "раз");
     app.fake.reply(fresh, null, "failed");
+    await app.actions.andreiText("alpha", "раз");
     app.fake.reply(fresh, null, "failed");
     app.clock.advance(3 * MIN);
     await app.supervisor.poll();
@@ -695,8 +695,8 @@ describe("events during calls and while busy", () => {
     await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nодин", "subagent-event");
     await app.agents.sendToAgent("alpha", "[Sub-agent s2 «B» · turn ended · completed]\nдва", "subagent-event");
     await app.actions.andreiText("alpha", "ещё");
-    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем", "[Andrei · text]\nещё"]);
-    app.fake.reply(alpha, "[[topic: t]]\nок");
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем", "[Andrei · text]\n(he sent this while your turn was running: answer it in this turn's final text)\nещё"]);
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [app.fake.latestRun(alpha)!.runId], "his words go into the running turn, ahead of the held events");
     app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.supervisor.poll();
     assert.equal(sentTo(app, alpha).at(-1), "[Sub-agent s1 «A» · turn ended · completed]\nодин\n\n[Sub-agent s2 «B» · turn ended · completed]\nдва");

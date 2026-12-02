@@ -8,18 +8,16 @@ import { errorText } from "./errors.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
 import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
-import type { Store, SubRow } from "./store.ts";
+import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
-import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
+import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
-const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
-const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 
 function runStarted(status: string): boolean {
   return status === "running" || status === "waiting" || isTerminal(status);
@@ -616,12 +614,22 @@ export class Supervisor {
     store.setTopic(ids, resolved);
   }
 
+  private steeredIds(agentId: string, items: OutboxRow[]): number[] {
+    const ids: number[] = [];
+    for (const item of items) {
+      const id = item.source === "answer" ? (this.deps.store.findQuestion(agentId, String(item.payload.questionId ?? ""))?.id ?? null) : Number(item.payload.messageId);
+      if (id !== null && Number.isSafeInteger(id) && id > 0) ids.push(id);
+    }
+    return ids;
+  }
+
   private async handleAgentRunBody(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
     const store = this.deps.store;
     const send = store.send(run.runId);
     const callId = send?.call_id ?? null;
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
+    const steered = this.deps.agents.takeSteered(run.runId);
     if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
@@ -639,7 +647,7 @@ export class Supervisor {
       const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
       if (inCall) this.finishEarly(threadId, run.runId, callId!, source);
       const early = this.spokenRest(threadId, run.runId);
-      const ids: number[] = [];
+      const ids: number[] = this.steeredIds(agentId, steered);
       if (direct !== undefined) ids.push(direct);
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
@@ -648,7 +656,7 @@ export class Supervisor {
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;
     }
-    this.fileTopic(agentId, threadId, null, send, direct !== undefined ? [direct] : []);
+    this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
     if (run.status === "failed") {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);
@@ -665,16 +673,21 @@ export class Supervisor {
     const newer = latest !== null && latest.ordinal > run.ordinal;
     const text = typeof send?.payload.text === "string" ? send.payload.text : null;
     const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
-    const resend = fromAndrei && (run.status === "cancelled" || (reason === null && !newer));
-    if (!resend) {
+    const lost = run.status === "cancelled" || (reason === null && !newer);
+    const resend = fromAndrei && lost;
+    const again = lost ? steered.filter((item) => !item.payload.resent) : [];
+    if (!resend && again.length === 0) {
       if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
       if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }
     this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
-    store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status });
-    const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
-    await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+    store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status, ...(again.length > 0 ? { steered: again.map((item) => item.id) } : {}) });
+    if (resend) {
+      const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
+      await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+    } else if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+    for (const item of again) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: true, resentFrom: run.runId } });
   }
 
   private says(callId: string, text: string, key: string | null = null): void {
@@ -885,7 +898,7 @@ export class Supervisor {
         agentWorking = running || inflight;
         if (running) {
           const item = this.deps.t3.latestTurnItem(latest.runId);
-          activity = item && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status) ? null : { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
+          activity = waitsOnPrompt(item) ? null : { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
         } else if (inflight) {
           activity = { kind: "thinking", at: this.deps.agents.inflightSince(row.current_thread_id) ?? this.deps.clock().toISOString() };
         }
