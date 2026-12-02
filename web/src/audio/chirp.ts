@@ -16,10 +16,10 @@ export const CHIRP_SAMPLE_RATE = 44100;
 export const CHIRP_PEAK = 0.8;
 
 export const CHIRP_NOTES: ChirpNote[] = [
-  { at: 0, seconds: 0.05, from: 3000, to: 4500, level: 0.8, bend: -0.2 },
-  { at: 0.085, seconds: 0.032, from: 4700, to: 3500, level: 0.6 },
-  { at: 0.13, seconds: 0.032, from: 4700, to: 3500, level: 0.65 },
-  { at: 0.185, seconds: 0.11, from: 2900, to: 4100, level: 0.9, bend: 0.25, vibrato: { hz: 42, depth: 120 } },
+  { at: 0, seconds: 0.055, from: 1600, to: 2350, level: 0.8, bend: -0.2 },
+  { at: 0.09, seconds: 0.036, from: 2450, to: 1850, level: 0.6 },
+  { at: 0.14, seconds: 0.036, from: 2450, to: 1850, level: 0.65 },
+  { at: 0.195, seconds: 0.12, from: 1550, to: 2150, level: 0.9, bend: 0.25, vibrato: { hz: 36, depth: 60 } },
 ];
 
 const TAIL_SECONDS = 0.06;
@@ -55,7 +55,7 @@ export function chirpSamples(sampleRate: number = CHIRP_SAMPLE_RATE, notes: Chir
   for (const note of notes) {
     const start = Math.round(note.at * sampleRate);
     const count = Math.round(note.seconds * sampleRate);
-    const [second, third] = note.harmonics ?? [0.1, 0.025];
+    const [second, third] = note.harmonics ?? [0.06, 0.015];
     let phase = 0;
     for (let index = 0; index < count && start + index < dry.length; index += 1) {
       const progress = index / count;
