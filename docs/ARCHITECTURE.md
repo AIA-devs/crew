@@ -42,6 +42,8 @@ Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, por
 package.json              scripts: start, dev, build, test, test:e2e, typecheck
 tsconfig.json
 README.md                 install guide for a new owner on their own server
+CHANGELOG.md              what changed for users, per TestFlight build; every merge into main adds its line under Unreleased
+.gitattributes            CHANGELOG.md merges with merge=union, so parallel branches' lines never conflict
 config/crew.env.example   the settings file a new install starts from (section 3)
 config/agents.example.json  the agents file a new install starts from
 config/agent.example.md   an area file (identity) a new install starts from

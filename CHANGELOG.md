@@ -1,0 +1,183 @@
+# Changelog
+
+What changed in Crew for the people who use it: the web app, the iPhone app, the server and the agents. Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+- A release is a TestFlight build of the iPhone app, named as TestFlight shows it: `0.1.0 (8)` is version 0.1.0, build 8. Its section lists what changed up to the commit the `release` branch pointed to for that build.
+- The server and the web app have no versions: they change when an install deploys `main` (build and restart). Their changes are listed under the first build whose `release` commit contains them, so they can be live on a server before that build ships.
+- `Unreleased` is what is merged into `main` and in no build yet.
+
+How to keep it:
+
+- A change merged into `main` adds its line under `## Unreleased` in the same commit or merge, in its group: `Web and iPhone`, `iPhone`, `Web`, `Server and agents` (add the group if it is missing, in that order). One short sentence about what the user gets, not how it is built; a fix starts with `Fixed:`. Tests, refactoring and docs that change nothing for the user get no line.
+- Moving `release` (a new TestFlight build) turns `## Unreleased` into `## <version> (<build>) - <yyyy-mm-dd>` in the commit `release` will point to, with a new empty `## Unreleased` above it. The build number is the last one plus one (Xcode Cloud numbers every run, a failed one too; `scripts/asc.ts runs` shows the latest); if the build comes out with another number, correct the heading on `main`.
+- `.gitattributes` merges this file with `merge=union`, so lines added on parallel branches are kept without a conflict. After a merge, check that your line is still under `Unreleased`: a merge across a release can put it into that build's section.
+
+## Unreleased
+
+### Server and agents
+
+- Fixed: background-task notifications and T3's own updates in an agent's thread no longer show up in the chat as your messages.
+- The server file viewer also refuses files without an extension whose name contains credential, secret or token.
+- Agents keep this changelog: every change merged into `main` adds its line here, every TestFlight build gets its section.
+
+## 0.1.0 (8) - 2026-12-02
+
+### Web and iPhone
+
+- "Waiting for you": one list across all agents on top of the chats, with question cards answered in place, missed calls with Call back and items to discuss with Done.
+- Agent memory: see what an agent remembers and correct or forget a line (the settings menu on the web, Settings on the iPhone).
+- Paths to server files in agent messages open in a viewer for Markdown, text, images and audio; other files download.
+- Voice message transcripts fold to one line until opened.
+- Fixed: the typing indicator stayed on after you answered a card while only the agent's sub-agents were working.
+
+### iPhone
+
+- Fixed: the open chat went black after the app came back from the background.
+
+### Web
+
+- A card answered in the "Waiting for you" list shows its delivery tick, as in the chat.
+
+### Server and agents
+
+- Calls: the agent says a sentence before any tool, speaks its reply sentence by sentence while it is written, and never reads out its stored thinking.
+- Calls: one speech language per message, no cut inside a code block, and the unspoken rest of a message is spoken when the agent's turn ends.
+- Phone pushes are held back while the Crew tab on the Mac is shown and was used in the last 10 minutes; for 2 minutes after you leave it they arrive silently.
+- Fixed: control lines such as `[[topic: …]]` leaked into chat messages, `crew say` and call captions.
+
+## 0.1.0 (7) - 2026-12-02
+
+### Web and iPhone
+
+- An agent's reminders and watchers are listed on its page and can be removed (swipe or long press on the iPhone).
+
+### iPhone
+
+- The lock screen question card and the question notification show every answer option as a button, up to six.
+
+### Server and agents
+
+- Reminders and watchers for agents: `crew later` wakes an agent at a time or on a schedule, `crew watch` when a shell check succeeds.
+- An agent shows as working while its own thread is busy, even with a question card open, so your next message gets the typing indicator at once.
+- Stopping Crew closes its T3 session cleanly.
+
+## 0.1.0 (6) - 2026-12-02
+
+### Web and iPhone
+
+- Calls play a soft cue when your phrase is taken and a quiet tick every 2 seconds while the agent thinks.
+
+### iPhone
+
+- Calls match the web call: the same animated figure and rings on a dark stage, ringback until the agent picks up, live speech streaming, and the greeting is no longer lost while the audio starts.
+- Pinned chats are ordinary rows at the top of the list, as on the web, instead of big avatars.
+
+### Web
+
+- The agent's voice stops when it arrives while you are already speaking.
+
+### Server and agents
+
+- Calls handle talking over each other: a phrase that arrives after you started speaking again is held and joined with your next words, an answer that starts as you speak is stopped, and the agent answers all your words at once.
+
+## 0.1.0 (5) - 2026-12-02
+
+### Web and iPhone
+
+- Delivery and read ticks on your messages and answered cards: a clock until Crew has it, ✓ accepted by Crew, ✓✓ delivered to the agent, coloured ✓✓ the agent started on it.
+- Long recordings (meetings, talks, up to 500 MB) can be attached: Crew transcribes them with speakers and the agent reads the transcript. On the iPhone also from the share sheet.
+
+### iPhone
+
+- Open questions show on the lock screen as one Live Activity card with answer buttons.
+- Swipe to reply no longer fights vertical scrolling or fires together with a tap on a quote, link or menu.
+- Fixed: a new message pulled the chat down while you were reading a long one.
+
+### Server and agents
+
+- Question pushes carry a Question or Urgent subtitle with the task.
+- Faster answers: an agent's thread stays warm for ten minutes after each of its turns, and in calls while the call rings or runs and five minutes after.
+- A call no longer starts a fresh context for an agent with a large one.
+- Sub-agents and background jobs can run on their own T3 provider instance (`CREW_SUB_PROVIDER`), so their contexts compact early.
+- `crew sub send` refuses a sub-agent with over 400k tokens of context unless `--force`; a finished sub-agent's worktree is removed when it is clean and merged.
+- Every new agent context gets the repository's branch and remotes; agents check the state of things before stating it.
+
+## 0.1.0 (4) - 2026-12-02
+
+### iPhone
+
+- Answer T3 secret requests in the app: a secure field with Save securely and Decline; the value is never stored on the phone.
+
+### Web
+
+- The Mac tab holds phone pushes back only while it was used in the last minute.
+
+## 0.1.0 (3) - 2026-12-02
+
+### iPhone
+
+- Native iOS design for the chats list: logo title, sleep pill, activity, badges, search, swipe and long-press actions.
+- Native chat screen: grouped bubbles with tails, swipe or long press to reply, a context menu with Select Text and Share, the unread divider, a question card with an answer sheet, and photo, file and pasted image attachments with upload progress.
+- The agent page as a contact card: Call, Pin and Open T3, the list to discuss, sub-agents, name and character, voice and model.
+- Restyled call screens: tinted background, animated figure with level rings, live captions, Speaker, Mute, Message and End buttons, a small pill for a minimised call, haptics and VoiceOver.
+- Settings as a native form with sleep mode first.
+
+### Server and agents
+
+- Crew tracks when your messages are delivered to an agent and when the agent starts on them.
+
+## 0.1.0 (2) - 2026-12-02
+
+### iPhone
+
+- The app takes the web's look: its fonts, colours in light and dark, logo, agent avatars and call figures, with a theme choice.
+- The app asks for its server address on first start instead of having one built in.
+- Fixed: calls failed with "Another call or app took the audio"; the call audio now restarts in place and resumes after interruptions.
+- The app closes its connection in the background, so notifications arrive.
+
+### Web
+
+- Agents get names and characters, a list to discuss, and a live line on what they are doing, in the chat and in calls.
+- Sleep mode, and chats pinned from their row menu.
+- Attach files and screenshots to a message; a chat opens at an "Unread messages" line.
+- T3 secret requests show as secure cards; the answer goes to T3 and never into the chat.
+- Type in a call: the agent gets your text as your words and answers aloud.
+- Side panels resize by dragging their edges.
+- The screen stays on during a call.
+- Fixed: pastes from dictation apps were lost in Chrome on macOS; a long paste kept the caret out of view.
+
+### Server and agents
+
+- Phone pushes are held back only while that agent's chat is on screen somewhere or Crew is the active tab on the Mac; a stale page no longer holds them back.
+- Calls: a phrase that looks cut off waits for its continuation, the agent also hangs up after an early goodbye, and your words are never sent twice.
+- Agents ask for tokens and keys through secure cards (`request_secret`), and use the list to discuss, sleep mode and a fast model for quick background jobs.
+- Crew can be installed by other people: the owner's name, agents, T3 paths, voice key and allowed origins come from the install's settings in `~/.config/crew/`, and `README.md` is the install guide.
+- `crew diag` reads call and app diagnostics.
+
+## 0.1.0 (1) - 2026-12-01
+
+The first TestFlight build of the iPhone app.
+
+### iPhone
+
+- The iPhone app: chats with replies, Markdown and day separators, question cards (Yes, options, words or voice), voice messages, calls while the app is open, the agent sheet with sub-agents, light and dark theme, and an offline copy of the last messages.
+- Push notifications for messages, question cards and calls.
+
+### Web
+
+- The web app redesigned with an English interface and bird figures for the agents.
+- A voice picker with previews in the agent panel, and the call speech speed in the settings.
+- Reply to a message: a double click or swipe quotes it, the sent message links back, and the agent gets the quote.
+- A paste that lands outside any field, such as from a dictation app, goes into the message box.
+- Calls: a call from another agent opens minimised, accepting it opens that agent's chat, ringback when you call, the agent's voice ducks as soon as you speak, and a phrase ends after 0.6 seconds of silence.
+
+### Server and agents
+
+- Crew v0: the server, the web app, voice calls with your super agents, the super agent and sub-agent rules, and the memory lab.
+- Every agent has its own voice from an 18-voice catalogue; call speech streams on ElevenLabs and plays faster with the pitch kept; your speech is transcribed while you talk.
+- Calls stay responsive: the agent speaks before it starts tools, your words reach its running turn, results are spoken when the call is quiet, and the agent hangs up after a goodbye.
+- Calling an agent with a large context starts a fresh one; it rings back until the agent picks up.
+- Sub-agents: no limit on how many run at once, each starts in the background on its own worktree, and `crew bg` runs quick background jobs.
+- Messages you type straight into an agent's T3 thread show in Crew, and threads other orchestrators launch can be followed in Crew.
+- Super agents answer in one sentence, never repeat themselves, and keep your open questions for one conversation instead of a pile of cards.
+- The server registers iPhones, tracks where you are looking and sends pushes; `crew devices` and `crew push-test` check them.

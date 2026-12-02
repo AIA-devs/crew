@@ -192,7 +192,7 @@ npm run build
 systemctl --user restart crew
 ```
 
-A restart ends a call in progress; agents keep their memory and their chats.
+A restart ends a call in progress; agents keep their memory and their chats. `CHANGELOG.md` lists what changed, per TestFlight build of the iPhone app; `Unreleased` is what `main` has beyond the last build.
 
 ## Development
 
@@ -206,4 +206,4 @@ npm run test:e2e  # MOCK_PORT=<free port> when another run uses 4874
 
 At most two e2e runs go at once on the server, however Playwright is started (`CREW_E2E_MAX`); a third waits for a slot and prints which runs hold them. A run ends itself after 15 minutes.
 
-Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide.
+Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide. A change merged into `main` adds its line under `Unreleased` in `CHANGELOG.md`; its header has the rules, including the step for a new TestFlight build.
