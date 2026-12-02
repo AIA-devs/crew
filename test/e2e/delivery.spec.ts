@@ -196,15 +196,37 @@ test("the page reports its presence on connect, when the selected agent changes 
   await expect.poll(async () => (await frames(request)).filter((f) => f.t === "presence" && f.visible === false).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
 });
 
-test("the page stays visible while it is the active tab, however long Andrei does not touch it", async ({ page, request }) => {
+test("the page reports itself not visible after 60 s without interaction and visible again on the next one, one frame per change", async ({ page, request }) => {
   await page.clock.install();
   await open(page, "#/heartbit");
   const presence = async () => (await frames(request)).filter((f) => f.t === "presence");
   const visible = { t: "presence", visible: true, agentId: "heartbit" };
+  const idle = { t: "presence", visible: false, agentId: "heartbit" };
   await expect.poll(async () => (await presence()).at(-1)).toEqual(visible);
-  await page.clock.fastForward("05:00");
+  const before = (await presence()).length;
+  await page.mouse.move(400, 300);
+  await page.mouse.move(420, 340);
+  await page.keyboard.press("Shift");
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(400);
+  expect(await presence()).toHaveLength(before);
+  await page.clock.fastForward("00:45");
+  await page.mouse.move(500, 380);
+  await page.clock.fastForward("00:45");
   await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 15_000 });
   await page.waitForTimeout(400);
   expect((await presence()).filter((f) => f.visible === false)).toHaveLength(0);
   expect((await presence()).at(-1)).toEqual(visible);
+  await page.clock.fastForward("01:01");
+  await expect.poll(async () => (await presence()).at(-1), { timeout: 15_000 }).toEqual(idle);
+  await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 15_000 });
+  await page.waitForTimeout(400);
+  await expect.poll(async () => (await presence()).at(-1)).toEqual(idle);
+  const asleep = (await presence()).length;
+  await page.mouse.move(300, 200);
+  await expect.poll(async () => (await presence()).at(-1)).toEqual(visible);
+  await page.mouse.move(320, 260);
+  await page.keyboard.press("Shift");
+  await page.waitForTimeout(400);
+  expect(await presence()).toHaveLength(asleep + 1);
 });
