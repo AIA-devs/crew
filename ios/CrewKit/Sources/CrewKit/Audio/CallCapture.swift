@@ -7,6 +7,7 @@ public final class CallCapture {
         case speechMaybe
         case speechGone
         case speechStart
+        case speechFrames([Float], first: Bool)
         case utterance(Data)
         case diag(event: String, detail: String)
         case stall(String)
@@ -118,6 +119,8 @@ public final class CallCapture {
                 events.append(.speechGone)
             case .speechStart:
                 events.append(.speechStart)
+            case .speechFrames(let frames, let first):
+                events.append(.speechFrames(frames.flatMap { $0 }, first: first))
             case .utterance(let audio):
                 events.append(.utterance(Wav.encode(audio)))
             case .diag(let name, let detail):

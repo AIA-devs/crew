@@ -9,6 +9,23 @@ public struct PlaybackQueue: Hashable, Sendable {
         public var greeting: Bool
     }
 
+    public struct Resume: Hashable, Sendable {
+        public var token: Int
+        public var from: Int
+        public var skip: Double
+
+        public func remainder(of samples: [Float], sampleRate: Double) -> [Float] {
+            let offset: Int = min(samples.count, Int((Double(samples.count) * skip).rounded()))
+            var rest: [Float] = Array(samples[offset...])
+            guard offset > 0 else { return rest }
+            let fade: Int = min(rest.count, Int((sampleRate * PlaybackQueue.resumeFadeSeconds).rounded()))
+            for index in 0..<fade {
+                rest[index] *= Float(Double(index) / Double(fade))
+            }
+            return rest
+        }
+    }
+
     private struct Entry: Hashable, Sendable {
         var token: Int
         var seq: Int
@@ -17,27 +34,37 @@ public struct PlaybackQueue: Hashable, Sendable {
         var duration: TimeInterval?
     }
 
+    private struct Release: Hashable, Sendable {
+        var token: Int
+        var greeting: Bool
+        var duration: TimeInterval
+        var start: TimeInterval?
+    }
+
     public static let duckedGain: Double = 0.15
+    public static let rewindSeconds: TimeInterval = 0.25
+    public static let resumeFadeSeconds: TimeInterval = 0.01
 
     public var lead: TimeInterval = 0.02
     public var rate: Double = 1
     public private(set) var ducked: Bool = false
     public private(set) var heldUntil: TimeInterval = -.infinity
     private var entries: [Entry] = []
-    private var playing: [Int: Bool] = [:]
+    private var released: [Release] = []
     private var nextToken: Int = 0
     private var nextStart: TimeInterval = 0
+    private var lastEnd: TimeInterval = -.infinity
     private var lastSeq: Int?
 
     public init() {}
 
-    public var busy: Bool { !entries.isEmpty || !playing.isEmpty }
+    public var busy: Bool { !entries.isEmpty || !released.isEmpty }
 
-    public var loud: Bool { entries.contains { !$0.greeting } || playing.values.contains(false) }
+    public var loud: Bool { entries.contains { !$0.greeting } || released.contains { !$0.greeting } }
 
     public var waiting: Int { entries.count }
 
-    public var playingTokens: [Int] { playing.keys.sorted() }
+    public var playingTokens: [Int] { released.map(\.token).sorted() }
 
     public var gain: Double { ducked ? PlaybackQueue.duckedGain : 1 }
 
@@ -74,21 +101,48 @@ public struct PlaybackQueue: Hashable, Sendable {
             let played: TimeInterval = duration / SpeechRate.clamp(rate)
             let at = max(now + lead, nextStart)
             nextStart = at + played
-            playing[first.token] = first.greeting
+            released.append(Release(token: first.token, greeting: first.greeting, duration: played, start: nil))
             starts.append(Start(token: first.token, seq: first.seq, at: at, duration: played, greeting: first.greeting))
         }
         return starts
     }
 
     public mutating func ended(token: Int) {
-        playing.removeValue(forKey: token)
+        released.removeAll { $0.token == token }
+    }
+
+    public mutating func scheduled(token: Int, now: TimeInterval) {
+        guard let index = released.firstIndex(where: { $0.token == token }) else { return }
+        let start: TimeInterval = max(now, lastEnd)
+        released[index].start = start
+        lastEnd = start + released[index].duration
+    }
+
+    public mutating func rearm(now: TimeInterval) -> [Resume] {
+        let heard: TimeInterval = now - PlaybackQueue.rewindSeconds
+        var kept: [Release] = []
+        var resumes: [Resume] = []
+        for item in released {
+            var skip: Double = 0
+            if let start = item.start, item.duration > 0 {
+                if start + item.duration <= heard { continue }
+                skip = min(1, max(0, (heard - start) / item.duration))
+            }
+            nextToken += 1
+            kept.append(Release(token: nextToken, greeting: item.greeting, duration: item.duration * (1 - skip), start: nil))
+            resumes.append(Resume(token: nextToken, from: item.token, skip: skip))
+        }
+        released = kept
+        lastEnd = -.infinity
+        return resumes
     }
 
     @discardableResult
     public mutating func stopAll() -> [Int] {
         let tokens = playingTokens
         entries = []
-        playing = [:]
+        released = []
+        lastEnd = -.infinity
         nextStart = 0
         heldUntil = -.infinity
         ducked = false

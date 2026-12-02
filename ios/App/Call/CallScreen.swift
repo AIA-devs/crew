@@ -30,13 +30,14 @@ struct CallScreen: View {
 
     var body: some View {
         ZStack {
-            CallBackground(tint: CallStyle.tint(session.agentId))
+            CallStageBackground(noMicrophone: phase == .noMicrophone)
             VStack(spacing: 0) {
                 topBar
                 header
-                CallFigure(agentId: session.agentId, name: name, phase: phase, tint: CallStyle.tint(session.agentId), level: level)
+                CallFigureView(agentId: session.agentId, name: name, phase: phase, levels: levels)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 6)
+                    .accessibilityHidden(true)
                 CallPhasePill(phase: phase, agentName: name, activity: activity, level: level)
                     .padding(.horizontal, 24)
                 notices
@@ -48,6 +49,7 @@ struct CallScreen: View {
                     .padding(.bottom, 16)
             }
         }
+        .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.keyboard)
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -164,6 +166,18 @@ struct CallScreen: View {
             case .playback: return calls.playbackLevel
             case .microphone: return calls.micLevel
             case .silent: return 0
+            }
+        }
+    }
+
+    private var levels: () -> (mic: Double, playback: Double) {
+        let calls = self.calls
+        let source: CallLevelSource = phase.levelSource
+        return {
+            switch source {
+            case .playback: return (mic: 0, playback: calls.playbackLevel)
+            case .microphone: return (mic: calls.micLevel, playback: 0)
+            case .silent: return (mic: 0, playback: 0)
             }
         }
     }

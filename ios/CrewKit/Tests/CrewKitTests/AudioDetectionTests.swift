@@ -263,6 +263,9 @@ final class AudioPipelineTests: XCTestCase {
         var gone = 0
         var utterances: [[Float]] = []
         var diag: [String] = []
+        var streamed: [[[Float]]] = []
+        var firsts: [Bool] = []
+        var sizes: [Int] = []
     }
 
     final class Harness {
@@ -282,6 +285,11 @@ final class AudioPipelineTests: XCTestCase {
                 for event in pipeline.feed(frame, guard: echo) {
                     switch event {
                     case .speechStart: seen.starts += 1
+                    case .speechFrames(let frames, let first):
+                        if first { seen.streamed.append([]) }
+                        if !seen.streamed.isEmpty { seen.streamed[seen.streamed.count - 1].append(contentsOf: frames) }
+                        seen.firsts.append(first)
+                        seen.sizes.append(frames.count)
                     case .speechMaybe: seen.maybe += 1
                     case .speechGone: seen.gone += 1
                     case .utterance(let audio): seen.utterances.append(audio)
@@ -344,6 +352,53 @@ final class AudioPipelineTests: XCTestCase {
         XCTAssertTrue(harness.seen.diag.contains { $0.hasPrefix("utterance n=1 seconds=") })
         XCTAssertEqual(harness.pipeline.utterances, 1)
         XCTAssertGreaterThan(harness.pipeline.maxSpeech, 0.9)
+    }
+
+    func testAConfirmedPhraseIsInSpeechUntilItEndsOrIsReset() {
+        let harness = Harness()
+        harness.feed(20, "quiet")
+        XCTAssertFalse(harness.pipeline.inSpeech)
+        harness.feed(3, "speech")
+        XCTAssertEqual(harness.seen.maybe, 1)
+        XCTAssertFalse(harness.pipeline.inSpeech, "possible speech is not a confirmed phrase yet")
+        harness.feed(37, "speech")
+        XCTAssertEqual(harness.seen.starts, 1)
+        XCTAssertTrue(harness.pipeline.inSpeech)
+        harness.feed(60, "quiet")
+        XCTAssertEqual(harness.seen.utterances.count, 1)
+        XCTAssertFalse(harness.pipeline.inSpeech)
+        harness.feed(40, "speech")
+        XCTAssertTrue(harness.pipeline.inSpeech)
+        harness.pipeline.reset()
+        XCTAssertFalse(harness.pipeline.inSpeech)
+    }
+
+    func testFromTheConfirmedStartEveryFrameOfThePhraseIsHandedOnOnceAndInOrder() {
+        let harness = Harness()
+        harness.feed(30, "quiet")
+        harness.feed(5, "speech")
+        XCTAssertEqual(harness.seen.firsts, [], "nothing goes out before the speech is confirmed")
+        harness.feed(35, "speech")
+        XCTAssertEqual(harness.seen.starts, 1)
+        XCTAssertEqual(harness.seen.firsts.first, true)
+        XCTAssertEqual(harness.seen.firsts.filter { $0 }.count, 1)
+        XCTAssertGreaterThan(harness.seen.sizes.first ?? 0, SpeechAudio.frames(ms: SegmenterOptions.normal.minSpeechMs), "the first hand-over carries the pre-speech pad and the frames so far")
+        XCTAssertTrue(harness.seen.sizes.dropFirst().allSatisfy { $0 == 1 })
+        harness.feed(60, "quiet")
+        XCTAssertEqual(harness.seen.utterances.count, 1)
+        XCTAssertEqual(harness.seen.streamed.count, 1)
+        let streamed: [Float] = harness.seen.streamed[0].flatMap { $0 }
+        let utterance: [Float] = harness.seen.utterances[0]
+        XCTAssertEqual(utterance.count - streamed.count, SpeechAudio.frameSamples)
+        XCTAssertEqual(streamed, Array(utterance.prefix(streamed.count)))
+        let afterPhrase = harness.seen.firsts.count
+        harness.feed(20, "quiet")
+        XCTAssertEqual(harness.seen.firsts.count, afterPhrase)
+        harness.feed(40, "speech")
+        XCTAssertEqual(harness.seen.firsts.filter { $0 }.count, 2)
+        harness.pipeline.reset()
+        harness.feed(40, "speech")
+        XCTAssertEqual(harness.seen.firsts.filter { $0 }.count, 3, "after a reset the next phrase starts a new stream")
     }
 
     func testResetDropsAnOpenPhrase() {

@@ -11,17 +11,19 @@ struct IncomingCallView: View {
 
     var body: some View {
         ZStack {
-            CallBackground(tint: CallStyle.tint(call.agentId))
+            CallStageBackground()
             VStack(spacing: 0) {
                 header
-                CallFigure(agentId: call.agentId, name: name, phase: .connecting, tint: CallStyle.tint(call.agentId), ringing: true)
+                CallFigureView(agentId: call.agentId, name: name, phase: .connecting, variant: .ring)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 12)
+                    .accessibilityHidden(true)
                 buttons
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
             }
         }
+        .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.keyboard)
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

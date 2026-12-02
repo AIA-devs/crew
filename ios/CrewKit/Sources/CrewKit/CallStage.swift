@@ -100,46 +100,68 @@ extension CallStagePhase {
         }
     }
 
-    public var artState: String? {
+    public var figureName: String {
         switch self {
+        case .offline: return "offline"
+        case .connecting: return "connecting"
         case .listening: return "listening"
         case .thinking: return "thinking"
         case .speaking: return "speaking"
-        default: return nil
+        case .muted: return "muted"
+        case .noMicrophone: return "nomic"
         }
     }
 }
 
-public enum CallArt {
-    public static let defaultTint: UInt32 = 0x5B5BD6
+public enum CallFigureVariant: String, Hashable, Sendable, Encodable {
+    case phone
+    case ring
+}
 
-    static let tints: [String: UInt32] = [
-        "chats": 0xFF9F1C,
-        "claude-workers": 0x8B5CF6,
-        "heartbit": 0xFF5C7A,
-        "recapp": 0x14B8A6,
-        "rvn": 0x3B82F6,
-        "yourproblemsuka": 0x2FBF71,
-    ]
+public struct CallFigureState: Hashable, Sendable, Encodable {
+    public var agentId: String
+    public var initials: String
+    public var phase: String
+    public var variant: CallFigureVariant
 
-    public static func figureNames(agentId: String, state: String?) -> [String] {
-        let id = agentId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !id.isEmpty else { return [] }
-        var names: [String] = []
-        if let state, !state.isEmpty, state != "idle" {
-            names.append("\(id)-\(state)")
-        }
-        names.append(id)
-        names.append("\(id)-avatar")
-        return names
+    public init(agentId: String, name: String, phase: CallStagePhase, variant: CallFigureVariant) {
+        self.agentId = agentId
+        self.initials = Initials.of(name.isEmpty ? agentId : name)
+        self.phase = phase.figureName
+        self.variant = variant
     }
 
-    public static func figureNames(agentId: String, phase: CallStagePhase?) -> [String] {
-        figureNames(agentId: agentId, state: phase?.artState)
+    public var script: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json: String = (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "window.crewStage && window.crewStage.set(\(json))"
+    }
+}
+
+public struct CallFigureLevels: Hashable, Sendable {
+    public private(set) var mic: Double = 0
+    public private(set) var playback: Double = 0
+
+    public init() {}
+
+    public mutating func next(mic: Double, playback: Double) -> String? {
+        let micNow: Double = CallFigureLevels.clean(mic)
+        let playbackNow: Double = CallFigureLevels.clean(playback)
+        if micNow == self.mic && playbackNow == self.playback { return nil }
+        self.mic = micNow
+        self.playback = playbackNow
+        return "window.crewStage && window.crewStage.levels(\(String(format: "%.3f", micNow)), \(String(format: "%.3f", playbackNow)))"
     }
 
-    public static func tint(agentId: String) -> UInt32 {
-        tints[agentId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? defaultTint
+    public mutating func reset() {
+        mic = 0
+        playback = 0
+    }
+
+    static func clean(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return (min(1, max(0, value)) * 1000).rounded() / 1000
     }
 }
 

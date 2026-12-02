@@ -28,7 +28,7 @@ struct RootView: View {
             .overlay {
                 CallOverlay()
             }
-            .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
+            .preferredColorScheme(scheme)
             .task {
                 model.start()
             }
@@ -40,6 +40,11 @@ struct RootView: View {
                     push.connected()
                 }
             }
+    }
+
+    private var scheme: ColorScheme? {
+        if model.calls.coversScreen { return .dark }
+        return (CrewTheme(rawValue: theme) ?? .system).scheme
     }
 }
 

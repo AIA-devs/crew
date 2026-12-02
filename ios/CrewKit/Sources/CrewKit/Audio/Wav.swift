@@ -32,6 +32,11 @@ public enum Wav {
         append16(&data, 16)
         data.append(contentsOf: Array("data".utf8))
         append32(&data, UInt32(samples.count * 2))
+        data.append(pcm16(samples))
+        return data
+    }
+
+    public static func pcm16(_ samples: [Float]) -> Data {
         var pcm = [UInt8](repeating: 0, count: samples.count * 2)
         for (index, sample) in samples.enumerated() {
             let clamped = max(-1, min(1, sample))
@@ -40,8 +45,7 @@ public enum Wav {
             pcm[index * 2] = UInt8(bits & 0xff)
             pcm[index * 2 + 1] = UInt8(bits >> 8)
         }
-        data.append(contentsOf: pcm)
-        return data
+        return Data(pcm)
     }
 
     public struct Format: Hashable, Sendable {

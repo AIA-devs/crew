@@ -13,23 +13,6 @@ enum CallAudioError: Error {
     case noEngine
 }
 
-final class AudioLevelMeter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Double = 0
-
-    var value: Double {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-
-    func set(_ value: Double) {
-        lock.lock()
-        stored = value
-        lock.unlock()
-    }
-}
-
 enum AudioTaps {
     static func capture(_ sink: AsyncStream<CaptureBlock>.Continuation) -> AVAudioNodeTapBlock {
         return { buffer, _ in
@@ -38,16 +21,6 @@ enum AudioTaps {
             guard count > 0 else { return }
             let samples = Array(UnsafeBufferPointer(start: UnsafePointer(channels[0]), count: count))
             sink.yield(CaptureBlock(samples: samples, rate: buffer.format.sampleRate))
-        }
-    }
-
-    static func meter(_ meter: AudioLevelMeter) -> AVAudioNodeTapBlock {
-        return { buffer, _ in
-            guard let channels = buffer.floatChannelData else { return }
-            let count = Int(buffer.frameLength)
-            guard count > 0 else { return }
-            let samples = Array(UnsafeBufferPointer(start: UnsafePointer(channels[0]), count: count))
-            meter.set(AudioLevel.playbackLevel(rms: AudioLevel.rms(samples)))
         }
     }
 
@@ -71,7 +44,6 @@ final class CallAudioEngine {
     private(set) var running: Bool = false
     private(set) var inputRate: Double = 0
     private(set) var voiceProcessing: Bool = false
-    let playbackMeter = AudioLevelMeter()
 
     private var active: Bool = false
     private var engine: AVAudioEngine?
@@ -81,15 +53,22 @@ final class CallAudioEngine {
     private var tones: AVAudioPlayerNode?
     private var tapFormat: AVAudioFormat?
     private var queue = PlaybackQueue()
+    private var levels = PlaybackLevels()
+    private var outputDelay: TimeInterval = 0
     private var echo = EchoGuardState()
     private var buffers: [Int: AVAudioPCMBuffer] = [:]
     private var deferred: [Int] = []
     private var holdTask: Task<Void, Never>?
     private var speechRate: Double = SpeechRate.min
-    private var introRequestedAt: TimeInterval?
-    private var introSounding: Bool = false
-    private var introTask: Task<Void, Never>?
-    private lazy var introBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.callIntro(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
+    private var ringing: Bool = false
+    private var answered: Bool = false
+    private var ringback: Ringback?
+    private var tonesSounding: Bool = false
+    private var tonesTask: Task<Void, Never>?
+    private var soundLostAt: TimeInterval?
+    private lazy var ringbackBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.ringbackCycle(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
+    private lazy var clickBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.pickUpClick(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
+    private static let fadeSteps: Int = 4
     private var captureTask: Task<Void, Never>?
     private var blockSink: AsyncStream<CaptureBlock>.Continuation?
     private var finishedTask: Task<Void, Never>?
@@ -107,9 +86,13 @@ final class CallAudioEngine {
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    private var ready: Bool { running && player != nil && finishedSink != nil && engine?.isRunning == true }
+
     var echoGuard: EchoGuard { echo.current(now: now) }
 
     var isPlaying: Bool { queue.busy }
+
+    var playbackLevel: Double { levels.level(at: now - outputDelay) }
 
     var suspended: Bool { interruption.interrupted }
 
@@ -149,15 +132,11 @@ final class CallAudioEngine {
             }
         }
         running = true
-        if let requested = introRequestedAt {
-            introRequestedAt = nil
-            if now - requested < Tones.ringbackSeconds { startIntro() }
-        }
+        resumePlayback()
     }
 
     func stop() {
         reset()
-        introRequestedAt = nil
         AudioSession.deactivate(.call)
     }
 
@@ -175,13 +154,49 @@ final class CallAudioEngine {
         applyGain()
     }
 
-    func playIntro() {
-        if running {
-            introRequestedAt = nil
-            startIntro()
-        } else {
-            introRequestedAt = now
+    func startRingback() {
+        ringing = true
+        answered = false
+        ringback = nil
+        if ready { ring() }
+    }
+
+    func pickUp() {
+        guard ringing else { return }
+        guard ready else {
+            answered = true
+            return
         }
+        ringing = false
+        answered = false
+        guard let ringback else {
+            if !deferred.isEmpty { waitForHold() }
+            return
+        }
+        self.ringback = nil
+        let timing: Ringback.PickUp = ringback.pickUp(now: now)
+        queue.hold(until: timing.resumeAt)
+        if !deferred.isEmpty { waitForHold() }
+        if timing.cut {
+            fadeRingback(timing, step: 1)
+        } else {
+            waitToSilence(timing)
+        }
+    }
+
+    func stopRingback() {
+        ringing = false
+        answered = false
+        ringback = nil
+        tonesTask?.cancel()
+        tonesTask = nil
+        tones?.stop()
+        tones?.volume = 1
+        if tonesSounding {
+            tonesSounding = false
+            signal()
+        }
+        if !deferred.isEmpty { waitForHold() }
     }
 
     func resetSpeaker() {
@@ -216,7 +231,11 @@ final class CallAudioEngine {
         guard let token = queue.enqueue(seq: header.seq, greeting: greeting) else { return }
         signal()
         let buffer = AudioDecoding.buffer(data, mime: header.mime)
-        if let buffer { buffers[token] = buffer }
+        if let buffer {
+            buffers[token] = buffer
+        } else {
+            onDiag?("decode-failed", "mime=\(header.mime) bytes=\(data.count)")
+        }
         let duration: TimeInterval? = buffer.map { Double($0.frameLength) / $0.format.sampleRate }
         for start in queue.decoded(token: token, duration: duration, now: now) {
             schedule(start.token)
@@ -237,31 +256,88 @@ final class CallAudioEngine {
             stretch?.reset()
             if running, engine?.isRunning == true { player.play() }
         }
-        playbackMeter.set(0)
+        levels.reset()
         if hadSources { settle() } else { signal() }
     }
 
     func resetPlayback() {
         stopPlayback()
         queue.reset()
+        stopRingback()
+    }
+
+    private func suspendPlayback() {
+        let hadSources = !queue.playingTokens.isEmpty
+        let resumes: [PlaybackQueue.Resume] = queue.rearm(now: (soundLostAt ?? now) - outputDelay)
+        var kept: [Int: AVAudioPCMBuffer] = [:]
+        for resume in resumes {
+            guard let buffer = buffers[resume.from] else { continue }
+            let piece: AVAudioPCMBuffer? = resume.skip > 0 ? unheard(buffer, resume) : buffer
+            kept[resume.token] = piece
+        }
+        buffers = kept
+        deferred = resumes.map { $0.token }
+        holdTask?.cancel()
+        holdTask = nil
+        levels.reset()
+        if let player {
+            player.stop()
+            stretch?.reset()
+        }
+        ringback = nil
+        if hadSources { settle() } else { signal() }
+    }
+
+    private func resumePlayback() {
+        soundLostAt = nil
+        guard ready else { return }
+        if ringing && ringback == nil {
+            ring()
+            if answered { pickUp() }
+        }
+        if !deferred.isEmpty { waitForHold() }
+    }
+
+    private func unheard(_ buffer: AVAudioPCMBuffer, _ resume: PlaybackQueue.Resume) -> AVAudioPCMBuffer? {
+        guard let channels = buffer.floatChannelData else { return nil }
+        let samples = Array(UnsafeBufferPointer(start: UnsafePointer(channels[0]), count: Int(buffer.frameLength)))
+        return AudioDecoding.make(resume.remainder(of: samples, sampleRate: buffer.format.sampleRate), format: buffer.format)
+    }
+
+    private func markSoundLost() {
+        if soundLostAt == nil { soundLostAt = now }
     }
 
     private func schedule(_ token: Int) {
-        if !deferred.isEmpty || queue.isHeld(now: now) {
+        if !deferred.isEmpty || !ready || ringing || queue.isHeld(now: now) {
             deferred.append(token)
             waitForHold()
             return
         }
-        guard let player, let buffer = buffers.removeValue(forKey: token), let sink = finishedSink else {
+        guard let player, let buffer = buffers[token], let sink = finishedSink else {
+            buffers[token] = nil
             queue.ended(token: token)
             return
         }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack, completionHandler: AudioTaps.finished(sink, token: token))
         if !player.isPlaying, engine?.isRunning == true { player.play() }
+        queue.scheduled(token: token, now: now)
+        measure(buffer)
+    }
+
+    private func measure(_ buffer: AVAudioPCMBuffer) {
+        guard let channels = buffer.floatChannelData else { return }
+        let count = Int(buffer.frameLength)
+        guard count > 0 else { return }
+        let samples = Array(UnsafeBufferPointer(start: UnsafePointer(channels[0]), count: count))
+        let session = AVAudioSession.sharedInstance()
+        outputDelay = max(0, session.outputLatency + session.ioBufferDuration)
+        let rate: Double = speechRate <= SpeechRate.min ? 1 : speechRate
+        levels.add(samples, sampleRate: buffer.format.sampleRate, rate: rate, now: now)
     }
 
     private func waitForHold() {
-        guard holdTask == nil else { return }
+        guard holdTask == nil, ready, !ringing else { return }
         let wait: TimeInterval = max(0, queue.heldUntil - now)
         holdTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
@@ -280,25 +356,71 @@ final class CallAudioEngine {
         settle()
     }
 
-    private func startIntro() {
-        guard let tones, let buffer = introBuffer else { return }
-        tones.scheduleBuffer(buffer, completionHandler: nil)
-        if !tones.isPlaying, engine?.isRunning == true { tones.play() }
-        queue.hold(until: now + Tones.introSeconds)
-        introSounding = true
+    private func ring() {
+        guard let tones, let buffer = ringbackBuffer else { return }
+        tonesTask?.cancel()
+        tonesTask = nil
+        tones.stop()
+        tones.volume = 1
+        tones.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+        tones.play()
+        ringback = Ringback(startedAt: now)
+        tonesSounding = true
         signal()
-        let seconds: TimeInterval = Double(buffer.frameLength) / buffer.format.sampleRate
-        introTask?.cancel()
-        introTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    private func fadeRingback(_ timing: Ringback.PickUp, step: Int) {
+        let steps: Int = CallAudioEngine.fadeSteps
+        tones?.volume = Float(max(0, 1 - Double(step) / Double(steps)))
+        let wait: TimeInterval = Ringback.fadeSeconds / Double(steps)
+        tonesTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            self?.introEnded()
+            if step < steps {
+                self?.fadeRingback(timing, step: step + 1)
+            } else {
+                self?.silenceRingback(timing)
+            }
         }
     }
 
-    private func introEnded() {
-        introTask = nil
-        introSounding = false
+    private func waitToSilence(_ timing: Ringback.PickUp) {
+        let wait: TimeInterval = max(0, timing.stopAt - now)
+        tonesTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.silenceRingback(timing)
+        }
+    }
+
+    private func silenceRingback(_ timing: Ringback.PickUp) {
+        tones?.stop()
+        tones?.volume = 1
+        let wait: TimeInterval = max(0, timing.clickAt - now)
+        tonesTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.click()
+        }
+    }
+
+    private func click() {
+        guard let tones, let buffer = clickBuffer, engine?.isRunning == true else {
+            tonesEnded()
+            return
+        }
+        tones.scheduleBuffer(buffer, completionHandler: nil)
+        if !tones.isPlaying { tones.play() }
+        tonesTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Tones.clickSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.tonesEnded()
+        }
+    }
+
+    private func tonesEnded() {
+        tonesTask = nil
+        tonesSounding = false
         signal()
     }
 
@@ -308,19 +430,20 @@ final class CallAudioEngine {
 
     private func ended(_ token: Int) {
         guard queue.playingTokens.contains(token) else { return }
+        buffers[token] = nil
         queue.ended(token: token)
         settle()
     }
 
     private func signal() {
         echo.setPlaying(queue.loud, now: now)
-        echo.setSounding(queue.busy || introSounding, now: now)
+        echo.setSounding(queue.busy || tonesSounding, now: now)
     }
 
     private func settle() {
         signal()
         if !queue.busy {
-            playbackMeter.set(0)
+            levels.reset()
             onPlaybackIdle?()
         }
     }
@@ -337,9 +460,10 @@ final class CallAudioEngine {
         cardTask?.cancel()
         cardTask = nil
         removeSessionObservers()
-        stopPlayback()
+        suspendPlayback()
         teardownEngine(orphaned: false)
         running = false
+        soundLostAt = nil
         recovery = AudioRecovery()
         interruption = AudioInterruption()
         lastError = nil
@@ -382,7 +506,6 @@ final class CallAudioEngine {
         voice.outputVolume = Float(queue.gain)
         let (blocks, blockSink) = AsyncStream.makeStream(of: CaptureBlock.self, bufferingPolicy: .bufferingNewest(400))
         input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: AudioTaps.capture(blockSink))
-        voice.installTap(onBus: 0, bufferSize: 1024, format: nil, block: AudioTaps.meter(playbackMeter))
         let (finished, finishedSink) = AsyncStream.makeStream(of: Int.self, bufferingPolicy: .unbounded)
         let observer = observe(engine)
         engine.prepare()
@@ -391,7 +514,6 @@ final class CallAudioEngine {
         } catch {
             NotificationCenter.default.removeObserver(observer)
             input.removeTap(onBus: 0)
-            voice.removeTap(onBus: 0)
             blockSink.finish()
             finishedSink.finish()
             engine.stop()
@@ -427,7 +549,7 @@ final class CallAudioEngine {
 
     private func restartEngine() throws {
         guard let engine, let blockSink else { throw CallAudioError.noEngine }
-        stopPlayback()
+        suspendPlayback()
         if engine.isRunning { engine.stop() }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -441,17 +563,19 @@ final class CallAudioEngine {
         tones?.play()
         tapFormat = format
         inputRate = format.sampleRate
+        resumePlayback()
     }
 
     private func rebuild(voiceProcessing wanted: Bool, orphaned: Bool) throws {
         if orphaned { teardownEngine(orphaned: true) }
-        stopPlayback()
+        suspendPlayback()
         teardownEngine(orphaned: false)
         let notes: [String] = try AudioSession.activate(.call, speaker: speakerPreferred)
         for note in notes {
             onDiag?("audio-session-note", note)
         }
         try build(voiceProcessing: wanted, reason: wanted ? "rebuild" : "rebuild-novp")
+        resumePlayback()
     }
 
     private func teardownEngine(orphaned: Bool) {
@@ -467,15 +591,15 @@ final class CallAudioEngine {
         finishedTask = nil
         finishedSink?.finish()
         finishedSink = nil
-        introTask?.cancel()
-        introTask = nil
-        if introSounding {
-            introSounding = false
+        tonesTask?.cancel()
+        tonesTask = nil
+        ringback = nil
+        if tonesSounding {
+            tonesSounding = false
             signal()
         }
         if let engine, !orphaned {
             engine.inputNode.removeTap(onBus: 0)
-            voice?.removeTap(onBus: 0)
             player?.stop()
             tones?.stop()
             engine.stop()
@@ -489,7 +613,6 @@ final class CallAudioEngine {
         voice = nil
         tones = nil
         tapFormat = nil
-        buffers.removeAll()
     }
 
     private func observe(_ engine: AVAudioEngine) -> NSObjectProtocol {
@@ -559,6 +682,7 @@ final class CallAudioEngine {
     private func mediaServicesLost() {
         guard active else { return }
         mediaLost = true
+        markSoundLost()
         checkTask?.cancel()
         checkTask = nil
         onDiag?("media-lost", "running=\(running) \(AudioSession.routeDescription)")
@@ -572,6 +696,7 @@ final class CallAudioEngine {
 
     private func noteChange(_ trigger: AudioTrigger) {
         guard active else { return }
+        if soundLostAt == nil, engine?.isRunning != true { markSoundLost() }
         recovery.note(trigger, now: now)
         scheduleCheck()
     }
@@ -643,7 +768,8 @@ final class CallAudioEngine {
 
     private func waitForAudio() {
         guard let deadline = interruption.began(reason: nil, now: now) else { return }
-        stopPlayback()
+        markSoundLost()
+        suspendPlayback()
         scheduleCard(deadline)
     }
 
@@ -680,7 +806,8 @@ final class CallAudioEngine {
         let deadline: TimeInterval? = interruption.began(reason: reason, now: now)
         onDiag?("interruption-began", "reason=\(code) again=\(deadline == nil) engine=\(engineRunning) app=\(AudioDiag.appState) \(AudioDiag.session) \(AudioSession.routeDescription)")
         guard let deadline else { return }
-        stopPlayback()
+        markSoundLost()
+        suspendPlayback()
         scheduleCard(deadline)
     }
 
@@ -746,6 +873,7 @@ final class CallAudioEngine {
         cardTask?.cancel()
         cardTask = nil
         lastError = nil
+        resumePlayback()
         let wasShown: Bool = interruption.resumed()
         let took: Int = Int(((now - started) * 1000).rounded())
         onDiag?("interruption-resumed", "via=\(via) ms=\(ms) card=\(wasShown) took=\(took) \(summary)")

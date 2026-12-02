@@ -35,8 +35,15 @@ private struct CallHapticState: Equatable {
     var linked: Bool
 }
 
+extension CallController {
+    var coversScreen: Bool {
+        (session != nil && !minimized) || incoming != nil
+    }
+}
+
 struct CallOverlay: View {
     @Environment(CrewModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let calls = model.calls
@@ -55,6 +62,7 @@ struct CallOverlay: View {
                 VStack {
                     Spacer()
                     CallToastLabel(text: toast.text)
+                        .environment(\.colorScheme, calls.coversScreen ? .dark : scheme)
                         .padding(.bottom, 120)
                         .onTapGesture { calls.dismissToast() }
                 }

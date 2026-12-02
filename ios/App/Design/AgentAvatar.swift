@@ -7,14 +7,6 @@ enum AgentArt {
         guard let agentId, !agentId.isEmpty else { return nil }
         return UIImage(named: "\(agentId.lowercased())-avatar")
     }
-
-    static func figure(_ agentId: String, state: String?) -> UIImage? {
-        let id: String = agentId.lowercased()
-        if let state, !state.isEmpty, state != "idle", let image = UIImage(named: "\(id)-\(state)") {
-            return image
-        }
-        return UIImage(named: id) ?? UIImage(named: "\(id)-avatar")
-    }
 }
 
 struct StatusDotView: View {
