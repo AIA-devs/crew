@@ -159,5 +159,6 @@ final class StateTests: XCTestCase {
 
     func testPlainText() {
         XCTAssertEqual(PlainText.from(markdown: "**Bold** and `code` and [link](https://x.y)\n\n# Head"), "Bold and code and link Head")
+        XCTAssertEqual(PlainText.from(markdown: "Готово: `~/chats/a.md`, ~~old~~ **new** ~/b/c.txt"), "Готово: ~/chats/a.md, old new ~/b/c.txt")
     }
 }

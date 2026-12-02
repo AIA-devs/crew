@@ -10,6 +10,7 @@ import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
 import { activityOf } from "./Activity.tsx";
 import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
+import { FileViewer } from "./FileViewer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
@@ -511,6 +512,7 @@ export function App() {
         )}
       </div>
       <Toasts />
+      <FileViewer />
       <Lightbox />
     </div>
   );

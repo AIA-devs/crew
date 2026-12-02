@@ -79,6 +79,7 @@ struct ChatView: View {
             ImageViewer(item: item)
                 .environment(model)
         }
+        .serverFileLinks()
         .onAppear {
             if divider == nil {
                 divider = currentDivider

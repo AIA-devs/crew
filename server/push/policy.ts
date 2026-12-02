@@ -46,7 +46,7 @@ export function plainText(md: string): string {
     .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}[-+*]\s+/gm, "")
     .replace(/^\s{0,3}\d+[.)]\s+/gm, "")
-    .replace(/[*_~#>|]+/g, "")
+    .replace(/~~|[*_#>|]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }

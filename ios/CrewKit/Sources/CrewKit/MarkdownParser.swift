@@ -94,6 +94,7 @@ public enum MarkdownParser {
         #"(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"#,
         #"\[([^\]\n]+)\]\(\s*<?([^)\s>]+)>?\s*\)"#,
         #"(https?://[^\s<>]*[^\s<>.,;:!?"'»)\]])"#,
+        ServerFilePaths.textPattern,
         #"\*\*(?=\S)([\s\S]*?\S)\*\*"#,
         #"__(?=\S)([\s\S]*?\S)__"#,
         #"~~(?=\S)([\s\S]*?\S)~~"#,
@@ -283,23 +284,28 @@ public enum MarkdownParser {
         return blocks
     }
 
-    public static func inline(_ text: String) -> [InlineSpan] {
+    public static func inline(_ text: String, base: String? = nil) -> [InlineSpan] {
         var spans: [InlineSpan] = []
-        parseInline(text, style: Style(), into: &spans)
+        parseInline(text, style: Style(), base: base, into: &spans)
         return merged(spans)
     }
 
     public static func linkify(_ text: String) -> [InlineSpan] {
         let ns = text as NSString
+        let urls: [(range: NSRange, link: URL?)] = autolink.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)).map { match in
+            (match.range, URL(string: ns.substring(with: match.range)))
+        }
+        let paths: [(range: NSRange, link: URL?)] = ServerFilePaths.find(text).map { found in
+            (found.range, ServerFileLink.url(found.target))
+        }
         var spans: [InlineSpan] = []
         var last = 0
-        for match in autolink.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)) {
-            if match.range.location > last {
-                spans.append(InlineSpan(text: ns.substring(with: NSRange(location: last, length: match.range.location - last))))
+        for token in (urls + paths).sorted(by: { $0.range.location < $1.range.location }) {
+            if token.range.location > last {
+                spans.append(InlineSpan(text: ns.substring(with: NSRange(location: last, length: token.range.location - last))))
             }
-            let url = ns.substring(with: match.range)
-            spans.append(InlineSpan(text: url, link: URL(string: url)))
-            last = match.range.location + match.range.length
+            spans.append(InlineSpan(text: ns.substring(with: token.range), link: token.link))
+            last = token.range.location + token.range.length
         }
         if last < ns.length {
             spans.append(InlineSpan(text: ns.substring(from: last)))
@@ -327,7 +333,7 @@ public enum MarkdownParser {
         InlineSpan(text: text, bold: style.bold, italic: style.italic, code: code, strike: style.strike, link: style.link)
     }
 
-    private static func parseInline(_ text: String, style: Style, into spans: inout [InlineSpan]) {
+    private static func parseInline(_ text: String, style: Style, base: String?, into spans: inout [InlineSpan]) {
         let ns = text as NSString
         var last = 0
         for match in inlinePattern.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)) {
@@ -339,31 +345,50 @@ public enum MarkdownParser {
                 return range.location == NSNotFound ? nil : ns.substring(with: range)
             }
             if group(1) != nil, let content = group(2) {
-                spans.append(span(stripCodePadding(content), style, code: true))
+                let code = stripCodePadding(content)
+                if style.link == nil, let target = ServerFilePaths.code(code), let url = ServerFileLink.url(target) {
+                    var linked = style
+                    linked.link = url
+                    spans.append(span(code, linked, code: true))
+                } else {
+                    spans.append(span(code, style, code: true))
+                }
             } else if let label = group(3), let target = group(4) {
                 if test(safeURL, target.lowercased()), let url = URL(string: target) {
                     var linked = style
                     linked.link = url
-                    parseInline(label, style: linked, into: &spans)
+                    parseInline(label, style: linked, base: base, into: &spans)
+                } else if let file = ServerFilePaths.target(target, base: base), let url = ServerFileLink.url(file) {
+                    var linked = style
+                    linked.link = url
+                    parseInline(label, style: linked, base: base, into: &spans)
                 } else {
-                    parseInline(label, style: style, into: &spans)
+                    parseInline(label, style: style, base: base, into: &spans)
                 }
             } else if let bare = group(5) {
                 var linked = style
                 linked.link = URL(string: bare)
                 spans.append(span(bare, linked))
-            } else if let strong = group(6) ?? group(7) {
+            } else if group(6) != nil {
+                if style.link == nil, let found = ServerFilePaths.candidate(match, in: ns, pathGroup: 6, lineGroup: 7), let url = ServerFileLink.url(found.target) {
+                    var linked = style
+                    linked.link = url
+                    spans.append(span(found.match, linked))
+                } else {
+                    spans.append(span(ns.substring(with: match.range), style))
+                }
+            } else if let strong = group(8) ?? group(9) {
                 var bold = style
                 bold.bold = true
-                parseInline(strong, style: bold, into: &spans)
-            } else if let struck = group(8) {
+                parseInline(strong, style: bold, base: base, into: &spans)
+            } else if let struck = group(10) {
                 var strike = style
                 strike.strike = true
-                parseInline(struck, style: strike, into: &spans)
-            } else if let emphasis = group(9) ?? group(10) {
+                parseInline(struck, style: strike, base: base, into: &spans)
+            } else if let emphasis = group(11) ?? group(12) {
                 var italic = style
                 italic.italic = true
-                parseInline(emphasis, style: italic, into: &spans)
+                parseInline(emphasis, style: italic, base: base, into: &spans)
             }
             last = match.range.location + match.range.length
         }

@@ -51,6 +51,7 @@ export type Config = {
   agentsFile: string;
   voicesFile: string;
   elevenLabsKeyFile: string;
+  fileRoots: string[] | null;
   allowedOrigins: string[];
   rulesDir: string;
   webDist: string;
@@ -162,6 +163,16 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+export function fileRoots(value: string | undefined): string[] | null {
+  if (value === undefined) return null;
+  if (value.trim().toLowerCase() === "off") return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => resolve(absolute(item, process.cwd())));
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = configDir(env);
   const t3Home = absolute(env.T3_HOME || env.T3CODE_HOME || "~/.t3", process.cwd());
@@ -200,6 +211,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agentsFile: absolute(env.CREW_AGENTS || join(config, "agents.json"), repoRoot),
     voicesFile: absolute(env.CREW_VOICES || "config/voices.json", repoRoot),
     elevenLabsKeyFile: absolute(env.CREW_ELEVENLABS_KEY_FILE || join(config, "keys", "elevenlabs.key"), process.cwd()),
+    fileRoots: fileRoots(env.CREW_FILE_ROOTS),
     allowedOrigins: list(env.CREW_ALLOWED_ORIGINS),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),

@@ -42,8 +42,8 @@ enum RichText {
         return result
     }
 
-    static func inline(_ text: String) -> AttributedString {
-        attributed(MarkdownParser.inline(text))
+    static func inline(_ text: String, base: String? = nil) -> AttributedString {
+        attributed(MarkdownParser.inline(text, base: base))
     }
 
     static func linkified(_ text: String) -> AttributedString {

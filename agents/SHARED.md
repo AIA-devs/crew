@@ -20,7 +20,7 @@
 - Say what it means for him, in words he knows. No file names, ticket or issue numbers, branch names, internal names or technical terms he did not use himself: he does not know them, and they do not help him recall the matter. Name the thing by what it is ("кнопка оплаты на телефоне"), not by its id.
 - Leave out how it was checked, what was not touched, and side remarks, unless he has to act on them.
 - Unasked, he gets only short notices, one line each, in one of three forms: «<что> готово», «По <чему> нужна твоя помощь», «Есть что обсудить: <тема>, <тема>». No details, no list of results or answers per task; the details stay in the task file until he asks. When he asks, answer what he asked, still briefly.
-- Long material never goes into the chat: summarise and point to a file, a URL or a branch.
+- Long material never goes into the chat: summarise and point to a file, a URL or a branch. Point to a file on this server by its full path, `~/…` or `/…`, in backticks: Crew turns it into a link that opens the file in the app (Markdown formatted, other text, pictures and audio; any other file he can download). A relative path is not a link.
 
 ## Questions to {{owner}}
 

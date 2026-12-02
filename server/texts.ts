@@ -59,6 +59,16 @@ export const INTAKE_ERRORS = {
   fileEmpty: "The file is empty.",
 } as const;
 
+export const SERVER_FILE_ERRORS = {
+  invalid: "Crew opens files by their full path, starting with / or ~/.",
+  off: "Opening server files is turned off on this server.",
+  outside: (roots: string) => `Crew opens files only inside ${roots}.`,
+  denied: "Crew doesn’t open this file: it may hold a key, a token or a password.",
+  missing: "There is no such file on the server.",
+  folder: "This is a folder, not a file.",
+  unreadable: "Crew can’t read this file.",
+} as const;
+
 const KNOWN: [RegExp, string][] = [
   [/^unknown agent/, INTAKE_ERRORS.unknownAgent],
   [/^empty message/, INTAKE_ERRORS.emptyMessage],

@@ -23,6 +23,7 @@ struct AgentPanelView: View {
             ProfileEditor(agentId: agentId)
                 .environment(model)
         }
+        .serverFileLinks()
     }
 
     @ViewBuilder
