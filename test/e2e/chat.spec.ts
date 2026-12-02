@@ -198,7 +198,7 @@ test("a queued sub-agent shows «queued» without a link in the sub-agents panel
 
 test("the typing indicator shows after his message even when a notice follows it", async ({ page, request }) => {
   await open(page, "#/recapp");
-  await request.post("/__mock/agent", { data: { id: "recapp", status: "working" } });
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "working", activity: { kind: "thinking", at: new Date().toISOString() } } });
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "andrei", kind: "text", body: { text: "Как дела с демо?", via: "text" } } });
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "system", kind: "notice", body: { text: "Context refreshed from memory" } } });
   await expect(page.locator(".notice").last()).toContainText("Context refreshed from memory");
@@ -206,6 +206,22 @@ test("the typing indicator shows after his message even when a notice follows it
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "text", body: { text: "Демо почти готово.", via: "text" } } });
   await expect(page.locator(".bubble-agent").last()).toContainText("Демо почти готово.");
   await expect(page.locator(".typing-row")).toHaveCount(0);
+});
+
+test("after his answer to a card the typing indicator lasts while the agent's own turn runs, not while only its sub-agents work", async ({ page, request }) => {
+  await open(page, "#/recapp");
+  const answeredAt = new Date().toISOString();
+  await request.post("/__mock/message", {
+    data: { agentId: "recapp", role: "agent", kind: "question", body: { questionId: "q-own", task: "Виджет", context: "", question: "Включаем?", options: ["Да", "Нет"], recommendation: "Да", ifNoAnswer: "", status: "answered", answer: "Да", answeredAt, closedBy: "card" } }
+  });
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "working", activity: { kind: "thinking", at: answeredAt } } });
+  const typing = page.locator(".typing-row");
+  await expect(typing).toBeVisible();
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "working", activity: null } });
+  await expect(typing).toHaveCount(0);
+  await expect(page.locator(".chat-head .chat-sub")).toContainText("working");
+  await page.waitForTimeout(400);
+  await expect(typing).toHaveCount(0);
 });
 
 const KINDS = [
@@ -223,9 +239,8 @@ test("the typing row and the header say what the agent is doing, with a tag of i
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "andrei", kind: "text", body: { text: "Как дела с демо?", via: "text" } } });
   const typing = page.locator(".typing-row");
   const header = page.locator(".chat-head .chat-sub");
-  await expect(typing).toBeVisible();
-  await expect(typing.locator(".act-tag")).toHaveCount(0);
   await expect(header).toContainText("working");
+  await expect(typing).toHaveCount(0);
   const tints = new Set<string>();
   for (const [kind, label] of KINDS) {
     await request.post("/__mock/agent", { data: { id: "recapp", activity: { kind, at: new Date().toISOString() } } });
@@ -240,10 +255,9 @@ test("the typing row and the header say what the agent is doing, with a tag of i
   }
   expect(tints.size).toBe(KINDS.length);
   await request.post("/__mock/agent", { data: { id: "recapp", activity: null } });
-  await expect(typing.locator(".act-tag")).toHaveCount(0);
+  await expect(typing).toHaveCount(0);
   await expect(header.locator(".act-tag")).toHaveCount(0);
   await expect(header).toContainText("working");
-  await expect(typing).toBeVisible();
 
   await request.post("/__mock/agent", { data: { id: "recapp", activity: { kind: "web", at: new Date().toISOString() } } });
   await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "text", body: { text: "Демо почти готово.", via: "text" } } });

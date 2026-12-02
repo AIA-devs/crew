@@ -231,7 +231,7 @@ test.describe("desktop", () => {
 
   test("no typing indicator while a secret card waits, even when the agent reports working", async ({ page, request }) => {
     await open(page, "#/recapp");
-    await request.post("/__mock/agent", { data: { id: "recapp", status: "working" } });
+    await request.post("/__mock/agent", { data: { id: "recapp", status: "working", activity: { kind: "thinking", at: new Date().toISOString() } } });
     await request.post("/__mock/message", { data: { agentId: "recapp", role: "andrei", kind: "text", body: { text: "Подключи OpenAI к отчётам", via: "text" } } });
     await expect(page.locator(".typing-row")).toBeVisible();
     const id = await ask(request, "recapp");
