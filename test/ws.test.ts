@@ -5,6 +5,7 @@ import { afterEach, describe, test } from "node:test";
 import { LOOKING_PING_MS } from "../server/delivery.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
+import { CREW_MESSAGES } from "../server/protocol.ts";
 import { boot, Clock, fixture, makeApp, type TestApp, waitFor, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 type Frame = { t: string; [key: string]: any };
@@ -461,13 +462,11 @@ describe("WebSocket delivery guarantees", () => {
     await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.readUpTo === first);
     client.send({ t: "send", agentId: "alpha", text: "второе", clientId: "tick-2" });
     const second = (await client.find((f) => f.t === "message" && f.message.body.text === "второе")).message.id;
-    const queued = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.deliveredUpTo === second);
-    assert.equal(queued.agent.readUpTo, first, "it waits in T3 behind the running turn");
-    await app.supervisor.poll();
-    assert.equal(app.supervisor.agentView("alpha").readUpTo, first);
-    app.fake.reply(alpha, "ответ на первое");
-    await app.supervisor.poll();
+    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.deliveredUpTo === second);
     await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.readUpTo === second);
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [app.fake.latestRun(alpha)!.runId], "it went into the running turn, so the agent has it at once");
+    app.fake.reply(alpha, "ответ на оба");
+    await app.supervisor.poll();
     const later = await connect(port);
     const snapshot = later.frames.find((f) => f.t === "snapshot")!;
     const views = snapshot.agents.map((view: { id: string; deliveredUpTo: number | null; readUpTo: number | null }) => [view.id, view.deliveredUpTo, view.readUpTo]);
@@ -488,7 +487,7 @@ describe("WebSocket delivery guarantees", () => {
     await client.find((f) => f.t === "message" && f.message.body.clientId === "v-1");
     await waitFor(() => sentTo(app, alpha).length === 2);
     assert.match(sentTo(app, alpha)[0]!, /^\[Andrei · answer · question q\d+ · task «Т»\]\nДа — принимаю рекомендацию: Р$/);
-    assert.equal(sentTo(app, alpha)[1], "[Andrei · voice message]\nголос");
+    assert.equal(sentTo(app, alpha)[1], `[Andrei · voice message]\n${CREW_MESSAGES.steered}\nголос`);
     assert.equal(app.store.findQuestion("alpha", qid)!.body.answer, "Да — принимаю рекомендацию: Р");
   });
 

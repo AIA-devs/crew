@@ -12,7 +12,7 @@ import { repositoryNow } from "./repo.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
-import { isTerminal, T3ReadError, threadGone } from "./t3/types.ts";
+import { isTerminal, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import { heldIds, transcriptPath } from "./transcripts.ts";
 import { pickVoice, type Voice } from "./voice/voices.ts";
@@ -93,6 +93,7 @@ const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "
 const NO_CONTEXT: ReadonlySet<string> = new Set(["profile", "schedule-removed"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
+const STEER_INTO: ReadonlySet<string> = new Set([...ANDREI_INPUT, "andrei-memory", ...EVENT_SOURCES]);
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
 type ItemOutcome = "delivered" | "retry";
@@ -106,6 +107,11 @@ export function tickOf(items: Carried[], cardId: (questionId: string) => number 
     if (id !== null && Number.isSafeInteger(id) && id > 0 && (top === null || id > top)) top = id;
   }
   return top;
+}
+
+export function steeredText(text: string): string {
+  const cut = text.indexOf("\n");
+  return cut < 0 ? `${text}\n${CREW_MESSAGES.steered}` : `${text.slice(0, cut)}\n${CREW_MESSAGES.steered}${text.slice(cut)}`;
 }
 
 export function deliverable(items: OutboxRow[]): OutboxRow[] {
@@ -236,6 +242,7 @@ export class Agents {
   private readonly failures = new Map<string, number>();
   private readonly inflight = new Map<string, number>();
   private readonly inflightAt = new Map<string, string>();
+  private readonly steeredInto = new Map<string, OutboxRow[]>();
   private readonly lastAndrei = new Map<string, number>();
   private readonly checking = new Set<string>();
   private readonly outboxRetryAt = new Map<string, number>();
@@ -694,8 +701,9 @@ export class Agents {
       return "delivered";
     }
     const attemptAt = this.deps.clock().toISOString();
-    const target = unit.payload.steer === true ? this.steerTarget(threadId, unit.callId) : null;
-    const steered = target ? await this.rawSteer(agentId, threadId, target, unit) : null;
+    const chat = unit.payload.steer !== true && ANDREI_INPUT.has(unit.source) && nativeImages(unit.payload.attachments).length === 0;
+    const target = chat ? this.chatSteerTarget(agentId, threadId) : unit.payload.steer === true ? this.steerTarget(threadId, unit.callId) : null;
+    const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text) } : unit) : null;
     const result = steered ?? (await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload));
     if (result.ok) {
       store.tx(() => {
@@ -740,11 +748,34 @@ export class Agents {
     }
   }
 
+  private chatSteerTarget(agentId: string, threadId: string): string | null {
+    if (!this.deps.t3.steer) return null;
+    try {
+      if (this.deps.callActive(agentId)) return null;
+      const latest = this.deps.t3.latestRun(threadId);
+      if (!latest || latest.status !== "running") return null;
+      const source = this.deps.store.send(latest.runId)?.source;
+      if (!source || !STEER_INTO.has(source)) return null;
+      if (this.deps.t3.pendingRequests(threadId).length > 0) return null;
+      if (waitsOnPrompt(this.deps.t3.latestTurnItem(latest.runId))) return null;
+      return latest.runId;
+    } catch {
+      return null;
+    }
+  }
+
+  takeSteered(runId: string): OutboxRow[] {
+    const items = this.steeredInto.get(runId) ?? [];
+    this.steeredInto.delete(runId);
+    return items;
+  }
+
   private async rawSteer(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
     this.beginSend(threadId);
     try {
       const result = await this.deps.t3.steer!(threadId, unit.text);
       if (result.runId) this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
+      else if (unit.items.some((item) => ANDREI_INPUT.has(item.source))) this.steeredInto.set(target, [...(this.steeredInto.get(target) ?? []), ...unit.items]);
       this.deps.store.addEvent("steer", agentId, { threadId, into: target, runId: result.runId });
       this.deps.onChange(agentId);
       return { ok: true, runId: result.runId, queued: false, merged: result.runId === null };

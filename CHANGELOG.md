@@ -19,6 +19,7 @@ How to keep it:
 - Fixed: background-task notifications and T3's own updates in an agent's thread no longer show up in the chat as your messages.
 - The server file viewer also refuses files without an extension whose name contains credential, secret or token.
 - Agents keep this changelog: every change merged into `main` adds its line here, every TestFlight build gets its section.
+- Your messages, voice messages and card answers reach the agent at once, also in the middle of its turn, instead of waiting until that turn ends.
 
 ## 0.1.0 (8) - 2026-12-02
 
