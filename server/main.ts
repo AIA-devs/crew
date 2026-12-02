@@ -430,7 +430,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
-      t3.close();
+      await Promise.resolve()
+        .then(() => t3.close())
+        .catch((error) => console.error(`crew: T3 session not revoked: ${errorText(error)}`));
       store.close();
     },
   };
@@ -469,7 +471,7 @@ if (isMain()) {
     if (stopping) return;
     stopping = true;
     console.log(`crew: ${signal}, stopping`);
-    const force = setTimeout(() => process.exit(0), 5000);
+    const force = setTimeout(() => process.exit(0), 20_000);
     force.unref();
     app.stop().finally(() => process.exit(0));
   };
