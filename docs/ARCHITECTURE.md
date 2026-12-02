@@ -370,7 +370,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 ### 8.6 RULES.md
 
-`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{owner}}` (section 3) replaced; `agents/SUBAGENT.md` gets the same placeholders.
+`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{owner}}` (the owner's name, section 3) replaced. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too.
 
 ## 9. The `crew` CLI (used by super agents through Bash)
 
