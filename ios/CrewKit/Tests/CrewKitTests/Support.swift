@@ -71,10 +71,12 @@ final class FakeTransport: WebSocketTransport, @unchecked Sendable {
     private var closed = false
     private(set) var sentMessages: [TransportMessage] = []
     let failConnect: Bool
+    let sendDelay: TimeInterval
     let onConnect: (@Sendable (FakeTransport) -> Void)?
 
-    init(failConnect: Bool = false, onConnect: (@Sendable (FakeTransport) -> Void)? = nil) {
+    init(failConnect: Bool = false, sendDelay: TimeInterval = 0, onConnect: (@Sendable (FakeTransport) -> Void)? = nil) {
         self.failConnect = failConnect
+        self.sendDelay = sendDelay
         self.onConnect = onConnect
     }
 
@@ -99,6 +101,9 @@ final class FakeTransport: WebSocketTransport, @unchecked Sendable {
     }
 
     func send(_ message: TransportMessage) async throws {
+        if sendDelay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(sendDelay * 1_000_000_000))
+        }
         try lock.withLock {
             if closed { throw TransportError.closed }
             sentMessages.append(message)
@@ -148,10 +153,12 @@ final class TransportPool: @unchecked Sendable {
     private let lock = NSLock()
     private var made: [FakeTransport] = []
     private var failures: Int
+    private let sendDelay: TimeInterval
     private let onConnect: @Sendable (FakeTransport) -> Void
 
-    init(failures: Int = 0, onConnect: @escaping @Sendable (FakeTransport) -> Void) {
+    init(failures: Int = 0, sendDelay: TimeInterval = 0, onConnect: @escaping @Sendable (FakeTransport) -> Void) {
         self.failures = failures
+        self.sendDelay = sendDelay
         self.onConnect = onConnect
     }
 
@@ -161,7 +168,7 @@ final class TransportPool: @unchecked Sendable {
         lock.withLock {
             let fail = failures > 0
             if fail { failures -= 1 }
-            let transport = FakeTransport(failConnect: fail, onConnect: onConnect)
+            let transport = FakeTransport(failConnect: fail, sendDelay: sendDelay, onConnect: onConnect)
             made.append(transport)
             return transport
         }

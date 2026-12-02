@@ -9,7 +9,7 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
 - `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number. The team (`DEVELOPMENT_TEAM = KMW2MBWU83`, Andrei's paid account) and `CODE_SIGN_ENTITLEMENTS` are set in `project.yml`.
 - `Config/Crew.entitlements` — `aps-environment: development` (an export to TestFlight turns it into `production`).
 - `App/` — the SwiftUI app, kept thin (the logic is in CrewKit). A synchronized folder: new files in it are picked up by Xcode without regenerating.
-  - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground).
+  - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground), closing the socket in the background (see "Leaving the app" below).
   - `AgentListView.swift` — the agent list (avatar with status dot, name, time, preview, amber attention or grey unread counter), the "open questions" row, `AvatarView` (asset `<agentId>-avatar` if the catalog has one, otherwise initials).
   - `ChatView.swift` — the chat: header (name, status line, `CallButton`, avatar that opens the agent panel), message list (scrolls to the bottom on open and on new messages while at the bottom, "New messages" button otherwise, jump to a quoted original with a flash), composer (reply bar, field, send, `VoiceMessageButton`).
   - `MessageViews.swift` — day pills, text and voice bubbles (swipe either way or long-press → Reply; Copy), quote blocks, pending bubbles ("sending…", "not delivered · Retry"), notices (amber T3 request with "Open in T3"), call rows (expand to the transcript, live timer and phase), typing indicator.
@@ -33,7 +33,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
   - `CallPresentation.swift` — call rows (title, status or duration, reason, phase, alignment), the voice bubble wave.
   - `AgentPanel.swift` — sub-agent tones and labels, "needs you" matching, model and context labels, header status line.
   - `SnapshotStore.swift` — offline cache: agents, voices and the last 200 messages per agent as JSON in Application Support, ignored when it was saved for another server.
-  - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames; `setAPNsToken` puts the token into `device.register` (sent at once and on every connect); `waitForAck(clientId:timeout:)` returns when the server acks or rejects the frame, when it settles, or at the timeout; `diag` sends a `diag` frame.
+  - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames; `setAPNsToken` puts the token into `device.register` (sent at once and on every connect); `waitForAck(clientId:timeout:)` returns when the server acks or rejects the frame, when it settles, or at the timeout; `diag` sends a `diag` frame; `suspend(timeout:)` sends `presence visible: false`, waits until the transport has written it (at most `timeout`), closes the socket and does not reconnect until `resume()`, which reconnects and replays `device.register` and the last `presence`.
+  - `SocketLifecycle.swift` — when the app may close its socket in the background: `backgroundAction(callActive:ringing:handlingNotification:)` (keep it for a call, a ring or a notification action, otherwise close after presence) and the bookkeeping of the background phase, running notification actions and whether the socket is already parked.
   - `Push.swift` — the push payload (`agentId`, `questionId`, `callId`; `aps.thread-id` as a fallback for the agent), notification actions → intents (answer, send, open chat), the foreground banner rule, the token as lower-case hex.
   - `Transport.swift` — `URLSessionWebSocketTransport` (default URL `wss://claude-box.tail44dc01.ts.net:8443/ws`).
   - `Tests/CrewKitTests/Fixtures/` — frames captured from a real Crew server in fake mode; `Scripts/capture-fixtures.mjs` captures them again.
@@ -98,9 +99,18 @@ On since 2026-12-01: the project is signed by Andrei's paid team `KMW2MBWU83` wi
 
 - `AppDelegate` makes `PushCenter` the `UNUserNotificationCenter` delegate at launch and registers the categories: `QUESTION` with "Yes" (`answer` with `value: "yes"`) and "Answer" (text field, button "Send", placeholder "Your answer"); `MESSAGE` with "Reply" (text field; a plain `send` to that agent). The actions run in the background without opening the app.
 - After the first open connection of each launch the app requests alert, badge and sound permission (iOS asks once) and, when granted, registers for remote notifications. The token goes into `device.register` at once and on every reconnect. `env` is `sandbox` in Debug builds and `production` in Release builds (TestFlight).
-- An action: `PushCenter` starts the model if no scene did (presence `visible: false` unless the app is active), holds a background task, sends the frame through the outbox and waits for the ack; after 10 s without one on an open socket it reconnects (a socket that died while the app was suspended) and waits up to 15 s more, then ends the background task.
+- An action: `PushCenter` starts the model if no scene did (presence `visible: false` unless the app is active), holds a background task, reopens a parked socket, sends the frame through the outbox and waits for the ack; after 10 s without one on an open socket it reconnects (a socket that died while the app was suspended) and waits up to 15 s more; then, if the app is in the background, it parks the socket again and ends the background task.
 - A tap on a notification (message, card or missed call) opens that agent's chat through `model.calls.chatRequest`.
 - In the foreground: nothing is shown while the app is active with that agent's chat open (the badge still updates), otherwise a banner with sound. The server already skips message and card alerts while any client reports `presence.visible`.
+
+## Leaving the app
+
+The server skips alerts while any socket's last `presence` is `visible: true`, and a suspended app cannot send anything. So:
+
+- Inactive (Control Center, the notification shade, a system alert, the app switcher): `presence visible: false`, the socket stays.
+- Background (including a locked screen) with no call and no ring: under a background task the app sends `presence visible: false`, waits until it is written (at most 3 s), closes the WebSocket so the server drops the socket and its presence at once, and does not reconnect while in the background. Becoming active reconnects with `device.register` and `presence visible: true`.
+- Background during a call or a ring: the socket stays (`UIBackgroundModes: audio`), only `presence visible: false` is sent; the socket is closed as above once the call or ring ends.
+- A notification action in the background reopens the socket with `visible: false` and closes it again after the ack wait.
 
 ## Not done yet
 

@@ -97,6 +97,7 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
     private func deliver(_ submit: (CrewConnection) async -> String) async {
         let assertion = BackgroundAssertion(name: "crew-push-action")
         model.start(visible: UIApplication.shared.applicationState == .active)
+        await model.beginNotificationWork()
         let connection = model.connection
         await connection.reconnectNow()
         let clientId: String = await submit(connection)
@@ -107,6 +108,7 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
             }
             _ = await connection.waitForAck(clientId: clientId, timeout: 15)
         }
+        model.endNotificationWork(inBackground: UIApplication.shared.applicationState == .background)
         assertion.end()
     }
 
@@ -121,7 +123,7 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
 }
 
 @MainActor
-private final class BackgroundAssertion {
+final class BackgroundAssertion {
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 
     init(name: String) {

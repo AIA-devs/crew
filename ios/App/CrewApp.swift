@@ -30,7 +30,7 @@ struct RootView: View {
                 model.start()
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
-                model.scenePhaseChanged(active: phase == .active)
+                model.scenePhaseChanged(phase)
             }
             .onChange(of: model.state.connection, initial: true) { _, status in
                 if status == .open {

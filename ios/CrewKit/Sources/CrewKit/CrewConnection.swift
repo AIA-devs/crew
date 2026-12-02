@@ -31,6 +31,16 @@ private struct AckWaiter {
     let timer: Task<Void, Never>
 }
 
+private struct WriteWaiter {
+    let continuation: CheckedContinuation<Bool, Never>
+    let timer: Task<Void, Never>
+}
+
+private enum Outgoing: Sendable {
+    case message(TransportMessage)
+    case marker(Int)
+}
+
 public struct ConnectionSettings: Hashable, Sendable {
     public var retryBase: TimeInterval = 0.5
     public var retryCap: TimeInterval = 10
@@ -57,9 +67,11 @@ public actor CrewConnection {
     private var liveness: Liveness
     private var backoff: Backoff
     private var transport: (any WebSocketTransport)?
-    private var writer: AsyncStream<TransportMessage>.Continuation?
+    private var writer: AsyncStream<Outgoing>.Continuation?
     private var isOpen = false
     private var running = false
+    public private(set) var isSuspended = false
+    private var suspendEpoch = 0
     private var generation = 0
     private var loopTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
@@ -70,6 +82,8 @@ public actor CrewConnection {
     private var apnsToken: String?
     private var ackWaiters: [Int: AckWaiter] = [:]
     private var nextWaiter = 0
+    private var writeWaiters: [Int: WriteWaiter] = [:]
+    private var nextWriteWaiter = 0
 
     public init(url: URL = URLSessionWebSocketTransport.defaultURL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -100,7 +114,9 @@ public actor CrewConnection {
         running = true
         generation += 1
         let gen = generation
-        loopTask = Task { await self.runLoop(gen) }
+        if !isSuspended {
+            loopTask = Task { await self.runLoop(gen) }
+        }
         let interval = settings.tickInterval
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -122,6 +138,63 @@ public actor CrewConnection {
         dropTransport()
         state.connection = .offline
         publish()
+    }
+
+    @discardableResult
+    public func suspend(timeout: TimeInterval) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        suspendEpoch += 1
+        let epoch = suspendEpoch
+        presence = (false, nil)
+        var written = false
+        if rawSend(.presence(visible: false, agentId: nil)) {
+            written = await flushWrites(timeout: timeout)
+        }
+        guard epoch == suspendEpoch, !Task.isCancelled else { return written }
+        pause()
+        return written
+    }
+
+    public func resume() {
+        suspendEpoch += 1
+        guard isSuspended else { return }
+        isSuspended = false
+        guard running else { return }
+        backoff.reset()
+        generation += 1
+        let gen = generation
+        loopTask = Task { await self.runLoop(gen) }
+    }
+
+    private func pause() {
+        isSuspended = true
+        generation += 1
+        loopTask?.cancel()
+        loopTask = nil
+        waitTask?.cancel()
+        dropTransport()
+        if running { setConnection(.connecting) }
+    }
+
+    private func flushWrites(timeout: TimeInterval) async -> Bool {
+        guard isOpen, let writer else { return false }
+        nextWriteWaiter += 1
+        let id = nextWriteWaiter
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let timer = Task.detached { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.finishWrite(id, written: false)
+            }
+            writeWaiters[id] = WriteWaiter(continuation: continuation, timer: timer)
+            writer.yield(.marker(id))
+        }
+    }
+
+    private func finishWrite(_ id: Int, written: Bool) {
+        guard let waiter = writeWaiters.removeValue(forKey: id) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: written)
     }
 
     public func setURL(_ url: URL) {
@@ -333,15 +406,22 @@ public actor CrewConnection {
     }
 
     private func opened(_ transport: any WebSocketTransport) {
-        let (stream, writer) = AsyncStream.makeStream(of: TransportMessage.self, bufferingPolicy: .unbounded)
+        let (stream, writer) = AsyncStream.makeStream(of: Outgoing.self, bufferingPolicy: .unbounded)
         self.writer = writer
-        Task {
-            for await message in stream {
-                do {
-                    try await transport.send(message)
-                } catch {
-                    transport.close()
-                    break
+        Task { [weak self] in
+            var failed = false
+            for await item in stream {
+                switch item {
+                case .message(let message):
+                    guard !failed else { continue }
+                    do {
+                        try await transport.send(message)
+                    } catch {
+                        failed = true
+                        transport.close()
+                    }
+                case .marker(let id):
+                    await self?.finishWrite(id, written: !failed)
                 }
             }
         }
@@ -365,12 +445,15 @@ public actor CrewConnection {
         isOpen = false
         expectBinary = nil
         liveness.closed()
+        for id in Array(writeWaiters.keys) {
+            finishWrite(id, written: false)
+        }
     }
 
     private func rawSend(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
         guard isOpen, let writer else { return false }
-        writer.yield(.text(frame.encoded()))
-        if let binary { writer.yield(.data(binary)) }
+        writer.yield(.message(.text(frame.encoded())))
+        if let binary { writer.yield(.message(.data(binary))) }
         return true
     }
 

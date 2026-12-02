@@ -24,6 +24,8 @@ final class CrewModel {
     @ObservationIgnored private var seenOutbox: SeenOutbox = SeenOutbox()
     @ObservationIgnored private var cachedState: CrewState?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var lifecycle: SocketLifecycle = SocketLifecycle()
+    @ObservationIgnored private var parkTask: Task<Void, Never>?
     private let snapshots: SnapshotStore?
 
     init() {
@@ -69,6 +71,9 @@ final class CrewModel {
 
     private func handle(_ event: CrewEvent) {
         calls.handle(event)
+        if lifecycle.inBackground {
+            parkIfIdle()
+        }
         switch event {
         case .changed(let snapshot):
             state = snapshot.state
@@ -100,17 +105,63 @@ final class CrewModel {
         sendPresence()
     }
 
-    func scenePhaseChanged(active: Bool) {
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        let active: Bool = phase == .active
+        let background: Bool = phase == .background
         isForeground = active
-        let connection = self.connection
-        if !active {
-            saveSnapshot()
-        }
+        lifecycle.phaseChanged(active: active, background: background)
         if active {
-            Task { await connection.reconnectNow() }
-            if let agentId = openAgentId { markRead(agentId) }
+            returnToForeground()
+            return
+        }
+        saveSnapshot()
+        if background, parkIfIdle() {
+            return
         }
         sendPresence()
+    }
+
+    func beginNotificationWork() async {
+        lifecycle.notificationBegan()
+        parkTask?.cancel()
+        parkTask = nil
+        await connection.resume()
+    }
+
+    func endNotificationWork(inBackground: Bool) {
+        lifecycle.notificationEnded(inBackground: inBackground)
+        parkIfIdle()
+    }
+
+    private func returnToForeground() {
+        parkTask?.cancel()
+        parkTask = nil
+        let connection = self.connection
+        let agentId: String? = openAgentId
+        Task {
+            await connection.setPresence(visible: true, agentId: agentId)
+            await connection.resume()
+            await connection.reconnectNow()
+        }
+        if let agentId {
+            markRead(agentId)
+        }
+    }
+
+    @discardableResult
+    private func parkIfIdle() -> Bool {
+        let callActive: Bool = calls.session != nil
+        let ringing: Bool = !calls.ringing.isEmpty
+        guard lifecycle.shouldPark(callActive: callActive, ringing: ringing) else { return false }
+        parkTask?.cancel()
+        let connection = self.connection
+        let assertion = BackgroundAssertion(name: "crew-park")
+        parkTask = Task {
+            _ = await connection.suspend(timeout: 3)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            assertion.end()
+        }
+        return true
     }
 
     private func sendPresence() {
