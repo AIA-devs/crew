@@ -1,0 +1,9 @@
+[
+  {
+    "id": "my-project",
+    "name": "My Project",
+    "projectRoot": "~/projects/my-project",
+    "identity": "my-project.md",
+    "worktrees": true
+  }
+]

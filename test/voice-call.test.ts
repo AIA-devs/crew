@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
+import { setOwnerName } from "../server/protocol.ts";
 import { CallManager, estimateMs, type CallView, joinPieces, unfinished } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 
@@ -45,6 +46,8 @@ const FIXED = new Set([
   "Details are in the chat.",
 ]);
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
+setOwnerName("Andrei");
+
 const homes: string[] = [];
 
 after(() => {

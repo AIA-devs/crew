@@ -9,11 +9,11 @@ import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
-import { type AgentConfig, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
+import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
 import { createHttpServer, webBundle } from "./http.ts";
-import { CREW_MESSAGES } from "./protocol.ts";
+import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
@@ -85,7 +85,8 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
+const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]"];
+const SILENT_OWNER_HEADERS = ["call ended]", "declined the call]", "missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 
 export function fakeReply(text: string): string | null {
@@ -98,12 +99,12 @@ export function fakeReply(text: string): string | null {
   const [rawHeader = "", ...rest] = text.split("\n");
   const header = rawHeader.replace(STAMP_FIELD, "]");
   const body = rest.join("\n").trim();
-  if (SILENT_HEADERS.some((prefix) => header.startsWith(prefix))) return topic("(silent)");
-  if (header.startsWith("[Andrei · call]")) {
+  if (SILENT_HEADERS.some((prefix) => header.startsWith(prefix)) || SILENT_OWNER_HEADERS.some((rest) => isOwnerHeader(header, rest))) return topic("(silent)");
+  if (isOwnerHeader(header, "call]")) {
     const said = rest.find((line) => line.trim() && !line.startsWith("(")) ?? "";
     return topic(`Понял: ${cut(said, 80)}. Сейчас всё идёт по плану.`);
   }
-  if (header.startsWith("[Andrei · answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
+  if (isOwnerHeader(header, "answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
   if (header.startsWith("[Sub-agent") || header.startsWith("[Linked thread")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
@@ -164,6 +165,7 @@ function packageVersion(repoRoot: string): string {
 
 export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const clock = overrides.clock ?? (() => new Date());
+  setOwnerName(cfg.ownerName);
   mkdirSync(join(cfg.home, "agents"), { recursive: true });
   mkdirSync(join(cfg.home, "audio-cache"), { recursive: true });
   const store = new Store(join(cfg.home, "crew.sqlite"), clock);
@@ -235,8 +237,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   if (overrides.voice) voice = overrides.voice;
   else {
     try {
-      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home });
-      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey()) {
+      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home, keyFile: cfg.elevenLabsKeyFile });
+      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey(cfg.elevenLabsKeyFile)) {
         store.addEvent("voice-unavailable", null, { error: "ElevenLabs key not found" });
         banner("voice-key", "error", TEXT.voiceKeyMissing);
       }
@@ -321,6 +323,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const version = { crew: packageVersion(cfg.repoRoot), git: gitVersion(cfg.repoRoot), node: process.version };
   const server = createHttpServer({
     webDist: cfg.webDist,
+    allowedOrigins: cfg.allowedOrigins,
     api,
     ws,
     files,
@@ -418,6 +421,7 @@ function isMain(): boolean {
 }
 
 if (isMain()) {
+  const envFile = applyEnvFile();
   const cfg = loadConfig();
   let app: App;
   try {
@@ -429,7 +433,7 @@ if (isMain()) {
   try {
     const port = await app.listen();
     app.start();
-    console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents)`);
+    console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents, owner ${cfg.ownerName}, settings ${envFile ?? "environment only"})`);
     console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);

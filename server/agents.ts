@@ -7,7 +7,7 @@ import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
-import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, stampHeader } from "./protocol.ts";
+import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
@@ -117,11 +117,11 @@ export function cleanProfile(alias: string | null, persona: string | null): Prof
 export function withProfile(rules: string, profile: Profile, projectName: string): string {
   let text = rules.trimEnd();
   if (profile.alias) {
-    const line = `Andrei named you ${profile.alias}; your area is ${projectName}.`;
+    const line = `${ownerName()} named you ${profile.alias}; your area is ${projectName}.`;
     const newline = text.indexOf("\n");
     text = text.startsWith("#") ? (newline < 0 ? `${text}\n\n${line}` : `${text.slice(0, newline)}\n\n${line}${text.slice(newline)}`) : `${line}\n\n${text}`;
   }
-  if (profile.persona) text = `${text}\n\n## Your character (set by Andrei)\n\n${CREW_MESSAGES.persona}\n\n${profile.persona}`;
+  if (profile.persona) text = `${text}\n\n## Your character (set by ${ownerName()})\n\n${CREW_MESSAGES.persona}\n\n${profile.persona}`;
   return `${text}\n`;
 }
 
@@ -146,7 +146,7 @@ export function lastTwoFailed(runs: T3Run[]): boolean {
 }
 
 export function isCallEnded(text: string): boolean {
-  return text.startsWith("[Andrei · call ended");
+  return isOwnerHeader(text, "call ended");
 }
 
 export function attachedSuffix(body: { attachments?: unknown }, filesDir: string | null): string {
@@ -159,7 +159,7 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
   const at = stamp(message.createdAt);
   if (message.kind === "text") {
     if (body.via === "call") return null;
-    const who = message.role === "andrei" ? "Andrei" : message.role === "agent" ? "you" : null;
+    const who = message.role === "andrei" ? ownerName() : message.role === "agent" ? "you" : null;
     if (!who) return null;
     const via = body.via === "voice" ? " (voice)" : "";
     const re = typeof body.replyTo?.text === "string" ? ` (in reply to «${cut(body.replyTo.text, 120)}»)` : "";
@@ -168,14 +168,14 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
   }
   if (message.kind === "question") {
     const pending = pendingAnswers.has(String(body.questionId));
-    const answer = pending ? "his answer follows below" : body.status === "answered" ? `Andrei answered: ${cut(String(body.answer ?? ""), 300)}` : "no answer yet";
+    const answer = pending ? "his answer follows below" : body.status === "answered" ? `${ownerName()} answered: ${cut(String(body.answer ?? ""), 300)}` : "no answer yet";
     return `${at} · you: card ${body.questionId} «${cut(String(body.task ?? ""), 80)}»: ${cut(String(body.question ?? ""), 300)} → ${answer}`;
   }
   if (message.kind === "call") {
-    const who = body.direction === "out" ? "you called Andrei" : "Andrei called you";
+    const who = body.direction === "out" ? `you called ${ownerName()}` : `${ownerName()} called you`;
     const reason = body.reason ? `, reason: ${cut(String(body.reason), 200)}` : "";
     const transcript: { who: string; text: string }[] = Array.isArray(body.transcript) ? body.transcript : [];
-    const tail = transcript.slice(-4).map((line) => `${line.who === "andrei" ? "Andrei" : "you"}: ${cut(line.text, 200)}`);
+    const tail = transcript.slice(-4).map((line) => `${line.who === "andrei" ? ownerName() : "you"}: ${cut(line.text, 200)}`);
     const lines = transcript.length > 0 ? ` (${transcript.length} lines; last: ${tail.join(" / ")})` : "";
     return `${at} · call: ${who}, ${body.status}${reason}${lines}`;
   }
@@ -311,7 +311,8 @@ export class Agents {
       .replaceAll("{{id}}", agent.id)
       .replaceAll("{{projectRoot}}", agent.projectRoot)
       .replaceAll("{{memoryDir}}", this.memoryDir(agent.id))
-      .replaceAll("{{provider}}", this.provider());
+      .replaceAll("{{provider}}", this.provider())
+      .replaceAll("{{owner}}", ownerName());
   }
 
   provider(): string {
@@ -319,7 +320,7 @@ export class Agents {
   }
 
   renderRules(agent: AgentConfig): string {
-    const shared = this.readRule(join(this.deps.cfg.rulesDir, "SHARED.md"), `# You are {{name}}, one of Andrei's super agents in Crew\n`);
+    const shared = this.readRule(join(this.deps.cfg.rulesDir, "SHARED.md"), `# You are {{name}}, one of {{owner}}'s super agents in Crew\n`);
     const identity = this.readRule(agent.identity, `## Your area: {{name}}\n`);
     return withProfile(this.fill(agent, `${shared.trimEnd()}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
   }
@@ -331,7 +332,7 @@ export class Agents {
 
   subagentPreamble(agentId: string): string {
     const agent = this.config(agentId);
-    return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to Andrei.\n")).trim();
+    return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n")).trim();
   }
 
   renderFolder(agent: AgentConfig): void {
@@ -830,13 +831,13 @@ export class Agents {
       ...migration,
       "## Sub-agents now",
       newest(subs, "(none)", CREW_MESSAGES.moreSubs),
-      "## Open questions to Andrei",
+      `## Open questions to ${ownerName()}`,
       newest(questions, "(none)", CREW_MESSAGES.moreQuestions),
-      "## To discuss with Andrei (your list in Crew)",
+      `## To discuss with ${ownerName()} (your list in Crew)`,
       agenda.length > 0 ? agenda.join("\n") : "(empty)",
-      "## What reached you since Andrei's last message",
+      `## What reached you since ${ownerName()}'s last message`,
       since.length > 0 ? since.join("\n") : "(nothing)",
-      "## The last messages of your chat with Andrei",
+      `## The last messages of your chat with ${ownerName()}`,
       chat.length > 0 ? chat.join("\n") : "(none yet)",
       ...(sleep ? ["", CREW_MESSAGES.asleep(this.stamp(new Date(sleep.since)))] : []),
       "",
@@ -1025,7 +1026,7 @@ export class Agents {
     if (!this.usable(agentId)) return "changed";
     store.dropOutbox(agentId, "profile");
     const text = CREW_MESSAGES.profile(this.stamp(), agent.name, next.alias, next.persona);
-    const summary = `profile: Andrei ${next.alias ? `named you ${next.alias}` : "took back your name"}, ${next.persona ? "set your character" : "no character"}`;
+    const summary = `profile: ${ownerName()} ${next.alias ? `named you ${next.alias}` : "took back your name"}, ${next.persona ? "set your character" : "no character"}`;
     this.queue(agentId, text, "profile", { summary });
     void this.kick(agentId).catch(() => {});
     return "changed";

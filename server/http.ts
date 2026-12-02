@@ -45,16 +45,7 @@ export type HttpDeps = {
 const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain"]);
 const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
 
-export const DEFAULT_ORIGINS = ["http://claude-box:4830", "https://claude-box.tail44dc01.ts.net:8443"];
-
-export function extraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return (env.CREW_ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-}
-
-export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = [...DEFAULT_ORIGINS, ...extraOrigins()]): boolean {
+export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined || origin === "") return true;
   let parsed: URL;
   try {
@@ -209,14 +200,10 @@ function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
   });
 }
 
-function allowedFor(deps: HttpDeps): string[] | undefined {
-  return deps.allowedOrigins ? [...DEFAULT_ORIGINS, ...deps.allowedOrigins] : undefined;
-}
-
 async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
   const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-  if (!originAllowed(origin, req.headers.host, allowedFor(deps))) {
+  if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
     deps.log("upload-origin-rejected", { origin });
     req.resume();
     return sendJson(res, 403, { ok: false, error: "forbidden" });
@@ -292,7 +279,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       return;
     }
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!originAllowed(origin, req.headers.host, allowedFor(deps))) {
+    if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
       deps.log("ws-origin-rejected", { origin });
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;

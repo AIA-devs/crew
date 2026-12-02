@@ -54,8 +54,23 @@ struct AgentListView: View {
                 ConnectionBanner()
             }
             .overlay {
-                if !model.state.ready {
+                if model.serverURL == nil {
+                    ContentUnavailableView {
+                        Label("No server yet", systemImage: "server.rack")
+                    } description: {
+                        Text("Enter the address of your Crew server.")
+                    } actions: {
+                        Button("Open Settings") {
+                            showSettings = true
+                        }
+                    }
+                } else if !model.state.ready {
                     ProgressView()
+                }
+            }
+            .onAppear {
+                if model.serverURL == nil {
+                    showSettings = true
                 }
             }
             .sheet(isPresented: $showSettings) {

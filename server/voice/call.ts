@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
-import { splitHangup, stripTopic } from "../protocol.ts";
+import { ownerHeader, splitHangup, stripTopic } from "../protocol.ts";
 import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
@@ -276,7 +276,7 @@ export class CallManager {
     if (!live || live.view.status !== "ringing") return;
     this.finish(live, "declined");
     this.save(live);
-    this.tell(live, `[Andrei · declined the call]\nCall reason: ${live.view.reason ?? "(none)"}`);
+    this.tell(live, `${ownerHeader("declined the call")}\nCall reason: ${live.view.reason ?? "(none)"}`);
     this.prune();
   }
 
@@ -294,7 +294,7 @@ export class CallManager {
     this.finish(live, "ended");
     this.deps.broadcast({ t: "call.stopAudio", callId });
     this.save(live);
-    this.tell(live, `[Andrei · call ended]\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. Record the decisions from this call in memory, then reply (silent).`);
+    this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. Record the decisions from this call in memory, then reply (silent).`);
     this.prune();
   }
 
@@ -585,7 +585,7 @@ export class CallManager {
     const waiting = busy && live.pending.every((turn) => !turn.spoke);
     live.view.transcript.push({ who: "andrei", text, at: this.stamp() });
     this.save(live);
-    const lines = ["[Andrei · call]"];
+    const lines = [ownerHeader("call")];
     const justCalled = live.justCalled;
     const interrupted = live.interrupted;
     if (justCalled) lines.push(JUST_CALLED);
@@ -698,7 +698,7 @@ export class CallManager {
     } catch (error) {
       this.fail(live, "post the missed reason", error as Error);
     }
-    this.tell(live, `[Andrei · missed the call]\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`);
+    this.tell(live, `${ownerHeader("missed the call")}\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`);
     this.prune();
   }
 
