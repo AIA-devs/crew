@@ -99,6 +99,7 @@ export interface T3 {
   waitingPrompts(): T3Prompt[];
   secretRequest(threadId: string, id: string): T3Secret | null;
   answerSecret?(threadId: string, id: string, answer: SecretAnswer): Promise<void>;
+  warmSecretAnswer?(): void;
   backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
   interruptReason(runId: string): string | null;

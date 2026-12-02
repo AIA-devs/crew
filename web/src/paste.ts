@@ -1,7 +1,7 @@
 type TextField = HTMLTextAreaElement | HTMLInputElement;
 
 const NOT_TEXT = ["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"];
-const PLAIN_TEXT = ["text", "search", "url", "tel", "email"];
+const PLAIN_TEXT = ["text", "search", "url", "tel", "email", "password"];
 
 function isEditable(node: EventTarget | null): boolean {
   if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) return true;

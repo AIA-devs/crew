@@ -226,6 +226,17 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     }
   });
 
+  test("warming up issues the session ahead of the answer, once, and the answer then reuses it", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    organizer.warm();
+    organizer.warm();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(cliCalls().length, 1);
+    await organizer.answerSecret("t", "i", { type: "decline" });
+    assert.equal(cliCalls().length, 1);
+    assert.equal(seen.at(-1)!.bearer, "tok1");
+  });
+
   test("T3's refusal of a secret answer comes back in T3's words, and an unknown one never echoes what T3 sent back", async () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
     answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "SecretRequestError", reason: "already_answered" } }] } });

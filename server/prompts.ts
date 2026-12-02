@@ -165,6 +165,7 @@ export class Prompts {
       text: TEXT.secretAsk(secret.label),
     };
     store.markProcessed(key, prompt.threadId);
+    t3.warmSecretAnswer?.();
     const message = chat.post(owner.agentId, "agent", "secret", body);
     store.addEvent("secret-requested", owner.agentId, { messageId: message.id, requestId: secret.id, threadId: secret.threadId, label: secret.label, delivery: secret.delivery, from: from.kind });
   }

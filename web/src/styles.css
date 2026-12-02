@@ -1955,6 +1955,115 @@ a {
   color: var(--text2);
 }
 
+.scard-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.scard-kind > svg {
+  flex: none;
+  margin: -1px 0;
+}
+.scard-label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.scard-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 18px 0;
+}
+.scard-open {
+  max-width: 100%;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.scard-open > svg {
+  flex: none;
+  color: var(--text2);
+}
+.scard-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 18px 0;
+}
+.scard-field {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--muted);
+  transition: border-color var(--d-fade) var(--ease-standard), box-shadow var(--d-fade) var(--ease-standard), opacity var(--d-fade);
+}
+.scard-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.scard-field:has(input:disabled) {
+  opacity: 0.6;
+}
+.scard-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 15px;
+}
+.scard-field input::placeholder {
+  color: var(--text3);
+}
+.scard-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scard-save {
+  padding: 0 20px;
+}
+.scard-decline {
+  flex: none;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  color: var(--text2);
+  font-weight: 500;
+  transition: background-color var(--d-fade) var(--ease-standard), color var(--d-fade) var(--ease-standard), transform var(--d-press) var(--ease-standard), opacity var(--d-fade);
+}
+.scard-decline:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.scard-decline:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.scard-decline:disabled {
+  opacity: 0.5;
+}
+.scard-error {
+  overflow-wrap: anywhere;
+}
+.scard-done {
+  padding: 13px 16px 13px 14px;
+}
+.scard-done .qans-text {
+  color: var(--text2);
+}
+.scard-done .qans-text strong {
+  color: var(--text);
+}
+.qans-check.is-quiet {
+  background: var(--muted);
+  color: var(--text2);
+}
+
 .composer-wrap {
   flex: none;
   display: flex;
@@ -4068,6 +4177,26 @@ a.sub:hover {
   }
   .qans {
     padding: 8px 16px 14px;
+  }
+  .scard-links {
+    padding: 12px 16px 0;
+  }
+  .scard-form {
+    margin: 12px 12px 0;
+  }
+  .scard-field input {
+    font-size: 16px;
+  }
+  .scard-save {
+    flex: 1 1 auto;
+    width: auto;
+    font-size: 16px;
+  }
+  .scard-decline {
+    height: 44px;
+  }
+  .scard-done {
+    padding: 12px 14px;
   }
 
   .composer-wrap {

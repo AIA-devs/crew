@@ -20,6 +20,7 @@ export class FakeT3 implements T3 {
   readonly prompts: FakePrompt[] = [];
   readonly secretAnswers: FakeSecretAnswer[] = [];
   failNextSecretAnswer: string | null = null;
+  secretWarmups = 0;
   secretAnswerGate: Promise<void> | null = null;
   readonly tokens = new Map<string, { used: number; max: number }>();
   readonly firstTokens = new Map<string, number>();
@@ -186,6 +187,10 @@ export class FakeT3 implements T3 {
     this.readCheck();
     const prompt = this.prompts.find((p) => p.id === id && p.threadId === threadId && p.type === "secret_request");
     return prompt ? toSecret(prompt.id, prompt.threadId, prompt.runId, { ...prompt.payload, startedAt: prompt.startedAt }) : null;
+  }
+
+  warmSecretAnswer(): void {
+    this.secretWarmups += 1;
   }
 
   async answerSecret(threadId: string, id: string, answer: SecretAnswer): Promise<void> {

@@ -81,6 +81,10 @@ export class RealT3 implements T3 {
     return this.organizer.answerSecret(threadId, id, answer);
   }
 
+  warmSecretAnswer(): void {
+    this.organizer.warm();
+  }
+
   backgroundTasks(threadId: string): number {
     return this.reader.backgroundTasks(threadId);
   }

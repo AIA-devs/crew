@@ -16,7 +16,7 @@ type Session = { id: string; token: string; expiresAt: number };
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
 const SEND_TIMEOUT_MS = 3_000;
-const SECRET_TIMEOUT_MS = 10_000;
+const SECRET_TIMEOUT_MS = 15_000;
 const COMMAND_TAG = "orchestration.dispatchCommand";
 const SECRET_TAG = "secrets.answerRequest";
 
@@ -107,6 +107,10 @@ export class T3Organizer {
 
   stop(threadId: string, reason: string): Promise<void> {
     return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
+  }
+
+  warm(): void {
+    void this.token().catch(() => {});
   }
 
   answerSecret(threadId: string, turnItemId: string, answer: { type: "save"; secret: string } | { type: "decline" }): Promise<void> {

@@ -10,6 +10,7 @@ import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
+import { SecretCard } from "./SecretCard.tsx";
 
 const PHASE_WORD: Record<Phase, string> = { listening: "is listening", thinking: "is thinking", speaking: "is speaking" };
 
@@ -290,9 +291,10 @@ function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], in
     break;
   }
   if (!last) return false;
-  const fromAndrei = (last.role === "andrei" && last.kind === "text") || (last.kind === "question" && last.body?.status === "answered");
+  const answered = (last.kind === "question" && last.body?.status === "answered") || (last.kind === "secret" && (last.body?.status === "saved" || last.body?.status === "declined"));
+  const fromAndrei = (last.role === "andrei" && last.kind === "text") || answered;
   if (!fromAndrei) return false;
-  const at = parseTime(last.kind === "question" ? (last.body?.answeredAt ?? last.createdAt) : last.createdAt);
+  const at = parseTime(answered ? (last.body?.answeredAt ?? last.createdAt) : last.createdAt);
   return at !== null && now - at < TYPING_WINDOW;
 }
 
@@ -527,6 +529,12 @@ export function MessageList({
             onVoice={(data, mime) => onVoiceAnswer(m.body.questionId, data, mime)}
             onRetry={onRetry}
           />
+        </div>
+      );
+    } else if (m.kind === "secret") {
+      items.push(
+        <div key={m.id} className={cls("row row-card", enter(key))} data-message={m.id}>
+          <SecretCard message={m} agentName={agent.name} online={online} />
         </div>
       );
     } else if (m.kind === "call") {

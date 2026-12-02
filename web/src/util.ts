@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView, Message, SubView } from "./types.ts";
+import type { AgentStatus, AgentView, Message, SecretBody, SubView } from "./types.ts";
 
 export function cls(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -70,13 +70,31 @@ function norm(s: unknown): string {
 export function waitingSubs(agent: AgentView, messages: Message[]): Set<string> {
   const open = messages.filter((m) => m.kind === "question" && m.body?.status === "open");
   const out = new Set<string>();
-  if (open.length === 0) return out;
   for (const s of agent.subagents ?? []) {
     if (s.state !== "active") continue;
-    const hit = open.some((m) => (m.topic && s.task && m.topic === s.task) || (norm(m.body?.task) !== "" && norm(m.body?.task) === norm(s.title)));
+    const hit = !!s.waiting || open.some((m) => (m.topic && s.task && m.topic === s.task) || (norm(m.body?.task) !== "" && norm(m.body?.task) === norm(s.title)));
     if (hit) out.add(s.id);
   }
   return out;
+}
+
+export type SecretDone = Exclude<SecretBody["status"], "pending">;
+
+export const SECRET_STATUS: Record<SecretDone, string> = {
+  saved: "Saved securely and kept private",
+  declined: "Declined",
+  cancelled: "Request ended"
+};
+
+export function isPendingSecret(m: Message): boolean {
+  return m.kind === "secret" && m.body?.status === "pending";
+}
+
+export function secretSummary(b: Partial<SecretBody> | null | undefined): string {
+  const label = typeof b?.label === "string" ? b.label.trim() : "";
+  const status = b?.status ?? "pending";
+  if (status === "pending") return label ? `Needs a secret: ${label}` : "Needs a secret";
+  return `${label || "Secret"} · ${SECRET_STATUS[status] ?? SECRET_STATUS.cancelled}`;
 }
 
 export function safeUrl(url: string | null | undefined): string | undefined {

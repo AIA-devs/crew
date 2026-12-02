@@ -82,6 +82,7 @@ describe("attention", () => {
     await app.supervisor.poll();
     const cards = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "secret");
     assert.equal(cards.length, 1, "one card per request");
+    assert.equal(app.fake.secretWarmups, 1, "T3's session is made ready while he pastes");
     const card = cards[0]!;
     assert.equal(card.role, "agent");
     assert.deepEqual(card.body, {
@@ -197,13 +198,7 @@ describe("attention", () => {
     let view = app.supervisor.agentView("alpha");
     assert.equal(view.status, "waiting-for-you");
     assert.equal(view.attention, 2 + 3 + 1);
-    assert.deepEqual(
-      view.subagents.map((s) => [s.title, s.waiting]),
-      [
-        ["iOS build", "secret"],
-        ["vw-311 · Lead", "secret"],
-      ],
-    );
+    assert.deepEqual(Object.fromEntries(view.subagents.map((s) => [s.title, s.waiting])), { "iOS build": "secret", "vw-311 · Lead": "secret" });
 
     for (const prompt of app.fake.prompts) app.fake.endPrompt(prompt.id, "cancelled");
     app.fake.resolveRequest(ownRuntime);
