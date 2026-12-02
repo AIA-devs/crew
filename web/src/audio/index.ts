@@ -42,6 +42,7 @@ export function startRingback(): Ringback {
 }
 
 export { encodePcm16 } from "./wav.ts";
+export { playCue, ThinkingCues, type Cue } from "./cues.ts";
 
 export function unlockAudio(): void {
   unlock();
