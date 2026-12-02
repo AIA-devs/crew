@@ -705,10 +705,10 @@ export function Sidebar({
           <CrewLogo kind="lockup" height={34} />
         </h1>
         {inbox
-          ? inbox.length > 0 && (
-              <button type="button" className={cls("waiting-row", inboxTone(inbox) === "quiet" && "is-quiet")} onClick={onInbox}>
+          ? (
+              <button type="button" className={cls("waiting-row", (inbox.length === 0 || inboxTone(inbox) === "quiet") && "is-quiet")} onClick={onInbox}>
                 <span className="waiting-dot" aria-hidden="true" />
-                <span className="waiting-text">{phoneWaitingText(inbox)}</span>
+                <span className="waiting-text">{inbox.length > 0 ? phoneWaitingText(inbox) : "Nothing waits for you"}</span>
                 <ChevronRightIcon size={18} strokeWidth={2.2} />
               </button>
             )

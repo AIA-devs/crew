@@ -281,7 +281,7 @@ test.describe("pull requests on the desktop", () => {
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
-  test("the waiting row opens the list instead of a chat, and shows whenever the list is not empty", async ({ page, request }) => {
+  test("the waiting row opens the list instead of a chat, and stays at the top of the list when nothing waits", async ({ page, request }) => {
     await open(page);
     const waiting = page.locator(".waiting-row");
     await expect(waiting).toHaveText("2 open questions");
@@ -296,7 +296,8 @@ test.describe("phone", () => {
     await expect(inbox(page)).toHaveCount(0);
 
     await request.post("/__mock/inbox-clear");
-    await expect(waiting).toHaveCount(0);
+    await expect(waiting).toHaveText("Nothing waits for you");
+    await expect(waiting).toHaveClass(/is-quiet/);
     await agenda(request, "rvn", "Who reconciles the export");
     await expect(waiting).toHaveText("1 to discuss");
     await expect(waiting).toHaveClass(/is-quiet/);

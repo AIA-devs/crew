@@ -194,9 +194,7 @@ struct ChatListScreen: View {
         List {
             if !page.searching {
                 header(page)
-                if !inbox.isEmpty {
-                    inboxRow(inbox)
-                }
+                inboxRow(inbox)
             }
             rows(page.rows)
             footer

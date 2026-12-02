@@ -473,8 +473,10 @@ struct WaitingForYouRow: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            BadgeView(count: page.count, kind: WaitingForYouRow.badge(page.tone))
-                .animation(.snappy, value: page.count)
+            if page.count > 0 {
+                BadgeView(count: page.count, kind: WaitingForYouRow.badge(page.tone))
+                    .animation(.snappy, value: page.count)
+            }
         }
         .padding(.vertical, 10)
         .frame(minHeight: Metrics.listRowHeight)
