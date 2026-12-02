@@ -1,14 +1,19 @@
 import { defineConfig } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { holdSlot } from "./slot.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 const port = Number(process.env.MOCK_PORT ?? 4874);
+const globalTimeout = 15 * 60_000;
+
+await holdSlot(globalTimeout + 5 * 60_000);
 
 export default defineConfig({
   testDir: ".",
   outputDir: join(root, "test-results", "e2e"),
+  globalTimeout,
   timeout: 30_000,
   expect: { timeout: 7_000 },
   workers: 1,
