@@ -1,5 +1,5 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -214,7 +214,7 @@ export class CrewClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAt = 0;
   private callActive = false;
-  private presence: { visible: boolean; agentId: string | null } | null = null;
+  private presence: Presence | null = null;
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
@@ -535,10 +535,11 @@ export class CrewClient {
     return this.rawSend({ t: "agent.voice", agentId, voiceId });
   }
 
-  setPresence(visible: boolean, agentId: string | null): void {
-    if (this.presence && this.presence.visible === visible && this.presence.agentId === agentId) return;
-    this.presence = { visible, agentId };
-    this.rawSend({ t: "presence", visible, agentId });
+  setPresence(visible: boolean, agentId: string | null, why: PresenceWhy | null = null): void {
+    const reason = visible ? null : why;
+    if (this.presence && this.presence.visible === visible && this.presence.agentId === agentId && (this.presence.why ?? null) === reason) return;
+    this.presence = reason ? { visible, agentId, why: reason } : { visible, agentId };
+    this.rawSend({ t: "presence", ...this.presence });
   }
 
   setSpeechRate(rate: number): boolean {

@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
-import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
+import { ACKED_FRAMES, CallSockets, Liveness, LOOKING_PING_MS, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
 import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
 import type { SecretAnswerInput, SecretResult } from "./prompts.ts";
@@ -22,6 +22,7 @@ export class Hub {
   readonly presence = new Map<WebSocket, Presence>();
   readonly heardAt = new Map<WebSocket, number>();
   readonly ios = new Set<WebSocket>();
+  leftAt: number | null = null;
 
   presences(): Presence[] {
     return [...this.presence.entries()].filter(([client]) => this.clients.has(client)).map(([, presence]) => presence);
@@ -31,7 +32,23 @@ export class Hub {
     if (this.clients.has(client)) this.heardAt.set(client, at);
   }
 
+  setPresence(client: WebSocket, presence: Presence, at: number): void {
+    if (!this.clients.has(client)) return;
+    const before = this.presence.get(client);
+    this.presence.set(client, presence);
+    if (before?.visible && !presence.visible && presence.why !== "idle") this.left(at);
+  }
+
+  private left(at: number): void {
+    this.leftAt = Math.max(this.leftAt ?? 0, at);
+  }
+
+  looking(): WebSocket[] {
+    return [...this.clients].filter((client) => this.presence.get(client)?.visible === true);
+  }
+
   forget(client: WebSocket): void {
+    if (this.presence.get(client)?.visible) this.left(this.heardAt.get(client) ?? 0);
     this.clients.delete(client);
     this.presence.delete(client);
     this.heardAt.delete(client);
@@ -127,6 +144,7 @@ export type WsDeps = {
   now?(): number;
   pingMs?: number;
   deadMs?: number;
+  lookingPingMs?: number;
 };
 
 type Frame = Record<string, unknown> & { t?: unknown };
@@ -182,6 +200,7 @@ export class WsServer {
   readonly liveness: Liveness<WebSocket>;
   private readonly deps: WsDeps;
   private readonly pinger: ReturnType<typeof setInterval>;
+  private readonly lookingPinger: ReturnType<typeof setInterval>;
 
   constructor(deps: WsDeps) {
     this.deps = deps;
@@ -190,6 +209,14 @@ export class WsServer {
     this.liveness = new Liveness<WebSocket>({ clock: deps.now, pingMs: deps.pingMs, deadMs: deps.deadMs });
     this.pinger = setInterval(() => this.sweep(), this.liveness.pingMs);
     this.pinger.unref?.();
+    this.lookingPinger = setInterval(() => this.pingLooking(), deps.lookingPingMs ?? LOOKING_PING_MS);
+    this.lookingPinger.unref?.();
+  }
+
+  pingLooking(): number {
+    const sockets = this.deps.hub.looking();
+    for (const socket of sockets) this.sendJson(socket, PING_FRAME);
+    return sockets.length;
   }
 
   sweep(): { pinged: number; dropped: number } {
@@ -216,6 +243,7 @@ export class WsServer {
 
   close(): void {
     clearInterval(this.pinger);
+    clearInterval(this.lookingPinger);
     for (const client of this.wss.clients) client.terminate();
     this.wss.close();
   }
@@ -356,7 +384,7 @@ export class WsServer {
       }
       case "presence": {
         const presence = parsePresence(frame);
-        if (presence && this.deps.hub.clients.has(socket)) this.deps.hub.presence.set(socket, presence);
+        if (presence) this.deps.hub.setPresence(socket, presence, this.now());
         return;
       }
       case "agent.voice":

@@ -320,6 +320,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     views: () => supervisor!.views(),
     agentName: (agentId) => agents.displayName(agentId),
     clients: () => hub.clientStates(),
+    leftAt: () => hub.leftAt,
     asleep: () => sleep.asleep(),
     log,
     now: clock,

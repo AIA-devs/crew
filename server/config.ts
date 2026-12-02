@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { JUST_LEFT_MS, type JustLeftMode, parseJustLeft } from "./push/policy.ts";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -64,6 +65,8 @@ export type Config = {
   apnsHost: string | null;
   iosBundleId: string;
   liveCards: boolean;
+  pushJustLeft: JustLeftMode;
+  pushJustLeftMs: number;
 };
 
 export function expandHome(path: string): string {
@@ -217,6 +220,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apnsHost: env.CREW_APNS_HOST?.trim().replace(/\/+$/, "") || null,
     iosBundleId: env.CREW_IOS_BUNDLE_ID?.trim() || "dev.aiadevs.crew",
     liveCards: (env.CREW_LIVE_CARDS ?? "").trim().toLowerCase() !== "off",
+    pushJustLeft: parseJustLeft(env.CREW_PUSH_JUST_LEFT),
+    pushJustLeftMs: int(env.CREW_PUSH_JUST_LEFT_S, JUST_LEFT_MS / 1000) * 1000,
   };
 }
 

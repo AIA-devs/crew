@@ -10,14 +10,21 @@ export const QUESTION_CATEGORY = "QUESTION";
 export const MESSAGE_CATEGORY = "MESSAGE";
 
 export const PRESENCE_FRESH_MS = 30_000;
+export const JUST_LEFT_MS = 120_000;
 
-export type Presence = { visible: boolean; agentId: string | null };
+export type Presence = { visible: boolean; agentId: string | null; why?: string };
 
 export type ClientKind = "web" | "ios";
 
 export type ClientState = { kind: ClientKind; heardAt: number; presence: Presence | null };
 
 export type Looker = { kind: ClientKind; agentId: string | null; ageMs: number };
+
+export type Bystander = Looker & { why: string };
+
+export type JustLeftMode = "push" | "quiet" | "hold";
+
+export type JustLeft = { mode: JustLeftMode; agoMs: number | null };
 
 export type AlertPayload = {
   aps: { alert: { title: string; subtitle?: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
@@ -162,15 +169,58 @@ export function fresh(client: ClientState, now: number): boolean {
   return now - client.heardAt <= PRESENCE_FRESH_MS;
 }
 
+function looking(client: ClientState, now: number): boolean {
+  return client.presence?.visible === true && fresh(client, now);
+}
+
+export function notLooking(client: ClientState, agentId: string, now: number): string | null {
+  const presence = client.presence;
+  if (!presence) return "no presence";
+  if (!presence.visible) return presence.why ?? "not visible";
+  if (!fresh(client, now)) return "stale";
+  if (client.kind === "ios" && presence.agentId !== agentId) return presence.agentId ? "other chat" : "list";
+  return null;
+}
+
+function ageOf(client: ClientState, now: number): number {
+  return Math.max(0, now - client.heardAt);
+}
+
 export function suppressors(plan: PushPlan, clients: Iterable<ClientState>, now: number): Looker[] {
   if (plan.type !== "alert" || !plan.suppressible) return [];
   const found: Looker[] = [];
   for (const client of clients) {
-    if (!client.presence?.visible || !fresh(client, now)) continue;
-    if (client.kind === "ios" && client.presence.agentId !== plan.agentId) continue;
-    found.push({ kind: client.kind, agentId: client.presence.agentId, ageMs: Math.max(0, now - client.heardAt) });
+    if (notLooking(client, plan.agentId, now) !== null) continue;
+    found.push({ kind: client.kind, agentId: client.presence!.agentId, ageMs: ageOf(client, now) });
   }
   return found;
+}
+
+export function bystanders(plan: PushPlan, clients: Iterable<ClientState>, now: number): Bystander[] {
+  if (plan.type !== "alert" || !plan.suppressible) return [];
+  const found: Bystander[] = [];
+  for (const client of clients) {
+    const why = notLooking(client, plan.agentId, now);
+    if (why !== null) found.push({ kind: client.kind, agentId: client.presence?.agentId ?? null, ageMs: ageOf(client, now), why });
+  }
+  return found;
+}
+
+export function justLeft(plan: PushPlan, clients: Iterable<ClientState>, leftAt: number | null, now: number, mode: JustLeftMode, windowMs: number): JustLeft {
+  if (plan.type !== "alert" || !plan.suppressible) return { mode: "push", agoMs: null };
+  let last = leftAt;
+  for (const client of clients) {
+    if (looking(client, now)) return { mode: "push", agoMs: null };
+    if (client.presence?.visible) last = Math.max(last ?? 0, client.heardAt);
+  }
+  if (last === null) return { mode: "push", agoMs: null };
+  const agoMs = Math.max(0, now - last);
+  return { mode: agoMs <= windowMs ? mode : "push", agoMs };
+}
+
+export function parseJustLeft(value: string | undefined): JustLeftMode {
+  const mode = (value ?? "").trim().toLowerCase();
+  return mode === "push" || mode === "hold" ? mode : "quiet";
 }
 
 export function hushed(plan: PushPlan): PushPlan {
@@ -232,5 +282,6 @@ export function parsePresence(frame: Record<string, unknown>): Presence | null {
   if (typeof frame.visible !== "boolean") return null;
   if (frame.agentId !== null && frame.agentId !== undefined && typeof frame.agentId !== "string") return null;
   const agentId = typeof frame.agentId === "string" && frame.agentId.length <= 200 ? frame.agentId : null;
-  return { visible: frame.visible, agentId };
+  const why = !frame.visible && typeof frame.why === "string" && /^[a-z][a-z -]{0,23}$/.test(frame.why) ? frame.why : null;
+  return why ? { visible: frame.visible, agentId, why } : { visible: frame.visible, agentId };
 }
