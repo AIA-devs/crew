@@ -35,6 +35,9 @@ struct RootView: View {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.scenePhaseChanged(phase)
             }
+            .onOpenURL { (url: URL) in
+                model.receiveShared(url)
+            }
             .onChange(of: model.state.connection, initial: true) { _, status in
                 if status == .open {
                     push.connected()

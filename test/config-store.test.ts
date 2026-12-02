@@ -46,6 +46,7 @@ describe("config", () => {
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
     assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
     assert.deepEqual([cfg.provider, cfg.subProvider], ["", ""]);
+    assert.equal(cfg.subSendMaxTokens, 400000);
     assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
     assert.deepEqual(cfg.allowedOrigins, []);
     assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");

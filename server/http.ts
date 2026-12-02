@@ -3,9 +3,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { sendJson } from "./api.ts";
-import { FILE_MAX_BYTES, type Files, NATIVE_IMAGE_MIMES } from "./files.ts";
+import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import type { WsServer } from "./ws.ts";
+
+const UPLOAD_TIMEOUT_MS = 60 * 60_000;
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -213,15 +215,27 @@ async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerRespo
     req.resume();
     return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.unknownAgent });
   }
+  const name = url.searchParams.get("name") ?? "";
+  const type = header(req.headers["content-type"]) ?? null;
+  const audio = isAudio(type, name);
+  const max = audio ? AUDIO_MAX_BYTES : FILE_MAX_BYTES;
+  const tooLarge = audio ? INTAKE_ERRORS.audioTooLarge : INTAKE_ERRORS.fileTooLarge;
   const declared = Number(req.headers["content-length"] ?? NaN);
-  if (Number.isFinite(declared) && declared > FILE_MAX_BYTES) {
+  if (Number.isFinite(declared) && declared > max) {
     req.resume();
-    return sendJson(res, 413, { ok: false, error: INTAKE_ERRORS.fileTooLarge });
+    return sendJson(res, 413, { ok: false, error: tooLarge });
+  }
+  if (audio) {
+    const saved = await deps.files.saveStream(agentId, name, type, req, max);
+    if (saved === "too-large") return sendJson(res, 413, { ok: false, error: tooLarge });
+    if (saved === "empty") return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
+    deps.log("file-uploaded", { agentId, id: saved.id, mime: saved.mime, size: saved.size, ...(saved.duration ? { duration: saved.duration } : {}) });
+    return sendJson(res, 200, { ok: true, file: saved });
   }
   const bytes = await readBytes(req, FILE_MAX_BYTES);
   if (bytes === null) return sendJson(res, 413, { ok: false, error: INTAKE_ERRORS.fileTooLarge });
   if (bytes.length === 0) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
-  const file = deps.files.save(agentId, url.searchParams.get("name") ?? "", header(req.headers["content-type"]) ?? null, bytes);
+  const file = deps.files.save(agentId, name, type, bytes);
   deps.log("file-uploaded", { agentId, id: file.id, mime: file.mime, size: file.size });
   sendJson(res, 200, { ok: true, file });
 }
@@ -288,6 +302,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     }
     deps.ws.handleUpgrade(req, socket, head);
   });
+  server.requestTimeout = UPLOAD_TIMEOUT_MS;
   server.on("clientError", (_error, socket) => {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
   });

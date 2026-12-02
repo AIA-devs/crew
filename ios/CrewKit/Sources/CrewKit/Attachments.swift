@@ -3,6 +3,72 @@ import Foundation
 import FoundationNetworking
 #endif
 
+public struct AttachmentTranscript: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Hashable, Sendable {
+        case pending
+        case done
+        case failed
+        case skipped
+    }
+
+    public var state: State
+    public var id: String?
+    public var words: Int?
+    public var language: String?
+    public var speakers: Int?
+    public var duration: Double?
+    public var error: String?
+
+    public init(state: State, id: String? = nil, words: Int? = nil, language: String? = nil, speakers: Int? = nil, duration: Double? = nil, error: String? = nil) {
+        self.state = state
+        self.id = id
+        self.words = words
+        self.language = language
+        self.speakers = speakers
+        self.duration = duration
+        self.error = error
+    }
+
+    public init?(json: JSONValue?) {
+        guard let json, let raw = json["state"]?.stringValue, let state = State(rawValue: raw) else { return nil }
+        self.state = state
+        id = AttachmentTranscript.text(json["id"]?.stringValue)
+        words = json["words"]?.intValue.flatMap { $0 >= 0 ? $0 : nil }
+        language = AttachmentTranscript.text(json["language"]?.stringValue)
+        speakers = json["speakers"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
+        duration = Attachment.seconds(json["duration"]?.doubleValue)
+        error = AttachmentTranscript.text(json["error"]?.stringValue)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state, id, words, language, speakers, duration, error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let raw = c.lenient(String.self, .state), let state = State(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "Unknown transcript state")
+        }
+        self.state = state
+        id = AttachmentTranscript.text(c.lenient(String.self, .id))
+        words = c.lenient(Int.self, .words).flatMap { $0 >= 0 ? $0 : nil }
+        language = AttachmentTranscript.text(c.lenient(String.self, .language))
+        speakers = c.lenient(Int.self, .speakers).flatMap { $0 > 0 ? $0 : nil }
+        duration = Attachment.seconds(c.lenient(Double.self, .duration))
+        error = AttachmentTranscript.text(c.lenient(String.self, .error))
+    }
+
+    public var fileId: String? {
+        state == .done ? id : nil
+    }
+
+    static func text(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 public struct Attachment: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
@@ -10,14 +76,18 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
     public var size: Int
     public var width: Int?
     public var height: Int?
+    public var duration: Double?
+    public var transcript: AttachmentTranscript?
 
-    public init(id: String, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil) {
+    public init(id: String, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil, duration: Double? = nil, transcript: AttachmentTranscript? = nil) {
         self.id = id
         self.name = name
         self.mime = mime
         self.size = size
         self.width = width
         self.height = height
+        self.duration = duration
+        self.transcript = transcript
     }
 
     public init?(json: JSONValue?) {
@@ -28,10 +98,12 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         self.size = json["size"]?.intValue ?? 0
         self.width = json["width"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
         self.height = json["height"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
+        self.duration = Attachment.seconds(json["duration"]?.doubleValue)
+        self.transcript = AttachmentTranscript(json: json["transcript"])
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, mime, size, width, height
+        case id, name, mime, size, width, height, duration, transcript
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +114,8 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         size = c.lenient(Int.self, .size) ?? 0
         width = c.lenient(Int.self, .width).flatMap { $0 > 0 ? $0 : nil }
         height = c.lenient(Int.self, .height).flatMap { $0 > 0 ? $0 : nil }
+        duration = Attachment.seconds(c.lenient(Double.self, .duration))
+        transcript = c.lenient(AttachmentTranscript.self, .transcript)
     }
 
     public var isImage: Bool {
@@ -52,19 +126,85 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         isImage && (width ?? 0) > 0 && (height ?? 0) > 0
     }
 
+    public var isAudio: Bool {
+        AudioFiles.isAudio(mime: mime, name: name)
+    }
+
+    public var audioDuration: Double? {
+        duration ?? transcript?.duration
+    }
+
     public var aspectRatio: Double? {
         guard let width, let height, width > 0, height > 0 else { return nil }
         return Double(width) / Double(height)
+    }
+
+    static func seconds(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0 else { return nil }
+        return value
+    }
+}
+
+public enum AudioFiles {
+    public static let extensions: Set<String> = ["m4a", "mp3", "wav", "aac", "caf", "ogg", "oga", "opus", "flac", "amr", "aif", "aiff", "weba"]
+
+    static let types: [String: String] = [
+        "m4a": "audio/mp4",
+        "mp3": "audio/mpeg",
+        "wav": "audio/wav",
+        "aac": "audio/aac",
+        "caf": "audio/x-caf",
+        "ogg": "audio/ogg",
+        "oga": "audio/ogg",
+        "opus": "audio/opus",
+        "flac": "audio/flac",
+        "amr": "audio/amr",
+        "aif": "audio/aiff",
+        "aiff": "audio/aiff",
+        "weba": "audio/webm",
+    ]
+
+    public static func fileExtension(_ name: String) -> String {
+        guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { return "" }
+        return String(name[name.index(after: dot)...]).lowercased()
+    }
+
+    public static func isAudio(mime: String, name: String) -> Bool {
+        if mime.lowercased().hasPrefix("audio/") { return true }
+        return extensions.contains(fileExtension(name))
+    }
+
+    public static func mime(forName name: String) -> String? {
+        types[fileExtension(name)]
     }
 }
 
 public enum AttachmentLimits {
     public static let maxPerMessage: Int = 10
     public static let maxFileBytes: Int = 25 * 1024 * 1024
+    public static let maxAudioBytes: Int = 500 * 1024 * 1024
     public static let imageMaxSide: Int = 2000
     public static let imageSoftMaxBytes: Int = 3_670_016
     public static let agentImageMaxBytes: Int = 3_932_160
     public static let inlineImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+    public static func maxBytes(mime: String, name: String) -> Int {
+        AudioFiles.isAudio(mime: mime, name: name) ? maxAudioBytes : maxFileBytes
+    }
+
+    public static func tooLargeText(mime: String, name: String) -> String {
+        AudioFiles.isAudio(mime: mime, name: name) ? "Larger than 500 MB" : "Larger than 25 MB"
+    }
+
+    public static func problem(size: Int, mime: String, name: String) -> String? {
+        if size <= 0 { return "The file is empty" }
+        if size > maxBytes(mime: mime, name: name) { return tooLargeText(mime: mime, name: name) }
+        return nil
+    }
+
+    public static func uploadsFromDisk(mime: String, name: String, size: Int) -> Bool {
+        AudioFiles.isAudio(mime: mime, name: name) || size > maxFileBytes
+    }
 }
 
 public enum AttachmentText {
@@ -87,6 +227,79 @@ public enum AttachmentText {
 
     public static func quote(_ list: [Attachment]) -> String {
         summary(list)
+    }
+
+    public static func duration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "" }
+        let bounded = min(seconds, 1_000_000_000)
+        let whole = max(1, Int(bounded.rounded()))
+        if whole < 60 { return "\(whole) s" }
+        let minutes = max(1, Int((bounded / 60).rounded()))
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
+    }
+
+    public static func count(_ value: Int) -> String {
+        let digits: [Character] = Array(String(value.magnitude))
+        var out = ""
+        for (index, digit) in digits.enumerated() {
+            if index > 0 && (digits.count - index) % 3 == 0 {
+                out.append(",")
+            }
+            out.append(digit)
+        }
+        return value < 0 ? "-" + out : out
+    }
+
+    public static func audioDetail(_ file: Attachment) -> String {
+        let bytes = size(file.size)
+        guard let seconds = file.audioDuration else { return bytes }
+        return "\(duration(seconds)) · \(bytes)"
+    }
+
+    public static func words(_ value: Int) -> String {
+        value == 1 ? "1 word" : "\(count(value)) words"
+    }
+
+    public static func transcript(_ transcript: AttachmentTranscript) -> String {
+        switch transcript.state {
+        case .pending: return "Transcribing…"
+        case .done: return "Transcript"
+        case .failed: return "Transcript failed"
+        case .skipped: return "Not transcribed"
+        }
+    }
+
+    public static func transcriptDetail(_ transcript: AttachmentTranscript) -> String? {
+        switch transcript.state {
+        case .done: return transcript.words.map { words($0) }
+        case .skipped, .failed: return transcript.error
+        case .pending: return nil
+        }
+    }
+
+    public static func transcriptName(for recording: String) -> String {
+        let base: String
+        if let dot = recording.lastIndex(of: "."), dot > recording.startIndex {
+            base = String(recording[..<dot])
+        } else {
+            base = recording
+        }
+        return (base.isEmpty ? "recording" : base) + ".transcript.md"
+    }
+
+    public static func spoken(_ file: Attachment) -> String {
+        guard file.isAudio else { return "\(file.name), \(size(file.size))" }
+        var parts: [String] = [file.name, audioDetail(file)]
+        if let state = file.transcript {
+            parts.append(transcript(state))
+            if let detail = transcriptDetail(state) {
+                parts.append(detail)
+            }
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -229,6 +442,7 @@ public enum UploadFailure: Error, Hashable, Sendable {
     case status(Int)
     case noConnection
     case cancelled
+    case unreadable
 
     public var message: String {
         switch self {
@@ -236,6 +450,7 @@ public enum UploadFailure: Error, Hashable, Sendable {
         case .status(let code): return "Upload failed (\(code))"
         case .noConnection: return "No connection"
         case .cancelled: return "Cancelled"
+        case .unreadable: return "Couldn’t read the file"
         }
     }
 }
@@ -255,6 +470,14 @@ public enum UploadResponse {
 
 public protocol FileUploading: Sendable {
     func upload(_ data: Data, to url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment
+    func upload(file: URL, to url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment
+}
+
+extension FileUploading {
+    public func upload(file: URL, to url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment {
+        guard let data = try? Data(contentsOf: file) else { throw UploadFailure.unreadable }
+        return try await upload(data, to: url, mime: mime, progress: progress)
+    }
 }
 
 public final class URLSessionFileUploader: FileUploading, @unchecked Sendable {
@@ -265,6 +488,23 @@ public final class URLSessionFileUploader: FileUploading, @unchecked Sendable {
     }
 
     public func upload(_ data: Data, to url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment {
+        try await perform(url: url, mime: mime, progress: progress) { (session: URLSession, request: URLRequest, call: UploadCall) -> URLSessionUploadTask in
+            session.uploadTask(with: request, from: data) { body, response, error in
+                call.complete(body: body, response: response, error: error)
+            }
+        }
+    }
+
+    public func upload(file: URL, to url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment {
+        guard FileManager.default.isReadableFile(atPath: file.path) else { throw UploadFailure.unreadable }
+        return try await perform(url: url, mime: mime, progress: progress) { (session: URLSession, request: URLRequest, call: UploadCall) -> URLSessionUploadTask in
+            session.uploadTask(with: request, fromFile: file) { body, response, error in
+                call.complete(body: body, response: response, error: error)
+            }
+        }
+    }
+
+    private func perform(url: URL, mime: String, progress: @escaping @Sendable (Double) -> Void, make: (URLSession, URLRequest, UploadCall) -> URLSessionUploadTask) async throws -> Attachment {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -277,17 +517,7 @@ public final class URLSessionFileUploader: FileUploading, @unchecked Sendable {
         let call = UploadCall()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Attachment, Error>) in
-                let task = session.uploadTask(with: request, from: data) { body, response, error in
-                    if error != nil {
-                        call.finish(.failure(call.isCancelled ? UploadFailure.cancelled : UploadFailure.noConnection))
-                        return
-                    }
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    switch UploadResponse.parse(status: status, body: body ?? Data()) {
-                    case .success(let file): call.finish(.success(file))
-                    case .failure(let failure): call.finish(.failure(failure))
-                    }
-                }
+                let task = make(session, request, call)
                 call.begin(continuation, task: task)
             }
         } onCancel: {
@@ -303,6 +533,18 @@ private final class UploadCall: @unchecked Sendable {
     private var cancelled = false
 
     var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func complete(body: Data?, response: URLResponse?, error: Error?) {
+        if error != nil {
+            finish(.failure(isCancelled ? UploadFailure.cancelled : UploadFailure.noConnection))
+            return
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        switch UploadResponse.parse(status: status, body: body ?? Data()) {
+        case .success(let file): finish(.success(file))
+        case .failure(let failure): finish(.failure(failure))
+        }
+    }
 
     func begin(_ continuation: CheckedContinuation<Attachment, Error>, task: URLSessionTask) {
         let go: Bool = lock.withLock {
@@ -342,6 +584,8 @@ private final class UploadCall: @unchecked Sendable {
 
 private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let progress: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var reported: Double = -1
 
     init(progress: @escaping @Sendable (Double) -> Void) {
         self.progress = progress
@@ -349,6 +593,14 @@ private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @u
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
-        progress(min(1, max(0, Double(totalBytesSent) / Double(totalBytesExpectedToSend))))
+        let value = min(1, max(0, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        let due: Bool = lock.withLock {
+            guard value >= 1 || value - reported >= 0.005 else { return false }
+            reported = value
+            return true
+        }
+        if due {
+            progress(value)
+        }
     }
 }

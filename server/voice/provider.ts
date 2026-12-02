@@ -1,10 +1,11 @@
 import { readElevenLabsKey } from "./key.ts";
 import { type LiveTranscription, openLiveTranscription } from "./live.ts";
 import { guessLanguage, normalizeLanguage } from "./language.ts";
+import { elevenLabsTranscribeFile, fakeTranscribeFile, type LongTranscript } from "./longform.ts";
 import { silentMp3, silentWav } from "./silence.ts";
 import { pcmToWav, WAV_MIME } from "./wav.ts";
 
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string; keyFile?: string };
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string; keyFile?: string; api?: string };
 
 export type SpeechChunk = { mime: string; bytes: Buffer };
 
@@ -13,6 +14,7 @@ export interface VoiceProvider {
   speak(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): Promise<Buffer>;
   speakStream?(text: string, language: string | null, voiceId?: string | null, signal?: AbortSignal): AsyncIterable<SpeechChunk>;
   liveTranscription?(): LiveTranscription | null;
+  transcribeFile?(path: string, mime: string, signal?: AbortSignal): Promise<LongTranscript>;
 }
 
 type IdentifiedVoice = VoiceProvider & { identity: string; defaultVoiceId: string };
@@ -92,6 +94,9 @@ function fakeVoice(): IdentifiedVoice {
     },
     async speak() {
       return silentMp3();
+    },
+    transcribeFile(path, _mime, signal) {
+      return fakeTranscribeFile(path, signal);
     },
     liveTranscription() {
       const parts: Buffer[] = [];
@@ -285,6 +290,11 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
 
     speak(text, language, voiceId, signal) {
       return speakFull(text, language, voiceId, signal);
+    },
+
+    async transcribeFile(path, mime, signal) {
+      const key = await elevenLabsKey(cfg.keyFile ?? null);
+      return elevenLabsTranscribeFile({ key, model: cfg.sttModel, path, mime, signal, api: cfg.api });
     },
 
     liveTranscription() {
