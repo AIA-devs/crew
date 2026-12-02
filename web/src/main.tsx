@@ -4,6 +4,7 @@ import { client } from "./client.ts";
 import { App } from "./components/App.tsx";
 import { watchInput } from "./inputDiag.ts";
 import { primeOnFirstGesture } from "./notify.ts";
+import { watchPaste } from "./paste.ts";
 import { applyTheme } from "./prefs.ts";
 import "./styles.css";
 
@@ -17,6 +18,7 @@ window.addEventListener("pointerdown", () => {
 }, true);
 client.start();
 watchInput();
+watchPaste();
 primeOnFirstGesture();
 
 createRoot(document.getElementById("root") as HTMLElement).render(

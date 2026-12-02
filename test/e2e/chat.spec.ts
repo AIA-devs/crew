@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectFrame, open, shot, stubNotifications, trackPage } from "./helpers.ts";
+import { expectFrame, frames, open, shot, stubNotifications, trackPage } from "./helpers.ts";
 
 trackPage(test);
 
@@ -158,7 +158,19 @@ test("the typing indicator shows after his message even when a notice follows it
   await expect(page.locator(".typing-row")).toHaveCount(0);
 });
 
-test("a dictation app's paste lands in the message box when the focus is elsewhere on the page", async ({ page, context, request }) => {
+async function droppedPaste(page: Page, text: string, at: "focus" | "body"): Promise<void> {
+  await page.evaluate(
+    ({ text, at }) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const target = at === "body" ? document.body : (document.activeElement ?? document.body);
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    },
+    { text, at }
+  );
+}
+
+test("a dictation app's paste lands in the field with the focus even when the browser drops its own insertion, and in the message box when no field has the focus", async ({ page, context, request }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page, "#/heartbit");
   const input = page.getByRole("textbox", { name: "Message HeartBit" });
@@ -170,17 +182,32 @@ test("a dictation app's paste lands in the message box when the focus is elsewhe
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Начало. Продиктованный текст");
 
+  await page.evaluate(() => navigator.clipboard.writeText(" раз"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(input).toHaveValue("Начало. Продиктованный текст раз");
+
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length - 3, el.value.length));
+  await droppedPaste(page, "два\r\nстроки", "focus");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Начало. Продиктованный текст два\nстроки");
+
   await page.locator(".messages").click({ position: { x: 5, y: 5 } });
   await expect(input).not.toBeFocused();
-  await page.evaluate(() => {
-    const data = new DataTransfer();
-    data.setData("text/plain", " и ещё");
-    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-  });
+  await droppedPaste(page, " и ещё", "body");
   await expect(input).toBeFocused();
-  await expect(input).toHaveValue("Начало. Продиктованный текст и ещё");
+  await expect(input).toHaveValue("Начало. Продиктованный текст два\nстроки и ещё");
   await input.press("Enter");
-  await expectFrame(request, { t: "send", text: "Начало. Продиктованный текст и ещё" });
+  await expectFrame(request, { t: "send", text: "Начало. Продиктованный текст два\nстроки и ещё" });
+
+  await page.locator('[data-agent="rvn"]').click();
+  const card = page.locator('[data-question="q3"]');
+  const field = card.getByRole("textbox", { name: "Reply in your own words" });
+  await field.click();
+  await droppedPaste(page, "Отзови, но предупреди его", "focus");
+  await expect(field).toHaveValue("Отзови, но предупреди его");
+  await card.getByRole("button", { name: "Send reply" }).click();
+  await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q3", value: "Отзови, но предупреди его" });
+  expect((await frames(request)).filter((f) => f.t === "diag")).toEqual([]);
 });
 
 test("a double click on a message makes it the reply target; the sent message quotes it and the quote leads back to it", async ({ page, request }) => {
