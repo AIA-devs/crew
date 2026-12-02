@@ -115,7 +115,8 @@ export function fakeReply(text: string): string | null {
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   if (header.startsWith("[Crew · reminder") || header.startsWith("[Crew · watch")) {
     if (header.includes(" · removed by ")) return topic("(silent)");
-    return topic(`${header.startsWith("[Crew · reminder") ? "Напоминаю" : "Дождался"}: ${cut(rest[0] ?? "", 120)}`);
+    const what = header.startsWith("[Crew · reminder") ? "Напоминаю" : header.includes(" · expired") ? "Не дождался" : header.includes(" · check failing") ? "Проверка сломана, чиню" : "Дождался";
+    return topic(`${what}: ${cut(rest[0] ?? "", 120)}`);
   }
   return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
 }

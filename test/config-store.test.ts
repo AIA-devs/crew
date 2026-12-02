@@ -240,6 +240,11 @@ describe("fake T3 auto reply", () => {
     assert.match(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /^\[\[topic: general\]\]\nПонял: «привет»/);
     for (const control of ["[Crew · prepare for context refresh]", "[Crew · checkpoint]", "[Crew · keepalive]", "[Andrei · call ended · Tue 2026-12-01 10:00]"]) assert.equal(fakeReply(`${control}\n...`), "[[topic: general]]\n(silent)");
     assert.match(fakeReply("[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /«привет».*\(получено: \[Andrei · text\]\)$/s);
+    assert.equal(fakeReply("[Crew · reminder r1 · task «pay» · Tue 2026-12-01 10:00]\nОплата\n(…)"), "[[topic: general]]\nНапоминаю: Оплата");
+    assert.equal(fakeReply("[Crew · watch w2 · condition met · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nДождался: Сборка");
+    assert.equal(fakeReply("[Crew · watch w2 · expired · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nНе дождался: Сборка");
+    assert.equal(fakeReply("[Crew · watch w2 · check failing · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nПроверка сломана, чиню: Сборка");
+    assert.equal(fakeReply("[Crew · reminder r1 · removed by Andrei · Tue 2026-12-01 10:00]\nОплата\n(…)"), "[[topic: general]]\n(silent)");
     assert.match(fakeReply("[Andrei · answer · question q3 · task «X»]\nДа")!, /\(получено: \[Andrei · answer · question q3 · task «X»\]\)$/);
     assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
