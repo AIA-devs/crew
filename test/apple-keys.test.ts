@@ -115,7 +115,7 @@ describe("scripts/install-apple-key.ts", () => {
   });
 });
 
-type Seen = { method: string; path: string; query: URLSearchParams; authorization: string };
+type Seen = { method: string; path: string; query: URLSearchParams; authorization: string; body: unknown };
 
 describe("scripts/asc.ts", () => {
   let server: Server;
@@ -133,11 +133,16 @@ describe("scripts/asc.ts", () => {
     writeFileSync(keyFile, key.pem);
     server = createServer((req: IncomingMessage, res) => {
       const url = new URL(req.url ?? "/", "http://asc.local");
-      const request = { method: req.method ?? "", path: url.pathname, query: url.searchParams, authorization: String(req.headers.authorization ?? "") };
-      seen.push(request);
-      const answer = respond(request);
-      res.writeHead(answer.status, { "content-type": "application/json" });
-      res.end(JSON.stringify(answer.body));
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const request = { method: req.method ?? "", path: url.pathname, query: url.searchParams, authorization: String(req.headers.authorization ?? ""), body: text ? (JSON.parse(text) as unknown) : null };
+        seen.push(request);
+        const answer = respond(request);
+        res.writeHead(answer.status, { "content-type": "application/json" });
+        res.end(JSON.stringify(answer.body));
+      });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -247,6 +252,25 @@ describe("scripts/asc.ts", () => {
       ].join("\n"),
     );
     assert.equal(seen.find((request) => request.path === "/v1/ciProducts/cp1/buildRuns")!.query.get("sort"), "-number");
+  });
+
+  test("start runs the only enabled workflow on refs/heads/<branch> (release by default) and prints the run number", async () => {
+    respond = (request) => {
+      if (request.path === "/v1/apps") return { status: 200, body: { data: APPS.data.filter((app) => app.attributes.bundleId === request.query.get("filter[bundleId]")) } };
+      if (request.path === "/v1/apps/6700000001/ciProduct") return { status: 200, body: { data: { type: "ciProducts", id: "cp1", attributes: { name: "Crew" } } } };
+      if (request.path === "/v1/ciProducts/cp1/workflows") return { status: 200, body: { data: [{ type: "ciWorkflows", id: "wf1", attributes: { name: "Internal TestFlight Build", isEnabled: true } }, { type: "ciWorkflows", id: "wf0", attributes: { name: "Old", isEnabled: false } }] } };
+      if (request.path === "/v1/ciProducts/cp1/primaryRepositories") return { status: 200, body: { data: [{ type: "scmRepositories", id: "repo1", attributes: { repositoryName: "crew" } }] } };
+      if (request.path === "/v1/scmRepositories/repo1/gitReferences") return { status: 200, body: { data: [{ type: "scmGitReferences", id: "ref-main", attributes: { canonicalName: "refs/heads/main", isDeleted: false } }, { type: "scmGitReferences", id: "ref-release", attributes: { canonicalName: "refs/heads/release", isDeleted: false } }] } };
+      if (request.path === "/v1/ciBuildRuns" && request.method === "POST") return { status: 201, body: { data: { type: "ciBuildRuns", id: "run7", attributes: { number: 7, executionProgress: "PENDING" } } } };
+      return { status: 404, body: {} };
+    };
+    const run = await script("asc.ts", ["start"], env());
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(run.stdout, "#7 started: Internal TestFlight Build on release\n");
+    const post = seen.find((request) => request.method === "POST")!;
+    assert.deepEqual(post.body, { data: { type: "ciBuildRuns", relationships: { workflow: { data: { type: "ciWorkflows", id: "wf1" } }, sourceBranchOrTag: { data: { type: "scmGitReferences", id: "ref-release" } } } } });
+    const missing = await script("asc.ts", ["start", "nope"], env());
+    assert.deepEqual([missing.code, missing.stderr], [1, "asc: no branch nope in the repository Xcode Cloud reads\n"]);
   });
 
   test("apps lists the team's apps; an unknown bundle id and Apple's errors are one-line errors", async () => {

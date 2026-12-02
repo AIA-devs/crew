@@ -9,6 +9,7 @@ const USAGE = `usage: node --no-warnings scripts/asc.ts <command>
   builds [--limit N]   the latest builds of the app (bundle id CREW_IOS_BUNDLE_ID, default dev.aiadevs.crew):
                        version (build number), processing state, upload date, TestFlight internal state
   runs [--limit N]     the latest Xcode Cloud build runs of the app (at most 5), with the actions and issues of a failed one
+  start [branch]       starts the app's Xcode Cloud workflow on a branch (default release); the workflow starts only by hand
   apps                 the team's apps: id, bundle id, name
 
 env: CREW_ASC_KEY_ID, CREW_ASC_ISSUER_ID, CREW_ASC_KEY_FILE (default ~/.config/crew/keys/asc-AuthKey_<keyId>.p8),
@@ -45,12 +46,14 @@ function token(cfg: ReturnType<typeof settings>, nowMs: number): string {
   return signEs256(key, { alg: "ES256", kid: cfg.keyId, typ: "JWT" }, { iss: cfg.issuerId, iat, exp: iat + TOKEN_TTL_S, aud: "appstoreconnect-v1" });
 }
 
-async function get(host: string, jwt: string, path: string, params: Record<string, string>): Promise<Document> {
+async function get(host: string, jwt: string, path: string, params: Record<string, string>, post?: unknown): Promise<Document> {
   const url = new URL(`${host}${path}`);
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
   let response: Response;
   try {
-    response = await fetch(url, { headers: { authorization: `Bearer ${jwt}`, accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+    const headers: Record<string, string> = { authorization: `Bearer ${jwt}`, accept: "application/json" };
+    if (post !== undefined) headers["content-type"] = "application/json";
+    response = await fetch(url, { method: post === undefined ? "GET" : "POST", headers, body: post === undefined ? undefined : JSON.stringify(post), signal: AbortSignal.timeout(30_000) });
   } catch (error) {
     throw new AscError(`App Store Connect is not reachable at ${host}: ${(error as Error).message}`);
   }
@@ -130,6 +133,26 @@ async function runs(cfg: ReturnType<typeof settings>, jwt: string, limit: number
   return lines.join("\n");
 }
 
+async function start(cfg: ReturnType<typeof settings>, jwt: string, branch: string): Promise<string> {
+  const app = await findApp(cfg, jwt);
+  const product = list(await get(cfg.host, jwt, `/v1/apps/${app.id}/ciProduct`, { "fields[ciProducts]": "name" }))[0];
+  if (!product) throw new AscError(`${attr(app, "name") ?? cfg.bundleId} has no Xcode Cloud product yet`);
+  const workflows = list(await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/workflows`, { "fields[ciWorkflows]": "name,isEnabled", limit: "50" })).filter((w) => w.attributes?.isEnabled !== false);
+  if (workflows.length !== 1) throw new AscError(workflows.length === 0 ? "no enabled Xcode Cloud workflow" : `more than one enabled workflow: ${workflows.map((w) => attr(w, "name")).join(", ")}`);
+  const workflow = workflows[0]!;
+  const repo = list(await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/primaryRepositories`, { "fields[scmRepositories]": "repositoryName", limit: "10" }))[0];
+  if (!repo) throw new AscError("the Xcode Cloud product has no repository");
+  const refs = list(await get(cfg.host, jwt, `/v1/scmRepositories/${repo.id}/gitReferences`, { "fields[scmGitReferences]": "canonicalName,isDeleted", limit: "200" }));
+  const ref = refs.find((r) => attr(r, "canonicalName") === `refs/heads/${branch}` && r.attributes?.isDeleted !== true);
+  if (!ref) throw new AscError(`no branch ${branch} in the repository Xcode Cloud reads`);
+  const run = list(
+    await get(cfg.host, jwt, "/v1/ciBuildRuns", {}, {
+      data: { type: "ciBuildRuns", relationships: { workflow: { data: { type: "ciWorkflows", id: workflow.id } }, sourceBranchOrTag: { data: { type: "scmGitReferences", id: ref.id } } } },
+    }),
+  )[0];
+  return `#${attr(run, "number") ?? "?"} started: ${attr(workflow, "name") ?? "workflow"} on ${branch}`;
+}
+
 async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: number): Promise<string> {
   const app = await findApp(cfg, jwt);
   const doc = await get(cfg.host, jwt, "/v1/builds", {
@@ -159,8 +182,14 @@ async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: numb
 async function main(argv: string[]): Promise<string> {
   const [command, ...rest] = argv;
   if (!command || command === "--help" || command === "-h" || command === "help") return USAGE;
-  if (command !== "builds" && command !== "apps" && command !== "runs") throw new AscError(`unknown command ${command} (scripts/asc.ts --help)`);
+  if (command !== "builds" && command !== "apps" && command !== "runs" && command !== "start") throw new AscError(`unknown command ${command} (scripts/asc.ts --help)`);
   let limit = 10;
+  if (command === "start") {
+    const branch = rest[0] ?? "release";
+    if (rest.length > 1 || !/^[A-Za-z0-9._\/-]+$/.test(branch)) throw new AscError("usage: scripts/asc.ts start [branch]");
+    const cfg = settings(process.env);
+    return start(cfg, token(cfg, Date.now()), branch);
+  }
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!;
     const value = arg === "--limit" ? rest[(i += 1)] : arg.startsWith("--limit=") ? arg.slice(8) : null;
