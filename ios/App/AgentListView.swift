@@ -41,6 +41,7 @@ struct AgentListView: View {
         .onChange(of: model.calls.chatRequest, initial: true) { _, request in
             if let request {
                 path = [.chat(request.agentId)]
+                model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
                 model.calls.chatRequest = nil
             }
         }

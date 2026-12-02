@@ -11,6 +11,7 @@ struct CallToast: Identifiable, Equatable {
 struct ChatRequest: Identifiable, Equatable {
     let id: UUID = UUID()
     let agentId: String
+    var questionId: String? = nil
 }
 
 private struct OutgoingCallFrame: Sendable {

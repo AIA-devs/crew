@@ -151,8 +151,10 @@ public struct DeviceRegistration: Hashable, Sendable {
     public var apnsToken: String?
     public var voipToken: String?
     public var appVersion: String?
+    public var liveActivityToken: String?
+    public var liveActivities: Bool?
 
-    public init(deviceId: String, env: String, bundleId: String, apnsToken: String? = nil, voipToken: String? = nil, appVersion: String? = nil, platform: String = "ios") {
+    public init(deviceId: String, env: String, bundleId: String, apnsToken: String? = nil, voipToken: String? = nil, appVersion: String? = nil, liveActivityToken: String? = nil, liveActivities: Bool? = nil, platform: String = "ios") {
         self.deviceId = deviceId
         self.platform = platform
         self.env = env
@@ -160,6 +162,8 @@ public struct DeviceRegistration: Hashable, Sendable {
         self.apnsToken = apnsToken
         self.voipToken = voipToken
         self.appVersion = appVersion
+        self.liveActivityToken = liveActivityToken
+        self.liveActivities = liveActivities
     }
 }
 
@@ -298,6 +302,8 @@ public enum ClientFrame: Hashable, Sendable {
             if let token = device.apnsToken { object["apnsToken"] = .string(token) }
             if let token = device.voipToken { object["voipToken"] = .string(token) }
             if let version = device.appVersion { object["appVersion"] = .string(version) }
+            if let token = device.liveActivityToken { object["liveActivityToken"] = .string(token) }
+            if let enabled = device.liveActivities { object["liveActivities"] = .bool(enabled) }
             return .object(object)
         case .presence(let visible, let agentId):
             return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]

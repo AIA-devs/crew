@@ -19,9 +19,11 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: App
+      - path: Shared
     dependencies:
       - package: CrewKit
         product: CrewKit
+      - target: CrewCards
     settings:
       base:
         PRODUCT_NAME: Crew
@@ -44,6 +46,31 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+  CrewCards:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CrewCards
+      - path: Shared
+    dependencies:
+      - package: CrewKit
+        product: CrewKit
+    settings:
+      base:
+        PRODUCT_NAME: CrewCards
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREW_BUNDLE_ID).cards
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: KMW2MBWU83
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Config/CrewCards-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Crew
+        SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO

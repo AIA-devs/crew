@@ -47,9 +47,13 @@ struct ChatView: View {
     @State private var placed: Bool = false
     @State private var regainedAt: Date? = nil
     @State private var viewer: ImageViewerItem? = nil
+    @State private var answerSheet: AnswerSheetItem? = nil
 
     var body: some View {
         let agentName: String = model.agentName(agentId)
+        let requested: Message? = model.questionRequest.flatMap { (link: CardLink) in
+            link.agentId == agentId ? model.state.openQuestion(agentId: agentId, questionId: link.questionId) : nil
+        }
         let items: [TimelineItem] = model.state.timeline(agentId: agentId, outbox: model.outbox, now: Date(), calendar: Calendar.current)
         let rows: [ChatRow] = ChatRow.build(items, divider: currentDivider)
         ScrollViewReader { (proxy: ScrollViewProxy) in
@@ -78,6 +82,24 @@ struct ChatView: View {
         .fullScreenCover(item: $viewer) { (item: ImageViewerItem) in
             ImageViewer(item: item)
                 .environment(model)
+        }
+        .sheet(item: $answerSheet) { (item: AnswerSheetItem) in
+            AnswerSheet(message: item.message, card: item.card, agentName: agentName) { (value: String) in
+                model.answer(agentId: agentId, questionId: item.card.questionId, value: value)
+            }
+            .environment(model)
+        }
+        .task(id: requested?.id) {
+            guard let requested, let card = requested.question else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            answerSheet = AnswerSheetItem(message: requested, card: card)
+            model.questionRequest = nil
+        }
+        .onDisappear {
+            if model.questionRequest?.agentId == agentId {
+                model.questionRequest = nil
+            }
         }
         .onAppear {
             if divider == nil {
@@ -115,6 +137,13 @@ struct ChatView: View {
     }
 
     @State private var jumpRequest: JumpRequest? = nil
+
+    private struct AnswerSheetItem: Identifiable {
+        let message: Message
+        let card: QuestionCard
+
+        var id: Int { message.id }
+    }
 
     private struct JumpRequest: Equatable {
         let id: Int

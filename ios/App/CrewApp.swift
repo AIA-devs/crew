@@ -40,6 +40,10 @@ struct RootView: View {
                     push.connected()
                 }
             }
+            .onOpenURL { (url: URL) in
+                guard let link = CardLink(url: url), model.state.agent(link.agentId) != nil else { return }
+                model.calls.chatRequest = ChatRequest(agentId: link.agentId, questionId: link.questionId)
+            }
     }
 }
 
