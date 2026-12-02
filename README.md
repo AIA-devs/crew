@@ -163,7 +163,7 @@ crew devices
 The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aiadevs.crew` (Crew's default `CREW_IOS_BUNDLE_ID`). Apple delivers pushes for an app only with a key of the team that signs it. So there are two ways to run it:
 
 - **Without push.** Leave the `CREW_APNS_*` settings empty. The app works while it is open: chats, voice messages, calls you start. No notifications, no badge, and an agent's call does not ring while the app is closed.
-- **With push.** The publisher of the TestFlight build creates an APNs key for you in their Apple developer account (Certificates, IDs & Profiles → Keys → +, Apple Push Notifications service) and gives you the `AuthKey_<KeyID>.p8` file, the Key ID and the Team ID; they can revoke that key at any time. Then, on the server:
+- **With push.** The publisher of the TestFlight build creates an APNs key for you in their Apple developer account (Certificates, IDs & Profiles → Keys → +, Apple Push Notifications service) and gives you the `AuthKey_<KeyID>.p8` file, the Key ID and the Team ID; they can revoke that key at any time. A Topic Specific key for the bundle id, Production environment, is enough for a TestFlight build. Andrei's side of inviting a tester and handing over such a key (Russian): `docs/IPHONE-GUIDE-RU.md`, section 4. Then, on the server:
 
   ```sh
   node --no-warnings scripts/install-apple-key.ts apns <KeyID> <path to the .p8 file>
