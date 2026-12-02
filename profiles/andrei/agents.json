@@ -3,14 +3,14 @@
     "id": "heartbit",
     "name": "HeartBit",
     "projectRoot": "/home/orchestrator/projects/heartbit",
-    "identity": "agents/heartbit.md",
+    "identity": "heartbit.md",
     "worktrees": true
   },
   {
     "id": "recapp",
     "name": "RECAPP",
     "projectRoot": "/home/orchestrator/.t3/projects/talkable",
-    "identity": "agents/recapp.md",
+    "identity": "recapp.md",
     "worktrees": true,
     "connectors": [
       "Figma"
@@ -20,7 +20,7 @@
     "id": "rvn",
     "name": "RVN",
     "projectRoot": "/home/orchestrator/projects/rvn",
-    "identity": "agents/rvn.md",
+    "identity": "rvn.md",
     "worktrees": false,
     "connectors": [
       "Slack",
@@ -32,21 +32,21 @@
     "id": "yourproblemsuka",
     "name": "Yourproblemsuka",
     "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai",
-    "identity": "agents/yourproblemsuka.md",
+    "identity": "yourproblemsuka.md",
     "worktrees": false
   },
   {
     "id": "claude-workers",
     "name": "Claude Workers",
     "projectRoot": "/home/orchestrator/projects/claude-workers",
-    "identity": "agents/claude-workers.md",
+    "identity": "claude-workers.md",
     "worktrees": true
   },
   {
     "id": "chats",
     "name": "Chats",
     "projectRoot": "/home/orchestrator/chats",
-    "identity": "agents/chats.md",
+    "identity": "chats.md",
     "worktrees": false
   }
 ]

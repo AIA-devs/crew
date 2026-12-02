@@ -8,7 +8,8 @@ Read `SPEC.md` first (product intent). This file is the technical contract every
 - No code comments at all (Andrei's rule). No AI attribution anywhere.
 - One `package.json` at the repository root for server, CLI, web and tests. Do not add dependencies without a real need; if you add one, say so in your report.
 - `node:sqlite` (`DatabaseSync`) for all SQLite access. Run Node with `--no-warnings` to hide its experimental warning.
-- Secrets are never printed, logged or written into the repo. The ElevenLabs key is read at runtime from `ELEVENLABS_API_KEY` or `~/.recapp/elevenlabs.key`.
+- Secrets are never printed, logged or written into the repo. The ElevenLabs key is read at runtime from `ELEVENLABS_API_KEY` or the file `CREW_ELEVENLABS_KEY_FILE` (section 3).
+- Nothing about one person's install goes into the code, the shared rules or a default: their name, server, agents, paths and keys come from their settings (section 3). Andrei's own install is `profiles/andrei/` plus his `~/.config/crew/crew.env` (section 15). `README.md` is the install guide for anyone else and changes with the setup.
 - Tests: `node --test` files under `test/` (server, CLI). Browser end-to-end tests with Playwright under `test/e2e/` (Playwright's Chromium is already in `~/.cache/ms-playwright`).
 - Never touch the T3 service, its database (read-only access only), ufw, Tailscale, sshd. Never kill processes you did not start. Check a port with `ss -ltnp` before listening on it.
 
@@ -39,11 +40,15 @@ Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, por
 ```
 package.json              scripts: start, dev, build, test, test:e2e, typecheck
 tsconfig.json
-config/agents.json        the super agents
+README.md                 install guide for a new owner on their own server
+config/crew.env.example   the settings file a new install starts from (section 3)
+config/agents.example.json  the agents file a new install starts from
+config/agent.example.md   an area file (identity) a new install starts from
 config/voices.json        the voice catalogue (section 12.2)
-agents/SHARED.md          rules every super agent follows (rendered into RULES.md)
-agents/SUBAGENT.md        preamble prepended to every sub-agent brief
-agents/<id>.md            identity of one super agent
+config/super-agent.settings.json  Claude Code settings of the lighter provider instance (section 15)
+agents/SHARED.md          rules every super agent follows (rendered into RULES.md), shared by every install
+agents/SUBAGENT.md        preamble prepended to every sub-agent brief, shared by every install
+profiles/andrei/          Andrei's install: agents.json and one area file (identity) per agent
 server/main.ts            entry point
 server/config.ts          env and paths
 server/store.ts           Crew database
@@ -84,15 +89,20 @@ test/e2e/                 Playwright tests
 
 ## 3. Configuration
 
-`server/config.ts` exports one object built from env with these defaults:
+`server/config.ts` exports one object built from env with these defaults.
+
+Settings file: at start the server (`server/main.ts`) and the `crew` CLI read `<CREW_CONFIG_DIR>/crew.env` (default `~/.config/crew/crew.env`, `KEY=value` lines, `node:util` `parseEnv`) into the process environment; a variable already set in the environment wins, and `CREW_CONFIG_DIR` itself is never taken from the file. No file is fine. `createApp` and `loadConfig(env)` never read it, so tests see only the env they pass. The folder is the install: `crew.env`, `agents.json` with the area files next to it, `keys/`. The log line on start names the owner and the settings file.
 
 | Key | Env | Default |
 |---|---|---|
+| configDir | `CREW_CONFIG_DIR` | `~/.config/crew` |
+| ownerName | `CREW_OWNER_NAME` | `Owner`. The owner's name in every header line, the bootstrap's section titles, the rules (`{{owner}}`), Crew's own messages to agents, the reserved sender names of `crew notify` and the CLI help. One line: `[`, `]`, `·` and line breaks become spaces, at most 40 characters |
 | home | `CREW_HOME` | `~/crew` |
 | host | `CREW_HOST` | `0.0.0.0` |
 | port | `CREW_PORT` | `4830` |
-| t3Bin | `T3_BIN` | `/home/orchestrator/.t3/runtime/versions/0.1.10/t3` |
-| t3Db | `T3_DB` | `~/.t3/userdata/statev2.sqlite` |
+| t3Home | `T3_HOME`, else `T3CODE_HOME` | `~/.t3` |
+| t3Bin | `T3_BIN` | the newest `<t3Home>/runtime/versions/<version>/t3` (numeric version order), else `t3` on `PATH`; read at start, so a T3 update is picked up by the next restart |
+| t3Db | `T3_DB` | `<t3Home>/userdata/statev2.sqlite` |
 | t3Mode | `CREW_T3` | `real` (`fake` = in-memory fake T3) |
 | voiceMode | `CREW_VOICE` | `elevenlabs` (`fake` = fake provider) |
 | voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (River); used only when an agent has no voice (empty catalogue) |
@@ -118,7 +128,10 @@ test/e2e/                 Playwright tests
 | timezone | `CREW_TZ` | `UTC` (time zone of the stamps in header lines; an unknown zone falls back to UTC) |
 | quietHours | `CREW_QUIET_HOURS` | empty; e.g. `23-07` in `timezone`: no keep-alive in these hours |
 | watchdogMs | `CREW_WATCHDOG_MS` | `1800000` |
-| agentsFile | `CREW_AGENTS` | `config/agents.json` in the repo |
+| agentsFile | `CREW_AGENTS` | `<configDir>/agents.json`; a relative path is taken from the repo. A missing file stops the start: `no agents file at <path>: copy config/agents.example.json there …` |
+| rulesDir | `CREW_RULES_DIR` | `agents` in the repo (`SHARED.md`, `SUBAGENT.md`) |
+| elevenLabsKeyFile | `CREW_ELEVENLABS_KEY_FILE` | `<configDir>/keys/elevenlabs.key`; `ELEVENLABS_API_KEY` wins over the file |
+| allowedOrigins | `CREW_ALLOWED_ORIGINS` | none: comma-separated origins (trailing `/` dropped, case ignored) a browser may open `/ws` from, besides no `Origin`, the request's own host and `localhost`/`127.0.0.1`/`[::1]`; any other origin gets `403` (event `ws-origin-rejected`) |
 | apnsKeyFile | `CREW_APNS_KEY_FILE` | none: path to the APNs auth key (`AuthKey_<id>.p8`); read when the first push is sent, never logged |
 | apnsKeyId | `CREW_APNS_KEY_ID` | none: the key id (JWT header `kid`) |
 | apnsTeamId | `CREW_APNS_TEAM_ID` | none: the Apple team id (JWT claim `iss`) |
@@ -127,18 +140,20 @@ test/e2e/                 Playwright tests
 
 Push to the iPhone app is on only when `apnsKeyFile`, `apnsKeyId` and `apnsTeamId` are all set (section 16).
 
-`config/agents.json`:
+The agents file (Andrei's is `profiles/andrei/agents.json`):
 
 ```json
 [
-  { "id": "heartbit", "name": "HeartBit", "projectRoot": "/home/orchestrator/projects/heartbit", "identity": "agents/heartbit.md", "worktrees": true },
-  { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "agents/recapp.md", "worktrees": true, "connectors": ["Figma"] },
-  { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "agents/rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"], "linkLaunched": true },
-  { "id": "yourproblemsuka", "name": "Yourproblemsuka", "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai", "identity": "agents/yourproblemsuka.md", "worktrees": false },
-  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": "/home/orchestrator/projects/claude-workers", "identity": "agents/claude-workers.md", "worktrees": true },
-  { "id": "chats", "name": "Chats", "projectRoot": "/home/orchestrator/chats", "identity": "agents/chats.md", "worktrees": false }
+  { "id": "heartbit", "name": "HeartBit", "projectRoot": "/home/orchestrator/projects/heartbit", "identity": "heartbit.md", "worktrees": true },
+  { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "recapp.md", "worktrees": true, "connectors": ["Figma"] },
+  { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"], "linkLaunched": true },
+  { "id": "yourproblemsuka", "name": "Yourproblemsuka", "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai", "identity": "yourproblemsuka.md", "worktrees": false },
+  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": "/home/orchestrator/projects/claude-workers", "identity": "claude-workers.md", "worktrees": true },
+  { "id": "chats", "name": "Chats", "projectRoot": "/home/orchestrator/chats", "identity": "chats.md", "worktrees": false }
 ]
 ```
+
+`identity` is the agent's area file: relative to the agents file when that file exists there, else relative to the repo, or absolute; default `agents/<id>.md`. `projectRoot` may start with `~/`.
 
 Crew reads this file only at start. A new agent appears after a restart of `crew.service`: Crew adds its row to the store, creates `~/crew/agents/<id>/` with its `RULES.md` and the starting memory files, and gives it a voice no other agent has (Andrei can change it in the page). Its first T3 thread starts with the first message to it. Its avatar and call figure are `web/src/brand/art/<id>-avatar.svg` and `<id>.svg` (section 14), built from `design/brand/birds-v2/` (its README, "The mix set"); without them the page shows initials.
 
@@ -258,7 +273,7 @@ Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
 
 ## 6. Super agent input protocol (Crew → super agent thread)
 
-Every message Crew sends to a super agent starts with one header line in square brackets. Every header that carries Andrei's words or an event gets a time stamp as its last field, in `timezone`, formatted `EEE yyyy-MM-dd HH:mm` (the time the input was queued):
+Every message Crew sends to a super agent starts with one header line in square brackets. `Andrei` in the headers below and in the bootstrap (8.1) is the owner's name, `ownerName` (section 3): another install gets `[Vanya · text · …]`, and only the owner's headers get a time stamp. Every header that carries Andrei's words or an event gets a time stamp as its last field, in `timezone`, formatted `EEE yyyy-MM-dd HH:mm` (the time the input was queued):
 
 - `[Andrei · text · Tue 2026-12-01 09:14]`, `[Andrei · voice message · …]` then the text. A reply (added 2026-12-01) has one line between the header and the text: `(he replies to your message of Tue 2026-12-01 09:10: «<quote>»)`, or `his own message` / `his own voice message`; the quote is the original as plain text on one line, at most 280 characters. In "The last messages of your chat" a reply reads `time · Andrei (in reply to «<quote, 120 characters>»): text`.
 - `[Andrei · call · …]` then what he said (the first utterance of a call is prefixed with the line `(he just called you)`, an utterance that interrupted the agent with `(he interrupted your previous answer)`; words that came while his previous words were still unanswered with `(he kept talking before you answered: answer his earlier words and these together)`, or, when an answer had come but was held because he was talking, with `(he kept talking before your answer was said aloud, so it was not spoken: «…». Answer all of it together.)`; text he typed on the call screen with `(he typed this in the call instead of saying it)`, or `(he said the first part and typed the rest in the call)` when it completed a spoken phrase held as unfinished); the first utterance of a call also ends with the line `(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)`, later utterances carry only the header, and the same format rules stand in `agents/SHARED.md` "Calls". Crew greets him itself when he calls; there is no `[Andrei · call started]` message.
@@ -355,7 +370,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 ### 8.6 RULES.md
 
-`RULES.md` is rendered from `agents/SHARED.md` + `agents/<id>.md` with placeholders `{{name}}` (the display name: the alias Andrei gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}` (section 3) replaced. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too.
+`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{owner}}` (the owner's name, section 3) replaced. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too.
 
 ## 9. The `crew` CLI (used by super agents through Bash)
 
@@ -674,24 +689,26 @@ Call audio must not wait for a download (added 2026-12-01, after a call stayed a
 
 ## 15. Deployment
 
-- `deploy/crew.service` (systemd user unit): `WorkingDirectory` = repo, `ExecStart` = node from mise (absolute path) `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`, `CREW_TZ=Asia/Tbilisi`, `CREW_PROVIDER=claudeCrew`. Installed into `~/.config/systemd/user/` (copy the file there and `systemctl --user daemon-reload` after a change), enabled. The T3 provider instance `claudeCrew` («Claude · Crew», driver `claudeAgent`, launch arguments `--settings /home/orchestrator/projects/claude-workers/config/super-agent.settings.json`) exists in T3's settings since 2026-12-01; it was added through T3's own settings RPC `server.updateSettings` with `providerInstanceMutation` (session scope `providers:manage`). Lingering is already on.
-- HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443`. Done by the coordinator only.
+- A new install follows `README.md`: settings in `~/.config/crew/` (section 3), `deploy/crew.service` as a template (`/path/to/crew` and `/path/to/node` replaced by the checkout and an absolute node 22.18+), `tailscale serve` for HTTPS, the iPhone app pointed at `wss://<server>.<tailnet>.ts.net:<port>/ws`.
+- `deploy/crew.service` (systemd user unit template): `WorkingDirectory` = repo, `ExecStart` = absolute node `--no-warnings server/main.ts`, `Restart=always`, `RestartSec=3`, `Environment=NODE_ENV=production`; every other setting is in `crew.env`. Installed into `~/.config/systemd/user/` (`systemctl --user daemon-reload` after a change), enabled, lingering on.
+- Andrei's install on claude-box: the unit in `~/.config/systemd/user/crew.service` runs `/home/orchestrator/projects/claude-workers` with node from mise (`~/.local/share/mise/installs/node/22/bin/node`) and still sets `CREW_TZ=Asia/Tbilisi` and `CREW_PROVIDER=claudeCrew` itself; the APNs settings are the drop-in `crew.service.d/apns.conf` (section 16). `~/.config/crew/crew.env` holds the rest: `CREW_OWNER_NAME=Andrei`, `CREW_AGENTS=profiles/andrei/agents.json`, `CREW_ALLOWED_ORIGINS=http://claude-box:4830,https://claude-box.tail44dc01.ts.net:8443`, `CREW_ELEVENLABS_KEY_FILE=~/.recapp/elevenlabs.key` (RECAPP's paid key), and the same `CREW_TZ` and `CREW_PROVIDER`. T3 is found as the newest `~/.t3/runtime/versions/*/t3`. The T3 provider instance `claudeCrew` («Claude · Crew», driver `claudeAgent`, launch arguments `--settings /home/orchestrator/projects/claude-workers/config/super-agent.settings.json`) exists in T3's settings since 2026-12-01; it was added through T3's own settings RPC `server.updateSettings` with `providerInstanceMutation` (session scope `providers:manage`).
+- HTTPS for the browser (microphone and notifications need a secure context): `tailscale serve --bg --https=8443 http://127.0.0.1:4830` → `https://claude-box.tail44dc01.ts.net:8443` on Andrei's server. Done by the coordinator only.
 - `~/.local/bin/crew` → symlink to `cli/crew.ts`.
-- Push to the iPhone app: a systemd drop-in `~/.config/systemd/user/crew.service.d/apns.conf` made from `deploy/crew-apns.conf.example` (steps in section 16, Turning push on).
+- Push to the iPhone app: the three `CREW_APNS_*` settings in `crew.env`, or (Andrei's install) a systemd drop-in `~/.config/systemd/user/crew.service.d/apns.conf` made from `deploy/crew-apns.conf.example` (steps in section 16, Turning push on).
 - App Store Connect API for agents: `scripts/asc.ts` (`builds [--limit N]`: the latest builds of the app with bundle id `CREW_IOS_BUNDLE_ID`, default `dev.aiadevs.crew`, newest first: `<version> (<build number>) · <processing state> · uploaded <UTC time> · TestFlight internal <state>`; `apps`: `<id> · <bundle id> · <name>`). Env: `CREW_ASC_KEY_ID`, `CREW_ASC_ISSUER_ID`, `CREW_ASC_KEY_FILE` (default `~/.config/crew/keys/asc-AuthKey_<KeyID>.p8`, where `scripts/install-apple-key.ts asc <KeyID> <secret file>` puts the key), `CREW_ASC_HOST` (tests). Each run signs an ES256 JWT (`kid` = key id; `iss` = issuer id, `aud: "appstoreconnect-v1"`, `exp` 15 minutes after `iat`). Errors are one line: Apple's status, code, title and detail. Not yet run against Apple (no key until the developer account is active).
 
 ## 16. Push to the iPhone app (`server/push/`)
 
 Crew sends pushes outbound to Apple (APNs over HTTP/2, `node:http2`, no dependency). The phone does not need to reach the server for a push; it connects over Tailscale after it.
 
-Push is on when `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID` and `CREW_APNS_TEAM_ID` are all set in the service environment (and `CREW_IOS_BUNDLE_ID` if the bundle id is not `dev.aiadevs.crew`). On start Crew logs `crew: push to iPhone on (…)` or `… off (missing …)` once and writes a `push-config` event. Without all three nothing is sent; devices are still recorded.
+Push is on when `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID` and `CREW_APNS_TEAM_ID` are all set in the service environment (and `CREW_IOS_BUNDLE_ID` if the bundle id is not `dev.aiadevs.crew`). On start Crew logs `crew: push to iPhone on (…)` or `… off (missing …)` once and writes a `push-config` event. Without all three nothing is sent; devices are still recorded. An owner who runs the TestFlight build on their own server needs an APNs key of the Apple team that signs that build (Andrei's), given to them by Andrei; without it their Crew sends no pushes (`README.md`, step 8).
 
 ### Turning push on
 
 Andrei hands over the APNs key file `AuthKey_<KeyID>.p8` through a secret window delivered as a file, plus the Key ID and the Team ID in a message (`docs/IPHONE-GUIDE-RU.md`, section 3А). Then, from the repository:
 
 1. `node --no-warnings scripts/install-apple-key.ts apns <KeyID> <secret file>`. It drops the BEGIN/END lines and all whitespace from the paste (lost newlines, spaces, CR), wraps the base64 at 64 characters, checks with `node:crypto` that it is an EC P-256 private key and writes `~/.config/crew/keys/apns-AuthKey_<KeyID>.p8` (folder 700, file 600). It prints only `installed: <path>` and `public key sha256:<16 hex>`. The same key again prints `already installed: <path>`; a different key at that path is refused unless `--force`.
-2. `mkdir -p ~/.config/systemd/user/crew.service.d && sed -e 's/REPLACE_KEY_ID/<KeyID>/g' -e 's/REPLACE_TEAM_ID/<TeamID>/' deploy/crew-apns.conf.example > ~/.config/systemd/user/crew.service.d/apns.conf`
+2. `CREW_APNS_KEY_FILE=~/.config/crew/keys/apns-AuthKey_<KeyID>.p8`, `CREW_APNS_KEY_ID=<KeyID>`, `CREW_APNS_TEAM_ID=<TeamID>` in `~/.config/crew/crew.env` (`README.md`, step 8), or the drop-in: `mkdir -p ~/.config/systemd/user/crew.service.d && sed -e 's/REPLACE_KEY_ID/<KeyID>/g' -e 's/REPLACE_TEAM_ID/<TeamID>/' deploy/crew-apns.conf.example > ~/.config/systemd/user/crew.service.d/apns.conf`
 3. `systemctl --user daemon-reload`. The coordinator restarts the service (`systemctl --user restart crew`); `journalctl --user -u crew -n 20` then shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`.
 4. `crew devices`: `push on (bundle dev.aiadevs.crew)` and the iPhone with `apns …<last 6>` (open the app once to register the token).
 5. `crew push-test`: `<short id> · production · apns …<last 6> · 200 OK`, and the notification arrives.

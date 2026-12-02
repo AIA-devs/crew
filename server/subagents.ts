@@ -5,7 +5,7 @@ import { DEFAULT_MODEL, MODEL_SLUGS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import { clipLinked } from "./protocol.ts";
+import { clipLinked, ownerName } from "./protocol.ts";
 import { activityLine } from "./supervisor.ts";
 import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
 import { isTerminal, threadGone } from "./t3/types.ts";
@@ -68,7 +68,9 @@ export function backgroundModel(choice: string | null | undefined, defaults: { m
   return { model, effort: key === "opus" || key === "fable" ? BG_STRONG_EFFORT : defaults.effort };
 }
 
-export const BACKGROUND_LINE = "This is a background job Andrei asked for during a live call with your super agent: do it, then end your turn with a short result for the super agent. Do not ask questions unless you are blocked.";
+export function backgroundLine(): string {
+  return `This is a background job ${ownerName()} asked for during a live call with your super agent: do it, then end your turn with a short result for the super agent. Do not ask questions unless you are blocked.`;
+}
 
 export function backgroundTitle(text: string): string {
   const line = text.trim().split("\n").map((l) => l.trim()).find(Boolean) ?? "";
@@ -234,7 +236,7 @@ export class Subagents {
     } catch (error) {
       return Promise.reject(error);
     }
-    return this.start(agentId, { title: backgroundTitle(job) || "Background job", brief: `${job}\n\n${BACKGROUND_LINE}`, noWorktree: true, model: picked.model, effort: picked.effort, background: true });
+    return this.start(agentId, { title: backgroundTitle(job) || "Background job", brief: `${job}\n\n${backgroundLine()}`, noWorktree: true, model: picked.model, effort: picked.effort, background: true });
   }
 
   async finishBackground(threadId: string): Promise<void> {

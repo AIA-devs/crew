@@ -1,0 +1,198 @@
+# Crew
+
+Crew is a messenger for your super agents: one chat per area of your life or work (a project, a job, a planning folder), with text, voice messages and live voice calls, in a web app and an iPhone app. Each super agent is a long-lived Claude Code thread in [T3 Code](https://t3.codes) on your own server. It keeps its memory in files, starts sub-agents in T3 for the real work, and tells you only what needs you.
+
+This guide installs Crew for one person on their own Linux server. It is written so that a coding agent on that server can follow it step by step. Every value that belongs to one person (their name, server, agents, keys) lives in that person's settings folder, `~/.config/crew/`, never in the code.
+
+The technical contract is `docs/ARCHITECTURE.md`; the product intent is `SPEC.md`.
+
+## What you need
+
+- A Linux server that runs all the time (tested on Ubuntu 24.04, 4 CPUs, 16 GB). One Linux user runs both T3 Code and Crew.
+- Node.js 22.18 or newer (`node --version`), git.
+- T3 Code installed for that user and running as its background service (`t3 up`), with Claude signed in. Crew reads T3's database (`~/.t3/userdata/statev2.sqlite`, read-only) and drives T3 through its `t3` command.
+- Tailscale on the server and on every device you use Crew from, with MagicDNS and HTTPS certificates turned on for the tailnet (Tailscale admin console → DNS). Crew has no login of its own: Tailscale is the lock.
+- For voice messages and calls: an ElevenLabs API key with text-to-speech and speech-to-text. Text chat works without it.
+- For the iPhone app: an invitation to the TestFlight build (or your own Apple developer account to build it yourself, see "iPhone app").
+
+## 1. Get the code and build the web app
+
+```sh
+git clone <this repository> ~/projects/crew
+cd ~/projects/crew
+npm ci
+npm run build
+```
+
+`npm run build` writes the web app to `web/dist`; the server serves it. Run it again after every update.
+
+## 2. Settings: `~/.config/crew/crew.env`
+
+```sh
+mkdir -p ~/.config/crew/keys
+chmod 700 ~/.config/crew ~/.config/crew/keys
+cp config/crew.env.example ~/.config/crew/crew.env
+```
+
+Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at start; a variable already set in the process environment wins over the file. The settings you will want:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `CREW_OWNER_NAME` | Your name. Agents see it in every message header (`[Alex · text · …]`) and in their rules. | `Owner` |
+| `CREW_TZ` | Your time zone for the time stamps agents see, e.g. `Europe/Berlin`. | `UTC` |
+| `CREW_HOST` | Address the server listens on. Keep `127.0.0.1` and reach Crew through `tailscale serve` (step 7). `0.0.0.0` only behind a firewall that lets in nothing but Tailscale. | `0.0.0.0` |
+| `CREW_PORT` | HTTP port. Check it is free: `ss -ltnp`. | `4830` |
+| `CREW_HOME` | Crew's data: the chat database, the agents' memory, the CLI token, the audio cache. Back it up. | `~/crew` |
+| `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
+| `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
+| `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
+| `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
+| `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
+| `T3_HOME` | T3 Code's data folder. | `~/.t3` |
+| `T3_BIN` | The `t3` binary. | the newest `~/.t3/runtime/versions/*/t3`, else `t3` on `PATH` |
+| `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
+
+Every other setting (models, timings, token limits) is in `docs/ARCHITECTURE.md`, section 3; the defaults are meant to stay.
+
+`~/.config/crew/` is your install: `crew.env`, `agents.json`, your agents' area files and `keys/`. Nothing in it is ever committed.
+
+## 3. Your agents: `~/.config/crew/agents.json`
+
+```sh
+cp config/agents.example.json ~/.config/crew/agents.json
+cp config/agent.example.md ~/.config/crew/my-project.md
+```
+
+One entry per super agent:
+
+```json
+[
+  { "id": "my-project", "name": "My Project", "projectRoot": "~/projects/my-project", "identity": "my-project.md", "worktrees": true }
+]
+```
+
+- `id`: lowercase letters, digits and dashes; never change it once the agent has a chat.
+- `name`: shown in the apps.
+- `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
+- `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew.
+- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder.
+- Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder) and `linkLaunched` (follow threads other threads launch in that project). See `docs/ARCHITECTURE.md`, section 3.
+
+Crew reads the file only at start: restart Crew after a change. Without the file Crew refuses to start and says where it looked.
+
+`profiles/andrei/` in this repository is a complete real example: six agents and their area files.
+
+### Rules every agent follows
+
+The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` (sub-agents). They belong to the code: they describe the `crew` command and the message headers, and they change with them, so do not fork them. They refer to the owner's global Claude Code rules in `~/.claude/CLAUDE.md`: write there what holds for all your agents, for example the language you write in, the server's name for links (`http://<server>:<port>`, never `localhost`) and how many CPUs and how much memory the agents share. The rules are written for an owner who writes in Russian and is called "he"; change your area files or your global rules where that does not fit.
+
+## 4. T3 Code
+
+- T3 runs as the same user, as its background service (`t3 up`, `t3 status`).
+- Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). After `t3 update`, restart Crew so it uses the new version.
+- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. In T3's `~/.t3/userdata/settings.json` it looks like this:
+
+  ```json
+  "providerInstances": { "claudeCrew": { "driver": "claudeAgent", "displayName": "Claude · Crew", "config": { "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } } }
+  ```
+
+## 5. The `crew` command
+
+Super agents talk to Crew through the `crew` command in their T3 threads. T3 threads have `~/.local/bin` on `PATH`:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf "$PWD/cli/crew.ts" ~/.local/bin/crew
+```
+
+`node` must be on `PATH` inside T3 threads as well. `crew --help` lists the commands. The command reads `~/.config/crew/crew.env` for `CREW_HOME` and `CREW_PORT`, so keep those in the file and not only in the service.
+
+## 6. Voice (ElevenLabs)
+
+```sh
+install -m 600 /dev/null ~/.config/crew/keys/elevenlabs.key
+nano ~/.config/crew/keys/elevenlabs.key
+```
+
+Put the key alone in that file. Never commit or print it. Without a key the apps show a banner and voice is off. `config/voices.json` is the voice catalogue (ElevenLabs voice ids); every agent gets its own voice, changeable in the web app.
+
+## 7. Run Crew as a service and reach it over Tailscale
+
+```sh
+mkdir -p ~/.config/systemd/user
+sed -e "s|/path/to/crew|$PWD|" -e "s|/path/to/node|$(readlink -f "$(command -v node)")|" deploy/crew.service > ~/.config/systemd/user/crew.service
+systemctl --user daemon-reload
+systemctl --user enable --now crew
+sudo loginctl enable-linger "$USER"
+journalctl --user -u crew -n 20
+```
+
+The log shows `crew: listening on http://127.0.0.1:4830 (…, 1 agents, owner Alex, settings /home/you/.config/crew/crew.env)`. A wrong setting stops the start with a one-line reason (`crew: cannot start: …`).
+
+HTTPS is needed for the microphone and notifications in the browser and for the iPhone app. `tailscale serve` gives the server a certificate on your tailnet; pick a port no other `tailscale serve` entry uses (`tailscale serve status`):
+
+```sh
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:4830
+```
+
+Crew is now at `https://<server>.<tailnet>.ts.net:8443` from your devices on the tailnet. Put that address into `CREW_ALLOWED_ORIGINS` and restart: `systemctl --user restart crew`.
+
+Checks:
+
+```sh
+curl -s http://127.0.0.1:4830/health
+crew devices
+```
+
+`/health` answers `{"ok":true,…}` with `t3.dbReadable` and `t3.cliOk` true. Open the web address, pick an agent and write to it: the first answer can take a minute while the agent's first T3 thread starts.
+
+## 8. iPhone app
+
+1. Install Tailscale on the iPhone and sign in to the same tailnet as the server.
+2. Install Crew from the TestFlight invitation.
+3. On first start the app asks for the server: `wss://<server>.<tailnet>.ts.net:8443/ws` (the same host and port as the web app, path `/ws`). It can be changed later in Settings.
+
+The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aiadevs.crew` (Crew's default `CREW_IOS_BUNDLE_ID`). Apple delivers pushes for an app only with a key of the team that signs it. So there are two ways to run it:
+
+- **Without push.** Leave the `CREW_APNS_*` settings empty. The app works while it is open: chats, voice messages, calls you start. No notifications, no badge, and an agent's call does not ring while the app is closed.
+- **With push.** The publisher of the TestFlight build creates an APNs key for you in their Apple developer account (Certificates, IDs & Profiles → Keys → +, Apple Push Notifications service) and gives you the `AuthKey_<KeyID>.p8` file, the Key ID and the Team ID; they can revoke that key at any time. Then, on the server:
+
+  ```sh
+  node --no-warnings scripts/install-apple-key.ts apns <KeyID> <path to the .p8 file>
+  ```
+
+  It checks the key and writes it to `~/.config/crew/keys/apns-AuthKey_<KeyID>.p8` (mode 600), printing only the path and a fingerprint. Delete the copy you received. Add to `crew.env`:
+
+  ```sh
+  CREW_APNS_KEY_FILE=~/.config/crew/keys/apns-AuthKey_<KeyID>.p8
+  CREW_APNS_KEY_ID=<KeyID>
+  CREW_APNS_TEAM_ID=<TeamID>
+  ```
+
+  Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer.
+
+Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
+
+## Updating
+
+```sh
+cd ~/projects/crew
+git pull
+npm ci
+npm run build
+systemctl --user restart crew
+```
+
+A restart ends a call in progress; agents keep their memory and their chats.
+
+## Development
+
+```sh
+npm run dev       # fake T3, fake voice, example agents, port 4831, data in .dev-home
+npm run dev:web   # Vite on top of it
+npm test
+npm run typecheck
+npm run test:e2e  # MOCK_PORT=<free port> when another run uses 4874
+```
+
+Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide.
