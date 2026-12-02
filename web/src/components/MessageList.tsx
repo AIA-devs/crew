@@ -5,6 +5,7 @@ import { callFromBody, type Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
 import { setReply } from "../reply.ts";
+import { messageTick, outgoingTick, type Tick as TickState } from "../ticks.ts";
 import { toast } from "../toast.ts";
 import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
@@ -14,6 +15,7 @@ import { AlertIcon, ChevronDownIcon, FileIcon, MicIcon, PhoneIcon, PhoneInIcon, 
 import { openImage } from "./Lightbox.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
+import { Tick } from "./Tick.tsx";
 
 const PHASE_WORD: Record<Phase, string> = { listening: "is listening", thinking: "is thinking", speaking: "is speaking" };
 
@@ -248,7 +250,7 @@ function Quote({ reply, agentName, onJump }: { reply: ReplyRef; agentName: strin
   );
 }
 
-function TextBubble({ message, agentName, enter, onJump }: { message: Message; agentName: string; enter: string; onJump: (id: number) => void }) {
+function TextBubble({ message, agentName, tick, enter, onJump }: { message: Message; agentName: string; tick: TickState | null; enter: string; onJump: (id: number) => void }) {
   const b = (message.body ?? { text: "" }) as TextBody;
   const mine = message.role === "andrei";
   const voice = b.via === "voice";
@@ -277,7 +279,17 @@ function TextBubble({ message, agentName, enter, onJump }: { message: Message; a
         {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
         {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
         <Attachments list={atts} />
-        {mine ? (b.text || voice) && <div className={cls("plain", voice && "voice-text")}>{voice ? `«${b.text}»` : b.text}</div> : (b.text || atts.length === 0) && <Markdown text={b.text ?? ""} />}
+        {mine ? (
+          (b.text || voice) && (
+            <div className={cls("plain", voice && "voice-text", tick && "has-tick")}>
+              {voice ? `«${b.text}»` : b.text}
+              {tick && <Tick state={tick} />}
+            </div>
+          )
+        ) : (
+          (b.text || atts.length === 0) && <Markdown text={b.text ?? ""} />
+        )}
+        {tick && !(b.text || voice) && <Tick state={tick} className={mediaOnly ? "is-over" : "is-own-line"} />}
         <time className="meta sr-only" dateTime={message.createdAt}>
           {clock(message.createdAt)}
         </time>
@@ -286,20 +298,28 @@ function TextBubble({ message, agentName, enter, onJump }: { message: Message; a
   );
 }
 
-function pendingStatus(item: Outgoing, online: boolean): string {
-  if (item.ackedAt !== null) return item.kind === "voice" ? "recognizing…" : "delivered";
+function pendingStatus(item: Outgoing, online: boolean): string | null {
+  if (item.ackedAt !== null) return item.kind === "voice" ? "recognizing…" : null;
   if (item.sentAt === null && !online) return "waiting for connection…";
-  return "sending…";
+  return item.kind === "voice" ? "sending…" : null;
 }
 
 function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { item: Outgoing; agentName: string; online: boolean; onRetry: (clientId: string) => void; onJump: (id: number) => void; enter: string }) {
+  const text = item.kind !== "voice" ? item.text : "";
+  const tick = item.failed ? null : outgoingTick(item);
+  const status = item.failed ? null : pendingStatus(item, online);
   return (
     <div className={cls("row row-me", enter)} data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
       <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice", !!item.attachments?.length && "has-atts")}>
         {item.replyTo && <Quote reply={item.replyTo} agentName={agentName} onJump={onJump} />}
         {item.kind === "voice" && <VoiceHead seed={item.clientId} label="Voice" />}
         <Attachments list={item.attachments ?? []} />
-        {item.kind !== "voice" && item.text && <div className="plain">{item.text}</div>}
+        {text && (
+          <div className={cls("plain", tick && !status && "has-tick")}>
+            {text}
+            {tick && !status && <Tick state={tick} />}
+          </div>
+        )}
         {item.failed ? (
           <span className="meta meta-failed" role="alert">
             {item.error ? `not delivered: ${item.error}` : "not delivered"} ·{" "}
@@ -307,8 +327,13 @@ function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { it
               Retry
             </button>
           </span>
+        ) : status ? (
+          <span className="meta has-tick">
+            {status}
+            {tick && <Tick state={tick} />}
+          </span>
         ) : (
-          <span className="meta">{pendingStatus(item, online)}</span>
+          !text && tick && <Tick state={tick} className="is-own-line" />
         )}
       </div>
     </div>
@@ -616,6 +641,7 @@ export function MessageList({
             message={m}
             agentName={agent.name}
             pending={cardPending(m.body?.questionId)}
+            tick={messageTick(m, agent)}
             online={online}
             onAnswer={(v) => onAnswer(m.body.questionId, v)}
             onVoice={(data, mime) => onVoiceAnswer(m.body.questionId, data, mime)}
@@ -634,7 +660,7 @@ export function MessageList({
       const c = fromBody ? (calls[fromBody.id] ?? fromBody) : null;
       if (c) items.push(<CallRow key={m.id} message={m} call={c} agentName={agent.name} phase={session?.callId === c.id ? phase : undefined} now={now} enter={enter(key)} />);
     } else {
-      items.push(<TextBubble key={m.id} message={m} agentName={agent.name} enter={enter(key, quiet)} onJump={jumpTo} />);
+      items.push(<TextBubble key={m.id} message={m} agentName={agent.name} tick={messageTick(m, agent)} enter={enter(key, quiet)} onJump={jumpTo} />);
     }
   }
   for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} agentName={agent.name} online={online} onRetry={onRetry} onJump={jumpTo} enter={enter(`p${p.clientId}`)} />);

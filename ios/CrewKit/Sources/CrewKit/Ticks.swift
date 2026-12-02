@@ -6,13 +6,6 @@ public enum TickState: String, Hashable, Sendable, CaseIterable {
     case sent
     case delivered
     case read
-
-    public var shownInBubble: TickState? {
-        switch self {
-        case .pending, .notDelivered: return self
-        case .sent, .delivered, .read: return nil
-        }
-    }
 }
 
 public enum Ticks {

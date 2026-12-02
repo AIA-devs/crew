@@ -459,7 +459,7 @@ struct ChatTextBubble: View {
             reply: message.replyTo,
             attachments: message.attachments,
             time: TimeText.clock(message.createdDate),
-            tick: mine ? model.state.tick(for: message)?.shownInBubble : nil,
+            tick: mine ? model.state.tick(for: message) : nil,
             seed: String(message.id)
         )
     }
@@ -552,7 +552,7 @@ struct PendingBubble: View {
             reply: item.replyTo,
             attachments: item.attachments,
             time: TimeText.clock(item.createdAt),
-            tick: item.tick.shownInBubble,
+            tick: item.tick,
             seed: item.clientId
         )
     }
