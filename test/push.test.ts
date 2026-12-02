@@ -136,11 +136,17 @@ describe("push policy (pure)", () => {
     const question = messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship it on Friday?", status: "open", options: [] } }), "Alpha");
     assert.ok(question && question.type === "alert");
     assert.deepEqual(question.payload, {
-      aps: { alert: { title: "Alpha", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION" },
+      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION" },
       agentId: "alpha",
       messageId: 11,
       questionId: "q11",
     });
+    const urgent = messageAlert(msg({ id: 12, kind: "question", body: { questionId: "q12", task: "Доступ подрядчика к проду", question: "Отозвать сейчас?", status: "open", urgent: true, options: [] } }), "Alpha");
+    assert.ok(urgent && urgent.type === "alert");
+    assert.equal(urgent.payload.aps.alert.subtitle, "Urgent · Доступ подрядчика к проду");
+    const bare = messageAlert(msg({ id: 13, kind: "question", body: { questionId: "q13", question: "Ок?", status: "open", options: [] } }), "Alpha");
+    assert.ok(bare && bare.type === "alert");
+    assert.equal(bare.payload.aps.alert.subtitle, "Question");
     assert.equal(messageAlert(msg({ body: { text: "в звонке", via: "call" } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ body: { text: "Missed call. Reason: x", via: "event", urgent: true } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ role: "andrei", body: { text: "hi", via: "text" } }), "Alpha"), null);
@@ -491,7 +497,7 @@ describe("push to the iPhone app", () => {
     const question = app.actions.ask("alpha", { task: "Release", question: "Ship it on Friday?", recommendation: "Yes", options: ["Yes", "No"] });
     await waitFor(() => apns.seen.length === 1);
     assert.deepEqual(apns.seen[0]!.body, {
-      aps: { alert: { title: "Alpha", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION", badge: 1 },
+      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION", badge: 1 },
       agentId: "alpha",
       messageId: question.id,
       questionId: question.body.questionId,

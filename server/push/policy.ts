@@ -17,7 +17,7 @@ export type ClientState = { kind: ClientKind; heardAt: number; presence: Presenc
 export type Looker = { kind: ClientKind; agentId: string | null; ageMs: number };
 
 export type AlertPayload = {
-  aps: { alert: { title: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
+  aps: { alert: { title: string; subtitle?: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
   agentId: string;
   messageId: number | null;
   questionId?: string;
@@ -73,13 +73,16 @@ export function messageAlert(message: Message, agentName: string): PushPlan | nu
   if (message.kind === "question") {
     const questionId = String(message.body?.questionId ?? "");
     const question = preview(String(message.body?.question ?? "")) || preview(String(message.body?.task ?? ""));
+    const task = preview(String(message.body?.task ?? ""), 60);
+    const tag = message.body?.urgent === true ? "Urgent" : "Question";
+    const subtitle = task ? `${tag} · ${task}` : tag;
     return {
       type: "alert",
       purpose: "question",
       agentId: message.agentId,
       collapseId: null,
       suppressible: true,
-      payload: { aps: { alert: { title: agentName, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId },
+      payload: { aps: { alert: { title: agentName, subtitle, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId },
     };
   }
   if (message.kind === "secret") {
