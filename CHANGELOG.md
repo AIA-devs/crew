@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (9) - 2026-12-02
+
 ### Web and iPhone
 
 - Fixed: the "Waiting for you" row now stays at the top of the chats list on the iPhone and on a phone-sized web page also when nothing waits, so it is always easy to find.
