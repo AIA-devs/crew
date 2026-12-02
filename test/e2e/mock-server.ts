@@ -5,7 +5,29 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
-type AgentView = { id: string; name: string; status: string; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
+type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+type AgentActivity = { kind: "thinking" | "agents" | "web" | "memory" | "tools"; at: string };
+type AgentView = {
+  id: string;
+  name: string;
+  status: string;
+  unread: number;
+  openQuestions: number;
+  attention: number;
+  contextTokens: number | null;
+  model: string;
+  voiceId: string | null;
+  link: string | null;
+  subagents: SubView[];
+  projectName: string;
+  alias: string | null;
+  persona: string | null;
+  activity: AgentActivity | null;
+  agenda: AgendaItem[];
+  pinnedAt: string | null;
+  lastMessageAt: string | null;
+};
+type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
@@ -89,6 +111,8 @@ let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
 let previewLog: string[] = [];
 let speechRate = 1.5;
+let sleep: Sleep = null;
+let agendaSeq = 0;
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -125,6 +149,8 @@ function reset(): void {
   stale = { ids: [], until: 0 };
   previewLog = [];
   speechRate = 1.5;
+  sleep = null;
+  agendaSeq = 0;
   messages = [];
   calls = new Map();
   frames = [];
@@ -140,6 +166,7 @@ function reset(): void {
       model: "claude-opus-5-5",
       voiceId: "v-river",
       link: `${T3}/rvn-main`,
+      ...profile("rvn", "RVN"),
       subagents: [
         { id: "t-rvn-1", title: "Миграция отчётов на новый API", state: "active", runStatus: "running", activity: "Прогоняю тесты отчётов после переноса эндпоинтов", activityAt: ago(3), link: `${T3}/t-rvn-1`, branch: "crew/rvn/reports-a1b2" },
         { id: "t-rvn-2", title: "Письмо клиенту по счёту", state: "active", runStatus: "completed", activity: "Черновик готов, жду решения супер-агента", activityAt: ago(26), link: `${T3}/t-rvn-2`, branch: null },
@@ -158,14 +185,15 @@ function reset(): void {
       model: "claude-opus-5-5",
       voiceId: "v-artem",
       link: `${T3}/hb-main`,
+      ...profile("heartbit", "HeartBit"),
       subagents: [
         { id: "t-hb-1", title: "Экран онбординга", state: "active", runStatus: "running", activity: "Собираю экран выбора целей, осталось два состояния", activityAt: ago(1), link: `${T3}/t-hb-1`, branch: "crew/heartbit/onboarding-x9k2" },
         { id: "t-hb-2", title: "Пуш-уведомления iOS", state: "active", runStatus: "failed", activity: "Сборка упала: нет профиля подписи", activityAt: ago(42), link: `${T3}/t-hb-2`, branch: "crew/heartbit/push-77aa" },
         { id: "mcp:launch:hb-12", title: "hb-12 · Экран тарифов", state: "active", runStatus: "completed", activity: "Спек готов, жду ок на два вопроса", activityAt: ago(12), link: `${T3}/mcp%3Alaunch%3Ahb-12`, branch: null, task: "hb-12", linked: true }
       ]
     },
-    { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", voiceId: "v-kari", link: `${T3}/recapp-main`, subagents: [] },
-    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", voiceId: "v-marina", link: null, subagents: [] }
+    { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", voiceId: "v-kari", link: `${T3}/recapp-main`, ...profile("recapp", "RECAPP"), subagents: [] },
+    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", voiceId: "v-marina", link: null, ...profile("life", "Жизнь"), subagents: [] }
   ];
 
   msg("rvn", "system", "notice", { text: "Context refreshed from memory" }, 26 * 60);
@@ -258,6 +286,33 @@ function reset(): void {
   msg("heartbit", "agent", "text", { text: "Ок, позже. Продолжаю с пустым состоянием.", via: "text" }, 29);
 
   msg("life", "system", "notice", { text: "Refreshing memory, back in a minute" }, 2);
+
+  for (const a of agents) a.lastMessageAt = lastMessageAt(a.id);
+}
+
+function lastMessageAt(agentId: string): string | null {
+  let at: string | null = null;
+  for (const m of messages) if (m.agentId === agentId && (m.role === "andrei" || m.role === "agent") && (at === null || m.createdAt > at)) at = m.createdAt;
+  return at;
+}
+
+function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "pinnedAt" | "lastMessageAt"> {
+  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], pinnedAt: null, lastMessageAt: null, ...extra };
+}
+
+function sortedAgents(): AgentView[] {
+  const order = new Map(agents.map((a, i) => [a.id, i]));
+  return agents.slice().sort((a, b) => {
+    if (a.pinnedAt || b.pinnedAt) {
+      if (!a.pinnedAt) return 1;
+      if (!b.pinnedAt) return -1;
+      if (a.pinnedAt !== b.pinnedAt) return a.pinnedAt < b.pinnedAt ? 1 : -1;
+    }
+    const x = a.lastMessageAt ?? "";
+    const y = b.lastMessageAt ?? "";
+    if (x !== y) return x < y ? 1 : -1;
+    return (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
+  });
 }
 
 reset();
@@ -275,7 +330,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents, messages: byAgent, speechRate };
+  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -304,7 +359,14 @@ function post(agentId: string, role: Message["role"], kind: Message["kind"], bod
   const m: Message = { id: ++seq, agentId, role, kind, body, createdAt: new Date().toISOString(), topic: null };
   messages.push(m);
   broadcast({ t: "message", message: m });
+  if ((role === "andrei" || role === "agent") && agentById(agentId)) updateAgent(agentId, { lastMessageAt: m.createdAt });
+  if (role === "andrei" && sleep && m.createdAt > sleep.since) setSleep(null, "andrei-input");
   return m;
+}
+
+function setSleep(next: Sleep, _why: string): void {
+  sleep = next;
+  broadcast({ t: "sleep", sleep });
 }
 
 function replyRef(agentId: string, raw: unknown): object | undefined {
@@ -452,6 +514,39 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       }
       if (agent.voiceId === voiceId) return;
       updateAgent(agentId, { voiceId });
+      return;
+    }
+    case "agent.profile": {
+      const agent = agentById(agentId);
+      if (!agent) return;
+      const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+      const alias = clean(frame.alias);
+      const persona = clean(frame.persona);
+      if ((alias?.length ?? 0) > 32 || (persona?.length ?? 0) > 1500) {
+        post(agentId, "system", "notice", { text: "Name up to 32 characters, character up to 1500." });
+        return;
+      }
+      if (alias === agent.alias && persona === agent.persona) return;
+      updateAgent(agentId, { alias, persona, name: alias ?? agent.projectName });
+      return;
+    }
+    case "agenda.done": {
+      const agent = agentById(agentId);
+      if (!agent || !agent.agenda.some((i) => i.id === frame.itemId)) return;
+      updateAgent(agentId, { agenda: agent.agenda.filter((i) => i.id !== frame.itemId) });
+      return;
+    }
+    case "agent.pin": {
+      const agent = agentById(agentId);
+      if (!agent || typeof frame.pinned !== "boolean") return;
+      updateAgent(agentId, { pinnedAt: frame.pinned ? new Date().toISOString() : null });
+      return;
+    }
+    case "sleep.set": {
+      if (typeof frame.on !== "boolean") return;
+      if (frame.on && !sleep) setSleep({ since: new Date().toISOString(), by: null }, "andrei");
+      else if (!frame.on && sleep) setSleep(null, "andrei");
+      else broadcast({ t: "sleep", sleep });
       return;
     }
     case "settings.speechRate": {
@@ -652,6 +747,17 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/agent":
       updateAgent(String(body.id), body);
       return json(res, 200, agentById(String(body.id)) ?? null);
+    case "/__mock/agenda": {
+      const a = agentById(String(body.agentId));
+      if (!a) return json(res, 404, { error: "no agent" });
+      const now = new Date().toISOString();
+      const item: AgendaItem = { id: `a${++agendaSeq}`, text: String(body.text ?? ""), task: body.task ? String(body.task) : null, createdAt: body.createdAt ?? now, updatedAt: now };
+      updateAgent(a.id, { agenda: [...a.agenda, item] });
+      return json(res, 200, item);
+    }
+    case "/__mock/sleep":
+      setSleep(body.on ? { since: body.since ?? new Date().toISOString(), by: body.by ?? null } : null, "mock");
+      return json(res, 200, { sleep });
     case "/__mock/broadcast":
       broadcast(body);
       return json(res, 200, { ok: true });

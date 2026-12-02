@@ -707,3 +707,75 @@ Token cleanup: a response `410`, or reason `BadDeviceToken`, `Unregistered` or `
 - Test push (`crew push-test`, section 9): an alert to every device that gets pushes and has an APNs token, sent at once and never suppressed by presence, priority 10, expires in 24 h, payload `{ aps: { alert: { title: "Crew", body }, sound: "default", badge }, test: true }` (no agent, no category), the same badge bookkeeping and token cleanup as any alert.
 
 Log: every send is an `events` row of kind `push` with the agent id (none for badge-only and test pushes) and `detail: { purpose: "message" | "question" | "missed-call" | "ring" | "badge" | "test", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.
+
+## 17. Added 2026-12-02 (Andrei's call at 04:11–04:30): names and characters, activity, the list to discuss, sleep mode, pinned chats, the background model
+
+Every feature here exists on the web page and in the iPhone app (Andrei's rule, 2026-12-02). This section is the contract for both clients; the details of the server side are in the sections it names.
+
+### 17.1 AgentView: new fields
+
+```ts
+type AgentActivity = { kind: "thinking" | "agents" | "web" | "memory" | "tools"; at: string };
+type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+type AgentView = {
+  …the fields of section 13…,
+  name: string;              // the display name: the alias when Andrei set one, else the configured name
+  projectName: string;       // the configured name from config/agents.json («Claude Workers»), never changes
+  alias: string | null;      // the name Andrei gave the agent («Кеша»), null when none
+  persona: string | null;    // the character Andrei gave the agent, free text, null when none
+  activity: AgentActivity | null; // what the agent's own turn is doing right now; null when its own thread is not running
+  agenda: AgendaItem[];      // what is ready and waits to be discussed with Andrei, oldest first
+  pinnedAt: string | null;   // when Andrei pinned this chat; null = not pinned
+  lastMessageAt: string | null; // createdAt of the agent's newest message from Andrei or the agent (any kind), null when none
+};
+```
+
+- Clients show `name` everywhere a name is shown (list, chat header, call screen, notifications); Crew's pushes and notices use it too. `projectName` is shown as a secondary line where the name and character are edited.
+- `activity.kind`, with the labels the web uses: `thinking` «Thinking» (reasoning or writing its answer, or nothing recorded yet), `agents` «Messaging sub-agents» (`crew sub …`, `crew bg`, T3 thread tools, native sub-agents), `web` «Searching the web» (web search or fetch), `memory` «Checking notes» (reading or writing its memory folder, `crew recall`, `crew status`, `crew agenda`), `tools` «Running a command» (any other command or tool). `at` is when that step started. While the agent is `working` because of its own turn, the chat shows the label next to the typing dots and in the header status, and the call screen shows it in the phase pill while the phase is `thinking`. A `working` agent whose own thread is idle (only sub-agents work) has `activity: null`.
+- `agenda`: the agent keeps it itself (17.3); Andrei can remove an item (17.2). Item ids are `a<number>`.
+- Order of the agent list (both clients): pinned agents first, newest `pinnedAt` first; then the others by `lastMessageAt`, newest first, agents with none last; ties keep the order of `config/agents.json`. The snapshot's `agents` already come in this order; after an `agent` frame the client sorts again.
+
+### 17.2 WebSocket frames
+
+Server → client:
+
+- The snapshot carries `sleep: { since: string; by: string | null } | null` (`by`: the id of the agent that turned it on, `null` when Andrei did).
+- `{ t: "sleep", sleep: { since, by } | null }`: sleep mode changed; sent to every client, the sender included.
+
+Client → server (no `clientId`, no ack; a malformed frame is ignored and logged as `ws-rejected`; the confirmation is the broadcast named):
+
+- `{ t: "agent.profile", agentId, alias: string | null, persona: string | null }`: sets both at once. Trimmed; empty means `null`; `alias` at most 32 characters, `persona` at most 1500 characters (longer text is refused: nothing changes and the notice "Name up to 32 characters, character up to 1500." is posted in that agent's chat). Confirmation: `{ t: "agent" }` with the new `name`, `alias`, `persona`. Nothing changes and nothing is broadcast when both are the same as before.
+- `{ t: "agenda.done", agentId, itemId }`: Andrei removes an item from the list himself. Confirmation: the `agent` frame without it. An unknown or already removed item changes nothing.
+- `{ t: "sleep.set", on: boolean }`: Andrei turns sleep mode on or off by hand. Confirmation: the `sleep` frame (also when nothing changed).
+- `{ t: "agent.pin", agentId, pinned: boolean }`: pin or unpin the chat. Confirmation: the `agent` frame with `pinnedAt`.
+
+### 17.3 Server behaviour
+
+- **Name and character.** Stored in `agents.alias` and `agents.persona`. The agent's rules (`RULES.md`, section 8.6) use the display name for `{{name}}`, add the line "Andrei named you <alias>; your area is <projectName>." after the title when an alias is set, and end with "## Your character (set by Andrei)" and the text when a persona is set: it colours how the agent speaks and writes, never the rules. On every change Crew re-renders `RULES.md` and queues the event `[Crew · profile · <time>]` for the agent (source `profile`, held and batched like other events, section 8.5) with the new name and character and "Take them on from now on. Reply (silent)."; event `agent-profile`.
+- **Activity.** On every poll, for an agent whose current thread has an active run, the newest turn item of that run (T3 `orchestration_v2_projection_turn_items`, by `run_id` and `ordinal`) gives the kind: `web_search`, or a tool named `WebSearch`/`WebFetch` → `web`; a command whose text runs `crew sub` or `crew bg`, a T3 thread tool (`mcp__t3-code__t3_thread_*`, `delegate_task`), `Agent`, `SendMessage`, or an item of type `subagent` → `agents`; a command, file change or file tool that touches the agent's memory folder, or runs `crew recall`, `crew status` or `crew agenda` → `memory`; any other command, file change or tool → `tools`; reasoning, assistant text or no item → `thinking`.
+- **The list to discuss (agenda).** Table `agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT)`; open items have `done_at` NULL. The agent adds an item when something is ready and waits to be discussed with Andrei, and removes it once discussed or no longer needed (`crew agenda`, section 9 below). Text: one line, at most 160 characters. An `add` with the `--task` of an open item replaces that item's text (one item per task). Andrei's removal sets `done_by = "andrei"`; the agent is not told (its next context shows the list as it is). Every new context carries the section "## To discuss with Andrei (your list in Crew)" with one line per open item: `a12 · task · text`.
+- **Sleep mode.** Crew-wide (Andrei sleeps, not an agent), stored in `settings` under `sleep` as `{ since, by }`. On: an agent runs `crew sleep on` when Andrei says he is going to sleep or leaving for the night («всё, я спать», «спокойной ночи»), or Andrei turns it on in a client. Off: Andrei turns it off in a client, an agent runs `crew sleep off`, or the first input from Andrei after `since` reaches Crew: a text, a voice message, a card answer, a call he starts, or a message he types into an agent's T3 thread. His words in a call an agent rang him with do not turn it off. Events `sleep-on`, `sleep-off` with what did it. While on: message and card alerts to the iPhone have no `sound` and carry `"interruption-level": "passive"` (they arrive quietly, with the badge); missed-call alerts and VoIP rings are unchanged; the web page plays no chime and shows browser notifications with `silent: true`. `crew status` shows `sleep: on since <time>` and a new context carries the line "Andrei is asleep since <time> (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning."
+- **Pinned chats.** `agents.pinned_at`. `lastMessageAt` is the newest `created_at` among the agent's messages with role `andrei` or `agent`.
+- **Background model.** `crew bg` jobs start on `CREW_BG_MODEL` (default `claude-sonnet-5-5`) at effort `CREW_BG_EFFORT` (default `low`) instead of Opus at `xhigh`: they are look-ups and simple commands. `crew bg --model sonnet|haiku|opus|fable` picks another one for a job (Opus and Fable at effort `medium`). `crew sub start` is unchanged.
+
+### 17.4 The `crew` CLI (section 9)
+
+| Command | What it does |
+|---|---|
+| `crew agenda add [--task <slug>] <text>` / `-` | Adds an item to this agent's list to discuss; prints `a12 added` (`a12 updated` when an open item with that task existed). Refused: empty text, more than 160 characters. |
+| `crew agenda done <id> [<id>…]` | Removes items once discussed or no longer needed; prints `a12 done` per id (`a12 was already removed`, or a one-line error for an unknown id). |
+| `crew agenda list` | `a12 · <task or -> · <text> · since <time>` per open item, or `(empty)`. |
+| `crew sleep on` / `crew sleep off` | Turns Crew's sleep mode on or off; prints `sleep on since <time>` / `sleep off`. |
+| `crew bg [--model sonnet\|haiku\|opus\|fable] <text>` | As before, on the background model (17.3). |
+
+### 17.5 Where the web page shows it (section 14)
+
+- Panels: the left and right panels have no collapse buttons any more; their inner edge is dragged to change the width (left 240–480 px, dragged below 180 px it becomes the avatar rail and dragged out of the rail it opens again; right 280–560 px). A double click on the edge restores the default width; the edge is a focusable separator that the arrow keys move. Widths are kept per browser in `crew.ui` (`leftWidth`, `rightWidth`). The right panel is still shown or hidden from the chat header.
+- The right panel scrolls as one column below its header: "To discuss" (when the list is not empty: each item with its age and a remove button), the sub-agents, "Completed", then the name and character card, the voice card and the model card. The phone's agent page has the same sections in the same order, plus a Pin tile next to Call.
+- The name and character card shows the display name, the project name under it when an alias is set, and the character (or "No character set"); "Edit" opens a form with Name (placeholder: the project name) and Character, Save and Cancel; Save sends `agent.profile`.
+- Pins: a right click on an agent row (a long press on the phone) opens "Pin to top" / "Unpin"; a pinned row shows a small pin.
+- Sleep mode: a switch in the settings menu; while on, a moon pill «Sleep mode» in the left panel's footer (a moon in the rail; at the top of the phone list) that turns it off when clicked.
+
+### 17.6 What the iPhone app adds
+
+Read 17.1–17.3. The app: shows `name` (and `projectName` on the agent page); sorts the list as in 17.1; shows `activity` as a label in the chat (typing row and header) and on the call screen while thinking; shows `agenda` on the agent page with a remove action (`agenda.done`), and the item count on the chat header or the agent page entry; edits the name and character (`agent.profile`); pins and unpins chats (`agent.pin`, a swipe or long-press action) and marks pinned rows; shows sleep mode (snapshot `sleep`, frame `sleep`) with a switch (`sleep.set`) and a visible indicator while on. Push needs no change in the app: quiet alerts arrive with `interruption-level: passive`.
