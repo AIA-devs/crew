@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { JUST_LEFT_MS, type JustLeftMode, parseJustLeft } from "./push/policy.ts";
-import { DEFAULT_PR_QUERY } from "./prs.ts";
+import { DEFAULT_PR_QUERY, DEFAULT_PR_SKIP } from "./prs.ts";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -47,6 +47,7 @@ export type Config = {
   bgModel: string;
   bgEffort: string;
   prQuery: string | null;
+  prSkipAuthors: string[];
   prPollMs: number;
   keepWarmMs: number;
   turnHoldMs: number;
@@ -223,6 +224,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     prQuery: prQuery(env.CREW_PR_QUERY, env.CREW_T3 === "fake"),
     prPollMs: Math.max(60_000, int(env.CREW_PR_POLL_MS, 300000)),
+    prSkipAuthors: env.CREW_PR_SKIP_AUTHORS === undefined ? [...DEFAULT_PR_SKIP] : list(env.CREW_PR_SKIP_AUTHORS),
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     turnHoldMs: int(env.CREW_TURN_HOLD_MS, 600000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),

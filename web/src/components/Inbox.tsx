@@ -63,7 +63,7 @@ function PrCard({ pr, agentId, agent, actions }: { pr: PullRequest; agentId: str
           ) : (
             <span className="inbox-pr-title">{pr.title}</span>
           )}
-          <span className="inbox-pr-ref">{ref}</span>
+          <span className="inbox-pr-ref">{pr.author ? `${ref} · by ${pr.author}` : ref}</span>
         </span>
       </div>
       {chips.length > 0 && (

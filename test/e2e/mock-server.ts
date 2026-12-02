@@ -42,7 +42,7 @@ type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutra
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
-type PullRequest = { repo: string; number: number; title: string; url: string; createdAt: string; updatedAt: string; review: "approved" | "changes_requested" | "review_required" | null; checks: "passing" | "failing" | "running" | null; conflicts: boolean };
+type PullRequest = { repo: string; number: number; title: string; url: string; createdAt: string; updatedAt: string; review: "approved" | "changes_requested" | "review_required" | null; checks: "passing" | "failing" | "running" | null; conflicts: boolean; author: string | null };
 type OpenPr = { agentId: string | null; pr: PullRequest };
 type InboxItem = { id: string; agentId: string | null; kind: "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string }; pr?: PullRequest };
 type Prompt = { id: string; agentId: string; text: string; kind: string; link: string; at: string };
@@ -576,7 +576,7 @@ function rank(item: InboxItem): number {
 }
 
 function samplePrs(): OpenPr[] {
-  const pr = (repo: string, number: number, title: string, hoursAgo: number, review: PullRequest["review"], checks: PullRequest["checks"], conflicts: boolean): PullRequest => ({
+  const pr = (repo: string, number: number, title: string, hoursAgo: number, review: PullRequest["review"], checks: PullRequest["checks"], conflicts: boolean, author: string | null = null): PullRequest => ({
     repo,
     number,
     title,
@@ -585,10 +585,11 @@ function samplePrs(): OpenPr[] {
     updatedAt: ago(Math.max(1, hoursAgo * 30)),
     review,
     checks,
-    conflicts
+    conflicts,
+    author
   });
   return [
-    { agentId: "rvn", pr: pr("acme/reports-api", 42, "Move the November export to the new reports API", 50, "approved", "passing", false) },
+    { agentId: "rvn", pr: pr("acme/reports-api", 42, "Move the November export to the new reports API", 50, "approved", "passing", false, "pipeline-bot") },
     { agentId: "heartbit", pr: pr("acme/heartbit-ios", 118, "Goal picker onboarding screen with the empty and error states", 5, "changes_requested", "failing", true) },
     { agentId: null, pr: pr("acme/infra", 7, "Run CI on Node 22", 26, "review_required", "running", false) }
   ];
@@ -609,7 +610,8 @@ function openPr(raw: any): OpenPr | null {
       updatedAt: createdAt,
       review: raw.review ?? null,
       checks: raw.checks ?? null,
-      conflicts: raw.conflicts === true
+      conflicts: raw.conflicts === true,
+      author: typeof raw.author === "string" ? raw.author : null
     }
   };
 }

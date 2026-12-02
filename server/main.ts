@@ -316,6 +316,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
   const pullRequests = new PullRequests({
     query: cfg.prQuery,
+    skipAuthors: cfg.prSkipAuthors,
     pollMs: cfg.prPollMs,
     agents: () => agents.list.map((agent) => ({ id: agent.id, projectRoot: agent.projectRoot })),
     onChange: () => supervisor?.scheduleInbox(),

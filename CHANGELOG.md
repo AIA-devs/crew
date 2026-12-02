@@ -16,7 +16,7 @@ How to keep it:
 
 ### Web and iPhone
 
-- "Waiting for you" also lists your open pull requests across all your projects, with their review and checks state and a button to open them on GitHub.
+- "Waiting for you" also lists the open pull requests that wait for you: yours, the ones your pipelines' bots opened in your agents' repositories, and the ones that ask for your review, with their review and checks state and a button to open them on GitHub.
 
 ### Server and agents
 

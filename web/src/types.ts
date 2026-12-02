@@ -159,6 +159,7 @@ export type PullRequest = {
   review: "approved" | "changes_requested" | "review_required" | null;
   checks: "passing" | "failing" | "running" | null;
   conflicts: boolean;
+  author?: string | null;
 };
 
 export type InboxItem = {

@@ -35,6 +35,8 @@ final class InboxPullRequestTests: XCTestCase {
 
         XCTAssertNil(items[3].agentId)
         XCTAssertEqual(items[3].pr?.repo, "acme/website")
+        XCTAssertEqual(items[3].pr?.author, "pipeline-bot")
+        XCTAssertEqual(items[3].pr?.line, "acme/website #7 · by pipeline-bot")
         XCTAssertNil(items[3].pr?.review)
         XCTAssertNil(items[3].pr?.checks)
         XCTAssertEqual(items[3].pr?.chips, [])

@@ -31,7 +31,7 @@
       "kind": "pr",
       "urgent": false,
       "at": "2026-12-01T08:00:00.000Z",
-      "pr": { "repo": "acme/website", "number": 7, "title": "Fix the footer links", "url": "https://github.com/acme/website/pull/7", "createdAt": "2026-12-01T08:00:00.000Z", "updatedAt": "2026-12-01T08:00:00.000Z", "review": null, "checks": null, "conflicts": false }
+      "pr": { "repo": "acme/website", "author": "pipeline-bot", "number": 7, "title": "Fix the footer links", "url": "https://github.com/acme/website/pull/7", "createdAt": "2026-12-01T08:00:00.000Z", "updatedAt": "2026-12-01T08:00:00.000Z", "review": null, "checks": null, "conflicts": false }
     },
     {
       "id": "a3",

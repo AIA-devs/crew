@@ -215,7 +215,7 @@ test.describe("pull requests on the desktop", () => {
     await expect(title).toHaveAttribute("href", "https://github.com/acme/reports-api/pull/42");
     await expect(title).toHaveAttribute("target", "_blank");
     await expect(title).toHaveAttribute("rel", /noopener/);
-    await expect(rvn.locator(".inbox-pr-ref")).toHaveText("acme/reports-api #42");
+    await expect(rvn.locator(".inbox-pr-ref")).toHaveText("acme/reports-api #42 · by pipeline-bot");
     await expect(rvn.locator(".inbox-chip")).toHaveText(["Approved", "Checks passing"]);
     await expect(rvn.locator(".inbox-chip").first()).toHaveClass(/tone-green/);
     const github = rvn.getByRole("link", { name: "Open acme/reports-api #42 on GitHub" });

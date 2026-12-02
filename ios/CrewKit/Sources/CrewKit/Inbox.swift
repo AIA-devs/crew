@@ -43,8 +43,9 @@ public struct InboxPullRequest: Codable, Hashable, Sendable {
     public var review: String?
     public var checks: String?
     public var conflicts: Bool
+    public var author: String?
 
-    public init(repo: String, number: Int, title: String, url: String = "", createdAt: String = "", updatedAt: String = "", review: String? = nil, checks: String? = nil, conflicts: Bool = false) {
+    public init(repo: String, number: Int, title: String, url: String = "", createdAt: String = "", updatedAt: String = "", review: String? = nil, checks: String? = nil, conflicts: Bool = false, author: String? = nil) {
         self.repo = repo
         self.number = number
         self.title = title
@@ -54,10 +55,13 @@ public struct InboxPullRequest: Codable, Hashable, Sendable {
         self.review = review
         self.checks = checks
         self.conflicts = conflicts
+        self.author = author
     }
 
     public var line: String {
-        number > 0 ? "\(repo) #\(number)" : repo
+        let ref: String = number > 0 ? "\(repo) #\(number)" : repo
+        guard let author, !author.isEmpty else { return ref }
+        return "\(ref) · by \(author)"
     }
 
     public var link: URL? { AgentPanelModel.safeURL(url) }
@@ -81,7 +85,7 @@ public struct InboxPullRequest: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case repo, number, title, url, createdAt, updatedAt, review, checks, conflicts
+        case repo, number, title, url, createdAt, updatedAt, review, checks, conflicts, author
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,6 +99,7 @@ public struct InboxPullRequest: Codable, Hashable, Sendable {
         review = c.lenient(String.self, .review)
         checks = c.lenient(String.self, .checks)
         conflicts = c.lenient(Bool.self, .conflicts) ?? false
+        author = c.lenient(String.self, .author)
     }
 }
 
