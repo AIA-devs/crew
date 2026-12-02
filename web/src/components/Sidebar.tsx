@@ -617,6 +617,7 @@ function phoneWaitingText(items: InboxItem[]): string {
   const n = items.length;
   if (items.every((i) => i.kind === "question")) return count(n, "open question");
   if (items.every((i) => i.kind === "agenda")) return `${n} to discuss`;
+  if (items.every((i) => i.kind === "pr")) return count(n, "pull request");
   return `${n} waiting for you`;
 }
 

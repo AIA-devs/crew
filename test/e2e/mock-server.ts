@@ -38,7 +38,9 @@ type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutra
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
-type InboxItem = { id: string; agentId: string; kind: "question" | "secret" | "prompt" | "missed-call" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string } };
+type PullRequest = { repo: string; number: number; title: string; url: string; createdAt: string; updatedAt: string; review: "approved" | "changes_requested" | "review_required" | null; checks: "passing" | "failing" | "running" | null; conflicts: boolean };
+type OpenPr = { agentId: string | null; pr: PullRequest };
+type InboxItem = { id: string; agentId: string | null; kind: "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string }; pr?: PullRequest };
 type Prompt = { id: string; agentId: string; text: string; kind: string; link: string; at: string };
 type MemoryKey = "rules" | "tasks" | "now" | "other" | "decisions";
 type MemoryFix = { action: "forget" | "correct"; text: string | null; at: string };
@@ -132,6 +134,9 @@ let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
 let prompts: Prompt[] = [];
+let prs: OpenPr[] = [];
+let prsOnRefresh: OpenPr[] | null = null;
+let refreshes = 0;
 let promptSeq = 0;
 let lastInbox = "";
 let inboxQueued = false;
@@ -184,6 +189,9 @@ function reset(): void {
   agendaSeq = 0;
   prompts = [];
   promptSeq = 0;
+  prs = [];
+  prsOnRefresh = null;
+  refreshes = 0;
   memory = seedMemory();
   memoryFixes = new Map();
   heldFixes = [];
@@ -470,7 +478,47 @@ function applyFix(agentId: string, itemId: string): void {
 function rank(item: InboxItem): number {
   if (item.kind === "question") return item.urgent ? 0 : 2;
   if (item.kind === "secret" || item.kind === "prompt") return 1;
-  return item.kind === "missed-call" ? 3 : 4;
+  if (item.kind === "missed-call") return 3;
+  return item.kind === "pr" ? 4 : 5;
+}
+
+function samplePrs(): OpenPr[] {
+  const pr = (repo: string, number: number, title: string, hoursAgo: number, review: PullRequest["review"], checks: PullRequest["checks"], conflicts: boolean): PullRequest => ({
+    repo,
+    number,
+    title,
+    url: `https://github.com/${repo}/pull/${number}`,
+    createdAt: ago(hoursAgo * 60),
+    updatedAt: ago(Math.max(1, hoursAgo * 30)),
+    review,
+    checks,
+    conflicts
+  });
+  return [
+    { agentId: "rvn", pr: pr("acme/reports-api", 42, "Move the November export to the new reports API", 50, "approved", "passing", false) },
+    { agentId: "heartbit", pr: pr("acme/heartbit-ios", 118, "Goal picker onboarding screen with the empty and error states", 5, "changes_requested", "failing", true) },
+    { agentId: null, pr: pr("acme/infra", 7, "Run CI on Node 22", 26, "review_required", "running", false) }
+  ];
+}
+
+function openPr(raw: any): OpenPr | null {
+  if (!raw || typeof raw !== "object" || typeof raw.repo !== "string") return null;
+  const number = Number(raw.number ?? 1);
+  const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString();
+  return {
+    agentId: typeof raw.agentId === "string" ? raw.agentId : null,
+    pr: {
+      repo: raw.repo,
+      number,
+      title: String(raw.title ?? "Pull request"),
+      url: String(raw.url ?? `https://github.com/${raw.repo}/pull/${number}`),
+      createdAt,
+      updatedAt: createdAt,
+      review: raw.review ?? null,
+      checks: raw.checks ?? null,
+      conflicts: raw.conflicts === true
+    }
+  };
 }
 
 function inboxItems(): InboxItem[] {
@@ -482,6 +530,7 @@ function inboxItems(): InboxItem[] {
     else if (m.kind === "call" && m.body?.status === "missed" && m.id > (agentById(m.agentId)?.readMessageId ?? 0)) out.push({ id: `c${m.id}`, agentId: m.agentId, kind: "missed-call", urgent: false, at: m.createdAt, message: m });
   }
   for (const p of prompts) out.push({ id: p.id, agentId: p.agentId, kind: "prompt", urgent: false, at: p.at, prompt: { text: p.text, kind: p.kind, link: p.link } });
+  for (const { agentId, pr } of prs) out.push({ id: `pr:${pr.repo}#${pr.number}`, agentId, kind: "pr", urgent: false, at: pr.createdAt, pr });
   for (const a of agents) for (const item of a.agenda) out.push({ id: item.id, agentId: a.id, kind: "agenda", urgent: false, at: item.createdAt, agenda: item });
   return out.sort((x, y) => rank(x) - rank(y) || (x.at < y.at ? -1 : x.at > y.at ? 1 : 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
 }
@@ -853,6 +902,14 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "pong":
       return;
+    case "inbox.refresh":
+      refreshes++;
+      if (prsOnRefresh) {
+        prs = prsOnRefresh;
+        prsOnRefresh = null;
+        scheduleInbox();
+      }
+      return;
     case "memory.get": {
       if (frame.agentId === null) {
         watchers.delete(ws);
@@ -1113,12 +1170,25 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       scheduleInbox();
       return json(res, 200, { ok: true });
     }
+    case "/__mock/prs": {
+      const list = body.clear ? [] : body.seed ? samplePrs() : prs.slice();
+      const extra = (Array.isArray(body.add) ? body.add : body.add ? [body.add] : []).map(openPr).filter((x: OpenPr | null): x is OpenPr => x !== null);
+      const next = [...list, ...extra];
+      if (body.onRefresh) prsOnRefresh = next;
+      else {
+        prs = next;
+        scheduleInbox();
+      }
+      return json(res, 200, { prs: next.map((x) => ({ id: `pr:${x.pr.repo}#${x.pr.number}`, agentId: x.agentId })), refreshes });
+    }
     case "/__mock/inbox-clear": {
       for (const m of messages) {
         if (m.kind === "question" && m.body?.status === "open") answerQuestion(m, "Да");
         else if (m.kind === "secret" && m.body?.status === "pending") setSecret(m, "cancelled");
       }
       prompts = [];
+      prs = [];
+      prsOnRefresh = null;
       t3Pending = new Map();
       missedUnseen = new Map();
       for (const a of agents) {

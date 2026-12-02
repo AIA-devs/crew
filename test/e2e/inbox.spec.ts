@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { expectFrame, open, shot, trackPage } from "./helpers.ts";
+import { expectFrame, frames, open, shot, trackPage } from "./helpers.ts";
 
 trackPage(test);
 
@@ -13,6 +13,14 @@ function inbox(page: Page) {
 
 async function agenda(request: APIRequestContext, agentId: string, text: string): Promise<{ id: string }> {
   return (await request.post("/__mock/agenda", { data: { agentId, text } })).json();
+}
+
+async function seedPrs(request: APIRequestContext, data: Record<string, unknown> = { seed: true }): Promise<void> {
+  await request.post("/__mock/prs", { data });
+}
+
+function prItem(page: Page, id: string) {
+  return inbox(page).locator(`[data-inbox="${id}"]`);
 }
 
 async function ids(page: Page, section: string): Promise<string[]> {
@@ -184,6 +192,89 @@ test.describe("desktop", () => {
     await expect(inboxRow(page).locator(".badge")).toHaveClass(/badge-quiet/);
     await expect(inbox(page).locator(".inbox-empty")).toHaveCount(0);
     await expect(inbox(page).locator('[data-section="agenda"] .inbox-item')).toContainText("Show the onboarding demo");
+  });
+});
+
+test.describe("pull requests on the desktop", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("open pull requests get their own section with chips, a GitHub link in a new tab, and Open chat only when an agent has the repository", async ({ page, request }) => {
+    await open(page, "#/inbox");
+    await seedPrs(request);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["Needs an answer2", "Pull requests3"]);
+    expect(await ids(page, "prs")).toEqual(["pr:acme/reports-api#42", "pr:acme/infra#7", "pr:acme/heartbit-ios#118"]);
+    await expect(inbox(page).locator(".chat-sub")).toHaveText("2 questions · 3 pull requests");
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("2 questions · 3 pull requests");
+    await expect(inboxRow(page).locator(".badge")).toHaveText("5");
+    await expect(inboxRow(page).locator(".badge")).toHaveClass(/badge-wait/);
+
+    const rvn = prItem(page, "pr:acme/reports-api#42");
+    await expect(rvn.locator(".inbox-agent")).toHaveText("RVN");
+    await expect(rvn.locator(".inbox-age")).toHaveText(/^since [A-Z][a-z]{2} \d+$/);
+    const title = rvn.getByRole("link", { name: "Move the November export to the new reports API" });
+    await expect(title).toHaveAttribute("href", "https://github.com/acme/reports-api/pull/42");
+    await expect(title).toHaveAttribute("target", "_blank");
+    await expect(title).toHaveAttribute("rel", /noopener/);
+    await expect(rvn.locator(".inbox-pr-ref")).toHaveText("acme/reports-api #42");
+    await expect(rvn.locator(".inbox-chip")).toHaveText(["Approved", "Checks passing"]);
+    await expect(rvn.locator(".inbox-chip").first()).toHaveClass(/tone-green/);
+    const github = rvn.getByRole("link", { name: "Open acme/reports-api #42 on GitHub" });
+    await expect(github).toHaveText("Open on GitHub");
+    await expect(github).toHaveAttribute("href", "https://github.com/acme/reports-api/pull/42");
+    await expect(github).toHaveAttribute("target", "_blank");
+    await expect(github).toHaveAttribute("rel", /noopener/);
+    await expect(rvn.getByRole("button", { name: "Open the chat with RVN" })).toBeVisible();
+
+    const hb = prItem(page, "pr:acme/heartbit-ios#118");
+    await expect(hb.locator(".inbox-agent")).toHaveText("HeartBit");
+    await expect(hb.locator(".inbox-chip")).toHaveText(["Changes requested", "Checks failing", "Conflicts"]);
+    await expect(hb.locator(".inbox-chip.tone-red")).toHaveCount(3);
+
+    const orphan = prItem(page, "pr:acme/infra#7");
+    await expect(orphan.locator(".inbox-repo")).toHaveText("acme/infra");
+    await expect(orphan.locator(".inbox-repo-icon")).toBeVisible();
+    await expect(orphan.locator(".avatar")).toHaveCount(0);
+    await expect(orphan.locator(".inbox-chip")).toHaveText(["Review required", "Checks running"]);
+    await expect(orphan.locator(".inbox-chip.tone-grey")).toHaveText("Review required");
+    await expect(orphan.locator(".inbox-chip.tone-amber")).toHaveText("Checks running");
+    await expect(orphan.getByRole("link", { name: "Open acme/infra #7 on GitHub" })).toBeVisible();
+    await expect(orphan.getByRole("button", { name: /^Open the chat/ })).toHaveCount(0);
+    await shot(page, "inbox-prs");
+
+    await rvn.getByRole("button", { name: "Open the chat with RVN" }).click();
+    await expect(page).toHaveURL(/#\/rvn$/);
+    await expect(page.locator(".chat-name")).toHaveText("RVN");
+  });
+
+  test("with only pull requests and things to discuss left the counter is quiet; a new pull request comes in with the next frame", async ({ page, request }) => {
+    await open(page, "#/inbox");
+    await request.post("/__mock/inbox-clear");
+    await expect(inbox(page).locator(".inbox-empty")).toBeVisible();
+    await seedPrs(request, { add: { repo: "acme/infra", number: 9, title: "Pin the Playwright version", review: null, checks: null } });
+    const pr = prItem(page, "pr:acme/infra#9");
+    await expect(pr).toBeVisible();
+    await expect(pr.locator(".inbox-chips")).toHaveCount(0);
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("1 pull request");
+    await agenda(request, "heartbit", "Show the onboarding demo");
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("1 pull request · 1 to discuss");
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["Pull requests1", "To discuss1"]);
+    await expect(inboxRow(page).locator(".badge")).toHaveText("2");
+    await expect(inboxRow(page).locator(".badge")).toHaveClass(/badge-quiet/);
+    await seedPrs(request, { clear: true });
+    await expect(pr).toHaveCount(0);
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("1 to discuss");
+  });
+
+  test("opening the list asks for a fresh pull request check with inbox.refresh, and shows what it finds", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    await seedPrs(request, { seed: true, onRefresh: true });
+    await page.waitForTimeout(300);
+    expect((await frames(request)).some((f) => f.t === "inbox.refresh")).toBe(false);
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("2 questions");
+    await inboxRow(page).click();
+    await expectFrame(request, { t: "inbox.refresh" });
+    await expect(inbox(page).locator('[data-section="prs"] .inbox-item')).toHaveCount(3);
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("2 questions · 3 pull requests");
   });
 });
 

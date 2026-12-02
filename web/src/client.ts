@@ -173,7 +173,7 @@ function restore(): { item: Outgoing; payload: Payload }[] {
 
 function inboxOf(value: unknown): InboxItem[] | null {
   if (!Array.isArray(value)) return null;
-  return value.filter((i): i is InboxItem => !!i && typeof i.id === "string" && typeof i.agentId === "string" && typeof i.kind === "string");
+  return value.filter((i): i is InboxItem => !!i && typeof i.id === "string" && typeof i.kind === "string" && (typeof i.agentId === "string" || (i.kind === "pr" && i.agentId === null)));
 }
 
 export function memoryItemOf(view: MemoryView | null | undefined, itemId: string) {
@@ -514,6 +514,10 @@ export class CrewClient {
     const item = this.makeItem("answer", agentId, value, questionId);
     this.add(item, { frame: { t: "answer", agentId, questionId, value, clientId: item.clientId } }, true);
     return item.clientId;
+  }
+
+  refreshInbox(): boolean {
+    return this.rawSend({ t: "inbox.refresh" });
   }
 
   watchMemory(agentId: string | null): void {

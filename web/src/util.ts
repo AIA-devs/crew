@@ -188,10 +188,11 @@ export function inboxSummary(items: InboxItem[]): string {
   if (n("secret")) parts.push(count(n("secret"), "secret"));
   if (n("prompt")) parts.push(count(n("prompt"), "prompt in T3", "prompts in T3"));
   if (n("missed-call")) parts.push(count(n("missed-call"), "missed call"));
+  if (n("pr")) parts.push(count(n("pr"), "pull request"));
   if (n("agenda")) parts.push(`${n("agenda")} to discuss`);
   return parts.join(" · ");
 }
 
 export function inboxTone(items: InboxItem[]): "wait" | "quiet" {
-  return items.some((i) => i.kind !== "agenda") ? "wait" : "quiet";
+  return items.some((i) => i.kind !== "agenda" && i.kind !== "pr") ? "wait" : "quiet";
 }

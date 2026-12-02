@@ -6752,3 +6752,116 @@ button.chat-sub-agenda:hover {
     transform: none !important;
   }
 }
+
+.inbox-pr-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.inbox-pr-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--work-soft);
+  color: var(--work);
+}
+.inbox-pr-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 1px;
+}
+.inbox-pr-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+a.inbox-pr-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.inbox-pr-ref {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+.inbox-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.inbox-chip.tone-green {
+  background: var(--work-soft);
+  color: var(--work);
+}
+.inbox-chip.tone-red {
+  background: var(--urgent-soft);
+  color: var(--urgent);
+}
+.inbox-chip.tone-grey {
+  background: var(--muted);
+  color: var(--text2);
+}
+.inbox-chip.tone-amber {
+  background: var(--wait-soft);
+  color: var(--wait);
+}
+.inbox-github {
+  color: var(--text);
+  text-decoration: none;
+}
+.inbox-github > svg {
+  color: var(--text2);
+}
+.inbox-repo,
+.inbox-repo:hover {
+  background: none;
+}
+.inbox-repo-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--text2);
+}
+
+@media (max-width: 760px) {
+  .inbox-pr-title {
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .inbox-pr-ref {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .inbox-chip {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 13px;
+    font-size: 13px;
+  }
+}

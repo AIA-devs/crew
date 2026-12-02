@@ -1,26 +1,96 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { client, type ConnState, type Outgoing } from "../client.ts";
 import { ageLabel, clock } from "../time.ts";
-import type { AgentView, CallBody, InboxItem, InboxKind, Message } from "../types.ts";
+import type { AgentView, CallBody, InboxItem, InboxKind, Message, PullRequest } from "../types.ts";
 import { cls, inboxSummary, safeUrl } from "../util.ts";
 import { useDonePending, useLeavingRows, type Row } from "./Agenda.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { CheckIcon, ChevronLeftIcon, InboxIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon } from "./icons.tsx";
+import { CheckIcon, ChevronLeftIcon, ExternalIcon, InboxIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, PullRequestIcon } from "./icons.tsx";
 import { NoticeBody } from "./MessageList.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
 import { ConnIndicator } from "./Sidebar.tsx";
 import { messageTick } from "../ticks.ts";
 
-type SectionKey = "answer" | "calls" | "agenda";
+type SectionKey = "answer" | "calls" | "prs" | "agenda";
 
-const SECTION_OF: Record<InboxKind, SectionKey> = { question: "answer", secret: "answer", prompt: "answer", "missed-call": "calls", agenda: "agenda" };
+const SECTION_OF: Record<InboxKind, SectionKey> = { question: "answer", secret: "answer", prompt: "answer", "missed-call": "calls", pr: "prs", agenda: "agenda" };
 
 const SECTIONS: { key: SectionKey; title: string }[] = [
   { key: "answer", title: "Needs an answer" },
   { key: "calls", title: "Missed calls" },
+  { key: "prs", title: "Pull requests" },
   { key: "agenda", title: "To discuss" }
 ];
+
+type Chip = { label: string; tone: "green" | "red" | "grey" | "amber" };
+
+const REVIEW_CHIP: Record<NonNullable<PullRequest["review"]>, Chip> = {
+  approved: { label: "Approved", tone: "green" },
+  changes_requested: { label: "Changes requested", tone: "red" },
+  review_required: { label: "Review required", tone: "grey" }
+};
+
+const CHECKS_CHIP: Record<NonNullable<PullRequest["checks"]>, Chip> = {
+  passing: { label: "Checks passing", tone: "green" },
+  failing: { label: "Checks failing", tone: "red" },
+  running: { label: "Checks running", tone: "amber" }
+};
+
+function prChips(pr: PullRequest): Chip[] {
+  const chips: Chip[] = [];
+  if (pr.review && REVIEW_CHIP[pr.review]) chips.push(REVIEW_CHIP[pr.review]);
+  if (pr.checks && CHECKS_CHIP[pr.checks]) chips.push(CHECKS_CHIP[pr.checks]);
+  if (pr.conflicts === true) chips.push({ label: "Conflicts", tone: "red" });
+  return chips;
+}
+
+function PrCard({ pr, agentId, agent, actions }: { pr: PullRequest; agentId: string | null; agent: AgentView | undefined; actions: Actions }) {
+  const url = safeUrl(pr.url);
+  const chips = prChips(pr);
+  const ref = `${pr.repo} #${pr.number}`;
+  return (
+    <div className="inbox-card inbox-pr">
+      <div className="inbox-pr-head">
+        <span className="inbox-pr-icon" aria-hidden="true">
+          <PullRequestIcon size={16} strokeWidth={2} />
+        </span>
+        <span className="inbox-pr-text">
+          {url ? (
+            <a className="inbox-pr-title" href={url} target="_blank" rel="noopener noreferrer">
+              {pr.title}
+            </a>
+          ) : (
+            <span className="inbox-pr-title">{pr.title}</span>
+          )}
+          <span className="inbox-pr-ref">{ref}</span>
+        </span>
+      </div>
+      {chips.length > 0 && (
+        <div className="inbox-chips">
+          {chips.map((c) => (
+            <span key={c.label} className={cls("inbox-chip", `tone-${c.tone}`)}>
+              {c.label}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="inbox-actions">
+        {url && (
+          <a className="btn-option inbox-github" href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${ref} on GitHub`}>
+            <ExternalIcon size={14} strokeWidth={2} />
+            Open on GitHub
+          </a>
+        )}
+        {agentId && (
+          <button type="button" className="btn-option" onClick={() => actions.onOpenChat(agentId)} aria-label={`Open the chat with ${agent?.name ?? agentId}`}>
+            Open chat
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function InboxGlyph({ size }: { size: number }) {
   return (
@@ -73,18 +143,18 @@ function MissedCall({ message, agent, actions }: { message: Message; agent: Agen
   );
 }
 
-function AgendaCard({ item, agent, pending, onDone, actions }: { item: InboxItem; agent: AgentView | undefined; pending: boolean; onDone: () => void; actions: Actions }) {
+function AgendaCard({ item, agentId, agent, pending, onDone, actions }: { item: InboxItem; agentId: string; agent: AgentView | undefined; pending: boolean; onDone: () => void; actions: Actions }) {
   const text = item.agenda?.text ?? "";
-  const name = agent?.name ?? item.agentId;
+  const name = agent?.name ?? agentId;
   return (
     <div className={cls("inbox-card inbox-agenda", pending && "is-pending")}>
       <p className="inbox-agenda-text">{text}</p>
       <div className="inbox-actions">
-        <button type="button" className="btn-option inbox-call-btn" onClick={(e) => actions.onCall(item.agentId, e.currentTarget)} disabled={actions.callBusy(item.agentId)} aria-label={`Call ${name}`}>
+        <button type="button" className="btn-option inbox-call-btn" onClick={(e) => actions.onCall(agentId, e.currentTarget)} disabled={actions.callBusy(agentId)} aria-label={`Call ${name}`}>
           <PhoneIcon size={14} strokeWidth={2} />
           Call
         </button>
-        <button type="button" className="btn-option" onClick={() => actions.onOpenChat(item.agentId)} aria-label={`Open the chat with ${name}`}>
+        <button type="button" className="btn-option" onClick={() => actions.onOpenChat(agentId)} aria-label={`Open the chat with ${name}`}>
           Open chat
         </button>
         <button type="button" className="btn-option inbox-done" onClick={onDone} disabled={pending} aria-busy={pending || undefined} aria-label={`Done: ${text}`} title="Discussed: remove from the list">
@@ -121,7 +191,9 @@ function ItemBody({
   onDone: () => void;
   actions: Actions;
 }) {
-  const name = agent?.name ?? item.agentId;
+  const agentId = item.agentId ?? "";
+  const name = agent?.name ?? agentId;
+  if (item.kind === "pr") return item.pr ? <PrCard pr={item.pr} agentId={item.agentId} agent={agent} actions={actions} /> : null;
   if (item.kind === "question" || item.kind === "secret") {
     const m = latest(messages, item.message);
     if (!m) return null;
@@ -153,7 +225,7 @@ function ItemBody({
     const m = latest(messages, item.message);
     return m ? <MissedCall message={m} agent={agent} actions={actions} /> : null;
   }
-  return <AgendaCard item={item} agent={agent} pending={pendingDone} onDone={onDone} actions={actions} />;
+  return agentId ? <AgendaCard item={item} agentId={agentId} agent={agent} pending={pendingDone} onDone={onDone} actions={actions} /> : null;
 }
 
 export function InboxPane({
@@ -188,24 +260,39 @@ export function InboxPane({
   const actions: Actions = { online: conn === "open", callBusy, onOpenChat, onCall };
   const byAgent = new Map(agents.map((a) => [a.id, a]));
 
+  useEffect(() => {
+    client.refreshInbox();
+    return client.on("open", () => client.refreshInbox());
+  }, []);
+
   const renderRow = ({ item, leaving }: Row<InboxItem>): ReactNode => {
-    const agent = byAgent.get(item.agentId);
-    const name = agent?.name ?? item.agentId;
+    const agentId = item.agentId;
+    const agent = agentId ? byAgent.get(agentId) : undefined;
+    const name = agent?.name ?? agentId ?? "";
     const done = () => {
       const agendaId = item.agenda?.id;
-      if (!agendaId) return;
-      mark(item.id, () => client.agendaDone(item.agentId, agendaId));
+      if (!agendaId || !agentId) return;
+      mark(item.id, () => client.agendaDone(agentId, agendaId));
     };
     return (
       <li key={item.id} className={cls("inbox-item", leaving && "is-leaving")} data-inbox={item.id} data-kind={item.kind} inert={leaving || undefined}>
         <div className="inbox-who">
-          <button type="button" className="inbox-agent" onClick={() => onOpenChat(item.agentId, item.kind === "missed-call")} title={`Open the chat with ${name}`}>
-            <Avatar id={item.agentId} name={name} size={20} />
-            <span className="inbox-agent-name">{name}</span>
-          </button>
+          {agentId ? (
+            <button type="button" className="inbox-agent" onClick={() => onOpenChat(agentId, item.kind === "missed-call")} title={`Open the chat with ${name}`}>
+              <Avatar id={agentId} name={name} size={20} />
+              <span className="inbox-agent-name">{name}</span>
+            </button>
+          ) : (
+            <span className="inbox-agent inbox-repo">
+              <span className="inbox-repo-icon" aria-hidden="true">
+                <PullRequestIcon size={12} strokeWidth={2.2} />
+              </span>
+              <span className="inbox-agent-name">{item.pr?.repo ?? ""}</span>
+            </span>
+          )}
           <span className="inbox-age">{ageLabel(item.at, now)}</span>
         </div>
-        <ItemBody item={item} agent={agent} messages={messages[item.agentId]} outbox={outbox} pendingDone={pending.has(item.id)} onDone={done} actions={actions} />
+        <ItemBody item={item} agent={agent} messages={agentId ? messages[agentId] : undefined} outbox={outbox} pendingDone={pending.has(item.id)} onDone={done} actions={actions} />
       </li>
     );
   };

@@ -147,17 +147,30 @@ export type Message = {
 
 export type Phase = "listening" | "thinking" | "speaking";
 
-export type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "agenda";
+export type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda";
+
+export type PullRequest = {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  review: "approved" | "changes_requested" | "review_required" | null;
+  checks: "passing" | "failing" | "running" | null;
+  conflicts: boolean;
+};
 
 export type InboxItem = {
   id: string;
-  agentId: string;
+  agentId: string | null;
   kind: InboxKind;
   urgent: boolean;
   at: string;
   message?: Message;
   agenda?: AgendaItem;
   prompt?: { text: string; kind: string; link: string };
+  pr?: PullRequest;
 };
 
 export type MemoryAction = "forget" | "correct";
@@ -228,5 +241,6 @@ export type ClientFrame =
   | { t: "agent.pin"; agentId: string; pinned: boolean }
   | { t: "sleep.set"; on: boolean }
   | { t: "memory.get"; agentId: string | null }
+  | { t: "inbox.refresh" }
   | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
   | { t: "pong" };
