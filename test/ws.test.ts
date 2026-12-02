@@ -350,6 +350,28 @@ describe("WebSocket delivery guarantees", () => {
     await waitFor(() => second.binary.length === 1);
   });
 
+  test("call.text is acked, goes to the CallManager once even when re-sent, and is refused for a call that is not active", async () => {
+    const { port } = await start();
+    const client = await connect(port);
+    client.send({ t: "call.start", agentId: "alpha", clientId: "s-1" });
+    const { callId } = await client.find((f) => f.t === "ack" && f.clientId === "s-1");
+    await app.stub.accept(callId);
+    client.send({ t: "call.text", agentId: "alpha", callId, text: "  Скинь ссылку  ", clientId: "t-1" });
+    assert.deepEqual(await client.find((f) => f.t === "ack" && f.clientId === "t-1"), { t: "ack", clientId: "t-1", callId });
+    client.send({ t: "call.text", agentId: "alpha", callId, text: "  Скинь ссылку  ", clientId: "t-1" });
+    await waitFor(() => client.frames.filter((f) => f.t === "ack" && f.clientId === "t-1").length === 2);
+    await pause(50);
+    assert.deepEqual(app.stub.log.filter((line) => line.startsWith("typed")), [`typed ${callId} Скинь ссылку`]);
+    client.send({ t: "call.text", agentId: "alpha", callId, text: "   ", clientId: "t-2" });
+    assert.equal((await client.find((f) => f.t === "ack" && f.clientId === "t-2")).error, "The message is empty.");
+    app.stub.end(callId);
+    client.send({ t: "call.text", agentId: "alpha", callId, text: "после конца", clientId: "t-3" });
+    assert.equal((await client.find((f) => f.t === "ack" && f.clientId === "t-3")).error, "The call has ended.");
+    client.send({ t: "call.text", agentId: "alpha", callId: "c-none", text: "куда", clientId: "t-4" });
+    assert.equal((await client.find((f) => f.t === "ack" && f.clientId === "t-4")).error, "The call has ended.");
+    assert.equal(app.stub.log.filter((line) => line.startsWith("typed")).length, 1);
+  });
+
   test("the server pings live sockets and terminates those silent for 60 s", async () => {
     const { port } = await start();
     const quiet = await connect(port);

@@ -6,6 +6,7 @@ import type { CallView, Phase } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { cls, prefersReducedMotion } from "../util.ts";
 import { Avatar, type AvatarState } from "./Avatar.tsx";
+import { CallText } from "./CallText.tsx";
 import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
 
 export type StagePhase = "offline" | "connecting" | "listening" | "thinking" | "speaking" | "muted" | "nomic";
@@ -428,6 +429,7 @@ export function CallStage({
         </div>
       </div>
       <div className={cls("st-ctl", narrow && "is-phone")}>
+        <CallText agentId={s.agentId} callId={s.callId} name={name} />
         <div className="st-ctl-row">
           <button
             type="button"

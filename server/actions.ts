@@ -21,9 +21,11 @@ export type CallControl = {
   ring(agentId: string, reason: string): CallView;
   activeCall(agentId: string): CallView | null;
   start?(agentId: string): CallView;
+  get?(callId: string): CallView | null;
+  typed?(callId: string, text: string): Promise<void>;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; callId?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
@@ -114,6 +116,16 @@ export class Actions {
       if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
       const call = calls.start(agentId);
       return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
+    }
+    if (kind === "call.text") {
+      const callId = str(frame.callId);
+      const text = str(frame.text).trim();
+      const calls = this.deps.calls();
+      if (!text) return reject(INTAKE_ERRORS.emptyMessage);
+      const call = calls.get?.(callId) ?? null;
+      if (!calls.typed || !call || call.agentId !== agentId || call.status !== "active") return reject(INTAKE_ERRORS.noActiveCall);
+      const typed = calls.typed.bind(calls);
+      return { ack: this.frames.accept(clientId, kind, agentId, { callId }), duplicate: false, callId, error: null, run: () => typed(callId, text) };
     }
     return { ack: null, duplicate: false, callId: null, error: null, run: NOTHING };
   }

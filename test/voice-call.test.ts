@@ -554,6 +554,30 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.transcript(call.id).slice(1), [["andrei", "Нужно, короче, на ночь поставить, э-э-э Работу пооо по улучшению приложения."]]);
   });
 
+  test("text he types during the call reaches the agent as his call words, marked as typed, at once even when it looks cut off, and joins a phrase held as unfinished", async () => {
+    const h = harness();
+    const call = await h.begin();
+    await h.manager.typed(call.id, "  Скинь ссылку на сборку, и ещё...  ");
+    assert.equal(h.calls().length, 1, "typed text is never held as unfinished");
+    assert.equal(h.calls()[0]!.text, `[Andrei · call]\n(he just called you)\n(he typed this in the call instead of saying it)\nСкинь ссылку на сборку, и ещё...\n${CALL_LINE}`);
+    assert.equal(h.calls()[0]!.callId, call.id);
+    await h.manager.agentReply(call.id, "Скинул.");
+    await h.manager.utterance(call.id, speech("Нужно, короче, на ночь поставить, э-э-э..."), "audio/wav");
+    assert.equal(h.calls().length, 1, "the spoken phrase is held: it looks cut off");
+    await h.manager.typed(call.id, "сборку в TestFlight");
+    assert.equal(h.calls().length, 2);
+    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he said the first part and typed the rest in the call)\nНужно, короче, на ночь поставить, э-э-э сборку в TestFlight\n${CALL_LINE}`);
+    assert.deepEqual(h.transcript(call.id).filter(([who]) => who === "andrei"), [
+      ["andrei", "Скинь ссылку на сборку, и ещё..."],
+      ["andrei", "Нужно, короче, на ночь поставить, э-э-э сборку в TestFlight"],
+    ]);
+    await h.manager.typed(call.id, "   ");
+    assert.equal(h.calls().length, 2, "blank text is ignored");
+    h.manager.end(call.id);
+    await h.manager.typed(call.id, "после конца");
+    assert.equal(h.calls().length, 2, "nothing after the call ended");
+  });
+
   test("an unfinished phrase with no continuation goes after a short wait; one he leaves behind on hanging up reaches the agent with the call end", async () => {
     const h = harness();
     const call = await h.begin();

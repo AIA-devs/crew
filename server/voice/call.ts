@@ -38,10 +38,10 @@ type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number };
-type Turn = { at: number; heardAt: number; stt: "live" | "batch"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean };
+type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean };
 type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; hangup?: boolean };
 type Heard = { heard: { text: string; language: string | null; turnProbability?: number } | null; error: Error | null; via?: "live" | "batch" };
-type Piece = { text: string; heardAt: number; heardTextAt: number; via: "live" | "batch"; started: number };
+type Piece = { text: string; heardAt: number; heardTextAt: number; via: "live" | "batch" | "typed"; started: number; typed?: "all" | "end" };
 type Stream = { stt: LiveTranscription; timer: ReturnType<typeof setTimeout> };
 
 type Live = {
@@ -94,6 +94,8 @@ const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was s
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 const JUST_CALLED = "(he just called you)";
 const INTERRUPTED = "(he interrupted your previous answer)";
+const TYPED = "(he typed this in the call instead of saying it)";
+const TYPED_END = "(he said the first part and typed the rest in the call)";
 const CUT_MARK = TEXT.callCut;
 const GREETING: Record<string, string> = { ru: "Да, слушаю.", en: "Yes, I'm listening." };
 const APOLOGY: Record<string, string> = { ru: "Не расслышал, повтори, пожалуйста.", en: "Sorry, I didn't catch that. Please say it again." };
@@ -410,6 +412,32 @@ export class CallManager {
     return step;
   }
 
+  typed(callId: string, text: string): Promise<void> {
+    const live = this.calls.get(callId);
+    const clean = (text ?? "").trim();
+    if (!live || live.view.status !== "active" || !clean) return Promise.resolve();
+    this.touch(live);
+    const heardAt = Date.now();
+    const step = live.inbound.then(() => this.receiveTyped(live, clean, heardAt));
+    live.inbound = step.catch((error: Error) => this.fail(live, "send his typed words", error));
+    return step;
+  }
+
+  private async receiveTyped(live: Live, text: string, heardAt: number): Promise<void> {
+    if (live.view.status !== "active") return;
+    this.clearTimer(live, "hearing");
+    this.clearTimer(live, "hangup");
+    live.hearing = false;
+    live.quietSince = Date.now();
+    const draft = live.draft;
+    live.draft = null;
+    this.clearTimer(live, "draft");
+    const piece: Piece = draft
+      ? { text: joinPieces(draft.text, text), heardAt: draft.heardAt, heardTextAt: Date.now(), via: draft.via, started: draft.started, typed: "end" }
+      : { text, heardAt, heardTextAt: Date.now(), via: "typed", started: Date.now(), typed: "all" };
+    await this.deliverWords(live, piece);
+  }
+
   bargeIn(callId: string): void {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
@@ -562,6 +590,7 @@ export class CallManager {
     const interrupted = live.interrupted;
     if (justCalled) lines.push(JUST_CALLED);
     if (interrupted) lines.push(INTERRUPTED);
+    if (piece.typed) lines.push(piece.typed === "all" ? TYPED : TYPED_END);
     if (dropped.length > 0) lines.push(NOT_SAID([...new Set(dropped.map((request) => request.text))]));
     else if (waiting) lines.push(KEPT_TALKING);
     lines.push(text, CALL_LINE);

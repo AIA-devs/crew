@@ -129,6 +129,7 @@ export type ClientFrame =
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
   | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number }
   | { t: "call.start"; agentId: string; clientId?: string }
+  | { t: "call.text"; agentId: string; callId: string; text: string; clientId: string }
   | { t: "call.accept"; callId: string }
   | { t: "call.decline"; callId: string }
   | { t: "call.end"; callId: string }
