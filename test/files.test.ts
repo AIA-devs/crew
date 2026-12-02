@@ -58,6 +58,9 @@ describe("file helpers", () => {
     assert.equal(safeName("..", "image/png"), "file.png");
     assert.equal(safeName("", "application/zip"), "file");
     assert.equal(safeName(`${"a".repeat(300)}.log`, "text/plain").length, 120);
+    const wide = safeName(`${"漢".repeat(100)}.png`, "image/png");
+    assert.ok(Buffer.byteLength(wide) <= 200, `${Buffer.byteLength(wide)} bytes`);
+    assert.ok(wide.endsWith("漢.png"));
     assert.ok(safeName(`${"a".repeat(300)}.log`, "text/plain").endsWith(".log"));
     assert.equal(normalizeMime("Image/PNG; charset=binary", "x"), "image/png");
     assert.equal(normalizeMime("", "notes.md"), "text/markdown");
@@ -72,7 +75,8 @@ describe("file helpers", () => {
     const files = [
       { id: "f1", name: "a.png", mime: "image/png", size: 1000, width: 2000, height: 1200, path: "/x/a.png" },
       { id: "f2", name: "big.png", mime: "image/png", size: 6 * 1024 * 1024, width: 2000, height: 1200, path: "/x/big.png" },
-      { id: "f3", name: "wide.png", mime: "image/png", size: 1000, width: 9000, height: 100, path: "/x/wide.png" },
+      { id: "f3", name: "wide.png", mime: "image/png", size: 1000, width: 2400, height: 100, path: "/x/wide.png" },
+      { id: "f6", name: "heavy.png", mime: "image/png", size: 4 * 1024 * 1024, width: 1600, height: 1000, path: "/x/heavy.png" },
       { id: "f4", name: "photo.heic", mime: "image/heic", size: 1000, path: "/x/photo.heic" },
       { id: "f5", name: "r.pdf", mime: "application/pdf", size: 1000, path: "/x/r.pdf" },
     ];
@@ -87,7 +91,7 @@ describe("file store", () => {
     await app?.cleanup();
   });
 
-  test("saves under CREW_HOME/files/<id>/<name>, checks images by their bytes, and prunes only uploads never sent after a day", () => {
+  test("saves under CREW_HOME/files/<id>/<name>, checks images by their bytes, and prunes only uploads never sent after a week", () => {
     app = makeApp();
     const shot = app.files.save("alpha", "shot.png", "image/png", png(800, 600));
     assert.match(shot.id, /^f[0-9a-f]{20}$/);
@@ -100,7 +104,7 @@ describe("file store", () => {
     assert.equal(fake.width, undefined);
     const used = app.files.save("alpha", "used.txt", "text/plain", Buffer.from("log"));
     app.files.attach([used], 1);
-    app.clock.advance(23 * 3600_000);
+    app.clock.advance(7 * 24 * 3600_000 - 3600_000);
     assert.equal(app.files.prune(), 0);
     app.clock.advance(2 * 3600_000);
     assert.equal(app.files.prune(), 2);

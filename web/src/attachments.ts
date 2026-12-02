@@ -5,7 +5,7 @@ import type { Attachment } from "./types.ts";
 export const ATTACH_MAX = 10;
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 export const IMAGE_MAX_SIDE = 2000;
-const IMAGE_SOFT_MAX_BYTES = 4.5 * 1024 * 1024;
+const IMAGE_SOFT_MAX_BYTES = 3.5 * 1024 * 1024;
 export const INLINE_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const RESIZABLE = new Set(["image/png", "image/jpeg", "image/webp"]);
 const HEIC = /^image\/hei[cf]$/;

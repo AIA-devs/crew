@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { addFiles, clearDrafts, type Draft, draftsStatus, readyAttachments, removeDraft, retryDraft, setFileSink, sizeLabel, useDrafts } from "../attachments.ts";
+import { addFiles, clearDrafts, type Draft, draftsOf, draftsStatus, readyAttachments, removeDraft, retryDraft, setFileSink, sizeLabel, useDrafts } from "../attachments.ts";
 import { calls } from "../callSession.ts";
 import { duration } from "../time.ts";
 import { useNow } from "../useNow.ts";
@@ -130,6 +130,8 @@ export function Composer({
   const attached = useDrafts(agentId);
   const status = draftsStatus(attached);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
 
   const setText = (v: string) => {
     drafts.set(agentId, v);
@@ -144,6 +146,19 @@ export function Composer({
   }, [text]);
 
   useEffect(() => () => recorder.cancel(owner), [owner]);
+
+  useEffect(
+    () => () => {
+      const held = waitingRef.current;
+      if (held?.kind !== "voice") return;
+      const now = draftsOf(agentId);
+      voiceRef.current(held.data, held.mime, held.reply, readyAttachments(now));
+      clearReply(agentId);
+      for (const d of now) if (d.state === "ready") removeDraft(agentId, d.key);
+      if (now.some((d) => d.state !== "ready")) toast("The voice message went without the files still uploading");
+    },
+    [agentId]
+  );
 
   useEffect(
     () =>
@@ -175,17 +190,17 @@ export function Composer({
   };
 
   const deliverVoice = (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null) => {
-    const files = readyAttachments(attached);
-    voiceRef.current(data, mime, replyTo, files);
+    const now = draftsOf(agentId);
+    voiceRef.current(data, mime, replyTo, readyAttachments(now));
     clearReply(agentId);
-    if (status === "failed") {
-      for (const d of attached) if (d.state === "ready") removeDraft(agentId, d.key);
+    if (draftsStatus(now) === "failed") {
+      for (const d of now) if (d.state === "ready") removeDraft(agentId, d.key);
       toast(UPLOAD_FAILED);
     } else clearDrafts(agentId);
   };
 
   const send = () => {
-    if (!text.trim() && attached.length === 0) return;
+    if (waiting || (!text.trim() && attached.length === 0)) return;
     if (status === "busy") {
       setWaiting({ kind: "text" });
       return;
@@ -214,7 +229,7 @@ export function Composer({
   const stopRec = async () => {
     const out = await recorder.stop(owner);
     if (!out) return;
-    if (status === "busy") {
+    if (draftsStatus(draftsOf(agentId)) === "busy") {
       setWaiting({ kind: "voice", data: out.data, mime: out.mime, reply: replyRef.current });
       return;
     }
@@ -247,7 +262,7 @@ export function Composer({
       type="button"
       className={cls("round-btn", phone ? "mic-btn soft" : "mic-btn")}
       onClick={startRec}
-      disabled={!!session || !!mine}
+      disabled={!!session || !!mine || !!waiting}
       aria-label="Record a voice message"
       title="Record a voice message"
       tabIndex={hasText || mine ? -1 : 0}

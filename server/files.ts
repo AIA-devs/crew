@@ -6,11 +6,12 @@ import { INTAKE_ERRORS } from "./texts.ts";
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 export const ATTACH_MAX = 10;
-export const UNUSED_FILE_TTL_MS = 24 * 60 * 60 * 1000;
+export const UNUSED_FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-export const NATIVE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-export const NATIVE_IMAGE_MAX_SIDE = 8000;
+export const NATIVE_IMAGE_MAX_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
+export const NATIVE_IMAGE_MAX_SIDE = 2000;
 const NAME_MAX = 120;
+const NAME_MAX_BYTES = 200;
 
 export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
 export type AttachedFile = Attachment & { path: string };
@@ -135,9 +136,11 @@ export function safeName(raw: string, mime: string): string {
     .replace(/[<>:"|?*]/g, "_")
     .trim()
     .replace(/^[.\s]+/, "");
-  if (name.length > NAME_MAX) {
+  if (name.length > NAME_MAX || Buffer.byteLength(name) > NAME_MAX_BYTES) {
     const extension = extname(name).slice(0, 16);
-    name = name.slice(0, NAME_MAX - extension.length).trimEnd() + extension;
+    let base = [...name.slice(0, name.length - extension.length)].slice(0, NAME_MAX - extension.length);
+    while (base.length > 0 && Buffer.byteLength(base.join("") + extension) > NAME_MAX_BYTES) base = base.slice(0, -1);
+    name = base.join("").trimEnd() + extension;
   }
   return name || `file${TYPE_EXTENSIONS[mime] ?? ""}`;
 }
