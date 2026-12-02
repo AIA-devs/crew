@@ -1,97 +1,271 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 import CrewKit
 
 struct SettingsView: View {
     @Environment(CrewModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(CrewTheme.key) private var theme: String = CrewTheme.system.rawValue
     @State private var urlText: String = ""
     @State private var invalid: Bool = false
+    @State private var sleepPending: Bool? = nil
+    @State private var pinnedOrder: Bool? = nil
+    @State private var notifications: UNAuthorizationStatus? = nil
+
+    private var serverFirst: Bool {
+        pinnedOrder ?? (model.serverURL == nil)
+    }
+
+    private var addressChanged: Bool {
+        let text: String = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !text.isEmpty && text != model.serverURL?.absoluteString
+    }
+
+    private var online: Bool {
+        model.serverURL != nil && model.state.connection == .open
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionTitle(text: "Theme")
-                    ThemePicker(selection: $theme)
-                    SectionTitle(text: "Calls")
-                    SettingsGroup {
-                        SpeechSpeedControl()
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                    }
-                    SectionTitle(text: "Server")
-                    SettingsGroup {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TextField("wss://my-server.my-tailnet.ts.net:8443/ws", text: $urlText)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.system(size: 15, design: .monospaced))
-                                .foregroundStyle(Palette.text)
-                            if invalid {
-                                Text("Enter a ws:// or wss:// address.")
-                                    .font(.footnote)
-                                    .foregroundStyle(Palette.urgent)
-                            }
+            form
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            done()
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-                    Text("The address of your own Crew server, reached over Tailscale: wss://<server>.<tailnet>.ts.net:8443/ws. Keep Tailscale on.")
-                        .font(.caption)
-                        .foregroundStyle(Palette.text3)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 7)
-                    SectionTitle(text: "Status")
-                    SettingsGroup {
-                        VStack(spacing: 0) {
-                            SettingsRow(title: "Connection", value: statusText)
-                            Rectangle()
-                                .fill(Palette.separator)
-                                .frame(height: 0.5)
-                                .padding(.leading, 16)
-                            SettingsRow(title: "Version", value: versionText)
-                        }
+                        .fontWeight(.semibold)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 32)
-            }
-            .background(Palette.canvas.ignoresSafeArea())
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        if model.setServerURL(urlText) {
-                            dismiss()
-                        } else {
-                            invalid = true
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
-            .onAppear {
-                urlText = model.serverURL?.absoluteString ?? ""
+        }
+        .modifier(SheetTheme())
+        .interactiveDismissDisabled(addressChanged)
+        .onAppear {
+            urlText = model.serverURL?.absoluteString ?? ""
+            if pinnedOrder == nil {
+                pinnedOrder = model.serverURL == nil
             }
         }
-        .tint(Palette.accent)
-        .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
+        .task {
+            await loadNotifications()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await loadNotifications() }
+            }
+        }
+        .onChange(of: model.state.isAsleep) { _, asleep in
+            if sleepPending == asleep {
+                sleepPending = nil
+            }
+        }
+        .task(id: sleepPending) {
+            guard sleepPending != nil else { return }
+            do {
+                try await Task.sleep(nanoseconds: 6_000_000_000)
+            } catch {
+                return
+            }
+            sleepPending = nil
+        }
+    }
+
+    private var form: some View {
+        Form {
+            if serverFirst {
+                serverSection
+            }
+            sleepSection
+            callsSection
+            notificationsSection
+            appearanceSection
+            if !serverFirst {
+                serverSection
+            }
+            statusSection
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.canvas.ignoresSafeArea())
+    }
+
+    private var sleepSection: some View {
+        Section {
+            Toggle(isOn: sleepBinding) {
+                SettingsIconLabel(title: "Sleep mode", systemImage: "moon.fill", color: Palette.accent)
+            }
+            .tint(Palette.accent)
+            .disabled(!online)
+        } footer: {
+            Text(sleepFooter)
+                .font(.crew(.footnote))
+                .foregroundStyle(Palette.text2)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var sleepBinding: Binding<Bool> {
+        Binding<Bool>(
+            get: { sleepPending ?? model.state.isAsleep },
+            set: { on in
+                CrewHaptics.light()
+                sleepPending = on
+                model.setSleep(on)
+            }
+        )
+    }
+
+    private var sleepFooter: String {
+        let base: String = "Message and question alerts arrive silently, calls still ring. It turns off when you write again; an agent turns it on when you say good night."
+        guard let sleep = model.state.sleep else { return base }
+        let agentName: String? = sleep.by.flatMap { model.state.agent($0)?.name }
+        guard let detail = ChatListText.sleep(sleep, agentName: agentName, calendar: Calendar.current) else { return base }
+        return "\(detail). \(base)"
+    }
+
+    private var callsSection: some View {
+        Section {
+            SpeechSpeedControl()
+        } header: {
+            CrewSectionHeader(title: "Calls and voice")
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var notificationsSection: some View {
+        Section {
+            Button {
+                openAppSettings()
+            } label: {
+                HStack(spacing: 8) {
+                    SettingsIconLabel(title: "Notifications", systemImage: "bell.fill", color: Palette.urgent)
+                    Spacer(minLength: 8)
+                    Text(notificationText)
+                        .font(.crew(.body))
+                        .foregroundStyle(Palette.text2)
+                    Image(systemName: "arrow.up.forward")
+                        .font(.crew(.footnote))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Palette.text3)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityValue(notificationText)
+            .accessibilityHint("Opens Crew in the iPhone’s Settings")
+        } header: {
+            CrewSectionHeader(title: "Notifications")
+        } footer: {
+            Text("Alerts, sounds, badges and previews are set in the iPhone’s Settings.")
+                .font(.crew(.footnote))
+                .foregroundStyle(Palette.text2)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var notificationText: String {
+        guard let status = notifications else { return "" }
+        switch status {
+        case .authorized, .provisional, .ephemeral: return "On"
+        case .denied: return "Off"
+        case .notDetermined: return "Not asked"
+        @unknown default: return ""
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section {
+            Picker(selection: $theme) {
+                ForEach(CrewTheme.allCases) { option in
+                    Text(option.label)
+                        .tag(option.rawValue)
+                }
+            } label: {
+                SettingsIconLabel(title: "Theme", systemImage: "circle.lefthalf.filled", color: Palette.placeholderBottom)
+            }
+            .pickerStyle(.menu)
+        } header: {
+            CrewSectionHeader(title: "Appearance")
+        } footer: {
+            Text("Text follows the iPhone’s text size.")
+                .font(.crew(.footnote))
+                .foregroundStyle(Palette.text2)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var serverSection: some View {
+        Section {
+            TextField("wss://my-server.my-tailnet.ts.net:8443/ws", text: $urlText)
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundStyle(Palette.text)
+                .onSubmit {
+                    saveAddress()
+                }
+                .onChange(of: urlText) {
+                    invalid = false
+                }
+                .accessibilityLabel("Server address")
+        } header: {
+            CrewSectionHeader(title: "Server")
+        } footer: {
+            serverFooter
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var serverFooter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if invalid {
+                Text("Enter a ws:// or wss:// address.")
+                    .foregroundStyle(Palette.urgent)
+            }
+            Text("The address of your own Crew server, reached over Tailscale: wss://<server>.<tailnet>.ts.net:8443/ws. Keep Tailscale on.")
+                .foregroundStyle(Palette.text2)
+        }
+        .font(.crew(.footnote))
+    }
+
+    private var statusSection: some View {
+        Section {
+            LabeledContent("Connection") {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(statusText)
+                        .foregroundStyle(Palette.text2)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            LabeledContent("Version", value: versionText)
+        } header: {
+            CrewSectionHeader(title: "Status")
+        }
+        .listRowBackground(Palette.cell)
     }
 
     private var statusText: String {
+        guard model.serverURL != nil else { return "No server" }
         switch model.state.connection {
         case .open: return "Connected"
         case .connecting: return "Connecting…"
         case .offline: return "No connection"
+        }
+    }
+
+    private var statusColor: Color {
+        guard model.serverURL != nil else { return Palette.quiet }
+        switch model.state.connection {
+        case .open: return Palette.work
+        case .connecting: return Palette.wait
+        case .offline: return Palette.urgent
         }
     }
 
@@ -100,74 +274,57 @@ struct SettingsView: View {
         let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         return "\(version) (\(build))"
     }
-}
 
-struct SettingsGroup<Content: View>: View {
-    @ViewBuilder let content: () -> Content
+    @discardableResult
+    private func saveAddress() -> Bool {
+        let text: String = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text == model.serverURL?.absoluteString {
+            return true
+        }
+        if model.setServerURL(text) {
+            urlText = model.serverURL?.absoluteString ?? text
+            return true
+        }
+        invalid = true
+        CrewHaptics.warning()
+        return false
+    }
 
-    var body: some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func done() {
+        if saveAddress() {
+            dismiss()
+        }
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func loadNotifications() async {
+        let settings: UNNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+        notifications = settings.authorizationStatus
     }
 }
 
-struct SettingsRow: View {
+struct SettingsIconLabel: View {
     let title: String
-    let value: String
+    let systemImage: String
+    let color: Color
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = Metrics.settingsIcon
 
     var body: some View {
-        HStack {
+        Label {
             Text(title)
-                .font(.subheadline)
+                .font(.crew(.body))
                 .foregroundStyle(Palette.text)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(Palette.text2)
+        } icon: {
+            Image(systemName: systemImage)
+                .font(.system(size: tile * 0.52, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(width: tile, height: tile)
+                .background(color, in: RoundedRectangle(cornerRadius: Radius.settingsIcon, style: .continuous))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct ThemePicker: View {
-    @Binding var selection: String
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(CrewTheme.allCases) { option in
-                let on: Bool = selection == option.rawValue
-                Button {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        selection = option.rawValue
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: option.icon)
-                            .font(.system(size: 14, weight: .medium))
-                        Text(option.label)
-                            .font(.subheadline.weight(on ? .semibold : .regular))
-                    }
-                    .foregroundStyle(on ? Palette.text : Palette.text2)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 36)
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Palette.surface)
-                                .shadow(color: Color.black.opacity(0.08), radius: 2, x: 0, y: 1)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -184,26 +341,22 @@ struct SpeechSpeedControl: View {
         let label: String = SpeechRate.label(rate)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Speech speed")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.text)
+                SettingsIconLabel(title: "Speech speed", systemImage: "waveform", color: Palette.work)
                 Spacer()
                 Text(label)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.crew(.body))
                     .monospacedDigit()
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.text2)
                     .accessibilityHidden(true)
             }
-            Slider(value: binding, in: SpeechRate.min...SpeechRate.max, step: SpeechRate.step)
-                .tint(Palette.accent)
-                .accessibilityLabel("Speech speed")
-                .accessibilityValue(label)
+            slider(label: label)
             if failed {
                 Text("No connection to the server")
-                    .font(.footnote)
+                    .font(.crew(.footnote))
                     .foregroundStyle(Palette.urgent)
             }
         }
+        .padding(.vertical, 4)
         .onChange(of: stored) { _, value in
             if let draft, abs(draft - value) < 0.001 {
                 self.draft = nil
@@ -212,6 +365,24 @@ struct SpeechSpeedControl: View {
         .onDisappear {
             flush()
         }
+    }
+
+    private func slider(label: String) -> some View {
+        Slider(value: binding, in: SpeechRate.min...SpeechRate.max, step: SpeechRate.step) {
+            Text("Speech speed")
+        } minimumValueLabel: {
+            bound(SpeechRate.min)
+        } maximumValueLabel: {
+            bound(SpeechRate.max)
+        }
+        .tint(Palette.accent)
+        .accessibilityValue(label)
+    }
+
+    private func bound(_ value: Double) -> Text {
+        Text("\(Int(value))×")
+            .font(.crew(.footnote))
+            .foregroundStyle(Palette.text2)
     }
 
     private var binding: Binding<Double> {

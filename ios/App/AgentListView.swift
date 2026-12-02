@@ -12,6 +12,15 @@ enum CrewRoute: Hashable {
         case .info(let id): return id
         }
     }
+
+    var chatId: String? {
+        if case .chat(let id) = self { return id }
+        return nil
+    }
+
+    static func openChat(in path: [CrewRoute]) -> String? {
+        path.last(where: { $0.chatId != nil })?.chatId
+    }
 }
 
 struct AgentListView: View {
@@ -21,19 +30,13 @@ struct AgentListView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            list
-                .toolbar(.hidden, for: .navigationBar)
+            ChatListScreen(path: $path, showSettings: $showSettings)
                 .navigationDestination(for: CrewRoute.self) { route in
-                    switch route {
-                    case .chat(let agentId):
-                        ChatView(agentId: agentId)
-                    case .info(let agentId):
-                        AgentPanelView(agentId: agentId)
-                    }
+                    destination(route)
                 }
         }
         .onChange(of: path) { old, new in
-            syncOpenChat(old: old.last?.agentId, new: new.last?.agentId)
+            syncOpenChat(old: CrewRoute.openChat(in: old), new: CrewRoute.openChat(in: new))
         }
         .onChange(of: model.calls.chatRequest, initial: true) { _, request in
             if let request {
@@ -43,16 +46,9 @@ struct AgentListView: View {
         }
         .overlay {
             if model.serverURL == nil {
-                ContentUnavailableView {
-                    Label("No server yet", systemImage: "server.rack")
-                } description: {
-                    Text("Enter the address of your Crew server.")
-                } actions: {
-                    Button("Open Settings") {
-                        showSettings = true
-                    }
+                NoServerView {
+                    showSettings = true
                 }
-                .background(Palette.canvas.ignoresSafeArea())
             }
         }
         .onAppear {
@@ -66,91 +62,13 @@ struct AgentListView: View {
         }
     }
 
-    private var list: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                topRow
-                CrewLogoView(height: 34)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .frame(height: 43, alignment: .center)
-                    .accessibilityAddTraits(.isHeader)
-                if model.state.totalAttention > 0 {
-                    WaitingRow(count: model.state.totalAttention) {
-                        if let agent = model.state.agents.first(where: { $0.attention > 0 }) {
-                            path.append(.chat(agent.id))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
-                }
-                rows
-            }
-            .padding(.bottom, 24)
-        }
-        .background(Palette.canvas.ignoresSafeArea())
-        .background {
-            SwipeBackEnabler()
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                CallBar()
-                ConnectionBanner()
-            }
-        }
-    }
-
-    private var topRow: some View {
-        HStack(spacing: 8) {
-            if model.state.connection != .open {
-                ConnIndicator(status: model.state.connection, hint: true)
-                    .transition(.opacity)
-            }
-            Spacer(minLength: 8)
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "slider.vertical.3")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(Palette.accent)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScale(scale: 0.94))
-            .accessibilityLabel("Settings")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .frame(height: 44)
-        .animation(.easeOut(duration: 0.2), value: model.state.connection)
-    }
-
     @ViewBuilder
-    private var rows: some View {
-        let items: [AgentRow] = model.state.agentRows()
-        LazyVStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { pair in
-                NavigationLink(value: CrewRoute.chat(pair.element.id)) {
-                    AgentRowView(row: pair.element, last: pair.offset == items.count - 1)
-                }
-                .buttonStyle(RowPressStyle())
-            }
-        }
-        if !model.state.ready {
-            Text("Loading…")
-                .font(.footnote)
-                .foregroundStyle(Palette.text3)
-                .padding(.horizontal, 26)
-                .padding(.vertical, 12)
-        } else if model.state.agents.isEmpty {
-            Text("No agents yet")
-                .font(.footnote)
-                .foregroundStyle(Palette.text3)
-                .padding(.horizontal, 26)
-                .padding(.vertical, 12)
+    private func destination(_ route: CrewRoute) -> some View {
+        switch route {
+        case .chat(let agentId):
+            ChatView(agentId: agentId)
+        case .info(let agentId):
+            AgentPanelView(agentId: agentId)
         }
     }
 
@@ -165,6 +83,335 @@ struct AgentListView: View {
     }
 }
 
+struct NoServerView: View {
+    let openSettings: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No server yet", systemImage: "server.rack")
+        } description: {
+            Text("Enter the address of your Crew server.")
+        } actions: {
+            Button("Open Settings", action: openSettings)
+                .buttonStyle(.borderedProminent)
+        }
+        .background(Palette.canvas.ignoresSafeArea())
+    }
+}
+
+struct ChatListScreen: View {
+    @Binding var path: [CrewRoute]
+    @Binding var showSettings: Bool
+    @Environment(CrewModel.self) private var model
+    @State private var query: String = ""
+    @State private var headerVisible: Bool = true
+
+    var body: some View {
+        let page: ChatListPage = model.state.chatList(query: query, now: Date(), calendar: Calendar.current)
+        list(page)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .background(Palette.canvas.ignoresSafeArea())
+            .overlay {
+                if page.noResults {
+                    ContentUnavailableView.search(text: page.query)
+                }
+            }
+            .animation(.snappy, value: page.rows.map(\.id))
+            .animation(.snappy, value: page.pinned.map(\.id))
+            .searchable(text: $query, prompt: Text("Search"))
+            .navigationTitle("Crew")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                toolbarContent
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    CallBar()
+                    ConnectionBanner()
+                }
+            }
+            .background {
+                SwipeBackEnabler()
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+    }
+
+    private func list(_ page: ChatListPage) -> some View {
+        List {
+            if !page.searching {
+                header(page)
+                if !page.pinned.isEmpty {
+                    pins(page.pinned)
+                }
+            }
+            rows(page.rows)
+            footer
+        }
+    }
+
+    private func header(_ page: ChatListPage) -> some View {
+        ChatListHeader(summary: page.summary, sleep: sleepDetail) {
+            CrewHaptics.light()
+            model.setSleep(false)
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .onAppear {
+            headerVisible = true
+        }
+        .onDisappear {
+            if path.isEmpty {
+                headerVisible = false
+            }
+        }
+    }
+
+    private var sleepDetail: String? {
+        guard let sleep = model.state.sleep else { return nil }
+        let agentName: String? = sleep.by.flatMap { model.state.agent($0)?.name }
+        return ChatListText.sleep(sleep, agentName: agentName, calendar: Calendar.current)
+    }
+
+    private func pins(_ items: [ChatListItem]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(items) { item in
+                pin(item)
+            }
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private func pin(_ item: ChatListItem) -> some View {
+        Button {
+            open(item.id)
+        } label: {
+            PinnedAgentView(item: item)
+        }
+        .buttonStyle(PressScale(scale: 0.95))
+        .frame(maxWidth: .infinity)
+        .contextMenu {
+            menu(item)
+        }
+        .accessibilityLabel(ChatListText.accessibility(item, time: ""))
+    }
+
+    private func rows(_ items: [ChatListItem]) -> some View {
+        let lastId: String? = items.last?.id
+        return ForEach(items) { item in
+            row(item, last: item.id == lastId)
+        }
+    }
+
+    private func row(_ item: ChatListItem, last: Bool) -> some View {
+        Button {
+            open(item.id)
+        } label: {
+            AgentRowView(item: item)
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Palette.canvas)
+        .listRowSeparatorTint(Palette.separator)
+        .listRowSeparator(.hidden, edges: last ? .all : .top)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            readAction(item)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            pinAction(item)
+        }
+        .contextMenu {
+            menu(item)
+        }
+        .accessibilityLabel(ChatListText.accessibility(item, time: TimeText.short(item.row.time)))
+    }
+
+    @ViewBuilder
+    private func readAction(_ item: ChatListItem) -> some View {
+        if item.canMarkRead {
+            Button {
+                markRead(item.id)
+            } label: {
+                Label("Read", systemImage: "checkmark.message.fill")
+            }
+            .tint(Palette.accent)
+        }
+    }
+
+    private func pinAction(_ item: ChatListItem) -> some View {
+        let pinned: Bool = item.row.pinned
+        return Button {
+            togglePin(item)
+        } label: {
+            Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash.fill" : "pin.fill")
+        }
+        .tint(Palette.wait)
+    }
+
+    @ViewBuilder
+    private func menu(_ item: ChatListItem) -> some View {
+        let pinned: Bool = item.row.pinned
+        Button {
+            togglePin(item)
+        } label: {
+            Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+        }
+        if item.canMarkRead {
+            Button {
+                markRead(item.id)
+            } label: {
+                Label("Mark as Read", systemImage: "checkmark.message")
+            }
+        }
+        Button {
+            path.append(.info(item.id))
+        } label: {
+            Label("Open Agent Page", systemImage: "person.crop.circle")
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if !model.state.ready {
+            note("Loading…")
+        } else if model.state.agents.isEmpty {
+            note("No agents yet")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        ListNote(text: text)
+            .listRowInsets(EdgeInsets(top: 0, leading: 26, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if model.serverURL != nil && model.state.connection != .open {
+            ToolbarItem(placement: .topBarLeading) {
+                ConnIndicator(status: model.state.connection, hint: true)
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            CrewLogoView(height: 20)
+                .opacity(headerVisible || !query.isEmpty ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: headerVisible)
+                .accessibilityHidden(headerVisible)
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            sleepButton
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
+        }
+    }
+
+    private var sleepButton: some View {
+        let asleep: Bool = model.state.isAsleep
+        return Button {
+            CrewHaptics.light()
+            model.setSleep(!asleep)
+        } label: {
+            Image(systemName: asleep ? "moon.fill" : "moon")
+        }
+        .disabled(model.serverURL == nil || model.state.connection != .open)
+        .accessibilityLabel("Sleep mode")
+        .accessibilityValue(asleep ? "On" : "Off")
+        .accessibilityHint(asleep ? "Turns sleep mode off" : "Turns sleep mode on")
+    }
+
+    private func open(_ agentId: String) {
+        path.append(.chat(agentId))
+    }
+
+    private func markRead(_ agentId: String) {
+        CrewHaptics.light()
+        model.markRead(agentId)
+    }
+
+    private func togglePin(_ item: ChatListItem) {
+        CrewHaptics.light()
+        model.setPinned(!item.row.pinned, agentId: item.id)
+    }
+}
+
+struct ListNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.crew(.footnote))
+            .foregroundStyle(Palette.text3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 12)
+    }
+}
+
+struct ChatListHeader: View {
+    let summary: String
+    let sleep: String?
+    let wake: () -> Void
+    @ScaledMetric(relativeTo: .largeTitle) private var logoHeight: CGFloat = 36
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CrewLogoView(height: logoHeight)
+                .accessibilityAddTraits(.isHeader)
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.crew(.subheadline))
+                    .foregroundStyle(Palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let sleep {
+                SleepPill(detail: sleep, action: wake)
+                    .padding(.top, 6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.snappy, value: sleep)
+    }
+}
+
+struct SleepPill: View {
+    let detail: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "moon.fill")
+                    .font(.crew(.footnote))
+                Text("Sleep mode")
+                    .font(.crew(.footnoteEmphasized))
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .opacity(0.6)
+            }
+            .foregroundStyle(Palette.accentText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Palette.accentSoft, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel("Sleep mode is on")
+        .accessibilityValue(detail)
+        .accessibilityHint("Turns sleep mode off")
+    }
+}
+
 struct RowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -176,140 +423,180 @@ struct CrewLogoView: View {
     var height: CGFloat = 34
 
     var body: some View {
-        if let image = UIImage(named: "crew-logo") {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(height: height)
-                .accessibilityLabel("Crew")
-        } else {
-            Text("Crew")
-                .font(.title2.weight(.semibold))
-        }
+        Image("crew-logo")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(height: height)
+            .accessibilityLabel("Crew")
     }
 }
 
-struct WaitingRow: View {
-    let count: Int
-    let action: () -> Void
+struct PinnedAgentView: View {
+    let item: ChatListItem
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(Palette.wait)
-                    .frame(width: 8, height: 8)
-                Text(count == 1 ? "1 open question" : "\(count) open questions")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 15, weight: .semibold))
+        VStack(spacing: 0) {
+            avatar
+            Text(item.row.name)
+                .font(.crew(.footnote))
+                .fontWeight(.medium)
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+                .padding(.top, 7)
+            Text(item.caption.isEmpty ? " " : item.caption)
+                .font(.crew(.caption))
+                .foregroundStyle(Palette.statusText(item.captionTone))
+                .lineLimit(1)
+                .monospacedDigit()
+                .padding(.top, 1)
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: Metrics.pinWidth)
+        .contentShape(Rectangle())
+    }
+
+    private var avatar: some View {
+        AgentAvatar(agentId: item.id, name: item.row.name, size: AvatarSize.pin, dot: item.row.dot, ring: Palette.canvas)
+            .overlay(alignment: .topTrailing) {
+                badge
             }
-            .foregroundStyle(Palette.wait)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(Palette.waitSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(PressScale(scale: 0.98))
+            .overlay(alignment: .topLeading) {
+                bubble
+            }
     }
-}
 
-struct AttentionRow: View {
-    let count: Int
-    let action: () -> Void
+    @ViewBuilder
+    private var badge: some View {
+        if item.row.counter > 0 {
+            BadgeView(count: item.row.counter, kind: BadgeView.kind(for: item.row), large: true, ring: Palette.canvas)
+                .offset(x: 8, y: -4)
+                .transition(.scale.combined(with: .opacity))
+        }
+    }
 
-    var body: some View {
-        WaitingRow(count: count, action: action)
+    @ViewBuilder
+    private var bubble: some View {
+        if item.typing {
+            TypingDots(color: Palette.text3, size: 6)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(Palette.agent, in: Capsule())
+                .shadow(color: Palette.glassShadow, radius: 4, x: 0, y: 2)
+                .offset(x: -14, y: -16)
+                .transition(.opacity)
+        }
     }
 }
 
 struct AgentRowView: View {
-    let row: AgentRow
-    var last: Bool = false
+    let item: ChatListItem
+
+    private var row: AgentRow { item.row }
 
     var body: some View {
-        HStack(spacing: 12) {
-            AgentAvatar(agentId: row.id, name: row.name, size: 52, dot: row.dot)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(row.name)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(TimeText.short(row.time))
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.text3)
-                }
-                HStack(alignment: .center, spacing: 8) {
-                    previewLine
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if row.counter > 0 {
-                        Text("\(row.counter)")
-                            .font(.footnote.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 7)
-                            .frame(minWidth: 22, minHeight: 22)
-                            .background(row.counterIsAttention ? Palette.wait : Palette.quiet, in: Capsule())
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .animation(.snappy, value: row.counter)
+        HStack(alignment: .center, spacing: 12) {
+            AgentAvatar(agentId: row.id, name: row.name, size: AvatarSize.row, dot: row.dot, ring: Palette.canvas)
+            VStack(alignment: .leading, spacing: 2) {
+                titleLine
+                detailLine
             }
-            .padding(.trailing, 16)
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if !last {
-                    Rectangle()
-                        .fill(Palette.separator)
-                        .frame(height: 0.5)
-                }
+            .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+                dimensions[.leading]
             }
         }
-        .padding(.leading, 16)
-        .frame(height: 76)
+        .padding(.vertical, 10)
+        .frame(minHeight: Metrics.listRowHeight)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
-    private var previewLine: some View {
-        if let since = row.callStartedAt {
-            TimelineView(.periodic(from: Date(), by: 1)) { context in
-                HStack(spacing: 5) {
-                    Image(systemName: "phone")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(ChatDay.duration(context.date.timeIntervalSince(since)))
-                        .font(.subheadline)
-                        .monospacedDigit()
-                }
-                .foregroundStyle(Palette.work)
+    private var titleLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(row.name)
+                .font(.crew(.headline))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if row.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Palette.text3)
+                    .accessibilityHidden(true)
             }
+            Text(TimeText.short(row.time))
+                .font(.crew(.subheadline))
+                .monospacedDigit()
+                .foregroundStyle(Palette.text3)
+                .lineLimit(1)
+        }
+    }
+
+    private var detailLine: some View {
+        HStack(alignment: .top, spacing: 8) {
+            AgentRowPreview(item: item)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if row.counter > 0 {
+                BadgeView(count: row.counter, kind: BadgeView.kind(for: row))
+                    .padding(.top, 1)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: row.counter)
+    }
+}
+
+struct AgentRowPreview: View {
+    let item: ChatListItem
+
+    private var row: AgentRow { item.row }
+
+    var body: some View {
+        if let since = row.callStartedAt {
+            callTimer(since)
         } else if row.ringing {
-            HStack(spacing: 5) {
-                Image(systemName: "phone")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.work)
-                Text(row.preview)
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.text2)
-                    .lineLimit(1)
+            iconLine("phone", tint: Palette.work)
+        } else if item.typing {
+            VStack(alignment: .leading, spacing: 1) {
+                StatusLabel(line: row.status, style: .typing, role: .subheadline)
+                previewText(lines: 1)
             }
         } else if row.previewIsVoice {
-            HStack(spacing: 5) {
-                Image(systemName: "mic")
-                    .font(.system(size: 13, weight: .medium))
-                Text(row.preview)
-                    .font(.subheadline)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(Palette.text2)
+            iconLine("mic", tint: Palette.text2)
         } else {
-            Text(row.preview.isEmpty ? "No messages yet" : row.preview)
-                .font(.subheadline)
+            previewText(lines: 2)
+        }
+    }
+
+    private func previewText(lines: Int) -> some View {
+        Text(row.preview.isEmpty ? "No messages yet" : row.preview)
+            .font(.crew(.subheadline))
+            .foregroundStyle(Palette.text2)
+            .lineLimit(lines)
+            .multilineTextAlignment(.leading)
+    }
+
+    private func iconLine(_ systemImage: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.crew(.footnote))
+                .foregroundStyle(tint)
+            Text(row.preview)
+                .font(.crew(.subheadline))
                 .foregroundStyle(Palette.text2)
                 .lineLimit(1)
+        }
+    }
+
+    private func callTimer(_ since: Date) -> some View {
+        TimelineView(.periodic(from: Date(), by: 1)) { context in
+            HStack(spacing: 5) {
+                Image(systemName: "phone.fill")
+                    .font(.crew(.footnote))
+                Text(ChatDay.duration(context.date.timeIntervalSince(since)))
+                    .font(.crew(.subheadline))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Palette.work)
         }
     }
 }

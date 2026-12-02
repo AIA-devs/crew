@@ -5,285 +5,490 @@ import CrewKit
 struct AgentPanelView: View {
     let agentId: String
     @Environment(CrewModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var showDone: Bool = false
+    @State private var editing: Bool = false
+    @State private var heroVisible: Bool = true
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                BackButton(title: "Chat") {
-                    dismiss()
-                }
-                Spacer()
-            }
-            .padding(.leading, 4)
-            .padding(.trailing, 8)
-            .frame(height: 44)
-            ScrollView {
-                if let panel = model.state.panel(agentId: agentId, now: Date(), calendar: Calendar.current) {
-                    content(panel)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 24)
-                } else {
-                    Text("No such agent")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.text2)
-                        .padding(.top, 80)
-                        .frame(maxWidth: .infinity)
-                }
-            }
+        TimelineView(.everyMinute) { context in
+            content(now: context.date)
         }
         .background(Palette.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private func content(_ panel: AgentPanelModel) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            hero(panel)
-            actions(panel)
-                .padding(.top, 18)
-            SectionTitle(text: "Sub-agents · \(panel.active.count) active")
-            subAgents(panel)
-            SectionTitle(text: "Voice")
-            voiceCard(panel)
-            Text("Change the voice in Crew on the Mac for now.")
-                .font(.caption)
-                .foregroundStyle(Palette.text3)
-                .padding(.horizontal, 14)
-                .padding(.top, 7)
-            SectionTitle(text: "Model")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(panel.modelLabel.isEmpty ? "Unknown" : panel.modelLabel)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.text)
-                Text(panel.contextLabel)
-                    .font(.footnote)
-                    .foregroundStyle(Palette.text3)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .navigationTitle(model.agentName(agentId))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            toolbarContent
+        }
+        .sheet(isPresented: $editing) {
+            ProfileEditor(agentId: agentId)
+                .environment(model)
         }
     }
 
-    private func hero(_ panel: AgentPanelModel) -> some View {
-        VStack(spacing: 4) {
-            AgentAvatar(agentId: panel.agent.id, name: panel.agent.name, size: AvatarSize.profile)
-            Text(panel.agent.name)
-                .font(.title2.weight(.semibold))
+    @ViewBuilder
+    private func content(now: Date) -> some View {
+        if let panel = model.state.panel(agentId: agentId, now: now, calendar: Calendar.current) {
+            AgentPageList(panel: panel, now: now, heroVisible: $heroVisible) {
+                editing = true
+            }
+        } else {
+            ContentUnavailableView("No such agent", systemImage: "person.crop.circle.badge.questionmark")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Text(model.agentName(agentId))
+                .font(.crew(.headline))
                 .foregroundStyle(Palette.text)
-                .padding(.top, 8)
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Palette.dot(model.state.dot(for: panel.agent)))
-                    .frame(width: 7, height: 7)
-                Text(panel.status.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.text2)
-            }
+                .lineLimit(1)
+                .opacity(heroVisible ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: heroVisible)
+                .accessibilityHidden(heroVisible)
         }
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Edit") {
+                editing = true
+            }
+            .disabled(model.state.agent(agentId) == nil)
+            .accessibilityLabel("Edit name and character")
+        }
+    }
+}
+
+struct AgentPageList: View {
+    let panel: AgentPanelModel
+    let now: Date
+    @Binding var heroVisible: Bool
+    let edit: () -> Void
+    @Environment(CrewModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @State private var showDone: Bool = false
+    @State private var removing: Set<String> = []
+
+    private var agent: AgentView { panel.agent }
+
+    var body: some View {
+        List {
+            heroSection
+            if !agent.agenda.isEmpty {
+                agendaSection
+            }
+            subAgentsSection
+            profileSection
+            voiceSection
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Palette.canvas.ignoresSafeArea())
+        .animation(.snappy, value: agent.agenda)
+        .task(id: removing) {
+            guard !removing.isEmpty else { return }
+            do {
+                try await Task.sleep(nanoseconds: 6_000_000_000)
+            } catch {
+                return
+            }
+            removing = []
+        }
     }
 
-    private func actions(_ panel: AgentPanelModel) -> some View {
-        let inCall: Bool = model.calls.session?.agentId == panel.agent.id
-        return HStack(spacing: 8) {
-            Button {
-                CallAction.perform(model: model, agentId: panel.agent.id)
-            } label: {
-                InfoTile(systemImage: "phone", title: inCall ? "In a call" : "Call")
-            }
-            .buttonStyle(PressScale(scale: 0.97))
-            .disabled(model.calls.session != nil && !inCall)
-            .opacity(model.calls.session != nil && !inCall ? 0.45 : 1)
+    private var statusLine: AgentStatusLine {
+        model.state.statusLine(agentId: agent.id) ?? AgentStatusLine.of(agent)
+    }
+
+    private var heroSection: some View {
+        Section {
+            AgentHero(agent: agent, dot: model.state.dot(for: agent), tone: statusLine.tone, status: AgentPageText.status(statusLine, agent: agent))
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .onAppear {
+                    heroVisible = true
+                }
+                .onDisappear {
+                    heroVisible = false
+                }
+            tiles
+                .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private var tiles: some View {
+        HStack(spacing: 8) {
+            callTile
+            AgentPinTile(agent: agent)
             if let link = panel.link {
                 Button {
                     openURL(link)
                 } label: {
-                    InfoTile(systemImage: "arrow.up.right.square", title: "Open in T3")
+                    AgentActionTile(systemImage: "arrow.up.right.square", title: "Open T3")
                 }
                 .buttonStyle(PressScale(scale: 0.97))
+                .accessibilityLabel("Open \(agent.name) in T3")
             }
         }
     }
 
-    private func subAgents(_ panel: AgentPanelModel) -> some View {
-        VStack(spacing: 0) {
-            if panel.active.isEmpty {
-                Text("No sub-agents at work")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.text3)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    private var callTile: some View {
+        let session: CallSession? = model.calls.session
+        let mine: Bool = session?.agentId == agent.id
+        let busy: Bool = session != nil && !mine
+        return Button {
+            call()
+        } label: {
+            AgentActionTile(systemImage: "phone.fill", title: mine ? "In a call" : "Call")
+        }
+        .buttonStyle(PressScale(scale: 0.97))
+        .disabled(busy)
+        .opacity(busy ? 0.45 : 1)
+        .accessibilityLabel(mine ? "Open the call" : "Call \(agent.name)")
+    }
+
+    private func call() {
+        let calls: CallController = model.calls
+        let agentId: String = agent.id
+        if let session = calls.session, session.agentId == agentId {
+            calls.maximize()
+            return
+        }
+        if let live = calls.liveCall(agentId: agentId) {
+            if live.status == .ringing && live.direction == .outgoing {
+                calls.accept(live)
+                return
             }
-            ForEach(Array(panel.active.enumerated()), id: \.element.id) { pair in
-                SubAgentRow(row: pair.element, separator: pair.offset > 0) {
-                    if let link = pair.element.link {
-                        openURL(link)
-                    }
-                }
-            }
-            if !panel.finished.isEmpty {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showDone.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("Completed · \(panel.finished.count)")
-                            .font(.subheadline)
-                            .foregroundStyle(Palette.text2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Palette.text3)
-                            .rotationEffect(.degrees(showDone ? 180 : 0))
-                    }
-                    .padding(.leading, 56)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(RowPressStyle())
-                .hairline(.top)
-                .accessibilityAddTraits(showDone ? .isSelected : [])
-                if showDone {
-                    ForEach(panel.finished) { row in
-                        SubAgentRow(row: row, separator: true) {
-                            if let link = row.link {
-                                openURL(link)
-                            }
-                        }
-                    }
-                    .transition(.opacity)
-                }
+            if live.status == .active {
+                calls.rejoin(live)
+                return
             }
         }
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        calls.start(agentId: agentId)
+    }
+
+    private var agendaSection: some View {
+        Section {
+            ForEach(agent.agenda) { item in
+                agendaRow(item)
+            }
+        } header: {
+            CrewSectionHeader(title: "To discuss", detail: "\(agent.agenda.count)")
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private func agendaRow(_ item: AgendaItem) -> some View {
+        AgendaRow(item: item, age: AgentPageText.age(item.createdAt, now: now, calendar: Calendar.current), busy: removing.contains(item.id)) {
+            remove(item)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                remove(item)
+            } label: {
+                Label("Discussed", systemImage: "checkmark")
+            }
+            .tint(Palette.work)
+        }
+    }
+
+    private func remove(_ item: AgendaItem) {
+        guard !removing.contains(item.id) else { return }
+        CrewHaptics.light()
+        removing.insert(item.id)
+        model.removeAgendaItem(agentId: agent.id, itemId: item.id)
+    }
+
+    private var subAgentsSection: some View {
+        Section {
+            if panel.active.isEmpty {
+                Text("No sub-agents at work")
+                    .font(.crew(.subheadline))
+                    .foregroundStyle(Palette.text2)
+            }
+            ForEach(panel.active) { row in
+                subRow(row)
+            }
+            if !panel.finished.isEmpty {
+                completedRow
+                if showDone {
+                    ForEach(panel.finished) { row in
+                        subRow(row)
+                    }
+                }
+            }
+        } header: {
+            CrewSectionHeader(title: "Sub-agents", detail: AgentPageText.activeSubAgents(panel.active.count))
+        }
+        .listRowBackground(Palette.cell)
     }
 
     @ViewBuilder
-    private func voiceCard(_ panel: AgentPanelModel) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let voice = panel.voice {
-                HStack(spacing: 6) {
-                    Text(voice.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                    Text(voice.gender.capitalized)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Palette.text2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                if !voice.description.isEmpty {
-                    Text(voice.description)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text("No voice chosen")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.text2)
+    private func subRow(_ row: SubRowModel) -> some View {
+        if let link = row.link {
+            Button {
+                openURL(link)
+            } label: {
+                AgentSubRow(row: row, chevron: true)
             }
+            .accessibilityHint("Opens it in T3")
+        } else {
+            AgentSubRow(row: row, chevron: false)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var completedRow: some View {
+        Button {
+            withAnimation(.snappy) {
+                showDone.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(Palette.text3)
+                    .frame(width: Metrics.subStateIcon)
+                Text(AgentPageText.completed(panel.finished.count))
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.down")
+                    .font(.crew(.footnote))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Palette.text3)
+                    .rotationEffect(.degrees(showDone ? 180 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityValue(showDone ? "Shown" : "Hidden")
+    }
+
+    private var profileSection: some View {
+        Section {
+            Button(action: edit) {
+                AgentProfileCard(agent: agent)
+            }
+            .accessibilityHint("Edits the name and character")
+        } header: {
+            CrewSectionHeader(title: "Name and character")
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var voiceSection: some View {
+        Section {
+            LabeledContent("Voice", value: panel.voice?.name ?? "Not chosen")
+            LabeledContent("Model", value: panel.modelLabel.isEmpty ? "Unknown" : panel.modelLabel)
+        } header: {
+            CrewSectionHeader(title: "Voice and model")
+        } footer: {
+            Text(panel.contextLabel)
+                .font(.crew(.footnote))
+                .foregroundStyle(Palette.text2)
+        }
+        .listRowBackground(Palette.cell)
     }
 }
 
-struct SectionTitle: View {
-    let text: String
+struct CrewSectionHeader: View {
+    let title: String
+    var detail: String? = nil
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.footnote)
-            .tracking(0.26)
-            .foregroundStyle(Palette.text2)
-            .padding(.horizontal, 14)
-            .padding(.top, 22)
-            .padding(.bottom, 7)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 0) {
+            Text(title)
+                .fontWeight(.semibold)
+            if let detail {
+                Text(" · " + detail)
+            }
+        }
+        .textRole(.sectionHeader)
+        .foregroundStyle(Palette.text2)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-struct InfoTile: View {
+struct AgentHero: View {
+    let agent: AgentView
+    let dot: StatusDot
+    let tone: AgentStatusLine.Tone
+    let status: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            AgentAvatar(agentId: agent.id, name: agent.name, size: AvatarSize.profile, dot: dot, ring: Palette.canvas)
+                .padding(.bottom, 6)
+            Text(agent.name)
+                .textRole(.title)
+                .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.center)
+            if agent.hasAlias {
+                Text(agent.projectName)
+                    .font(.crew(.subheadline))
+                    .foregroundStyle(Palette.text2)
+            }
+            statusLine
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var statusLine: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Palette.status(tone))
+                .frame(width: 7, height: 7)
+            Text(status)
+                .font(.crew(.subheadline))
+                .foregroundStyle(Palette.text2)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, Spacing.gutter)
+    }
+}
+
+struct AgentActionTile: View {
     let systemImage: String
     let title: String
+    var on: Bool = false
 
     var body: some View {
         VStack(spacing: 5) {
             Image(systemName: systemImage)
-                .font(.system(size: 20, weight: .regular))
+                .font(.title3)
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(.crew(.caption))
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(Palette.accent)
-        .frame(maxWidth: .infinity)
-        .frame(height: 62)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .foregroundStyle(on ? Palette.onAccent : Palette.accent)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: Metrics.tileHeight)
+        .background(on ? Palette.accent : Palette.cell, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
     }
 }
 
-struct SubAgentRow: View {
-    let row: SubRowModel
-    var separator: Bool = false
-    let action: () -> Void
+struct AgentPinTile: View {
+    let agent: AgentView
+    @Environment(CrewModel.self) private var model
+    @State private var pending: Bool? = nil
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                indicator
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(row.tone == .done || row.tone == .stopped ? Palette.text2 : Palette.text)
-                        .lineLimit(1)
-                    Text(row.activity)
-                        .font(.footnote)
+        let shown: Bool = pending ?? agent.isPinned
+        Button {
+            toggle()
+        } label: {
+            AgentActionTile(systemImage: shown ? "pin.fill" : "pin", title: shown ? "Pinned" : "Pin", on: shown)
+        }
+        .buttonStyle(PressScale(scale: 0.97))
+        .animation(.snappy, value: shown)
+        .accessibilityLabel(shown ? "Unpin \(agent.name)" : "Pin \(agent.name)")
+        .accessibilityAddTraits(shown ? .isSelected : [])
+        .onChange(of: agent.isPinned) { _, pinned in
+            if pending == pinned {
+                pending = nil
+            }
+        }
+        .task(id: pending) {
+            guard pending != nil else { return }
+            do {
+                try await Task.sleep(nanoseconds: 6_000_000_000)
+            } catch {
+                return
+            }
+            pending = nil
+        }
+    }
+
+    private func toggle() {
+        let next: Bool = !(pending ?? agent.isPinned)
+        CrewHaptics.light()
+        pending = next
+        model.setPinned(next, agentId: agent.id)
+    }
+}
+
+struct AgendaRow: View {
+    let item: AgendaItem
+    let age: String
+    let busy: Bool
+    let done: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text)
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !age.isEmpty {
+                    Text(age)
+                        .font(.crew(.footnote))
                         .foregroundStyle(Palette.text2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(row.meta)
-                        .font(.caption)
-                        .foregroundStyle(metaColor)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if row.link != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.text3)
-                        .padding(.top, 3)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button(action: done) {
+                Image(systemName: "checkmark.circle")
+                    .font(.title3)
+                    .foregroundStyle(Palette.accent)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(busy)
+            .accessibilityLabel("Discussed, remove: \(item.text)")
         }
-        .buttonStyle(RowPressStyle())
-        .disabled(row.link == nil)
-        .overlay(alignment: .top) {
-            if separator {
-                Rectangle()
-                    .fill(Palette.separator)
-                    .frame(height: 0.5)
+        .opacity(busy ? 0.45 : 1)
+    }
+}
+
+struct AgentSubRow: View {
+    let row: SubRowModel
+    let chevron: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            indicator
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title)
+                    .font(.crew(.body))
+                    .fontWeight(.medium)
+                    .foregroundStyle(dimmed ? Palette.text2 : Palette.text)
+                    .lineLimit(2)
+                Text(row.activity)
+                    .font(.crew(.subheadline))
+                    .foregroundStyle(Palette.text2)
+                    .lineLimit(2)
+                Text(row.meta)
+                    .font(.crew(.caption))
+                    .foregroundStyle(metaColor)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.crew(.footnote))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Palette.text3)
             }
         }
-        .accessibilityLabel("\(row.title), \(row.tone.label)")
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var dimmed: Bool {
+        row.tone == .done || row.tone == .stopped
     }
 
     private var metaColor: Color {
         switch row.tone {
         case .wait: return Palette.wait
+        case .run: return Palette.work
         case .fail, .warn: return Palette.urgent
         default: return Palette.text3
         }
@@ -293,16 +498,239 @@ struct SubAgentRow: View {
     private var indicator: some View {
         if row.tone == .done {
             Image(systemName: "checkmark")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.crew(.caption))
+                .fontWeight(.semibold)
                 .foregroundStyle(Palette.text3)
-                .frame(width: 30, height: 30)
+                .frame(width: Metrics.subStateIcon, height: Metrics.subStateIcon)
                 .background(Palette.muted, in: Circle())
         } else {
             Circle()
                 .fill(Palette.tone(row.tone))
-                .frame(width: 8, height: 8)
-                .frame(width: 30, height: 30)
+                .frame(width: 10, height: 10)
+                .frame(width: Metrics.subStateIcon, height: Metrics.subStateIcon)
                 .background(Palette.toneSoft(row.tone), in: Circle())
         }
+    }
+}
+
+struct AgentProfileCard: View {
+    let agent: AgentView
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(agent.name)
+                    .font(.crew(.headline))
+                    .foregroundStyle(Palette.text)
+                if agent.hasAlias {
+                    Text(agent.projectName)
+                        .font(.crew(.subheadline))
+                        .foregroundStyle(Palette.text2)
+                }
+                Text(persona)
+                    .font(.crew(.subheadline))
+                    .foregroundStyle(hasPersona ? Palette.text : Palette.text3)
+                    .lineLimit(6)
+                    .multilineTextAlignment(.leading)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Edit")
+                .font(.crew(.body))
+                .foregroundStyle(Palette.accent)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    private var hasPersona: Bool {
+        !(agent.persona ?? "").isEmpty
+    }
+
+    private var persona: String {
+        hasPersona ? (agent.persona ?? "") : "No character set"
+    }
+}
+
+struct SheetTheme: ViewModifier {
+    @AppStorage(CrewTheme.key) private var theme: String = CrewTheme.system.rawValue
+
+    func body(content: Content) -> some View {
+        content
+            .tint(Palette.accent)
+            .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
+    }
+}
+
+struct ProfileEditor: View {
+    let agentId: String
+    @Environment(CrewModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: ProfileDraft = ProfileDraft()
+    @State private var loaded: Bool = false
+    @State private var saving: Bool = false
+    @State private var failed: String? = nil
+    @FocusState private var nameFocused: Bool
+
+    private var agent: AgentView? {
+        model.state.agent(agentId)
+    }
+
+    private var online: Bool {
+        model.state.connection == .open
+    }
+
+    var body: some View {
+        NavigationStack {
+            form
+                .navigationTitle("Name and Character")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    toolbarContent
+                }
+        }
+        .modifier(SheetTheme())
+        .interactiveDismissDisabled(saving)
+        .onAppear {
+            load()
+        }
+        .onChange(of: model.state.agent(agentId)) { _, next in
+            confirm(next)
+        }
+        .task(id: saving) {
+            guard saving else { return }
+            do {
+                try await Task.sleep(nanoseconds: 6_000_000_000)
+            } catch {
+                return
+            }
+            saving = false
+            failed = "The name and character didn’t change. Try again."
+            CrewHaptics.warning()
+        }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                TextField(agent?.projectName ?? "Name", text: $draft.name)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($nameFocused)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        save()
+                    }
+            } header: {
+                CrewSectionHeader(title: "Name")
+            } footer: {
+                nameFooter
+            }
+            Section {
+                TextField("A few traits, for fun: how it talks, what it’s like", text: $draft.character, axis: .vertical)
+                    .lineLimit(4...12)
+            } header: {
+                CrewSectionHeader(title: "Character")
+            } footer: {
+                characterFooter
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.canvas.ignoresSafeArea())
+        .disabled(saving)
+        .onChange(of: draft) {
+            failed = nil
+        }
+    }
+
+    private var nameFooter: some View {
+        Group {
+            if draft.nameTooLong {
+                Text(draft.problem ?? "")
+                    .foregroundStyle(Palette.urgent)
+            } else {
+                Text("Empty: the agent is called \(agent?.projectName ?? "by its project name").")
+                    .foregroundStyle(Palette.text2)
+            }
+        }
+        .font(.crew(.footnote))
+    }
+
+    private var characterFooter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if draft.characterTooLong {
+                Text(draft.problem ?? "")
+                    .foregroundStyle(Palette.urgent)
+            } else if let count = draft.characterCount {
+                Text(count)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.text2)
+            } else {
+                Text("It colours how the agent speaks and writes, never its rules.")
+                    .foregroundStyle(Palette.text2)
+            }
+            if let failed {
+                Text(failed)
+                    .foregroundStyle(Palette.urgent)
+            } else if !online {
+                Text("No connection to the server.")
+                    .foregroundStyle(Palette.urgent)
+            }
+        }
+        .font(.crew(.footnote))
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") {
+                dismiss()
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if saving {
+                ProgressView()
+            } else {
+                Button("Save") {
+                    save()
+                }
+                .fontWeight(.semibold)
+                .disabled(!draft.fits || !online || agent == nil)
+            }
+        }
+    }
+
+    private func load() {
+        guard !loaded, let agent else { return }
+        draft = ProfileDraft(agent: agent)
+        loaded = true
+        nameFocused = true
+    }
+
+    private func save() {
+        guard !saving, let agent else { return }
+        failed = nil
+        if draft.isSaved(in: agent) {
+            dismiss()
+            return
+        }
+        guard draft.fits else {
+            CrewHaptics.warning()
+            return
+        }
+        guard online else {
+            failed = "No connection to the server."
+            CrewHaptics.warning()
+            return
+        }
+        saving = true
+        model.setProfile(agentId: agent.id, alias: draft.alias, persona: draft.persona)
+    }
+
+    private func confirm(_ next: AgentView?) {
+        guard saving, let next, draft.isSaved(in: next) else { return }
+        saving = false
+        CrewHaptics.success()
+        dismiss()
     }
 }
