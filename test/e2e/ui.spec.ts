@@ -660,6 +660,31 @@ test.describe("desktop dark", () => {
     await page.getByRole("button", { name: "End call" }).click();
   });
 
+  test("the list to discuss, the name and character and the activity tag in dark, docked and over the chat", async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+    await request.post("/__mock/agenda", { data: { agentId: "heartbit", text: "Экран онбординга готов, посмотри на телефоне", createdAt: ago(20) } });
+    await request.post("/__mock/agenda", { data: { agentId: "heartbit", text: "Нужен профиль подписи для пушей", createdAt: ago(190) } });
+    await request.post("/__mock/agent", { data: { id: "heartbit", alias: "Сердечко", name: "Сердечко", persona: "Бодрая, торопится показать экраны, любит эмодзи сердечек." } });
+    await request.post("/__mock/message", { data: { agentId: "heartbit", role: "andrei", kind: "text", body: { text: "Как там пуши?", via: "text" } } });
+    await request.post("/__mock/agent", { data: { id: "heartbit", status: "working", activity: { kind: "memory", at: ago(0) } } });
+    await open(page, "#/heartbit");
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    await expect(panel.getByRole("region", { name: "To discuss" }).locator(".agenda-item")).toHaveCount(2);
+    await expect(page.locator('.typing-row .act-tag[data-activity="memory"]')).toHaveText("Checking notes");
+    await expect(page.locator('.chat-head .act-tag[data-activity="memory"]')).toHaveText("Checking notes");
+    await expect(panel.locator(".profile-name")).toHaveText("Сердечко");
+    await shot(page, "desktop-dark-agenda-activity");
+    await panel.locator(".panel-scroll").evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await shot(page, "desktop-dark-profile");
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(page.locator(".app")).toHaveAttribute("data-docked", "0");
+    await page.locator(".chat-head").getByRole("button", { name: "2 to discuss" }).click();
+    await expect(page.locator(".app")).toHaveAttribute("data-right", "open");
+    await expect(panel.getByRole("region", { name: "To discuss" })).toBeInViewport();
+    await shot(page, "desktop-dark-overlay-agenda");
+  });
+
   test("rail and hidden sub-agents panel in dark", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "rail", right: "hidden", theme: "system" })));
     await open(page, "#/rvn");
