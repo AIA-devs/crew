@@ -18,10 +18,13 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           quick background job (look-up, simple command) on a fast model: a
                                           sub-agent in the project folder, prints <id> starting «title»; its
                                           result comes back as an event, then Crew marks it done and archives it
-  crew sub send <id> <text>|-             message a sub-agent (held until its thread has started)
+  crew sub send [--force] <id> <text>|-   message a sub-agent (held until its thread has started); refused
+                                          when its context is over 400k tokens: start a fresh one, or
+                                          --force for an answer or correction of its current work
   crew sub list                           your sub-agents: id, state, run status, last activity, title
   crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
-  crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped
+  crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped; Crew removes its worktree when
+                                          that is clean and merged, else says what it kept and why
   crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
@@ -268,9 +271,18 @@ async function sub(args: string[]): Promise<string> {
       return call("sub/start", { title, model: model ?? null, noWorktree: parsed.flags.has("no-worktree"), base: flag(parsed, "base") ?? null, task: flag(parsed, "task") ?? null, brief });
     }
     case "send": {
-      const [id, ...text] = rest;
-      if (!id) throw new CliError("usage: crew sub send <id> <text>|-");
-      return call("sub/send", { id, text: await textArg(text, "message") });
+      const args = [...rest];
+      let force = false;
+      if (args[0] === "--force") {
+        force = true;
+        args.shift();
+      } else if (args[1] === "--force") {
+        force = true;
+        args.splice(1, 1);
+      }
+      const [id, ...text] = args;
+      if (!id) throw new CliError("usage: crew sub send [--force] <id> <text>|-");
+      return call("sub/send", { id, text: await textArg(text, "message"), ...(force ? { force: true } : {}) });
     }
     case "list":
       return call("sub/list", {});

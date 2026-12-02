@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader } from "../server/protocol.ts";
+import { repositoryNow } from "../server/repo.ts";
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -144,7 +146,7 @@ describe("new contexts", () => {
     app = makeApp();
     const memory = join(app.fx.home, "agents", "alpha", "memory");
     assert.equal(readFileSync(join(memory, "index.md"), "utf8"), INDEX_TEMPLATE);
-    assert.match(INDEX_TEMPLATE, /# Index\n\n## Standing rules\n\n## Open tasks\n\n## Now\n\n## Where the rest is\n\ntasks\/<slug>\.md: one open task each\./);
+    assert.match(INDEX_TEMPLATE, /# Index\n\n## Standing rules\n\n## Facts\n\n## Open tasks\n\n## Now\n\n## Where the rest is\n\ntasks\/<slug>\.md: one open task each\./);
     assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n");
     assert.equal(readFileSync(join(memory, "log.md"), "utf8"), "# Log\n");
     assert.ok(existsSync(join(memory, "tasks")) && existsSync(join(memory, "closed")));
@@ -160,6 +162,10 @@ describe("new contexts", () => {
 
   test("the first input becomes the bootstrap: one turn, its source, its topic, and the reply shown without the topic line", async () => {
     app = makeApp({ env: { CREW_TZ: "Europe/Minsk" } });
+    const root = app.agents.config("alpha").projectRoot;
+    mkdirSync(root, { recursive: true });
+    execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
+    execFileSync("git", ["-C", root, "remote", "add", "origin", "https://bot:s3cret@github.com/acme/alpha.git"]);
     app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Шлём в пятницу?", recommendation: "Да", ifNoAnswer: "" });
     await app.actions.andreiText("alpha", "Что с рассылкой?");
     const thread = app.store.agent("alpha")!.current_thread_id!;
@@ -169,6 +175,8 @@ describe("new contexts", () => {
     const first = app.fake.userMessages(thread)[0]!;
     assert.match(first, /^\[Crew · new context · Tue 2026-12-01 13:00\]\n# You are Alpha/);
     assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
+    assert.match(first, /\n## Your repository now\nbranch main · origin https:\/\/github\.com\/acme\/alpha\.git\n## Sub-agents now\n/, "the remote is read from git, not from rules or memory");
+    assert.doesNotMatch(first, /s3cret/);
     assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
     assert.ok(first.endsWith("\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 13:00]\nЧто с рассылкой?"));
     assert.doesNotMatch(first, /Old memory files/);
@@ -211,6 +219,21 @@ describe("new contexts", () => {
     assert.match(first, /\n5:x+\n\(index\.md is 10 lines and \d+ characters, over the budget/);
     assert.doesNotMatch(first, /\n6:x/);
     assert.equal(budgetIndex("# Index\n\n## Now\nshort"), "# Index\n\n## Now\nshort");
+  });
+
+  test("the repository line covers a folder outside git, a repository without a remote and a detached head", () => {
+    const fx = fixture();
+    const root = join(fx.dir, "plain");
+    mkdirSync(root, { recursive: true });
+    assert.equal(repositoryNow(root), "(not a git repository)");
+    assert.equal(repositoryNow(join(fx.dir, "missing")), "(not a git repository)");
+    execFileSync("git", ["-C", root, "init", "-q", "-b", "dev"]);
+    assert.equal(repositoryNow(root), "branch dev · no remote");
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+    execFileSync("git", ["-C", root, "checkout", "-q", "--detach"]);
+    execFileSync("git", ["-C", root, "remote", "add", "upstream", "git@github.com:acme/up.git"]);
+    execFileSync("git", ["-C", root, "remote", "add", "origin", "ssh://git@example.com/acme/alpha.git"]);
+    assert.equal(repositoryNow(root), "detached HEAD · origin ssh://example.com/acme/alpha.git · upstream git@github.com:acme/up.git");
   });
 
   test("the start cost of a new context is recorded once, and one above the budget leaves a notice", async () => {
@@ -350,6 +373,20 @@ describe("new contexts", () => {
     assert.equal(sub.provider, undefined);
   });
 
+  test("CREW_SUB_PROVIDER starts sub-agents and background jobs on that T3 provider instance and names it in the rules; super agents keep CREW_PROVIDER", async () => {
+    const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub" });
+    writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nYours: {{provider}}. Sub-agents: {{subProvider}}.\n");
+    app = makeApp({ fx });
+    await app.actions.andreiText("alpha", "привет");
+    const starts = () => app!.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
+    assert.equal(starts()[0]!.provider, "claudeCrew");
+    assert.ok(starts()[0]!.message.includes("Yours: claudeCrew. Sub-agents: claudeSub."));
+    await (await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." })).started;
+    await (await app.subs.background("alpha", "Посчитай строки в server/")).started;
+    assert.deepEqual(starts().slice(1).map((input) => [input.title, input.provider]), [["Рассылка", "claudeSub"], ["Посчитай строки в server/", "claudeSub"]]);
+    assert.deepEqual(app.store.events("subagent-start").map((event) => (event.detail as { provider: string }).provider), ["claudeSub", "claudeSub"]);
+  });
+
   test("CREW_OWNER_NAME names the owner in the rules, the header lines and the new context's sections", async () => {
     const fx = fixture({ CREW_OWNER_NAME: "Vanya" });
     writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}, one of {{owner}}'s super agents\n");
@@ -419,7 +456,7 @@ describe("new contexts", () => {
     assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n- 2026-11-30 keep\n");
     await app.actions.andreiText("alpha", "привет");
     const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n## Sub-agents now`));
+    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n## Your repository now\n`));
     assert.ok(existsSync(join(memory, "handoff.md")));
   });
 });

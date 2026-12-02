@@ -46,6 +46,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
+| `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
@@ -75,7 +76,7 @@ One entry per super agent:
 - `name`: shown in the apps.
 - `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
 - `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew.
-- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder.
+- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder. When a sub-agent is closed (`crew sub done` or `stop`), Crew removes its worktree if it is clean and merged into its base branch, and keeps it otherwise.
 - Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder) and `linkLaunched` (follow threads other threads launch in that project). See `docs/ARCHITECTURE.md`, section 3.
 
 Crew reads the file only at start: restart Crew after a change. Without the file Crew refuses to start and says where it looked.
@@ -90,11 +91,18 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
 
 - T3 runs as the same user, as its background service (`t3 up`, `t3 status`).
 - Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). After `t3 update`, restart Crew so it uses the new version.
-- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. In T3's `~/.t3/userdata/settings.json` it looks like this:
+- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. The same settings turn off Claude Code's own auto memory for super agents: they keep their memory in Crew's folder only. In T3's `~/.t3/userdata/settings.json` it looks like this:
 
   ```json
   "providerInstances": { "claudeCrew": { "driver": "claudeAgent", "displayName": "Claude · Crew", "config": { "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } } }
   ```
+- Optional, keeps long sub-agent tasks fast: compact sub-agent contexts early. Claude Code compacts a context when it nears its auto-compact window, about 970 000 tokens on a 1M model, and every request of a long task gets slower and dearer as the context grows. In T3 Code's settings add one more provider instance with the Claude driver, id `claudeSub`, display name `Claude · Sub-agents` and «Auto-compact after» `433000` (Claude Code compacts about 33 000 tokens below it, so at about 400 000), then set `CREW_SUB_PROVIDER=claudeSub`. Super agents and your own threads keep Claude's default. In `settings.json`, next to `claudeCrew`:
+
+  ```json
+  "claudeSub": { "driver": "claudeAgent", "displayName": "Claude · Sub-agents", "config": { "autoCompactWindow": "433000" } }
+  ```
+
+  Create the instance before you set `CREW_SUB_PROVIDER`.
 
 ## 5. The `crew` command
 

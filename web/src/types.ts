@@ -40,6 +40,8 @@ export type AgentView = {
   agenda?: AgendaItem[];
   pinnedAt?: string | null;
   lastMessageAt?: string | null;
+  deliveredUpTo?: number | null;
+  readUpTo?: number | null;
 };
 
 export type SleepState = { since: string; by: string | null } | null;

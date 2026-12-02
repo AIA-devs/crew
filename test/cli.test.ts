@@ -214,6 +214,15 @@ describe("crew CLI", () => {
     const send = await crew(["sub", "send", id!, "-"], { env, input: "Добавь кнопку «Забыл пароль»" });
     assert.equal(send.stdout, `delivered to ${id}\n`);
     assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»"]);
+    app.fake.reply(id!, "Добавил.");
+    app.fake.setTokens(id!, 500_000);
+    const refused = await crew(["sub", "send", id!, "Новая задача"], { env });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, new RegExp(`^crew: Not sent: ${id} «Экран входа» holds 500k tokens of context`));
+    assert.equal((await crew(["sub", "send", "--force", id!, "Ответ:", "да"], { env })).stdout, `delivered to ${id}\n`);
+    app.fake.reply(id!, "Ок.");
+    assert.equal((await crew(["sub", "send", id!, "--force", "-"], { env, input: "И ещё" })).stdout, `delivered to ${id}\n`);
+    assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»", "Ответ: да", "И ещё"]);
 
     assert.equal((await crew(["sub", "done", id!], { env })).stdout, `${id} marked done\n`);
     assert.equal(app.store.sub(id!)!.state, "done");
