@@ -24,6 +24,8 @@ export type LaunchedThread = T3Thread & { launcherThreadId: string };
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
+export type T3TurnItem = { type: string; status: string; at: string; toolName: string | null; command: string | null; path: string | null };
+
 export type PromptType = "secret_request" | "approval_request" | "user_input_request" | "link_request";
 
 export type SecretStatus = "pending" | "saved" | "declined" | "cancelled";
@@ -105,6 +107,7 @@ export interface T3 {
   interruptReason(runId: string): string | null;
   runUserText(runId: string): string | null;
   runActivity(runId: string): { at: string; text: string } | null;
+  latestTurnItem(runId: string): T3TurnItem | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   link(threadId: string): string;

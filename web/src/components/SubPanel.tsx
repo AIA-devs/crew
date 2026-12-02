@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { relativeShort } from "../time.ts";
 import type { AgentView, Message, SubView, VoiceView } from "../types.ts";
 import { agentDot, cls, modelLabel, safeUrl, SUB_LABEL, subTone, tokensLabel, waitingSubs, type SubTone } from "../util.ts";
+import { ActivityTag, activityOf as agentActivity } from "./Activity.tsx";
+import { Agenda } from "./Agenda.tsx";
+import { PinTile, ProfileCard } from "./AgentProfile.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { statusParts } from "./ChatPane.tsx";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, PhoneIcon } from "./icons.tsx";
@@ -118,9 +121,13 @@ function useVoiceSheet(agentId: string, shown: boolean) {
   return { open, opener, show: () => setOpen(true), close };
 }
 
-export function SubPanel({ agent, messages, voices, now, open, overlay, onClose }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; open: boolean; overlay: boolean; onClose: () => void }) {
+export function SubPanel({ agent, messages, voices, now, open, overlay, agendaRequest = 0, onClose }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; open: boolean; overlay: boolean; agendaRequest?: number; onClose: () => void }) {
   const { active } = useSubs(agent, messages);
   const sheet = useVoiceSheet(agent.id, open);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (agendaRequest) scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [agendaRequest]);
   return (
     <aside className={cls("right", overlay && "is-overlay")} aria-label="Sub-agents panel" inert={!open} aria-hidden={!open}>
       <div className="right-inner">
@@ -133,9 +140,11 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, onClose 
             </button>
           )}
         </header>
-        <div className="panel-scroll" inert={sheet.open}>
+        <div className="panel-scroll" ref={scroller} inert={sheet.open}>
+          <Agenda key={agent.id} agent={agent} now={now} phone={false} flash={agendaRequest} />
           <SubList agent={agent} messages={messages} now={now} phone={false} />
           <div className="panel-foot">
+            <ProfileCard agent={agent} phone={false} />
             <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone={false} opener={sheet.opener} />
             <ModelCard agent={agent} withAvatar />
           </div>
@@ -151,6 +160,7 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
   const sheet = useVoiceSheet(agent.id, true);
   const link = safeUrl(agent.link);
   const dot = agentDot(agent, inCall);
+  const activity = inCall ? null : agentActivity(agent);
   return (
     <section className="info" aria-label={`${agent.name}: details`}>
       <header className="info-head">
@@ -165,7 +175,8 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
           <h1 className="info-name">{agent.name}</h1>
           <p className="info-status">
             <span className={cls("dot", `dot-${dot}`)} aria-hidden="true" />
-            {statusParts(agent).join(" · ")}
+            <ActivityTag kind={activity} />
+            {statusParts(agent, !!activity).join(" · ")}
           </p>
         </div>
         <div className="info-actions">
@@ -179,10 +190,16 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
               <span>Open in T3</span>
             </a>
           )}
+          <PinTile agent={agent} />
         </div>
+        <Agenda key={agent.id} agent={agent} now={now} phone />
         <h2 className="info-section">Sub-agents · {active.length} active</h2>
         <div className="info-group">
           <SubList agent={agent} messages={messages} now={now} phone />
+        </div>
+        <h2 className="info-section">Name and character</h2>
+        <div className="info-group">
+          <ProfileCard agent={agent} phone />
         </div>
         <h2 className="info-section">Voice</h2>
         <div className="info-group">

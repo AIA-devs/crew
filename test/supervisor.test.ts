@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import { RESUME_TEXT } from "../server/supervisor.ts";
+import { classifyActivity } from "../server/activity.ts";
+import { type AgentView, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
+import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
@@ -418,5 +420,204 @@ describe("threads another thread launches (linked)", () => {
     assert.ok(!body.includes("Карта кода готова."));
     assert.equal(app.store.sub(lead)!.task, "bw-3096");
     assert.ok(app.store.events("forwarded").some((e) => (e.detail as { line: string }).line.startsWith(`linked thread ${lead} «bw-3096 · Gallery dots», last turn (completed): Спек:`)));
+  });
+});
+
+describe("agent activity (pure)", () => {
+  const memory = ["/home/x/crew/agents/alpha/memory", "~/crew/agents/alpha/memory"];
+  const item = (fields: Partial<T3TurnItem>): T3TurnItem => ({ type: "command_execution", status: "running", at: "2026-12-02T04:00:00.000Z", toolName: null, command: null, path: null, ...fields });
+
+  test("the newest turn item maps to thinking, agents, web, memory or tools", () => {
+    const cases: [T3TurnItem | null, string][] = [
+      [null, "thinking"],
+      [item({ type: "reasoning" }), "thinking"],
+      [item({ type: "assistant_message" }), "thinking"],
+      [item({ type: "user_message" }), "thinking"],
+      [item({ type: "checkpoint" }), "thinking"],
+      [item({ type: "web_search" }), "web"],
+      [item({ type: "dynamic_tool", toolName: "WebFetch" }), "web"],
+      [item({ type: "dynamic_tool", toolName: "WebSearch" }), "web"],
+      [item({ command: 'crew sub send crew:1 "Мелкий баг"' }), "agents"],
+      [item({ command: "cd /home/x/crew/agents/alpha/memory && crew sub send crew:1 x" }), "agents"],
+      [item({ command: 'crew bg --model haiku "Сколько места"' }), "agents"],
+      [item({ command: "echo hi; crew sub start --title t --task s <<'EOF'" }), "agents"],
+      [item({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_organize" }), "agents"],
+      [item({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_send" }), "agents"],
+      [item({ type: "dynamic_tool", toolName: "mcp__t3-code__delegate_task" }), "agents"],
+      [item({ type: "dynamic_tool", toolName: "Agent" }), "agents"],
+      [item({ type: "dynamic_tool", toolName: "SendMessage" }), "agents"],
+      [item({ type: "subagent" }), "agents"],
+      [item({ command: "crew recall pay" }), "memory"],
+      [item({ command: "crew status" }), "memory"],
+      [item({ command: 'crew agenda add --task pay "Оплата"' }), "memory"],
+      [item({ command: "cat ~/crew/agents/alpha/memory/index.md" }), "memory"],
+      [item({ command: "M=/home/x/crew/agents/alpha/memory; cat > $M/tasks/a.md" }), "memory"],
+      [item({ type: "file_change", path: "/home/x/crew/agents/alpha/memory/tasks/a.md" }), "memory"],
+      [item({ type: "dynamic_tool", toolName: "Read", path: "/home/x/crew/agents/alpha/memory/index.md" }), "memory"],
+      [item({ type: "dynamic_tool", toolName: "Read", path: "/home/x/crew/agents/alpha/memory-old/index.md" }), "tools"],
+      [item({ type: "dynamic_tool", toolName: "Read", path: "/home/x/projects/alpha/README.md" }), "tools"],
+      [item({ command: "git status" }), "tools"],
+      [item({ command: "crew say готово" }), "tools"],
+      [item({ command: "mycrew subscribe" }), "tools"],
+      [item({ type: "file_change", path: "/tmp/x.md" }), "tools"],
+      [item({ type: "dynamic_tool", toolName: "ToolSearch" }), "tools"],
+      [item({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_background_wait" }), "tools"],
+    ];
+    for (const [input, kind] of cases) assert.equal(classifyActivity(input, memory), kind, JSON.stringify(input));
+  });
+});
+
+describe("agent view: names, activity, the list to discuss, pins and the order of the list", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("activity follows the newest turn item of the agent's own running turn and is null while it is idle or only sub-agents work", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const frames: { t: string; agent?: { id: string; activity: unknown } }[] = [];
+    app.hub.broadcast = (msg: object) => void frames.push(msg as (typeof frames)[number]);
+    assert.equal(app.supervisor.agentView("alpha").activity, null);
+    const thread = await sub(app);
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
+    assert.equal(app.supervisor.agentView("alpha").activity, null);
+    app.fake.reply(thread, "Готово.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "Что там?");
+    const requested = app.clock.now().toISOString();
+    assert.deepEqual(app.supervisor.agentView("alpha").activity, { kind: "thinking", at: requested });
+    app.clock.advance(5_000);
+    app.fake.work(alpha, { type: "command_execution", command: `cat ${app.agents.memoryDir("alpha")}/tasks/pay.md` });
+    await app.supervisor.poll();
+    const memory = { kind: "memory", at: app.clock.now().toISOString() };
+    assert.deepEqual(app.supervisor.agentView("alpha").activity, memory);
+    assert.ok(frames.some((f) => f.t === "agent" && f.agent?.id === "alpha" && JSON.stringify(f.agent.activity) === JSON.stringify(memory)), "a poll pushes the changed activity");
+    app.fake.work(alpha, { type: "command_execution", command: 'crew sub send x "go"' });
+    assert.equal(app.supervisor.agentView("alpha").activity!.kind, "agents");
+    app.fake.work(alpha, { type: "web_search" });
+    assert.equal(app.supervisor.agentView("alpha").activity!.kind, "web");
+    app.fake.work(alpha, { type: "dynamic_tool", toolName: "ToolSearch" });
+    assert.equal(app.supervisor.agentView("alpha").activity!.kind, "tools");
+    app.fake.think(alpha, "Hmm");
+    assert.equal(app.supervisor.agentView("alpha").activity!.kind, "thinking");
+    app.fake.reply(alpha, "Всё идёт.");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").activity, null);
+  });
+
+  test("the display name, project name and character; notices about the agent use the display name", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    assert.equal(app.agents.setProfile("alpha", "Кеша", "Шутит"), "changed");
+    const view = app.supervisor.agentView("alpha");
+    assert.deepEqual([view.name, view.projectName, view.alias, view.persona], ["Кеша", "Alpha", "Кеша", "Шутит"]);
+    await app.agents.kick("alpha");
+    assert.match(app.fake.sentTo(alpha).at(-1)!, /^\[Crew · profile · Tue 2026-12-01 10:00\]\nAndrei named you Кеша/);
+    app.fake.reply(alpha, "(silent)");
+    app.fake.addRequest(alpha, "user_input", { questions: ["?"] });
+    await app.supervisor.poll();
+    assert.ok(notices(app, "alpha").includes("Кеша is waiting in T3: a question"));
+    assert.equal(app.agents.displayName("beta"), "Beta");
+    assert.equal(app.agents.setProfile("alpha", "Кеша", "Шутит"), "same");
+    assert.equal(app.agents.setProfile("alpha", "К".repeat(33), null), "too-long");
+    assert.equal(app.agents.setProfile("alpha", null, "x".repeat(1501)), "too-long");
+    assert.equal(app.agents.setProfile("alpha", "К".repeat(32), "x".repeat(1500)), "changed");
+    app.agents.setProfile("alpha", "Ке$&ша", null);
+    assert.equal(app.agents.subagentPreamble("alpha"), "# Sub-agent of Ке$&ша\n\nReport to Ке$&ша only.");
+    assert.ok(app.agents.renderRules(app.agents.config("alpha")).startsWith("# You are Ке$&ша (alpha)\n\nAndrei named you Ке$&ша; your area is Alpha.\n"));
+  });
+
+  test("lastMessageAt is the newest message of Andrei or the agent; the list puts pins first, then the newest conversation, then the config order", async () => {
+    app = makeApp({ agents: (defaults) => [...defaults, { ...defaults[1]!, id: "gamma", name: "Gamma" }] });
+    const { alpha } = await boot(app);
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["alpha", "beta", "gamma"]);
+    assert.equal(app.supervisor.agentView("alpha").lastMessageAt, null);
+    app.clock.advance(1000);
+    await app.actions.andreiText("gamma", "Привет");
+    const gammaAt = app.clock.now().toISOString();
+    assert.equal(app.supervisor.agentView("gamma").lastMessageAt, gammaAt);
+    app.clock.advance(1000);
+    app.actions.say("beta", "Готово");
+    app.clock.advance(1000);
+    app.chat.notice("gamma", "Context refreshed from memory");
+    assert.equal(app.supervisor.agentView("gamma").lastMessageAt, gammaAt, "notices do not count");
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["beta", "gamma", "alpha"]);
+    app.clock.advance(1000);
+    assert.equal(app.agents.setPinned("alpha", true), true);
+    assert.equal(app.agents.setPinned("alpha", true), false);
+    app.clock.advance(1000);
+    app.agents.setPinned("gamma", true);
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["gamma", "alpha", "beta"]);
+    app.agents.setPinned("gamma", false);
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["alpha", "beta", "gamma"]);
+    assert.equal(app.store.events("agent-pin").length, 3);
+    assert.equal(app.supervisor.agentView("alpha").pinnedAt, app.store.agent("alpha")!.pinned_at);
+    void alpha;
+  });
+
+  test("sortViews keeps the config order for ties", () => {
+    const base = { pinnedAt: null, lastMessageAt: null } as const;
+    const views = [
+      { id: "a", ...base },
+      { id: "b", ...base, lastMessageAt: "2026-12-02T01:00:00.000Z" },
+      { id: "c", ...base },
+      { id: "d", ...base, lastMessageAt: "2026-12-02T01:00:00.000Z" },
+      { id: "e", ...base, pinnedAt: "2026-12-01T00:00:00.000Z", lastMessageAt: "2026-12-02T05:00:00.000Z" },
+      { id: "f", ...base, pinnedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "g", ...base, pinnedAt: "2026-12-02T00:00:00.000Z" },
+    ] as unknown as AgentView[];
+    assert.deepEqual(sortViews(views).map((v) => v.id), ["g", "e", "f", "b", "d", "a", "c"]);
+  });
+});
+
+describe("sleep mode", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  test("Andrei's first text, voice message, card answer, call or message typed into T3 after it began turns it off; earlier input and his words in a call the agent rang do not", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const asleep = () => {
+      app.sleep.set(true, "alpha", "agent");
+      app.clock.advance(1000);
+    };
+    const how = () => app.store.events("sleep-off").map((e) => (e.detail as { how: string }).how).reverse();
+    asleep();
+    await app.actions.andreiText("beta", "Не сплю");
+    assert.equal(app.sleep.state(), null);
+    asleep();
+    await app.actions.andreiVoice("alpha", Buffer.from("FAKE:Голосом"), "audio/webm");
+    assert.equal(app.sleep.state(), null);
+    const card = app.actions.ask("alpha", { task: "Релиз", question: "Выпускаем?", recommendation: "Да", ifNoAnswer: "Ждёт" });
+    asleep();
+    await app.actions.answer("alpha", card.body.questionId, "yes");
+    assert.equal(app.sleep.state(), null);
+    asleep();
+    const rang = app.actions.ring("alpha", "Прод упал");
+    await app.stub.accept(rang.id);
+    await app.stub.utterance(rang.id, Buffer.from("Что случилось?"), "audio/wav");
+    assert.ok(app.sleep.state(), "his words in a call the agent rang do not wake it");
+    app.stub.end(rang.id);
+    app.actions.intake({ t: "call.start", clientId: "c-1", agentId: "beta" });
+    assert.equal(app.sleep.state(), null);
+    for (const thread of [alpha]) app.fake.reply(thread, "(silent)");
+    await app.supervisor.poll();
+    await app.fake.send(alpha, "Набрал прямо в T3");
+    app.clock.advance(1000);
+    asleep();
+    await app.supervisor.poll();
+    assert.ok(app.sleep.state(), "a direct message requested before sleep began does not wake it");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.fake.send(alpha, "И ещё одно");
+    await app.supervisor.poll();
+    assert.equal(app.sleep.state(), null);
+    assert.deepEqual(how(), ["text", "voice", "answer", "call", "direct"]);
   });
 });

@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type StartInput, type StartResult, type T3, type T3Health, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Thread, wantedSelection } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type StartInput, type StartResult, type T3, type T3Health, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -104,6 +104,10 @@ export class RealT3 implements T3 {
 
   runActivity(runId: string): { at: string; text: string } | null {
     return this.reader.runActivity(runId);
+  }
+
+  latestTurnItem(runId: string): T3TurnItem | null {
+    return this.reader.latestTurnItem(runId);
   }
 
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null {

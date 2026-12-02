@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, StartInput, StartResult, T3, T3Health, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, StartInput, StartResult, T3, T3Health, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
-type FakeItem = { threadId: string; runId: string | null; kind: "reasoning" | "assistant"; text: string; at: string };
+type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
 export type FakeSecretAnswer = { threadId: string; id: string; type: "save" | "decline"; secret?: string };
 
@@ -135,6 +135,14 @@ export class FakeT3 implements T3 {
     return last ? { at: last.at, text: last.text } : null;
   }
 
+  latestTurnItem(runId: string): T3TurnItem | null {
+    this.readCheck();
+    const last = this.items.filter((item) => item.runId === runId).at(-1);
+    if (!last) return null;
+    const type = last.kind === "assistant" ? "assistant_message" : last.kind;
+    return { type, status: last.status ?? "completed", at: last.at, toolName: last.toolName ?? null, command: last.command ?? null, path: last.path ?? null };
+  }
+
   contextTokens(threadId: string): { used: number; max: number } | null {
     this.readCheck();
     const value = this.tokens.get(threadId);
@@ -208,6 +216,7 @@ export class FakeT3 implements T3 {
     this.secretAnswers.push(answer.type === "save" ? { threadId, id, type: "save", secret: answer.secret } : { threadId, id, type: "decline" });
     prompt.payload.secretStatus = answer.type === "save" ? "saved" : "declined";
     prompt.waiting = false;
+    this.settleItem(id);
   }
 
   projectIdForRoot(root: string): string | null {
@@ -462,6 +471,11 @@ export class FakeT3 implements T3 {
     this.items.push({ threadId, runId: run?.runId ?? null, kind: "reasoning", text, at: this.iso() });
   }
 
+  work(threadId: string, item: { type: string; toolName?: string; command?: string; path?: string }): void {
+    const run = this.activeRun(threadId);
+    this.items.push({ threadId, runId: run?.runId ?? null, kind: item.type, text: "", at: this.iso(), toolName: item.toolName ?? null, command: item.command ?? null, path: item.path ?? null });
+  }
+
   setTokens(threadId: string, used: number, max = 1_000_000): void {
     this.tokens.set(threadId, { used, max });
     if (!this.firstTokens.has(threadId)) this.firstTokens.set(threadId, used);
@@ -477,6 +491,7 @@ export class FakeT3 implements T3 {
     const run = this.activeRun(threadId) ?? (this.runList.get(threadId) ?? []).at(-1) ?? null;
     const id = `turn-item:fake:${type}:${randomUUID()}`;
     this.prompts.push({ id, threadId, runId: run?.runId ?? null, type, startedAt: this.iso(), requestId: opts.requestId ?? null, payload: { ...payload }, waiting: true });
+    if (run) this.items.push({ threadId, runId: run.runId, kind: type, text: "", at: this.iso(), status: "waiting", promptId: id });
     return id;
   }
 
@@ -484,10 +499,15 @@ export class FakeT3 implements T3 {
     return this.addPrompt(threadId, "secret_request", { reason: "", ...input, secretStatus: "pending" });
   }
 
+  private settleItem(promptId: string): void {
+    for (const item of this.items) if (item.promptId === promptId) item.status = "completed";
+  }
+
   endPrompt(id: string, secretStatus: SecretStatus = "cancelled"): void {
     const prompt = this.prompts.find((p) => p.id === id);
     if (!prompt) return;
     prompt.waiting = false;
+    this.settleItem(id);
     if (prompt.type === "secret_request") prompt.payload.secretStatus = secretStatus;
   }
 

@@ -35,6 +35,7 @@ export type PromptsDeps = {
   chat: Chat;
   clock: () => Date;
   agentName(agentId: string): string;
+  wake?(how: string): void;
 };
 
 type Owner = { agentId: string; sub: SubRow | null; current: boolean };
@@ -218,6 +219,7 @@ export class Prompts {
       if (secret.length > MAX_SECRET_LENGTH) return { ok: false, error: TEXT.secretTooLong };
     }
     if (!t3.answerSecret) return { ok: false, error: TEXT.secretUnsupported };
+    this.deps.wake?.("secret");
     if (this.answering.has(card.id)) return { ok: false, error: TEXT.secretBusy };
     this.answering.add(card.id);
     const detail = { messageId: card.id, requestId: body.requestId, threadId: body.threadId, answer: input.answer };

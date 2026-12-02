@@ -101,13 +101,18 @@ describe("attention", () => {
     let view = app.supervisor.agentView("alpha");
     assert.equal(view.status, "waiting-for-you");
     assert.equal(view.attention, 1);
+    assert.equal(view.activity, null, "it waits for Andrei, it is not thinking");
 
     const value = "test-secret-123-a1b2c3";
     assert.deepEqual(await app.prompts.answer({ agentId: "beta", messageId: card.id, answer: "save", secret: value }), { ok: false, error: TEXT.secretNotFound });
     assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: "  \n " }), { ok: false, error: TEXT.secretEmpty });
     assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: "x".repeat(65_537) }), { ok: false, error: TEXT.secretTooLong });
     assert.deepEqual(app.fake.secretAnswers, []);
+    app.sleep.set(true, "alpha", "test");
+    assert.equal(app.sleep.asleep(), true);
+    app.clock.advance(60_000);
     assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: `  ${value}\n` }), { ok: true });
+    assert.equal(app.sleep.asleep(), false, "answering a secret card wakes Crew like a card answer");
     assert.deepEqual(app.fake.secretAnswers, [{ threadId: alpha, id: requestId, type: "save", secret: value }]);
     const saved = app.store.message(card.id)!;
     assert.equal(saved.body.status, "saved");

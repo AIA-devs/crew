@@ -4,9 +4,10 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
+import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
-import { renderChatLine } from "./agents.ts";
+import { agendaLine, renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -24,6 +25,7 @@ export type ApiDeps = {
   clock: () => Date;
   fake: FakeT3 | null;
   push: Push;
+  sleep?: Sleep;
 };
 
 type Body = Record<string, unknown>;
@@ -171,7 +173,39 @@ export class Api {
         });
         return this.startReply(started);
       },
-      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text))),
+      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text), body.model ? str(body.model) : null)),
+      "agenda/add": (agentId, body) => {
+        const { item, updated } = deps.agents.addAgenda(agentId, str(body.text), body.task ? str(body.task) : null);
+        return { text: `a${item.id} ${updated ? "updated" : "added"}`, id: `a${item.id}`, updated };
+      },
+      "agenda/done": (agentId, body) => {
+        const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((id) => str(id).trim()).filter(Boolean);
+        if (ids.length === 0) throw new UserError("usage: crew agenda done <id> [<id>…]");
+        const lines: string[] = [];
+        let known = 0;
+        for (const id of ids) {
+          const outcome = deps.agents.doneAgenda(agentId, id, "agent");
+          const label = /^\d+$/.test(id) ? `a${id}` : id;
+          if (outcome === "unknown") lines.push(`no item ${label} on your list (crew agenda list)`);
+          else {
+            known += 1;
+            lines.push(outcome === "done" ? `${label} done` : `${label} was already removed`);
+          }
+        }
+        if (known === 0) throw new UserError(lines.join("\n"), 404);
+        return { text: lines.join("\n") };
+      },
+      "agenda/list": (agentId) => {
+        const items = deps.store.agenda(agentId);
+        const lines = items.map((item) => `a${item.id} · ${item.task ?? "-"} · ${item.text} · since ${deps.agents.stamp(new Date(item.createdAt))}`);
+        return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items: items.map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt })) };
+      },
+      sleep: (agentId, body) => {
+        if (!deps.sleep) throw new UserError("sleep mode is not available", 503);
+        if (typeof body.on !== "boolean") throw new UserError("usage: crew sleep on|off");
+        const { sleep } = deps.sleep.set(body.on, agentId, "agent");
+        return { text: sleep ? `sleep on since ${deps.agents.stamp(new Date(sleep.since))}` : "sleep off", sleep };
+      },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
         return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
@@ -248,8 +282,10 @@ export class Api {
         : row.prepare_run_id
           ? `checkpoint in progress (${row.reset_reason ?? "context size"})`
           : "none pending";
+    const agenda = deps.store.agenda(agentId);
+    const sleep = deps.sleep?.state() ?? null;
     const lines = [
-      `${agent.name} (${agent.id}) · ${view.status} · model ${view.model}`,
+      `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
       `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
       `Thread: ${row.current_thread_id ?? "-"}`,
@@ -257,9 +293,12 @@ export class Api {
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
       `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
+      `To discuss with Andrei: ${agenda.length}`,
+      ...agenda.map((item) => `  ${agendaLine(item)}`),
+      `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
     ];
-    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)) };
+    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), sleep };
   }
 
   async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
@@ -478,6 +517,10 @@ export class Api {
           break;
         case "think":
           fake.think(threadOf(), str(body.text));
+          result = {};
+          break;
+        case "work":
+          fake.work(threadOf(), { type: str(body.type) || "command_execution", ...(body.toolName ? { toolName: str(body.toolName) } : {}), ...(body.command ? { command: str(body.command) } : {}), ...(body.path ? { path: str(body.path) } : {}) });
           result = {};
           break;
         case "compact":

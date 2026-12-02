@@ -9,7 +9,7 @@ export const MESSAGE_CATEGORY = "MESSAGE";
 export type Presence = { visible: boolean; agentId: string | null };
 
 export type AlertPayload = {
-  aps: { alert: { title: string; body: string }; sound: "default"; "thread-id": string; category?: string; badge?: number };
+  aps: { alert: { title: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
   agentId: string;
   messageId: number | null;
   questionId?: string;
@@ -134,6 +134,12 @@ export function planFrame(frame: unknown, ctx: PlanContext): PushPlan[] {
     if (call.status === "missed") return [missedCallAlert(call, ctx.callMessageId(call.id), ctx.agentName(call.agentId))];
   }
   return [];
+}
+
+export function hushed(plan: PushPlan): PushPlan {
+  if (plan.type !== "alert" || (plan.purpose !== "message" && plan.purpose !== "question" && plan.purpose !== "secret")) return plan;
+  const { sound: _sound, ...aps } = plan.payload.aps;
+  return { ...plan, payload: { ...plan.payload, aps: { ...aps, "interruption-level": "passive" } } };
 }
 
 export function suppressed(plan: PushPlan, presences: Iterable<Presence>): boolean {

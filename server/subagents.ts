@@ -55,7 +55,18 @@ export function gitHead(root: string): Promise<string> {
   return git(["rev-parse", "--abbrev-ref", "HEAD"]).then((ref) => (ref === "HEAD" ? git(["rev-parse", "HEAD"]) : ref));
 }
 
-export type SubStartInput = { title: string; model?: string | null; noWorktree?: boolean; base?: string | null; brief: string; task?: string | null; background?: boolean };
+export type SubStartInput = { title: string; model?: string | null; noWorktree?: boolean; base?: string | null; brief: string; task?: string | null; background?: boolean; effort?: string | null };
+
+export const BG_MODELS: Record<string, string> = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", opus: "claude-opus-5-5", fable: "claude-fable-5-2" };
+export const BG_STRONG_EFFORT = "medium";
+
+export function backgroundModel(choice: string | null | undefined, defaults: { model: string; effort: string }): { model: string; effort: string } {
+  const key = (choice ?? "").trim().toLowerCase();
+  if (!key) return { model: BG_MODELS[defaults.model] ?? defaults.model, effort: defaults.effort };
+  const model = BG_MODELS[key];
+  if (!model) throw new UserError(`unknown model ${choice} (use sonnet, haiku, opus or fable)`);
+  return { model, effort: key === "opus" || key === "fable" ? BG_STRONG_EFFORT : defaults.effort };
+}
 
 export const BACKGROUND_LINE = "This is a background job Andrei asked for during a live call with your super agent: do it, then end your turn with a short result for the super agent. Do not ask questions unless you are blocked.";
 
@@ -96,6 +107,7 @@ export type SubsDeps = {
   banner(key: string, level: "info" | "error", text: string | null): void;
   onChange(agentId: string): void;
   clock?(): Date;
+  bg?: { model: string; effort: string };
 };
 
 function cut(text: string, max: number): string {
@@ -104,8 +116,9 @@ function cut(text: string, max: number): string {
 
 export const START_ADOPT_MS = 10 * 60 * 1000;
 export const SUBAGENT_EFFORT = "xhigh";
+export const BG_DEFAULTS = { model: "claude-sonnet-5-5", effort: "low" };
 
-type Prepared = { title: string; model: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean };
+type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean };
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
 export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "queued" };
@@ -167,7 +180,7 @@ export class Subagents {
     if (!title) throw new UserError("--title is required");
     const brief = (input.brief ?? "").trim();
     if (!brief) throw new UserError("the brief is empty (pass it on stdin)");
-    const model = modelSlug(input.model);
+    const model = input.background ? (input.model ?? DEFAULT_MODEL) : modelSlug(input.model);
     let base: string | null = null;
     let branch: string | null = null;
     if (agent.worktrees && !input.noWorktree) {
@@ -182,7 +195,7 @@ export class Subagents {
       branch = branchName(agentId, title, (this.deps.randomSuffix ?? randomSuffix)());
     }
     const task = input.task?.trim() || null;
-    return { title, model, base, branch, message: this.briefText(agentId, brief), task, projectRoot: agent.projectRoot, background: input.background === true };
+    return { title, model, effort: input.effort?.trim() || SUBAGENT_EFFORT, base, branch, message: this.briefText(agentId, brief), task, projectRoot: agent.projectRoot, background: input.background === true };
   }
 
   async start(agentId: string, input: SubStartInput): Promise<StartResult> {
@@ -212,10 +225,16 @@ export class Subagents {
     return { threadId: placeholder, title: prepared.title, branch: prepared.branch, base: prepared.base, background: prepared.background === true, started };
   }
 
-  background(agentId: string, text: string): Promise<StartResult> {
+  background(agentId: string, text: string, model: string | null = null): Promise<StartResult> {
     const job = (text ?? "").trim();
     if (!job) return Promise.reject(new UserError('say what to do: crew bg "<what to do>"'));
-    return this.start(agentId, { title: backgroundTitle(job) || "Background job", brief: `${job}\n\n${BACKGROUND_LINE}`, noWorktree: true, model: null, background: true });
+    let picked: { model: string; effort: string };
+    try {
+      picked = backgroundModel(model, this.deps.bg ?? BG_DEFAULTS);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.start(agentId, { title: backgroundTitle(job) || "Background job", brief: `${job}\n\n${BACKGROUND_LINE}`, noWorktree: true, model: picked.model, effort: picked.effort, background: true });
   }
 
   async finishBackground(threadId: string): Promise<void> {
@@ -271,7 +290,7 @@ export class Subagents {
           message: p.message,
           title: p.title,
           model: p.model,
-          effort: SUBAGENT_EFFORT,
+          effort: p.effort || SUBAGENT_EFFORT,
           ...(p.base && p.branch ? { worktreeBase: p.base, branch: p.branch } : {}),
         });
         if (started.selectionError) this.deps.store.addEvent("subagent-effort-failed", agentId, { threadId: started.threadId, error: started.selectionError });
@@ -289,7 +308,7 @@ export class Subagents {
     const waiting = this.deps.store.sub(placeholder)?.state === "queued";
     this.deps.store.renameSub(placeholder, fresh.threadId);
     this.deps.store.updateSub(fresh.threadId, { ...(waiting ? { state: "active" as const } : {}), link: fresh.link, branch, last_run_id: fresh.runId || null, last_run_status: "running" });
-    this.deps.store.addEvent("subagent-start", agentId, { threadId: fresh.threadId, title: p.title, branch, base: p.base, model: p.model, task: p.task, from: placeholder });
+    this.deps.store.addEvent("subagent-start", agentId, { threadId: fresh.threadId, title: p.title, branch, base: p.base, model: p.model, effort: p.effort || SUBAGENT_EFFORT, task: p.task, from: placeholder });
     this.deps.chat.notice(agentId, TEXT.subStarted(p.title));
     this.deps.onChange(agentId);
     return { threadId: fresh.threadId, link: fresh.link };
