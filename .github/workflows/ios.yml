@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ios-build
+  group: ios-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,3 +33,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build.log | grep -E "error:|warning:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
+      - name: Build the Mac app without signing
+        if: ${{ !cancelled() }}
+        run: |
+          xcodebuild build \
+            -project ios/Crew.xcodeproj \
+            -scheme Crew \
+            -destination "generic/platform=macOS,variant=Mac Catalyst" \
+            -derivedDataPath build-mac \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build-mac.log | grep -E "error:|warning:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build-mac.log
+          app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
+          plutil -extract UIDeviceFamily json -o - "$app/Contents/Info.plist" || true
+          ls "$app/Contents" "$app/Contents/PlugIns" 2>/dev/null || true

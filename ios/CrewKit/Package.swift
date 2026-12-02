@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "CrewKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v17), .macOS(.v14), .macCatalyst(.v17)],
     products: [
         .library(name: "CrewKit", targets: ["CrewKit"]),
     ],

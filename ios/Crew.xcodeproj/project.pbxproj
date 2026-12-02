@@ -8,9 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		4A337A655671DB297F47F224 /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = 87C9A03EF30CFE546398D9BA /* CrewKit */; };
-		72BA51B956577651E89F4B86 /* CrewCards.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 52AD7E8BB4AFECD6A0A061B2 /* CrewCards.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		72BA51B956577651E89F4B86 /* CrewCards.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 52AD7E8BB4AFECD6A0A061B2 /* CrewCards.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		781051DEBBF0C991B59B0696 /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = B93C8D19B4CCDE8587624CC7 /* CrewKit */; };
-		83857B2F474B85F71617D07E /* CrewNotification.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CC8D9FE3138C30BC0838E7AA /* CrewNotification.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		83857B2F474B85F71617D07E /* CrewNotification.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CC8D9FE3138C30BC0838E7AA /* CrewNotification.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A075BD3F04C992E70DAD9BBF /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = 41F8C2614BE486F3E8B7B199 /* CrewKit */; };
 /* End PBXBuildFile section */
 
@@ -328,11 +328,13 @@
 /* Begin PBXTargetDependency section */
 		1A130EB0C4E75DD04C8576D0 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = DB1DDEE5424994CF84D20D5F /* CrewCards */;
 			targetProxy = D6799F7400ED3F7374D2A26A /* PBXContainerItemProxy */;
 		};
 		C83A3EB984D682C20549B723 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = 3E1B93CBB6C51BE141A42AF3 /* CrewNotification */;
 			targetProxy = 8B47A3F8B1DDCBFFE752C8C2 /* PBXContainerItemProxy */;
 		};
@@ -570,8 +572,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/Crew.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/CrewMac.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = KMW2MBWU83;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -592,11 +597,12 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CREW_BUNDLE_ID)";
 				PRODUCT_NAME = Crew;
 				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = 2;
 			};
 			name = Release;
 		};
@@ -606,8 +612,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/Crew.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/CrewMac.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = KMW2MBWU83;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -628,11 +637,12 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CREW_BUNDLE_ID)";
 				PRODUCT_NAME = Crew;
 				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				"TARGETED_DEVICE_FAMILY[sdk=macosx*]" = 2;
 			};
 			name = Debug;
 		};
