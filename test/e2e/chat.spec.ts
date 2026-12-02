@@ -245,8 +245,12 @@ test("a double click on a message makes it the reply target; the sent message qu
   await input.press("Escape");
   await expect(bar).toHaveCount(0);
 
-  await original.locator(".bubble").dblclick();
+  const row = await original.boundingBox();
+  const bubble = await original.locator(".bubble").boundingBox();
+  expect(row && bubble && row.x + row.width - (bubble.x + bubble.width) > 40).toBe(true);
+  await original.dblclick({ position: { x: row!.width - 12, y: row!.height / 2 } });
   await expect(bar).toBeVisible();
+  await expect(bar).toContainText("Отчёт 3 Подробности по пункту 3.");
   await shot(page, "reply-composer");
   await input.fill("Почему третий?");
   await input.press("Enter");
