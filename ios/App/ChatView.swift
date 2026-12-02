@@ -141,10 +141,12 @@ struct ChatView: View {
                     .frame(height: 10)
                     .id(ChatView.bottomId)
                     .onAppear {
+                        guard !TracksBottom.byGeometry else { return }
                         atBottom = true
                         unseen = 0
                     }
                     .onDisappear {
+                        guard !TracksBottom.byGeometry else { return }
                         atBottom = false
                     }
             }
@@ -152,6 +154,7 @@ struct ChatView: View {
         }
         .defaultScrollAnchor(.bottom)
         .modifier(KeepsBottomOnResize())
+        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             placeInitially(proxy)
@@ -295,6 +298,34 @@ struct KeepsBottomOnResize: ViewModifier {
         if #available(iOS 18, *) {
             content
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        } else {
+            content
+        }
+    }
+}
+
+struct TracksBottom: ViewModifier {
+    static let slack: CGFloat = 80
+
+    static var byGeometry: Bool {
+        if #available(iOS 18, *) { return true }
+        return false
+    }
+
+    @Binding var atBottom: Bool
+    @Binding var unseen: Int
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
+                    geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
+                } action: { _, bottom in
+                    atBottom = bottom
+                    if bottom {
+                        unseen = 0
+                    }
+                }
         } else {
             content
         }
