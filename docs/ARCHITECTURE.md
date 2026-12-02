@@ -1082,7 +1082,7 @@ Andrei: one combined list over every agent of everything he still has to answer 
 **Items.** The server builds the list (`server/inbox.ts`, pure `buildInbox`), so it is complete whatever a client has loaded:
 
 ```ts
-type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "agenda";
+type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda";
 type InboxItem = {
   id: string;            // stable key: "q<messageId>", "s<messageId>", "c<messageId>", "p<request or turn item id>", "a<agenda id>"
   agentId: string;
@@ -1092,6 +1092,7 @@ type InboxItem = {
   message?: Message;     // question, secret, missed-call: the whole chat message, exactly as in the chat (section 5)
   agenda?: AgendaItem;   // agenda: the item as in AgentView.agenda (17.1)
   prompt?: { text: string; kind: string; link: string }; // prompt: the notice text, T3's prompt kind, the T3 link of the waiting thread
+  pr?: PullRequest;      // pr: the pull request (below)
 };
 ```
 
@@ -1100,9 +1101,10 @@ type InboxItem = {
 - `prompt`: every T3 prompt Andrei has to answer in T3 that counts in `attention` today: runtime requests on the agent's own thread (step 10.4, text "<Name> is waiting in T3: …") and waiting approvals, questions and link requests in its sub-agent, linked and child threads (13.2, text "Sub-agent “<title>” is waiting in T3: …"). Secret requests are `secret` items instead.
 - `missed-call`: every missed call (`kind: "call"`, `status: "missed"`) after the agent's read mark: exactly the missed calls `attention` counts. It leaves the list as it leaves `attention`: when he opens that chat (the `read` frame) or calls back (the call screen opens the chat).
 - `agenda`: every open item of the agent's list to discuss (17.3).
+- `pr` (added 2026-12-02, Andrei's call at 16:40: a pull request that waits is a task for him too): every open pull request, not a draft, written by the GitHub account the server's `gh` is logged in to, across all repositories (section 19.3). Its `agentId` is the agent whose project folder has that repository as a git remote (the first in the agents file), or `null` when no agent's folder does; only `pr` items can have `agentId: null`. `id` is `pr:<owner/name>#<number>`, `at` the pull request's `createdAt`, `urgent` false.
 - Not in it: unread messages (they are not to-dos), a call that is ringing (it has its own screen).
 
-**Order** (the server sends them sorted; clients keep the order): rank first, then the oldest `at` first, then `id`. Rank: 0 an urgent question; 1 a secret or a prompt (they block work); 2 a question; 3 a missed call; 4 an agenda item. Clients show three sections in this order, each only when not empty: "Needs an answer" (question, secret, prompt), "Missed calls", "To discuss".
+**Order** (the server sends them sorted; clients keep the order): rank first, then the oldest `at` first, then `id`. Rank: 0 an urgent question; 1 a secret or a prompt (they block work); 2 a question; 3 a missed call; 4 a pull request; 5 an agenda item. Clients show four sections in this order, each only when not empty: "Needs an answer" (question, secret, prompt), "Missed calls", "Pull requests", "To discuss".
 
 **Frames.** The snapshot carries `inbox: InboxItem[]`. `{ t: "inbox", items: InboxItem[] }` is broadcast whenever the list changes (the whole list; at most once per event-loop turn, compared as JSON with the last one sent). A client keeps the newest one. An older client ignores both.
 
@@ -1113,14 +1115,39 @@ type InboxItem = {
 - prompt: open `prompt.link` in T3;
 - missed call: "Call back" = `call.start` for that agent; "Open chat" opens it (and marks it read);
 - agenda: "Done" = `agenda.done` (17.2); "Call" = `call.start` (the agent leads through its list, SHARED.md); "Open chat".
+- pull request: "Open on GitHub" opens `pr.url` (a new tab; Safari on the iPhone); "Open chat" when it has an agent. Crew never merges or comments: he does that on GitHub, and the item leaves with the next check (19.3).
+- `{ t: "inbox.refresh" }` (client → server, no `clientId`, no ack): asks for a fresh pull request check (19.3). The web page sends it when the list opens; the app when the list page appears and on pull to refresh.
 
-**Counts.** `items.length` is the list's count. Its tone is "needs you" (amber) when any item is not `agenda`, otherwise quiet (grey). The page title keeps summing `attention` (section 13).
+**Counts.** `items.length` is the list's count. Its tone is "needs you" (amber) when any item is a question, secret, prompt or missed call, otherwise quiet (grey): pull requests and items to discuss wait for days and must not keep the counter amber. The summary lists the kinds in section order: "2 questions · 1 secret · 1 prompt in T3 · 1 missed call · 2 pull requests · 3 to discuss" ("1 pull request"). The page title keeps summing `attention` (section 13).
 
 **Where the clients show it.**
 
 - Web, desktop: a row "Waiting for you" at the top of the left panel's list, above the agents (an inbox icon in a soft accent circle the size of an avatar, the title, a one-line summary such as "2 questions · 1 missed call · 3 to discuss" or "Nothing waits for you", and the counter in its tone); selected like an agent row. In the rail it is the icon with the counter. It opens the list in the chat column (route `#/inbox`; the right panel is not shown for it). Phone width: the existing "N waiting for you" row of the list (14) opens the list instead of the first waiting agent's chat, and it shows whenever the list is not empty.
 - Web, the list: a header like the chat header ("Waiting for you" and the summary), then the sections. Every item starts with a line: the agent's avatar (small) and name (a click opens that chat) and the age («3 h ago»). Then by kind: the question card exactly as in the chat (Yes, options, words, voice); the secret card exactly as in the chat; a prompt as the amber notice with "Open in T3"; a missed call as a row "Missed call" with the reason and time and the buttons "Call back" and "Open chat"; an agenda item as its text with "Call", "Open chat" and a check button "Done" (faded until the frames drop it, back with a toast after 6 s, as in the right panel, 17.5). An answered card stays in place, collapsed, until the next `inbox` frame drops it. Empty: a check in a circle and "Nothing waits for you".
 - iPhone: a row "Waiting for you" at the top of the chats list, above the agent rows (the same icon, title, summary and badge: amber `BadgeKind.attention` or `.muted`); hidden when the list is empty. It pushes the list page (route `.inbox`): large title "Waiting for you", the summary under it, inset grouped sections as above; question cards as `QuestionCardView` (Yes inline, the answer sheet for the rest), secret cards as `SecretCardView`, prompts as the amber notice with "Open in T3", missed calls with "Call back", agenda items with swipe "Done" and the buttons "Call" and "Chat"; a tap on the agent line opens the chat. Empty: "Nothing waits for you".
+
+- Pull requests, both clients: the item's first line shows the agent's avatar and name when it has one, otherwise a pull request icon and the repository name (`owner/name`); then the age. The body: a pull request icon, the title (a link to `url`), `owner/name #12` in grey, and small chips: review "Approved" (green), "Changes requested" (red), "Review required" (grey); checks "Checks passing" (green), "Checks failing" (red), "Checks running" (amber); "Conflicts" (red) when `conflicts`. Nothing for a `null`. Buttons "Open on GitHub" and, with an agent, "Open chat". On the iPhone the same in the "Pull requests" section of the list page (SF Symbol `arrow.triangle.pull`), "Open on GitHub" through `openURL`.
+
+### 19.3 Pull requests (`server/prs.ts`)
+
+```ts
+type PullRequest = {
+  repo: string;              // "owner/name"
+  number: number;
+  title: string;
+  url: string;               // https://github.com/owner/name/pull/12
+  createdAt: string;
+  updatedAt: string;
+  review: "approved" | "changes_requested" | "review_required" | null; // GitHub's reviewDecision; null when the repository needs no review
+  checks: "passing" | "failing" | "running" | null;                      // the last commit's status check rollup: SUCCESS, FAILURE or ERROR, PENDING or EXPECTED; null when it has none
+  conflicts: boolean;        // mergeable is CONFLICTING
+};
+```
+
+- Crew asks GitHub through the `gh` CLI of the server's user, so nothing about one person is in the code: `gh api graphql` with the search `CREW_PR_QUERY` (default `is:pr is:open draft:false archived:false author:@me`; `off` turns pull requests off), the first 50 results, oldest first. It runs at start, every `CREW_PR_POLL_MS` (default 300000, 5 minutes), and on `inbox.refresh` when the last check is more than 30 s old; one check at a time, 20 s at most.
+- Agent of a repository: each agent's `projectRoot` git fetch remotes (`git remote -v`), read at every check; a GitHub URL (`https://github.com/owner/name(.git)`, `git@github.com:owner/name(.git)`, `ssh://git@github.com/owner/name`) gives `owner/name`, compared case-insensitively.
+- A failed check (no `gh`, not logged in, a GitHub error, a timeout) keeps the last list and logs the event `prs-error` once per different error; `prs-ok` is logged when it works again. Tests and `CREW_T3=fake` without `CREW_PR_QUERY` set never call `gh`.
+- A change of the list pushes the `inbox` frame like any other change.
 
 ### 19.2 "What I remember": an agent's memory in view
 
