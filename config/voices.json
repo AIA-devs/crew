@@ -3,7 +3,7 @@
     "id": "SAz9YHcvj6GT2YYXdXww",
     "name": "River",
     "gender": "neutral",
-    "description": "Relaxed, calm and neutral; an American premade voice that also speaks Russian. RECAPP's voice.",
+    "description": "Relaxed, calm and neutral; an American premade voice that also speaks Russian.",
     "samples": { "ru": "research/voice-samples/ru-elevenlabs-v4-turbo-river.mp3", "en": "research/voice-samples/en-elevenlabs-v4-turbo-river.mp3" }
   },
   {
