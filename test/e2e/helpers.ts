@@ -63,11 +63,11 @@ export async function ignoredFrames(request: APIRequestContext): Promise<Frame[]
   return (await res.json()) as Frame[];
 }
 
-export type Note = { title: string; tag: string; body: string; closed: boolean };
+export type Note = { title: string; tag: string; body: string; closed: boolean; silent: boolean };
 
 export async function stubNotifications(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const log: { title: string; tag: string; body: string; closed: boolean }[] = [];
+    const log: { title: string; tag: string; body: string; closed: boolean; silent: boolean }[] = [];
     (window as unknown as { __notes: typeof log }).__notes = log;
     class FakeNotification {
       static permission = "granted";
@@ -76,9 +76,9 @@ export async function stubNotifications(page: Page): Promise<void> {
       }
       onclick: (() => void) | null = null;
       onclose: (() => void) | null = null;
-      private entry: { title: string; tag: string; body: string; closed: boolean };
-      constructor(title: string, opts: { tag?: string; body?: string } = {}) {
-        this.entry = { title, tag: opts.tag ?? "", body: opts.body ?? "", closed: false };
+      private entry: { title: string; tag: string; body: string; closed: boolean; silent: boolean };
+      constructor(title: string, opts: { tag?: string; body?: string; silent?: boolean } = {}) {
+        this.entry = { title, tag: opts.tag ?? "", body: opts.body ?? "", closed: false, silent: opts.silent === true };
         log.push(this.entry);
       }
       close(): void {

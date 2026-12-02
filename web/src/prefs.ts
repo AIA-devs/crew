@@ -1,22 +1,38 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
-export type LeftPanel = "open" | "rail" | "hidden";
+export type LeftPanel = "open" | "rail";
 export type RightPanel = "open" | "hidden";
 export type Theme = "system" | "light" | "dark";
-export type Prefs = { left: LeftPanel; right: RightPanel; theme: Theme };
+export type Prefs = { left: LeftPanel; right: RightPanel; theme: Theme; leftWidth: number; rightWidth: number };
+
+export const PANEL_DEFAULT = 320;
+export const RAIL_WIDTH = 76;
+export const LEFT_MIN = 240;
+export const LEFT_MAX = 480;
+export const LEFT_SNAP = 180;
+export const RIGHT_MIN = 280;
+export const RIGHT_MAX = 560;
+export const CHAT_MIN = 400;
 
 const KEY = "crew.ui";
-const DEFAULTS: Prefs = { left: "open", right: "open", theme: "system" };
+const DEFAULTS: Prefs = { left: "open", right: "open", theme: "system", leftWidth: PANEL_DEFAULT, rightWidth: PANEL_DEFAULT };
+
+export function clampWidth(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return PANEL_DEFAULT;
+  return Math.round(Math.min(max, Math.max(min, value)));
+}
 
 function load(): Prefs {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Prefs> | null;
     if (!raw || typeof raw !== "object") return DEFAULTS;
     return {
-      left: raw.left === "rail" || raw.left === "hidden" ? raw.left : "open",
+      left: raw.left === "rail" ? "rail" : "open",
       right: raw.right === "hidden" ? "hidden" : "open",
-      theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system"
+      theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
+      leftWidth: typeof raw.leftWidth === "number" ? clampWidth(raw.leftWidth, LEFT_MIN, LEFT_MAX) : PANEL_DEFAULT,
+      rightWidth: typeof raw.rightWidth === "number" ? clampWidth(raw.rightWidth, RIGHT_MIN, RIGHT_MAX) : PANEL_DEFAULT
     };
   } catch {
     return DEFAULTS;
@@ -28,7 +44,7 @@ const listeners = new Set<() => void>();
 
 export function setPrefs(patch: Partial<Prefs>): void {
   const next = { ...prefs, ...patch };
-  if (next.left === prefs.left && next.right === prefs.right && next.theme === prefs.theme) return;
+  if ((Object.keys(next) as (keyof Prefs)[]).every((k) => next[k] === prefs[k])) return;
   const themeChanged = next.theme !== prefs.theme;
   prefs = next;
   try {
@@ -41,6 +57,10 @@ export function setPrefs(patch: Partial<Prefs>): void {
   };
   if (themeChanged) applyTheme(true, notify);
   else notify();
+}
+
+export function getPrefs(): Prefs {
+  return prefs;
 }
 
 export function usePref<K extends keyof Prefs>(key: K): Prefs[K] {
