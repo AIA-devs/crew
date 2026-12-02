@@ -29,7 +29,7 @@ Browser (Mac, later phone)  ──WebSocket /ws──►  Crew server (Node, por
                                                                       forwarded by Crew to their super agent
 ```
 
-- **Super agents** are permanent. Each has a folder `~/crew/agents/<id>/` (outside every repository) with `RULES.md` (identity + shared rules, rendered by Crew) and `memory/`. Its Claude session is a T3 thread in the area's existing T3 project (HeartBit, recapp, RVN, yourproblemsuka-ai, Claude Workers). The thread is disposable: when the context is refreshed, Crew starts a new thread whose first message rebuilds the context from the rules, the memory files and the recent chat.
+- **Super agents** are permanent. Each has a folder `~/crew/agents/<id>/` (outside every repository) with `RULES.md` (identity + shared rules, rendered by Crew) and `memory/`. Its Claude session is a T3 thread in the area's existing T3 project (HeartBit, recapp, RVN, yourproblemsuka-ai, Claude Workers, chats). The thread is disposable: when the context is refreshed, Crew starts a new thread whose first message rebuilds the context from the rules, the memory files and the recent chat.
 - **Sub-agents** are T3 threads started by Crew in the area's project, in a new git worktree where the project is a git repository.
 - **Linked threads** are T3 threads started outside Crew (by another thread with `t3_thread_launch`, such as the RVN orchestrator's leads, or linked by hand with `crew sub link`) that Crew follows for a super agent like a sub-agent: listed, turn ends forwarded, watched. Crew never writes to them, resumes, settles or archives them (sections 9 to 11).
 - **Crew server** is the glue: it owns the chat history Andrei sees, routes his messages to the right thread, detects when threads finish turns, forwards sub-agent results to the super agent, runs calls, refreshes contexts and runs the watchdog.
@@ -133,9 +133,12 @@ Push to the iPhone app is on only when `apnsKeyFile`, `apnsKeyId` and `apnsTeamI
   { "id": "recapp", "name": "RECAPP", "projectRoot": "/home/orchestrator/.t3/projects/talkable", "identity": "agents/recapp.md", "worktrees": true, "connectors": ["Figma"] },
   { "id": "rvn", "name": "RVN", "projectRoot": "/home/orchestrator/projects/rvn", "identity": "agents/rvn.md", "worktrees": false, "connectors": ["Slack", "Figma"], "linkLaunched": true },
   { "id": "yourproblemsuka", "name": "Yourproblemsuka", "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai", "identity": "agents/yourproblemsuka.md", "worktrees": false },
-  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": "/home/orchestrator/projects/claude-workers", "identity": "agents/claude-workers.md", "worktrees": true }
+  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": "/home/orchestrator/projects/claude-workers", "identity": "agents/claude-workers.md", "worktrees": true },
+  { "id": "chats", "name": "Chats", "projectRoot": "/home/orchestrator/chats", "identity": "agents/chats.md", "worktrees": false }
 ]
 ```
+
+Crew reads this file only at start. A new agent appears after a restart of `crew.service`: Crew adds its row to the store, creates `~/crew/agents/<id>/` with its `RULES.md` and the starting memory files, and gives it a voice no other agent has (Andrei can change it in the page). Its first T3 thread starts with the first message to it. Its avatar and call figure are `web/src/brand/art/<id>-avatar.svg` and `<id>.svg` (section 14), built from `design/brand/birds-v2/` (its README, "The mix set"); without them the page shows initials.
 
 `linkLaunched` (optional, `true` for RVN only): Crew follows every thread another thread launches in the agent's project (T3's `t3_thread_launch`, which is how the RVN orchestrator starts one lead thread per ticket) as a linked thread of that agent (section 10, step 2a).
 
