@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
-import { ownerHeader, splitHangup, stripTopic } from "../protocol.ts";
+import { ownerHeader, stripControl } from "../protocol.ts";
 import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
@@ -125,7 +125,7 @@ export function joinPieces(first: string, next: string): string {
 }
 
 function cleanReply(text: string): { said: string; hangup: boolean } {
-  const { text: said, hangup } = splitHangup(stripTopic(text));
+  const { text: said, hangup } = stripControl(text);
   return { said, hangup };
 }
 

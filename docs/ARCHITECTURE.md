@@ -59,7 +59,7 @@ server/t3/organize.ts     settles a thread through T3's own command API (section
 server/t3/fake.ts         in-memory fake T3 (same interface) for tests and UI development
 server/agents.ts          super agent registry, folders, outbox delivery, bootstrap, drops and keep-alive
 server/context.ts         the pure decision: keep-alive, checkpoint, prepare or drop
-server/protocol.ts        header time stamps, the topic line, Crew's own messages
+server/protocol.ts        header time stamps, the topic line and other control lines, Crew's own messages
 server/subagents.ts       sub-agent start, send, list; linking threads started outside Crew
 server/worktrees.ts       removes a closed sub-agent's worktree only when git shows it clean and merged (section 9)
 server/supervisor.ts      polling loop: run completion, forwarding, statuses
@@ -319,9 +319,9 @@ Several events (sources `subagent-event`, `watchdog`, `external`, `profile`, `sc
 ## 7. Super agent output protocol
 
 - The **final assistant text of every completed run** is the message to Andrei, stored as role `agent`, kind `text`. Narration earlier in the run is ignored.
-- Before anything else: if the text starts with a line matching `^\s*\[\[topic:\s*([^\]]+)\]\]\s*`, that line is removed and the slug kept. `(silent)` is tested after the removal; then nothing is shown.
+- Before anything else, control lines are taken out of the text. A control line is a whole line of the form `[[<word>]]` or `[[<word>: <value>]]` (`<word>` is ASCII letters, digits, `_` or `-`, in any case), outside fenced code blocks. The first `[[topic: <slug>]]` line, wherever it stands, gives the slug; every `[[topic: …]]` line is removed. Every other `[[<word>: <value>]]` line is removed. A `[[<word>]]` line is removed only before the first content line (so `[[bin]]` in a TOML snippet stays); `[[hangup]]` is left for the call (below). `[[…]]` inside a sentence or a code block is never touched. `(silent)` is tested after the removal; then nothing is shown. Until 2026-12-02 only a topic line at the very start was recognised, and a stray `[[template: none]]` above it leaked both lines to Andrei.
 - The slug is stored in `messages.topic` for the message of Andrei that triggered the run (if any), the answered card (for an answer), the agent's final message, and every `crew say` and `crew ask` message created during that run. A run without a topic line uses the topic of the agent's previous run on the same thread. The slug is stored as written.
-- If the run was triggered by a call utterance (the `sends` row has `source = "andrei-call"`), the text without the topic line is also spoken in that call (the CallManager strips a topic line again before text-to-speech). In a call, earlier text blocks of the run are spoken too, sentence by sentence while T3 stores them (section 10), and the answer to events delivered during a quiet call is spoken.
+- If the run was triggered by a call utterance (the `sends` row has `source = "andrei-call"`), the text without its control lines is also spoken in that call (the CallManager takes control lines out again before text-to-speech, for early text blocks and event answers too). In a call, earlier text blocks of the run are spoken too, sentence by sentence while T3 stores them (section 10), and the answer to events delivered during a quiet call is spoken.
 - A line `[[hangup]]` in a call answer ends the call after the answer has been played (section 12); it is removed from the chat text.
 - Runs with the sources `keepalive`, `checkpoint` and `prepare` are never shown (a text other than `(silent)` is logged as an event).
 - The `crew` CLI adds structured output during a turn (section 9): question cards, rings, sub-agents, drop requests.
@@ -407,7 +407,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 | Command | What it does |
 |---|---|
-| `crew say <text>` or `crew say -` | Posts a chat message to Andrei right now (mid-turn). Filed under the topic of the run. |
+| `crew say <text>` or `crew say -` | Posts a chat message to Andrei right now (mid-turn), without its control lines (section 7). Filed under the topic of the run. |
 | `crew ask` (JSON on stdin) | Question card. JSON: `{ task, context, question, options?: string[], recommendation, ifNoAnswer, urgent?: boolean }`. Prints the question id (`q12`). Notification to Andrei. |
 | `crew close <questionId> --answer <text>` | Marks an open card as answered in conversation (`status: "answered"`, `answer`, `answeredAt`, `closedBy: "chat"`) and broadcasts it. Prints `<id> closed`. A one-line error for an unknown or already answered id, or without `--answer`. |
 | `crew call --reason <text>` | Rings Andrei (incoming call in the browser). Prints the call id. Only for blocked work or urgent matters. |

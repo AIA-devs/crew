@@ -446,7 +446,7 @@ describe("CallManager: Andrei calls", () => {
     const h = harness();
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Всё, спасибо, спокойной ночи."), "audio/wav");
-    h.manager.agentInterim(call.id, "[[topic: x]]\nСпокойной ночи, выспись хорошо!\n[[hangup]]");
+    h.manager.agentInterim(call.id, "[[template: none]]\n[[topic: x]]\nСпокойной ночи, выспись хорошо!\n[[hangup]]");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Спокойной ночи, выспись хорошо!"]);
     await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
