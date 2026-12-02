@@ -68,6 +68,13 @@ enum Palette {
     static let urgent: Color = Color.crew(light: 0xE5484D, dark: 0xFF6369)
     static let urgentSoft: Color = Color.crew(light: 0xFDECEC, dark: 0x3C1719)
 
+    static let actWeb: Color = Color.crew(light: 0x0A78BD, dark: 0x63BDF6)
+    static let actWebSoft: Color = Color.crew(light: 0xE1F0FA, dark: 0x10293B)
+    static let actMemory: Color = Color.crew(light: 0xB13D78, dark: 0xF28DBE)
+    static let actMemorySoft: Color = Color.crew(light: 0xFBE8F1, dark: 0x3A1A2B)
+    static let actTools: Color = Color.crew(light: 0x55555D, dark: 0xC2C2CA)
+    static let actToolsSoft: Color = Color.crew(light: 0xECECEA, dark: 0x2C2C31)
+
     static let glass: Color = Color.crew(light: 0xFFFFFF, dark: 0x2E2E34, lightAlpha: 0.6, darkAlpha: 0.55)
     static let glassSolid: Color = Color.crew(light: 0xFAFAF8, dark: 0x2A2A2F)
     static let glassHighlight: Color = Color.crew(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.14)
@@ -112,6 +119,26 @@ enum Palette {
         case .quiet: return text2
         case .refresh: return accentText
         case .error: return urgent
+        }
+    }
+
+    static func activity(_ tone: ActivityTone) -> Color {
+        switch tone {
+        case .accent: return accentText
+        case .green: return work
+        case .blue: return actWeb
+        case .pink: return actMemory
+        case .grey: return actTools
+        }
+    }
+
+    static func activitySoft(_ tone: ActivityTone) -> Color {
+        switch tone {
+        case .accent: return accentSoft
+        case .green: return workSoft
+        case .blue: return actWebSoft
+        case .pink: return actMemorySoft
+        case .grey: return actToolsSoft
         }
     }
 

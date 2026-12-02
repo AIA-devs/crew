@@ -181,8 +181,12 @@ extension CrewState {
         }
     }
 
+    public func typingActivity(agentId: String) -> ActivityKind? {
+        guard let agent = agent(agentId), agent.status == .working else { return nil }
+        return agent.activity?.kind
+    }
+
     public func typingLabel(agentId: String) -> String? {
-        guard let agent = agent(agentId), agent.status == .working, let activity = agent.activity else { return nil }
-        return activity.label
+        typingActivity(agentId: agentId)?.label
     }
 }

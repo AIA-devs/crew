@@ -446,7 +446,7 @@ struct PinnedAgentView: View {
                 .padding(.top, 7)
             Text(item.caption.isEmpty ? " " : item.caption)
                 .font(.crew(.caption))
-                .foregroundStyle(Palette.statusText(item.captionTone))
+                .foregroundStyle(captionColor)
                 .lineLimit(1)
                 .monospacedDigit()
                 .padding(.top, 1)
@@ -454,6 +454,13 @@ struct PinnedAgentView: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: Metrics.pinWidth)
         .contentShape(Rectangle())
+    }
+
+    private var captionColor: Color {
+        if let tone = item.captionActivity {
+            return Palette.activity(tone)
+        }
+        return Palette.statusText(item.captionTone)
     }
 
     private var avatar: some View {

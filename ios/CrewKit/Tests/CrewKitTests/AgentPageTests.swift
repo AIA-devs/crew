@@ -35,6 +35,97 @@ final class AgentPageTests: XCTestCase {
         XCTAssertEqual(AgentPageText.activeSubAgents(3), "3 active")
     }
 
+    func testAgendaAgeMatchesTheWebAtEveryBoundary() throws {
+        let now = try XCTUnwrap(CrewDate.parse("2026-12-02T10:00:00.000Z"))
+        let cases: [(TimeInterval, String)] = [
+            (0, "just now"),
+            (44, "just now"),
+            (45, "1 min ago"),
+            (89, "1 min ago"),
+            (90, "2 min ago"),
+            (3569, "59 min ago"),
+            (3570, "1 h ago"),
+            (3600, "1 h ago"),
+            (7199, "2 h ago"),
+            (86369, "23 h ago"),
+            (86370, "since Dec 1"),
+            (86400, "since Dec 1"),
+            (-30, "just now"),
+        ]
+        for (seconds, expected) in cases {
+            let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(now.addingTimeInterval(-seconds))
+            XCTAssertEqual(AgentPageText.age(iso, now: now, calendar: utc), expected, "\(seconds) s")
+        }
+    }
+
+    func testStatusTailIsWhatFollowsTheActivity() {
+        let thinking = AgentView(id: "rvn", name: "RVN", status: .working, subagents: [sub("a"), sub("b")], activity: AgentActivity(kind: .web, at: ""))
+        let line = AgentStatusLine.of(thinking)
+        XCTAssertEqual(AgentPageText.statusTail(line, agent: thinking), " · 2 sub-agents")
+        let alone = AgentView(id: "rvn", name: "RVN", status: .working, activity: AgentActivity(kind: .memory, at: ""))
+        XCTAssertEqual(AgentPageText.statusTail(AgentStatusLine.of(alone), agent: alone), "")
+        let working = AgentView(id: "rvn", name: "RVN", status: .working, subagents: [sub("a")])
+        XCTAssertEqual(AgentPageText.statusTail(AgentStatusLine.of(working), agent: working), "")
+    }
+
+    func testAnAgendaItemStaysPendingUntilTheAgentFrameDropsIt() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-02T10:00:00.000Z"))
+        let a1 = AgendaItem(id: "a1", text: "Demo", task: nil, createdAt: "", updatedAt: "")
+        let a2 = AgendaItem(id: "a2", text: "Push", task: nil, createdAt: "", updatedAt: "")
+        var removals = AgendaRemovals()
+        XCTAssertTrue(removals.isEmpty)
+        XCTAssertNil(removals.deadline)
+        XCTAssertTrue(removals.begin("a1", at: sent))
+        XCTAssertFalse(removals.begin("a1", at: sent.addingTimeInterval(2)))
+        XCTAssertTrue(removals.isPending("a1"))
+        XCTAssertFalse(removals.isPending("a2"))
+        XCTAssertEqual(removals.deadline, sent.addingTimeInterval(6))
+
+        removals.confirm([a1, a2])
+        XCTAssertTrue(removals.isPending("a1"))
+        removals.confirm([a2])
+        XCTAssertFalse(removals.isPending("a1"))
+        XCTAssertTrue(removals.isEmpty)
+        XCTAssertNil(removals.deadline)
+        XCTAssertEqual(removals.expire(now: sent.addingTimeInterval(60)), [])
+    }
+
+    func testAnUnconfirmedRemovalComesBackAfterSixSeconds() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-02T10:00:00.000Z"))
+        var removals = AgendaRemovals()
+        removals.begin("a1", at: sent)
+        removals.begin("a2", at: sent.addingTimeInterval(4))
+        XCTAssertEqual(removals.expire(now: sent.addingTimeInterval(5.9)), [])
+        XCTAssertTrue(removals.isPending("a1"))
+        XCTAssertEqual(removals.expire(now: sent.addingTimeInterval(6)), ["a1"])
+        XCTAssertFalse(removals.isPending("a1"))
+        XCTAssertTrue(removals.isPending("a2"))
+        XCTAssertEqual(removals.deadline, sent.addingTimeInterval(10))
+        XCTAssertEqual(removals.expire(now: sent.addingTimeInterval(10)), ["a2"])
+        XCTAssertTrue(removals.isEmpty)
+        XCTAssertTrue(removals.begin("a1", at: sent.addingTimeInterval(11)))
+    }
+
+    func testSavingAnUnchangedProfileJustCloses() {
+        let named = AgentView(id: "cw", name: "Кеша", projectName: "Claude Workers", alias: "Кеша", persona: "Спокойный")
+        XCTAssertEqual(ProfileDraft(agent: named).save(for: named, online: true), .close)
+        XCTAssertEqual(ProfileDraft(name: "  Кеша ", character: " Спокойный\n").save(for: named, online: true), .close)
+        XCTAssertEqual(ProfileDraft(name: "Кеша", character: "Спокойный").save(for: named, online: false), .close)
+        XCTAssertTrue(ProfileDraft(name: "Кеша ", character: "Спокойный").canSave(for: named, online: false))
+
+        let plain = AgentView(id: "cw", name: "Claude Workers", projectName: "Claude Workers")
+        XCTAssertEqual(ProfileDraft(name: "   ", character: "\n").save(for: plain, online: true), .close)
+
+        XCTAssertEqual(ProfileDraft(name: " Кеша ", character: "").save(for: named, online: true), .send(alias: "Кеша", persona: nil))
+        XCTAssertEqual(ProfileDraft(name: "", character: "Спокойный").save(for: named, online: true), .send(alias: nil, persona: "Спокойный"))
+        XCTAssertEqual(ProfileDraft(name: "Кеша", character: "Весёлый").save(for: named, online: false), .offline)
+        XCTAssertFalse(ProfileDraft(name: "Кеша", character: "Весёлый").canSave(for: named, online: false))
+        XCTAssertTrue(ProfileDraft(name: "Кеша", character: "Весёлый").canSave(for: named, online: true))
+        let long = ProfileDraft(name: String(repeating: "я", count: 33), character: "")
+        XCTAssertEqual(long.save(for: named, online: true), .tooLong("The name can be up to 32 characters."))
+        XCTAssertFalse(long.canSave(for: named, online: true))
+    }
+
     func testProfileDraft() {
         let plain = AgentView(id: "cw", name: "Claude Workers", projectName: "Claude Workers")
         var draft = ProfileDraft(agent: plain)

@@ -127,6 +127,24 @@ public struct ActivityKind: RawRepresentable, Codable, Hashable, Sendable {
         default: return "Thinking"
         }
     }
+
+    public var tone: ActivityTone {
+        switch self {
+        case .agents: return .green
+        case .web: return .blue
+        case .memory: return .pink
+        case .tools: return .grey
+        default: return .accent
+        }
+    }
+}
+
+public enum ActivityTone: String, Hashable, Sendable {
+    case accent
+    case green
+    case blue
+    case pink
+    case grey
 }
 
 public struct AgentActivity: Codable, Hashable, Sendable {
@@ -139,6 +157,7 @@ public struct AgentActivity: Codable, Hashable, Sendable {
     }
 
     public var label: String { kind.label }
+    public var tone: ActivityTone { kind.tone }
     public var date: Date? { CrewDate.parse(at) }
 
     enum CodingKeys: String, CodingKey {

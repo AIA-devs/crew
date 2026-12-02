@@ -22,9 +22,11 @@ struct StatusLabel: View {
                 Text(line.text)
                     .foregroundStyle(Palette.text2)
             case .typing where line.isActivity:
-                TypingDots(color: Palette.accent, size: 5)
+                TypingDots(color: activityColor, size: 5)
                 Text(line.text)
-                    .foregroundStyle(Palette.accentText)
+                    .foregroundStyle(activityColor)
+            case .tinted where line.isActivity:
+                ActivityGlyph.text(line.activity ?? .thinking, label: line.text)
             default:
                 Text(line.text)
                     .foregroundStyle(Palette.statusText(line.tone))
@@ -34,6 +36,43 @@ struct StatusLabel: View {
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.text)
+    }
+
+    private var activityColor: Color {
+        Palette.activity(line.activityTone ?? .accent)
+    }
+}
+
+enum ActivityGlyph {
+    static func symbol(_ kind: ActivityKind) -> String {
+        switch kind {
+        case .agents: return "person.2"
+        case .web: return "globe"
+        case .memory: return "book.closed"
+        case .tools: return "terminal"
+        default: return "lightbulb"
+        }
+    }
+
+    static func text(_ kind: ActivityKind, label: String) -> Text {
+        let color: Color = Palette.activity(kind.tone)
+        let icon: Text = Text(Image(systemName: symbol(kind))).foregroundStyle(color)
+        let words: Text = Text(verbatim: label).foregroundStyle(color)
+        return Text("\(icon) \(words)")
+    }
+}
+
+struct ActivityTag: View {
+    let kind: ActivityKind
+
+    var body: some View {
+        ActivityGlyph.text(kind, label: kind.label)
+            .font(.crew(.footnote).weight(.medium))
+            .lineLimit(1)
+            .padding(.leading, 9)
+            .padding(.trailing, 11)
+            .padding(.vertical, 4)
+            .background(Palette.activitySoft(kind.tone), in: Capsule())
     }
 }
 

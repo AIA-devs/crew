@@ -68,6 +68,7 @@ public struct AgentStatusLine: Hashable, Sendable {
     }
 
     public var isActivity: Bool { activity != nil }
+    public var activityTone: ActivityTone? { activity?.tone }
 
     public static func questions(_ count: Int) -> String {
         count == 1 ? "1 question" : "\(count) questions"

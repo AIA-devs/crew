@@ -239,5 +239,10 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(state.typingLabel(agentId: "refresh"))
         XCTAssertEqual(state.typingLabel(agentId: "odd"), "Thinking")
         XCTAssertNil(state.typingLabel(agentId: "missing"))
+        XCTAssertEqual(state.typingActivity(agentId: "web"), .web)
+        XCTAssertEqual(state.typingActivity(agentId: "web")?.tone, .blue)
+        XCTAssertNil(state.typingActivity(agentId: "bare"))
+        XCTAssertNil(state.typingActivity(agentId: "idle"))
+        XCTAssertEqual(state.typingActivity(agentId: "odd")?.tone, .accent)
     }
 }

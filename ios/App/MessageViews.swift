@@ -434,6 +434,8 @@ struct ChatTextBubble: View {
                 Spacer(minLength: Spacing.bubbleSideInset)
             }
         }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
         .modifier(SwipeToReply(enabled: message.canBeReplyTarget) {
             model.setReply(message)
         })
@@ -976,8 +978,8 @@ struct TypingRow: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let label: String? = model.state.typingLabel(agentId: agentId)
-        HStack(spacing: 10) {
+        let kind: ActivityKind? = model.state.typingActivity(agentId: agentId)
+        HStack(spacing: 8) {
             TypingDots(color: Palette.text3, size: 7, spacing: 4)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 14)
@@ -985,19 +987,17 @@ struct TypingRow: View {
                     BubbleShape(mine: false, tail: true)
                         .fill(Palette.agent)
                 }
-            if let label {
-                Text(label)
-                    .font(.crew(.footnote))
-                    .foregroundStyle(Palette.text3)
-                    .lineLimit(1)
+            if let kind {
+                ActivityTag(kind: kind)
+                    .id(kind.rawValue)
                     .transition(.opacity)
             }
             Spacer(minLength: 0)
         }
-        .animation(.easeOut(duration: 0.2), value: label)
+        .animation(.easeOut(duration: 0.2), value: kind)
         .transition(.scale(scale: 0.7, anchor: .bottomLeading).combined(with: .opacity))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(TypingRow.spoken(label: label, agentName: agentName)))
+        .accessibilityLabel(Text(TypingRow.spoken(label: kind?.label, agentName: agentName)))
     }
 }
 

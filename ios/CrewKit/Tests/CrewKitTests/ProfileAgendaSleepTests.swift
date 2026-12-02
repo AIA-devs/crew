@@ -303,6 +303,37 @@ final class StatusLineTests: XCTestCase {
         XCTAssertEqual(AgentActivity(kind: .memory, at: "").label, "Checking notes")
     }
 
+    func testEachActivityKindHasTheWebTone() {
+        XCTAssertEqual(ActivityKind.thinking.tone, .accent)
+        XCTAssertEqual(ActivityKind.agents.tone, .green)
+        XCTAssertEqual(ActivityKind.web.tone, .blue)
+        XCTAssertEqual(ActivityKind.memory.tone, .pink)
+        XCTAssertEqual(ActivityKind.tools.tone, .grey)
+        XCTAssertEqual(ActivityKind(rawValue: "later").tone, .accent)
+        XCTAssertEqual(AgentActivity(kind: .memory, at: "").tone, .pink)
+
+        let busy = AgentView(id: "rvn", name: "RVN", status: .working, activity: AgentActivity(kind: .web, at: ""))
+        XCTAssertEqual(AgentStatusLine.of(busy).activityTone, .blue)
+        XCTAssertNil(AgentStatusLine.of(AgentView(id: "rvn", name: "RVN", status: .working)).activityTone)
+        let call = CallView(id: "c1", agentId: "rvn", direction: .outgoing, status: .active, startedAt: "")
+        XCTAssertNil(AgentStatusLine.of(busy, call: call).activityTone)
+    }
+
+    func testListCaptionsCarryTheActivityTone() throws {
+        var state = CrewState()
+        state.agents = [
+            AgentView(id: "tools", name: "Tools", status: .working, activity: AgentActivity(kind: .tools, at: ""), pinnedAt: "2026-12-02T09:00:00.000Z"),
+            AgentView(id: "agents", name: "Agents", status: .working, activity: AgentActivity(kind: .agents, at: "")),
+            AgentView(id: "bare", name: "Bare", status: .working),
+        ]
+        let page = state.chatList(now: Date(), calendar: Calendar(identifier: .gregorian))
+        let pinned = try XCTUnwrap(page.pinned.first)
+        XCTAssertEqual(pinned.caption, "Running a command")
+        XCTAssertEqual(pinned.captionActivity, .grey)
+        XCTAssertEqual(page.rows.first { $0.id == "agents" }?.captionActivity, .green)
+        XCTAssertNil(page.rows.first { $0.id == "bare" }?.captionActivity)
+    }
+
     func testStatusLines() {
         let waiting = AgentView(id: "rvn", name: "RVN", status: .waitingForYou, openQuestions: 2, attention: 2)
         XCTAssertEqual(AgentStatusLine.of(waiting), AgentStatusLine(tone: .wait, text: "Needs you · 2 questions"))

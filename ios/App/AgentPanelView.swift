@@ -65,7 +65,7 @@ struct AgentPageList: View {
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var showDone: Bool = false
-    @State private var removing: Set<String> = []
+    @State private var removals: AgendaRemovals = AgendaRemovals()
 
     private var agent: AgentView { panel.agent }
 
@@ -83,14 +83,18 @@ struct AgentPageList: View {
         .scrollContentBackground(.hidden)
         .background(Palette.canvas.ignoresSafeArea())
         .animation(.snappy, value: agent.agenda)
-        .task(id: removing) {
-            guard !removing.isEmpty else { return }
+        .onChange(of: agent.agenda) { _, items in
+            removals.confirm(items)
+        }
+        .task(id: removals.deadline) {
+            guard let deadline = removals.deadline else { return }
+            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
             do {
-                try await Task.sleep(nanoseconds: 6_000_000_000)
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             } catch {
                 return
             }
-            removing = []
+            removals.expire(now: max(Date(), deadline))
         }
     }
 
@@ -100,7 +104,7 @@ struct AgentPageList: View {
 
     private var heroSection: some View {
         Section {
-            AgentHero(agent: agent, dot: model.state.dot(for: agent), tone: statusLine.tone, status: AgentPageText.status(statusLine, agent: agent))
+            AgentHero(agent: agent, dot: model.state.dot(for: agent), line: statusLine, tail: AgentPageText.statusTail(statusLine, agent: agent))
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                 .onAppear {
                     heroVisible = true
@@ -178,7 +182,7 @@ struct AgentPageList: View {
     }
 
     private func agendaRow(_ item: AgendaItem) -> some View {
-        AgendaRow(item: item, age: AgentPageText.age(item.createdAt, now: now, calendar: Calendar.current), busy: removing.contains(item.id)) {
+        AgendaRow(item: item, age: AgentPageText.age(item.createdAt, now: now, calendar: Calendar.current), busy: removals.isPending(item.id)) {
             remove(item)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -192,9 +196,8 @@ struct AgentPageList: View {
     }
 
     private func remove(_ item: AgendaItem) {
-        guard !removing.contains(item.id) else { return }
+        guard removals.begin(item.id, at: Date()) else { return }
         CrewHaptics.light()
-        removing.insert(item.id)
         model.removeAgendaItem(agentId: agent.id, itemId: item.id)
     }
 
@@ -311,8 +314,8 @@ struct CrewSectionHeader: View {
 struct AgentHero: View {
     let agent: AgentView
     let dot: StatusDot
-    let tone: AgentStatusLine.Tone
-    let status: String
+    let line: AgentStatusLine
+    let tail: String
 
     var body: some View {
         VStack(spacing: 4) {
@@ -337,14 +340,22 @@ struct AgentHero: View {
     private var statusLine: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(Palette.status(tone))
+                .fill(Palette.status(line.tone))
                 .frame(width: 7, height: 7)
-            Text(status)
+            statusText
                 .font(.crew(.subheadline))
-                .foregroundStyle(Palette.text2)
                 .multilineTextAlignment(.center)
+                .foregroundStyle(Palette.text2)
+                .accessibilityLabel(line.text + tail)
         }
         .padding(.horizontal, Spacing.gutter)
+    }
+
+    private var statusText: Text {
+        guard let kind = line.activity else { return Text(verbatim: line.text + tail) }
+        let activity: Text = ActivityGlyph.text(kind, label: line.text).fontWeight(.medium)
+        let rest: Text = Text(verbatim: tail)
+        return Text("\(activity)\(rest)")
     }
 }
 
@@ -443,7 +454,8 @@ struct AgendaRow: View {
             .disabled(busy)
             .accessibilityLabel("Discussed, remove: \(item.text)")
         }
-        .opacity(busy ? 0.45 : 1)
+        .opacity(busy ? 0.5 : 1)
+        .animation(.easeOut(duration: 0.2), value: busy)
     }
 }
 
@@ -695,7 +707,7 @@ struct ProfileEditor: View {
                     save()
                 }
                 .fontWeight(.semibold)
-                .disabled(!draft.fits || !online || agent == nil)
+                .disabled(!canSave)
             }
         }
     }
@@ -707,24 +719,26 @@ struct ProfileEditor: View {
         nameFocused = true
     }
 
+    private var canSave: Bool {
+        guard let agent else { return false }
+        return draft.canSave(for: agent, online: online)
+    }
+
     private func save() {
         guard !saving, let agent else { return }
         failed = nil
-        if draft.isSaved(in: agent) {
+        switch draft.save(for: agent, online: online) {
+        case .close:
             dismiss()
-            return
-        }
-        guard draft.fits else {
+        case .tooLong:
             CrewHaptics.warning()
-            return
-        }
-        guard online else {
+        case .offline:
             failed = "No connection to the server."
             CrewHaptics.warning()
-            return
+        case .send(let alias, let persona):
+            saving = true
+            model.setProfile(agentId: agent.id, alias: alias, persona: persona)
         }
-        saving = true
-        model.setProfile(agentId: agent.id, alias: draft.alias, persona: draft.persona)
     }
 
     private func confirm(_ next: AgentView?) {

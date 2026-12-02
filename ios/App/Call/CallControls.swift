@@ -68,13 +68,29 @@ struct CallPhasePill: View {
         .id(phase)
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
         .animation(.smooth(duration: 0.24), value: phase)
+        .animation(.smooth(duration: 0.24), value: shownActivity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(phase.accessibility(agentName: agentName, activity: activity))
         .accessibilityAddTraits(.updatesFrequently)
     }
 
+    private var shownActivity: ActivityKind? {
+        phase.pillActivity(activity)
+    }
+
     @ViewBuilder
     private var leading: some View {
+        if let kind = shownActivity {
+            CallGlyphIcon(systemImage: ActivityGlyph.symbol(kind), color: Palette.activity(kind.tone))
+                .id(kind.rawValue)
+                .transition(.opacity)
+        } else {
+            phaseGlyph
+        }
+    }
+
+    @ViewBuilder
+    private var phaseGlyph: some View {
         switch phase.glyph {
         case .microphone:
             CallGlyphIcon(systemImage: "mic.fill", color: Palette.work)

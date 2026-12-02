@@ -21,6 +21,16 @@ final class CallStageTests: XCTestCase {
         XCTAssertEqual(CallStagePhase.connecting.pillText(activity: nil), "Connecting…")
     }
 
+    func testThePillTintsOnlyWhatTheAgentIsDoingWhileThinking() {
+        XCTAssertEqual(CallStagePhase.thinking.pillActivity(AgentActivity(kind: .web, at: "")), .web)
+        XCTAssertEqual(CallStagePhase.thinking.pillActivity(AgentActivity(kind: .memory, at: ""))?.tone, .pink)
+        XCTAssertNil(CallStagePhase.thinking.pillActivity(AgentActivity(kind: .thinking, at: "")))
+        XCTAssertNil(CallStagePhase.thinking.pillActivity(AgentActivity(kind: ActivityKind(rawValue: "dreaming"), at: "")))
+        XCTAssertNil(CallStagePhase.thinking.pillActivity(nil))
+        XCTAssertNil(CallStagePhase.listening.pillActivity(AgentActivity(kind: .tools, at: "")))
+        XCTAssertNil(CallStagePhase.speaking.pillActivity(AgentActivity(kind: .agents, at: "")))
+    }
+
     func testAnUnknownActivityKindReadsAsThinking() throws {
         let data = Data(#"{"kind":"dreaming","at":"2026-12-02T10:00:00.000Z"}"#.utf8)
         let activity = try JSONDecoder().decode(AgentActivity.self, from: data)

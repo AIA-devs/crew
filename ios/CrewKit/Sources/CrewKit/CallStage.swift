@@ -56,9 +56,18 @@ extension CallStagePhase {
         }
     }
 
-    static func doing(_ activity: AgentActivity?) -> String? {
+    public func pillActivity(_ activity: AgentActivity?) -> ActivityKind? {
+        guard self == .thinking else { return nil }
+        return CallStagePhase.doingKind(activity)
+    }
+
+    static func doingKind(_ activity: AgentActivity?) -> ActivityKind? {
         guard let activity, activity.label != ActivityKind.thinking.label else { return nil }
-        return activity.label
+        return activity.kind
+    }
+
+    static func doing(_ activity: AgentActivity?) -> String? {
+        doingKind(activity)?.label
     }
 
     public var tone: CallStageTone {

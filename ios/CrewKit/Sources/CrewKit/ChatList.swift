@@ -19,6 +19,7 @@ public struct ChatListItem: Hashable, Sendable, Identifiable {
 
     public var id: String { row.id }
     public var canMarkRead: Bool { unread > 0 }
+    public var captionActivity: ActivityTone? { row.status.activityTone }
 }
 
 public struct ChatListPage: Hashable, Sendable {
