@@ -50,6 +50,10 @@ describe("config", () => {
     assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");
   });
 
+  test("CREW_LIVE_CARDS=off turns the lock screen question cards off; unset or any other value leaves them on", () => {
+    assert.deepEqual(["off", " OFF ", "", "on", "1", undefined].map((value) => loadConfig(value === undefined ? {} : { CREW_LIVE_CARDS: value }).liveCards), [false, false, true, true, true, true]);
+  });
+
   test("the install's folder holds the agents and the voice key; T3 paths follow T3_HOME; origins are a clean list", () => {
     const cfg = loadConfig({ CREW_CONFIG_DIR: join(dir, "install"), T3_HOME: join(dir, "t3home"), CREW_ALLOWED_ORIGINS: " https://a.example.ts.net:8443/ ,, http://b:4830 " });
     assert.equal(cfg.agentsFile, join(dir, "install", "agents.json"));
@@ -191,6 +195,30 @@ describe("store", () => {
     const reopened = new Store(path, clock.now);
     assert.equal(reopened.agent("a")!.current_thread_id, "t2");
     assert.equal(reopened.setting("speechRate"), 1.8);
+    reopened.close();
+  });
+
+  test("an older devices table gets the Live Activity columns on open; the card state is kept per APNs env across a reopen", () => {
+    const clock = new Clock();
+    const path = join(dir, "cards.sqlite");
+    const old = new Store(path, clock.now);
+    old.registerDevice({ deviceId: "phone", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew", apnsToken: "ab".repeat(32) });
+    old.db.exec("ALTER TABLE devices DROP COLUMN live_activity_token; ALTER TABLE devices DROP COLUMN live_activities; DROP TABLE live_cards;");
+    old.close();
+    const store = new Store(path, clock.now);
+    assert.deepEqual([store.device("phone")!.liveActivityToken, store.device("phone")!.liveActivities, store.device("phone")!.apnsToken], [null, null, "ab".repeat(32)]);
+    store.registerDevice({ deviceId: "phone", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew", liveActivityToken: "cd".repeat(32), liveActivities: true });
+    assert.deepEqual([store.device("phone")!.liveActivityToken, store.device("phone")!.liveActivities], ["cd".repeat(32), true]);
+    assert.equal(store.clearDeviceToken("phone", "liveactivity", "cd".repeat(32)), true);
+    assert.equal(store.device("phone")!.liveActivityToken, null);
+    assert.equal(store.liveCard("production"), null);
+    const card = { env: "production" as const, channelId: "chan1", startedAt: "2026-12-01T10:00:00.000Z", lastStartAt: "2026-12-01T10:00:20.000Z", lastTimestamp: 1764583220, content: { total: 1, questions: [] }, devices: ["phone"], endedAt: null };
+    store.saveLiveCard(card);
+    store.saveLiveCard({ ...card, env: "sandbox", channelId: null, devices: [], endedAt: "2026-12-01T09:00:00.000Z" });
+    store.close();
+    const reopened = new Store(path, clock.now);
+    assert.deepEqual(reopened.liveCard("production"), card);
+    assert.equal(reopened.liveCard("sandbox")!.endedAt, "2026-12-01T09:00:00.000Z");
     reopened.close();
   });
 

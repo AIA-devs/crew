@@ -618,6 +618,34 @@ describe("WebSocket frames of the iPhone app", () => {
     assert.equal(JSON.stringify(logged).includes(A), false);
   });
 
+  test("device.register carries the Live Activity start token and whether Live Activities are on; a frame without them keeps them, the token moves like the others, bad values are refused", async () => {
+    app = makeApp();
+    const c = await open();
+    const frame = { t: "device.register", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew" };
+    c.send({ ...frame, deviceId: "phone-1", apnsToken: A, liveActivityToken: B.toUpperCase(), liveActivities: true });
+    await waitFor(() => app.store.device("phone-1"));
+    assert.deepEqual([app.store.device("phone-1")!.liveActivityToken, app.store.device("phone-1")!.liveActivities], [B, true]);
+    c.send({ ...frame, deviceId: "phone-1", liveActivities: false });
+    await waitFor(() => app.store.device("phone-1")!.liveActivities === false);
+    assert.equal(app.store.device("phone-1")!.liveActivityToken, B);
+    c.send({ ...frame, deviceId: "phone-1" });
+    await waitFor(() => app.store.events("device-registered").length === 3);
+    assert.deepEqual([app.store.device("phone-1")!.liveActivityToken, app.store.device("phone-1")!.liveActivities], [B, false]);
+    c.send({ ...frame, deviceId: "phone-2", liveActivityToken: B });
+    await waitFor(() => app.store.device("phone-2"));
+    assert.deepEqual([app.store.device("phone-1")!.liveActivityToken, app.store.device("phone-1")!.apnsToken], [null, A]);
+    assert.deepEqual([app.store.device("phone-2")!.liveActivityToken, app.store.device("phone-2")!.liveActivities], [B, null]);
+    const logged = app.store.events("device-registered").reverse().map((event) => event.detail as { liveActivity: boolean; liveActivities: boolean | null });
+    assert.deepEqual(logged.map((detail) => [detail.liveActivity, detail.liveActivities]), [[true, true], [true, false], [true, false], [true, null]]);
+    assert.equal(JSON.stringify(logged).includes(B), false);
+    c.send({ ...frame, deviceId: "bad-1", liveActivityToken: "not-hex-token-zz" });
+    c.send({ ...frame, deviceId: "bad-2", liveActivities: "yes" });
+    c.send({ ...frame, deviceId: "after" });
+    await waitFor(() => app.store.device("after"));
+    assert.deepEqual([app.store.device("bad-1"), app.store.device("bad-2")], [null, null]);
+    assert.equal(app.store.events("ws-rejected").length, 2);
+  });
+
   test("bad device.register frames are ignored and the socket stays usable", async () => {
     app = makeApp();
     const c = await open();

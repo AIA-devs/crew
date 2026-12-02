@@ -44,7 +44,7 @@ export type AppOverrides = {
   agents?: AgentConfig[];
   voices?: Voice[];
   random?: () => number;
-  push?: { badgeDelayMs?: number; sender?: PushSender };
+  push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
 };
 
 export type App = {
@@ -296,6 +296,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     now: clock,
     badgeDelayMs: overrides.push?.badgeDelayMs,
+    testCardMs: overrides.push?.testCardMs,
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
@@ -394,6 +395,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       started = true;
       supervisor!.start();
       watchdog.start();
+      push!.start();
       prune();
       pruner = setInterval(prune, 60 * 60 * 1000);
       pruner.unref?.();

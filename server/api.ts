@@ -4,7 +4,7 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type ClientState, fresh, type Looker } from "./push/policy.ts";
-import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
+import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
@@ -135,7 +135,7 @@ function seconds(ms: number): string {
 
 function outcome(status: number | null, reason: string | null): string {
   if (status === null) return `no response${reason ? ` (${reason})` : ""}`;
-  return `${status}${reason ? ` ${reason}` : status === 200 ? " OK" : ""}`;
+  return `${status}${reason ? ` ${reason}` : status >= 200 && status < 300 ? " OK" : ""}`;
 }
 
 function screen(agentId: string | null): string {
@@ -400,10 +400,16 @@ export class Api {
       `app ${device.appVersion ?? "-"}`,
       `apns ${device.apnsToken ? tail(device.apnsToken) : "none"}`,
       `voip ${device.voipToken ? tail(device.voipToken) : "none"}`,
+      this.cardText(device),
       `updated ${this.deps.agents.stamp(new Date(device.updatedAt))} (${ago(device.updatedAt, this.deps.clock())})`,
     ];
     if (skipped) parts.push(`no pushes: ${skipped}`);
     return parts.join(" · ");
+  }
+
+  private cardText(device: DeviceRow): string {
+    if (!this.deps.push.liveCards || device.liveActivities === false) return "cards off";
+    return `card ${device.liveActivityToken ? tail(device.liveActivityToken) : "none"}`;
   }
 
   private clientLine(client: ClientState, now: number): string {
@@ -437,8 +443,11 @@ export class Api {
           appVersion: device.appVersion,
           apnsToken: device.apnsToken ? tail(device.apnsToken) : null,
           voipToken: device.voipToken ? tail(device.voipToken) : null,
+          liveActivityToken: device.liveActivityToken ? tail(device.liveActivityToken) : null,
+          liveActivities: device.liveActivities,
           updatedAt: device.updatedAt,
           pushes: this.deps.push.skipReason(device) === null,
+          cards: this.deps.push.cardsOn && this.deps.push.cardSkipReason(device) === null,
         })),
         clients: clients.map((client) => ({
           kind: client.kind,
@@ -457,14 +466,35 @@ export class Api {
     return `${head} · ${outcome(result.status, result.reason)}${result.tokenCleared ? " · token cleared" : ""}`;
   }
 
+  private testCardLine(result: TestCardResult): string {
+    const head = `${shortId(result.deviceId)} · ${result.env} · card ${result.token ? tail(result.token) : "none"}`;
+    if (result.skipped) return `${head} · skipped: ${result.skipped}`;
+    if (result.noChannel) return `${head} · no card channel: ${outcome(result.status, result.reason)}`;
+    return `${head} · ${outcome(result.status, result.reason)}${result.tokenCleared ? " · token cleared" : ""}`;
+  }
+
+  private async pushTestCard(text: string): Promise<Result> {
+    const results = await this.deps.push.sendTestCard(text);
+    if (!results.some((result) => !result.skipped)) {
+      const why = results.length === 0 ? "no devices registered yet: open Crew on the iPhone" : `no device can show a card: ${results.map((result) => `${shortId(result.deviceId)} ${result.skipped}`).join("; ")}`;
+      throw new UserError(why, 409);
+    }
+    return {
+      text: results.map((result) => this.testCardLine(result)).join("\n"),
+      results: results.map((result) => ({ ...result, token: result.token ? tail(result.token) : null })),
+    };
+  }
+
   pushTest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return this.tokenOnly(req, res, async (body) => {
       const push = this.deps.push;
       if (!push.enabled) throw new UserError(pushOffText(push.status), 409);
       const problem = push.keyProblem();
       if (problem) throw new UserError(`push is on, but ${problem}`, 409);
-      const text = str(body.text).trim() || TEST_TEXT;
+      const card = body.card === true;
+      const text = str(body.text).trim() || (card ? TEST_CARD_TEXT : TEST_TEXT);
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
+      if (card) return this.pushTestCard(text);
       const results = await push.sendTest(text);
       if (!results.some((result) => !result.skipped)) {
         const why = results.length === 0 ? "no devices registered yet: open Crew on the iPhone" : `no device can get a push: ${results.map((result) => `${shortId(result.deviceId)} ${result.skipped}`).join("; ")}`;
@@ -485,7 +515,10 @@ export class Api {
       case "push": {
         const status = typeof detail.status === "number" ? detail.status : null;
         const reason = typeof detail.reason === "string" ? detail.reason : null;
-        return `${head} · ${agent} · ${str(detail.purpose) || "-"} · ${outcome(status, reason)} · ${shortId(str(detail.device))} ${str(detail.env)}${detail.tokenCleared ? " · token cleared" : ""}`;
+        const what = [str(detail.purpose) || "-", str(detail.action)].filter(Boolean).join(" ");
+        const where = detail.device ? `${shortId(str(detail.device))} ${str(detail.env)}` : str(detail.env);
+        const extra = [detail.channel ? `channel ${str(detail.channel)}` : "", detail.alert === true ? "with alert" : "", detail.tokenCleared ? "token cleared" : ""].filter(Boolean);
+        return [`${head} · ${agent} · ${what} · ${outcome(status, reason)} · ${where}`, ...extra].join(" · ");
       }
       case "push-suppressed": {
         const by = Array.isArray(detail.by) ? (detail.by as Looker[]) : [];

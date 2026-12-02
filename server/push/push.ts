@@ -1,16 +1,42 @@
 import type { Config } from "../config.ts";
 import { errorText } from "../errors.ts";
-import type { DeviceEnv, DeviceRow, Store } from "../store.ts";
+import type { DeviceEnv, DeviceRow, LiveCardRow, Message, Store } from "../store.ts";
 import type { AgentView } from "../supervisor.ts";
 import type { CallView } from "../voice/call.ts";
-import { ApnsClient, type ApnsRequest, type ApnsResult, deadToken } from "./apns.ts";
+import { ApnsClient, type ApnsRequest, type ApnsResult, type BroadcastRequest, type ChannelResult, deadToken } from "./apns.ts";
+import {
+  CARD_BROADCAST_TTL_S,
+  CARD_LIMITS,
+  CARD_RESTART_MS,
+  CARD_START_TTL_S,
+  type CardAlert,
+  cardAlert,
+  type CardDecision,
+  type CardDeck,
+  cardDeck,
+  type CardPayload,
+  type CardTrigger,
+  deckAlert,
+  EMPTY_DECK,
+  endPayload,
+  nextTimestamp,
+  planCard,
+  startPayload,
+  updatePayload,
+} from "./cards.ts";
 import { keyFileProblem } from "./keys.ts";
-import { type BadgeInput, badgePayload, badgeTotal, type ClientState, hushed, planFrame, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
+import { type BadgeInput, badgePayload, badgeTotal, type ClientState, hushed, planFrame, plainText, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
 
-export type PushSender = { send(request: ApnsRequest): Promise<ApnsResult>; close(): void };
+export type PushSender = {
+  send(request: ApnsRequest): Promise<ApnsResult>;
+  broadcast(request: BroadcastRequest): Promise<ApnsResult>;
+  createChannel(env: DeviceEnv, bundleId: string): Promise<ChannelResult>;
+  deleteChannel(env: DeviceEnv, bundleId: string, channelId: string): Promise<ApnsResult>;
+  close(): void;
+};
 
 export type PushDeps = {
-  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId">;
+  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId" | "liveCards">;
   store: Store;
   views(): AgentView[];
   agentName(agentId: string): string;
@@ -19,6 +45,7 @@ export type PushDeps = {
   log(kind: string, agentId: string | null, detail: unknown): void;
   now?(): Date;
   badgeDelayMs?: number;
+  testCardMs?: number;
   sender?: PushSender;
 };
 
@@ -28,7 +55,19 @@ export type Delivery = { status: number | null; reason: string | null; tokenClea
 
 export type TestPushResult = { deviceId: string; env: DeviceEnv; token: string | null; skipped: string | null } & Delivery;
 
+export type TestCardResult = TestPushResult & { noChannel: boolean };
+
 export const TEST_TEXT = "Test notification from Crew";
+
+export const TEST_CARD_TEXT = "Test question from Crew";
+
+export const TEST_CARD_MS = 120_000;
+
+const ENVS: DeviceEnv[] = ["sandbox", "production"];
+
+type AlertPlan = Extract<PushPlan, { type: "alert" }>;
+
+type ActiveCard = LiveCardRow & { channelId: string; lastStartAt: string };
 
 const SETTING_NAMES: Record<string, string> = { CREW_APNS_KEY_FILE: "key file", CREW_APNS_KEY_ID: "key id", CREW_APNS_TEAM_ID: "team id" };
 
@@ -61,12 +100,17 @@ export class Push {
   private lastMessageId: number;
   private badgeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pending = new Set<Promise<unknown>>();
+  private readonly cardChains = new Map<DeviceEnv, Promise<void>>();
+  private readonly cardTimers = new Map<DeviceEnv, ReturnType<typeof setTimeout>>();
+  private readonly testTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly testCardMs: number;
   private stopped = false;
 
   constructor(deps: PushDeps) {
     this.deps = deps;
     this.status = pushStatus(deps.cfg);
     this.badgeDelayMs = deps.badgeDelayMs ?? 3000;
+    this.testCardMs = deps.testCardMs ?? TEST_CARD_MS;
     const cfg = deps.cfg;
     this.sender = this.status.enabled
       ? (deps.sender ?? new ApnsClient({ keyFile: cfg.apnsKeyFile!, keyId: cfg.apnsKeyId!, teamId: cfg.apnsTeamId!, host: cfg.apnsHost }, { now: () => this.nowMs() }))
@@ -76,6 +120,14 @@ export class Push {
 
   get enabled(): boolean {
     return this.sender !== null;
+  }
+
+  get liveCards(): boolean {
+    return this.deps.cfg.liveCards;
+  }
+
+  get cardsOn(): boolean {
+    return this.sender !== null && this.liveCards;
   }
 
   private nowMs(): number {
@@ -92,7 +144,7 @@ export class Push {
   }
 
   private handle(frame: unknown): void {
-    const f = frame as { t?: unknown; call?: CallView };
+    const f = frame as { t?: unknown; call?: CallView; message?: Message };
     if (f?.t === "agent") {
       this.scheduleBadge();
       return;
@@ -109,6 +161,7 @@ export class Push {
     });
     if (f?.t === "call" && f.call && typeof f.call.id === "string") this.rememberCall(f.call);
     if (!this.sender) return;
+    let carded = false;
     for (const plan of plans) {
       const by = suppressors(plan, this.deps.clients(), this.nowMs());
       if (by.length > 0) {
@@ -116,8 +169,14 @@ export class Push {
         continue;
       }
       const quiet = this.asleep() ? hushed(plan) : plan;
+      if (this.cardsOn && quiet.type === "alert" && quiet.purpose === "question") {
+        this.cardQuestion(quiet, quiet !== plan);
+        carded = true;
+        continue;
+      }
       this.dispatch(quiet, quiet !== plan);
     }
+    if (!carded && this.cardsOn && f?.t === "message" && f.message?.kind === "question") this.syncCards();
   }
 
   private rememberCall(call: CallView): void {
@@ -139,6 +198,15 @@ export class Push {
   skipReason(device: DeviceRow): string | null {
     if (device.platform !== "ios") return `platform ${device.platform} is not ios`;
     if (device.bundleId !== this.deps.cfg.iosBundleId) return `bundle id ${device.bundleId} is not ${this.deps.cfg.iosBundleId}`;
+    return null;
+  }
+
+  cardSkipReason(device: DeviceRow): string | null {
+    const skipped = this.skipReason(device);
+    if (skipped) return skipped;
+    if (!this.deps.cfg.liveCards) return "cards off (CREW_LIVE_CARDS=off)";
+    if (!device.liveActivityToken) return "no Live Activity token";
+    if (device.liveActivities === false) return "Live Activities are off on the iPhone";
     return null;
   }
 
@@ -190,7 +258,7 @@ export class Push {
     }
   }
 
-  private dispatch(plan: PushPlan, quiet = false): void {
+  private dispatch(plan: PushPlan, quiet = false, targets?: DeviceRow[]): void {
     const bundleId = this.deps.cfg.iosBundleId;
     if (plan.type === "voip") {
       for (const device of this.devices()) {
@@ -209,8 +277,10 @@ export class Push {
       }
       return;
     }
+    const devices = (targets ?? this.devices()).filter((device) => device.apnsToken);
+    if (devices.length === 0) return;
     const badge = this.badge();
-    for (const device of this.devices()) {
+    for (const device of devices) {
       if (!device.apnsToken) continue;
       this.deps.store.setDeviceBadge(device.deviceId, badge);
       const detail: Record<string, unknown> = { purpose: plan.purpose, badge, messageId: plan.payload.messageId };
@@ -280,7 +350,7 @@ export class Push {
     while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
   }
 
-  private async deliver(device: DeviceRow, kind: "apns" | "voip", token: string, agentId: string | null, detail: Record<string, unknown>, request: ApnsRequest): Promise<Delivery> {
+  private async deliver(device: DeviceRow, kind: "apns" | "voip" | "liveactivity", token: string, agentId: string | null, detail: Record<string, unknown>, request: ApnsRequest): Promise<Delivery> {
     let result: ApnsResult;
     try {
       result = await this.sender!.send(request);
@@ -305,10 +375,250 @@ export class Push {
     return { status: result.status, reason: result.reason, tokenCleared: cleared };
   }
 
+  start(): void {
+    if (!this.cardsOn || this.stopped) return;
+    this.ageCards();
+  }
+
+  ageCards(): void {
+    if (!this.cardsOn || this.stopped) return;
+    for (const env of ENVS) if (this.activeCard(env)) this.cardOp(env, () => this.refreshCard(env, "age"));
+  }
+
+  private syncCards(): void {
+    for (const env of ENVS) this.cardOp(env, () => this.refreshCard(env, "change"));
+  }
+
+  private cardQuestion(plan: AlertPlan, quiet: boolean): void {
+    const devices = this.devices();
+    const cards = devices.filter((device) => this.cardSkipReason(device) === null);
+    this.dispatch(plan, quiet, devices.filter((device) => !cards.includes(device)));
+    for (const env of ENVS) {
+      const group = cards.filter((device) => device.env === env);
+      if (group.length > 0) this.cardOp(env, () => this.questionCard(env, plan, quiet, group));
+      else this.cardOp(env, () => this.refreshCard(env, "change"));
+    }
+  }
+
+  private cardOp(env: DeviceEnv, run: () => Promise<void>): void {
+    const previous = this.cardChains.get(env) ?? Promise.resolve();
+    const next = previous
+      .then(() => (this.stopped ? undefined : run()))
+      .catch((error) => {
+        if (!this.stopped) this.deps.log("push-error", null, { error: errorText(error) });
+      });
+    this.cardChains.set(env, next);
+    this.track(next);
+  }
+
+  private activeCard(env: DeviceEnv): ActiveCard | null {
+    const row = this.deps.store.liveCard(env);
+    if (!row || row.endedAt || !row.channelId || !row.lastStartAt) return null;
+    return { ...row, channelId: row.channelId, lastStartAt: row.lastStartAt };
+  }
+
+  private deck(): CardDeck {
+    const messages = this.deps.views().flatMap((view) => this.deps.store.openQuestions(view.id));
+    return cardDeck(messages, (agentId) => this.deps.agentName(agentId));
+  }
+
+  private plan(active: ActiveCard | null, deck: CardDeck, trigger: CardTrigger): CardDecision {
+    return planCard({ active: active ? { lastStartAt: Date.parse(active.lastStartAt), content: active.content } : null, deck, now: this.nowMs(), trigger });
+  }
+
+  private async questionCard(env: DeviceEnv, plan: AlertPlan, quiet: boolean, devices: DeviceRow[]): Promise<void> {
+    const active = this.activeCard(env);
+    const deck = this.deck();
+    const decision = this.plan(active, deck, "question");
+    const alert = cardAlert(plan.payload.aps.alert.title, plan.payload.aps.alert.body, !quiet);
+    const detail: Record<string, unknown> = { messageId: plan.payload.messageId };
+    if (quiet) detail.quiet = true;
+    let missed: DeviceRow[] = [];
+    if (decision.kind === "update" && active) {
+      const shown = await this.updateCard(env, active, deck, alert, plan.agentId, detail);
+      missed = shown ? devices.filter((device) => !active.devices.includes(device.deviceId)) : devices;
+    } else if (decision.kind === "start") missed = await this.startCard(env, devices, deck, alert, active, plan.agentId, detail);
+    else if (decision.kind === "end" && active) await this.endCard(env, active);
+    if (missed.length > 0 && !this.stopped) this.dispatch(plan, quiet, missed);
+  }
+
+  private async refreshCard(env: DeviceEnv, trigger: "change" | "age"): Promise<void> {
+    const active = this.activeCard(env);
+    if (!active) return;
+    const deck = this.deck();
+    const decision = this.plan(active, deck, trigger);
+    if (decision.kind === "end") await this.endCard(env, active);
+    else if (decision.kind === "update") await this.updateCard(env, active, deck, null, null, {});
+    else if (decision.kind === "start") {
+      const devices = this.devices().filter((device) => device.env === env && this.cardSkipReason(device) === null);
+      await this.startCard(env, devices, deck, deckAlert(deck), active, null, { silent: true });
+    }
+    if (trigger === "age") this.scheduleCard(env);
+  }
+
+  private async startCard(env: DeviceEnv, devices: DeviceRow[], deck: CardDeck, alert: CardAlert, previous: ActiveCard | null, agentId: string | null, detail: Record<string, unknown>): Promise<DeviceRow[]> {
+    if (previous) await this.endCard(env, previous);
+    if (devices.length === 0 || this.stopped) return devices;
+    const channelId = (await this.createChannel(env)).channelId;
+    if (!channelId) return devices;
+    const timestamp = this.timestamp(env);
+    const payload = startPayload(deck, alert, channelId, timestamp);
+    const results = await Promise.all(
+      devices.map((device) => this.deliver(device, "liveactivity", device.liveActivityToken!, agentId, { purpose: "card-start", channel: tail(channelId), total: deck.total, ...detail }, this.startRequest(device, payload))),
+    );
+    const reached = devices.filter((_, index) => results[index]!.status === 200);
+    const now = this.nowIso();
+    const startedAt = previous?.startedAt ?? now;
+    if (reached.length === 0) {
+      await this.deleteChannel(env, channelId);
+      this.deps.store.saveLiveCard({ env, channelId, startedAt, lastStartAt: now, lastTimestamp: timestamp, content: EMPTY_DECK, devices: [], endedAt: now });
+      return devices;
+    }
+    this.deps.store.saveLiveCard({ env, channelId, startedAt, lastStartAt: now, lastTimestamp: timestamp, content: deck, devices: reached.map((device) => device.deviceId), endedAt: null });
+    this.scheduleCard(env);
+    return devices.filter((device) => !reached.includes(device));
+  }
+
+  private async updateCard(env: DeviceEnv, active: ActiveCard, deck: CardDeck, alert: CardAlert | null, agentId: string | null, detail: Record<string, unknown>): Promise<boolean> {
+    const timestamp = this.timestamp(env);
+    const result = await this.broadcastCard(env, active.channelId, agentId, { purpose: "card-update", total: deck.total, ...(alert ? { alert: true } : {}), ...detail }, updatePayload(deck, timestamp, alert));
+    const shown = result.status === 200;
+    this.deps.store.saveLiveCard({ ...active, lastTimestamp: timestamp, content: shown ? deck : active.content });
+    return shown;
+  }
+
+  private async endCard(env: DeviceEnv, active: ActiveCard): Promise<void> {
+    const timestamp = this.timestamp(env);
+    await this.broadcastCard(env, active.channelId, null, { purpose: "card-end" }, endPayload(timestamp, this.nowMs()));
+    await this.deleteChannel(env, active.channelId);
+    this.deps.store.saveLiveCard({ ...active, lastTimestamp: timestamp, content: EMPTY_DECK, devices: [], endedAt: this.nowIso() });
+    this.clearCardTimer(env);
+  }
+
+  private timestamp(env: DeviceEnv): number {
+    return nextTimestamp(this.nowMs(), this.deps.store.liveCard(env)?.lastTimestamp ?? 0);
+  }
+
+  private nowIso(): string {
+    return new Date(this.nowMs()).toISOString();
+  }
+
+  private startRequest(device: DeviceRow, payload: CardPayload): ApnsRequest {
+    return {
+      token: device.liveActivityToken!,
+      env: device.env,
+      topic: `${this.deps.cfg.iosBundleId}.push-type.liveactivity`,
+      pushType: "liveactivity",
+      priority: 10,
+      expiration: this.expiration(CARD_START_TTL_S),
+      payload,
+    };
+  }
+
+  private async broadcastCard(env: DeviceEnv, channelId: string, agentId: string | null, detail: Record<string, unknown>, payload: CardPayload): Promise<ApnsResult> {
+    let result: ApnsResult;
+    try {
+      result = await this.sender!.broadcast({ env, bundleId: this.deps.cfg.iosBundleId, channelId, priority: 10, expiration: this.expiration(CARD_BROADCAST_TTL_S), payload });
+    } catch (error) {
+      result = { status: null, reason: errorText(error).slice(0, 200), apnsId: null };
+    }
+    this.deps.log("push", agentId, { ...detail, pushType: "liveactivity", env, channel: tail(channelId), status: result.status, reason: result.reason });
+    return result;
+  }
+
+  private async createChannel(env: DeviceEnv): Promise<ChannelResult> {
+    let result: ChannelResult;
+    try {
+      result = await this.sender!.createChannel(env, this.deps.cfg.iosBundleId);
+    } catch (error) {
+      result = { status: null, reason: errorText(error).slice(0, 200), apnsId: null, channelId: null };
+    }
+    const created = result.status !== null && result.status >= 200 && result.status < 300 && result.channelId !== null;
+    const outcome: ChannelResult = created ? result : { ...result, channelId: null, reason: result.reason ?? (result.status !== null && result.status < 300 ? "no channel id" : null) };
+    this.deps.log("push", null, { purpose: "card-channel", action: "create", env, channel: outcome.channelId ? tail(outcome.channelId) : null, status: outcome.status, reason: outcome.reason });
+    return outcome;
+  }
+
+  private async deleteChannel(env: DeviceEnv, channelId: string): Promise<void> {
+    let result: ApnsResult;
+    try {
+      result = await this.sender!.deleteChannel(env, this.deps.cfg.iosBundleId, channelId);
+    } catch (error) {
+      result = { status: null, reason: errorText(error).slice(0, 200), apnsId: null };
+    }
+    this.deps.log("push", null, { purpose: "card-channel", action: "delete", env, channel: tail(channelId), status: result.status, reason: result.reason });
+  }
+
+  private scheduleCard(env: DeviceEnv): void {
+    this.clearCardTimer(env);
+    const active = this.activeCard(env);
+    if (!active || this.stopped) return;
+    const delay = Math.max(1000, Date.parse(active.lastStartAt) + CARD_RESTART_MS - this.nowMs());
+    const timer = setTimeout(() => {
+      this.cardTimers.delete(env);
+      this.cardOp(env, () => this.refreshCard(env, "age"));
+    }, delay);
+    timer.unref?.();
+    this.cardTimers.set(env, timer);
+  }
+
+  private clearCardTimer(env: DeviceEnv): void {
+    const timer = this.cardTimers.get(env);
+    if (timer) clearTimeout(timer);
+    this.cardTimers.delete(env);
+  }
+
+  async sendTestCard(text: string): Promise<TestCardResult[]> {
+    const devices = this.deps.store.devices();
+    const askedAt = Math.floor(this.nowMs() / 1000);
+    const question = preview(plainText(text), CARD_LIMITS.question) || TEST_CARD_TEXT;
+    const deck: CardDeck = {
+      total: 1,
+      questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question, recommendation: "Looks good", options: ["Not now"], urgent: false, askedAt, test: true }],
+    };
+    const alert = cardAlert("Crew", preview(plainText(text)) || TEST_CARD_TEXT, true);
+    const results = new Map<DeviceRow, TestCardResult>();
+    for (const device of devices) {
+      const skipped = this.cardSkipReason(device) ?? (this.sender && !this.stopped ? null : "push is off");
+      results.set(device, { deviceId: device.deviceId, env: device.env, token: device.liveActivityToken, skipped, status: null, reason: null, tokenCleared: false, noChannel: false });
+    }
+    for (const env of ENVS) {
+      const targets = devices.filter((device) => device.env === env && results.get(device)!.skipped === null);
+      if (targets.length === 0) continue;
+      const channel = await this.createChannel(env);
+      const channelId = channel.channelId;
+      if (!channelId) {
+        for (const device of targets) results.set(device, { ...results.get(device)!, status: channel.status, reason: channel.reason, noChannel: true });
+        continue;
+      }
+      const payload = startPayload(deck, alert, channelId, askedAt);
+      const deliveries = await Promise.all(targets.map((device) => this.deliver(device, "liveactivity", device.liveActivityToken!, null, { purpose: "card-test", channel: tail(channelId), total: deck.total }, this.startRequest(device, payload))));
+      targets.forEach((device, index) => results.set(device, { ...results.get(device)!, ...deliveries[index]! }));
+      if (!deliveries.some((delivery) => delivery.status === 200)) {
+        await this.deleteChannel(env, channelId);
+        continue;
+      }
+      const timer = setTimeout(() => {
+        this.testTimers.delete(timer);
+        this.cardOp(env, async () => {
+          await this.broadcastCard(env, channelId, null, { purpose: "card-end", test: true }, endPayload(nextTimestamp(this.nowMs(), askedAt), this.nowMs()));
+          await this.deleteChannel(env, channelId);
+        });
+      }, this.testCardMs);
+      timer.unref?.();
+      this.testTimers.add(timer);
+    }
+    return devices.map((device) => results.get(device)!);
+  }
+
   stop(): void {
     this.stopped = true;
     if (this.badgeTimer) clearTimeout(this.badgeTimer);
     this.badgeTimer = null;
+    for (const timer of this.cardTimers.values()) clearTimeout(timer);
+    this.cardTimers.clear();
+    for (const timer of this.testTimers) clearTimeout(timer);
+    this.testTimers.clear();
     this.sender?.close();
   }
 }
