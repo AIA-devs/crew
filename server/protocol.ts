@@ -116,13 +116,38 @@ export function stampHeader(text: string, stamp: string): string {
   return `[${inner} · ${stamp}]${rest}`;
 }
 
-const TOPIC_LINE = /^\s*\[\[topic:\s*([^\]]+)\]\]\s*/;
+const CONTROL_LINE = /^\s*\[\[\s*([a-z][\w-]*)\s*(?::([^\]\n]*))?\]\]\s*$/i;
+const FENCE = /^\s*(```|~~~)/;
 
 export function parseTopic(text: string): { topic: string | null; text: string } {
-  const match = TOPIC_LINE.exec(text);
-  if (!match) return { topic: null, text: text.trim() };
-  const topic = match[1]!.trim();
-  return { topic: topic || null, text: text.slice(match[0].length).trim() };
+  let topic: string | null = null;
+  let fenced = false;
+  let content = false;
+  let dropped = false;
+  const kept: string[] = [];
+  for (const line of text.split("\n")) {
+    if (FENCE.test(line)) fenced = !fenced;
+    const control = fenced ? null : CONTROL_LINE.exec(line);
+    if (control) {
+      const name = control[1]!.toLowerCase();
+      const value = control[2]?.trim();
+      if (name === "hangup" && value === undefined) {
+        kept.push("[[hangup]]");
+        continue;
+      }
+      if (name === "topic" && value !== undefined) topic ??= value || null;
+      if (value !== undefined || !content) {
+        dropped = true;
+        continue;
+      }
+    }
+    const blank = !line.trim();
+    if (blank && dropped && !(kept.at(-1)?.trim() ?? "")) continue;
+    if (!blank) content = true;
+    dropped = false;
+    kept.push(line);
+  }
+  return { topic, text: kept.join("\n").trim() };
 }
 
 const HANGUP = /\n?[ \t]*\[\[hangup\]\][ \t]*/gi;
@@ -132,6 +157,6 @@ export function splitHangup(text: string): { text: string; hangup: boolean } {
   return { text: hangup ? text.replace(HANGUP, "").trim() : text, hangup };
 }
 
-export function stripTopic(text: string): string {
-  return parseTopic(text).text;
+export function stripControl(text: string): { text: string; hangup: boolean } {
+  return splitHangup(parseTopic(text).text);
 }

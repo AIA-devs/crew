@@ -15,6 +15,7 @@ import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { Memory } from "./memory.ts";
+import { SpeakFirst } from "./speakfirst.ts";
 import { Prompts } from "./prompts.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
@@ -322,6 +323,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     views: () => supervisor!.views(),
     agentName: (agentId) => agents.displayName(agentId),
     clients: () => hub.clientStates(),
+    leftAt: () => hub.leftAt,
     asleep: () => sleep.asleep(),
     log,
     now: clock,
@@ -359,6 +361,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     now: () => clock().getTime(),
   });
   ws = wsServer;
+  const speakFirst = new SpeakFirst({
+    t3,
+    transcriptsDir: cfg.claudeTranscripts,
+    agentForThread: (threadId) => agents.agentForThread(threadId),
+    inCall: (agentId) => calls?.activeCall(agentId)?.status === "active",
+    log: (kind, agentId, detail) => log(kind, agentId, detail),
+  });
   const startedAt = clock().toISOString();
   const version = { crew: packageVersion(cfg.repoRoot), git: gitVersion(cfg.repoRoot), node: process.version };
   const server = createHttpServer({
@@ -368,6 +377,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     ws: wsServer,
     files,
     agentIds: () => agents.list.map((agent) => agent.id),
+    preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
     log: (kind, detail) => log(kind, null, detail),
     voicePreview: (voiceId, language) => voicePreview(voices, voice, cfg.home, voiceId, previewLanguage(language)),
     health: () => {

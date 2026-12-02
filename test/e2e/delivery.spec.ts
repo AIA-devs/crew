@@ -184,27 +184,39 @@ test("after a reconnect, one notification covers the questions that arrived whil
   expect(new Set((await notes(page)).filter((n) => n.title === "RVN").map((n) => n.tag))).toEqual(new Set(["crew-rvn"]));
 });
 
-test("the page reports its presence on connect, when the selected agent changes and when it loses focus", async ({ page, request }) => {
+test("the page reports its presence on connect, when the selected agent changes and when it is hidden; losing focus alone keeps it looking", async ({ page, request }) => {
   await open(page, "#/heartbit");
   const presence = async () => (await frames(request)).filter((f) => f.t === "presence");
   await expect.poll(async () => (await presence()).some((f) => f.agentId === "heartbit" && f.visible === true)).toBe(true);
   await page.locator('.contact[data-agent="rvn"]').click();
   await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: true, agentId: "rvn" });
+  const focused = (await presence()).length;
   await page.evaluate(() => {
     Object.defineProperty(document, "hasFocus", { value: () => false, configurable: true });
     window.dispatchEvent(new Event("blur"));
   });
-  await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: false, agentId: "rvn" });
+  await page.waitForTimeout(400);
+  expect(await presence()).toHaveLength(focused);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: false, agentId: "rvn", why: "hidden" });
   await request.post("/__mock/drop");
-  await expect.poll(async () => (await frames(request)).filter((f) => f.t === "presence" && f.visible === false).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(async () => (await frames(request)).filter((f) => f.t === "presence" && f.why === "hidden").length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await presence()).at(-1)).toEqual({ t: "presence", visible: true, agentId: "rvn" });
 });
 
-test("the page reports itself not visible after 60 s without interaction and visible again on the next one, one frame per change", async ({ page, request }) => {
+test("the page reports itself not visible after 10 min without interaction and visible again on the next one, one frame per change", async ({ page, request }) => {
   await page.clock.install();
   await open(page, "#/heartbit");
   const presence = async () => (await frames(request)).filter((f) => f.t === "presence");
   const visible = { t: "presence", visible: true, agentId: "heartbit" };
-  const idle = { t: "presence", visible: false, agentId: "heartbit" };
+  const idle = { t: "presence", visible: false, agentId: "heartbit", why: "idle" };
   await expect.poll(async () => (await presence()).at(-1)).toEqual(visible);
   const before = (await presence()).length;
   await page.mouse.move(400, 300);
@@ -213,14 +225,14 @@ test("the page reports itself not visible after 60 s without interaction and vis
   await page.mouse.wheel(0, 120);
   await page.waitForTimeout(400);
   expect(await presence()).toHaveLength(before);
-  await page.clock.fastForward("00:45");
+  await page.clock.fastForward("06:00");
   await page.mouse.move(500, 380);
-  await page.clock.fastForward("00:45");
+  await page.clock.fastForward("06:00");
   await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 15_000 });
   await page.waitForTimeout(400);
   expect((await presence()).filter((f) => f.visible === false)).toHaveLength(0);
   expect((await presence()).at(-1)).toEqual(visible);
-  await page.clock.fastForward("01:01");
+  await page.clock.fastForward("10:01");
   await expect.poll(async () => (await presence()).at(-1), { timeout: 15_000 }).toEqual(idle);
   await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open", { timeout: 15_000 });
   await page.waitForTimeout(400);

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
-import { type ClientState, fresh, type Looker } from "./push/policy.ts";
+import { type Bystander, type ClientState, fresh, type Looker } from "./push/policy.ts";
 import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
 import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
 import type { Sleep } from "./sleep.ts";
@@ -146,6 +146,26 @@ function screen(agentId: string | null): string {
 
 function lookerText(looker: Looker): string {
   return `${looker.kind} ${screen(looker.agentId)}, last frame ${seconds(looker.ageMs)} ago`;
+}
+
+function bystanderText(client: Bystander): string {
+  const state = client.why === "other chat" ? `on chat ${client.agentId}` : client.why === "list" ? "on the list" : client.why === "stale" ? "visible but stale" : client.why;
+  return `${client.kind} ${state}, last frame ${seconds(client.ageMs)} ago`;
+}
+
+function nobodyText(detail: Record<string, unknown>): string {
+  if (!Array.isArray(detail.clients)) return "";
+  const clients = detail.clients as Bystander[];
+  return `nobody looks: ${clients.length > 0 ? clients.map((client) => bystanderText(client)).join("; ") : "no client connected"}`;
+}
+
+function leftText(detail: Record<string, unknown>): string {
+  return typeof detail.leftAgoMs === "number" ? `Andrei left ${seconds(detail.leftAgoMs)} ago` : "";
+}
+
+function quietText(detail: Record<string, unknown>): string {
+  if (!detail.quiet) return "";
+  return leftText(detail) ? `quiet: ${leftText(detail)}` : "quiet";
 }
 
 function tokenEqual(given: string, expected: string): boolean {
@@ -462,7 +482,7 @@ export class Api {
     const presence = client.presence;
     if (!presence) parts.push("no presence yet");
     else {
-      parts.push(presence.visible ? (fresh(client, now) ? "visible" : "visible but stale, ignored") : "not visible", screen(presence.agentId));
+      parts.push(presence.visible ? (fresh(client, now) ? "visible" : "visible but stale, ignored") : presence.why ? `not visible (${presence.why})` : "not visible", screen(presence.agentId));
     }
     parts.push(`last frame ${seconds(now - client.heardAt)} ago`);
     return parts.join(" · ");
@@ -562,13 +582,13 @@ export class Api {
         const reason = typeof detail.reason === "string" ? detail.reason : null;
         const what = [str(detail.purpose) || "-", str(detail.action)].filter(Boolean).join(" ");
         const where = detail.device ? `${shortId(str(detail.device))} ${str(detail.env)}` : str(detail.env);
-        const extra = [detail.channel ? `channel ${str(detail.channel)}` : "", detail.alert === true ? "with alert" : "", detail.tokenCleared ? "token cleared" : ""].filter(Boolean);
+        const extra = [detail.channel ? `channel ${str(detail.channel)}` : "", detail.alert === true ? "with alert" : "", detail.tokenCleared ? "token cleared" : "", quietText(detail), nobodyText(detail)].filter(Boolean);
         return [`${head} · ${agent} · ${what} · ${outcome(status, reason)} · ${where}`, ...extra].join(" · ");
       }
       case "push-suppressed": {
         const by = Array.isArray(detail.by) ? (detail.by as Looker[]) : [];
-        const why = by.length > 0 ? `Andrei looks: ${by.map((looker) => lookerText(looker)).join("; ")}` : "a visible presence (no details recorded)";
-        return `${head} · ${agent} · ${str(detail.purpose) || "-"} · ${why}`;
+        const why = by.length > 0 ? `Andrei looks: ${by.map((looker) => lookerText(looker)).join("; ")}` : leftText(detail) ? `held back: ${leftText(detail)}` : "a visible presence (no details recorded)";
+        return [`${head} · ${agent} · ${str(detail.purpose) || "-"} · ${why}`, by.length > 0 ? "" : nobodyText(detail)].filter(Boolean).join(" · ");
       }
       case "push-config": {
         const missing = Array.isArray(detail.missing) ? detail.missing.map(String) : [];

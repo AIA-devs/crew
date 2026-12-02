@@ -91,7 +91,7 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
 
 - T3 runs as the same user, as its background service (`t3 up`, `t3 status`).
 - Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). After `t3 update`, restart Crew so it uses the new version.
-- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. The same settings turn off Claude Code's own auto memory for super agents: they keep their memory in Crew's folder only. In T3's `~/.t3/userdata/settings.json` it looks like this:
+- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. The same settings turn off Claude Code's own auto memory for super agents: they keep their memory in Crew's folder only, and ask Crew before each tool call (a hook to `http://127.0.0.1:4830/hooks/pre-tool`) so that in a call the agent says a sentence before it runs anything; if your `CREW_PORT` is not 4830, change the port in that URL. In T3's `~/.t3/userdata/settings.json` it looks like this:
 
   ```json
   "providerInstances": { "claudeCrew": { "driver": "claudeAgent", "displayName": "Claude · Crew", "config": { "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } } }

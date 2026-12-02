@@ -47,7 +47,26 @@ describe("topics", () => {
     await app.actions.andreiText("alpha", "ок");
     app.fake.reply(alpha, "[[topic: general]]\n  (silent)  ");
     await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "а теперь?");
+    app.fake.reply(alpha, "[[template: none]]\n[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "agent").length, 0);
+  });
+
+  test("control lines before the topic line do not hide it, and no [[…]] line reaches the chat", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Как рассылка?");
+    app.fake.reply(alpha, "[[template: none]]\n[[topic: mailing]]\nВсё отправлено.\n[[status: done]]");
+    await app.supervisor.poll();
+    const said = app.actions.say("alpha", "[[topic: mailing]]\nСмотрю логи");
+    const texts = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text").map((m) => [m.role, m.body.text, m.topic]);
+    assert.deepEqual(texts, [
+      ["andrei", "Как рассылка?", "mailing"],
+      ["agent", "Всё отправлено.", "mailing"],
+      ["agent", "Смотрю логи", null],
+    ]);
+    assert.equal(said.body.text, "Смотрю логи");
   });
 
   test("in a call the topic line is removed before text-to-speech", async () => {
@@ -72,14 +91,25 @@ describe("topics", () => {
     const call = app.calls.start("alpha") as { id: string };
     await app.calls.utterance(call.id, Buffer.from("FAKE:как дела"), "audio/wav");
     await app.agents.kick("alpha");
-    app.fake.reply(alpha, "[[topic: general]]\nВсё хорошо. Работаем.");
+    app.fake.reply(alpha, "[[template: none]]\n[[topic: general]]\nВсё хорошо. Работаем.");
     await app.supervisor.poll();
     await (app.calls as unknown as CallManager).settled(call.id);
     assert.ok(spoken.includes("Всё хорошо."));
-    assert.equal(spoken.some((text) => text.includes("topic")), false);
-    await app.calls.agentReply(call.id, "[[topic: x]]\nПрямо в звонок.");
+    assert.equal(spoken.some((text) => text.includes("topic") || text.includes("template")), false);
+    await app.calls.agentReply(call.id, "[[template: none]]\n[[topic: x]]\nПрямо в звонок.");
     await (app.calls as unknown as CallManager).settled(call.id);
+    await app.calls.utterance(call.id, Buffer.from("FAKE:а тесты?"), "audio/wav");
+    await app.agents.kick("alpha");
+    const streamed = app.fake.narrate(alpha, "[[template: none]]\n[[topic: checks]]\nСейчас гляну. Секу", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, streamed, "[[template: none]]\n[[topic: checks]]\nСейчас гляну. Секунду.", false);
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    await (app.calls as unknown as CallManager).settled(call.id);
+    assert.ok(spoken.includes("Сейчас гляну."), "a sentence spoken while the text is still written");
     assert.equal(spoken.some((text) => text.includes("[[")), false);
+    const transcript = (app.calls as unknown as CallManager).get(call.id)!.transcript.map((line) => line.text);
+    assert.equal(transcript.some((text) => text.includes("[[")), false);
     app.calls.end(call.id);
   });
 

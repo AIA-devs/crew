@@ -10,7 +10,7 @@ import { cachedSpeech, cachePath } from "../server/voice/cache.ts";
 import { readElevenLabsKey } from "../server/voice/key.ts";
 import { normalizeLanguage } from "../server/voice/language.ts";
 import { elevenLabsTranscribeFile } from "../server/voice/longform.ts";
-import { createVoiceProvider, fillerPhrase, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
+import { createVoiceProvider, fillerPhrase, finishedSentences, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
 
 const homes: string[] = [];
 
@@ -56,6 +56,29 @@ describe("splitSentences", () => {
 
   test("keeps a single sentence without punctuation", () => {
     assert.deepEqual(splitSentences("Сейчас посмотрю"), ["Сейчас посмотрю"]);
+  });
+});
+
+describe("finishedSentences", () => {
+  test("ends after the last sentence that more text already follows", () => {
+    const text = "[[topic: x]]\nРаз. Версия 2.5, т.е. новая. Три";
+    assert.equal(text.slice(0, finishedSentences(text)), "[[topic: x]]\nРаз. Версия 2.5, т.е. новая.");
+    assert.equal(finishedSentences("Раз."), 0);
+    assert.equal(finishedSentences("[[topic: x"), 0);
+  });
+
+  test("goes on from where the last piece ended", () => {
+    const text = "Раз. Два. Три";
+    assert.equal(text.slice(4, finishedSentences(text, 4)), " Два.");
+    assert.equal(finishedSentences(text, 9), 9);
+  });
+
+  test("never ends a piece inside a code block that is still open", () => {
+    assert.equal(finishedSentences("Вот код:\n```\nfoo. bar"), 0);
+    const closed = "Смотри. ```\nfoo. bar\n``` Готово. Дальше";
+    assert.equal(closed.slice(0, finishedSentences(closed)), "Смотри. ```\nfoo. bar\n``` Готово.");
+    const open = "Смотри. Код: ```\nfoo. bar";
+    assert.equal(open.slice(0, finishedSentences(open)), "Смотри.");
   });
 });
 

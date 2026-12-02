@@ -198,6 +198,10 @@ export type ServerFrame =
   | { t: "ping" }
   | { t: "version"; web: string };
 
+export type PresenceWhy = "hidden" | "idle";
+
+export type Presence = { visible: boolean; agentId: string | null; why?: PresenceWhy };
+
 export type ClientFrame =
   | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
@@ -215,7 +219,7 @@ export type ClientFrame =
   | { t: "diag"; agentId: string; event: string; detail: string }
   | { t: "read"; agentId: string }
   | { t: "agent.voice"; agentId: string; voiceId: string }
-  | { t: "presence"; visible: boolean; agentId: string | null }
+  | ({ t: "presence" } & Presence)
   | { t: "settings.speechRate"; rate: number }
   | { t: "secret.answer"; agentId: string; messageId: number; answer: "save" | "decline"; secret?: string; nonce: string }
   | { t: "agent.profile"; agentId: string; alias: string | null; persona: string | null }

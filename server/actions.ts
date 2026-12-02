@@ -4,7 +4,7 @@ import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList } from "./files.ts";
 import { FIX_TEXT_MAX, fixMessage, type Memory, type MemoryLine } from "./memory.ts";
-import { isOwnerHeader, ownerHeader } from "./protocol.ts";
+import { isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import { transcriptLine, type Transcripts } from "./transcripts.ts";
@@ -348,7 +348,7 @@ export class Actions {
 
   say(agentId: string, text: string): Message {
     this.requireAgent(agentId);
-    const clean = (text ?? "").trim();
+    const clean = stripControl(text ?? "").text;
     if (!clean) throw new UserError("empty message");
     const message = this.deps.chat.post(agentId, "agent", "text", { text: clean, via: "text" });
     this.deps.agents.noteCliMessage(agentId, message.id);

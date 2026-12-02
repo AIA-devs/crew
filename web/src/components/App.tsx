@@ -22,7 +22,7 @@ import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 const EMPTY: Message[] = [];
 const NO_ITEMS: InboxItem[] = [];
 
-const IDLE_MS = 60_000;
+const IDLE_MS = 10 * 60_000;
 const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
 
 type Route = { id: string | null; info: boolean; inbox: boolean };
@@ -74,6 +74,16 @@ function useAttention(): boolean {
     };
   }, []);
   return on;
+}
+
+function useShown(): boolean {
+  const [shown, setShown] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const f = () => setShown(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+  return shown;
 }
 
 function useActive(idleMs: number): boolean {
@@ -199,6 +209,7 @@ export function App() {
   const narrow = useMedia("(max-width: 760px)");
   const docked = useMedia("(min-width: 1100px)");
   const attention = useAttention();
+  const shown = useShown();
   const active = useActive(IDLE_MS);
   const now = useNow(30000);
   const [route, select, back, openInbox] = useRoute(narrow);
@@ -243,8 +254,8 @@ export function App() {
   useEffect(() => {
     const viewed = view === "chat" || view === "both" ? selectedId : null;
     setPresence({ attention, agentId: viewed });
-    client.setPresence(attention && active, viewed);
-  }, [attention, active, view, selectedId]);
+    client.setPresence(shown && active, viewed, !shown ? "hidden" : active ? null : "idle");
+  }, [attention, shown, active, view, selectedId]);
 
   useEffect(() => {
     if (!selected || selected.unread <= 0 || !attention || state.conn !== "open" || view === "list") return;
