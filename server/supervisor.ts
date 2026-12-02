@@ -1,3 +1,4 @@
+import { type AgentActivity, classifyActivity } from "./activity.ts";
 import type { Agents } from "./agents.ts";
 import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
@@ -14,7 +15,43 @@ const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
-export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
+export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+export type AgentView = {
+  id: string;
+  name: string;
+  status: AgentStatus;
+  unread: number;
+  openQuestions: number;
+  attention: number;
+  contextTokens: number | null;
+  model: string;
+  voiceId: string | null;
+  link: string | null;
+  subagents: SubView[];
+  projectName: string;
+  alias: string | null;
+  persona: string | null;
+  activity: AgentActivity | null;
+  agenda: AgendaItem[];
+  pinnedAt: string | null;
+  lastMessageAt: string | null;
+};
+
+export function sortViews(views: AgentView[]): AgentView[] {
+  const order = new Map(views.map((view, index) => [view.id, index]));
+  return [...views].sort((a, b) => {
+    if (a.pinnedAt || b.pinnedAt) {
+      if (!a.pinnedAt) return 1;
+      if (!b.pinnedAt) return -1;
+      if (a.pinnedAt !== b.pinnedAt) return a.pinnedAt < b.pinnedAt ? 1 : -1;
+    } else if (a.lastMessageAt !== b.lastMessageAt) {
+      if (!a.lastMessageAt) return 1;
+      if (!b.lastMessageAt) return -1;
+      return a.lastMessageAt < b.lastMessageAt ? 1 : -1;
+    }
+    return order.get(a.id)! - order.get(b.id)!;
+  });
+}
 
 export type CallHooks = {
   agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
@@ -34,6 +71,7 @@ export type SupervisorDeps = {
   calls: () => CallHooks;
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
+  wake?(how: string, at: string): void;
   subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void> };
   settler?: { kick(): Promise<void> };
 };
@@ -368,6 +406,9 @@ export class Supervisor {
       store.markProcessed(key, threadId);
       const text = (this.deps.t3.runUserText(run.runId) ?? "").trim();
       if (!text || text === COMPACT_TEXT || CREW_HEADER.test(text)) continue;
+      try {
+        this.deps.wake?.("direct", run.requestedAt);
+      } catch {}
       const message = this.deps.chat.post(agentId, "andrei", "text", { text, via: "text", direct: true });
       this.direct.set(run.runId, message.id);
       this.deps.agents.noteAndrei(agentId);
@@ -390,13 +431,13 @@ export class Supervisor {
     const budget = this.deps.cfg.startWarnTokens;
     store.addEvent("context-start", agentId, { threadId, tokens, budget });
     this.startRecorded.set(agentId, threadId);
-    if (tokens > budget) this.deps.chat.post(agentId, "system", "notice", { text: TEXT.startOver(this.deps.agents.config(agentId).name, tokens, budget) });
+    if (tokens > budget) this.deps.chat.post(agentId, "system", "notice", { text: TEXT.startOver(this.deps.agents.displayName(agentId), tokens, budget) });
   }
 
   private noticeAgentRequests(agentId: string, threadId: string): void {
     const requests = this.deps.t3.pendingRequests(threadId);
     this.blocked.set(agentId, requests.length);
-    const name = this.deps.agents.config(agentId).name;
+    const name = this.deps.agents.displayName(agentId);
     for (const request of requests) {
       const key = `request:${request.id}`;
       if (this.deps.store.isProcessed(key)) continue;
@@ -716,10 +757,16 @@ export class Supervisor {
     const blocked = this.blockedRequests(agentId);
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
+    let activity: AgentActivity | null = null;
     if (row.current_thread_id) {
       try {
         const latest = this.deps.t3.latestRun(row.current_thread_id);
-        agentWorking = (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        const running = latest !== null && !isTerminal(latest.status);
+        agentWorking = running || this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        if (running) {
+          const item = this.deps.t3.latestTurnItem(latest.runId);
+          activity = { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
+        }
       } catch {}
     }
     let status: AgentStatus;
@@ -731,7 +778,7 @@ export class Supervisor {
     else status = "idle";
     return {
       id: agent.id,
-      name: agent.name,
+      name: row.alias ?? agent.name,
       status,
       unread,
       openQuestions,
@@ -741,11 +788,18 @@ export class Supervisor {
       voiceId: row.voice_id ?? null,
       link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
       subagents,
+      projectName: agent.name,
+      alias: row.alias ?? null,
+      persona: row.persona ?? null,
+      activity,
+      agenda: store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
+      pinnedAt: row.pinned_at ?? null,
+      lastMessageAt: store.lastMessageAt(agentId),
     };
   }
 
   views(): AgentView[] {
-    return this.deps.agents.list.map((agent) => this.agentView(agent.id));
+    return sortViews(this.deps.agents.list.map((agent) => this.agentView(agent.id)));
   }
 
   pushAgent(agentId: string): void {

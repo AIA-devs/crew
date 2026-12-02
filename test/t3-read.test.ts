@@ -22,7 +22,7 @@ function build(): void {
     CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
-    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'completed');
   `);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p1", "HeartBit", "/projects/heartbit", "2026-11-01", null);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p0", "Old", "/projects/old", "2026-10-01", "2026-11-01");
@@ -53,13 +53,19 @@ function build(): void {
   pthread.run("pth2", "t1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "b3", kind: "command" }] }));
   pthread.run("pth3", "t2", JSON.stringify({ pendingBackgroundTasks: [] }));
   pthread.run("pth4", "t3", JSON.stringify({}));
-  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
   item.run("ti1", "t1", "r2", 2000002, "run_interrupt_request", "2026-12-01T10:03:00.000Z", JSON.stringify({ message: "Stopped by user" }));
   item.run("ti2", "t1", "r3", 3000001, "reasoning", "2026-12-01T10:04:10.000Z", JSON.stringify({ text: "Looking at the tests" }));
   item.run("ti3", "t1", "r3", 3000002, "command_execution", "2026-12-01T10:04:20.000Z", JSON.stringify({ text: "npm test" }));
   item.run("ti4", "t1", "r3", 3000003, "assistant_message", "2026-12-01T10:04:30.000Z", JSON.stringify({ text: "Пишу тесты" }));
   item.run("ti5", "t1", "r3", 3000004, "reasoning", "2026-12-01T10:04:40.000Z", JSON.stringify({ text: "" }));
   item.run("ti6", "t1", "r1", 1000001, "reasoning", "2026-12-01T10:00:10.000Z", JSON.stringify({ text: "Old thought" }));
+  const work = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 't1', ?, ?, ?, ?, ?, ?)");
+  work.run("w1", "rw", 1000001, "reasoning", "2026-12-01T10:06:00.000Z", JSON.stringify({ type: "reasoning", text: "x" }), "completed");
+  work.run("w2", "rw", 1000002, "command_execution", "2026-12-01T10:06:30.000Z", JSON.stringify({ type: "command_execution", status: "running", startedAt: "2026-12-01T10:06:05.000Z", input: 'crew sub send s1 "hi"' }), "running");
+  work.run("w3", "rr", 1000001, "dynamic_tool", "2026-12-01T10:07:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "Read", startedAt: "2026-12-01T10:06:59.000Z", input: { file_path: "/m/index.md" } }), "completed");
+  work.run("w4", "rf", 1000001, "file_change", "2026-12-01T10:08:00.000Z", JSON.stringify({ type: "file_change", fileName: "/m/tasks/a.md", diffStr: "+x" }), "completed");
+  work.run("w5", "rs", 1000001, "dynamic_tool", "2026-12-01T10:09:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_organize", input: { action: "archive", threadId: "x" } }), "running");
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p2", "Other", "/projects/other", "2026-11-01", null);
   const launched = [
     ["l1", "p1", "hb-7 · Paywall", "2026-12-01T11:00:00.000Z", null, { lineage: { parentThreadId: null } }, "orchestrator"],
@@ -159,6 +165,12 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.runActivity("r3"), { at: "2026-12-01T10:04:30.000Z", text: "Пишу тесты" });
     assert.deepEqual(reader.runActivity("r1"), { at: "2026-12-01T10:00:10.000Z", text: "Old thought" });
     assert.equal(reader.runActivity("r2"), null);
+    assert.deepEqual(reader.latestTurnItem("rw"), { type: "command_execution", status: "running", at: "2026-12-01T10:06:05.000Z", toolName: null, command: 'crew sub send s1 "hi"', path: null });
+    assert.deepEqual(reader.latestTurnItem("rr"), { type: "dynamic_tool", status: "completed", at: "2026-12-01T10:06:59.000Z", toolName: "Read", command: null, path: "/m/index.md" });
+    assert.deepEqual(reader.latestTurnItem("rf"), { type: "file_change", status: "completed", at: "2026-12-01T10:08:00.000Z", toolName: null, command: null, path: "/m/tasks/a.md" });
+    assert.deepEqual(reader.latestTurnItem("rs"), { type: "dynamic_tool", status: "running", at: "2026-12-01T10:09:00.000Z", toolName: "mcp__t3-code__t3_thread_organize", command: null, path: null });
+    assert.equal(reader.latestTurnItem("r3")?.type, "reasoning");
+    assert.equal(reader.latestTurnItem("r9"), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T09:50:00.000Z" })?.threadId, "t1");
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T10:00:00.000Z" }), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Deleted one", since: "2026-11-01T00:00:00.000Z" }), null);
@@ -244,6 +256,8 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
           .join(" | ");
       const activity = plan("SELECT updated_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type IN ('reasoning', 'assistant_message') ORDER BY ordinal DESC LIMIT 8", "r");
       assert.match(activity, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
+      const newest = plan("SELECT type, status, updated_at, json_extract(payload_json, '$.toolName') AS tool FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1", "r");
+      assert.match(newest, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
       const userText = plan("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1", "r");
       assert.match(userText, /USING INDEX orchestration_v2_projection_messages_run_idx/);
       const find = plan(
@@ -262,6 +276,13 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
         reader.close();
         assert.ok(activity && activity.text.length > 0);
         assert.ok(ms < 250, `runActivity took ${ms.toFixed(1)} ms`);
+        const timed = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
+        const begun = performance.now();
+        const newestItem = timed.latestTurnItem(String(run.run_id));
+        const took = performance.now() - begun;
+        timed.close();
+        assert.ok(newestItem && newestItem.type.length > 0);
+        assert.ok(took < 250, `latestTurnItem took ${took.toFixed(1)} ms`);
       }
     } finally {
       db.close();

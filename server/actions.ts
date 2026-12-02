@@ -61,6 +61,7 @@ export type ActionsDeps = {
   clock: () => Date;
   onChange(agentId: string): void;
   broadcast(msg: object): void;
+  wake?(how: string): void;
 };
 
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
@@ -114,6 +115,7 @@ export class Actions {
     if (kind === "call.start") {
       const calls = this.deps.calls();
       if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
+      this.wake("call");
       const call = calls.start(agentId);
       return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
     }
@@ -128,6 +130,14 @@ export class Actions {
       return { ack: this.frames.accept(clientId, kind, agentId, { callId }), duplicate: false, callId, error: null, run: () => typed(callId, text) };
     }
     return { ack: null, duplicate: false, callId: null, error: null, run: NOTHING };
+  }
+
+  private wake(how: string): void {
+    try {
+      this.deps.wake?.(how);
+    } catch (error) {
+      this.deps.store.addEvent("sleep-error", null, { how, error: errorText(error) });
+    }
   }
 
   private requireAgent(agentId: string): void {
@@ -157,6 +167,7 @@ export class Actions {
     this.requireAgent(agentId);
     const clean = (text ?? "").trim();
     if (!clean) throw new UserError("empty message");
+    this.wake("text");
     const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) });
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
@@ -166,6 +177,7 @@ export class Actions {
 
   async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null, replyTo: ReplyRef | null = null): Promise<Message | null> {
     this.requireAgent(agentId);
+    this.wake("voice");
     this.deps.agents.noteAndrei(agentId);
     const tag = clientId ? { clientId } : {};
     let heard: { text: string; language: string | null };
@@ -205,6 +217,7 @@ export class Actions {
       this.deps.store.addEvent("answer-ignored", agentId, { questionId, reason: "already answered" });
       return question;
     }
+    this.wake("answer");
     const answer = raw.toLowerCase() === "yes" ? `Да — принимаю рекомендацию: ${body.recommendation}` : raw;
     const updated = this.deps.chat.update(question.id, { ...body, status: "answered", answer, answeredAt: this.deps.clock().toISOString(), closedBy: "card", ...(clientId ? { clientId } : {}) });
     this.markRead(agentId);
