@@ -1,18 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MAX_SPEECH_RATE, MIN_SPEECH_RATE } from "../audio/stretch.ts";
 import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
-import { duration, listTime } from "../time.ts";
-import type { AgentView, Message } from "../types.ts";
+import { clock, duration, listTime } from "../time.ts";
+import type { AgentView, Message, SleepState } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { RateSample } from "./VoicePicker.tsx";
-import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, PanelLeftIcon, PhoneIcon, SettingsIcon, SunIcon } from "./icons.tsx";
+import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, PhoneIcon, PinIcon, PinOffIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
 
@@ -103,6 +103,11 @@ function CallTimer({ since }: { since: number }) {
   return <>{duration(now - since)}</>;
 }
 
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 10;
+
+type RowMenuState = { agentId: string; x: number; y: number; row: HTMLElement; phone: boolean; centered?: boolean };
+
 function AgentRow({
   agent,
   messages,
@@ -112,7 +117,9 @@ function AgentRow({
   ringing,
   rail,
   phone,
+  menuOpen,
   onSelect,
+  onMenu,
   now
 }: {
   agent: AgentView;
@@ -123,9 +130,55 @@ function AgentRow({
   ringing: boolean;
   rail: boolean;
   phone: boolean;
+  menuOpen: boolean;
   onSelect: (id: string) => void;
+  onMenu: (menu: RowMenuState) => void;
   now: number;
 }) {
+  const press = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const fired = useRef(false);
+  const pinned = !!agent.pinnedAt;
+  useEffect(() => () => clearTimeout(press.current?.timer), []);
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    fired.current = false;
+    cancelPress();
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    const row = e.currentTarget;
+    const { clientX: x, clientY: y } = e;
+    press.current = {
+      id: e.pointerId,
+      x,
+      y,
+      timer: setTimeout(() => {
+        press.current = null;
+        fired.current = true;
+        navigator.vibrate?.(10);
+        onMenu({ agentId: agent.id, x, y: row.getBoundingClientRect().bottom, row, phone: true, centered: true });
+      }, LONG_PRESS_MS)
+    };
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const p = press.current;
+    if (p && e.pointerId === p.id && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP) cancelPress();
+  };
+  const onContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (fired.current) return;
+    const p = press.current;
+    if (p) {
+      cancelPress();
+      fired.current = true;
+      onMenu({ agentId: agent.id, x: p.x, y: e.currentTarget.getBoundingClientRect().bottom, row: e.currentTarget, phone: true, centered: true });
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && (e.clientX !== 0 || e.clientY !== 0);
+    onMenu({ agentId: agent.id, x: inside ? e.clientX : r.left + 16, y: inside ? e.clientY : r.bottom - 4, row: e.currentTarget, phone });
+  };
   const attention = attentionOf(agent);
   const dot = agentDot(agent, inCall || ringing);
   const openQuestion = [...messages].reverse().find((m) => (m.kind === "question" && m.body?.status === "open") || isPendingSecret(m));
@@ -162,13 +215,27 @@ function AgentRow({
   return (
     <button
       type="button"
-      className={cls("contact", selected && "is-selected", ringing && "is-ringing")}
-      onClick={() => onSelect(agent.id)}
+      className={cls("contact", selected && "is-selected", ringing && "is-ringing", menuOpen && "is-menu")}
+      onClick={() => {
+        if (fired.current) {
+          fired.current = false;
+          return;
+        }
+        onSelect(agent.id);
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onContextMenu={onContextMenu}
       aria-current={selected ? "page" : undefined}
-      aria-label={rail ? `${agent.name}, ${DOT_LABEL[dot]}${counterValue > 0 ? `, ${counterLabel}` : ""}` : undefined}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      aria-label={rail ? `${agent.name}, ${DOT_LABEL[dot]}${counterValue > 0 ? `, ${counterLabel}` : ""}${pinned ? ", pinned" : ""}` : undefined}
       title={rail ? agent.name : undefined}
       data-agent={agent.id}
       data-dot={dot}
+      data-pinned={pinned ? "1" : undefined}
     >
       <span className="contact-avatar">
         <Avatar id={agent.id} name={agent.name} size={phone ? 52 : 44} />
@@ -177,12 +244,155 @@ function AgentRow({
       <span className="contact-main">
         <span className="contact-top">
           <span className="contact-name">{agent.name}</span>
+          {pinned && (
+            <span className="contact-pin" role="img" aria-label="Pinned" title="Pinned">
+              <PinIcon size={phone ? 15 : 13} strokeWidth={2} />
+            </span>
+          )}
           <span className="contact-time">{listTime(lastAt, now)}</span>
         </span>
         <span className="contact-bottom">{line}</span>
       </span>
       <span className="counter-slot">
         <Counter value={counterValue} tone={counterTone} label={counterLabel} />
+      </span>
+    </button>
+  );
+}
+
+function RowMenu({ menu, agent, onClose }: { menu: RowMenuState; agent: AgentView; onClose: (refocus: boolean) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>({ left: menu.x, top: menu.y });
+  const pinned = !!agent.pinnedAt;
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const gap = 8;
+    const left = Math.max(gap, Math.min(menu.centered ? menu.x - r.width / 2 : menu.x + 2, window.innerWidth - r.width - gap));
+    const below = menu.y + (menu.centered ? 4 : 6);
+    const above = menu.centered ? menu.row.getBoundingClientRect().top - r.height - 4 : menu.y - r.height - 6;
+    const top = below + r.height + gap > window.innerHeight ? Math.max(gap, above) : below;
+    setStyle({ left, top });
+    el.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [menu]);
+
+  useEffect(() => {
+    const away = (e: PointerEvent) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      close.current(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close.current(true);
+      } else if (e.key === "Tab") close.current(false);
+    };
+    const gone = () => close.current(false);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", gone);
+    window.addEventListener("blur", gone);
+    document.addEventListener("scroll", gone, true);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", gone);
+      window.removeEventListener("blur", gone);
+      document.removeEventListener("scroll", gone, true);
+    };
+  }, []);
+
+  const toggle = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!client.setPinned(agent.id, !pinned)) toast("No connection to the server");
+    onClose(e.detail === 0);
+  };
+
+  return createPortal(
+    <div ref={ref} className={cls("settings-menu", "row-menu", menu.phone && "is-phone", menu.centered && "is-centered")} style={style} role="menu" aria-label={agent.name}>
+      <button type="button" role="menuitem" className="menu-item" onClick={toggle}>
+        {pinned ? <PinOffIcon size={menu.phone ? 20 : 16} /> : <PinIcon size={menu.phone ? 20 : 16} />}
+        <span>{pinned ? "Unpin" : "Pin to top"}</span>
+      </button>
+    </div>,
+    document.body
+  );
+}
+
+function useFlip(list: RefObject<HTMLElement | null>, order: string, mode: string) {
+  const tops = useRef<{ mode: string; at: Map<string, number> } | null>(null);
+  useLayoutEffect(() => {
+    const nav = list.current;
+    if (!nav) return;
+    const rows = Array.from(nav.querySelectorAll<HTMLElement>(".contact[data-agent]"));
+    const next = new Map(rows.map((el) => [el.dataset.agent ?? "", el.offsetTop]));
+    const prev = tops.current?.mode === mode ? tops.current.at : null;
+    tops.current = { mode, at: next };
+    if (!prev || prefersReducedMotion()) return;
+    for (const el of rows) {
+      const before = prev.get(el.dataset.agent ?? "");
+      const after = next.get(el.dataset.agent ?? "");
+      if (before === undefined || after === undefined || before === after) continue;
+      el.animate([{ transform: `translateY(${before - after}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    }
+  }, [order, mode]);
+}
+
+function turnSleepOff(): void {
+  if (!client.setSleep(false)) toast("No connection to the server");
+}
+
+function SleepPill({ sleep, icon }: { sleep: SleepState; icon: boolean }) {
+  if (!sleep) return null;
+  const since = clock(sleep.since);
+  return (
+    <button
+      type="button"
+      className={cls("sleep-pill", icon && "is-icon")}
+      onClick={turnSleepOff}
+      aria-label="Sleep mode is on. Turn it off"
+      title={`Sleep mode since ${since}: only calls ring. Click to turn it off`}
+    >
+      <MoonIcon size={icon ? 18 : 14} strokeWidth={2} />
+      {!icon && <span className="sleep-pill-label">Sleep mode</span>}
+    </button>
+  );
+}
+
+function SleepSwitch() {
+  const sleep = useSyncExternalStore(client.subscribe, () => client.getState().sleep);
+  const on = !!sleep;
+  const [pending, setPending] = useState<boolean | null>(null);
+  const hint = useId();
+  const label = useId();
+  useEffect(() => setPending(null), [on]);
+  useEffect(() => {
+    if (pending === null) return;
+    const t = setTimeout(() => setPending(null), 4000);
+    return () => clearTimeout(t);
+  }, [pending]);
+  const shown = pending ?? on;
+  const flip = () => {
+    const next = !shown;
+    if (client.setSleep(next)) setPending(next);
+    else toast("No connection to the server");
+  };
+  return (
+    <button type="button" role="switch" aria-checked={shown} aria-labelledby={label} aria-describedby={hint} className={cls("switch-row", shown && "is-on", pending !== null && "is-pending")} onClick={flip}>
+      <span className="switch-text">
+        <span className="switch-label" id={label}>
+          <MoonIcon size={14} strokeWidth={2.2} />
+          Sleep mode
+        </span>
+        <span className="switch-hint" id={hint}>
+          {on && sleep ? `Only calls ring · since ${clock(sleep.since)}` : "Only calls ring"}
+        </span>
+      </span>
+      <span className="switch" aria-hidden="true">
+        <span className="switch-knob" />
       </span>
     </button>
   );
@@ -329,6 +539,7 @@ export function SettingsButton({ className, agentId = null }: { className?: stri
         place &&
         createPortal(
           <div ref={menu} className={cls("settings-menu", `from-${place.placement}`)} style={place.style} role="dialog" aria-label="Settings">
+            <SleepSwitch />
             <div className="settings-group">
               <span className="settings-label">Theme</span>
               <div className="segmented" role="radiogroup" aria-label="Theme">
@@ -357,6 +568,7 @@ export function Sidebar({
   callSince,
   ringingIds,
   conn,
+  sleep,
   mode,
   onSelect,
   now
@@ -369,6 +581,7 @@ export function Sidebar({
   callSince: number | null;
   ringingIds: Set<string>;
   conn: ConnState;
+  sleep: SleepState;
   mode: LeftPanel | "phone";
   onSelect: (id: string) => void;
   now: number;
@@ -377,9 +590,18 @@ export function Sidebar({
   const rail = mode === "rail";
   const waiting = agents.reduce((n, a) => n + attentionOf(a), 0);
   const firstWaiting = agents.find((a) => attentionOf(a) > 0);
+  const [menu, setMenu] = useState<RowMenuState | null>(null);
+  const nav = useRef<HTMLElement>(null);
+  useFlip(nav, agents.map((a) => a.id).join(" "), phone ? "phone" : "desktop");
+  const menuAgent = menu ? (agents.find((a) => a.id === menu.agentId) ?? null) : null;
+  const closeMenu = (refocus: boolean) => {
+    const row = menu?.row;
+    setMenu(null);
+    if (refocus && row && document.contains(row)) row.focus({ preventScroll: true });
+  };
   const onlyQuestions = agents.every((a) => attentionOf(a) === (a.openQuestions || 0));
   const list = (
-    <nav className="contacts" aria-label="Agents">
+    <nav className="contacts" aria-label="Agents" ref={nav}>
       {agents.map((a) => (
         <AgentRow
           key={a.id}
@@ -391,12 +613,15 @@ export function Sidebar({
           ringing={ringingIds.has(a.id) && a.id !== callAgentId}
           rail={rail}
           phone={phone}
+          menuOpen={menu?.agentId === a.id}
           onSelect={onSelect}
+          onMenu={setMenu}
           now={now}
         />
       ))}
       {!ready && <p className="contacts-empty">Loading…</p>}
       {ready && agents.length === 0 && <p className="contacts-empty">No agents yet</p>}
+      {menu && menuAgent && <RowMenu key={`${menu.agentId}:${menu.x}:${menu.y}`} menu={menu} agent={menuAgent} onClose={closeMenu} />}
     </nav>
   );
 
@@ -404,6 +629,7 @@ export function Sidebar({
     return (
       <aside className="sidebar sidebar-phone" aria-label="Crew">
         <div className="phone-top">
+          <SleepPill sleep={sleep} icon={false} />
           <ConnIndicator conn={conn} />
           <SettingsButton agentId={selectedId} />
         </div>
@@ -423,24 +649,19 @@ export function Sidebar({
   }
 
   return (
-    <aside className={cls("left", "sidebar", `sidebar-${mode}`)} aria-label="Agents panel" inert={mode === "hidden"}>
+    <aside className={cls("left", "sidebar", `sidebar-${mode}`)} aria-label="Agents panel">
       <div className="left-inner">
         <header className="sidebar-head">
           <span className="brand">
             <CrewLogo kind="lockup" height={28} className="brand-lockup" />
             <CrewLogo kind="mark" height={30} className="brand-mark" />
           </span>
-          <button type="button" className="icon-btn collapse-btn" onClick={() => setPrefs({ left: "rail" })} aria-label="Collapse to avatars" title="Collapse to avatars" tabIndex={rail ? -1 : 0}>
-            <PanelLeftIcon size={18} />
-          </button>
         </header>
         {list}
         <footer className="sidebar-foot">
+          <SleepPill sleep={sleep} icon={rail} />
           <ConnIndicator conn={conn} />
           <SettingsButton agentId={selectedId} />
-          <button type="button" className="icon-btn expand-btn" onClick={() => setPrefs({ left: "open" })} aria-label="Expand agents panel" title="Expand agents panel" tabIndex={rail ? 0 : -1}>
-            <PanelLeftIcon size={18} />
-          </button>
         </footer>
       </div>
     </aside>

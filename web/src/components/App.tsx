@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
 import { chime, closeNotification, notify } from "../notify.ts";
@@ -13,6 +13,7 @@ import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
+import { PanelResizer } from "./PanelResizer.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 
@@ -129,6 +130,8 @@ export function App() {
   const session = useSyncExternalStore(calls.subscribe, calls.getState);
   const prefLeft = usePref("left");
   const prefRight = usePref("right");
+  const leftWidth = usePref("leftWidth");
+  const rightWidth = usePref("rightWidth");
   const narrow = useMedia("(max-width: 760px)");
   const docked = useMedia("(min-width: 1100px)");
   const attention = useAttention();
@@ -195,6 +198,7 @@ export function App() {
 
   useEffect(() => {
     const nameOf = (id: string) => client.getState().agents.find((a) => a.id === id)?.name ?? id;
+    const asleep = () => !!client.getState().sleep;
     const viewing = (agentId: string) => {
       const v = viewRef.current;
       return (v.attention && v.id === agentId && v.view !== "list") || viewedElsewhere(agentId);
@@ -202,8 +206,8 @@ export function App() {
     const offMsg = client.on("message", (m, isNew) => {
       if (isNew && t3Link(m) !== null) {
         if (viewing(m.agentId) || !isLeader()) return;
-        chime();
-        notify({ title: `${nameOf(m.agentId)} · needs T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
+        if (!asleep()) chime();
+        notify({ title: `${nameOf(m.agentId)} · needs T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, silent: asleep(), onClick: () => select(m.agentId) });
         return;
       }
       if (!isNew || m.role !== "agent") return;
@@ -214,8 +218,8 @@ export function App() {
       const name = nameOf(m.agentId);
       const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "Urgent question" : "Question"}` : name;
       const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : m.kind === "secret" ? secretSummary(m.body) : plainText(String(m.body?.text ?? ""));
-      chime();
-      notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
+      if (!asleep()) chime();
+      notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, silent: asleep(), onClick: () => select(m.agentId) });
     });
     const offMissed = client.on("missedQuestions", (questions) => {
       const fresh = questions.filter((q) => !viewing(q.agentId));
@@ -224,8 +228,8 @@ export function App() {
       const one = fresh.length === 1 ? fresh[0] : null;
       const title = one ? (one.kind === "secret" ? nameOf(one.agentId) : `${nameOf(one.agentId)} · Question`) : onlyQuestions ? `New questions: ${fresh.length}` : `Waiting for you: ${fresh.length}`;
       const body = one?.kind === "secret" ? secretSummary(one.body) : fresh.map((q) => `${nameOf(q.agentId)}: ${q.kind === "secret" ? secretSummary(q.body) : (q.body?.task ?? "")}`).join("\n");
-      chime();
-      notify({ title, body: truncate(body, 200), tag: "crew-missed", onClick: () => select(fresh[0].agentId) });
+      if (!asleep()) chime();
+      notify({ title, body: truncate(body, 200), tag: "crew-missed", silent: asleep(), onClick: () => select(fresh[0].agentId) });
     });
     const offCall = client.on("call", (c, prev) => {
       if (prev?.status === "ringing" && c.status !== "ringing") closeNotification(`crew-call-${c.agentId}`);
@@ -336,14 +340,12 @@ export function App() {
       minimized={!!session && minimized}
       liveCall={liveCall}
       narrow={narrow}
-      leftHidden={left === "hidden"}
       rightOpen={right === "open"}
       conn={state.conn}
       now={now}
       focusRequest={composerFocus}
       onBack={back}
       onInfo={() => select(selected.id, true)}
-      onShowLeft={() => setPrefs({ left: "open" })}
       onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
       onShowAgenda={() => {
         if (narrow) {
@@ -382,7 +384,14 @@ export function App() {
   );
 
   return (
-    <div className={cls("app", `view-${view}`, nav.current && `nav-${nav.current}`)} data-left={left} data-right={right} data-docked={docked ? "1" : "0"} data-mini={session && minimized ? "1" : "0"}>
+    <div
+      className={cls("app", `view-${view}`, nav.current && `nav-${nav.current}`)}
+      data-left={left}
+      data-right={right}
+      data-docked={docked ? "1" : "0"}
+      data-mini={session && minimized ? "1" : "0"}
+      style={{ "--left-panel-w": `${leftWidth}px`, "--right-panel-w": `${rightWidth}px` } as CSSProperties}
+    >
       {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
       <div className="main">
         <div className="layout" inert={modal}>
@@ -396,11 +405,13 @@ export function App() {
               callSince={session ? (sessionCall?.direction === "in" ? (Date.parse(sessionCall.startedAt) || session.since) : session.since) : null}
               ringingIds={ringingIds}
               conn={state.conn}
+              sleep={state.sleep}
               mode={narrow ? "phone" : left}
               onSelect={(id) => select(id)}
               now={now}
             />
           )}
+          {view === "both" && <PanelResizer side="left" />}
           {(view === "both" || view === "chat") && chatPane}
           {view === "info" && selected && (
             <AgentInfo
@@ -413,6 +424,7 @@ export function App() {
               onCall={(from) => startCall(selected.id, from)}
             />
           )}
+          {view === "both" && selected && right === "open" && <PanelResizer side="right" />}
           {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} agendaRequest={agendaRequest} onClose={() => setPrefs({ right: "hidden" })} />}
         </div>
         <CallStage
