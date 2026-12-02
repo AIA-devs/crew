@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectFrame, notes, open, shot, stubNotifications, trackPage } from "./helpers.ts";
+import { chirps, expectFrame, notes, open, shot, stubNotifications, trackPage, trackSounds } from "./helpers.ts";
 
 trackPage(test);
 test.describe.configure({ timeout: 90_000 });
@@ -271,8 +271,9 @@ test.describe("desktop", () => {
     await expect(pill).toBeHidden();
   });
 
-  test("the pill appears on a sleep frame (a moon in the rail), messages notify silently while it is on, and calls are unchanged", async ({ page, request }) => {
+  test("the pill appears on a sleep frame (a moon in the rail), messages notify silently while it is on, and calls are unchanged; awake, a message chirps and its notification stays silent", async ({ page, request }) => {
     await stubNotifications(page);
+    await trackSounds(page);
     await page.addInitScript(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "rail", right: "open", theme: "dark" })));
     await open(page, "#/rvn");
     const pill = page.getByRole("button", { name: "Sleep mode is on. Turn it off" });
@@ -285,6 +286,7 @@ test.describe("desktop", () => {
     await request.post("/__mock/message", { data: { agentId: "heartbit", role: "agent", kind: "text", body: { text: "Ночной отчёт готов", via: "text" } } });
     await expect.poll(async () => (await notes(page)).filter((n) => n.title === "HeartBit").length).toBe(1);
     expect((await notes(page)).find((n) => n.title === "HeartBit")?.silent).toBe(true);
+    expect(await chirps(page)).toBe(0);
     await request.post("/__mock/ring", { data: { agentId: "heartbit", reason: "Срочно" } });
     await expect.poll(async () => (await notes(page)).filter((n) => n.title === "HeartBit is calling").length).toBe(1);
     expect((await notes(page)).find((n) => n.title === "HeartBit is calling")?.silent).toBe(false);
@@ -295,7 +297,8 @@ test.describe("desktop", () => {
     await expect(pill).toHaveCount(0);
     await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "text", body: { text: "Доброе утро", via: "text" } } });
     await expect.poll(async () => (await notes(page)).filter((n) => n.title === "RECAPP").length).toBe(1);
-    expect((await notes(page)).find((n) => n.title === "RECAPP")?.silent).toBe(false);
+    await expect.poll(() => chirps(page)).toBe(1);
+    expect((await notes(page)).find((n) => n.title === "RECAPP")?.silent).toBe(true);
   });
 });
 

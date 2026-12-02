@@ -1,5 +1,5 @@
 import type { Message } from "../store.ts";
-import { OPTION_MAX, OPTIONS_MAX, plainText, preview, RECOMMENDATION_MAX } from "./policy.ts";
+import { ALERT_SOUND, OPTION_MAX, OPTIONS_MAX, plainText, preview, RECOMMENDATION_MAX } from "./policy.ts";
 
 export const CARD_ATTRIBUTES_TYPE = "CrewCardAttributes";
 export const CARD_ATTRIBUTES = { kind: "questions" } as const;
@@ -28,7 +28,7 @@ export type CardQuestion = {
 
 export type CardDeck = { total: number; questions: CardQuestion[] };
 
-export type CardAlert = { title: string; body: string; sound?: "default" };
+export type CardAlert = { title: string; body: string; sound?: string };
 
 export type CardAps = {
   timestamp: number;
@@ -122,7 +122,7 @@ export function endPayload(timestamp: number, nowMs: number): CardPayload {
 }
 
 export function cardAlert(title: string, body: string, sound: boolean): CardAlert {
-  return sound ? { title, body, sound: "default" } : { title, body };
+  return sound ? { title, body, sound: ALERT_SOUND } : { title, body };
 }
 
 export function deckAlert(deck: CardDeck): CardAlert {

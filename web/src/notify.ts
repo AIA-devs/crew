@@ -1,3 +1,4 @@
+import { CHIRP_SAMPLE_RATE, chirpSamples } from "./audio/chirp.ts";
 import { unlockAudio } from "./audio/index.ts";
 
 let ctx: AudioContext | null = null;
@@ -40,31 +41,38 @@ export function primeOnFirstGesture(): void {
   window.addEventListener("keydown", handler, true);
 }
 
-let lastChime = 0;
+let lastChirp = 0;
+let chirpBuffer: AudioBuffer | null = null;
 const shown = new Map<string, Notification>();
 
-export function chime(): void {
+const CHIRP_GAP_MS = 5000;
+const CHIRP_VOLUME = 0.2;
+
+export function chirp(): boolean {
   const c = audioContext();
-  if (!c || c.state !== "running") return;
-  if (Date.now() - lastChime < 5000) return;
-  lastChime = Date.now();
-  const t0 = c.currentTime + 0.01;
-  const tones: [number, number][] = [
-    [880, 0],
-    [1318.5, 0.11]
-  ];
-  for (const [freq, offset] of tones) {
-    const osc = c.createOscillator();
+  if (!c || c.state !== "running") return false;
+  if (Date.now() - lastChirp < CHIRP_GAP_MS) return true;
+  try {
+    if (!chirpBuffer) {
+      const samples = chirpSamples();
+      chirpBuffer = c.createBuffer(1, samples.length, CHIRP_SAMPLE_RATE);
+      chirpBuffer.getChannelData(0).set(samples);
+    }
+    const source = c.createBufferSource();
     const gain = c.createGain();
-    osc.type = "sine";
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, t0 + offset);
-    gain.gain.linearRampToValueAtTime(0.12, t0 + offset + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.35);
-    osc.connect(gain).connect(c.destination);
-    osc.start(t0 + offset);
-    osc.stop(t0 + offset + 0.4);
+    source.buffer = chirpBuffer;
+    gain.gain.value = CHIRP_VOLUME;
+    source.connect(gain).connect(c.destination);
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+    };
+    source.start(c.currentTime + 0.01);
+  } catch {
+    return false;
   }
+  lastChirp = Date.now();
+  return true;
 }
 
 export function notify(opts: { title: string; body: string; tag: string; onClick?: () => void; requireInteraction?: boolean; silent?: boolean }): void {

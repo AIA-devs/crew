@@ -8,6 +8,7 @@ export const OPTION_MAX = 64;
 export const RECOMMENDATION_MAX = 120;
 export const QUESTION_CATEGORY = "QUESTION";
 export const MESSAGE_CATEGORY = "MESSAGE";
+export const ALERT_SOUND = "chirp.wav";
 
 export const PRESENCE_FRESH_MS = 30_000;
 export const JUST_LEFT_MS = 120_000;
@@ -27,7 +28,7 @@ export type JustLeftMode = "push" | "quiet" | "hold";
 export type JustLeft = { mode: JustLeftMode; agoMs: number | null };
 
 export type AlertPayload = {
-  aps: { alert: { title: string; subtitle?: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
+  aps: { alert: { title: string; subtitle?: string; body: string }; sound?: string; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
   agentId: string;
   messageId: number | null;
   questionId?: string;
@@ -81,7 +82,7 @@ export function notifiable(message: Message): boolean {
 
 export function messageAlert(message: Message, agentName: string): PushPlan | null {
   if (!notifiable(message)) return null;
-  const base = { sound: "default" as const, "thread-id": message.agentId };
+  const base = { sound: ALERT_SOUND, "thread-id": message.agentId };
   if (message.kind === "question") {
     const questionId = String(message.body?.questionId ?? "");
     const question = preview(String(message.body?.question ?? "")) || preview(String(message.body?.task ?? ""));
@@ -135,7 +136,7 @@ export function missedCallAlert(call: CallView, messageId: number | null, agentN
     collapseId: `call-${call.id}`.slice(0, 64),
     suppressible: false,
     payload: {
-      aps: { alert: { title: agentName, body: preview(TEXT.missedCall((call.reason ?? "").trim())) }, sound: "default", "thread-id": call.agentId },
+      aps: { alert: { title: agentName, body: preview(TEXT.missedCall((call.reason ?? "").trim())) }, sound: ALERT_SOUND, "thread-id": call.agentId },
       agentId: call.agentId,
       messageId,
       callId: call.id,

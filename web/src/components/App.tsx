@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
-import { chime, closeNotification, notify } from "../notify.ts";
+import { chirp, closeNotification, notify } from "../notify.ts";
 import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
 import { toast, useToasts } from "../toast.ts";
@@ -279,6 +279,7 @@ export function App() {
   useEffect(() => {
     const nameOf = (id: string) => client.getState().agents.find((a) => a.id === id)?.name ?? id;
     const asleep = () => !!client.getState().sleep;
+    const quiet = () => asleep() || chirp();
     const viewing = (agentId: string) => {
       const v = viewRef.current;
       return (v.attention && v.id === agentId && v.view !== "list") || viewedElsewhere(agentId);
@@ -286,8 +287,7 @@ export function App() {
     const offMsg = client.on("message", (m, isNew) => {
       if (isNew && t3Link(m) !== null) {
         if (viewing(m.agentId) || !isLeader()) return;
-        if (!asleep()) chime();
-        notify({ title: `${nameOf(m.agentId)} · needs T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, silent: asleep(), onClick: () => select(m.agentId) });
+        notify({ title: `${nameOf(m.agentId)} · needs T3`, body: truncate(String(m.body?.text ?? ""), 200), tag: `crew-${m.agentId}`, silent: quiet(), onClick: () => select(m.agentId) });
         return;
       }
       if (!isNew || m.role !== "agent") return;
@@ -298,8 +298,7 @@ export function App() {
       const name = nameOf(m.agentId);
       const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "Urgent question" : "Question"}` : name;
       const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : m.kind === "secret" ? secretSummary(m.body) : plainText(String(m.body?.text ?? ""));
-      if (!asleep()) chime();
-      notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, silent: asleep(), onClick: () => select(m.agentId) });
+      notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, silent: quiet(), onClick: () => select(m.agentId) });
     });
     const offMissed = client.on("missedQuestions", (questions) => {
       const fresh = questions.filter((q) => !viewing(q.agentId));
@@ -308,8 +307,7 @@ export function App() {
       const one = fresh.length === 1 ? fresh[0] : null;
       const title = one ? (one.kind === "secret" ? nameOf(one.agentId) : `${nameOf(one.agentId)} · Question`) : onlyQuestions ? `New questions: ${fresh.length}` : `Waiting for you: ${fresh.length}`;
       const body = one?.kind === "secret" ? secretSummary(one.body) : fresh.map((q) => `${nameOf(q.agentId)}: ${q.kind === "secret" ? secretSummary(q.body) : (q.body?.task ?? "")}`).join("\n");
-      if (!asleep()) chime();
-      notify({ title, body: truncate(body, 200), tag: "crew-missed", silent: asleep(), onClick: () => select(fresh[0].agentId) });
+      notify({ title, body: truncate(body, 200), tag: "crew-missed", silent: quiet(), onClick: () => select(fresh[0].agentId) });
     });
     const offCall = client.on("call", (c, prev) => {
       if (prev?.status === "ringing" && c.status !== "ringing") closeNotification(`crew-call-${c.agentId}`);

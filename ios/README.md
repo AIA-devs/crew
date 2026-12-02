@@ -161,7 +161,8 @@ On since 2026-12-01: the project is signed by Andrei's paid team `KMW2MBWU83` wi
 - After the first open connection of each launch the app requests alert, badge and sound permission (iOS asks once) and, when granted, registers for remote notifications. The token goes into `device.register` at once and on every reconnect. `env` is `sandbox` in Debug builds and `production` in Release builds (TestFlight).
 - An action: `PushCenter` starts the model if no scene did (presence `visible: false` unless the app is active), holds a background task, reopens a parked socket, sends the frame through the outbox and waits for the ack; after 10 s without one on an open socket it reconnects (a socket that died while the app was suspended) and waits up to 15 s more; then, if the app is in the background, it parks the socket again and ends the background task.
 - A tap on a notification (message, card or missed call) opens that agent's chat through `model.calls.chatRequest`.
-- In the foreground: nothing is shown while the app is active with that agent's chat open (the badge still updates), otherwise a banner with sound. The server already skips message and card alerts while any client reports `presence.visible`.
+- In the foreground: nothing is shown while the app is active with that agent's chat open (the badge still updates), otherwise a banner with sound.
+- The sound: the server names `chirp.wav` in `aps.sound`; `App/Sounds/chirp.wav` (a short bird chirp, 16-bit PCM WAV) lands in the bundle root through the synchronized `App` folder, no project change needed. It is generated, not drawn by hand: `node --no-warnings scripts/make-chirp.ts` from the repository root writes it from `web/src/audio/chirp.ts`, the same chirp the web page plays (`ARCHITECTURE.md` section 16, Sound). The server already skips message and card alerts while any client reports `presence.visible`.
 
 ## Question cards on the lock screen
 
