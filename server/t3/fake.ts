@@ -119,11 +119,11 @@ export class FakeT3 implements T3 {
     return null;
   }
 
-  runUserText(runId: string): string | null {
+  runUserMessage(runId: string): { text: string; createdBy: string | null } | null {
     this.readCheck();
     for (const list of this.messageList.values()) {
       const found = list.find((m) => m.runId === runId && m.role === "user");
-      if (found) return found.text;
+      if (found) return { text: found.text, createdBy: found.createdBy ?? "user" };
     }
     return null;
   }
@@ -402,14 +402,18 @@ export class FakeT3 implements T3 {
     return (this.runList.get(threadId) ?? []).find((run) => !isTerminal(run.status)) ?? null;
   }
 
-  private enqueueRun(threadId: string, userText: string): string {
+  inject(threadId: string, text: string, createdBy = "agent"): string {
+    return this.enqueueRun(threadId, text, createdBy);
+  }
+
+  private enqueueRun(threadId: string, userText: string, createdBy = "user"): string {
     const runs = this.runList.get(threadId)!;
     const ordinal = runs.length + 1;
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     const busy = this.activeRun(threadId) !== null;
     const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null };
     runs.push(run);
-    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false });
+    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
     if (!busy) this.scheduleAutoReply(run);
     return runId;
   }

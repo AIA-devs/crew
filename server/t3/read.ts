@@ -314,11 +314,13 @@ export class T3Reader {
     return row ? String(row.project_id) : null;
   }
 
-  runUserText(runId: string): string | null {
+  runUserMessage(runId: string): { text: string; createdBy: string | null } | null {
     const row = this.query((sql) =>
-      sql("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1").get(runId),
+      sql(
+        "SELECT json_extract(payload_json, '$.text') AS text, json_extract(payload_json, '$.createdBy') AS created_by FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1",
+      ).get(runId),
     );
-    return row ? String(row.text ?? "") : null;
+    return row ? { text: String(row.text ?? ""), createdBy: row.created_by == null ? null : String(row.created_by) } : null;
   }
 
   runActivity(runId: string): { at: string; text: string } | null {

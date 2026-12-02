@@ -38,7 +38,7 @@ function build(): void {
   run.run("r2", "t1", 2, "interrupted", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z");
   run.run("r3", "t1", 3, "running", "2026-12-01T10:04:00.000Z", null);
   const msg = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?, ?, ?)");
-  msg.run("m1", "t1", "r1", "user", 0, "2026-12-01T10:00:00.000Z", JSON.stringify({ text: "[Andrei · text]\nпривет" }));
+  msg.run("m1", "t1", "r1", "user", 0, "2026-12-01T10:00:00.000Z", JSON.stringify({ text: "[Andrei · text]\nпривет", createdBy: "user" }));
   msg.run("m2", "t1", "r1", "assistant", 0, "2026-12-01T10:00:30.000Z", JSON.stringify({ text: "Смотрю память" }));
   msg.run("m3", "t1", "r1", "assistant", 0, "2026-12-01T10:00:59.000Z", JSON.stringify({ text: "Итоговый ответ" }));
   msg.run("m4", "t1", "r3", "assistant", 1, "2026-12-01T10:05:00.000Z", JSON.stringify({ text: "Пишу тесты" }));
@@ -175,8 +175,8 @@ describe("T3Reader on a fixture database", () => {
   });
 
   test("run user text, run activity from reasoning and assistant items, and finding a thread by title", () => {
-    assert.equal(reader.runUserText("r1"), "[Andrei · text]\nпривет");
-    assert.equal(reader.runUserText("r9"), null);
+    assert.deepEqual(reader.runUserMessage("r1"), { text: "[Andrei · text]\nпривет", createdBy: "user" });
+    assert.equal(reader.runUserMessage("r9"), null);
     assert.deepEqual(reader.runActivity("r3"), { at: "2026-12-01T10:04:30.000Z", text: "Пишу тесты" });
     assert.deepEqual(reader.runActivity("r1"), { at: "2026-12-01T10:00:10.000Z", text: "Old thought" });
     assert.equal(reader.runActivity("r2"), null);
@@ -298,7 +298,7 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
       assert.ok(tokens && tokens.used > 0 && tokens.max > 0);
       assert.match(thread.link, /^https:\/\/app\.t3\.codes\/threads\/[^/]+\/88a83934/);
       assert.equal(thread.archivedAt, null);
-      assert.ok(reader.runUserText(runs[0]!.runId));
+      assert.ok(reader.runUserMessage(runs[0]!.runId)?.text);
       assert.equal(reader.findThread({ projectRoot: "/home/orchestrator/projects/heartbit", title: thread.title, since: "2026-11-01T00:00:00.000Z" }) !== null, true);
     } finally {
       reader.close();
@@ -318,7 +318,7 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
       assert.match(activity, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
       const newest = plan("SELECT type, status, updated_at, json_extract(payload_json, '$.toolName') AS tool FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1", "r");
       assert.match(newest, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
-      const userText = plan("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1", "r");
+      const userText = plan("SELECT json_extract(payload_json, '$.text') AS text, json_extract(payload_json, '$.createdBy') AS created_by FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1", "r");
       assert.match(userText, /USING INDEX orchestration_v2_projection_messages_run_idx/);
       const find = plan(
         "SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id WHERE p.workspace_root = ? AND p.deleted_at IS NULL AND t.title = ? AND t.created_at >= ? AND t.deleted_at IS NULL ORDER BY t.created_at DESC LIMIT 1",

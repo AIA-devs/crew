@@ -64,6 +64,16 @@ export const INTAKE_ERRORS = {
   memoryCorrection: "Write the corrected line, up to 1000 characters.",
 } as const;
 
+export const SERVER_FILE_ERRORS = {
+  invalid: "Crew opens files by their full path, starting with / or ~/.",
+  off: "Opening server files is turned off on this server.",
+  outside: (roots: string) => `Crew opens files only inside ${roots}.`,
+  denied: "Crew doesn’t open this file: it may hold a key, a token or a password.",
+  missing: "There is no such file on the server.",
+  folder: "This is a folder, not a file.",
+  unreadable: "Crew can’t read this file.",
+} as const;
+
 export const TRANSCRIPT_ERRORS = {
   failed: "Transcription failed.",
   refused: "ElevenLabs refused the key, or its credits ran out.",

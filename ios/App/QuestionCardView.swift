@@ -389,6 +389,7 @@ struct AnswerSheet: View {
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Radius.sheet)
         .modifier(SheetSurface())
+        .serverFileLinks()
         .voiceAlerts(voice)
         .animation(.easeOut(duration: 0.2), value: voice.active)
         .onChange(of: inCall) { _, calling in

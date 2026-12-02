@@ -2,7 +2,7 @@ export type RunStatus = "queued" | "starting" | "running" | "completed" | "faile
 
 export type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
 
-export type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean };
+export type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean; createdBy?: string | null };
 
 export type T3Thread = {
   threadId: string;
@@ -111,7 +111,7 @@ export interface T3 {
   backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
   interruptReason(runId: string): string | null;
-  runUserText(runId: string): string | null;
+  runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
   runActivity(runId: string): { at: string; text: string } | null;
   latestTurnItem(runId: string): T3TurnItem | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;

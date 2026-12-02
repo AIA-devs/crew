@@ -676,8 +676,65 @@ test("a recording over 25 MB attaches and goes with the message; its chip shows 
   await expect(chip.locator(".att-transcript.is-done")).toBeVisible();
 });
 
+const LONG_VOICE = "Сделай так, чтобы везде транскрипт голосовых был дропдауном, то есть его можно было свернуть, и по умолчанию он свёрнут, потому что он очень много места в чате занимает";
+
+async function postVoices(request: APIRequestContext, agentId: string): Promise<void> {
+  for (const text of [LONG_VOICE, "Да, давай"]) {
+    await request.post("/__mock/message", { data: { agentId, role: "andrei", kind: "text", body: { text, via: "voice" } } });
+  }
+}
+
+async function lines(text: import("@playwright/test").Locator): Promise<number> {
+  return text.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+}
+
+test("a voice message shows one line of its transcript until opened with the chevron or a click on the line; a short one has nothing to open", async ({ page, request }) => {
+  await postVoices(request, "recapp");
+  await open(page, "#/recapp");
+  const long = page.locator(".row-me", { hasText: "Сделай так" });
+  const text = long.locator(".voice-text");
+  await expect(text).toHaveText(`«${LONG_VOICE}»`);
+  expect(await lines(text)).toBe(1);
+  const show = long.getByRole("button", { name: "Show transcript" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await shot(page, "desktop-light-voice-collapsed");
+  await show.click();
+  const hide = long.getByRole("button", { name: "Hide transcript" });
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => lines(text)).toBeGreaterThan(1);
+  await shot(page, "desktop-light-voice-open");
+  await hide.click();
+  await expect.poll(() => lines(text)).toBe(1);
+  await text.click();
+  await expect(hide).toBeVisible();
+  await expect.poll(() => lines(text)).toBeGreaterThan(1);
+
+  const short = page.locator(".row-me", { hasText: "Да, давай" });
+  await expect(short.locator(".voice-text")).toHaveText("«Да, давай»");
+  await expect(short.locator(".voice-chev")).toHaveCount(0);
+  await short.locator(".voice-text").click();
+  expect(await lines(short.locator(".voice-text"))).toBe(1);
+  await expect(short.getByRole("button", { name: "Hide transcript" })).toHaveCount(0);
+});
+
 test.describe("on a touch phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("in the dark, a voice transcript is one line until tapped", async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await postVoices(request, "recapp");
+    await open(page);
+    await page.locator('[data-agent="recapp"]').click();
+    const long = page.locator(".row-me", { hasText: "Сделай так" });
+    const text = long.locator(".voice-text");
+    await expect(text).toBeVisible();
+    expect(await lines(text)).toBe(1);
+    await shot(page, "phone-dark-voice-collapsed");
+    await text.tap();
+    await expect(long.getByRole("button", { name: "Hide transcript" })).toBeVisible();
+    await expect.poll(() => lines(text)).toBeGreaterThan(2);
+    await shot(page, "phone-dark-voice-open");
+  });
 
   test("in the dark, a recording shows its length and then its transcript link", async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: "dark" });

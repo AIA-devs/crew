@@ -38,20 +38,21 @@ struct MarkdownView: View {
 struct MarkdownBlockView: View {
     let block: MarkdownBlock
     var trailer: Text? = nil
+    @Environment(\.serverFileBase) private var base
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            MarkdownBlockView.line(RichText.inline(text), trailer: trailer)
+            MarkdownBlockView.line(RichText.inline(text, base: base), trailer: trailer)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
-            MarkdownBlockView.line(RichText.inline(text), trailer: trailer)
+            MarkdownBlockView.line(RichText.inline(text, base: base), trailer: trailer)
                 .font((level <= 1 ? Font.title3 : Font.body).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
             CodeBlockView(text: text)
         case .quote(let text):
-            Text(RichText.inline(text))
+            Text(RichText.inline(text, base: base))
                 .foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 13)
@@ -105,6 +106,7 @@ struct CodeBlockView: View {
 
 struct MarkdownListView: View {
     let list: MarkdownList
+    @Environment(\.serverFileBase) private var base
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -115,7 +117,7 @@ struct MarkdownListView: View {
                         .foregroundStyle(Palette.text)
                         .frame(minWidth: 16, alignment: .trailing)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(RichText.inline(pair.element.text))
+                        Text(RichText.inline(pair.element.text, base: base))
                             .fixedSize(horizontal: false, vertical: true)
                         ForEach(Array(pair.element.children.enumerated()), id: \.offset) { child in
                             MarkdownBlockView(block: child.element)
@@ -157,9 +159,10 @@ struct MarkdownTableView: View {
 struct MarkdownCell: View {
     let text: String
     let bold: Bool
+    @Environment(\.serverFileBase) private var base
 
     var body: some View {
-        Text(RichText.inline(text))
+        Text(RichText.inline(text, base: base))
             .font(.footnote.weight(bold ? .semibold : .regular))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 9)

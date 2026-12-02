@@ -46,6 +46,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_HOME` | Crew's data: the chat database, the agents' memory, the CLI token, the audio cache. Back it up. | `~/crew` |
 | `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
+| `CREW_FILE_ROOTS` | Comma-separated folders inside which a file path in an agent's message opens in the apps. Keys, tokens, `.env` files, `~/.ssh` and other hidden folders never open (`docs/ARCHITECTURE.md`, section 13.5). `off` turns it off. | your home folder, `/tmp`, `CREW_HOME` and every agent's project folder |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
@@ -193,7 +194,7 @@ npm run build
 systemctl --user restart crew
 ```
 
-A restart ends a call in progress; agents keep their memory and their chats.
+A restart ends a call in progress; agents keep their memory and their chats. `CHANGELOG.md` lists what changed, per TestFlight build of the iPhone app; `Unreleased` is what `main` has beyond the last build.
 
 ## Development
 
@@ -207,4 +208,4 @@ npm run test:e2e  # MOCK_PORT=<free port> when another run uses 4874
 
 At most two e2e runs go at once on the server, however Playwright is started (`CREW_E2E_MAX`); a third waits for a slot and prints which runs hold them. A run ends itself after 15 minutes.
 
-Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide.
+Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide. A change merged into `main` adds its line under `Unreleased` in `CHANGELOG.md`; its header has the rules, including the step for a new TestFlight build.

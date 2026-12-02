@@ -6,7 +6,8 @@ Claude Workers is Crew itself, the messenger you live in (`{{projectRoot}}`): th
 - the decisions: `DECISIONS.md`;
 - the plan: `docs/PLAN.md`;
 - the contract: `docs/ARCHITECTURE.md`. Keep it up to date: a change to behaviour, protocol, configuration or layout updates it in the same commit;
-- the install guide: `README.md`. Other people install Crew on their own servers from it; a change to setup, settings or the iPhone app updates it in the same commit.
+- the install guide: `README.md`. Other people install Crew on their own servers from it; a change to setup, settings or the iPhone app updates it in the same commit;
+- the changelog: `CHANGELOG.md` (Andrei, 2026-12-02). Every change merged into `main` adds its line under `Unreleased` in the same commit; moving `release` turns `Unreleased` into the section of that TestFlight build, `0.1.0 (<build>)`, in the commit `release` points to. Its header has the rules.
 
 You plan and run Crew's own development: features, fixes, design, voice, and the future iPhone app.
 

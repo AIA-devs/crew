@@ -95,6 +95,31 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), list.map(\.id).sorted())
     }
 
+    func testReconnectSnapshotKeepsEarlierMessagesItOverlaps() {
+        func text(_ id: Int, _ value: String = "x") -> Message {
+            Message(id: id, agentId: "a", role: .agent, kind: .text, body: ["text": .string(value)], createdAt: "")
+        }
+        let call = Message(id: 2, agentId: "a", role: .system, kind: .call, body: ["callId": "c1", "status": "ended", "direction": "in"], createdAt: "")
+        var state = CrewState()
+        state.apply(.snapshot(agents: [], messages: ["a": [text(1), call] + (3...10).map { text($0) }]))
+        XCTAssertEqual(state.snapshotCount, 1)
+        state.upsert(text(11))
+        state.upsert(text(12))
+
+        state.apply(.snapshot(agents: [], messages: ["a": (5...12).map { text($0, $0 == 6 ? "edited" : "x") } + [text(14)]]))
+        XCTAssertEqual(state.messages(for: "a").map(\.id), Array(1...12) + [14])
+        XCTAssertEqual(state.messages(for: "a").first { $0.id == 6 }?.text, "edited")
+        XCTAssertEqual(state.calls["c1"]?.status, .ended)
+        XCTAssertEqual(state.snapshotCount, 2)
+
+        state.apply(.snapshot(agents: [], messages: ["a": (20...22).map { text($0) }]))
+        XCTAssertEqual(state.messages(for: "a").map(\.id), [20, 21, 22])
+        XCTAssertNil(state.calls["c1"])
+
+        state.apply(.snapshot(agents: [], messages: ["a": []]))
+        XCTAssertEqual(state.messages(for: "a").map(\.id), [])
+    }
+
     func testAgentRows() throws {
         var state = CrewState()
         state.apply(try Fixture.frame("snapshot-empty.json"))
@@ -159,5 +184,6 @@ final class StateTests: XCTestCase {
 
     func testPlainText() {
         XCTAssertEqual(PlainText.from(markdown: "**Bold** and `code` and [link](https://x.y)\n\n# Head"), "Bold and code and link Head")
+        XCTAssertEqual(PlainText.from(markdown: "Готово: `~/chats/a.md`, ~~old~~ **new** ~/b/c.txt"), "Готово: ~/chats/a.md, old new ~/b/c.txt")
     }
 }

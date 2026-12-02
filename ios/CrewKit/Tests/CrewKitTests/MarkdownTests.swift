@@ -104,4 +104,58 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(MarkdownParser.plain(MarkdownParser.inline("**a** `b` [c](https://d.e)")), "a b c")
         XCTAssertEqual(MarkdownParser.blocks("```\nunclosed"), [.code(language: "", text: "unclosed")])
     }
+
+    func file(_ path: String, _ line: Int? = nil) -> URL? {
+        ServerFileLink.url(path: path, line: line)
+    }
+
+    func testServerFilePathsInTextBecomeLinks() {
+        XCTAssertEqual(MarkdownParser.inline("Готово: ~/chats/a.md."), [InlineSpan(text: "Готово: "), InlineSpan(text: "~/chats/a.md", link: file("~/chats/a.md")), InlineSpan(text: ".")])
+        XCTAssertEqual(MarkdownParser.inline("see /home/u/x/http.ts:42 now"), [InlineSpan(text: "see "), InlineSpan(text: "/home/u/x/http.ts:42", link: file("/home/u/x/http.ts", 42)), InlineSpan(text: " now")])
+        XCTAssertEqual(MarkdownParser.inline("**~/a/b.md**"), [InlineSpan(text: "~/a/b.md", bold: true, link: file("~/a/b.md"))])
+        XCTAssertEqual(MarkdownParser.inline("/srv/app/__init__.py"), [InlineSpan(text: "/srv/app/__init__.py", link: file("/srv/app/__init__.py"))])
+        XCTAssertEqual(MarkdownParser.inline("GET /api/files and /healthz, and/or 1/2"), [InlineSpan(text: "GET /api/files and /healthz, and/or 1/2")])
+        XCTAssertEqual(MarkdownParser.inline("[see /tmp/a/b](https://x.y/z)"), [InlineSpan(text: "see /tmp/a/b", link: URL(string: "https://x.y/z"))])
+    }
+
+    func testURLsStayURLs() {
+        let url = "https://github.com/AIA-devs/crew/blob/main/README.md"
+        XCTAssertEqual(MarkdownParser.inline(url), [InlineSpan(text: url, link: URL(string: url))])
+        XCTAssertEqual(MarkdownParser.inline("[readme](\(url))"), [InlineSpan(text: "readme", link: URL(string: url))])
+    }
+
+    func testServerFilePathsInCodeBecomeLinks() {
+        XCTAssertEqual(MarkdownParser.inline("open `~/My Docs/a b.md:12` now"), [InlineSpan(text: "open "), InlineSpan(text: "~/My Docs/a b.md:12", code: true, link: file("~/My Docs/a b.md", 12)), InlineSpan(text: " now")])
+        XCTAssertEqual(MarkdownParser.inline("` /tmp/a/b `"), [InlineSpan(text: "/tmp/a/b", code: true, link: file("/tmp/a/b"))])
+        XCTAssertEqual(MarkdownParser.inline("`cat ~/a.md`"), [InlineSpan(text: "cat ~/a.md", code: true)])
+        XCTAssertEqual(MarkdownParser.inline("`/api/files`"), [InlineSpan(text: "/api/files", code: true)])
+        XCTAssertEqual(MarkdownParser.blocks("```\ncat ~/a/b.md\n/tmp/a/b\n```"), [.code(language: "", text: "cat ~/a/b.md\n/tmp/a/b")])
+    }
+
+    func testServerFileMarkdownLinks() {
+        XCTAssertEqual(MarkdownParser.inline("[the plan](~/notes/plan.md#L3)"), [InlineSpan(text: "the plan", link: file("~/notes/plan.md", 3))])
+        XCTAssertEqual(MarkdownParser.inline("[**spec**](file:///home/u/My%20Docs/a.md)"), [InlineSpan(text: "spec", bold: true, link: file("/home/u/My Docs/a.md"))])
+        XCTAssertEqual(MarkdownParser.inline("[api](/api)"), [InlineSpan(text: "api", link: file("/api"))])
+        XCTAssertEqual(MarkdownParser.inline("[b](notes/b.md)"), [InlineSpan(text: "b")])
+        XCTAssertEqual(MarkdownParser.inline("[b](../b.md:7)", base: "/home/u/chats"), [InlineSpan(text: "b", link: file("/home/u/b.md", 7))])
+        XCTAssertEqual(MarkdownParser.inline("[top](#heading)", base: "/d"), [InlineSpan(text: "top")])
+        XCTAssertEqual(MarkdownParser.inline("[bad](javascript:alert)", base: "/d"), [InlineSpan(text: "bad")])
+    }
+
+    func testLinkifyFindsPathsAfterURLs() {
+        XCTAssertEqual(MarkdownParser.linkify("Wrote ~/a/b.md, see https://x.y/a/b/c.md and /tmp/x/y:3"), [
+            InlineSpan(text: "Wrote "),
+            InlineSpan(text: "~/a/b.md", link: file("~/a/b.md")),
+            InlineSpan(text: ", see "),
+            InlineSpan(text: "https://x.y/a/b/c.md", link: URL(string: "https://x.y/a/b/c.md")),
+            InlineSpan(text: " and "),
+            InlineSpan(text: "/tmp/x/y:3", link: file("/tmp/x/y", 3)),
+        ])
+        XCTAssertEqual(MarkdownParser.linkify("**~/a/b.md** `x`"), [
+            InlineSpan(text: "**"),
+            InlineSpan(text: "~/a/b.md", link: file("~/a/b.md")),
+            InlineSpan(text: "** `x`"),
+        ])
+        XCTAssertEqual(MarkdownParser.linkify("plain words"), [InlineSpan(text: "plain words")])
+    }
 }

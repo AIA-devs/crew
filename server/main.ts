@@ -20,6 +20,7 @@ import { Prompts } from "./prompts.ts";
 import { PullRequests, type Runner } from "./prs.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
+import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
@@ -79,6 +80,7 @@ export type App = {
   calls: CallLike;
   push: Push;
   sleep: Sleep;
+  serverFiles: FilePolicy | null;
   schedules: Scheduler;
   token: string;
   listen(): Promise<number>;
@@ -373,6 +375,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     memoryPollMs: cfg.pollMs,
     now: () => clock().getTime(),
   });
+  const serverFiles = policyFromConfig(cfg, agents.list);
   ws = wsServer;
   const speakFirst = new SpeakFirst({
     t3,
@@ -389,6 +392,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     api,
     ws: wsServer,
     files,
+    serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
     log: (kind, detail) => log(kind, null, detail),
@@ -440,6 +444,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     calls,
     push,
     sleep,
+    serverFiles,
     schedules: schedules!,
     token,
     listen: () =>
@@ -511,6 +516,7 @@ if (isMain()) {
     const port = await app.listen();
     app.start();
     console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents, owner ${cfg.ownerName}, settings ${envFile ?? "environment only"})`);
+    console.log(app.serverFiles ? `crew: server files open inside ${app.serverFiles.rootsText}` : "crew: server files off (CREW_FILE_ROOTS)");
     console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);

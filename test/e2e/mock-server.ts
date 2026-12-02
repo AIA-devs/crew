@@ -1,9 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
+import { filePolicy, handleServerFile } from "../../server/serverFiles.ts";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
 type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
@@ -109,6 +113,95 @@ function silenceMp3(ms: number): Buffer {
   }
   return buf;
 }
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+function pngBytes(width: number, height: number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = Array.from({ length: height }, (_, y) => {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set([91 + Math.round((y / height) * 120), 91, 214 - Math.round((x / width) * 120)], 1 + x * 3);
+    return row;
+  });
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk("IHDR", ihdr), pngChunk("IDAT", deflateSync(Buffer.concat(rows))), pngChunk("IEND", Buffer.alloc(0))]);
+}
+
+const NOTES_MD = [
+  "# Release notes",
+  "",
+  "Crew now opens **files from the server** right in the chat.",
+  "",
+  "## What changed",
+  "",
+  "- Paths in agent messages are links",
+  "- Markdown files render formatted",
+  "- Text files show line numbers",
+  "",
+  "| File | Kind | Size |",
+  "| --- | --- | --- |",
+  "| notes.md | Markdown | small |",
+  "| log.txt | Text | 240 lines |",
+  "",
+  "See [the other note](./other.md) and the build log at ~/log.txt:150.",
+  "",
+  "> Paths inside a fenced block stay plain text.",
+  "",
+  "```bash",
+  "tail -n 20 ~/log.txt",
+  "```",
+  ""
+].join("\n");
+
+const OTHER_MD = "# The other note\n\nIt links back to [the release notes](notes.md).\n";
+
+function logText(): string {
+  const lines: string[] = [];
+  for (let i = 1; i <= 240; i++) {
+    const extra = i === 42 ? ` payload=${"x".repeat(260)}` : "";
+    lines.push(`2026-12-02 12:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")} INFO build step ${i}: compiled module-${i}.ts${extra}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function sweepServerFiles(): void {
+  for (const name of readdirSync(tmpdir())) {
+    const owner = Number(/^crew-e2e-files-(\d+)-/.exec(name)?.[1]);
+    if (!owner || owner === process.pid) continue;
+    try {
+      process.kill(owner, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ESRCH") rmSync(join(tmpdir(), name), { recursive: true, force: true });
+    }
+  }
+}
+
+sweepServerFiles();
+const serverFiles = mkdtempSync(join(tmpdir(), `crew-e2e-files-${process.pid}-`));
+writeFileSync(join(serverFiles, "notes.md"), NOTES_MD);
+writeFileSync(join(serverFiles, "other.md"), OTHER_MD);
+writeFileSync(join(serverFiles, "log.txt"), logText());
+writeFileSync(join(serverFiles, "pic.png"), pngBytes(96, 64));
+writeFileSync(join(serverFiles, "clip.mp3"), silenceMp3(1500));
+writeFileSync(join(serverFiles, "data.bin"), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 37) % 256)));
+writeFileSync(join(serverFiles, ".env"), "TOKEN=not-a-real-token\n");
+const filesPolicy = filePolicy({ home: serverFiles, roots: [serverFiles] });
+
+function removeServerFiles(): void {
+  rmSync(serverFiles, { recursive: true, force: true });
+}
+
+process.on("exit", removeServerFiles);
 
 let seq = 0;
 let agents: AgentView[] = [];
@@ -1373,6 +1466,13 @@ const server = createServer((req, res) => {
   if (path === "/healthz") return json(res, 200, { ok: true });
   if (path === "/api/files") {
     void upload(req, res, url);
+    return;
+  }
+  if (path === "/api/fs" || path === "/api/fs/raw") {
+    handleServerFile(filesPolicy, req, res, url, { raw: path === "/api/fs/raw" }).catch((err) => {
+      if (!res.headersSent) json(res, 500, { ok: false, error: String(err) });
+      else res.destroy();
+    });
     return;
   }
   const stored = /^\/files\/([^/]+)$/.exec(path);

@@ -64,6 +64,25 @@ describe("supervisor", () => {
     assert.equal(app.store.recentMessages("alpha", 100).filter((m) => m.body.text === "/compact").length, 0);
   });
 
+  test("a message Claude Code or T3 puts into the agent's thread itself is never shown as his, and the agent's answer to it still is", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const before = app.store.agent("alpha")!.last_andrei_at;
+    app.clock.ms += 5 * 60_000;
+    app.fake.inject(alpha, 'Background command "sleep 60; crew ask <<\'EOF\'" completed (exit code 0)');
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "Карточка ушла.");
+    await app.supervisor.poll();
+    app.fake.inject(alpha, "<system-reminder>\n<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>\n</system-reminder>", "user");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.recentMessages("alpha", 100).filter((m) => m.role === "andrei").map((m) => m.body.text), []);
+    assert.deepEqual(texts(app, "alpha").slice(-1), ["Карточка ушла."]);
+    assert.equal(app.store.agent("alpha")!.last_andrei_at, before, "his last message time is untouched");
+    assert.deepEqual(app.store.events("t3-injected").map((e) => (e.detail as { createdBy: string }).createdBy).sort(), ["agent", "user"]);
+  });
+
   test("each run is handled once even across repeated polls", async () => {
     app = makeApp();
     const { alpha } = await boot(app);

@@ -1,0 +1,400 @@
+import Foundation
+
+public struct ServerFileTarget: Hashable, Sendable {
+    public var path: String
+    public var line: Int?
+
+    public init(path: String, line: Int? = nil) {
+        self.path = path
+        self.line = line
+    }
+}
+
+public struct ServerFilePathMatch: Hashable, Sendable {
+    public var offset: Int
+    public var length: Int
+    public var match: String
+    public var path: String
+    public var line: Int?
+
+    public init(offset: Int, length: Int, match: String, path: String, line: Int?) {
+        self.offset = offset
+        self.length = length
+        self.match = match
+        self.path = path
+        self.line = line
+    }
+
+    public var range: NSRange {
+        NSRange(location: offset, length: length)
+    }
+
+    public var target: ServerFileTarget {
+        ServerFileTarget(path: path, line: line)
+    }
+}
+
+public enum ServerFilePaths {
+    static let textPattern: String = #"(?<![\p{L}\p{N}_/.~:@\-\\])(~?(?:/[\p{L}\p{N}._\-+@%=]+)+/?)(?<!\.)(?::(\d+)(?:[:-]\d+)?)?"#
+
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern, options: [])
+        } catch {
+            preconditionFailure("bad pattern \(pattern)")
+        }
+    }
+
+    static let urlPattern: String = #"https?://[^\s<>]*[^\s<>.,;:!?"'»)\]]"#
+
+    private static let textPath = regex("(\(urlPattern))|\(textPattern)")
+    private static let codePath = regex(#"^(~?(?:/[^/:\r\n\u2028\u2029`*?$|<>{}\[\]"'\\]+)+/?)(?::(\d+)(?:[:-]\d+)?)?$"#)
+    private static let lineSuffix = regex(#":(\d+)(?:[:-]\d+)?$"#)
+    private static let fragmentLine = regex(#"^L(\d+)(?:-L?\d+)?$"#)
+    private static let scheme = regex(#"^[A-Za-z][A-Za-z0-9+.\-]*:"#)
+    private static let fileExtension = regex(#"^.+\.[\p{L}\p{N}]{1,10}$"#)
+
+    public static func find(_ text: String) -> [ServerFilePathMatch] {
+        let ns = text as NSString
+        return textPath.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)).compactMap { result in
+            guard result.range(at: 1).location == NSNotFound else { return nil }
+            return candidate(result, in: ns, pathGroup: 2, lineGroup: 3)
+        }
+    }
+
+    static func candidate(_ result: NSTextCheckingResult, in ns: NSString, pathGroup: Int, lineGroup: Int) -> ServerFilePathMatch? {
+        let pathRange = result.range(at: pathGroup)
+        guard pathRange.location != NSNotFound else { return nil }
+        let path = ns.substring(with: pathRange)
+        guard counts(path) else { return nil }
+        let lineRange = result.range(at: lineGroup)
+        let line = lineRange.location == NSNotFound ? nil : Int(ns.substring(with: lineRange))
+        return ServerFilePathMatch(offset: result.range.location, length: result.range.length, match: ns.substring(with: result.range), path: path, line: line)
+    }
+
+    public static func code(_ content: String) -> ServerFileTarget? {
+        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let ns = trimmed as NSString
+        guard let result = codePath.firstMatch(in: trimmed, options: [], range: NSRange(location: 0, length: ns.length)),
+              result.range.location == 0, result.range.length == ns.length else { return nil }
+        let path = ns.substring(with: result.range(at: 1))
+        guard counts(path) else { return nil }
+        let lineRange = result.range(at: 2)
+        let line = lineRange.location == NSNotFound ? nil : Int(ns.substring(with: lineRange))
+        return ServerFileTarget(path: path, line: line)
+    }
+
+    public static func target(_ target: String, base: String?) -> ServerFileTarget? {
+        var text = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        var line: Int?
+        if text.lowercased().hasPrefix("file://") {
+            text = String(text.dropFirst("file://".count))
+            guard text.hasPrefix("/") else { return nil }
+        }
+        if let hash = text.firstIndex(of: "#") {
+            line = firstNumber(fragmentLine, String(text[text.index(after: hash)...]))
+            text = String(text[..<hash])
+        }
+        if let question = text.firstIndex(of: "?") {
+            text = String(text[..<question])
+        }
+        let ns = text as NSString
+        if let suffix = lineSuffix.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)), suffix.range.location > 0 {
+            if line == nil {
+                line = Int(ns.substring(with: suffix.range(at: 1)))
+            }
+            text = ns.substring(to: suffix.range.location)
+        }
+        guard !text.isEmpty else { return nil }
+        let decoded = text.removingPercentEncoding ?? text
+        if text.hasPrefix("/") || text.hasPrefix("~/") {
+            return ServerFileTarget(path: decoded, line: line)
+        }
+        if text.hasPrefix("~") || matches(scheme, text) {
+            return nil
+        }
+        guard let base, !base.isEmpty else { return nil }
+        return ServerFileTarget(path: resolve(decoded, base: base), line: line)
+    }
+
+    static func counts(_ path: String) -> Bool {
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true)
+        if path.hasPrefix("~") {
+            return segments.count >= 2
+        }
+        if segments.count >= 3 { return true }
+        guard segments.count == 2, let last = segments.last else { return false }
+        return matches(fileExtension, String(last))
+    }
+
+    static func resolve(_ relative: String, base: String) -> String {
+        var root = "/"
+        var folder = base
+        if base == "~" || base.hasPrefix("~/") {
+            root = "~/"
+            folder = String(base.dropFirst())
+        }
+        var parts: [String] = []
+        for piece in (folder + "/" + relative).split(separator: "/", omittingEmptySubsequences: true) {
+            if piece == "." { continue }
+            if piece == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+                continue
+            }
+            parts.append(String(piece))
+        }
+        return root + parts.joined(separator: "/")
+    }
+
+    private static func matches(_ re: NSRegularExpression, _ text: String) -> Bool {
+        re.firstMatch(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length)) != nil
+    }
+
+    private static func firstNumber(_ re: NSRegularExpression, _ text: String) -> Int? {
+        let ns = text as NSString
+        guard let result = re.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let range = result.range(at: 1)
+        return range.location == NSNotFound ? nil : Int(ns.substring(with: range))
+    }
+}
+
+public enum ServerFileLink {
+    public static let scheme = "crew-file"
+
+    public static func url(path: String, line: Int?) -> URL? {
+        var text = "\(scheme)://open?path=\(FileEndpoint.encodeComponent(path))"
+        if let line {
+            text += "&line=\(line)"
+        }
+        return URL(string: text)
+    }
+
+    public static func url(_ target: ServerFileTarget) -> URL? {
+        url(path: target.path, line: target.line)
+    }
+
+    public static func parse(_ url: URL) -> ServerFileTarget? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == scheme,
+              parts.host?.lowercased() == "open",
+              let query = parts.percentEncodedQuery else { return nil }
+        var path: String?
+        var line: Int?
+        for pair in query.split(separator: "&") {
+            let pieces = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pieces.count == 2 else { continue }
+            let value = String(pieces[1]).removingPercentEncoding
+            switch pieces[0] {
+            case "path": path = value
+            case "line": line = value.flatMap { Int($0) }
+            default: break
+            }
+        }
+        guard let path, !path.isEmpty else { return nil }
+        return ServerFileTarget(path: path, line: line)
+    }
+}
+
+public enum ServerFileEndpoint {
+    public static func view(socket: URL, path: String) -> URL? {
+        guard let base = FileEndpoint.httpBase(socket: socket) else { return nil }
+        return URL(string: "\(base.absoluteString)/api/fs?path=\(FileEndpoint.encodeComponent(path))")
+    }
+
+    public static func raw(socket: URL, path: String, download: Bool = false) -> URL? {
+        guard let base = FileEndpoint.httpBase(socket: socket) else { return nil }
+        let suffix = download ? "&download=1" : ""
+        return URL(string: "\(base.absoluteString)/api/fs/raw?path=\(FileEndpoint.encodeComponent(path))\(suffix)")
+    }
+}
+
+public enum ServerFileKind: String, Hashable, Sendable, Decodable {
+    case markdown
+    case text
+    case image
+    case audio
+    case file
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let value = try? decoder.singleValueContainer().decode(String.self)
+        self = value.flatMap { ServerFileKind(rawValue: $0) } ?? .unknown
+    }
+}
+
+public enum ServerFileRefusalReason: String, Hashable, Sendable, Decodable {
+    case invalid
+    case off
+    case outside
+    case denied
+    case missing
+    case folder
+    case unreadable
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let value = try? decoder.singleValueContainer().decode(String.self)
+        self = value.flatMap { ServerFileRefusalReason(rawValue: $0) } ?? .unknown
+    }
+}
+
+public struct ServerFile: Hashable, Sendable, Decodable {
+    public var path: String
+    public var display: String
+    public var name: String
+    public var size: Int
+    public var modifiedAt: String?
+    public var kind: ServerFileKind
+    public var mime: String
+    public var raw: String
+    public var text: String?
+    public var truncated: Bool
+    public var width: Int?
+    public var height: Int?
+
+    public init(path: String, display: String? = nil, name: String? = nil, size: Int = 0, modifiedAt: String? = nil, kind: ServerFileKind, mime: String = "application/octet-stream", raw: String = "", text: String? = nil, truncated: Bool = false, width: Int? = nil, height: Int? = nil) {
+        self.path = path
+        self.display = display ?? path
+        self.name = name ?? ServerFile.lastPart(path)
+        self.size = size
+        self.modifiedAt = modifiedAt
+        self.kind = kind
+        self.mime = mime
+        self.raw = raw
+        self.text = text
+        self.truncated = truncated
+        self.width = width
+        self.height = height
+    }
+
+    private enum Keys: String, CodingKey {
+        case path, display, name, size, modifiedAt, kind, mime, raw, text, truncated, width, height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let path = try c.decode(String.self, forKey: .path)
+        let modified: String?
+        if let text = try? c.decodeIfPresent(String.self, forKey: .modifiedAt) {
+            modified = text
+        } else if let number = try? c.decodeIfPresent(Double.self, forKey: .modifiedAt) {
+            modified = String(number)
+        } else {
+            modified = nil
+        }
+        self.init(
+            path: path,
+            display: try? c.decodeIfPresent(String.self, forKey: .display),
+            name: try? c.decodeIfPresent(String.self, forKey: .name),
+            size: max(0, (try? c.decodeIfPresent(Int.self, forKey: .size)) ?? 0),
+            modifiedAt: modified,
+            kind: (try? c.decodeIfPresent(ServerFileKind.self, forKey: .kind)) ?? .unknown,
+            mime: (try? c.decodeIfPresent(String.self, forKey: .mime)) ?? "application/octet-stream",
+            raw: (try? c.decodeIfPresent(String.self, forKey: .raw)) ?? "",
+            text: try? c.decodeIfPresent(String.self, forKey: .text),
+            truncated: (try? c.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false,
+            width: try? c.decodeIfPresent(Int.self, forKey: .width),
+            height: try? c.decodeIfPresent(Int.self, forKey: .height)
+        )
+    }
+
+    public var folder: String {
+        guard let slash = path.lastIndex(of: "/") else { return path }
+        let head = String(path[..<slash])
+        return head.isEmpty ? "/" : head
+    }
+
+    static func lastPart(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
+}
+
+public struct ServerFileRefusal: Hashable, Sendable, Decodable {
+    public var reason: ServerFileRefusalReason
+    public var error: String
+    public var path: String?
+    public var display: String?
+
+    public init(reason: ServerFileRefusalReason, error: String, path: String? = nil, display: String? = nil) {
+        self.reason = reason
+        self.error = error
+        self.path = path
+        self.display = display
+    }
+
+    private enum Keys: String, CodingKey {
+        case reason, error, path, display
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(
+            reason: (try? c.decodeIfPresent(ServerFileRefusalReason.self, forKey: .reason)) ?? .unknown,
+            error: (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ServerFileText.couldNotOpen,
+            path: try? c.decodeIfPresent(String.self, forKey: .path),
+            display: try? c.decodeIfPresent(String.self, forKey: .display)
+        )
+    }
+}
+
+public enum ServerFileResponse: Hashable, Sendable, Decodable {
+    case file(ServerFile)
+    case refused(ServerFileRefusal)
+
+    private enum Keys: String, CodingKey {
+        case ok
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if try c.decode(Bool.self, forKey: .ok) {
+            self = .file(try ServerFile(from: decoder))
+        } else {
+            self = .refused(try ServerFileRefusal(from: decoder))
+        }
+    }
+
+    public static func decode(_ data: Data) -> ServerFileResponse? {
+        try? JSONDecoder().decode(ServerFileResponse.self, from: data)
+    }
+}
+
+public enum ServerFileText {
+    public static let couldNotOpen = "Crew couldn’t open this file."
+    public static let lineLimit = 2000
+
+    public static func truncatedNote(size: Int) -> String {
+        "Showing the first 1 MB of \(AttachmentText.size(size))."
+    }
+
+    public static func lines(_ text: String, limit: Int = lineLimit) -> [String] {
+        var parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+        if parts.count > 1, parts.last?.isEmpty == true {
+            parts.removeLast()
+        }
+        return parts.map { part in
+            var line = String(part)
+            if line.contains("\t") {
+                line = line.replacingOccurrences(of: "\t", with: "    ")
+            }
+            if line.count > limit {
+                line = String(line.prefix(limit)) + " …"
+            }
+            return line
+        }
+    }
+
+    public static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let rest = total % 60
+        let two = rest < 10 ? "0\(rest)" : "\(rest)"
+        if hours > 0 {
+            let mm = minutes < 10 ? "0\(minutes)" : "\(minutes)"
+            return "\(hours):\(mm):\(two)"
+        }
+        return "\(minutes):\(two)"
+    }
+}

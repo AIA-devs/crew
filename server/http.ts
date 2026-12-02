@@ -4,6 +4,7 @@ import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
 import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
+import { type FilePolicy, handleServerFile } from "./serverFiles.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import type { WsServer } from "./ws.ts";
 
@@ -42,6 +43,7 @@ export type HttpDeps = {
   allowedOrigins?: string[];
   files?: Files;
   agentIds?(): string[];
+  serverFiles?: FilePolicy | null;
   preToolHook?(input: Record<string, unknown>, threadId: string): Promise<object>;
 };
 
@@ -60,7 +62,7 @@ async function preToolHook(deps: HttpDeps, req: IncomingMessage, res: ServerResp
 }
 
 const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain"]);
-const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
+export const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
 
 export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined || origin === "") return true;
@@ -288,6 +290,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/push-log") return deps.api.pushLog(req, res);
       if (path === "/api/diag") return deps.api.diag(req, res);
       if (path === "/api/files") return uploadFile(deps, req, res, url);
+      if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(deps.serverFiles ?? null, req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });

@@ -237,11 +237,15 @@ struct FileAttachmentRow: View {
     }
 
     static func icon(_ file: Attachment) -> String {
-        let mime: String = file.mime.lowercased()
+        icon(mime: file.mime, audio: file.isAudio)
+    }
+
+    static func icon(mime type: String, audio: Bool? = nil) -> String {
+        let mime: String = type.lowercased()
         if mime.hasPrefix("image/") { return "photo" }
         if mime == "application/pdf" { return "doc.richtext" }
         if mime.hasPrefix("text/") { return "doc.plaintext" }
-        if file.isAudio { return "waveform" }
+        if audio ?? mime.hasPrefix("audio/") { return "waveform" }
         if mime.hasPrefix("video/") { return "film" }
         if mime.contains("zip") || mime.contains("compressed") { return "doc.zipper" }
         return "doc"
@@ -280,15 +284,20 @@ struct FileAttachmentRow: View {
 
     static func download(_ remote: URL, id: String, name: String) async -> URL? {
         guard let result = try? await URLSession.shared.download(from: remote) else { return nil }
-        let temp: URL = result.0
         if let http = result.1 as? HTTPURLResponse, http.statusCode != 200 {
             return nil
         }
-        let folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("crew-files", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+        return DownloadedFiles.keep(result.0, folder: id, name: name)
+    }
+}
+
+enum DownloadedFiles {
+    static func keep(_ temp: URL, folder: String, name: String) -> URL? {
+        let directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("crew-files", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
         let safe: String = name.replacingOccurrences(of: "/", with: "-")
-        let target: URL = folder.appendingPathComponent(safe.isEmpty ? "file" : safe)
+        let target: URL = directory.appendingPathComponent(safe.isEmpty ? "file" : safe)
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: target.path) {
                 try FileManager.default.removeItem(at: target)
             }

@@ -90,7 +90,7 @@ public enum PlainText {
         s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: "`([^`]*)`", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
-        s = s.replacingOccurrences(of: "[*_~#>]+", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "~~|[*_#>]+", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }

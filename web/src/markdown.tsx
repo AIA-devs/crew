@@ -1,4 +1,6 @@
-import { memo, type ReactNode } from "react";
+import { memo, type MouseEvent, type ReactNode } from "react";
+import { codeFilePath, rawFileUrl, targetFilePath, TEXT_PATH_SOURCE, textPathAt, URL_SOURCE } from "./filePaths.ts";
+import { isPlainClick, openServerFile } from "./fileView.ts";
 
 type ListItem = { text: string; children: Block[] };
 type Block =
@@ -25,6 +27,7 @@ const INLINE = new RegExp(
     "(`+)([^`]|[^`][\\s\\S]*?[^`])\\1(?!`)",
     "\\[([^\\]\\n]+)\\]\\(\\s*<?([^)\\s>]+)>?\\s*\\)",
     "(https?:\\/\\/[^\\s<>]*[^\\s<>.,;:!?\"'»)\\]])",
+    TEXT_PATH_SOURCE,
     "\\*\\*(?=\\S)([\\s\\S]*?\\S)\\*\\*",
     "__(?=\\S)([\\s\\S]*?\\S)__",
     "~~(?=\\S)([\\s\\S]*?\\S)~~",
@@ -183,26 +186,62 @@ function withBreaks(text: string, key: string): ReactNode[] {
   return out;
 }
 
-export function inline(text: string, key = "i"): ReactNode[] {
+type Ctx = { base: string | null; files: boolean; doc: boolean };
+
+const CHAT: Ctx = { base: null, files: true, doc: false };
+
+function FileLink({ path, line, code, children }: { path: string; line: number | null; code?: boolean; children: ReactNode }) {
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainClick(e)) return;
+    e.preventDefault();
+    openServerFile(path, line);
+  };
+  return (
+    <a className={code ? "file-link is-code" : "file-link"} href={rawFileUrl(path)} target="_blank" rel="noopener noreferrer" onClick={onClick}>
+      {children}
+    </a>
+  );
+}
+
+export function inline(text: string, key = "i", ctx: Ctx = CHAT): ReactNode[] {
   const out: ReactNode[] = [];
+  const label: Ctx = ctx.files ? { ...ctx, files: false } : ctx;
   let last = 0;
   let n = 0;
   for (const m of text.matchAll(INLINE)) {
     const idx = m.index ?? 0;
     if (idx > last) out.push(...withBreaks(text.slice(last, idx), `${key}t${n}`));
     const k = `${key}.${n++}`;
+    let end = idx + m[0].length;
     if (m[1] !== undefined) {
-      out.push(<code key={k}>{m[2].replace(/^ (.+) $/, "$1")}</code>);
+      const content = m[2].replace(/^ (.+) $/, "$1");
+      const target = ctx.files ? codeFilePath(m[2]) : null;
+      out.push(
+        target ? (
+          <FileLink key={k} path={target.path} line={target.line} code>
+            <code>{content}</code>
+          </FileLink>
+        ) : (
+          <code key={k}>{content}</code>
+        )
+      );
     } else if (m[3] !== undefined) {
       const url = m[4];
+      const target = ctx.files && !SAFE_URL.test(url) ? targetFilePath(url, ctx.base) : null;
       if (SAFE_URL.test(url)) {
         out.push(
           <a key={k} href={url} target="_blank" rel="noopener noreferrer">
-            {inline(m[3], k)}
+            {inline(m[3], k, label)}
           </a>
         );
+      } else if (target) {
+        out.push(
+          <FileLink key={k} path={target.path} line={target.line}>
+            {inline(m[3], k, label)}
+          </FileLink>
+        );
       } else {
-        out.push(...inline(m[3], k));
+        out.push(...inline(m[3], k, ctx));
       }
     } else if (m[5] !== undefined) {
       out.push(
@@ -210,29 +249,45 @@ export function inline(text: string, key = "i"): ReactNode[] {
           {m[5]}
         </a>
       );
-    } else if (m[6] !== undefined || m[7] !== undefined) {
-      out.push(<strong key={k}>{inline(m[6] ?? m[7], k)}</strong>);
-    } else if (m[8] !== undefined) {
-      out.push(<s key={k}>{inline(m[8], k)}</s>);
+    } else if (m[6] !== undefined) {
+      const hit = ctx.files ? textPathAt(m[0], m[6], m[7]) : null;
+      if (hit) {
+        out.push(
+          <FileLink key={k} path={hit.path} line={hit.line}>
+            {hit.match}
+          </FileLink>
+        );
+        end = idx + hit.match.length;
+      } else {
+        out.push(m[0]);
+      }
+    } else if (m[8] !== undefined || m[9] !== undefined) {
+      out.push(<strong key={k}>{inline(m[8] ?? m[9], k, ctx)}</strong>);
+    } else if (m[10] !== undefined) {
+      out.push(<s key={k}>{inline(m[10], k, ctx)}</s>);
     } else {
-      out.push(<em key={k}>{inline(m[9] ?? m[10], k)}</em>);
+      out.push(<em key={k}>{inline(m[11] ?? m[12], k, ctx)}</em>);
     }
-    last = idx + m[0].length;
+    last = end;
   }
   if (last < text.length) out.push(...withBreaks(text.slice(last), `${key}t${n}`));
   return out;
 }
 
-function renderBlock(b: Block, key: string): ReactNode {
+const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+
+function renderBlock(b: Block, key: string, ctx: Ctx): ReactNode {
   switch (b.type) {
     case "p":
-      return <p key={key}>{inline(b.text, key)}</p>;
-    case "h":
+      return <p key={key}>{inline(b.text, key, ctx)}</p>;
+    case "h": {
+      const Tag = ctx.doc ? HEADINGS[Math.min(b.level, 6) - 1] : "p";
       return (
-        <p key={key} className={`md-h md-h${Math.min(b.level, 3)}`}>
-          {inline(b.text, key)}
-        </p>
+        <Tag key={key} className={`md-h md-h${Math.min(b.level, 3)}`}>
+          {inline(b.text, key, ctx)}
+        </Tag>
       );
+    }
     case "code":
       return (
         <pre key={key} className="md-pre">
@@ -240,7 +295,7 @@ function renderBlock(b: Block, key: string): ReactNode {
         </pre>
       );
     case "quote":
-      return <blockquote key={key}>{inline(b.text, key)}</blockquote>;
+      return <blockquote key={key}>{inline(b.text, key, ctx)}</blockquote>;
     case "hr":
       return <hr key={key} />;
     case "table":
@@ -250,7 +305,7 @@ function renderBlock(b: Block, key: string): ReactNode {
             <thead>
               <tr>
                 {b.head.map((c, i) => (
-                  <th key={i}>{inline(c, `${key}h${i}`)}</th>
+                  <th key={i}>{inline(c, `${key}h${i}`, ctx)}</th>
                 ))}
               </tr>
             </thead>
@@ -258,7 +313,7 @@ function renderBlock(b: Block, key: string): ReactNode {
               {b.rows.map((r, ri) => (
                 <tr key={ri}>
                   {b.head.map((_, ci) => (
-                    <td key={ci}>{inline(r[ci] ?? "", `${key}r${ri}c${ci}`)}</td>
+                    <td key={ci}>{inline(r[ci] ?? "", `${key}r${ri}c${ci}`, ctx)}</td>
                   ))}
                 </tr>
               ))}
@@ -269,8 +324,8 @@ function renderBlock(b: Block, key: string): ReactNode {
     case "list": {
       const items = b.items.map((it, i) => (
         <li key={i}>
-          {inline(it.text, `${key}l${i}`)}
-          {it.children.map((c, ci) => renderBlock(c, `${key}l${i}c${ci}`))}
+          {inline(it.text, `${key}l${i}`, ctx)}
+          {it.children.map((c, ci) => renderBlock(c, `${key}l${i}c${ci}`, ctx))}
         </li>
       ));
       return b.ordered ? (
@@ -284,7 +339,7 @@ function renderBlock(b: Block, key: string): ReactNode {
   }
 }
 
-const AUTOLINK = /https?:\/\/[^\s<>]*[^\s<>.,;:!?"'»)\]]/g;
+const AUTOLINK = new RegExp(`(${URL_SOURCE})|${TEXT_PATH_SOURCE}`, "gu");
 
 export function linkify(text: string, key = "a"): ReactNode[] {
   const out: ReactNode[] = [];
@@ -292,9 +347,21 @@ export function linkify(text: string, key = "a"): ReactNode[] {
   let n = 0;
   for (const m of text.matchAll(AUTOLINK)) {
     const idx = m.index ?? 0;
+    const hit = m[1] === undefined ? textPathAt(m[0], m[2], m[3]) : null;
+    if (m[1] === undefined && !hit) continue;
     if (idx > last) out.push(...withBreaks(text.slice(last, idx), `${key}t${n}`));
+    const k = `${key}.${n++}`;
+    if (hit) {
+      out.push(
+        <FileLink key={k} path={hit.path} line={hit.line}>
+          {hit.match}
+        </FileLink>
+      );
+      last = idx + hit.match.length;
+      continue;
+    }
     out.push(
-      <a key={`${key}.${n++}`} href={m[0]} target="_blank" rel="noopener noreferrer">
+      <a key={k} href={m[0]} target="_blank" rel="noopener noreferrer">
         {m[0]}
       </a>
     );
@@ -304,7 +371,8 @@ export function linkify(text: string, key = "a"): ReactNode[] {
   return out;
 }
 
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+export const Markdown = memo(function Markdown({ text, className, base }: { text: string; className?: string; base?: string }) {
   const blocks = parseBlocks(text ?? "");
-  return <div className={className ? `md ${className}` : "md"}>{blocks.map((b, i) => renderBlock(b, `b${i}`))}</div>;
+  const ctx: Ctx = base === undefined ? CHAT : { base, files: true, doc: true };
+  return <div className={className ? `md ${className}` : "md"}>{blocks.map((b, i) => renderBlock(b, `b${i}`, ctx))}</div>;
 });
