@@ -10,6 +10,7 @@ import { NoticeBody } from "./MessageList.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
 import { ConnIndicator } from "./Sidebar.tsx";
+import { messageTick } from "../ticks.ts";
 
 type SectionKey = "answer" | "calls" | "agenda";
 
@@ -131,6 +132,7 @@ function ItemBody({
         message={m}
         agentName={name}
         pending={questionPending(outbox, m.agentId, qid)}
+        tick={agent ? messageTick(m, agent) : null}
         online={actions.online}
         onAnswer={(value) => client.answer(m.agentId, qid, value)}
         onVoice={(data, mime) => client.sendVoice(m.agentId, mime, data, qid)}
