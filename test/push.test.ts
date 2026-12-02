@@ -192,7 +192,7 @@ describe("push policy (pure)", () => {
     assert.equal(hushed(ring), ring);
   });
 
-  test("suppression: only a visible presence on this agent's chat, heard from within 30 s, suppresses its message alerts and names its client, never calls; another chat, the list or an older one is ignored", () => {
+  test("suppression: the active web page (any chat) or the app on this agent's chat, heard from within 30 s, suppresses message alerts and names its client, never calls; the app on another chat or the list, or an older presence, is ignored", () => {
     const alert = messageAlert(msg({ body: { text: "hi", via: "text" } }), "Alpha")!;
     const missed = missedCallAlert(call({ status: "missed" }), 1, "Alpha");
     const ring = planFrame({ t: "call", call: call({}) }, { agentName: () => "Alpha", isNewMessage: () => true, previousCallStatus: () => null, callMessageId: () => null })[0]!;
@@ -204,7 +204,9 @@ describe("push policy (pure)", () => {
     assert.equal(PRESENCE_FRESH_MS, 30_000);
     assert.deepEqual(suppressors(alert, looking, now), [{ kind: "ios", agentId: "alpha", ageMs: 2500 }]);
     assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now - 30_000, presence: { visible: true, agentId: "alpha" } }], now), [{ kind: "web", agentId: "alpha", ageMs: 30_000 }]);
-    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now - 1000, presence: { visible: true, agentId: "beta" } }], now), []);
+    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now - 1000, presence: { visible: true, agentId: "beta" } }], now), [{ kind: "web", agentId: "beta", ageMs: 1000 }]);
+    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now - 1000, presence: { visible: true, agentId: null } }], now), [{ kind: "web", agentId: null, ageMs: 1000 }]);
+    assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 1000, presence: { visible: true, agentId: "beta" } }], now), []);
     assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 1000, presence: { visible: true, agentId: null } }], now), []);
     assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 30_001, presence: { visible: true, agentId: "alpha" } }], now), []);
     assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 61_000, presence: { visible: true, agentId: "alpha" } }, ...looking.slice(0, 1)], now), []);
@@ -484,7 +486,7 @@ describe("push to the iPhone app", () => {
     assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
   });
 
-  test("an alert is suppressed only while a socket shows that agent's chat; another chat, the list, a hidden page or a closed socket let it through", async () => {
+  test("the active web page holds alerts back on any chat; the app holds back only its own chat; a hidden page or a closed socket let them through", async () => {
     const { app, apns } = await start({ badgeDelayMs: 60_000 });
     register(app, "phone", { apnsToken: APNS });
     const ws = await socket(app);
@@ -500,26 +502,27 @@ describe("push to the iPhone app", () => {
     ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "beta" }));
     await waitFor(() => app.hub.presences().some((p) => p.visible && p.agentId === "beta"));
     app.actions.say("alpha", "second");
-    await waitFor(() => apns.seen.length === 1);
-    assert.equal(apns.seen[0]!.body.aps.alert.body, "second");
-    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: null }));
-    await waitFor(() => app.hub.presences().some((p) => p.visible && p.agentId === null));
-    app.actions.say("alpha", "third");
-    await waitFor(() => apns.seen.length === 2);
-    assert.equal(apns.seen[1]!.body.aps.alert.body, "third");
-    ws.send(JSON.stringify({ t: "presence", visible: false, agentId: "alpha" }));
+    await waitFor(() => app.store.events("push-suppressed").length === 2);
+    assert.equal(apns.seen.length, 0);
+    ws.send(JSON.stringify({ t: "presence", visible: false, agentId: "beta" }));
     await waitFor(() => app.hub.presences().every((p) => !p.visible));
-    app.actions.say("alpha", "fourth");
-    await waitFor(() => apns.seen.length === 3);
-    assert.equal(apns.seen[2]!.body.aps.alert.body, "fourth");
-    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
-    await waitFor(() => app.hub.presences().some((p) => p.visible));
+    app.actions.say("alpha", "third");
+    await waitFor(() => apns.seen.length === 1);
+    assert.equal(apns.seen[0]!.body.aps.alert.body, "third");
     ws.close();
     await waitFor(() => app.hub.presences().length === 0);
+    const phone = await socket(app);
+    phone.send(JSON.stringify({ t: "device.register", deviceId: "phone", platform: "ios", env: "sandbox", bundleId: BUNDLE, apnsToken: APNS }));
+    phone.send(JSON.stringify({ t: "presence", visible: true, agentId: "beta" }));
+    await waitFor(() => app.hub.clientStates().some((c) => c.kind === "ios" && c.presence?.agentId === "beta"));
+    app.actions.say("alpha", "fourth");
+    await waitFor(() => apns.seen.some((s) => s.body.aps.alert?.body === "fourth"));
+    phone.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
+    await waitFor(() => app.hub.clientStates().some((c) => c.kind === "ios" && c.presence?.agentId === "alpha"));
     app.actions.say("alpha", "fifth");
-    await waitFor(() => apns.seen.length === 4);
-    assert.equal(apns.seen[3]!.body.aps.alert.body, "fifth");
-    assert.equal(app.store.events("push-suppressed").length, 1);
+    await waitFor(() => app.store.events("push-suppressed").length === 3);
+    assert.ok(!apns.seen.some((s) => s.body.aps.alert?.body === "fifth"));
+    assert.deepEqual(app.store.events("push-suppressed")[0]!.detail.by, [{ kind: "ios", agentId: "alpha", ageMs: 0 }]);
   });
 
   test("a visible presence from a socket silent for over 30 s does not hold an alert back; any frame from it makes it count again", async () => {
