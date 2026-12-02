@@ -402,7 +402,7 @@ function refresh(agentId: string): void {
   const secrets = messages.filter((m) => m.agentId === agentId && m.kind === "secret" && m.body?.status === "pending").length;
   const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
   const attention = open + secrets + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
-  const busy = a.status === "working" && secrets === 0 && !(t3Pending.get(agentId) ?? 0);
+  const busy = !!a.activity && secrets === 0 && !(t3Pending.get(agentId) ?? 0);
   const status = ringing > 0 ? "waiting-for-you" : busy ? "working" : attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
   if (a.openQuestions === open && a.attention === attention && a.status === status) return;
   updateAgent(agentId, { openQuestions: open, attention, status });
@@ -558,11 +558,11 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       if ((!text && attached.length === 0) || !agentById(agentId)) return;
       post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined, replyTo: replyRef(agentId, frame.replyTo), ...(attached.length > 0 ? { attachments: attached } : {}) });
       if (clientId) ack(ws, clientId);
-      updateAgent(agentId, { status: "working", unread: 0, readMessageId: lastId(agentId) });
+      updateAgent(agentId, { status: "working", activity: { kind: "thinking", at: new Date().toISOString() }, unread: 0, readMessageId: lastId(agentId) });
       later(replyDelay, () => {
         post(agentId, "agent", "text", { text: attached.length > 0 && !text ? `Вижу ${attached.length === 1 ? "файл" : "файлы"}: ${attached.map((a) => a.name).join(", ")}.` : `Принял: «${text}». Сейчас посмотрю и вернусь с **планом**.`, via: "text" });
         const a = agentById(agentId);
-        updateAgent(agentId, { status: a && a.attention > 0 ? "waiting-for-you" : "idle", unread: (a?.unread ?? 0) + 1 });
+        updateAgent(agentId, { status: a && a.attention > 0 ? "waiting-for-you" : "idle", activity: null, unread: (a?.unread ?? 0) + 1 });
       });
       return;
     }

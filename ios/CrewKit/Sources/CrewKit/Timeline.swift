@@ -116,7 +116,7 @@ extension CrewState {
     }
 
     public func wantsTyping(agentId: String, outbox: [OutboxItem], now: Date) -> Bool {
-        guard let agent = agent(agentId), agent.status == .working || agent.status == .refreshing else { return false }
+        guard let agent = agent(agentId), agent.activity != nil || agent.status == .refreshing else { return false }
         if isInCall(agentId: agentId) { return false }
         let pending = CrewState.chatPending(outbox, agentId: agentId)
         if pending.contains(where: { !$0.failed }) {
