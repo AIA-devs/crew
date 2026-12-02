@@ -180,6 +180,34 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     assert.equal(organizer.healthy, true);
   });
 
+  test("images are stored through assets.persistChatAttachments on the same connection first, then the message carries T3's stored attachments; a refused store still sends the text", async () => {
+    let refuseStore = false;
+    answer = (request) => {
+      if (request.tag !== "assets.persistChatAttachments") return { _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { sequence: 7 } } };
+      if (refuseStore) return { _tag: "Exit", requestId: request.id, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "Attachment shot.png has an invalid image payload." } }] } };
+      const stored = request.payload.attachments.map((image: any, index: number) => ({ type: "image", id: `crew-t1-${index}`, name: image.name, mimeType: image.mimeType, sizeBytes: image.sizeBytes }));
+      return { _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: { attachments: stored } } };
+    };
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    const image = { type: "image" as const, name: "shot.png", mimeType: "image/png", sizeBytes: 3, dataUrl: "data:image/png;base64,AAAA" };
+    const sent = await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m1", text: "смотри", mode: { type: "queue_after_active" }, images: [image] });
+    assert.deepEqual(sent, { attached: 1 });
+    assert.deepEqual(
+      seen.map((entry) => entry.request.tag),
+      ["assets.persistChatAttachments", "orchestration.dispatchCommand"],
+    );
+    assert.deepEqual(seen[0]!.request.payload, { threadId: "crew:t1", messageId: "crew:m1", attachments: [image] });
+    assert.deepEqual(seen[1]!.request.payload.attachments, [{ type: "image", id: "crew-t1-0", name: "shot.png", mimeType: "image/png", sizeBytes: 3 }]);
+    assert.equal(seen[1]!.request.payload.text, "смотри");
+    seen = [];
+    refuseStore = true;
+    const refused = await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m2", text: "ещё", mode: { type: "queue_after_active" }, images: [image] });
+    assert.deepEqual(refused, { attached: 0, attachError: "Attachment shot.png has an invalid image payload." });
+    assert.deepEqual(seen[1]!.request.payload.attachments, []);
+    assert.equal(seen[1]!.request.payload.text, "ещё");
+    assert.equal(organizer.healthy, true);
+  });
+
   test("a transport failure marks the channel unhealthy until a command succeeds; a refusal by T3 does not", async () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
     await warm(organizer);

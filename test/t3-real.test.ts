@@ -66,6 +66,12 @@ before(async () => {
       ws.on("message", (data) => {
         const request = JSON.parse(data.toString());
         const command = request.payload;
+        if (request.tag === "assets.persistChatAttachments") {
+          commands.push({ type: "persist", ...command });
+          const attachments = command.attachments.map((image: any, index: number) => ({ type: "image", id: `${command.threadId}-${index}`, name: image.name, mimeType: image.mimeType, sizeBytes: image.sizeBytes }));
+          ws.send(JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: { attachments } } }));
+          return;
+        }
         commands.push(command);
         if (mode === "silent") return;
         if (mode === "attach" || mode === "attach-silent") {
@@ -166,6 +172,23 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const sent = await t3.send("th-3", "один раз");
     assert.equal(sent.runId, "run:th-3:1");
     assert.deepEqual(threadCli(), [], "no CLI resend");
+  });
+
+  test("images go to T3 as stored attachments of the message; by the CLI they cannot, and the result says so", async () => {
+    const path = join(dir, "shot.png");
+    writeFileSync(path, Buffer.from("png-bytes"));
+    const image = { path, name: "shot.png", mime: "image/png", size: 9 };
+    const sent = await t3.send("th-20", "смотри", { images: [image, { ...image, path: join(dir, "gone.png"), name: "gone.png" }] });
+    assert.equal(sent.attached, 1);
+    assert.match(sent.attachError ?? "", /^gone\.png: ENOENT/);
+    assert.deepEqual(commands.map((c) => c.type), ["persist", "message.dispatch"]);
+    assert.deepEqual(commands[0].attachments, [{ type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 9, dataUrl: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}` }]);
+    assert.equal(commands[0].messageId, commands[1].messageId);
+    assert.deepEqual(commands[1].attachments, [{ type: "image", id: "th-20-0", name: "shot.png", mimeType: "image/png", sizeBytes: 9 }]);
+    rmSync(runtimeFile);
+    const byCli = await t3.send("th-21", "смотри", { images: [image] });
+    assert.deepEqual(byCli, { runId: "cli-run-2", delivery: "queued", attached: 0, attachError: "sent through the T3 CLI, which takes no attachments" });
+    assert.deepEqual(await t3.send("th-22", "без картинок"), { runId: "cli-run-2", delivery: "queued" });
   });
 
   test("a send can carry the turn's model selection", async () => {

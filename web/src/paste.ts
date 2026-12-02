@@ -1,3 +1,5 @@
+import { takeFiles } from "./attachments.ts";
+
 type TextField = HTMLTextAreaElement | HTMLInputElement;
 
 const NOT_TEXT = ["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"];
@@ -15,12 +17,18 @@ function textField(node: EventTarget | null): TextField | null {
   return null;
 }
 
+function usable(el: TextField): boolean {
+  return !el.disabled && !el.closest("[inert]") && el.getClientRects().length > 0;
+}
+
 function composer(): TextField | null {
-  for (const el of document.querySelectorAll<TextField>("textarea.composer-input, input.call-text-input")) {
-    if (el.disabled || el.closest("[inert]") || el.getClientRects().length === 0) continue;
-    return el;
-  }
+  for (const el of document.querySelectorAll<TextField>("textarea.composer-input, input.call-text-input")) if (usable(el)) return el;
   return null;
+}
+
+function chatComposer(): boolean {
+  const el = document.querySelector<HTMLTextAreaElement>("textarea.composer-input");
+  return !!el && usable(el);
 }
 
 function secretFields(): HTMLInputElement[] {
@@ -45,6 +53,18 @@ function insert(field: TextField, text: string): void {
   field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
 }
 
+function pastedFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  if (data.files.length > 0) return Array.from(data.files);
+  const files: File[] = [];
+  for (const item of Array.from(data.items)) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
+}
+
 export function watchPaste(): void {
   window.addEventListener(
     "keydown",
@@ -61,7 +81,11 @@ export function watchPaste(): void {
     (e) => {
       if (e.defaultPrevented) return;
       const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
-      if (!text) return;
+      if (!text) {
+        const files = pastedFiles(e.clipboardData);
+        if (files.length > 0 && chatComposer() && takeFiles(files)) e.preventDefault();
+        return;
+      }
       const active = document.activeElement;
       let field = textField(e.target) ?? textField(active);
       if (field && (field.readOnly || field.disabled)) return;

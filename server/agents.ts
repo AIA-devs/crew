@@ -6,6 +6,7 @@ import type { AgentConfig, Config } from "./config.ts";
 import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
+import { isAttachmentList, nativeImages } from "./files.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
@@ -148,7 +149,12 @@ export function isCallEnded(text: string): boolean {
   return isOwnerHeader(text, "call ended");
 }
 
-export function renderChatLine(message: Message, stamp: (iso: string) => string, pendingAnswers: ReadonlySet<string> = new Set()): string | null {
+export function attachedSuffix(body: { attachments?: unknown }, filesDir: string | null): string {
+  if (!filesDir || !isAttachmentList(body.attachments)) return "";
+  return ` (attached: ${body.attachments.map((file) => join(filesDir, file.id, file.name)).join(", ")})`;
+}
+
+export function renderChatLine(message: Message, stamp: (iso: string) => string, pendingAnswers: ReadonlySet<string> = new Set(), filesDir: string | null = null): string | null {
   const body = message.body ?? {};
   const at = stamp(message.createdAt);
   if (message.kind === "text") {
@@ -157,7 +163,8 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
     if (!who) return null;
     const via = body.via === "voice" ? " (voice)" : "";
     const re = typeof body.replyTo?.text === "string" ? ` (in reply to «${cut(body.replyTo.text, 120)}»)` : "";
-    return `${at} · ${who}${via}${re}: ${cut(String(body.text ?? ""), TAIL_CHARS)}`;
+    const text = cut(String(body.text ?? ""), TAIL_CHARS);
+    return `${at} · ${who}${via}${re}:${text ? ` ${text}` : ""}${attachedSuffix(body, filesDir)}`;
   }
   if (message.kind === "question") {
     const pending = pendingAnswers.has(String(body.questionId));
@@ -238,6 +245,10 @@ export class Agents {
 
   agentDir(agentId: string): string {
     return join(this.deps.cfg.home, "agents", agentId);
+  }
+
+  filesDir(): string {
+    return join(this.deps.cfg.home, "files");
   }
 
   memoryDir(agentId: string): string {
@@ -725,9 +736,11 @@ export class Agents {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
       const modelSelection = this.selectionFor(agentId);
-      const result = await this.deps.t3.send(threadId, text, modelSelection ? { modelSelection } : {});
+      const images = nativeImages(payload.attachments);
+      const result = await this.deps.t3.send(threadId, text, { ...(modelSelection ? { modelSelection } : {}), ...(images.length > 0 ? { images } : {}) });
       this.syncWarm(agentId);
       this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
+      if (images.length > 0) this.deps.store.addEvent(result.attached === images.length ? "images-attached" : "images-path-only", agentId, { runId: result.runId, images: images.length, attached: result.attached ?? 0, ...(result.attachError ? { error: result.attachError } : {}) });
       this.sendFailures.delete(agentId);
       this.deps.banner("t3cli", "info", null);
       this.deps.onChange(agentId);
@@ -794,7 +807,7 @@ export class Agents {
     const chat = store
       .recentMessages(agentId, 200)
       .filter((m) => !queuedMessages.has(m.id))
-      .map((m) => renderChatLine(m, stamp, pendingAnswers))
+      .map((m) => renderChatLine(m, stamp, pendingAnswers, this.filesDir()))
       .filter((line): line is string => line !== null)
       .slice(-Math.max(0, this.deps.cfg.tailMessages));
     const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];

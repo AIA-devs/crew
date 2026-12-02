@@ -24,6 +24,7 @@ export type AgentView = {
   name: string;
   status: AgentStatus;
   unread: number;
+  readMessageId: number;
   openQuestions: number;
   attention: number;
   contextTokens: number | null;
@@ -793,6 +794,7 @@ export class Supervisor {
       name: row.alias ?? agent.name,
       status,
       unread,
+      readMessageId: row.read_message_id,
       openQuestions,
       attention: openQuestions + blocked + ringing + missedUnseen,
       contextTokens: this.tokens.get(agentId) ?? null,

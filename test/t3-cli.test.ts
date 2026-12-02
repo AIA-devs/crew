@@ -147,6 +147,7 @@ describe("T3 CLI wrapper", () => {
     };
     t3.organizer.sendMessage = async (input) => {
       db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'running', ?)").run(`run:${input.threadId}:1`, input.threadId, JSON.stringify({ userMessageId: input.messageId }));
+      return { attached: 0 };
     };
     const started = await t3.startThread({ projectRoot: repo, message: "brief", title: "Sub", model: "claude-opus-5-5", effort: "xhigh", worktreeBase: "main", branch: "crew/alpha/sub-ab12" });
     assert.equal(created.length, 1);

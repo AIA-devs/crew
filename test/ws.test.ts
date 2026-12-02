@@ -79,7 +79,7 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "status", "subagents", "unread", "voiceId"]);
     assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt], ["Alpha", "Alpha", null, null, null, [], null, null]);
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
@@ -164,12 +164,16 @@ describe("WebSocket protocol", () => {
     assert.equal(all.includes(value), false);
   });
 
-  test("read clears unread", async () => {
+  test("read clears unread and moves the read mark the page places its unread divider by", async () => {
     const { client } = await connect();
-    app.actions.say("alpha", "Новости");
-    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 1);
+    const before = app.supervisor.agentView("alpha").readMessageId;
+    const news = app.actions.say("alpha", "Новости");
+    const unread = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 1);
+    assert.equal(unread.agent.readMessageId, before);
+    assert.ok(before < news.id);
     client.send({ t: "read", agentId: "alpha" });
-    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 0);
+    const read = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 0);
+    assert.equal(read.agent.readMessageId, news.id);
   });
 
   test("a new connection learns the web build that is live", async () => {

@@ -8,7 +8,7 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "
 import WebSocket from "ws";
 import { acceptedEncodings, originAllowed } from "../server/http.ts";
 import { RealT3 } from "../server/t3/real.ts";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 async function get(port: number, path: string, init?: RequestInit): Promise<{ status: number; type: string; text: string }> {
   const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
@@ -264,6 +264,52 @@ describe("HTTP server", () => {
     assert.equal(await open("https://claude-box.tail44dc01.ts.net:8443"), "rejected 403");
     assert.equal(await open(), "open");
     assert.ok(app.store.events("ws-origin-rejected").length === 2);
+  });
+
+  test("POST /api/files stores an upload for an agent and answers its id, type and size; foreign origins, unknown agents, empty and oversized bodies are refused", async () => {
+    app = makeApp({ env: { CREW_ALLOWED_ORIGINS: "https://crew.example.ts.net:8443" } });
+    const port = await app.listen();
+    const upload = (query: string, body: BodyInit, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}/api/files?${query}`, { method: "POST", body, headers });
+    const ok = await upload(`agent=alpha&name=${encodeURIComponent("Снимок экрана.png")}`, new Uint8Array(png(1600, 900)), { "content-type": "image/png", origin: "https://crew.example.ts.net:8443" });
+    assert.equal(ok.status, 200);
+    const { file } = (await ok.json()) as { file: { id: string } };
+    assert.deepEqual({ ...file, id: "" }, { id: "", name: "Снимок экрана.png", mime: "image/png", size: 33, width: 1600, height: 900 });
+    assert.deepEqual(readFileSync(app.files.pathOf(app.files.get(file.id)!)), png(1600, 900));
+    const native = await upload("agent=alpha&name=log.txt", "boom", { "content-type": "text/plain" });
+    assert.equal(native.status, 200, "the iPhone app sends no Origin");
+    assert.equal((await upload("agent=alpha&name=x.png", new Uint8Array(png(1, 1)), { origin: "https://evil.example" })).status, 403);
+    const unknown = await upload("agent=nobody&name=x.txt", "x");
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(await unknown.json(), { ok: false, error: "No such agent." });
+    assert.equal((await upload("agent=alpha&name=x.txt", "")).status, 400);
+    const big = await upload("agent=alpha&name=big.bin", new Uint8Array(25 * 1024 * 1024 + 1));
+    assert.equal(big.status, 413);
+    assert.deepEqual(await big.json(), { ok: false, error: "The file is larger than 25 MB." });
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha`)).status, 405);
+    assert.equal(app.store.events("upload-origin-rejected").length, 1);
+  });
+
+  test("GET /files/<id> serves pictures, PDFs and text inline and anything else as a download, never sniffed or scripted", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const shot = app.files.save("alpha", "shot.png", "image/png", png(10, 10));
+    const page = app.files.save("alpha", "page.html", "text/html", Buffer.from("<script>alert(1)</script>"));
+    const pdf = app.files.save("alpha", "отчёт.pdf", "application/pdf", Buffer.from("%PDF-1.7"));
+    const image = await raw(port, `/files/${shot.id}`);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers["content-type"], "image/png");
+    assert.deepEqual(image.body, png(10, 10));
+    assert.equal(image.headers["content-disposition"], "inline; filename*=UTF-8''shot.png");
+    assert.equal(image.headers["x-content-type-options"], "nosniff");
+    assert.match(String(image.headers["content-security-policy"]), /^sandbox/);
+    assert.match(String(image.headers["cache-control"]), /immutable/);
+    const html = await raw(port, `/files/${page.id}/page.html`);
+    assert.equal(html.headers["content-disposition"], "attachment; filename*=UTF-8''page.html");
+    assert.match(String(html.headers["content-security-policy"]), /^sandbox/);
+    const doc = await raw(port, `/files/${pdf.id}`);
+    assert.equal(doc.headers["content-disposition"], `inline; filename*=UTF-8''${encodeURIComponent("отчёт.pdf")}`);
+    assert.equal(doc.headers["content-security-policy"], undefined);
+    assert.equal((await raw(port, "/files/f0123456789abcdef0123")).status, 404);
   });
 
   test("the CLI token file is created once with mode 600", () => {

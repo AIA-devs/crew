@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { attachmentsOf, fileUrl, isInlineImage, sizeLabel } from "../attachments.ts";
 import type { Session } from "../callSession.ts";
 import { callFromBody, type Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
 import { setReply } from "../reply.ts";
 import { toast } from "../toast.ts";
-import type { ActivityKind, AgentView, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
+import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { ActivityTag, activityOf } from "./Activity.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
+import { AlertIcon, ChevronDownIcon, FileIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
+import { openImage } from "./Lightbox.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
 
@@ -193,6 +195,47 @@ function useSwipeReply(onReply: () => void) {
   };
 }
 
+const IMAGE_W = 300;
+const IMAGE_H = 340;
+
+function imageBox(a: Attachment): CSSProperties {
+  const w = a.width ?? 1;
+  const h = a.height ?? 1;
+  let width = Math.min(w, IMAGE_W);
+  if ((width * h) / w > IMAGE_H) width = (IMAGE_H * w) / h;
+  return { width: Math.max(48, Math.round(width)), aspectRatio: `${w} / ${h}` };
+}
+
+export function Attachments({ list }: { list: Attachment[] }) {
+  if (list.length === 0) return null;
+  const images = list.filter(isInlineImage);
+  const files = list.filter((a) => !isInlineImage(a));
+  return (
+    <div className="atts">
+      {images.length > 0 && (
+        <div className={cls("att-images", images.length > 1 && "is-grid")}>
+          {images.map((a) => (
+            <button key={a.id} type="button" className="att-img" style={images.length > 1 ? undefined : imageBox(a)} onClick={() => openImage(fileUrl(a.id), a.name)} aria-label={`Open image ${a.name}`} data-attachment={a.id}>
+              <img src={fileUrl(a.id)} alt={a.name} decoding="async" draggable={false} />
+            </button>
+          ))}
+        </div>
+      )}
+      {files.map((a) => (
+        <a key={a.id} className="att-file" href={fileUrl(a.id)} target="_blank" rel="noopener noreferrer" data-attachment={a.id} title={a.name}>
+          <span className="att-file-icon" aria-hidden="true">
+            <FileIcon size={18} />
+          </span>
+          <span className="att-file-text">
+            <span className="att-file-name">{a.name}</span>
+            <span className="att-file-size">{sizeLabel(a.size)}</span>
+          </span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
 function Quote({ reply, agentName, onJump }: { reply: ReplyRef; agentName: string; onJump: (id: number) => void }) {
   return (
     <button type="button" className="quote" data-quote={reply.id} onClick={() => onJump(reply.id)} title="Show the original message">
@@ -209,6 +252,8 @@ function TextBubble({ message, agentName, enter, onJump }: { message: Message; a
   const b = (message.body ?? { text: "" }) as TextBody;
   const mine = message.role === "andrei";
   const voice = b.via === "voice";
+  const atts = attachmentsOf(b);
+  const mediaOnly = !voice && !b.text && !b.replyTo && atts.length > 0 && atts.every(isInlineImage);
   const reply = () => setReply(message.agentId, message);
   const swipe = useSwipeReply(reply);
   return (
@@ -228,10 +273,11 @@ function TextBubble({ message, agentName, enter, onJump }: { message: Message; a
       <span className="swipe-hint" ref={swipe.hint} aria-hidden="true">
         <ReplyIcon size={18} />
       </span>
-      <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice")} title={clock(message.createdAt)}>
+      <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", mediaOnly && "is-media")} title={clock(message.createdAt)}>
         {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
         {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
-        {mine ? <div className={cls("plain", voice && "voice-text")}>{voice ? `«${b.text}»` : b.text}</div> : <Markdown text={b.text ?? ""} />}
+        <Attachments list={atts} />
+        {mine ? (b.text || voice) && <div className={cls("plain", voice && "voice-text")}>{voice ? `«${b.text}»` : b.text}</div> : (b.text || atts.length === 0) && <Markdown text={b.text ?? ""} />}
         <time className="meta sr-only" dateTime={message.createdAt}>
           {clock(message.createdAt)}
         </time>
@@ -249,9 +295,11 @@ function pendingStatus(item: Outgoing, online: boolean): string {
 function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { item: Outgoing; agentName: string; online: boolean; onRetry: (clientId: string) => void; onJump: (id: number) => void; enter: string }) {
   return (
     <div className={cls("row row-me", enter)} data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
-      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice")}>
+      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice", !!item.attachments?.length && "has-atts")}>
         {item.replyTo && <Quote reply={item.replyTo} agentName={agentName} onJump={onJump} />}
-        {item.kind === "voice" ? <VoiceHead seed={item.clientId} label="Voice" /> : <div className="plain">{item.text}</div>}
+        {item.kind === "voice" && <VoiceHead seed={item.clientId} label="Voice" />}
+        <Attachments list={item.attachments ?? []} />
+        {item.kind !== "voice" && item.text && <div className="plain">{item.text}</div>}
         {item.failed ? (
           <span className="meta meta-failed" role="alert">
             {item.error ? `not delivered: ${item.error}` : "not delivered"} ·{" "}
@@ -281,6 +329,15 @@ function Typing({ leaving, activity }: { leaving: boolean; activity: ActivityKin
 }
 
 const TYPING_WINDOW = 10 * 60 * 1000;
+
+function countsAsUnread(m: Message): boolean {
+  return m.role === "agent" && !(m.kind === "text" && m.body?.via === "call");
+}
+
+function firstUnread(shown: Message[], readId: number | undefined): number | null {
+  if (readId === undefined) return null;
+  return shown.find((m) => m.id > readId && countsAsUnread(m))?.id ?? null;
+}
 
 function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], inCall: boolean, now: number): boolean {
   if ((agent.status !== "working" && agent.status !== "refreshing") || inCall) return false;
@@ -312,6 +369,7 @@ export function MessageList({
   onVoiceAnswer,
   onRetry,
   scrollRequest,
+  attentive,
   now
 }: {
   agent: AgentView;
@@ -325,6 +383,7 @@ export function MessageList({
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
   onRetry: (clientId: string) => void;
   scrollRequest: number;
+  attentive: boolean;
   now: number;
 }) {
   const pending = outbox.filter((o) => o.kind === "text" || (o.kind === "voice" && !o.questionId));
@@ -341,6 +400,20 @@ export function MessageList({
   const seenMax = useRef(0);
   const lastRequest = useRef(scrollRequest);
   const [unseen, setUnseen] = useState<number | null>(null);
+  const divider = useRef<{ agentId: string; id: number | null }>({ agentId: "", id: null });
+  if (divider.current.agentId !== agent.id) divider.current = { agentId: agent.id, id: agent.unread > 0 ? firstUnread(shown, agent.readMessageId) : null };
+  const wasAttentive = useRef(attentive);
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const regained = attentive && !wasAttentive.current;
+    wasAttentive.current = attentive;
+    if (!regained || agent.unread <= 0) return;
+    const id = firstUnread(shown, agent.readMessageId);
+    if (id !== null && id !== divider.current.id) {
+      divider.current = { agentId: agent.id, id };
+      redraw((n) => n + 1);
+    }
+  }, [attentive]);
   const last = messages[messages.length - 1];
   const lastSig = last ? `${last.id}:${JSON.stringify(last.body).length}` : "";
   const maxId = shown.reduce((n, m) => Math.max(n, m.id), 0);
@@ -384,6 +457,7 @@ export function MessageList({
     return top - 12;
   };
 
+  const slidingUntil = useRef(0);
   const slide = () => {
     const box = inner.current;
     if (!box || prefersReducedMotion()) return;
@@ -391,6 +465,7 @@ export function MessageList({
     if (fresh.length === 0) return;
     const h = fresh.reduce((n, el) => n + el.getBoundingClientRect().height + 8, 0);
     if (h <= 0 || h > 600) return;
+    slidingUntil.current = performance.now() + 320;
     box.style.transition = "none";
     box.style.transform = `translateY(${h}px)`;
     void box.getBoundingClientRect();
@@ -418,8 +493,16 @@ export function MessageList({
       lastAgent.current = agent.id;
       seenMax.current = maxId;
       lastRequest.current = scrollRequest;
-      stick.current = true;
       setUnseen(null);
+      const sep = el.querySelector<HTMLElement>("[data-unread-divider]");
+      if (sep) {
+        let top = 0;
+        for (let n: HTMLElement | null = sep; n && n !== el; n = n.offsetParent as HTMLElement | null) top += n.offsetTop;
+        el.scrollTop = Math.min(bottom(), Math.max(0, top - 8));
+        stick.current = el.scrollTop >= bottom() - 4;
+        return;
+      }
+      stick.current = true;
       el.scrollTop = bottom();
       return;
     }
@@ -467,7 +550,7 @@ export function MessageList({
 
   const onScroll = () => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || performance.now() < slidingUntil.current) return;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     stick.current = atBottom;
     if (atBottom && unseen !== null) setUnseen(null);
@@ -512,6 +595,13 @@ export function MessageList({
       items.push(
         <div key={`d${dk}`} className={cls("day-sep", enter(`d${dk}`))}>
           <span>{dayLabel(m.createdAt, now)}</span>
+        </div>
+      );
+    }
+    if (m.id === divider.current.id) {
+      items.push(
+        <div key="unread" className="unread-sep" data-unread-divider="" role="separator" aria-label="Unread messages">
+          <span>Unread messages</span>
         </div>
       );
     }

@@ -1,5 +1,5 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -13,6 +13,7 @@ export type Outgoing = {
   text: string;
   questionId: string | null;
   replyTo?: ReplyRef | null;
+  attachments?: Attachment[];
   createdAt: string;
   sentAt: number | null;
   ackedAt: number | null;
@@ -174,7 +175,7 @@ function settledBy(item: Outgoing, m: Message): boolean {
   if (item.questionId && m.kind === "question") return body.questionId === item.questionId && body.status === "answered";
   if (m.role !== "andrei" || m.kind !== "text") return false;
   if (item.kind === "voice" && !item.questionId) return body.via === "voice";
-  if (item.kind === "text") return body.via !== "voice" && typeof body.text === "string" && body.text.trim() === item.text.trim();
+  if (item.kind === "text") return body.via !== "voice" && typeof body.text === "string" && body.text.trim() === item.text.trim() && (body.attachments?.length ?? 0) === (item.attachments?.length ?? 0);
   return false;
 }
 
@@ -455,18 +456,20 @@ export class CrewClient {
     return { clientId: newClientId(), kind, agentId, text, questionId, createdAt: new Date().toISOString(), sentAt: null, ackedAt: null, failed: false, error: null };
   }
 
-  sendText(agentId: string, text: string, replyTo: ReplyRef | null = null): string {
-    const item = { ...this.makeItem("text", agentId, text, null), ...(replyTo ? { replyTo } : {}) };
-    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) } }, true);
+  sendText(agentId: string, text: string, replyTo: ReplyRef | null = null, attachments: Attachment[] = []): string {
+    const files = attachments.length > 0 ? { attachments: attachments.map((a) => a.id) } : {};
+    const item = { ...this.makeItem("text", agentId, text, null), ...(replyTo ? { replyTo } : {}), ...(attachments.length > 0 ? { attachments } : {}) };
+    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}), ...files } }, true);
     return item.clientId;
   }
 
-  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null, replyTo: ReplyRef | null = null): string {
+  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null, replyTo: ReplyRef | null = null, attachments: Attachment[] = []): string {
     if (questionId) this.dropFailedAnswers(questionId);
-    const item = { ...this.makeItem("voice", agentId, "", questionId), ...(replyTo && !questionId ? { replyTo } : {}) };
+    const withFiles = !questionId && attachments.length > 0;
+    const item = { ...this.makeItem("voice", agentId, "", questionId), ...(replyTo && !questionId ? { replyTo } : {}), ...(withFiles ? { attachments } : {}) };
     const frame: ClientFrame = questionId
       ? { t: "voice.message", agentId, mime, clientId: item.clientId, questionId }
-      : { t: "voice.message", agentId, mime, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) };
+      : { t: "voice.message", agentId, mime, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(withFiles ? { attachments: attachments.map((a) => a.id) } : {}) };
     this.add(item, { frame, binary: data }, true);
     return item.clientId;
   }

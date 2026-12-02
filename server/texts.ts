@@ -53,6 +53,10 @@ export const INTAKE_ERRORS = {
   noCalls: "Calls aren’t available right now.",
   noActiveCall: "The call has ended.",
   unknownVoice: "No such voice.",
+  noAttachment: "An attachment wasn’t found. Attach it again.",
+  tooManyAttachments: "At most 10 attachments per message.",
+  fileTooLarge: "The file is larger than 25 MB.",
+  fileEmpty: "The file is empty.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [

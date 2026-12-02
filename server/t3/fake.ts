@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, StartInput, StartResult, T3, T3Health, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
@@ -304,8 +304,10 @@ export class FakeT3 implements T3 {
   }
 
   readonly selections: { threadId: string; message: string; modelSelection: ModelSelection | null }[] = [];
+  readonly images: { threadId: string; runId: string; images: T3Image[] }[] = [];
+  imagesRefused: string | null = null;
 
-  async send(threadId: string, message: string, opts: { modelSelection?: ModelSelection } = {}): Promise<{ runId: string; delivery: string }> {
+  async send(threadId: string, message: string, opts: SendOptions = {}): Promise<SendOutcome> {
     this.selections.push({ threadId, message, modelSelection: opts.modelSelection ?? null });
     this.warm.delete(threadId);
     this.calls.push({ kind: "send", threadId, message });
@@ -325,7 +327,11 @@ export class FakeT3 implements T3 {
       this.failAfterSend = null;
       throw new Error(error);
     }
-    return { runId, delivery: busy ? "queued" : "started" };
+    const images = opts.images ?? [];
+    if (images.length === 0) return { runId, delivery: busy ? "queued" : "started" };
+    if (this.imagesRefused) return { runId, delivery: busy ? "queued" : "started", attached: 0, attachError: this.imagesRefused };
+    this.images.push({ threadId, runId, images });
+    return { runId, delivery: busy ? "queued" : "started", attached: images.length };
   }
 
   async settle(threadId: string, expectedLatestRunId: string): Promise<void> {
