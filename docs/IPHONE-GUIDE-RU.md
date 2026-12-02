@@ -85,7 +85,7 @@
 **Какие ключи нужны Ване**
 
 - **Для выпуска версий: никаких.** Ваня двигает ветку `release` на GitHub: он уже admin организации AIA-devs и репозитория `crew`. Сейчас сборка Xcode Cloud стартует только вручную. Ты один раз включаешь автозапуск при изменении `release` (шаг В), и пуш в `release` сам даёт сборку в TestFlight.
-- **Ключ App Store Connect API ему не нужен.**
+- **Ключ App Store Connect API ему не нужен.** Агенты Вани видят результат сборки на GitHub, в статусе коммита (раздел «Статус сборки для агентов Вани» ниже).
 - **Для уведомлений на его сервере: нужен APNs-ключ.** Apple принимает пуши для приложения, подписанного твоей командой, только с ключом твоей команды. Создать такой ключ можешь только ты. Делаешь отдельный ключ для Вани (шаг Г): его можно отозвать, не трогая свой. Без ключа приложение у Вани работает, пока открыто, но без уведомлений и значка.
 
 ### Что делаешь ты (около 15 минут, в браузере на Mac)
@@ -107,6 +107,8 @@
 Сборки Xcode Cloud уже попадают в группу Me. Ваня получит текущую и все следующие.
 
 **В. Автозапуск сборки от пуша в `release`**
+
+Сейчас автозапуска нет; проверено через API 2026-12-02. Workflow сохранён 2026-12-02 в 03:43 по Тбилиси с одним условием: **Manual Start** для ветки `release`, без **Branch Changes**. Все четыре сборки запущены вручную (`startReason: MANUAL`): первая — кнопкой Start Build при настройке, остальные — агентом через `scripts/asc.ts start` после каждого пуша. Сами по себе после пуша сборки не запускались ни разу.
 
 1. **Apps** → **AIA Crew** → вкладка **Xcode Cloud** → в боковой панели workflow **Internal TestFlight Build** → редактировать. То же самое можно сделать в Xcode: ⌘9 → **Cloud** → правый клик по workflow → **Edit Workflow…**
 2. **Start Conditions** → **+** → **Branch Changes** → **Custom Branches** → `release`. Существующее **Manual Start** не удалять → **Save**.
@@ -145,6 +147,25 @@
    ```
    Затем `systemctl --user restart crew`, открыть Crew на телефоне, `crew devices` (телефон с `production`) и `crew push-test` (`200 OK`, уведомление пришло). Полученную копию `.p8` удалить. Подробности — `README.md`, шаг 8.
 6. Выпуск новой версии: проверенный `main` → `git push origin main:release`. Ветку только двигать вперёд, никаких `--force` и веток мимо `main`. Через 5–10 минут новая сборка появляется в TestFlight у обоих.
+
+### Статус сборки для агентов Вани
+
+**Без ключа, через GitHub.** Xcode Cloud сам пишет результат на коммит в `AIA-devs/crew`: статус `Crew | Internal TestFlight Build` (`pending`, затем `success` или `failure`) и проверку `Crew | Internal TestFlight Build | Archive - iOS` с числом ошибок и предупреждений. Агенту Вани хватает его доступа к GitHub:
+
+```sh
+gh api repos/AIA-devs/crew/commits/release/status --jq '.statuses[] | select(.context | startswith("Crew |")) | "\(.state) \(.description) \(.updated_at)"'
+gh api repos/AIA-devs/crew/commits/release/check-runs --jq '.check_runs[] | select(.app.slug == "xcode-cloud") | "\(.status) \(.conclusion) \(.output.title)"'
+```
+
+Проверено на `release` 2026-12-02: `success succeeded` и `completed success 2 warnings`. На GitHub не видно обработки сборки в TestFlight: это ещё несколько минут после `success`. Когда сборка готова, TestFlight сам присылает Ване уведомление на телефон.
+
+**Если понадобится больше** (состояние сборки в TestFlight, подробности ошибки):
+
+1. Сначала собственный ключ Вани. В App Store Connect он открывает свой профиль → **Generate API Key**. Ключ получает права его роли Developer, то есть только чтение. Скачивает его он сам, так что передавать ничего не нужно. Оговорки:
+   - работает, только если ты не снял у него галочку **Generate Individual API Keys**;
+   - работает ли это на Individual-аккаунте, Apple не пишет;
+   - `scripts/asc.ts` пока умеет только командные ключи. Для личного в токене вместо `iss` (Issuer ID) нужен `sub: "user"`, это небольшая доработка.
+2. Если не выйдет — командный ключ от тебя: **Users and Access** → **Integrations** → **App Store Connect API** → **Team Keys** → **+**, Name `Crew Vanya read`, Access **Developer** (только чтение сборок, TestFlight и Xcode Cloud). Передаётся как APNs-ключ в шаге Г5: Key ID и Issuer ID сообщением, файл — AirDrop или одноразовой ссылкой. Отзывается там же, **Revoke**.
 
 ### Оговорки
 
