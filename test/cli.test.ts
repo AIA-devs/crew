@@ -44,7 +44,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-log [N]", "crew diag [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-log [N]", "crew diag [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -315,7 +315,7 @@ describe("crew CLI", () => {
     assert.equal((await crew(["sleep", "on"], { env })).stdout, "sleep on since Tue 2026-12-01 10:00\n");
     assert.deepEqual(app.sleep.state(), { since: app.clock.now().toISOString(), by: "alpha" });
     const status = (await crew(["status"], { env })).stdout;
-    assert.match(status, new RegExp(`\nTo discuss with Andrei: 1\n  ${id} · pay · Оплата: два варианта\nsleep: on since Tue 2026-12-01 10:00\nContext refresh: `));
+    assert.match(status, new RegExp(`\nTo discuss with Andrei: 1\n  ${id} · pay · Оплата: два варианта\nReminders and watchers: 0\nsleep: on since Tue 2026-12-01 10:00\nContext refresh: `));
     assert.equal((await crew(["sleep", "maybe"], { env })).stderr, "crew: usage: crew sleep on|off\n");
     assert.equal((await crew(["sleep", "off"], { env })).stdout, "sleep off\n");
     assert.equal(app.sleep.state(), null);
@@ -323,6 +323,39 @@ describe("crew CLI", () => {
     assert.deepEqual(app.store.events("sleep-on").map((e) => [e.agentId, (e.detail as { how: string }).how]), [["alpha", "agent"]]);
     assert.equal((await crew(["agenda", "done", id], { env })).stdout, `${id} done\n`);
     assert.equal((await crew(["agenda", "list"], { env })).stdout, "(empty)\n");
+  });
+
+  test("later and watch: set, list, cancel; refusals come back as one line; status lists them", async () => {
+    const once = await crew(["later", "--at", "thu 10:00", "--task", "pay", "Напомнить", "про оплату"], { env });
+    assert.equal(once.code, 0, once.stderr);
+    const [r1] = once.stdout.split(" ");
+    assert.match(once.stdout, /^r\d+ set for Thu 2026-12-03 10:00\n$/);
+    const weekly = await crew(["later", "--every", "weekdays 09:00", "--until", "2026-12-31 12:00", "-"], { env, input: "Утренний\nобход" });
+    assert.equal(weekly.code, 0, weekly.stderr);
+    const [r2] = weekly.stdout.split(" ");
+    assert.match(weekly.stdout, /^r\d+ set: weekdays 09:00 until Thu 2026-12-31 12:00, first Wed 2026-12-02 09:00\n$/);
+    const watched = await crew(["watch", "--check", "exit 1", "--every", "10m", "--for", "1d", "Сборка", "обработана"], { env });
+    assert.equal(watched.code, 0, watched.stderr);
+    const [w1] = watched.stdout.split(" ");
+    assert.match(watched.stdout, /^w\d+ watching: every 10 min until Wed 2026-12-02 10:00, first check now\n$/);
+    await app.schedules.idle();
+    assert.equal((await crew(["later", "list"], { env })).stdout, `${r2} · - · weekdays 09:00 until Thu 2026-12-31 12:00, next Wed 2026-12-02 09:00 · Утренний обход\n${r1} · pay · Thu 2026-12-03 10:00 · Напомнить про оплату\n`);
+    assert.equal((await crew(["watch", "list"], { env })).stdout, `${w1} · - · every 10 min until Wed 2026-12-02 10:00, last check Tue 2026-12-01 10:00: not yet · Сборка обработана\n    check: exit 1\n`);
+    assert.match((await crew(["status"], { env })).stdout, new RegExp(`\nReminders and watchers: 3\n  ${r2} · - · [^\n]+\n  ${r1} · pay · [^\n]+\n  ${w1} · [^\n]+\nsleep: `));
+    assert.equal((await crew(["later", "текст"], { env })).stderr, "crew: usage: crew later --at <when> | --every <rule> [--until <when>] [--task <slug>] <text>|-\n");
+    assert.equal((await crew(["later", "--at", "10:00", "--every", "2h", "x"], { env })).code, 1);
+    assert.match((await crew(["later", "--at", "someday", "x"], { env })).stderr, /^crew: cannot read "someday": use /);
+    assert.equal((await crew(["watch", "Сборка"], { env })).stderr, "crew: usage: crew watch --check <command> [--every 5m] [--for 7d] [--task <slug>] <text>|-\n");
+    const cancelled = await crew(["later", "cancel", r1!, w1!, "r99999"], { env });
+    assert.equal(cancelled.code, 0, cancelled.stderr);
+    assert.equal(cancelled.stdout, `${r1} cancelled\n${w1} cancelled\nno reminder or watcher r99999 on your list (crew later list, crew watch list)\n`);
+    assert.equal((await crew(["watch", "cancel", r1!], { env })).stdout, `${r1} was already closed\n`);
+    const unknown = await crew(["watch", "cancel", "w99999"], { env });
+    assert.equal(unknown.code, 1);
+    assert.equal(unknown.stderr, "crew: no reminder or watcher w99999 on your list (crew later list, crew watch list)\n");
+    assert.equal((await crew(["watch", "list"], { env })).stdout, "(none)\n");
+    assert.equal((await crew(["later", "cancel", r2!], { env })).stdout, `${r2} cancelled\n`);
+    assert.equal((await crew(["later", "list"], { env })).stdout, "(none)\n");
   });
 
   test("status shows the start cost of the context once its first turn is measured", async () => {

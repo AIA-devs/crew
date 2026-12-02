@@ -77,13 +77,16 @@ export type SendSource =
   | "keepalive"
   | "call-control"
   | "profile"
+  | "schedule"
+  | "schedule-removed"
   | "other";
 
 export type SendResult = { ok: true; runId: string | null; queued: boolean; merged?: boolean } | { ok: false; error: string };
 
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
-const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "profile", "other"]);
+const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "other"]);
+const NO_CONTEXT: ReadonlySet<string> = new Set(["profile", "schedule-removed"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
 
@@ -203,6 +206,7 @@ export type AgentsDeps = {
   callQuiet?(agentId: string): string | null;
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
+  scheduleLines?(agentId: string): string[];
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
@@ -540,7 +544,7 @@ export class Agents {
     for (let index = start; index < items.length && EVENT_SOURCES.has(items[index]!.source); index += 1) batch.push(items[index]!);
     if (batch.length === 1) return { items: batch, text: first.text, source: first.source, callId: null, payload: first.payload };
     const sources = new Set(batch.map((item) => item.source));
-    const source = sources.size === 1 ? first.source : sources.has("subagent-event") ? "subagent-event" : sources.has("external") ? "external" : "watchdog";
+    const source = sources.size === 1 ? first.source : sources.has("subagent-event") ? "subagent-event" : sources.has("external") ? "external" : sources.has("schedule") ? "schedule" : "watchdog";
     return { items: batch, text: batch.map((item) => item.text).join("\n\n"), source, callId: null, payload: { batch: batch.map((item) => item.id) } };
   }
 
@@ -571,11 +575,11 @@ export class Agents {
       const unit = this.nextUnit(items, holdEvents, inCall, quietCall);
       if (!unit) return;
       const now = this.deps.clock().getTime();
-      if (!usable && unit.items.every((item) => item.source === "profile")) {
+      if (!usable && unit.items.every((item) => NO_CONTEXT.has(item.source))) {
         this.deps.store.tx(() => {
           for (const item of unit.items) this.deps.store.dequeue(item.id);
         });
-        this.deps.store.addEvent("profile-skipped", agentId, { reason: "no usable thread; the next context reads it from its rules" });
+        for (const source of new Set(unit.items.map((item) => item.source))) this.deps.store.addEvent(`${source}-skipped`, agentId, { reason: source === "profile" ? "no usable thread; the next context reads it from its rules" : "no usable thread; the next context reads the list as it is" });
         continue;
       }
       if (!usable) {
@@ -793,6 +797,7 @@ export class Agents {
     const questions = store.openQuestions(agentId).map((q) => `${q.body.questionId} · ${cut(String(q.body.task ?? ""), 80)} · ${cut(String(q.body.question ?? ""), 300)}`);
     const since = this.sinceAndrei(agentId, queuedIds);
     const agenda = store.agenda(agentId).map(agendaLine);
+    const schedules = this.deps.scheduleLines?.(agentId) ?? [];
     const sleep = this.deps.sleep?.() ?? null;
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const chat = store
@@ -826,6 +831,8 @@ export class Agents {
       newest(questions, "(none)", CREW_MESSAGES.moreQuestions),
       `## To discuss with ${ownerName()} (your list in Crew)`,
       agenda.length > 0 ? agenda.join("\n") : "(empty)",
+      "## Your reminders and watchers in Crew (crew later, crew watch)",
+      schedules.length > 0 ? schedules.join("\n") : "(none)",
       `## What reached you since ${ownerName()}'s last message`,
       since.length > 0 ? since.join("\n") : "(nothing)",
       `## The last messages of your chat with ${ownerName()}`,
@@ -881,6 +888,7 @@ export class Agents {
       });
       this.pendingStart.delete(agentId);
       store.dropOutbox(agentId, "profile");
+      store.dropOutbox(agentId, "schedule-removed");
       this.gone.delete(agentId);
       this.holdRun.delete(agentId);
       this.retryAt.delete(agentId);

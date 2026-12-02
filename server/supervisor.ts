@@ -5,6 +5,7 @@ import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
+import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
@@ -41,6 +42,7 @@ export type AgentView = {
   persona: string | null;
   activity: AgentActivity | null;
   agenda: AgendaItem[];
+  schedules: ScheduleItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
@@ -830,6 +832,7 @@ export class Supervisor {
       persona: row.persona ?? null,
       activity,
       agenda: store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
+      schedules: scheduleViews(store, agentId),
       pinnedAt: row.pinned_at ?? null,
       lastMessageAt: store.lastMessageAt(agentId),
       deliveredUpTo: row.delivered_up_to ?? null,

@@ -39,6 +39,34 @@ export type AgentRow = {
 
 export type AgendaRow = { id: number; agentId: string; text: string; task: string | null; createdAt: string; updatedAt: string; doneAt: string | null; doneBy: string | null };
 
+export type ScheduleKind = "reminder" | "watch";
+
+export type ScheduleRow = {
+  id: number;
+  agentId: string;
+  kind: ScheduleKind;
+  text: string;
+  task: string | null;
+  rule: Record<string, unknown> | null;
+  check: string | null;
+  everyMs: number | null;
+  untilAt: string | null;
+  nextAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastAt: string | null;
+  runs: number;
+  lastExit: number | null;
+  lastOutput: string | null;
+  failStreak: number;
+  doneAt: string | null;
+  doneBy: string | null;
+};
+
+export type ScheduleInput = { agentId: string; kind: ScheduleKind; text: string; task: string | null; rule: Record<string, unknown> | null; check: string | null; everyMs: number | null; untilAt: string | null; nextAt: string };
+
+export type ScheduleUpdate = Partial<{ nextAt: string | null; lastAt: string | null; runs: number; lastExit: number | null; lastOutput: string | null; failStreak: number; doneAt: string | null; doneBy: string | null }>;
+
 export type SubState = "active" | "queued" | "done" | "stopped";
 
 export type SubRow = {
@@ -142,6 +170,9 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, 
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS agenda_agent_idx ON agenda(agent_id, done_at, id);
+CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
+CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
+CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(done_at, next_at);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -832,6 +863,73 @@ export class Store {
     if (item.doneAt) return "already";
     this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
     return "done";
+  }
+
+  private toSchedule(row: Record<string, unknown>): ScheduleRow {
+    const text = (value: unknown) => (value == null ? null : String(value));
+    const num = (value: unknown) => (value == null ? null : Number(value));
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      kind: row.kind === "watch" ? "watch" : "reminder",
+      text: String(row.text ?? ""),
+      task: text(row.task),
+      rule: parse(row.rule_json),
+      check: text(row.check_cmd),
+      everyMs: num(row.every_ms),
+      untilAt: text(row.until_at),
+      nextAt: text(row.next_at),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      lastAt: text(row.last_at),
+      runs: Number(row.runs ?? 0),
+      lastExit: num(row.last_exit),
+      lastOutput: text(row.last_output),
+      failStreak: Number(row.fail_streak ?? 0),
+      doneAt: text(row.done_at),
+      doneBy: text(row.done_by),
+    };
+  }
+
+  schedules(agentId: string): ScheduleRow[] {
+    return this.db
+      .prepare("SELECT * FROM schedules WHERE agent_id = ? AND done_at IS NULL ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toSchedule(row));
+  }
+
+  schedule(id: number): ScheduleRow | null {
+    const row = this.db.prepare("SELECT * FROM schedules WHERE id = ?").get(id);
+    return row ? this.toSchedule(row) : null;
+  }
+
+  dueSchedules(at: string): ScheduleRow[] {
+    return this.db
+      .prepare("SELECT * FROM schedules WHERE done_at IS NULL AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at, id")
+      .all(at)
+      .map((row) => this.toSchedule(row));
+  }
+
+  addSchedule(input: ScheduleInput): ScheduleRow {
+    const now = this.now();
+    const result = this.db
+      .prepare("INSERT INTO schedules(agent_id, kind, text, task, rule_json, check_cmd, every_ms, until_at, next_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(input.agentId, input.kind, input.text, input.task, input.rule ? JSON.stringify(input.rule) : null, input.check, input.everyMs, input.untilAt, input.nextAt, now, now);
+    return this.schedule(Number(result.lastInsertRowid))!;
+  }
+
+  updateSchedule(id: number, fields: ScheduleUpdate): void {
+    const columns: Record<string, string> = { nextAt: "next_at", lastAt: "last_at", runs: "runs", lastExit: "last_exit", lastOutput: "last_output", failStreak: "fail_streak", doneAt: "done_at", doneBy: "done_by" };
+    const keys = Object.keys(fields).filter((key) => key in columns);
+    if (keys.length === 0) return;
+    const sets = keys.map((key) => `${columns[key]} = ?`).join(", ");
+    const values = keys.map((key) => (fields as Record<string, string | number | null>)[key] ?? null);
+    this.db.prepare(`UPDATE schedules SET ${sets}, updated_at = ? WHERE id = ?`).run(...values, this.now(), id);
+  }
+
+  closeSchedule(id: number, by: string, at: string = this.now()): boolean {
+    const result = this.db.prepare("UPDATE schedules SET done_at = ?, done_by = ?, next_at = NULL, updated_at = ? WHERE id = ? AND done_at IS NULL").run(at, by, at, id);
+    return Number(result.changes) > 0;
   }
 
   dropOutbox(agentId: string, source: string): number {

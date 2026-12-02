@@ -118,6 +118,7 @@ export type WsDeps = {
   setVoice?(agentId: string, voiceId: string): void;
   setProfile?(agentId: string, alias: string | null, persona: string | null): "changed" | "same" | "too-long";
   agendaDone?(agentId: string, itemId: string): void;
+  scheduleCancel?(agentId: string, itemId: string): void;
   setPinned?(agentId: string, pinned: boolean): void;
   sleep?(): SleepState;
   setSleep?(on: boolean): void;
@@ -153,6 +154,13 @@ export function parseAgendaDone(frame: Record<string, unknown>, agentIds: readon
   const agentId = str(frame.agentId);
   const itemId = str(frame.itemId);
   if (!agentIds.includes(agentId) || !/^a\d+$/.test(itemId)) return null;
+  return { agentId, itemId };
+}
+
+export function parseScheduleCancel(frame: Record<string, unknown>, agentIds: readonly string[]): { agentId: string; itemId: string } | null {
+  const agentId = str(frame.agentId);
+  const itemId = str(frame.itemId);
+  if (!agentIds.includes(agentId) || !/^[rw]\d+$/.test(itemId)) return null;
   return { agentId, itemId };
 }
 
@@ -379,6 +387,15 @@ export class WsServer {
           return;
         }
         this.deps.agendaDone?.(input.agentId, input.itemId);
+        return;
+      }
+      case "schedule.cancel": {
+        const input = parseScheduleCancel(frame, this.deps.agentIds());
+        if (!input) {
+          this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: "bad schedule frame" });
+          return;
+        }
+        this.deps.scheduleCancel?.(input.agentId, input.itemId);
         return;
       }
       case "agent.pin": {
