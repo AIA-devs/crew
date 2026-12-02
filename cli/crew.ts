@@ -13,9 +13,10 @@ const HELP = `crew: talk to Crew from a super agent thread
                                           start a sub-agent (brief on stdin); prints <id> starting at once;
                                           the id works in every sub command, and a failed start comes back
                                           as a [Sub-agent …] event
-  crew bg <text>|-                        quick background job from a call: a sub-agent in the project folder,
-                                          prints <id> starting «title»; its result comes back as an event,
-                                          then Crew marks it done and archives it
+  crew bg [--model sonnet|haiku|opus|fable] <text>|-
+                                          quick background job (look-up, simple command) on a fast model: a
+                                          sub-agent in the project folder, prints <id> starting «title»; its
+                                          result comes back as an event, then Crew marks it done and archives it
   crew sub send <id> <text>|-             message a sub-agent (held until its thread has started)
   crew sub list                           your sub-agents: id, state, run status, last activity, title
   crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
@@ -23,6 +24,11 @@ const HELP = `crew: talk to Crew from a super agent thread
   crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
+  crew agenda add [--task <slug>] <text>|-
+                                          put something ready on your list to discuss with Andrei; prints its id
+  crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
+  crew agenda list                        your open list to discuss
+  crew sleep on|off                       Andrei's sleep mode: alerts arrive quietly, only a call rings
   crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
   crew model opus|fable                   model for your future contexts
   crew reset --reason <text>              drop a context that has gone wrong, after this turn
@@ -180,12 +186,47 @@ async function main(argv: string[]): Promise<string> {
     case "sub":
       return sub(rest);
     case "bg": {
-      const text = rest.length === 0 ? await readStdin("job text") : await textArg(rest, "job text");
-      if (!text.trim()) throw new CliError('usage: crew bg "<what to do>" (or the text on stdin)');
-      return call("bg", { text });
+      let words = rest;
+      let model: string | null = null;
+      if (words[0] === "--model") {
+        model = words[1] ?? "";
+        words = words.slice(2);
+      } else if (words[0]?.startsWith("--model=")) {
+        model = words[0].slice("--model=".length);
+        words = words.slice(1);
+      }
+      if (model !== null && !["sonnet", "haiku", "opus", "fable"].includes(model)) throw new CliError("--model must be sonnet, haiku, opus or fable");
+      const text = words.length === 0 ? await readStdin("job text") : await textArg(words, "job text");
+      if (!text.trim()) throw new CliError('usage: crew bg [--model sonnet|haiku|opus|fable] "<what to do>" (or the text on stdin)');
+      return call("bg", { text, ...(model ? { model } : {}) });
+    }
+    case "agenda":
+      return agenda(rest);
+    case "sleep": {
+      const mode = rest[0];
+      if (rest.length !== 1 || (mode !== "on" && mode !== "off")) throw new CliError("usage: crew sleep on|off");
+      return call("sleep", { on: mode === "on" });
     }
     default:
       throw new CliError(`unknown command ${command} (crew --help)`);
+  }
+}
+
+async function agenda(args: string[]): Promise<string> {
+  const [action, ...rest] = args;
+  switch (action) {
+    case "add": {
+      const parsed = parse(rest, ["task"]);
+      if (parsed.positional.length === 0) throw new CliError("usage: crew agenda add [--task <slug>] <text>|-");
+      return call("agenda/add", { text: await textArg(parsed.positional, "text"), task: flag(parsed, "task") ?? null });
+    }
+    case "done":
+      if (rest.length === 0) throw new CliError("usage: crew agenda done <id> [<id>…]");
+      return call("agenda/done", { ids: rest });
+    case "list":
+      return call("agenda/list", {});
+    default:
+      throw new CliError("usage: crew agenda add|done|list (crew --help)");
   }
 }
 

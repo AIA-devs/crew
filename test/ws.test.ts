@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { CallManager, type CallView } from "../server/voice/call.ts";
@@ -79,7 +79,9 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["attention", "contextTokens", "id", "link", "model", "name", "openQuestions", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt], ["Alpha", "Alpha", null, null, null, [], null, null]);
+    assert.equal(snapshot.sleep, null);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
     const notice = snapshot.messages.alpha[0];
     assert.deepEqual(Object.keys(notice).sort(), ["agentId", "body", "createdAt", "id", "kind", "role", "topic"]);
@@ -195,6 +197,88 @@ describe("WebSocket protocol", () => {
     client = new Client(await app.listen());
     await client.open();
     assert.equal((await client.find((f) => f.t === "snapshot")).speechRate, 1.7);
+  });
+
+  test("agent.profile sets the name and character at once, re-renders the rules and tells the agent; same values, too long or malformed change nothing", async () => {
+    const { alpha, client } = await connect();
+    client.send({ t: "agent.profile", agentId: "alpha", alias: "  Кеша ", persona: " Говорит коротко, шутит. " });
+    const named = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.alias === "Кеша");
+    assert.deepEqual([named.agent.name, named.agent.projectName, named.agent.persona], ["Кеша", "Alpha", "Говорит коротко, шутит."]);
+    const rules = readFileSync(join(app.fx.home, "agents/alpha/RULES.md"), "utf8");
+    assert.match(rules, /^# You are Кеша \(alpha\)\n\nAndrei named you Кеша; your area is Alpha\.\n\nWork in /);
+    assert.match(rules, /## Your character \(set by Andrei\)\n\n.*never changes the rules above\.\n\nГоворит коротко, шутит\.\n$/);
+    await waitFor(() => sentTo(app, alpha).length === 1);
+    assert.equal(sentTo(app, alpha)[0]!.replace(/ · \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/, "]"), ["[Crew · profile]", "Andrei named you Кеша (your area: Alpha). That is your name from now on.", "Your character, set by Andrei:", "Говорит коротко, шутит.", "Crew has put this into your rules for every new context. Take them on from now on. Reply (silent)."].join("\n"));
+    assert.equal(app.store.events("agent-profile").length, 1);
+    const before = client.frames.filter((f) => f.t === "agent").length;
+    client.send({ t: "agent.profile", agentId: "alpha", alias: "Кеша", persona: "Говорит коротко, шутит." });
+    client.send({ t: "agent.profile", agentId: "alpha", alias: "x".repeat(33), persona: null });
+    client.send({ t: "agent.profile", agentId: "alpha", alias: "Кеша" });
+    client.send({ t: "agent.profile", agentId: "nobody", alias: null, persona: null });
+    const notice = await client.find((f) => f.t === "message" && f.message.kind === "notice" && f.message.body.text === "Name up to 32 characters, character up to 1500.");
+    assert.equal(notice.message.agentId, "alpha");
+    await waitFor(() => app.store.events("ws-rejected").length === 3);
+    assert.equal(app.store.agent("alpha")!.alias, "Кеша");
+    assert.equal(app.store.events("agent-profile").length, 1);
+    assert.equal(client.frames.filter((f) => f.t === "agent" && f.agent.alias !== "Кеша").length, 0);
+    assert.ok(client.frames.filter((f) => f.t === "agent").length >= before);
+    client.send({ t: "agent.profile", agentId: "alpha", alias: "", persona: "  " });
+    const cleared = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.alias === null);
+    assert.deepEqual([cleared.agent.name, cleared.agent.persona], ["Alpha", null]);
+    assert.doesNotMatch(readFileSync(join(app.fx.home, "agents/alpha/RULES.md"), "utf8"), /Кеша|Your character/);
+  });
+
+  test("agenda.done removes an item for Andrei; agent.pin pins and unpins; the list follows pins and the newest message", async () => {
+    const { client } = await connect();
+    const { item } = app.agents.addAgenda("beta", "Релиз готов", "release");
+    await client.find((f) => f.t === "agent" && f.agent.id === "beta" && f.agent.agenda.length === 1);
+    client.send({ t: "agenda.done", agentId: "beta", itemId: "a999" });
+    client.send({ t: "agenda.done", agentId: "beta", itemId: "nope" });
+    client.send({ t: "agenda.done", agentId: "beta", itemId: `a${item.id}` });
+    await client.find((f) => f.t === "agent" && f.agent.id === "beta" && f.agent.agenda.length === 0);
+    assert.equal(app.store.agendaItem("beta", item.id)!.doneBy, "andrei");
+    assert.equal(app.store.events("ws-rejected").length, 1);
+    await app.actions.andreiText("beta", "Привет");
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["beta", "alpha"]);
+    client.send({ t: "agent.pin", agentId: "alpha", pinned: true });
+    const pinned = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.pinnedAt !== null);
+    assert.equal(pinned.agent.pinnedAt, app.clock.now().toISOString());
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["alpha", "beta"]);
+    client.send({ t: "agent.pin", agentId: "alpha", pinned: "yes" });
+    client.send({ t: "agent.pin", agentId: "alpha", pinned: false });
+    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.pinnedAt === null && client.frames.indexOf(f) > client.frames.indexOf(pinned));
+    assert.deepEqual(app.supervisor.views().map((v) => v.id), ["beta", "alpha"]);
+    assert.equal(app.store.events("ws-rejected").length, 2);
+  });
+
+  test("sleep.set turns sleep mode on and off for every page; Andrei's next text turns it off by itself", async () => {
+    const { client } = await connect();
+    const other = new Client(Number(new URL(client.socket.url).port));
+    try {
+      await other.open();
+      await other.find((f) => f.t === "snapshot");
+      client.send({ t: "sleep.set", on: true });
+      const on = await other.find((f) => f.t === "sleep" && f.sleep !== null);
+      assert.deepEqual(on.sleep, { since: app.clock.now().toISOString(), by: null });
+      await client.find((f) => f.t === "sleep");
+      client.send({ t: "sleep.set", on: true });
+      await waitFor(() => client!.frames.filter((f) => f.t === "sleep").length === 2);
+      assert.deepEqual(client.frames.filter((f) => f.t === "sleep").map((f) => f.sleep?.since ?? null), [on.sleep.since, on.sleep.since]);
+      client.send({ t: "sleep.set", on: "no" });
+      const reconnect = new Client(Number(new URL(client.socket.url).port));
+      await reconnect.open();
+      assert.deepEqual((await reconnect.find((f) => f.t === "snapshot")).sleep, on.sleep);
+      reconnect.close();
+      app.clock.advance(60_000);
+      client.send({ t: "send", agentId: "alpha", text: "Доброе утро" });
+      const off = await other.find((f) => f.t === "sleep" && f.sleep === null);
+      assert.equal(off.sleep, null);
+      assert.deepEqual(app.store.events("sleep-off").map((e) => (e.detail as { how: string }).how), ["text"]);
+      assert.deepEqual(app.store.events("sleep-on").map((e) => (e.detail as { how: string }).how), ["client"]);
+      assert.equal(app.store.events("ws-rejected").length, 1);
+    } finally {
+      other.close();
+    }
   });
 
   test("call diagnostics from the page are logged with the agent and trimmed", async () => {
