@@ -5,6 +5,7 @@ import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type ClientState, fresh, type Looker } from "./push/policy.ts";
 import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
+import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
@@ -29,6 +30,7 @@ export type ApiDeps = {
   push: Push;
   clients(): ClientState[];
   sleep?: Sleep;
+  schedules?: Scheduler;
 };
 
 type Body = Record<string, unknown>;
@@ -230,6 +232,32 @@ export class Api {
         const lines = items.map((item) => `a${item.id} · ${item.task ?? "-"} · ${item.text} · since ${deps.agents.stamp(new Date(item.createdAt))}`);
         return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items: items.map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt })) };
       },
+      "later/add": (agentId, body) => {
+        const result = this.scheduler().addReminder(agentId, { at: body.at ? str(body.at) : null, every: body.every ? str(body.every) : null, until: body.until ? str(body.until) : null, task: body.task ? str(body.task) : null, text: str(body.text) });
+        return { text: result.text, id: `r${result.row.id}`, existed: result.existed, nextAt: result.row.nextAt };
+      },
+      "watch/add": (agentId, body) => {
+        const result = this.scheduler().addWatch(agentId, { check: str(body.check), every: body.every ? str(body.every) : null, for: body.for ? str(body.for) : null, task: body.task ? str(body.task) : null, text: str(body.text) });
+        return { text: result.text, id: `w${result.row.id}`, existed: result.existed, until: result.row.untilAt };
+      },
+      "later/list": (agentId) => this.scheduleList(agentId, "reminder"),
+      "watch/list": (agentId) => this.scheduleList(agentId, "watch"),
+      "schedule/cancel": (agentId, body) => {
+        const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((id) => str(id).trim()).filter(Boolean);
+        if (ids.length === 0) throw new UserError("usage: crew later cancel <id> [<id>…] (r12 for a reminder, w3 for a watcher)");
+        const lines: string[] = [];
+        let known = 0;
+        for (const id of ids) {
+          const outcome = this.scheduler().cancel(agentId, id, "agent");
+          if (outcome === "unknown") lines.push(`no reminder or watcher ${id} on your list (crew later list, crew watch list)`);
+          else {
+            known += 1;
+            lines.push(outcome === "done" ? `${id} cancelled` : `${id} was already closed`);
+          }
+        }
+        if (known === 0) throw new UserError(lines.join("\n"), 404);
+        return { text: lines.join("\n") };
+      },
       sleep: (agentId, body) => {
         if (!deps.sleep) throw new UserError("sleep mode is not available", 503);
         if (typeof body.on !== "boolean") throw new UserError("usage: crew sleep on|off");
@@ -276,6 +304,18 @@ export class Api {
     };
   }
 
+  private scheduler(): Scheduler {
+    if (!this.deps.schedules) throw new UserError("reminders are not available", 503);
+    return this.deps.schedules;
+  }
+
+  private scheduleList(agentId: string, kind: "reminder" | "watch"): Result {
+    const scheduler = this.scheduler();
+    const rows = orderSchedules(this.deps.store.schedules(agentId)).filter((row) => row.kind === kind);
+    const lines = rows.map((row) => (row.check ? `${scheduler.line(row)}\n    check: ${row.check}` : scheduler.line(row)));
+    return { text: lines.length > 0 ? lines.join("\n") : "(none)", items: rows.map((row) => itemId(row)) };
+  }
+
   private startReply(started: StartResult): Result {
     const text = `${started.threadId} starting${started.background ? ` «${started.title}»` : ""}`;
     return { text, threadId: started.threadId, title: started.title, branch: started.branch, base: started.base, background: started.background };
@@ -315,6 +355,7 @@ export class Api {
           ? `checkpoint in progress (${row.reset_reason ?? "context size"})`
           : "none pending";
     const agenda = deps.store.agenda(agentId);
+    const schedules = deps.schedules?.lines(agentId) ?? [];
     const sleep = deps.sleep?.state() ?? null;
     const lines = [
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
@@ -327,10 +368,12 @@ export class Api {
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
       `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
+      `Reminders and watchers: ${schedules.length}`,
+      ...schedules.map((line) => `  ${line}`),
       `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
     ];
-    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), sleep };
+    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), schedules: orderSchedules(deps.store.schedules(agentId)).map((row) => itemId(row)), sleep };
   }
 
   async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {

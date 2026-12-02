@@ -5,6 +5,7 @@ import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
+import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
@@ -41,6 +42,7 @@ export type AgentView = {
   persona: string | null;
   activity: AgentActivity | null;
   agenda: AgendaItem[];
+  schedules: ScheduleItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
@@ -794,20 +796,25 @@ export class Supervisor {
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
     let activity: AgentActivity | null = null;
+    let ownBusy = false;
     if (row.current_thread_id) {
       try {
         const latest = this.deps.t3.latestRun(row.current_thread_id);
         const running = latest !== null && !isTerminal(latest.status);
-        agentWorking = running || this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        const inflight = this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        agentWorking = running || inflight;
         if (running) {
           const item = this.deps.t3.latestTurnItem(latest.runId);
           activity = item && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status) ? null : { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
         }
+        ownBusy = (running ? activity !== null : inflight) && this.blockedRequests(agentId) === 0;
       } catch {}
     }
     let status: AgentStatus;
     const ringing = call?.status === "ringing" ? 1 : 0;
-    if (openQuestions > 0 || ringing > 0 || missedUnseen > 0 || blocked > 0) status = "waiting-for-you";
+    if (ringing > 0) status = "waiting-for-you";
+    else if (ownBusy) status = "working";
+    else if (openQuestions > 0 || missedUnseen > 0 || blocked > 0) status = "waiting-for-you";
     else if (agentWorking || subWorking) status = "working";
     else if (this.deps.agents.refreshing.has(agentId)) status = "refreshing";
     else if (!row.current_thread_id && this.deps.agents.refreshFailing(agentId)) status = "error";
@@ -830,6 +837,7 @@ export class Supervisor {
       persona: row.persona ?? null,
       activity,
       agenda: store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
+      schedules: scheduleViews(store, agentId),
       pinnedAt: row.pinned_at ?? null,
       lastMessageAt: store.lastMessageAt(agentId),
       deliveredUpTo: row.delivered_up_to ?? null,

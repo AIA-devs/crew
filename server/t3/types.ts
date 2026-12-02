@@ -127,7 +127,7 @@ export interface T3 {
   prewarmSend?(threadId: string): void;
   dropWarmSend?(threadId?: string): void;
   health(): T3Health;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 export class T3ReadError extends Error {}

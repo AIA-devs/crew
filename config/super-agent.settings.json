@@ -42,6 +42,7 @@
       "CronCreate",
       "CronDelete",
       "CronList",
+      "mcp__t3-code__schedule_task",
       "PushNotification",
       "SendToProject",
       "SendToProjectContext"

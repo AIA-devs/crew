@@ -20,6 +20,21 @@ export type AgentActivity = { kind: ActivityKind; at: string };
 
 export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
 
+export type ScheduleItem = {
+  id: string;
+  kind: "reminder" | "watch";
+  text: string;
+  task: string | null;
+  createdAt: string;
+  nextAt: string | null;
+  repeat: string | null;
+  every: number | null;
+  until: string | null;
+  check: string | null;
+  lastCheckAt: string | null;
+  failing: boolean;
+};
+
 export type AgentView = {
   id: string;
   name: string;
@@ -38,6 +53,7 @@ export type AgentView = {
   persona?: string | null;
   activity?: AgentActivity | null;
   agenda?: AgendaItem[];
+  schedules?: ScheduleItem[];
   pinnedAt?: string | null;
   lastMessageAt?: string | null;
   deliveredUpTo?: number | null;
@@ -171,6 +187,7 @@ export type ClientFrame =
   | { t: "secret.answer"; agentId: string; messageId: number; answer: "save" | "decline"; secret?: string; nonce: string }
   | { t: "agent.profile"; agentId: string; alias: string | null; persona: string | null }
   | { t: "agenda.done"; agentId: string; itemId: string }
+  | { t: "schedule.cancel"; agentId: string; itemId: string }
   | { t: "agent.pin"; agentId: string; pinned: boolean }
   | { t: "sleep.set"; on: boolean }
   | { t: "pong" };
