@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import type { FileRow, Store } from "./store.ts";
+import type { FileRow, Store, TranscriptInfo } from "./store.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
 export const ATTACH_MAX = 10;
 export const UNUSED_FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -13,7 +14,7 @@ export const NATIVE_IMAGE_MAX_SIDE = 2000;
 const NAME_MAX = 120;
 const NAME_MAX_BYTES = 200;
 
-export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: TranscriptInfo };
 export type AttachedFile = Attachment & { path: string };
 
 const EXTENSION_TYPES: Record<string, string> = {
@@ -32,7 +33,26 @@ const EXTENSION_TYPES: Record<string, string> = {
   ".zip": "application/zip",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
+  ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".aac": "audio/aac",
+  ".caf": "audio/x-caf",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".flac": "audio/flac",
+  ".amr": "audio/amr",
+  ".aif": "audio/aiff",
+  ".aiff": "audio/aiff",
+  ".weba": "audio/webm",
 };
+
+const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([".m4a", ".mp3", ".wav", ".aac", ".caf", ".ogg", ".oga", ".opus", ".flac", ".amr", ".aif", ".aiff", ".weba"]);
+
+export function isAudio(mime: string | null | undefined, name: string): boolean {
+  return (mime ?? "").trim().toLowerCase().startsWith("audio/") || AUDIO_EXTENSIONS.has(extname(name).toLowerCase());
+}
 
 const TYPE_EXTENSIONS: Record<string, string> = {
   "image/png": ".png",
@@ -146,7 +166,99 @@ export function safeName(raw: string, mime: string): string {
 }
 
 export function toAttachment(row: FileRow): Attachment {
-  return { id: row.id, name: row.name, mime: row.mime, size: row.size, ...(row.width && row.height ? { width: row.width, height: row.height } : {}) };
+  return {
+    id: row.id,
+    name: row.name,
+    mime: row.mime,
+    size: row.size,
+    ...(row.width && row.height ? { width: row.width, height: row.height } : {}),
+    ...(row.duration !== null && row.duration > 0 ? { duration: Math.round(row.duration * 10) / 10 } : {}),
+    ...(row.transcript ? { transcript: row.transcript } : {}),
+  };
+}
+
+function readAt(fd: number, at: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  const read = readSync(fd, buffer, 0, length, at);
+  return buffer.subarray(0, read);
+}
+
+function mp4Duration(fd: number, size: number): number | null {
+  let at = 0;
+  let end = size;
+  let depth = 0;
+  while (at + 8 <= end) {
+    const head = readAt(fd, at, 16);
+    if (head.length < 8) return null;
+    let length = head.readUInt32BE(0);
+    const type = head.toString("latin1", 4, 8);
+    let body = 8;
+    if (length === 1) {
+      if (head.length < 16) return null;
+      length = Number(head.readBigUInt64BE(8));
+      body = 16;
+    } else if (length === 0) {
+      length = end - at;
+    }
+    if (length < body || at + length > end) return null;
+    if (type === "moov" && depth === 0) {
+      end = at + length;
+      at += body;
+      depth = 1;
+      continue;
+    }
+    if (type === "mvhd" && depth === 1) {
+      const box = readAt(fd, at + body, 32);
+      if (box.length < 20) return null;
+      const version = box[0];
+      const scale = version === 1 ? box.readUInt32BE(20) : box.readUInt32BE(12);
+      const units = version === 1 ? (box.length >= 32 ? Number(box.readBigUInt64BE(24)) : 0) : box.readUInt32BE(16);
+      return scale > 0 && units > 0 ? units / scale : null;
+    }
+    at += length;
+  }
+  return null;
+}
+
+function wavDuration(fd: number, size: number): number | null {
+  let at = 12;
+  let byteRate = 0;
+  while (at + 8 <= size) {
+    const head = readAt(fd, at, 8);
+    if (head.length < 8) return null;
+    const id = head.toString("latin1", 0, 4);
+    const length = head.readUInt32LE(4);
+    if (id === "fmt ") {
+      const fmt = readAt(fd, at + 8, 16);
+      if (fmt.length >= 12) byteRate = fmt.readUInt32LE(8);
+    } else if (id === "data") {
+      const bytes = Math.min(length, size - at - 8);
+      return byteRate > 0 && bytes > 0 ? bytes / byteRate : null;
+    }
+    at += 8 + length + (length % 2);
+  }
+  return null;
+}
+
+export function audioDuration(path: string): number | null {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const head = readAt(fd, 0, 12);
+    if (head.length < 12) return null;
+    if (head.toString("latin1", 4, 8) === "ftyp") return mp4Duration(fd, size);
+    if (head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WAVE") return wavDuration(fd, size);
+    return null;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function isAttachmentList(value: unknown): value is Attachment[] {
@@ -204,6 +316,49 @@ export class Files {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(folder, name), bytes, { mode: 0o600 });
     return toAttachment(this.store.addFile({ id, agentId, name, mime, size: bytes.length, width: image?.width ?? null, height: image?.height ?? null }));
+  }
+
+  async saveStream(agentId: string, rawName: string, rawMime: string | null, body: AsyncIterable<Buffer>, max: number): Promise<Attachment | "too-large" | "empty"> {
+    const mime = normalizeMime(rawMime, rawName);
+    const name = safeName(rawName, mime);
+    const id = `f${randomBytes(10).toString("hex")}`;
+    const folder = join(this.dir, id);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const part = join(folder, ".upload");
+    const out = createWriteStream(part, { mode: 0o600 });
+    let size = 0;
+    let outcome: "ok" | "too-large" = "ok";
+    try {
+      for await (const chunk of body) {
+        size += chunk.length;
+        if (size > max) outcome = "too-large";
+        if (outcome !== "ok") continue;
+        if (!out.write(chunk)) await new Promise<void>((resolve) => out.once("drain", () => resolve()));
+      }
+      await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())));
+    } catch (error) {
+      out.destroy();
+      rmSync(folder, { recursive: true, force: true });
+      throw error;
+    }
+    if (outcome !== "ok" || size === 0) {
+      rmSync(folder, { recursive: true, force: true });
+      return outcome === "ok" ? "empty" : outcome;
+    }
+    const path = join(folder, name);
+    renameSync(part, path);
+    const duration = isAudio(mime, name) ? audioDuration(path) : null;
+    return toAttachment(this.store.addFile({ id, agentId, name, mime, size, width: null, height: null, duration }));
+  }
+
+  saveText(agentId: string, rawName: string, text: string, messageId: number | null): FileRow {
+    const name = safeName(rawName, "text/plain");
+    const id = `f${randomBytes(10).toString("hex")}`;
+    const folder = join(this.dir, id);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const bytes = Buffer.from(text, "utf8");
+    writeFileSync(join(folder, name), bytes, { mode: 0o600 });
+    return this.store.addFile({ id, agentId, name, mime: "text/plain", size: bytes.length, width: null, height: null, messageId });
   }
 
   get(id: string): FileRow | null {

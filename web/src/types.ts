@@ -71,7 +71,8 @@ export type CallView = {
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
 
-export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+export type TranscriptInfo = { state: "pending" | "done" | "failed" | "skipped"; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: TranscriptInfo };
 
 export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef; attachments?: Attachment[] };
 

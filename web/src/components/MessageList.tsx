@@ -1,5 +1,5 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { attachmentsOf, fileUrl, isInlineImage, sizeLabel } from "../attachments.ts";
+import { attachmentsOf, durationLabel, fileUrl, isAudio, isInlineImage, sizeLabel } from "../attachments.ts";
 import type { Session } from "../callSession.ts";
 import { callFromBody, type Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
@@ -11,7 +11,7 @@ import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, Rep
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { ActivityTag, activityOf } from "./Activity.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { AlertIcon, ChevronDownIcon, FileIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
+import { AlertIcon, ChevronDownIcon, FileIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon, WaveIcon } from "./icons.tsx";
 import { openImage } from "./Lightbox.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
@@ -223,17 +223,57 @@ export function Attachments({ list }: { list: Attachment[] }) {
           ))}
         </div>
       )}
-      {files.map((a) => (
-        <a key={a.id} className="att-file" href={fileUrl(a.id)} target="_blank" rel="noopener noreferrer" data-attachment={a.id} title={a.name}>
-          <span className="att-file-icon" aria-hidden="true">
-            <FileIcon size={18} />
-          </span>
-          <span className="att-file-text">
-            <span className="att-file-name">{a.name}</span>
-            <span className="att-file-size">{sizeLabel(a.size)}</span>
-          </span>
+      {files.map((a) =>
+        isAudio(a) ? (
+          <AudioFile key={a.id} a={a} />
+        ) : (
+          <a key={a.id} className="att-file" href={fileUrl(a.id)} target="_blank" rel="noopener noreferrer" data-attachment={a.id} title={a.name}>
+            <span className="att-file-icon" aria-hidden="true">
+              <FileIcon size={18} />
+            </span>
+            <span className="att-file-text">
+              <span className="att-file-name">{a.name}</span>
+              <span className="att-file-size">{sizeLabel(a.size)}</span>
+            </span>
+          </a>
+        ),
+      )}
+    </div>
+  );
+}
+
+function AudioFile({ a }: { a: Attachment }) {
+  const t = a.transcript;
+  const facts = [a.duration ? durationLabel(a.duration) : null, sizeLabel(a.size)].filter(Boolean).join(" · ");
+  return (
+    <div className="att-file att-audio" data-attachment={a.id} data-transcript={t?.state ?? "none"} title={a.name}>
+      <a className="att-file-icon" href={fileUrl(a.id)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${a.name}`}>
+        <WaveIcon size={18} />
+      </a>
+      <span className="att-file-text">
+        <a className="att-file-name" href={fileUrl(a.id)} target="_blank" rel="noopener noreferrer">
+          {a.name}
         </a>
-      ))}
+        <span className="att-file-size">{facts}</span>
+        {t?.state === "pending" && (
+          <span className="att-transcript is-pending" role="status">
+            <span className="att-spinner" aria-hidden="true" />
+            Transcribing…
+          </span>
+        )}
+        {t?.state === "done" && t.id && (
+          <a className="att-transcript is-done" href={fileUrl(t.id)} target="_blank" rel="noopener noreferrer">
+            <FileIcon size={12} strokeWidth={2} />
+            Transcript{typeof t.words === "number" ? ` · ${t.words.toLocaleString("en-US")} words` : ""}
+          </a>
+        )}
+        {(t?.state === "failed" || t?.state === "skipped") && (
+          <span className="att-transcript is-failed">
+            <AlertIcon size={12} strokeWidth={2} />
+            {t.error || "Transcription failed."}
+          </span>
+        )}
+      </span>
     </div>
   );
 }
