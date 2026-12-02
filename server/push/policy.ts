@@ -138,7 +138,7 @@ export function suppressors(plan: PushPlan, clients: Iterable<ClientState>, now:
   if (plan.type !== "alert" || !plan.suppressible) return [];
   const found: Looker[] = [];
   for (const client of clients) {
-    if (!client.presence?.visible || !fresh(client, now)) continue;
+    if (!client.presence?.visible || client.presence.agentId !== plan.agentId || !fresh(client, now)) continue;
     found.push({ kind: client.kind, agentId: client.presence.agentId, ageMs: Math.max(0, now - client.heardAt) });
   }
   return found;
