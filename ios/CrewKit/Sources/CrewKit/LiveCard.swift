@@ -133,7 +133,11 @@ public struct CardLayout: Hashable, Sendable {
     public enum Style: Hashable, Sendable {
         case row
         case grid
+        case tight
         case stack
+
+        public var isGrid: Bool { self == .grid || self == .tight }
+        public var labelLines: Int { self == .grid ? 2 : 1 }
     }
 
     public static let otherAnswer = "Other answer…"
@@ -142,21 +146,31 @@ public struct CardLayout: Hashable, Sendable {
     public var style: Style
     public var shown: Int
     public var questionLines: Int
+    public var chip: Bool
 
-    public init(style: Style, shown: Int, questionLines: Int) {
+    public init(style: Style, shown: Int, questionLines: Int, chip: Bool = true) {
         self.style = style
         self.shown = shown
         self.questionLines = questionLines
+        self.chip = chip
     }
 
     public static func candidates(for count: Int) -> [CardLayout] {
-        stride(from: max(count, 1), through: 1, by: -1).flatMap { (shown: Int) -> [CardLayout] in
-            [
+        let total: Int = max(count, 1)
+        return stride(from: total, through: 1, by: -1).flatMap { (shown: Int) -> [CardLayout] in
+            let styled: [CardLayout] = [
                 CardLayout(style: .row, shown: shown, questionLines: 2),
                 CardLayout(style: .grid, shown: shown, questionLines: 2),
                 CardLayout(style: .grid, shown: shown, questionLines: 1),
+                CardLayout(style: .tight, shown: shown, questionLines: 2),
+                CardLayout(style: .tight, shown: shown, questionLines: 1),
                 CardLayout(style: .stack, shown: shown, questionLines: 2),
                 CardLayout(style: .stack, shown: shown, questionLines: 1),
+            ]
+            guard shown == total, total > 1 else { return styled }
+            return styled + [
+                CardLayout(style: .grid, shown: shown, questionLines: 1, chip: false),
+                CardLayout(style: .tight, shown: shown, questionLines: 1, chip: false),
             ]
         }
     }
@@ -173,17 +187,19 @@ public struct CardLayout: Hashable, Sendable {
 
     public func rows(_ choices: [CardChoice]) -> [[CardCell]] {
         let picked: [CardChoice] = CardLayout.pick(choices, count: shown)
-        let chip: CardCell = .chip(picked.count < choices.count ? CardLayout.more : CardLayout.otherAnswer)
-        let cells: [CardCell] = picked.map { CardCell.choice($0) } + [chip]
+        let hidden: Bool = picked.count < choices.count
+        let chip: CardCell = .chip(hidden ? CardLayout.more : CardLayout.otherAnswer)
+        let chips: [CardCell] = self.chip || hidden ? [chip] : []
+        let cells: [CardCell] = picked.map { CardCell.choice($0) } + chips
         switch style {
         case .row:
             return [cells]
-        case .grid:
+        case .grid, .tight:
             return stride(from: 0, to: cells.count, by: 2).map { Array(cells[$0..<min($0 + 2, cells.count)]) }
         case .stack:
             var rows: [[CardCell]] = picked.map { [CardCell.choice($0)] }
-            guard !rows.isEmpty else { return [[chip]] }
-            rows[rows.count - 1].append(chip)
+            guard !rows.isEmpty else { return [chips] }
+            rows[rows.count - 1].append(contentsOf: chips)
             return rows
         }
     }

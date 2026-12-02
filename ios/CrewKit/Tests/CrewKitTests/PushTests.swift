@@ -316,18 +316,24 @@ final class PushTests: XCTestCase {
 
     func testCardLayoutTriesEveryChoiceFirstThenFewer() {
         let three = CardLayout.candidates(for: 3)
-        XCTAssertEqual(three.count, 15)
-        XCTAssertEqual(Array(three.prefix(6)), [
+        XCTAssertEqual(three.count, 23)
+        XCTAssertEqual(Array(three.prefix(10)), [
             CardLayout(style: .row, shown: 3, questionLines: 2),
             CardLayout(style: .grid, shown: 3, questionLines: 2),
             CardLayout(style: .grid, shown: 3, questionLines: 1),
+            CardLayout(style: .tight, shown: 3, questionLines: 2),
+            CardLayout(style: .tight, shown: 3, questionLines: 1),
             CardLayout(style: .stack, shown: 3, questionLines: 2),
             CardLayout(style: .stack, shown: 3, questionLines: 1),
+            CardLayout(style: .grid, shown: 3, questionLines: 1, chip: false),
+            CardLayout(style: .tight, shown: 3, questionLines: 1, chip: false),
             CardLayout(style: .row, shown: 2, questionLines: 2),
         ])
+        XCTAssertFalse(three.dropFirst(9).contains { !$0.chip })
         XCTAssertEqual(three.last, CardLayout(style: .stack, shown: 1, questionLines: 1))
         XCTAssertEqual(CardLayout.candidates(for: 0), CardLayout.candidates(for: 1))
-        XCTAssertEqual(CardLayout.candidates(for: 1).map(\.shown), [1, 1, 1, 1, 1])
+        XCTAssertEqual(CardLayout.candidates(for: 1).map(\.shown), [1, 1, 1, 1, 1, 1, 1])
+        XCTAssertTrue(CardLayout.candidates(for: 1).allSatisfy(\.chip))
     }
 
     func testCardLayoutRowsEndWithTheChip() {
@@ -342,6 +348,14 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(CardLayout(style: .stack, shown: 2, questionLines: 1).rows(choices), [[cells[0]], [cells[1], more]])
         XCTAssertEqual(CardLayout(style: .stack, shown: 3, questionLines: 2).rows(choices), [[cells[0]], [cells[1]], [cells[2], other]])
         XCTAssertEqual(CardLayout(style: .row, shown: 1, questionLines: 2).rows(choices), [[cells[0], more]])
+        XCTAssertEqual(CardLayout(style: .tight, shown: 3, questionLines: 1).rows(choices), [[cells[0], cells[1]], [cells[2], other]])
+        XCTAssertEqual(CardLayout(style: .tight, shown: 3, questionLines: 1, chip: false).rows(choices), [[cells[0], cells[1]], [cells[2]]])
+        XCTAssertEqual(CardLayout(style: .grid, shown: 2, questionLines: 1, chip: false).rows(choices), [[cells[0], cells[1]], [more]])
+        XCTAssertEqual(CardLayout(style: .stack, shown: 3, questionLines: 1, chip: false).rows(choices), [[cells[0]], [cells[1]], [cells[2]]])
+        XCTAssertEqual(CardLayout.Style.grid.labelLines, 2)
+        XCTAssertEqual(CardLayout.Style.tight.labelLines, 1)
+        XCTAssertTrue(CardLayout.Style.tight.isGrid)
+        XCTAssertFalse(CardLayout.Style.stack.isGrid)
     }
 
     func testCardLayoutKeepsTheRecommendedChoiceWhenSomeAreHidden() {

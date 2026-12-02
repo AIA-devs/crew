@@ -198,11 +198,11 @@ struct CardRow: View {
     let button: CGFloat
 
     var body: some View {
-        HStack(spacing: style == .grid ? CardMetrics.gap : Spacing.s) {
+        HStack(spacing: style.isGrid ? CardMetrics.gap : Spacing.s) {
             ForEach(cells.indices, id: \.self) { (index: Int) in
                 CardCellView(question: question, cell: cells[index], style: style, button: button)
             }
-            if style == .grid && cells.count == 1 {
+            if style.isGrid && cells.count == 1 {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: 1)
             }
@@ -221,15 +221,15 @@ struct CardCellView: View {
         switch cell {
         case .choice(let choice):
             Button(intent: AnswerCardIntent(answer: question.answer(choice.value))) {
-                CardCellLabel(text: choice.label, look: choice.recommended ? .primary : .muted, lines: style == .grid ? 2 : 1, small: style == .grid, height: button)
+                CardCellLabel(text: choice.label, look: choice.recommended ? .primary : .muted, lines: style.labelLines, small: style.isGrid, height: button)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityLabel(Text(verbatim: choice.recommended ? "Recommended: " + choice.label : choice.label))
         case .chip(let text):
-            CardCellLabel(text: text, look: .chip, lines: 1, small: style == .grid, height: button)
-                .frame(maxWidth: style == .grid ? .infinity : nil, maxHeight: .infinity)
-                .fixedSize(horizontal: style != .grid, vertical: false)
+            CardCellLabel(text: text, look: .chip, lines: 1, small: style.isGrid, height: button)
+                .frame(maxWidth: style.isGrid ? .infinity : nil, maxHeight: .infinity)
+                .fixedSize(horizontal: !style.isGrid, vertical: false)
         }
     }
 }
