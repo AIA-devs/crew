@@ -37,6 +37,7 @@ const DENIED_NAMES = [
   /[._-]tokens?$/i,
   /^service[-_]account.*\.json$/i,
   /^auth\.json$/i,
+  /^[^.]*(credential|secret|token)[^.]*$/i,
 ];
 const SAFE_DOTFILES = /^\.(gitignore|gitattributes|gitmodules|editorconfig|dockerignore|npmignore|prettierrc.*|eslintrc.*|nvmrc|node-version|tool-versions|env\.(example|sample|template))$/;
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[rn])*(?:[A-Za-z0-9+/]|$)/;

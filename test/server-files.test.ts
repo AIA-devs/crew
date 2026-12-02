@@ -397,8 +397,14 @@ describe("server files", () => {
       "service-account-prod.json",
       "service_account.json",
       "auth.json",
+      "aws-credentials",
+      "mysecret",
+      "SecretKey",
+      "api_token_prod",
+      "slack-token-backup",
+      "Credential_store",
     ];
-    const allowed = ["tokens.ts", "secret-cards.md", "SecretCard.tsx", "keys.ts", "credentials-guide.md", "token-usage.md", "tokenizer.ts", "design-tokens.css", "secretary.txt", "keyboard.ts", "monkey.json", "environment.ts", "auth.json.md", "service-account.md", "keystore-notes.md", "credentials.md", "token.ts"];
+    const allowed = ["Makefile", "README", "LICENSE", "tokens.ts", "secret-cards.md", "SecretCard.tsx", "keys.ts", "credentials-guide.md", "token-usage.md", "tokenizer.ts", "design-tokens.css", "secretary.txt", "keyboard.ts", "monkey.json", "environment.ts", "auth.json.md", "service-account.md", "keystore-notes.md", "credentials.md", "token.ts"];
     for (const folder of ["project", "notes"]) {
       assert.deepEqual(
         denied.map((name) => [name, checkPath(policy, join(home, folder, name))]),
