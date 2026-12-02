@@ -256,6 +256,26 @@ test("a dictation app's paste lands in the field with the focus even when the br
   expect((await frames(request)).filter((f) => f.t === "diag")).toEqual([]);
 });
 
+test("after a long paste the message box scrolls to the caret at the end of the text", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, "#/heartbit");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  const caretInView = () =>
+    input.evaluate((el: HTMLTextAreaElement) => el.selectionEnd === el.value.length && el.scrollHeight > el.clientHeight && el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+  const long = Array.from({ length: 30 }, (_, i) => `Строка ${i + 1} продиктованного текста`).join("\n");
+  await input.click();
+  await page.evaluate((text) => navigator.clipboard.writeText(text), long);
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(input).toHaveValue(long);
+  await expect.poll(caretInView).toBe(true);
+
+  await input.fill("");
+  await input.focus();
+  await droppedPaste(page, long, "focus");
+  await expect(input).toHaveValue(long);
+  await expect.poll(caretInView).toBe(true);
+});
+
 test("a double click on a message makes it the reply target; the sent message quotes it and the quote leads back to it", async ({ page, request }) => {
   await fill(request, "heartbit", 25);
   await open(page, "#/heartbit");
@@ -271,8 +291,12 @@ test("a double click on a message makes it the reply target; the sent message qu
   await input.press("Escape");
   await expect(bar).toHaveCount(0);
 
-  await original.locator(".bubble").dblclick();
+  const row = await original.boundingBox();
+  const bubble = await original.locator(".bubble").boundingBox();
+  expect(row && bubble && row.x + row.width - (bubble.x + bubble.width) > 40).toBe(true);
+  await original.dblclick({ position: { x: row!.width - 12, y: row!.height / 2 } });
   await expect(bar).toBeVisible();
+  await expect(bar).toContainText("Отчёт 3 Подробности по пункту 3.");
   await shot(page, "reply-composer");
   await input.fill("Почему третий?");
   await input.press("Enter");

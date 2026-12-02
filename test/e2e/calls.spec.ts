@@ -321,6 +321,40 @@ test("a microphone that gives no audio with no other capture path to try says so
   await expect(call).toBeHidden();
 });
 
+test("the screen is kept on while a call is open and may sleep again after it", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const log: string[] = [];
+    (window as unknown as { wakeLog: string[] }).wakeLog = log;
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: {
+        request: async (type: string) => {
+          log.push(`request ${type}`);
+          const lock = new EventTarget() as EventTarget & { released: boolean; type: string; release(): Promise<void> };
+          lock.released = false;
+          lock.type = type;
+          lock.release = async () => {
+            if (lock.released) return;
+            lock.released = true;
+            log.push("release");
+            lock.dispatchEvent(new Event("release"));
+          };
+          return lock;
+        },
+      },
+    });
+  });
+  const wakeLog = () => page.evaluate(() => (window as unknown as { wakeLog: string[] }).wakeLog.slice());
+  await open(page, "#/heartbit");
+  expect(await wakeLog()).toEqual([]);
+  await page.getByRole("button", { name: "Call HeartBit" }).click();
+  await expect.poll(wakeLog).toEqual(["request screen"]);
+  const started = await expectFrame(request, { t: "call.start", agentId: "heartbit" });
+  expect(started).toBeTruthy();
+  await page.getByRole("dialog", { name: "Call with HeartBit" }).getByRole("button", { name: "End call" }).click();
+  await expect.poll(wakeLog).toEqual(["request screen", "release"]);
+});
+
 test("while the agent thinks in a call the phase pill and the call bar say what it is doing", async ({ page, request }) => {
   test.setTimeout(60_000);
   await open(page, "#/heartbit");
