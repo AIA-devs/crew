@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
-import { CallManager, estimateMs, type CallView } from "../server/voice/call.ts";
+import { CallManager, estimateMs, type CallView, joinPieces, unfinished } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 
 type Entry =
@@ -495,6 +495,70 @@ describe("CallManager: Andrei calls", () => {
     h.manager.streamAudio(call.id, "s3", Buffer.from("брошено"));
     h.manager.end(call.id);
     assert.equal(opened.at(-1)!.closed, true, "an open stream is closed when the call ends");
+  });
+
+  test("a phrase cut off on a pause is recognised as unfinished: drawn-out vowels, fillers, dashes, a trailing conjunction, or Scribe's own turn probability", () => {
+    for (const text of ["Ладно, я в целом тебя набрал вот для чего. Мыыы...", "Яяя уже скоро пойду спать, иии нужно, короче, на ночь поставить, э-э-э...", "Работу пооо--", "Вооот", "И потом мы пойдём по", "Ну значит э-э-э", "Ну и"]) assert.equal(unfinished(text), true, text);
+    for (const text of ["Это первый баг, записывай.", "Как дела?", "Улучшать его.", "Окей", "Что с рассылкой"]) assert.equal(unfinished(text), false, text);
+    assert.equal(unfinished("Кру.", 0.1), true, "Scribe says the turn goes on");
+    assert.equal(unfinished("Работу по--", 0.9), false, "Scribe says the turn is over");
+    assert.equal(joinPieces("на ночь поставить, э-э-э...", "работу по улучшению."), "на ночь поставить, э-э-э работу по улучшению.");
+    assert.equal(joinPieces("Работу пооо--", "кру."), "Работу пооо кру.");
+  });
+
+  test("an unfinished phrase waits for its continuation and goes to the agent once, as one message", async () => {
+    const h = harness();
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Нужно, короче, на ночь поставить, э-э-э..."), "audio/wav");
+    assert.equal(h.calls().length, 0, "held: it looks cut off");
+    h.manager.hearing(call.id);
+    await pause(2200);
+    assert.equal(h.calls().length, 0, "he is speaking again, so it keeps waiting");
+    await h.manager.utterance(call.id, speech("Работу пооо--"), "audio/wav");
+    h.manager.hearing(call.id);
+    await h.manager.utterance(call.id, speech("по улучшению приложения."), "audio/wav");
+    assert.equal(h.calls().length, 1);
+    assert.equal(h.calls()[0]!.text, `[Andrei · call]\n(he just called you)\nНужно, короче, на ночь поставить, э-э-э Работу пооо по улучшению приложения.\n${CALL_LINE}`);
+    assert.deepEqual(h.transcript(call.id).slice(1), [["andrei", "Нужно, короче, на ночь поставить, э-э-э Работу пооо по улучшению приложения."]]);
+  });
+
+  test("an unfinished phrase with no continuation goes after a short wait; one he leaves behind on hanging up reaches the agent with the call end", async () => {
+    const h = harness();
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Я тебя набрал вот для чего. Мыыы..."), "audio/wav");
+    assert.equal(h.calls().length, 0);
+    await waitFor(() => h.calls().length === 1, 4000);
+    assert.match(h.calls()[0]!.text, /\nЯ тебя набрал вот для чего\. Мыыы\.\.\.\n/);
+    await h.manager.agentReply(call.id, "Слушаю.");
+    await h.manager.settled(call.id);
+    await h.manager.utterance(call.id, speech("И ещё, короче, э-э-э..."), "audio/wav");
+    h.manager.end(call.id);
+    const ended = h.agent().at(-1)!;
+    assert.match(ended.text, /^\[Andrei · call ended\]\nHis last words before the call ended, unanswered: «И ещё, короче, э-э-э\.\.\.»\n/);
+    assert.equal(h.calls().length, 1, "the cut-off words were not sent as a call turn after the end");
+  });
+
+  test("a live transcript Scribe marks as unfinished is held even without textual signs", async () => {
+    const base = scriptedVoice();
+    const voice = {
+      ...base,
+      liveTranscription() {
+        const parts: Buffer[] = [];
+        return {
+          push: (pcm: Buffer) => parts.push(pcm),
+          commit: async () => ({ text: Buffer.concat(parts).toString("utf8"), language: "ru", turnProbability: 0.05 }),
+          close: () => {},
+        };
+      },
+    } as unknown as ScriptedVoice;
+    const h = harness({ voice });
+    const call = await h.begin();
+    h.manager.streamAudio(call.id, "s1", Buffer.from("Кру."));
+    await h.manager.utterance(call.id, speech("Кру."), "audio/wav", "s1");
+    assert.equal(h.calls().length, 0);
+    h.manager.hearing(call.id);
+    await h.manager.utterance(call.id, speech("Улучшать его."), "audio/wav");
+    assert.match(h.calls()[0]!.text, /\nКру\. Улучшать его\.\n/);
   });
 
   test("the spoken language: English text in English, Ukrainian only with Ukrainian letters", async () => {

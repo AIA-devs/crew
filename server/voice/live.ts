@@ -1,7 +1,7 @@
 import WebSocket from "ws";
 import { normalizeLanguage } from "./language.ts";
 
-export type Heard = { text: string; language: string | null };
+export type Heard = { text: string; language: string | null; turnProbability?: number };
 
 export interface LiveTranscription {
   push(pcm: Buffer): void;
@@ -23,6 +23,7 @@ export function openLiveTranscription(opts: { key: () => Promise<string>; model:
   let failure: Error | null = null;
   let closed = false;
   let commitPending = false;
+  let turnProbability: number | undefined;
   let waiter: { resolve: (heard: Heard) => void; reject: (error: Error) => void } | null = null;
 
   const fail = (error: Error) => {
@@ -51,9 +52,10 @@ export function openLiveTranscription(opts: { key: () => Promise<string>; model:
           return;
         }
         const type = String(message.message_type ?? "");
+        if (type === "partial_transcript" && typeof (message as { turn_probability?: unknown }).turn_probability === "number" && typeof message.text === "string" && message.text.trim()) turnProbability = (message as { turn_probability: number }).turn_probability;
         if (type === "committed_transcript_with_timestamps") {
           const text = typeof message.text === "string" ? tidyTranscript(message.text) : "";
-          waiter?.resolve({ text, language: normalizeLanguage(message.language_code) });
+          waiter?.resolve({ text, language: normalizeLanguage(message.language_code), ...(turnProbability === undefined ? {} : { turnProbability }) });
           waiter = null;
           return;
         }
