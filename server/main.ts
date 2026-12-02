@@ -234,6 +234,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     onChange: pushAgent,
     clock,
     bg: { model: cfg.bgModel, effort: cfg.bgEffort },
+    provider: cfg.subProvider,
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;

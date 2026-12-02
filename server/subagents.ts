@@ -110,6 +110,7 @@ export type SubsDeps = {
   onChange(agentId: string): void;
   clock?(): Date;
   bg?: { model: string; effort: string };
+  provider?: string;
 };
 
 function cut(text: string, max: number): string {
@@ -292,6 +293,7 @@ export class Subagents {
           message: p.message,
           title: p.title,
           model: p.model,
+          ...(this.deps.provider ? { provider: this.deps.provider } : {}),
           effort: p.effort || SUBAGENT_EFFORT,
           ...(p.base && p.branch ? { worktreeBase: p.base, branch: p.branch } : {}),
         });
@@ -310,7 +312,7 @@ export class Subagents {
     const waiting = this.deps.store.sub(placeholder)?.state === "queued";
     this.deps.store.renameSub(placeholder, fresh.threadId);
     this.deps.store.updateSub(fresh.threadId, { ...(waiting ? { state: "active" as const } : {}), link: fresh.link, branch, last_run_id: fresh.runId || null, last_run_status: "running" });
-    this.deps.store.addEvent("subagent-start", agentId, { threadId: fresh.threadId, title: p.title, branch, base: p.base, model: p.model, effort: p.effort || SUBAGENT_EFFORT, task: p.task, from: placeholder });
+    this.deps.store.addEvent("subagent-start", agentId, { threadId: fresh.threadId, title: p.title, branch, base: p.base, model: p.model, effort: p.effort || SUBAGENT_EFFORT, provider: this.deps.provider || "claudeAgent", task: p.task, from: placeholder });
     this.deps.chat.notice(agentId, TEXT.subStarted(p.title));
     this.deps.onChange(agentId);
     return { threadId: fresh.threadId, link: fresh.link };

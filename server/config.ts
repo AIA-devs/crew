@@ -35,11 +35,11 @@ export type Config = {
   speechRate: number;
   pollMs: number;
   callPollMs: number;
-  callFreshTokens: number;
   capTokens: number;
   idleDropTokens: number;
   startWarnTokens: number;
   provider: string;
+  subProvider: string;
   bgModel: string;
   bgEffort: string;
   keepWarmMs: number;
@@ -184,11 +184,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     speechRate: speechRate(env.CREW_SPEECH_RATE),
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),
-    callFreshTokens: int(env.CREW_CALL_FRESH_TOKENS, 80000),
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
+    subProvider: (env.CREW_SUB_PROVIDER ?? "").trim(),
     bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),

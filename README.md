@@ -46,6 +46,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
+| `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
@@ -95,6 +96,13 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
   ```json
   "providerInstances": { "claudeCrew": { "driver": "claudeAgent", "displayName": "Claude · Crew", "config": { "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } } }
   ```
+- Optional, keeps long sub-agent tasks fast: compact sub-agent contexts early. Claude Code compacts a context when it nears its auto-compact window, about 970 000 tokens on a 1M model, and every request of a long task gets slower and dearer as the context grows. In T3 Code's settings add one more provider instance with the Claude driver, id `claudeSub`, display name `Claude · Sub-agents` and «Auto-compact after» `433000` (Claude Code compacts about 33 000 tokens below it, so at about 400 000), then set `CREW_SUB_PROVIDER=claudeSub`. Super agents and your own threads keep Claude's default. In `settings.json`, next to `claudeCrew`:
+
+  ```json
+  "claudeSub": { "driver": "claudeAgent", "displayName": "Claude · Sub-agents", "config": { "autoCompactWindow": "433000" } }
+  ```
+
+  Create the instance before you set `CREW_SUB_PROVIDER`.
 
 ## 5. The `crew` command
 
