@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, describe, test } from "node:test";
-import { BACKGROUND_CAP_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
+import { BACKGROUND_CAP_MS, CALL_HOLD_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
 import { Store } from "../server/store.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, makeApp, tempDir, waitFor } from "./helpers.ts";
@@ -139,6 +139,36 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.deepEqual(t3.settles.map((s) => s.threadId), [waiting, stuck]);
   });
 
+  test("an agent's current thread stays unsettled while a call with it rings or runs and for five minutes after; its past thread and its sub-agents are settled", async () => {
+    const calling = new Set<string>();
+    settler = new Settler({ store, t3, clock: clock.now, inCall: (agentId) => calling.has(agentId) });
+    store.ensureAgent("alpha", "Alpha");
+    const current = t3.createThread({ title: "Alpha · Crew" });
+    const past = t3.createThread({ title: "Alpha · Crew" });
+    store.updateAgent("alpha", { current_thread_id: current });
+    store.addAgentThread(past, "alpha", "first");
+    store.endAgentThread(past, "replaced");
+    const worker = sub("Worker");
+    for (const id of [current, past, worker]) await t3.send(id, "x");
+    calling.add("alpha");
+    for (const id of [current, past, worker]) t3.reply(id, "ok");
+    await settler.kick();
+    assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([past, worker]));
+    for (let turn = 0; turn < 3; turn += 1) {
+      clock.advance(20_000);
+      await t3.send(current, `utterance ${turn}`);
+      t3.reply(current, "answer");
+      await settler.kick();
+    }
+    calling.delete("alpha");
+    clock.advance(CALL_HOLD_MS - 1000);
+    await settler.kick();
+    assert.equal(t3.settles.filter((s) => s.threadId === current).length, 0, "no settle between utterances or right after the call");
+    clock.advance(1000);
+    await settler.kick();
+    assert.equal(t3.thread(current)!.settled, "settled");
+  });
+
   test("a refused settle is logged once and retried after the back-off", async () => {
     const id = sub("Refused");
     await t3.send(id, "x");
@@ -159,6 +189,36 @@ describe("Settler keeps Crew's T3 threads settled", () => {
 });
 
 describe("Crew's poll settles threads", () => {
+  test("during a call the caller's thread is never settled between utterances, so T3 keeps its Claude Code process; five minutes after the call it is", async () => {
+    const app = makeApp();
+    try {
+      const { alpha } = await boot(app);
+      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
+      const before = app.fake.settles.length;
+      const call = app.stub.start("alpha");
+      for (let turn = 0; turn < 4; turn += 1) {
+        await app.stub.utterance(call.id, Buffer.from(`[Andrei · call]\nфраза ${turn}`), "audio/wav");
+        app.fake.reply(alpha, "[[topic: general]]\nответ");
+        await app.supervisor.poll();
+        await app.supervisor.poll();
+      }
+      const during = app.fake.settles.slice(before).filter((s) => s.threadId === alpha).length;
+      assert.equal(during, 0, `the caller's thread was settled ${during} times in a call of 4 utterances`);
+      app.stub.end(call.id);
+      await app.agents.kick("alpha");
+      app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+      await app.supervisor.poll();
+      app.clock.advance(CALL_HOLD_MS - 1000);
+      await app.supervisor.poll();
+      assert.equal(app.fake.thread(alpha)!.settled, null);
+      app.clock.advance(1000);
+      await app.supervisor.poll();
+      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
+    } finally {
+      await app.cleanup();
+    }
+  });
+
   test("a super agent's finished turn is settled by the next poll", async () => {
     const app = makeApp();
     try {

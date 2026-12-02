@@ -6,13 +6,15 @@ import type { T3 } from "./t3/types.ts";
 export const SETTLE_RETRY_MS = 5 * 60_000;
 export const INTERRUPTED_GRACE_MS = 10 * 60_000;
 export const BACKGROUND_CAP_MS = 60 * 60_000;
+export const CALL_HOLD_MS = 5 * 60_000;
 
-export type SettlerDeps = { store: Store; t3: T3; clock: () => Date };
+export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean };
 
 export class Settler {
   private readonly deps: SettlerDeps;
   private readonly tried = new Map<string, number>();
   private readonly gone = new Set<string>();
+  private readonly callSeen = new Map<string, number>();
   private running: Promise<void> | null = null;
 
   constructor(deps: SettlerDeps) {
@@ -35,9 +37,10 @@ export class Settler {
       return null;
     }
     if (thread.settled !== null) return null;
+    const now = this.deps.clock().getTime();
+    if (this.callHold(threadId, now)) return null;
     const run = t3.latestRun(threadId);
     if (!run) return null;
-    const now = this.deps.clock().getTime();
     if (run.status === "failed" && thread.limitAutoResume) return null;
     if (run.status === "interrupted") {
       const endedAt = Date.parse(run.completedAt ?? run.requestedAt);
@@ -51,6 +54,23 @@ export class Settler {
     const at = this.tried.get(`${threadId} ${run.runId}`);
     if (at !== undefined && now - at < SETTLE_RETRY_MS) return null;
     return run.runId;
+  }
+
+  private callHold(threadId: string, now: number): boolean {
+    const inCall = this.deps.inCall;
+    if (!inCall) return false;
+    const { store } = this.deps;
+    const agentId = store.agentForThread(threadId);
+    if (!agentId || store.agent(agentId)?.current_thread_id !== threadId) return false;
+    if (inCall(agentId)) {
+      this.callSeen.set(agentId, now);
+      return true;
+    }
+    const seen = this.callSeen.get(agentId);
+    if (seen === undefined) return false;
+    if (now - seen < CALL_HOLD_MS) return true;
+    this.callSeen.delete(agentId);
+    return false;
   }
 
   private async pass(): Promise<void> {
