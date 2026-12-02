@@ -503,7 +503,7 @@ export class Supervisor {
       const text = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "").text;
       if (text && text !== SILENT) store.addEvent(`${source}-text`, agentId, { runId: run.runId, text: text.slice(0, 500) });
     }
-    if (source === "keepalive" || source === "effort") {
+    if (source === "keepalive") {
       if (run.status !== "completed") store.addEvent(`${source}-ended`, agentId, { runId: run.runId, status: run.status });
       return;
     }
@@ -540,7 +540,7 @@ export class Supervisor {
     const callId = send?.call_id ?? null;
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
-    if (source === "keepalive" || source === "effort" || source === "checkpoint" || source === "prepare") {
+    if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
     }

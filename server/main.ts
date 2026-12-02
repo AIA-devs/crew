@@ -87,7 +87,7 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]"];
+const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · call starting]"];
 const SILENT_OWNER_HEADERS = ["call ended]", "declined the call]", "missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 

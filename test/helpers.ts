@@ -44,7 +44,6 @@ export function fixture(env: Record<string, string> = {}, agents?: AgentsArg): F
     CREW_WEB_DIST: join(dir, "web-dist"),
     CREW_POLL_MS: "60000",
     CREW_CALL_POLL_MS: "0",
-    CREW_EFFORT_TURN: "0",
     CREW_WATCHDOG_MS: "3600000",
     T3_DB: join(dir, "missing.sqlite"),
     ...env,

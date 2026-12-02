@@ -31,8 +31,6 @@ export const CALL_PREP_MAX_MS = 120_000;
 export const CALL_PREP_POLL_MS = 250;
 export const CALL_CHECKPOINT_MIN_MS = 60_000;
 export const CHAT_EFFORT = "medium";
-export const EFFORT_RETRY_MS = 30_000;
-export const EFFORT_ATTEMPTS = 3;
 export const SINCE_CHARS = 260;
 export const TAIL_CHARS = 700;
 export const INDEX_MAX_LINES = 60;
@@ -77,7 +75,6 @@ export type SendSource =
   | "prepare"
   | "checkpoint"
   | "keepalive"
-  | "effort"
   | "call-control"
   | "profile"
   | "other";
@@ -87,7 +84,7 @@ export type SendResult = { ok: true; runId: string | null; queued: boolean; merg
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
 const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "profile", "other"]);
-const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive", "effort"]);
+const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
@@ -230,7 +227,6 @@ export class Agents {
   private readonly holdRun = new Map<string, { runId: string; threadId: string }>();
   private readonly cliMessages = new Map<string, number[]>();
   private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
-  private readonly effortDue = new Map<string, { threadId: string; attempts: number; retryAt: number }>();
   private readonly warmed = new Map<string, string>();
 
   constructor(deps: AgentsDeps) {
@@ -549,15 +545,10 @@ export class Agents {
   }
 
   private async drain(agentId: string, force: boolean): Promise<void> {
-    let effortTried = false;
     for (;;) {
       if (this.refreshing.has(agentId)) return;
       const row = this.row(agentId);
       if (row.prepare_run_id) return;
-      if (this.effortDue.has(agentId) && !effortTried) {
-        effortTried = true;
-        await this.sendEffort(agentId, row);
-      }
       const items = this.deps.store.outbox(agentId);
       if (items.length === 0) {
         this.outboxRetryAt.delete(agentId);
@@ -591,7 +582,6 @@ export class Agents {
         const retryAt = this.retryAt.get(agentId);
         if (!force && retryAt && now < retryAt) return;
         if (!(await this.bootstrap(agentId, unit))) return;
-        effortTried = false;
         continue;
       }
       const retryAt = this.outboxRetryAt.get(agentId);
@@ -601,31 +591,6 @@ export class Agents {
         return;
       }
     }
-  }
-
-  private async sendEffort(agentId: string, row: AgentRow): Promise<void> {
-    const due = this.effortDue.get(agentId)!;
-    const threadId = row.current_thread_id;
-    if (threadId !== due.threadId || row.stale !== 0 || this.gone.has(agentId)) {
-      this.effortDue.delete(agentId);
-      return;
-    }
-    if (this.deps.clock().getTime() < due.retryAt) return;
-    const text = CREW_MESSAGES.effortFor(this.provider());
-    const result = await this.rawSend(agentId, threadId, text, "effort", null, { text });
-    due.attempts += 1;
-    if (result.ok) {
-      this.effortDue.delete(agentId);
-      this.deps.store.addEvent("effort", agentId, { runId: result.runId, threadId });
-      return;
-    }
-    due.retryAt = this.deps.clock().getTime() + EFFORT_RETRY_MS;
-    if (due.attempts >= EFFORT_ATTEMPTS) this.effortDue.delete(agentId);
-    this.deps.store.addEvent("effort-failed", agentId, { threadId, attempts: due.attempts, error: result.error });
-  }
-
-  effortPending(agentId: string): boolean {
-    return this.effortDue.has(agentId);
   }
 
   syncWarm(agentId: string): void {
@@ -916,8 +881,6 @@ export class Agents {
       });
       this.pendingStart.delete(agentId);
       store.dropOutbox(agentId, "profile");
-      if (model === DEFAULT_MODEL && this.deps.cfg.effortTurn) this.effortDue.set(agentId, { threadId: fresh.threadId, attempts: 0, retryAt: 0 });
-      else this.effortDue.delete(agentId);
       this.gone.delete(agentId);
       this.holdRun.delete(agentId);
       this.retryAt.delete(agentId);
@@ -1184,7 +1147,6 @@ export class Agents {
     if (this.refreshing.has(agentId) || this.checking.has(agentId)) return { action: "none" };
     this.checking.add(agentId);
     try {
-      if (this.effortDue.has(agentId)) await this.kick(agentId);
       const input = this.contextInput(agentId);
       const decision = decideContext(input);
       if (decision.action === "stale") {

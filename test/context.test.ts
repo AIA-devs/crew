@@ -168,7 +168,6 @@ describe("new contexts", () => {
     assert.deepEqual(app.fake.sentTo(thread), [], "no separate send");
     const first = app.fake.userMessages(thread)[0]!;
     assert.match(first, /^\[Crew · new context · Tue 2026-12-01 13:00\]\n# You are Alpha/);
-    assert.doesNotMatch(first, /effort/i, "the effort switch is its own turn, not part of the bootstrap");
     assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
     assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
     assert.ok(first.endsWith("\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 13:00]\nЧто с рассылкой?"));
@@ -317,65 +316,24 @@ describe("new contexts", () => {
     assert.match(first, /## Your character \(set by Andrei\)\n\n[^\n]+\n\nГоворит коротко\.\n/);
   });
 
-  test("an Opus context gets a silent effort turn queued right behind the bootstrap, also in a call; Fable does not", async () => {
-    app = makeApp({ env: { CREW_EFFORT_TURN: "1" } });
+  test("a new context gets no separate effort turn: in a call the bootstrap answers his first words and his next words are the next turn, at medium", async () => {
+    app = makeApp();
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\n(he just called you)\nкак дела?"), "audio/wav");
     const thread = app.store.agent("alpha")!.current_thread_id!;
-    assert.doesNotMatch(app.fake.userMessages(thread)[0]!, /effort/i);
-    assert.deepEqual(app.fake.sentTo(thread), [CREW_MESSAGES.effortFor("claudeAgent")], "the effort turn is sent at once, queued behind the bootstrap");
-    const [boot, effort] = app.fake.runs(thread);
-    assert.deepEqual([effort!.status, app.store.send(effort!.runId)?.source], ["queued", "effort"]);
+    assert.deepEqual(app.fake.sentTo(thread), [], "nothing is queued behind the bootstrap");
     app.fake.reply(thread, "[[topic: general]]\nВсё идёт по плану.");
     await app.supervisor.poll();
-    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё идёт по плану." }], "the call answer is not held back by the effort turn");
-    const realTurnAt = app.store.agent("alpha")!.last_real_turn_at;
-    assert.equal(realTurnAt, app.fake.runs(thread)[0]!.completedAt);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё идёт по плану." }]);
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nа что с рассылкой?"), "audio/wav");
-    assert.equal(app.fake.sentTo(thread).length, 2);
-    assert.match(app.fake.sentTo(thread)[1]!, /^\[Andrei · call · /, "his next words queue behind the effort turn");
-    app.clock.advance(5_000);
-    app.fake.reply(thread, "[[topic: general]]\n(silent)");
-    await app.supervisor.poll();
-    assert.equal(app.stub.replies.length, 1, "the effort turn is never spoken");
-    assert.equal(app.store.agent("alpha")!.last_real_turn_at, realTurnAt, "the effort turn is not a real turn");
-    assert.equal(app.store.events("effort").length, 1);
-    assert.ok(boot);
-    app.stub.end(call.id);
-    app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
-    app.agents.dropContext("alpha", "test");
-    await app.actions.andreiText("alpha", "четвёртое");
-    const fable = app.store.agent("alpha")!.current_thread_id!;
-    assert.notEqual(fable, thread);
-    assert.ok(!app.fake.sentTo(fable).includes(CREW_MESSAGES.effortFor("claudeAgent")), "a Fable context keeps xhigh");
-    assert.equal(app.store.events("effort").length, 1);
+    assert.equal(app.fake.sentTo(thread).length, 1);
+    assert.match(app.fake.sentTo(thread)[0]!, /^\[Andrei · call · /);
+    assert.deepEqual(app.fake.selections.map((entry) => [entry.threadId, entry.modelSelection?.options?.[0]?.value]), [[thread, "medium"]]);
+    assert.equal(app.fake.runs(thread).length, 2);
   });
 
-  test("a failed effort send is retried by the next poll after 30 s, at most three times", async () => {
-    app = makeApp({ env: { CREW_EFFORT_TURN: "1" } });
-    const original = app.fake.send.bind(app.fake);
-    let failures = 0;
-    app.fake.send = async (threadId: string, message: string) => {
-      if (message === CREW_MESSAGES.effortFor("claudeAgent") && failures < 1) {
-        failures += 1;
-        throw new Error("t3 thread send failed (exit 1): busy");
-      }
-      return original(threadId, message);
-    };
-    await app.actions.andreiText("alpha", "привет");
-    const thread = app.store.agent("alpha")!.current_thread_id!;
-    assert.deepEqual(app.fake.sentTo(thread), []);
-    assert.equal(app.store.events("effort-failed").length, 1);
-    await app.supervisor.poll();
-    assert.deepEqual(app.fake.sentTo(thread), [], "not before the retry delay");
-    app.clock.advance(31_000);
-    await app.supervisor.poll();
-    assert.deepEqual(app.fake.sentTo(thread), [CREW_MESSAGES.effortFor("claudeAgent")]);
-    assert.equal(app.store.events("effort").length, 1);
-  });
-
-  test("CREW_PROVIDER starts super agent threads on that T3 provider instance and names it in the rules and the effort turn; sub-agents keep the default", async () => {
-    const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_EFFORT_TURN: "1" });
+  test("CREW_PROVIDER starts super agent threads on that T3 provider instance and names it in the rules and every message's model selection; sub-agents keep the default", async () => {
+    const fx = fixture({ CREW_PROVIDER: "claudeCrew" });
     writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nSwitch with instanceId {{provider}}.\n");
     app = makeApp({ fx });
     await app.actions.andreiText("alpha", "привет");
@@ -383,7 +341,10 @@ describe("new contexts", () => {
     const starts = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
     assert.equal(starts[0]!.provider, "claudeCrew");
     assert.ok(starts[0]!.message.includes("Switch with instanceId claudeCrew."));
-    assert.deepEqual(app.fake.sentTo(thread), [CREW_MESSAGES.effortFor("claudeCrew")]);
+    app.fake.reply(thread, "[[topic: general]]\nпривет");
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "ещё");
+    assert.deepEqual(app.fake.selections.map((entry) => [entry.threadId, entry.modelSelection?.instanceId]), [[thread, "claudeCrew"]]);
     await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." });
     const sub = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; title: string } }).input).find((input) => input.title === "Рассылка")!;
     assert.equal(sub.provider, undefined);
