@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node --no-warnings server/main.ts",
-    "dev": "CREW_T3=fake CREW_VOICE=fake CREW_HOME=./.dev-home CREW_PORT=4831 node --no-warnings --watch server/main.ts",
+    "dev": "CREW_T3=fake CREW_VOICE=fake CREW_HOME=./.dev-home CREW_PORT=4831 CREW_AGENTS=config/agents.example.json node --no-warnings --watch server/main.ts",
     "dev:web": "vite --config web/vite.config.ts --host 0.0.0.0",
     "build": "vite build --config web/vite.config.ts",
     "test": "node --no-warnings --test 'test/**/*.test.ts'",

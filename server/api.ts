@@ -8,6 +8,7 @@ import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
 import { agendaLine, renderChatLine } from "./agents.ts";
+import { escapeRegExp, ownerName } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -35,7 +36,9 @@ type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
 
-const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
+function reserved(): RegExp {
+  return new RegExp(`^\\s*\\[?\\s*(${escapeRegExp(ownerName())}|crew|sub-agent|watchdog|linked thread)(?![\\p{L}\\p{N}_])`, "iu");
+}
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -44,7 +47,7 @@ function label(value: string): string {
 function quoteReserved(text: string): string {
   return text
     .split("\n")
-    .map((line) => (/^\s*\[/.test(line) && RESERVED.test(line) ? `> ${line}` : line))
+    .map((line) => (/^\s*\[/.test(line) && reserved().test(line) ? `> ${line}` : line))
     .join("\n");
 }
 
@@ -293,7 +296,7 @@ export class Api {
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
       `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
-      `To discuss with Andrei: ${agenda.length}`,
+      `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
       `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
@@ -345,7 +348,7 @@ export class Api {
       if (!text) throw new UserError("text is required");
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
       const from = label(str(body.from)) || "external";
-      if (RESERVED.test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+      if (reserved().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
       const re = label(str(body.re));
       const header = `[${from}${re ? ` · re ${re}` : ""}]`;
       const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { BACKGROUND_LINE, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
+import { backgroundLine, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
 import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 describe("sub-agent naming", () => {
@@ -206,7 +206,7 @@ describe("Subagents", () => {
     assert.equal(call.input.model, "claude-haiku-5-5");
     assert.equal(call.input.effort, "low", "a background job starts on the background model at its effort, set explicitly");
     assert.deepEqual(app.store.events("subagent-start").map((e) => [(e.detail as { model: string }).model, (e.detail as { effort: string }).effort]), [["claude-haiku-5-5", "low"]]);
-    assert.equal(call.input.message, `# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\n${job}\n\n${BACKGROUND_LINE}\n`);
+    assert.equal(call.input.message, `# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\n${job}\n\n${backgroundLine()}\n`);
     assert.equal(app.store.sub(real)!.bg, 1);
     app.fake.reply(real, "Сборка зелёная.");
     await app.supervisor.poll();
