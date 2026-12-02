@@ -67,7 +67,7 @@ final class ScheduleTests: XCTestCase {
         guard case .agent(let v17) = try Fixture.frame("agent-v17.json") else { return XCTFail("not an agent") }
         XCTAssertEqual(v17.schedules, [])
         XCTAssertEqual(v17.agenda.count, 1)
-        guard case .snapshot(let agents, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
         XCTAssertTrue(agents.allSatisfy { $0.schedules.isEmpty })
         XCTAssertEqual(AgentView(id: "a", name: "A").schedules, [])
     }
