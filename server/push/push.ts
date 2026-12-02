@@ -25,7 +25,7 @@ import {
   updatePayload,
 } from "./cards.ts";
 import { keyFileProblem } from "./keys.ts";
-import { type BadgeInput, badgePayload, badgeTotal, bystanders, type ClientState, hushed, JUST_LEFT_MS, justLeft, planFrame, plainText, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
+import { ALERT_SOUND, type BadgeInput, badgePayload, badgeTotal, bystanders, type ClientState, hushed, JUST_LEFT_MS, justLeft, planFrame, plainText, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
 
 export type PushSender = {
   send(request: ApnsRequest): Promise<ApnsResult>;
@@ -247,7 +247,7 @@ export class Push {
           pushType: "alert",
           priority: 10,
           expiration: this.expiration(ALERT_TTL_S),
-          payload: { aps: { alert: { title: "Crew", body }, sound: "default", badge }, test: true },
+          payload: { aps: { alert: { title: "Crew", body }, sound: ALERT_SOUND, badge }, test: true },
         });
         return { ...base, skipped: null, ...delivery };
       }),

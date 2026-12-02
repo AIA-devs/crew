@@ -95,6 +95,22 @@ export async function notes(page: Page): Promise<Note[]> {
   return page.evaluate(() => (window as unknown as { __notes: Note[] }).__notes.map((n) => ({ ...n })));
 }
 
+export async function trackSounds(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const played: number[] = [];
+    (window as unknown as { __sounds: number[] }).__sounds = played;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: Parameters<AudioBufferSourceNode["start"]>) {
+      if (this.buffer) played.push(this.buffer.duration);
+      return start.apply(this, args);
+    };
+  });
+}
+
+export async function chirps(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __sounds: number[] }).__sounds.filter((seconds) => seconds > 0.2 && seconds < 1).length);
+}
+
 export async function trackMedia(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const md = navigator.mediaDevices;

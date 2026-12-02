@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Http2Server, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/pus
 import { CARD_BURST_MS, CARD_PAYLOAD_MAX, CARD_RESTART_MS, type CardQuestion, cardDeck, endPayload, nextTimestamp, planCard, startPayload, updatePayload } from "../server/push/cards.ts";
 import {
   agentBadge,
+  ALERT_SOUND,
   badgeTotal,
   bystanders,
   type ClientState,
@@ -32,6 +33,8 @@ import {
 } from "../server/push/policy.ts";
 import type { Message } from "../server/store.ts";
 import type { CallView } from "../server/voice/call.ts";
+import { CHIRP_PATH, chirpWav } from "../scripts/make-chirp.ts";
+import { CHIRP_FILE, CHIRP_SAMPLE_RATE } from "../web/src/audio/chirp.ts";
 import { boot, Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from "./helpers.ts";
 
 type Seen = { path: string; headers: Record<string, string>; body: any };
@@ -166,12 +169,12 @@ describe("push policy (pure)", () => {
   test("agent texts alert with the MESSAGE category and questions with QUESTION; call texts, event texts, Andrei's and notices do not", () => {
     const text = messageAlert(msg({ body: { text: "**Готово.** Тесты зелёные.", via: "text" } }), "Alpha");
     assert.ok(text && text.type === "alert");
-    assert.deepEqual(text.payload, { aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные." }, sound: "default", "thread-id": "alpha", category: "MESSAGE" }, agentId: "alpha", messageId: 10 });
+    assert.deepEqual(text.payload, { aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные." }, sound: "chirp.wav", "thread-id": "alpha", category: "MESSAGE" }, agentId: "alpha", messageId: 10 });
     assert.equal(text.suppressible, true);
     const question = messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship it on Friday?", status: "open", options: [] } }), "Alpha");
     assert.ok(question && question.type === "alert");
     assert.deepEqual(question.payload, {
-      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION" },
+      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "chirp.wav", "thread-id": "alpha", category: "QUESTION" },
       agentId: "alpha",
       messageId: 11,
       questionId: "q11",
@@ -214,7 +217,7 @@ describe("push policy (pure)", () => {
     assert.ok(own && own.type === "alert");
     assert.equal(own.purpose, "secret");
     assert.equal(own.suppressible, true);
-    assert.deepEqual(own.payload, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha" }, agentId: "alpha", messageId: 12 });
+    assert.deepEqual(own.payload, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "chirp.wav", "thread-id": "alpha" }, agentId: "alpha", messageId: 12 });
     const sub = messageAlert(msg({ id: 13, kind: "secret", body: { requestId: "r", label: "ASC key", status: "pending", from: { kind: "sub-agent", title: "iOS build" } } }), "Alpha");
     assert.equal(sub?.type === "alert" ? sub.payload.aps.alert.body : null, "“iOS build” needs a secret: ASC key");
     assert.equal(messageAlert(msg({ kind: "secret", body: { requestId: "r", label: "APNs key", status: "saved", from: { kind: "agent" } } }), "Alpha"), null);
@@ -242,10 +245,30 @@ describe("push policy (pure)", () => {
     assert.ok(plan.type === "alert");
     assert.equal(plan.suppressible, false);
     assert.equal(plan.collapseId, "call-c1");
-    assert.deepEqual(plan.payload, { aps: { alert: { title: "Alpha", body: "Missed call. Reason: Deploy is stuck" }, sound: "default", "thread-id": "alpha" }, agentId: "alpha", messageId: 42, callId: "c1" });
+    assert.deepEqual(plan.payload, { aps: { alert: { title: "Alpha", body: "Missed call. Reason: Deploy is stuck" }, sound: "chirp.wav", "thread-id": "alpha" }, agentId: "alpha", messageId: 42, callId: "c1" });
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c2", direction: "in", status: "missed" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c3", status: "declined" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "agent", agent: {} }, ctx), []);
+  });
+
+  test("alerts ring with the chirp the iOS app bundles: a short 16-bit mono WAV that the generator makes from the notes the web page plays", () => {
+    assert.equal(ALERT_SOUND, "chirp.wav");
+    assert.equal(CHIRP_FILE, ALERT_SOUND);
+    assert.ok(CHIRP_PATH.endsWith(`/ios/App/Sounds/${ALERT_SOUND}`));
+    const file = readFileSync(CHIRP_PATH);
+    assert.equal(file.toString("ascii", 0, 4), "RIFF");
+    assert.equal(file.toString("ascii", 8, 16), "WAVEfmt ");
+    assert.deepEqual([file.readUInt16LE(20), file.readUInt16LE(22), file.readUInt32LE(24), file.readUInt16LE(34)], [1, 1, CHIRP_SAMPLE_RATE, 16]);
+    assert.equal(file.toString("ascii", 36, 40), "data");
+    assert.equal(file.readUInt32LE(40), file.length - 44);
+    const seconds = (file.length - 44) / 2 / CHIRP_SAMPLE_RATE;
+    assert.ok(seconds > 0.2 && seconds < 1, `${seconds} s`);
+    const made = Buffer.from(chirpWav());
+    assert.equal(made.length, file.length, "run node --no-warnings scripts/make-chirp.ts");
+    assert.ok(made.subarray(0, 44).equals(file.subarray(0, 44)));
+    let drift = 0;
+    for (let at = 44; at < file.length; at += 2) drift = Math.max(drift, Math.abs(made.readInt16LE(at) - file.readInt16LE(at)));
+    assert.ok(drift <= 1, `the committed chirp differs from the generator by ${drift}: run node --no-warnings scripts/make-chirp.ts`);
   });
 
   test("sleep mode: message and card alerts lose the sound and become passive; missed calls and rings are unchanged", () => {
@@ -253,7 +276,7 @@ describe("push policy (pure)", () => {
     const quiet = hushed(text);
     assert.ok(quiet.type === "alert");
     assert.deepEqual(quiet.payload.aps, { alert: { title: "Кеша", body: "Готово." }, "interruption-level": "passive", "thread-id": "alpha", category: "MESSAGE" });
-    assert.ok(text.type === "alert" && text.payload.aps.sound === "default", "the original plan is not changed");
+    assert.ok(text.type === "alert" && text.payload.aps.sound === "chirp.wav", "the original plan is not changed");
     const card = hushed(messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship?", status: "open", options: [] } }), "Кеша")!);
     assert.ok(card.type === "alert");
     assert.equal(card.payload.aps.sound, undefined);
@@ -402,7 +425,7 @@ describe("question cards (pure)", () => {
     const big = (id: number) => question(id, { task: "Ж".repeat(80), question: "Щ".repeat(200), recommendation: "Ю".repeat(150), options: ["Э", "Я", "Ё", "Ы", "Ъ", "Ь"].map((letter) => letter.repeat(70)) });
     const deck = cardDeck([big(1), big(2), big(3), big(4)], () => "Ф".repeat(40));
     assert.equal(deck.questions.length, 3);
-    const start = startPayload(deck, { title: "A", body: "B", sound: "default" }, "chan", 1);
+    const start = startPayload(deck, { title: "A", body: "B", sound: "chirp.wav" }, "chan", 1);
     assert.ok(Buffer.byteLength(JSON.stringify(start)) <= CARD_PAYLOAD_MAX);
     assert.equal(Buffer.byteLength(JSON.stringify({ aps: { ...start.aps, "content-state": deck } })) > CARD_PAYLOAD_MAX, true);
     assert.equal(start.aps["content-state"].total, 4);
@@ -599,7 +622,7 @@ describe("push to the iPhone app", () => {
       assert.equal(seen.headers["apns-topic"], BUNDLE);
       assert.equal(seen.headers["apns-push-type"], "alert");
       assert.equal(seen.headers["apns-priority"], "10");
-      assert.deepEqual(seen.body, { aps: { alert: { title: "Crew", body: "Test notification from Crew" }, sound: "default", badge: 0 }, test: true });
+      assert.deepEqual(seen.body, { aps: { alert: { title: "Crew", body: "Test notification from Crew" }, sound: "chirp.wav", badge: 0 }, test: true });
       assert.deepEqual(decodeJwt(bearer(seen), publicKey).header, { alg: "ES256", kid: "KEY1234567" });
     }
     assert.equal(app.store.device(PAD)!.apnsToken, null);
@@ -686,7 +709,7 @@ describe("push to the iPhone app", () => {
     assert.deepEqual(jwt.header, { alg: "ES256", kid: "KEY1234567" });
     assert.deepEqual(jwt.claims, { iss: "TEAM123456", iat: Math.floor(app.clock.ms / 1000) });
     assert.deepEqual(seen.body, {
-      aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные, PR открыт." }, sound: "default", "thread-id": "alpha", category: "MESSAGE", badge: 1 },
+      aps: { alert: { title: "Alpha", body: "Готово. Тесты зелёные, PR открыт." }, sound: "chirp.wav", "thread-id": "alpha", category: "MESSAGE", badge: 1 },
       agentId: "alpha",
       messageId: message.id,
     });
@@ -703,7 +726,7 @@ describe("push to the iPhone app", () => {
     const question = app.actions.ask("alpha", { task: "Release", question: "Ship it on Friday?", recommendation: "Yes", options: ["Yes", "No"] });
     await waitFor(() => apns.seen.length === 1);
     assert.deepEqual(apns.seen[0]!.body, {
-      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "default", "thread-id": "alpha", category: "QUESTION", badge: 1 },
+      aps: { alert: { title: "Alpha", subtitle: "Question · Release", body: "Ship it on Friday?" }, sound: "chirp.wav", "thread-id": "alpha", category: "QUESTION", badge: 1 },
       agentId: "alpha",
       messageId: question.id,
       questionId: question.body.questionId,
@@ -724,7 +747,7 @@ describe("push to the iPhone app", () => {
     await app.supervisor.poll();
     await waitFor(() => apns.seen.find((s) => s.body.aps.alert));
     const card = app.store.recentMessages("alpha", 20).find((m) => m.kind === "secret")!;
-    assert.deepEqual(apns.seen.find((s) => s.body.aps.alert)!.body, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha", badge: 1 }, agentId: "alpha", messageId: card.id });
+    assert.deepEqual(apns.seen.find((s) => s.body.aps.alert)!.body, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "chirp.wav", "thread-id": "alpha", badge: 1 }, agentId: "alpha", messageId: card.id });
     assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "decline" }), { ok: true });
     await pause(400);
     assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
@@ -814,7 +837,7 @@ describe("push to the iPhone app", () => {
     app.clock.advance(81_000);
     app.actions.say("alpha", "loud");
     await waitFor(() => apns.seen.length === 2);
-    assert.equal(apns.seen[1]!.body.aps.sound, "default");
+    assert.equal(apns.seen[1]!.body.aps.sound, "chirp.wav");
     const phone = await socket(app);
     phone.send(JSON.stringify({ t: "device.register", deviceId: "phone", platform: "ios", env: "sandbox", bundleId: BUNDLE, apnsToken: APNS }));
     phone.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
@@ -842,7 +865,7 @@ describe("push to the iPhone app", () => {
     await waitFor(() => app.hub.leftAt !== null);
     app.actions.say("alpha", "loud at once");
     await waitFor(() => apns.seen.length === 1);
-    assert.equal(apns.seen[0]!.body.aps.sound, "default");
+    assert.equal(apns.seen[0]!.body.aps.sound, "chirp.wav");
   });
 
   test("CREW_PUSH_JUST_LEFT=hold: an alert right after the app left the chat is held back with how long ago he left; after the window it is sent", async () => {
@@ -1052,7 +1075,7 @@ describe("push to the iPhone app", () => {
     for (const seen of alerts) {
       assert.equal(seen.headers["apns-collapse-id"], `call-${ringing.id}`);
       assert.deepEqual(seen.body, {
-        aps: { alert: { title: "Alpha", body: "Missed call. Reason: Deploy is stuck" }, sound: "default", "thread-id": "alpha", badge: 1 },
+        aps: { alert: { title: "Alpha", body: "Missed call. Reason: Deploy is stuck" }, sound: "chirp.wav", "thread-id": "alpha", badge: 1 },
         agentId: "alpha",
         messageId: callMessage.id,
         callId: ringing.id,
@@ -1084,13 +1107,13 @@ describe("push to the iPhone app", () => {
     app.stub.calls.set(ringing.id, missed);
     app.stub.deps.saveCall({ ...missed });
     await waitFor(() => apns.seen.length === 4);
-    assert.equal(apns.seen[3]!.body.aps.sound, "default");
+    assert.equal(apns.seen[3]!.body.aps.sound, "chirp.wav");
     assert.equal(apns.seen[3]!.body.aps["interruption-level"], undefined);
     assert.equal(apns.seen[3]!.body.aps.alert.title, "Кеша");
     app.sleep.set(false, null, "client");
     app.actions.say("alpha", "Доброе утро.");
     await waitFor(() => apns.seen.length === 5);
-    assert.equal(apns.seen[4]!.body.aps.sound, "default");
+    assert.equal(apns.seen[4]!.body.aps.sound, "chirp.wav");
     assert.equal(apns.seen[4]!.body.aps["interruption-level"], undefined);
   });
 
@@ -1125,7 +1148,7 @@ describe("push to the iPhone app", () => {
         },
         "attributes-type": "CrewCardAttributes",
         attributes: { kind: "questions" },
-        alert: { title: "Alpha", body: "Отозвать доступ прямо сейчас?", sound: "default" },
+        alert: { title: "Alpha", body: "Отозвать доступ прямо сейчас?", sound: "chirp.wav" },
         "input-push-channel": "chan000001",
       },
     });
@@ -1174,7 +1197,7 @@ describe("push to the iPhone app", () => {
     );
     assert.deepEqual(Object.keys(burst.body.aps).sort(), ["alert", "content-state", "event", "timestamp"]);
     assert.equal(burst.body.aps.event, "update");
-    assert.deepEqual(burst.body.aps.alert, { title: "Beta", body: "Roll back now?", sound: "default" });
+    assert.deepEqual(burst.body.aps.alert, { title: "Beta", body: "Roll back now?", sound: "chirp.wav" });
     assert.equal(burst.body.aps["content-state"].total, 2);
     assert.deepEqual(burst.body.aps["content-state"].questions.map((q: CardQuestion) => q.questionId), [second.body.questionId, first.body.questionId]);
     assert.deepEqual(apns.seen.map(step), ["create", `start …${LIVE.slice(-6)}`, "update chan000001 alert"]);
@@ -1186,7 +1209,7 @@ describe("push to the iPhone app", () => {
     const restarted = apns.seen.at(-1)!;
     assert.equal(restarted.body.aps["input-push-channel"], "chan000002");
     assert.equal(restarted.body.aps["content-state"].total, 3);
-    assert.deepEqual(restarted.body.aps.alert, { title: "Alpha", body: "Publish the guide?", sound: "default" });
+    assert.deepEqual(restarted.body.aps.alert, { title: "Alpha", body: "Publish the guide?", sound: "chirp.wav" });
     await app.actions.answer("beta", second.body.questionId, "yes");
     await waitFor(() => apns.seen.length === 8);
     await app.push.idle();
@@ -1396,7 +1419,7 @@ describe("push to the iPhone app", () => {
         "content-state": { total: 1, questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question: "Ship it?", recommendation: "Looks good", options: ["Looks good", "Not now", "Let me think it over and ask me again tomorrow morning"], urgent: false, askedAt: now, test: true }] },
         "attributes-type": "CrewCardAttributes",
         attributes: { kind: "questions" },
-        alert: { title: "Crew", body: "Ship it?", sound: "default" },
+        alert: { title: "Crew", body: "Ship it?", sound: "chirp.wav" },
         "input-push-channel": "chan000001",
       },
     });
