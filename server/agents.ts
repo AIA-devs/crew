@@ -71,6 +71,7 @@ export type SendSource =
   | "andrei-text"
   | "andrei-voice"
   | "andrei-call"
+  | "andrei-memory"
   | "answer"
   | "subagent-event"
   | "watchdog"
@@ -86,7 +87,7 @@ export type SendResult = { ok: true; runId: string | null; queued: boolean; merg
 
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
-const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "subagent-event", "watchdog", "external", "profile", "other"]);
+const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "profile", "other"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
 

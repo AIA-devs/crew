@@ -5,6 +5,8 @@ import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
 import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
+import type { InboxItem } from "./inbox.ts";
+import type { Memory } from "./memory.ts";
 import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
 import type { SecretAnswerInput, SecretResult } from "./prompts.ts";
 import type { SleepState } from "./sleep.ts";
@@ -123,6 +125,9 @@ export type WsDeps = {
   setSleep?(on: boolean): void;
   deviceRegistered?(device: DeviceRow): void;
   answerSecret?(input: SecretAnswerInput): Promise<SecretResult>;
+  inbox?(): InboxItem[];
+  memory?: Memory;
+  memoryPollMs?: number;
   now?(): number;
   pingMs?: number;
   deadMs?: number;
@@ -162,18 +167,22 @@ export function parsePin(frame: Record<string, unknown>, agentIds: readonly stri
   return { agentId, pinned: frame.pinned };
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep: SleepState } {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep: SleepState; inbox: InboxItem[] } {
   const messages: Record<string, Message[]> = {};
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
   const rate = deps.speechRate?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null };
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [] };
 }
+
+type MemoryWatch = { agentId: string; sig: string; json: string };
 
 export class WsServer {
   readonly wss: WebSocketServer;
   readonly liveness: Liveness<WebSocket>;
   private readonly deps: WsDeps;
   private readonly pinger: ReturnType<typeof setInterval>;
+  private readonly memoryTimer: ReturnType<typeof setInterval>;
+  readonly memoryWatch = new Map<WebSocket, MemoryWatch>();
 
   constructor(deps: WsDeps) {
     this.deps = deps;
@@ -182,6 +191,71 @@ export class WsServer {
     this.liveness = new Liveness<WebSocket>({ clock: deps.now, pingMs: deps.pingMs, deadMs: deps.deadMs });
     this.pinger = setInterval(() => this.sweep(), this.liveness.pingMs);
     this.pinger.unref?.();
+    this.memoryTimer = setInterval(() => this.memoryTick(), deps.memoryPollMs ?? 1500);
+    this.memoryTimer.unref?.();
+  }
+
+  memoryTick(): void {
+    const sigs = new Map<string, string>();
+    for (const [socket, watch] of this.memoryWatch) {
+      if (!this.deps.hub.clients.has(socket)) {
+        this.memoryWatch.delete(socket);
+        continue;
+      }
+      let sig = sigs.get(watch.agentId);
+      if (sig === undefined) {
+        try {
+          sig = this.deps.memory?.signature(watch.agentId) ?? "";
+        } catch {
+          sig = "";
+        }
+        sigs.set(watch.agentId, sig);
+      }
+      if (sig !== watch.sig) this.sendMemory(socket, watch.agentId);
+    }
+  }
+
+  memoryChanged(agentId: string): void {
+    for (const [socket, watch] of this.memoryWatch) if (watch.agentId === agentId) this.sendMemory(socket, agentId);
+  }
+
+  private sendMemory(socket: WebSocket, agentId: string, force = false): void {
+    const memory = this.deps.memory;
+    if (!memory) {
+      this.sendJson(socket, { t: "memory", agentId, memory: null });
+      return;
+    }
+    let sig = "";
+    let view = null;
+    try {
+      sig = memory.signature(agentId);
+      view = memory.view(agentId);
+    } catch (error) {
+      this.deps.log("memory-error", agentId, { error: errorText(error) });
+    }
+    const json = JSON.stringify(view);
+    const watch = this.memoryWatch.get(socket);
+    if (watch && watch.agentId === agentId) {
+      watch.sig = sig;
+      if (!force && watch.json === json) return;
+      watch.json = json;
+    }
+    this.sendJson(socket, view ? { t: "memory", memory: view } : { t: "memory", agentId, memory: null });
+  }
+
+  private watchMemory(socket: WebSocket, raw: unknown): void {
+    if (raw === null) {
+      this.memoryWatch.delete(socket);
+      return;
+    }
+    const agentId = str(raw);
+    if (!this.deps.agentIds().includes(agentId)) {
+      this.memoryWatch.delete(socket);
+      this.sendJson(socket, { t: "memory", agentId, memory: null });
+      return;
+    }
+    if (this.deps.hub.clients.has(socket)) this.memoryWatch.set(socket, { agentId, sig: "", json: "" });
+    this.sendMemory(socket, agentId, true);
   }
 
   sweep(): { pinged: number; dropped: number } {
@@ -208,6 +282,7 @@ export class WsServer {
 
   close(): void {
     clearInterval(this.pinger);
+    clearInterval(this.memoryTimer);
     for (const client of this.wss.clients) client.terminate();
     this.wss.close();
   }
@@ -260,6 +335,7 @@ export class WsServer {
   private disconnect(socket: WebSocket): void {
     this.deps.hub.forget(socket);
     this.liveness.forget(socket);
+    this.memoryWatch.delete(socket);
     for (const callId of this.deps.hub.unbindSocket(socket)) {
       try {
         this.deps.calls().clientGone?.(callId);
@@ -356,6 +432,9 @@ export class WsServer {
         return;
       case "secret.answer":
         await this.secretAnswer(socket, frame, agentId);
+        return;
+      case "memory.get":
+        this.watchMemory(socket, frame.agentId === null ? null : frame.agentId);
         return;
       case "settings.speechRate":
         this.deps.setSpeechRate?.(frame.rate);
