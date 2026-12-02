@@ -1,3 +1,4 @@
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
 import CrewKit
 
@@ -6,3 +7,4 @@ struct CrewCardAttributes: ActivityAttributes {
 
     var kind: String = "questions"
 }
+#endif

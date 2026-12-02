@@ -1,3 +1,4 @@
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
 import CrewKit
 import Foundation
@@ -85,3 +86,4 @@ final class CardCenter {
         _ = try? Activity<CrewCardAttributes>.request(attributes: CrewCardAttributes(), content: ActivityContent(state: deck, staleDate: nil), pushType: nil)
     }
 }
+#endif
