@@ -89,6 +89,17 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+async function warm(organizer: T3Organizer): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await organizer.settle("warm-up", "r");
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 beforeEach(() => {
   rmSync(log, { force: true });
   seen = [];
@@ -198,8 +209,9 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
   });
 
   test("a transport failure marks the channel unhealthy until a command succeeds; a refusal by T3 does not", async () => {
-    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "no" } }] } });
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await warm(organizer);
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "no" } }] } });
     await assert.rejects(organizer.stop("x", "r"), /thread\.stop: no/);
     assert.equal(organizer.healthy, true);
     answer = () => null;
@@ -234,8 +246,9 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
   });
 
   test("no answer times out instead of hanging Crew", async () => {
-    answer = () => null;
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await warm(organizer);
+    answer = () => null;
     await assert.rejects(organizer.settle("a", "r"), /did not answer/);
   });
 

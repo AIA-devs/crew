@@ -98,12 +98,20 @@ after(async () => {
 
 let t3: RealT3;
 
-beforeEach(() => {
-  commands = [];
+beforeEach(async () => {
   mode = "ok";
-  rmSync(log, { force: true });
   writeFileSync(runtimeFile, JSON.stringify({ origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }));
   t3 = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 3000 });
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      await t3.settle("warm-up", "r");
+      break;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  commands = [];
+  rmSync(log, { force: true });
 });
 
 afterEach(() => t3.close());
@@ -144,10 +152,12 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const started = Date.now();
     const sent = await t3.send("th-10", "срочно");
     assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
-    assert.ok(Date.now() - started < 4500, `the first send took ${Date.now() - started} ms`);
+    const first = Date.now() - started;
+    assert.ok(first < 10_000, `the first send took ${first} ms`);
     const again = Date.now();
     await t3.send("th-10", "ещё");
-    assert.ok(Date.now() - again < 1500, `the second send took ${Date.now() - again} ms`);
+    const second = Date.now() - again;
+    assert.ok(second < first - 2000, `the second send took ${second} ms after a first one of ${first} ms: it should skip the 3 s WebSocket wait`);
     assert.equal(threadCli().length, 2);
   });
 

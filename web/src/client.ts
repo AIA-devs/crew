@@ -1,5 +1,6 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, VoiceView } from "./types.ts";
+import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
@@ -26,6 +27,7 @@ export type State = {
   agents: AgentView[];
   voices: VoiceView[];
   speechRate: number;
+  sleep: SleepState;
   messages: Record<string, Message[]>;
   calls: Record<string, CallView>;
   phases: Record<string, Phase>;
@@ -181,6 +183,7 @@ export class CrewClient {
     agents: [],
     voices: [],
     speechRate: 1,
+    sleep: null,
     messages: {},
     calls: {},
     phases: {},
@@ -502,6 +505,22 @@ export class CrewClient {
     return this.rawSend({ t: "settings.speechRate", rate: clampSpeechRate(rate) });
   }
 
+  setProfile(agentId: string, alias: string | null, persona: string | null): boolean {
+    return this.rawSend({ t: "agent.profile", agentId, alias, persona });
+  }
+
+  agendaDone(agentId: string, itemId: string): boolean {
+    return this.rawSend({ t: "agenda.done", agentId, itemId });
+  }
+
+  setPinned(agentId: string, pinned: boolean): boolean {
+    return this.rawSend({ t: "agent.pin", agentId, pinned });
+  }
+
+  setSleep(on: boolean): boolean {
+    return this.rawSend({ t: "sleep.set", on });
+  }
+
   markRead(agentId: string): void {
     if (this.isOpen()) this.rawSend({ t: "read", agentId });
   }
@@ -588,7 +607,10 @@ export class CrewClient {
   private handle(frame: ServerFrame): void {
     switch (frame.t) {
       case "snapshot":
-        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate));
+        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep));
+        return;
+      case "sleep":
+        this.set({ sleep: sleepOf(frame.sleep) });
         return;
       case "settings":
         this.set({ speechRate: clampSpeechRate(frame.speechRate) });
@@ -605,7 +627,7 @@ export class CrewClient {
         const idx = agents.findIndex((a) => a.id === frame.agent.id);
         if (idx >= 0) agents[idx] = frame.agent;
         else agents.push(frame.agent);
-        this.set({ agents });
+        this.set({ agents: sortAgents(agents) });
         return;
       }
       case "message":
@@ -638,7 +660,7 @@ export class CrewClient {
     }
   }
 
-  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number): void {
+  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState): void {
     const msgs: Record<string, Message[]> = {};
     const calls: Record<string, CallView> = {};
     for (const [agentId, list] of Object.entries(messages)) {
@@ -654,7 +676,7 @@ export class CrewClient {
     const known = new Set<number>();
     for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
     const prevCalls = this.state.calls;
-    this.set({ ready: true, agents, messages: msgs, calls, phases: {}, speechRate });
+    this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases: {}, speechRate, sleep });
     const all = Object.values(msgs).flat();
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
     for (const c of Object.values(calls)) {

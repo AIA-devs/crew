@@ -255,23 +255,23 @@ function TextBubble({ message, agentName, enter, onJump }: { message: Message; a
   const reply = () => setReply(message.agentId, message);
   const swipe = useSwipeReply(reply);
   return (
-    <div className={cls("row", mine ? "row-me" : "row-agent", enter)} data-message={message.id} {...swipe.handlers}>
+    <div
+      className={cls("row", mine ? "row-me" : "row-agent", enter)}
+      data-message={message.id}
+      {...swipe.handlers}
+      onMouseDown={(e) => {
+        if (e.detail === 2) e.preventDefault();
+      }}
+      onDoubleClick={(e) => {
+        if ((e.target as Element).closest("a, button")) return;
+        window.getSelection()?.removeAllRanges();
+        reply();
+      }}
+    >
       <span className="swipe-hint" ref={swipe.hint} aria-hidden="true">
         <ReplyIcon size={18} />
       </span>
-      <div
-        ref={swipe.bubble}
-        className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", mediaOnly && "is-media")}
-        title={clock(message.createdAt)}
-        onMouseDown={(e) => {
-          if (e.detail === 2) e.preventDefault();
-        }}
-        onDoubleClick={(e) => {
-          if ((e.target as Element).closest("a, button")) return;
-          window.getSelection()?.removeAllRanges();
-          reply();
-        }}
-      >
+      <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", mediaOnly && "is-media")} title={clock(message.createdAt)}>
         {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
         {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
         <Attachments list={atts} />
