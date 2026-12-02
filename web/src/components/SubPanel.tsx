@@ -8,6 +8,7 @@ import { PinTile, ProfileCard } from "./AgentProfile.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { statusParts } from "./ChatPane.tsx";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalIcon, PhoneIcon } from "./icons.tsx";
+import { Schedules } from "./Schedules.tsx";
 import { VoiceCard, VoiceSheet } from "./VoicePicker.tsx";
 
 function metaOf(sub: SubView, tone: SubTone, now: number): string {
@@ -142,6 +143,7 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, agendaRe
         </header>
         <div className="panel-scroll" ref={scroller} inert={sheet.open}>
           <Agenda key={agent.id} agent={agent} now={now} phone={false} flash={agendaRequest} />
+          <Schedules key={`s-${agent.id}`} agent={agent} now={now} phone={false} />
           <SubList agent={agent} messages={messages} now={now} phone={false} />
           <div className="panel-foot">
             <ProfileCard agent={agent} phone={false} />
@@ -193,6 +195,7 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
           <PinTile agent={agent} />
         </div>
         <Agenda key={agent.id} agent={agent} now={now} phone />
+        <Schedules key={`s-${agent.id}`} agent={agent} now={now} phone />
         <h2 className="info-section">Sub-agents · {active.length} active</h2>
         <div className="info-group">
           <SubList agent={agent} messages={messages} now={now} phone />

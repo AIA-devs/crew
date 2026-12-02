@@ -83,3 +83,6 @@ export const UsersIcon = stroke(["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M
 export const GlobeIcon = stroke(["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20", "M2 12h20"]);
 export const NotebookIcon = stroke(["M12 7v14", "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"]);
 export const TerminalIcon = stroke(["M4 17l6-6-6-6", "M12 19h8"]);
+export const AlarmIcon = stroke(["M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M12 9v4l2 2", "M5 3L2 6", "M22 6l-3-3", "M6.38 18.7L4 21", "M17.64 18.67L20 21"]);
+export const RepeatIcon = stroke(["M17 2l4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "M7 22l-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3"]);
+export const EyeIcon = stroke(["M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]);

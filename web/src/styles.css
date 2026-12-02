@@ -3309,6 +3309,159 @@ button.chat-sub-agenda:hover {
   }
 }
 
+.schedules.panel-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 4px 0 10px;
+  padding: 12px 12px 4px 16px;
+}
+.agenda.panel-card + .schedules.panel-card {
+  margin-top: 0;
+}
+.sched-head {
+  margin: 0;
+}
+.sched-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sched-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+.sched-item + .sched-item {
+  border-top: 1px solid var(--border);
+}
+.sched-item.is-leaving {
+  animation: agenda-out 220ms var(--ease-exit) both;
+}
+.sched-ind {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--muted);
+  color: var(--text2);
+  transition: opacity var(--d-fade), background-color 300ms var(--ease-standard), color 300ms var(--ease-standard);
+}
+.sched-item.is-failing .sched-ind {
+  background: var(--wait-soft);
+  color: var(--wait);
+}
+.sched-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 3px;
+  transition: opacity var(--d-fade);
+}
+.sched-item.is-pending .sched-main,
+.sched-item.is-pending .sched-ind {
+  opacity: 0.5;
+}
+.sched-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sched-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.sched-part {
+  white-space: nowrap;
+}
+.sched-fail {
+  color: var(--wait);
+  font-weight: 500;
+}
+.sched-cancel {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--d-fade), border-color var(--d-fade), color var(--d-fade), transform var(--d-press) var(--ease-standard);
+}
+.sched-cancel:hover:not(:disabled) {
+  border-color: var(--urgent);
+  color: var(--urgent);
+}
+.sched-cancel:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.sched-item.is-pending .sched-cancel {
+  background: var(--text3);
+  border-color: var(--text3);
+  color: var(--surface);
+}
+.sched-item.is-pending .sched-cancel svg {
+  animation: agenda-pop 260ms var(--ease-pop) both;
+}
+
+@media (max-width: 760px) {
+  .schedules.is-phone .sched-item {
+    gap: 12px;
+    padding: 12px 10px 12px 14px;
+  }
+  .schedules.is-phone .sched-item + .sched-item {
+    border-top: 0.5px solid var(--border-strong);
+  }
+  .schedules.is-phone .sched-ind {
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+  }
+  .schedules.is-phone .sched-ind svg {
+    width: 16px;
+    height: 16px;
+  }
+  .schedules.is-phone .sched-main {
+    padding-top: 5px;
+  }
+  .schedules.is-phone .sched-text {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .schedules.is-phone .sched-meta {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .schedules.is-phone .sched-cancel {
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-item.is-leaving {
+    transform: none !important;
+  }
+}
+
 .profile-card.panel-card {
   flex-direction: column;
   align-items: stretch;
