@@ -5,11 +5,13 @@ import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
 import { setReply } from "../reply.ts";
 import { toast } from "../toast.ts";
-import type { AgentView, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
+import type { ActivityKind, AgentView, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
+import { ActivityTag, activityOf } from "./Activity.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AlertIcon, ChevronDownIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
+import { SecretCard } from "./SecretCard.tsx";
 
 const PHASE_WORD: Record<Phase, string> = { listening: "is listening", thinking: "is thinking", speaking: "is speaking" };
 
@@ -265,7 +267,7 @@ function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { it
   );
 }
 
-function Typing({ leaving }: { leaving: boolean }) {
+function Typing({ leaving, activity }: { leaving: boolean; activity: ActivityKind | null }) {
   return (
     <div className={cls("row row-agent typing-row", leaving && "is-leaving")} aria-hidden="true">
       <div className="typing">
@@ -273,6 +275,7 @@ function Typing({ leaving }: { leaving: boolean }) {
         <i />
         <i />
       </div>
+      <ActivityTag kind={activity} size="typing" />
     </div>
   );
 }
@@ -290,9 +293,10 @@ function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], in
     break;
   }
   if (!last) return false;
-  const fromAndrei = (last.role === "andrei" && last.kind === "text") || (last.kind === "question" && last.body?.status === "answered");
+  const answered = (last.kind === "question" && last.body?.status === "answered") || (last.kind === "secret" && (last.body?.status === "saved" || last.body?.status === "declined"));
+  const fromAndrei = (last.role === "andrei" && last.kind === "text") || answered;
   if (!fromAndrei) return false;
-  const at = parseTime(last.kind === "question" ? (last.body?.answeredAt ?? last.createdAt) : last.createdAt);
+  const at = parseTime(answered ? (last.body?.answeredAt ?? last.createdAt) : last.createdAt);
   return at !== null && now - at < TYPING_WINDOW;
 }
 
@@ -529,6 +533,12 @@ export function MessageList({
           />
         </div>
       );
+    } else if (m.kind === "secret") {
+      items.push(
+        <div key={m.id} className={cls("row row-card", enter(key))} data-message={m.id}>
+          <SecretCard message={m} agentName={agent.name} online={online} />
+        </div>
+      );
     } else if (m.kind === "call") {
       const fromBody = callFromBody(m);
       const c = fromBody ? (calls[fromBody.id] ?? fromBody) : null;
@@ -538,7 +548,7 @@ export function MessageList({
     }
   }
   for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} agentName={agent.name} online={online} onRetry={onRetry} onJump={jumpTo} enter={enter(`p${p.clientId}`)} />);
-  if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} />);
+  if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} activity={activityOf(agent)} />);
 
   return (
     <div className="messages-wrap">

@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { playbackLevel, startRingtone } from "../audio/index.ts";
 import { calls, type Session } from "../callSession.ts";
 import { duration, parseTime } from "../time.ts";
-import type { CallView, Phase } from "../types.ts";
+import type { ActivityKind, CallView, Phase } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { cls, prefersReducedMotion } from "../util.ts";
+import { ACTIVITY_LABEL, ActivityIcon, useSwap } from "./Activity.tsx";
 import { Avatar, type AvatarState } from "./Avatar.tsx";
+import { CallText } from "./CallText.tsx";
 import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
 
 export type StagePhase = "offline" | "connecting" | "listening" | "thinking" | "speaking" | "muted" | "nomic";
@@ -65,7 +67,24 @@ function Timer({ since }: { since: number }) {
   return <>{duration(now - since)}</>;
 }
 
-function PhaseGlyph({ phase }: { phase: StagePhase }) {
+type PillState = { phase: StagePhase; activity: ActivityKind | null };
+
+function pillOf(phase: StagePhase, activity: ActivityKind | null | undefined): PillState {
+  return { phase, activity: phase === "thinking" && activity && activity !== "thinking" ? activity : null };
+}
+
+function pillLabel(p: PillState): string {
+  return p.activity ? ACTIVITY_LABEL[p.activity].toLowerCase() : PHASE_LABEL[p.phase];
+}
+
+function PhaseGlyph({ phase, activity = null }: { phase: StagePhase; activity?: ActivityKind | null }) {
+  if (activity) {
+    return (
+      <span className="glyph glyph-act" aria-hidden="true">
+        <ActivityIcon kind={activity} size={16} />
+      </span>
+    );
+  }
   if (phase === "thinking" || phase === "connecting" || phase === "offline") {
     return (
       <span className="glyph glyph-dots" aria-hidden="true">
@@ -89,25 +108,15 @@ function PhaseGlyph({ phase }: { phase: StagePhase }) {
   return <span className="glyph glyph-line" aria-hidden="true" />;
 }
 
-export function PhasePill({ phase }: { phase: StagePhase }) {
-  const [pills, setPills] = useState<{ key: number; phase: StagePhase; out: boolean }[]>([{ key: 0, phase, out: false }]);
-  const seq = useRef(0);
-  useEffect(() => {
-    setPills((list) => {
-      const current = list[list.length - 1];
-      if (current && current.phase === phase && !current.out) return list;
-      const key = ++seq.current;
-      return [...list.filter((p) => !p.out).map((p) => ({ ...p, out: true })), { key, phase, out: false }];
-    });
-    const t = setTimeout(() => setPills((list) => list.filter((p) => !p.out)), 180);
-    return () => clearTimeout(t);
-  }, [phase]);
+export function PhasePill({ phase, activity }: { phase: StagePhase; activity?: ActivityKind | null }) {
+  const state = pillOf(phase, activity);
+  const pills = useSwap(`${state.phase}:${state.activity ?? ""}`, state);
   return (
     <span className="pill-slot" aria-live="polite">
-      {pills.map((p) => (
-        <span key={p.key} className={cls("call-phase", `phase-${p.phase}`, p.out ? "is-out" : "is-in")} aria-hidden={p.out}>
-          <PhaseGlyph phase={p.phase} />
-          <span className={cls(!p.out && "call-phase-label")}>{PHASE_LABEL[p.phase]}</span>
+      {pills.map(({ key, value, out }) => (
+        <span key={key} className={cls("call-phase", `phase-${value.phase}`, value.activity && `act-${value.activity}`, out ? "is-out" : "is-in")} data-activity={!out && value.activity ? value.activity : undefined} aria-hidden={out}>
+          <PhaseGlyph phase={value.phase} activity={value.activity} />
+          <span className={cls(!out && "call-phase-label")}>{pillLabel(value)}</span>
         </span>
       ))}
     </span>
@@ -191,13 +200,14 @@ function Rings({ agentId, agentName, phase, size }: { agentId: string; agentName
   );
 }
 
-type Shown = { session: Session; agentName: string; call: CallView | null; phase: Phase | undefined; mini: boolean };
+type Shown = { session: Session; agentName: string; call: CallView | null; phase: Phase | undefined; activity: ActivityKind | null; mini: boolean };
 
 export function CallStage({
   session,
   agentName,
   call,
   phase,
+  activity,
   offline,
   voiceWarning,
   otherRing,
@@ -210,6 +220,7 @@ export function CallStage({
   agentName: string;
   call: CallView | null;
   phase: Phase | undefined;
+  activity: ActivityKind | null;
   offline: boolean;
   voiceWarning: string;
   otherRing: { call: CallView; agentName: string } | null;
@@ -218,7 +229,7 @@ export function CallStage({
   onMinimize: () => void;
   onTypeInChat: (agentId: string) => void;
 }) {
-  const [kept, setKept] = useState<Shown | null>(session ? { session, agentName, call, phase, mini: minimized } : null);
+  const [kept, setKept] = useState<Shown | null>(session ? { session, agentName, call, phase, activity, mini: minimized } : null);
   const [entered, setEntered] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const tr = useRef<HTMLDivElement>(null);
@@ -227,14 +238,14 @@ export function CallStage({
 
   useEffect(() => {
     if (session) {
-      setKept({ session, agentName, call, phase, mini: minimized });
+      setKept({ session, agentName, call, phase, activity, mini: minimized });
       return;
     }
     if (!kept) return;
     setEntered(false);
     const t = setTimeout(() => setKept(null), prefersReducedMotion() ? 140 : 540);
     return () => clearTimeout(t);
-  }, [session, agentName, call, phase, minimized]);
+  }, [session, agentName, call, phase, activity, minimized]);
 
   useLayoutEffect(() => {
     const el = root.current;
@@ -261,7 +272,7 @@ export function CallStage({
     place(callButtonCenter());
   }, [sessionKey]);
 
-  const live = session ? { session, agentName, call, phase, mini: minimized } : kept;
+  const live = session ? { session, agentName, call, phase, activity, mini: minimized } : kept;
   const open = !!session && !minimized;
 
   useEffect(() => {
@@ -334,7 +345,7 @@ export function CallStage({
           </h2>
         )}
         <div className="st-in" style={{ ["--i" as string]: 3 }}>
-          <PhasePill phase={stage} />
+          <PhasePill phase={stage} activity={live.activity} />
         </div>
         <p className={cls("st-sub", sub ? "call-note" : "is-empty")} aria-live="polite">
           {sub}
@@ -428,6 +439,7 @@ export function CallStage({
         </div>
       </div>
       <div className={cls("st-ctl", narrow && "is-phone")}>
+        <CallText agentId={s.agentId} callId={s.callId} name={name} />
         <div className="st-ctl-row">
           <button
             type="button"
@@ -481,6 +493,7 @@ export function CallBar({
   agentName,
   call,
   phase,
+  activity,
   offline,
   onMaximize
 }: {
@@ -488,23 +501,25 @@ export function CallBar({
   agentName: string;
   call: CallView | null;
   phase: Phase | undefined;
+  activity: ActivityKind | null;
   offline: boolean;
   onMaximize: () => void;
 }) {
-  const [kept, setKept] = useState<{ session: Session; agentName: string; call: CallView | null; phase: Phase | undefined } | null>(session ? { session, agentName, call, phase } : null);
+  const [kept, setKept] = useState<{ session: Session; agentName: string; call: CallView | null; phase: Phase | undefined; activity: ActivityKind | null } | null>(session ? { session, agentName, call, phase, activity } : null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (session) {
-      setKept({ session, agentName, call, phase });
+      setKept({ session, agentName, call, phase, activity });
       const r = requestAnimationFrame(() => setOpen(true));
       return () => cancelAnimationFrame(r);
     }
     setOpen(false);
     const t = setTimeout(() => setKept(null), 280);
     return () => clearTimeout(t);
-  }, [session, agentName, call, phase]);
-  const live = session ? { session, agentName, call, phase } : kept;
+  }, [session, agentName, call, phase, activity]);
+  const live = session ? { session, agentName, call, phase, activity } : kept;
   const stage = live ? stagePhase(live.session, live.phase, offline) : "connecting";
+  const pill = pillOf(stage, live?.activity);
   return (
     <div className={cls("callbar", open && !!session && "is-open")} aria-hidden={!session} inert={!session}>
       {live && (
@@ -512,9 +527,9 @@ export function CallBar({
           <span className="bar-dot" aria-hidden="true" />
           <span className="bar-title">Call with {live.agentName}</span>
           <span className="bar-time">{live.session.callId ? <Timer since={startOf(live.session, live.call)} /> : "0:00"}</span>
-          <span className={cls("bar-phase", `phase-${stage}`)}>
-            <PhaseGlyph phase={stage} />
-            <span>{PHASE_LABEL[stage]}</span>
+          <span className={cls("bar-phase", `phase-${stage}`, pill.activity && `act-${pill.activity}`)} data-activity={pill.activity ?? undefined}>
+            <PhaseGlyph phase={stage} activity={pill.activity} />
+            <span>{pillLabel(pill)}</span>
           </span>
           <span className="bar-fill" />
           <button

@@ -32,6 +32,8 @@ export function fixture(env: Record<string, string> = {}, agents?: AgentsArg): F
   ];
   writeFileSync(agentsFile, JSON.stringify(typeof agents === "function" ? agents(defaults) : (agents ?? defaults)));
   const cfg = loadConfig({
+    CREW_CONFIG_DIR: join(dir, "config"),
+    CREW_OWNER_NAME: "Andrei",
     CREW_HOME: home,
     CREW_HOST: "127.0.0.1",
     CREW_PORT: "0",
@@ -132,6 +134,10 @@ export class StubCalls implements CallLike {
     this.log.push(`utterance ${callId} ${mime} ${audio.toString("utf8")}${streamId ? ` stream ${streamId}` : ""}`);
     const call = this.calls.get(callId);
     if (call) await this.deps.sendToAgent(call.agentId, audio.toString("utf8"), "andrei-call", callId, opts);
+  }
+
+  async typed(callId: string, text: string): Promise<void> {
+    this.log.push(`typed ${callId} ${text}`);
   }
 
   bargeIn(callId: string): void {

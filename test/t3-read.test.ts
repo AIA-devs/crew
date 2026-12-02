@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
-import { T3Reader, T3ReadError } from "../server/t3/read.ts";
+import { T3Reader, T3ReadError, WAITING_PROMPTS_SQL } from "../server/t3/read.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -22,7 +22,8 @@ function build(): void {
     CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
-    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'completed');
+    CREATE INDEX orchestration_v2_projection_turn_items_active_run_idx ON orchestration_v2_projection_turn_items(thread_id, run_id) WHERE status IN ('pending', 'running', 'waiting');
   `);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p1", "HeartBit", "/projects/heartbit", "2026-11-01", null);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p0", "Old", "/projects/old", "2026-10-01", "2026-11-01");
@@ -53,13 +54,19 @@ function build(): void {
   pthread.run("pth2", "t1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "b3", kind: "command" }] }));
   pthread.run("pth3", "t2", JSON.stringify({ pendingBackgroundTasks: [] }));
   pthread.run("pth4", "t3", JSON.stringify({}));
-  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
   item.run("ti1", "t1", "r2", 2000002, "run_interrupt_request", "2026-12-01T10:03:00.000Z", JSON.stringify({ message: "Stopped by user" }));
   item.run("ti2", "t1", "r3", 3000001, "reasoning", "2026-12-01T10:04:10.000Z", JSON.stringify({ text: "Looking at the tests" }));
   item.run("ti3", "t1", "r3", 3000002, "command_execution", "2026-12-01T10:04:20.000Z", JSON.stringify({ text: "npm test" }));
   item.run("ti4", "t1", "r3", 3000003, "assistant_message", "2026-12-01T10:04:30.000Z", JSON.stringify({ text: "Пишу тесты" }));
   item.run("ti5", "t1", "r3", 3000004, "reasoning", "2026-12-01T10:04:40.000Z", JSON.stringify({ text: "" }));
   item.run("ti6", "t1", "r1", 1000001, "reasoning", "2026-12-01T10:00:10.000Z", JSON.stringify({ text: "Old thought" }));
+  const work = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 't1', ?, ?, ?, ?, ?, ?)");
+  work.run("w1", "rw", 1000001, "reasoning", "2026-12-01T10:06:00.000Z", JSON.stringify({ type: "reasoning", text: "x" }), "completed");
+  work.run("w2", "rw", 1000002, "command_execution", "2026-12-01T10:06:30.000Z", JSON.stringify({ type: "command_execution", status: "running", startedAt: "2026-12-01T10:06:05.000Z", input: 'crew sub send s1 "hi"' }), "running");
+  work.run("w3", "rr", 1000001, "dynamic_tool", "2026-12-01T10:07:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "Read", startedAt: "2026-12-01T10:06:59.000Z", input: { file_path: "/m/index.md" } }), "completed");
+  work.run("w4", "rf", 1000001, "file_change", "2026-12-01T10:08:00.000Z", JSON.stringify({ type: "file_change", fileName: "/m/tasks/a.md", diffStr: "+x" }), "completed");
+  work.run("w5", "rs", 1000001, "dynamic_tool", "2026-12-01T10:09:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_organize", input: { action: "archive", threadId: "x" } }), "running");
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p2", "Other", "/projects/other", "2026-11-01", null);
   const launched = [
     ["l1", "p1", "hb-7 · Paywall", "2026-12-01T11:00:00.000Z", null, { lineage: { parentThreadId: null } }, "orchestrator"],
@@ -74,6 +81,16 @@ function build(): void {
     item.run(`${id}-u1`, id, `${id}-r1`, 1000001, "user_message", created, JSON.stringify(sender ? { text: "/ticket", senderThreadId: sender } : { text: "brief" }));
   }
   item.run("l1-u2", "l1", "l1-r2", 2000001, "user_message", "2026-12-01T11:10:00.000Z", JSON.stringify({ text: "later", senderThreadId: "someone-else" }));
+  thread.run("c1", "p1", "Child of t1", "2026-12-01T10:04:30.000Z", null, null, JSON.stringify({ lineage: { parentThreadId: "t1", rootThreadId: "t1" } }));
+  const prompt = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const hidden = (id: string, thread: string, run: string, type: string, startedAt: string) => ({ id, threadId: thread, runId: run, nodeId: "n", providerThreadId: "pt", providerTurnId: "ptu", nativeItemRef: null, parentItemId: null, ordinal: 1, title: "t", startedAt, completedAt: null, updatedAt: startedAt, type });
+  prompt.run("s1", "t1", "rp", 4000001, "secret_request", "2026-12-01T10:04:50.000Z", JSON.stringify({ ...hidden("s1", "t1", "rp", "secret_request", "2026-12-01T10:04:50.000Z"), status: "waiting", label: "APNs key", reason: "For push to the iPhone.", url: "https://developer.apple.com/account/resources/authkeys/list", placeholder: "-----BEGIN PRIVATE KEY----- ...", delivery: "file", secretStatus: "pending" }), "waiting");
+  prompt.run("s2", "t1", "r1", 1000002, "secret_request", "2026-12-01T10:00:20.000Z", JSON.stringify({ ...hidden("s2", "t1", "r1", "secret_request", "2026-12-01T10:00:10.000Z"), status: "completed", label: "Old key", reason: "", url: "javascript:alert(1)", secretStatus: "saved" }), "completed");
+  prompt.run("s3", "c1", "c1-r1", 1000003, "approval_request", "2026-12-01T10:04:40.000Z", JSON.stringify({ ...hidden("s3", "c1", "c1-r1", "approval_request", "2026-12-01T10:04:40.000Z"), status: "waiting", requestId: "rq9", requestKind: "command", prompt: "rm -rf build" }), "waiting");
+  prompt.run("s4", "c1", "c1-r1", 1000004, "user_input_request", "2026-12-01T10:04:45.000Z", JSON.stringify({ ...hidden("s4", "c1", "c1-r1", "user_input_request", "2026-12-01T10:04:45.000Z"), status: "pending", requestId: "rq10", questions: [{ id: "q", header: "Цвет", question: "Какой цвет?", options: [] }] }), "pending");
+  prompt.run("s5", "t5", "t5-r1", 1000005, "link_request", "2026-12-01T10:04:55.000Z", JSON.stringify({ ...hidden("s5", "t5", "t5-r1", "link_request", "2026-12-01T10:04:55.000Z"), status: "waiting", label: "MacBook", reason: "Run the iOS build", linkStatus: "pending" }), "waiting");
+  prompt.run("s6", "t1", "rp", 4000002, "secret_request", "2026-12-01T10:04:56.000Z", JSON.stringify({ ...hidden("s6", "t1", "rp", "secret_request", "2026-12-01T10:04:56.000Z"), status: "waiting", label: "Stale", reason: "", secretStatus: "cancelled" }), "waiting");
+  prompt.run("s7", "t5", "t5-r1", 1000006, "link_request", "2026-12-01T10:04:57.000Z", JSON.stringify({ ...hidden("s7", "t5", "t5-r1", "link_request", "2026-12-01T10:04:57.000Z"), status: "waiting", label: "Linked already", reason: "", linkStatus: "linked" }), "waiting");
   db.close();
 }
 
@@ -99,7 +116,9 @@ describe("T3Reader on a fixture database", () => {
       deletedAt: null,
       settled: null,
       limitAutoResume: false,
+      parentThreadId: null,
     });
+    assert.equal(reader.thread("c1")!.parentThreadId, "t1");
     assert.equal(reader.thread("t3")!.settled, "settled");
     assert.equal(reader.thread("t5")!.settled, "active");
     assert.equal(reader.thread("t5")!.limitAutoResume, true);
@@ -159,6 +178,12 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.runActivity("r3"), { at: "2026-12-01T10:04:30.000Z", text: "Пишу тесты" });
     assert.deepEqual(reader.runActivity("r1"), { at: "2026-12-01T10:00:10.000Z", text: "Old thought" });
     assert.equal(reader.runActivity("r2"), null);
+    assert.deepEqual(reader.latestTurnItem("rw"), { type: "command_execution", status: "running", at: "2026-12-01T10:06:05.000Z", toolName: null, command: 'crew sub send s1 "hi"', path: null });
+    assert.deepEqual(reader.latestTurnItem("rr"), { type: "dynamic_tool", status: "completed", at: "2026-12-01T10:06:59.000Z", toolName: "Read", command: null, path: "/m/index.md" });
+    assert.deepEqual(reader.latestTurnItem("rf"), { type: "file_change", status: "completed", at: "2026-12-01T10:08:00.000Z", toolName: null, command: null, path: "/m/tasks/a.md" });
+    assert.deepEqual(reader.latestTurnItem("rs"), { type: "dynamic_tool", status: "running", at: "2026-12-01T10:09:00.000Z", toolName: "mcp__t3-code__t3_thread_organize", command: null, path: null });
+    assert.equal(reader.latestTurnItem("r3")?.type, "reasoning");
+    assert.equal(reader.latestTurnItem("r9"), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T09:50:00.000Z" })?.threadId, "t1");
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Crew · HeartBit", since: "2026-12-01T10:00:00.000Z" }), null);
     assert.equal(reader.findThread({ projectRoot: "/projects/heartbit", title: "Deleted one", since: "2026-11-01T00:00:00.000Z" }), null);
@@ -172,6 +197,51 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l6", "l1"]);
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-12-01T11:00:01.000Z" }), []);
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/other", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l5"]);
+  });
+
+  test("waiting T3 prompts of every thread, oldest first, without T3's ids, and one secret request by id", () => {
+    assert.deepEqual(reader.waitingPrompts(), [
+      { id: "s3", threadId: "c1", runId: "c1-r1", type: "approval_request", startedAt: "2026-12-01T10:04:40.000Z", requestId: "rq9", payload: { requestKind: "command", prompt: "rm -rf build" } },
+      { id: "s4", threadId: "c1", runId: "c1-r1", type: "user_input_request", startedAt: "2026-12-01T10:04:45.000Z", requestId: "rq10", payload: { questions: [{ id: "q", header: "Цвет", question: "Какой цвет?", options: [] }] } },
+      {
+        id: "s1",
+        threadId: "t1",
+        runId: "rp",
+        type: "secret_request",
+        startedAt: "2026-12-01T10:04:50.000Z",
+        requestId: null,
+        payload: { label: "APNs key", reason: "For push to the iPhone.", url: "https://developer.apple.com/account/resources/authkeys/list", placeholder: "-----BEGIN PRIVATE KEY----- ...", delivery: "file", secretStatus: "pending" },
+      },
+      { id: "s5", threadId: "t5", runId: "t5-r1", type: "link_request", startedAt: "2026-12-01T10:04:55.000Z", requestId: null, payload: { label: "MacBook", reason: "Run the iOS build", linkStatus: "pending" } },
+    ]);
+    assert.deepEqual(reader.secretRequest("t1", "s1"), {
+      id: "s1",
+      threadId: "t1",
+      runId: "rp",
+      label: "APNs key",
+      reason: "For push to the iPhone.",
+      url: "https://developer.apple.com/account/resources/authkeys/list",
+      placeholder: "-----BEGIN PRIVATE KEY----- ...",
+      delivery: "file",
+      status: "pending",
+      startedAt: "2026-12-01T10:04:50.000Z",
+    });
+    const old = reader.secretRequest("t1", "s2")!;
+    assert.equal(old.status, "saved");
+    assert.equal(old.url, null);
+    assert.equal(old.delivery, "ref");
+    assert.equal(reader.secretRequest("t5", "s1"), null);
+    assert.equal(reader.secretRequest("t1", "s3"), null);
+  });
+
+  test("the waiting-prompts query reads only T3's partial index of active items", () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${WAITING_PROMPTS_SQL}`).all().map((row) => String(row.detail)).join(" | ");
+      assert.match(plan, /USING INDEX orchestration_v2_projection_turn_items_active_run_idx/);
+    } finally {
+      db.close();
+    }
   });
 
   test("the read-only connection waits for locks instead of failing at once", () => {
@@ -244,6 +314,8 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
           .join(" | ");
       const activity = plan("SELECT updated_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type IN ('reasoning', 'assistant_message') ORDER BY ordinal DESC LIMIT 8", "r");
       assert.match(activity, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
+      const newest = plan("SELECT type, status, updated_at, json_extract(payload_json, '$.toolName') AS tool FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1", "r");
+      assert.match(newest, /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx/);
       const userText = plan("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'user' ORDER BY created_at ASC, message_id ASC LIMIT 1", "r");
       assert.match(userText, /USING INDEX orchestration_v2_projection_messages_run_idx/);
       const find = plan(
@@ -253,6 +325,17 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
         "2026",
       );
       assert.match(find, /SEARCH t USING INDEX/);
+      assert.match(plan(WAITING_PROMPTS_SQL), /USING INDEX orchestration_v2_projection_turn_items_active_run_idx/);
+      const reader = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
+      try {
+        reader.waitingPrompts();
+        const started = performance.now();
+        reader.waitingPrompts();
+        const ms = performance.now() - started;
+        assert.ok(ms < 50, `waitingPrompts took ${ms.toFixed(1)} ms`);
+      } finally {
+        reader.close();
+      }
       const run = db.prepare("SELECT run_id FROM orchestration_v2_projection_turn_items WHERE type = 'reasoning' ORDER BY rowid DESC LIMIT 1").get();
       if (run) {
         const reader = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
@@ -262,6 +345,13 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
         reader.close();
         assert.ok(activity && activity.text.length > 0);
         assert.ok(ms < 250, `runActivity took ${ms.toFixed(1)} ms`);
+        const timed = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
+        const begun = performance.now();
+        const newestItem = timed.latestTurnItem(String(run.run_id));
+        const took = performance.now() - begun;
+        timed.close();
+        assert.ok(newestItem && newestItem.type.length > 0);
+        assert.ok(took < 250, `latestTurnItem took ${took.toFixed(1)} ms`);
       }
     } finally {
       db.close();

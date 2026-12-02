@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
-import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, stampHeader } from "../server/protocol.ts";
+import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader } from "../server/protocol.ts";
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -100,8 +100,12 @@ describe("protocol helpers", () => {
     assert.equal(formatStamp(new Date("2026-12-01T22:30:00.000Z"), "Europe/Minsk"), "Wed 2026-12-02 01:30");
   });
 
-  test("header lines of Andrei, sub-agents and the watchdog get the stamp as their last field, once", () => {
+  test("header lines of the owner, sub-agents and the watchdog get the stamp as their last field, once", () => {
     const stamp = "Tue 2026-12-01 09:14";
+    setOwnerName("Vanya");
+    assert.equal(stampHeader("[Vanya · text]\nпривет", stamp), "[Vanya · text · Tue 2026-12-01 09:14]\nпривет");
+    assert.equal(stampHeader("[Andrei · text]\nпривет", stamp), "[Andrei · text]\nпривет");
+    setOwnerName("Andrei");
     assert.equal(stampHeader("[Andrei · text]\nпривет", stamp), "[Andrei · text · Tue 2026-12-01 09:14]\nпривет");
     assert.equal(stampHeader("[Andrei · answer · question q12 · task «Рассылка»]\nДа", stamp), "[Andrei · answer · question q12 · task «Рассылка» · Tue 2026-12-01 09:14]\nДа");
     assert.equal(stampHeader("[Sub-agent t1 «T» · turn ended · completed]\nok", stamp), "[Sub-agent t1 «T» · turn ended · completed · Tue 2026-12-01 09:14]\nok");
@@ -166,7 +170,7 @@ describe("new contexts", () => {
     assert.match(first, /^\[Crew · new context · Tue 2026-12-01 13:00\]\n# You are Alpha/);
     assert.doesNotMatch(first, /effort/i, "the effort switch is its own turn, not part of the bootstrap");
     assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
-    assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
+    assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
     assert.ok(first.endsWith("\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 13:00]\nЧто с рассылкой?"));
     assert.doesNotMatch(first, /Old memory files/);
     const run = app.fake.runs(thread)[0]!;
@@ -196,7 +200,7 @@ describe("new contexts", () => {
     assert.doesNotMatch(first, /line 61/);
     assert.match(first, /\n## Open questions to Andrei\n\(2 older open questions are not shown here; crew status lists them all\)\nq\d+ · Задача 3 · /);
     assert.doesNotMatch(first, /Задача 2 ·/);
-    assert.match(first, /Задача 12 · Вопрос 12\?\n## What reached you/);
+    assert.match(first, /Задача 12 · Вопрос 12\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you/);
   });
 
   test("a long index.md is cut by characters, and a short one is pasted whole", async () => {
@@ -240,7 +244,7 @@ describe("new contexts", () => {
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\n(he just called you)\nкак дела?"), "audio/wav");
     const thread = app.store.agent("alpha")!.current_thread_id!;
     const first = app.fake.userMessages(thread)[0]!;
-    assert.match(first, /Now handle this message in this same turn:\n\n\[Andrei · call · Tue 2026-12-01 10:00\]\n\(he just called you\)\nкак дела\?\n\(Live call\./);
+    assert.match(first, /Now handle this message in this same turn:\n\n\[Andrei · call · Tue 2026-12-01 10:00\]\n\(he just called you\)\nкак дела\?$/);
     const send = app.store.send(app.fake.runs(thread)[0]!.runId)!;
     assert.deepEqual([send.source, send.call_id], ["andrei-call", call.id]);
     app.fake.reply(thread, "[[topic: general]]\nВсё идёт по плану.");
@@ -286,6 +290,31 @@ describe("new contexts", () => {
     const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
     assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
     assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · https:\/\/app\.t3\.codes\//);
+    assert.match(first, /\n## Open questions to Andrei\n\(none\)\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you/);
+    assert.doesNotMatch(first, /asleep/);
+  });
+
+  test("the bootstrap carries the list to discuss and, while Andrei sleeps, the sleep line; the rules carry his name and character for the agent", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const pay = app.agents.addAgenda("alpha", "Оплата: два варианта", "pay").item;
+    const release = app.agents.addAgenda("alpha", "Релиз  готов", null).item;
+    app.agents.setProfile("alpha", "Кеша", "Говорит коротко.");
+    await app.agents.kick("alpha");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    app.sleep.set(true, "alpha", "agent");
+    app.agents.dropContext("alpha", "test");
+    app.clock.advance(MIN);
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nготово", "subagent-event");
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
+    assert.ok(app.sleep.state(), "an event does not wake him");
+    const first = app.fake.userMessages(fresh)[0]!;
+    assert.match(first, new RegExp(`\\n## To discuss with Andrei \\(your list in Crew\\)\\na${pay.id} · pay · Оплата: два варианта\\na${release.id} · - · Релиз готов\\n## What reached you`));
+    assert.match(first, /\n\nAndrei is asleep since Tue 2026-12-01 10:00 \(sleep mode\): only a call reaches him audibly, so call only for what cannot wait until morning\.\n\nNow handle this message in this same turn:/);
+    assert.match(first, /^\[Crew · new context · [^\]]+\]\n(.*\n)?# You are Кеша \(alpha\)\n\nAndrei named you Кеша; your area is Alpha\.\n/);
+    assert.match(first, /## Your character \(set by Andrei\)\n\n[^\n]+\n\nГоворит коротко\.\n/);
   });
 
   test("an Opus context gets a silent effort turn queued right behind the bootstrap, also in a call; Fable does not", async () => {
@@ -358,6 +387,26 @@ describe("new contexts", () => {
     await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." });
     const sub = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; title: string } }).input).find((input) => input.title === "Рассылка")!;
     assert.equal(sub.provider, undefined);
+  });
+
+  test("CREW_OWNER_NAME names the owner in the rules, the header lines and the new context's sections", async () => {
+    const fx = fixture({ CREW_OWNER_NAME: "Vanya" });
+    writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}, one of {{owner}}'s super agents\n");
+    writeFileSync(join(fx.rulesDir, "SUBAGENT.md"), "# Sub-agent of {{name}}; never talk to {{owner}}\n");
+    app = makeApp({ fx });
+    try {
+      await app.actions.andreiText("alpha", "привет");
+      const start = app.fake.calls.find((call) => call.kind === "start") as { input: { message: string } };
+      const message = start.input.message;
+      assert.ok(message.includes("# You are Alpha, one of Vanya's super agents"));
+      assert.ok(message.includes("## Open questions to Vanya\n"));
+      assert.ok(message.includes("## The last messages of your chat with Vanya\n"));
+      assert.match(message, /\n\[Vanya · text · \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\nпривет$/);
+      assert.doesNotMatch(message, /Andrei/);
+      assert.equal(app.agents.subagentPreamble("alpha"), "# Sub-agent of Alpha; never talk to Vanya");
+    } finally {
+      setOwnerName("Andrei");
+    }
   });
 
   test("a new context is told to archive the thread it replaces, unless that thread already archived itself", async () => {
@@ -598,7 +647,7 @@ describe("events during calls and while busy", () => {
     const bundled = unstamp(sentTo(app, alpha).at(-1)!);
     assert.equal(
       bundled,
-      `[Andrei · call]\nчто ещё?\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные\n\n[Watchdog]\n- s2 молчит`,
+      `[Andrei · call]\nчто ещё?\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные\n\n[Watchdog]\n- s2 молчит`,
     );
     const run = app.fake.runs(alpha).at(-1)!;
     assert.equal(app.store.send(run.runId)?.source, "andrei-call");
@@ -622,7 +671,7 @@ describe("events during calls and while busy", () => {
     assert.ok(app.store.events("send-dropped").some((e) => (e.detail as { kept: number }).kept === 1));
     app.clock.advance(MIN);
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nалё"), "audio/wav");
-    assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
+    assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.payload.text, app.fake.sentTo(alpha).at(-1));
   });
 
@@ -638,6 +687,40 @@ describe("events during calls and while busy", () => {
     app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.supervisor.poll();
     assert.equal(sentTo(app, alpha).at(-1), "[Sub-agent s1 «A» · turn ended · completed]\nодин\n\n[Sub-agent s2 «B» · turn ended · completed]\nдва");
+  });
+
+  test("a profile change is held while the agent works and batched with other events; a newer one replaces one still waiting; with no usable thread it is left to the next context's rules", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "работаем");
+    app.agents.setProfile("alpha", "Кеша", null);
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nодин", "subagent-event");
+    app.agents.setProfile("alpha", "Иннокентий", "Строгий");
+    await app.agents.kick("alpha");
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем"]);
+    assert.deepEqual(app.store.outbox("alpha").map((item) => item.source), ["subagent-event", "profile"]);
+    app.fake.reply(alpha, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    const batch = sentTo(app, alpha).at(-1)!;
+    assert.match(batch, /^\[Sub-agent s1 «A» · turn ended · completed\]\nодин\n\n\[Crew · profile\]\nAndrei named you Иннокентий \(your area: Alpha\)\. That is your name from now on\.\nYour character, set by Andrei:\nСтрогий\n/);
+    assert.equal(batch.match(/\[Crew · profile/g)!.length, 1);
+    assert.ok(app.store.events("forwarded").some((e) => (e.detail as { source: string }).source === "profile"));
+    app.fake.reply(alpha, "[[topic: t]]\n(silent)");
+    await app.supervisor.poll();
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "agent" && m.kind === "text" && m.body.text === "(silent)").length, 0);
+    await app.actions.andreiText("alpha", "ещё");
+    app.agents.setProfile("alpha", "Кеша", null);
+    assert.deepEqual(app.store.outbox("alpha").map((item) => item.source), ["profile"]);
+    const starts = app.fake.calls.filter((c) => c.kind === "start").length;
+    app.agents.dropContext("alpha", "test");
+    await app.agents.kick("alpha");
+    assert.equal(app.store.outbox("alpha").length, 0);
+    assert.equal(app.store.events("profile-skipped").length, 1);
+    app.agents.setProfile("alpha", null, null);
+    await app.agents.kick("alpha");
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, starts, "no new context only to tell it");
+    assert.equal(app.store.outbox("alpha").length, 0);
+    assert.doesNotMatch(readFileSync(join(app.fx.home, "agents/alpha/RULES.md"), "utf8"), /Кеша|Иннокентий/);
   });
 });
 

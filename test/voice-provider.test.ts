@@ -350,19 +350,23 @@ describe("ElevenLabs provider", () => {
 });
 
 describe("ElevenLabs key lookup", () => {
-  test("prefers the environment and otherwise reads ~/.recapp/elevenlabs.key", () => {
+  test("prefers the environment and otherwise reads the configured key file; nothing in the home folder is guessed", () => {
     const realKey = process.env.ELEVENLABS_API_KEY;
     const realHome = process.env.HOME;
     const home = tempHome();
+    const file = join(home, "keys", "elevenlabs.key");
     try {
       process.env.HOME = home;
       process.env.ELEVENLABS_API_KEY = "  from-env  ";
-      assert.equal(readElevenLabsKey(), "from-env");
+      assert.equal(readElevenLabsKey(file), "from-env");
       delete process.env.ELEVENLABS_API_KEY;
-      assert.equal(readElevenLabsKey(), null);
+      assert.equal(readElevenLabsKey(file), null);
       mkdirSync(join(home, ".recapp"));
-      writeFileSync(join(home, ".recapp", "elevenlabs.key"), "from-file\n");
-      assert.equal(readElevenLabsKey(), "from-file");
+      writeFileSync(join(home, ".recapp", "elevenlabs.key"), "legacy\n");
+      assert.equal(readElevenLabsKey(), null);
+      mkdirSync(join(home, "keys"));
+      writeFileSync(file, "from-file\n");
+      assert.equal(readElevenLabsKey(file), "from-file");
     } finally {
       process.env.HOME = realHome;
       if (realKey === undefined) delete process.env.ELEVENLABS_API_KEY;

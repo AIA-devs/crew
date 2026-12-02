@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -16,9 +17,12 @@ export type AgentConfig = {
 };
 
 export type Config = {
+  configDir: string;
+  ownerName: string;
   home: string;
   host: string;
   port: number;
+  t3Home: string;
   t3Bin: string;
   t3Db: string;
   t3Mode: "real" | "fake";
@@ -37,6 +41,8 @@ export type Config = {
   idleDropTokens: number;
   startWarnTokens: number;
   provider: string;
+  bgModel: string;
+  bgEffort: string;
   keepWarmMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
@@ -45,6 +51,8 @@ export type Config = {
   watchdogMs: number;
   agentsFile: string;
   voicesFile: string;
+  elevenLabsKeyFile: string;
+  allowedOrigins: string[];
   rulesDir: string;
   webDist: string;
   repoRoot: string;
@@ -96,13 +104,77 @@ export function validTimeZone(zone: string | undefined): string | null {
   }
 }
 
+export const DEFAULT_OWNER_NAME = "Owner";
+
+export function cleanOwnerName(value: string | undefined): string {
+  const clean = (value ?? "").replace(/[[\]·\r\n\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
+  return clean || DEFAULT_OWNER_NAME;
+}
+
+export function configDir(env: NodeJS.ProcessEnv = process.env): string {
+  return absolute(env.CREW_CONFIG_DIR || "~/.config/crew", process.cwd());
+}
+
+export function applyEnvFile(env: NodeJS.ProcessEnv = process.env): string | null {
+  const file = join(configDir(env), "crew.env");
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  for (const [key, value] of Object.entries(parseEnv(text))) {
+    if (key !== "CREW_CONFIG_DIR" && env[key] === undefined) env[key] = value;
+  }
+  return file;
+}
+
+function versionKey(name: string): number[] {
+  return name.split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : -1));
+}
+
+function byVersion(a: string, b: string): number {
+  const left = versionKey(a);
+  const right = versionKey(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const diff = (left[i] ?? -1) - (right[i] ?? -1);
+    if (diff !== 0) return diff;
+  }
+  return a.localeCompare(b);
+}
+
+export function findT3Bin(t3Home: string): string {
+  const versions = join(t3Home, "runtime", "versions");
+  let names: string[];
+  try {
+    names = readdirSync(versions);
+  } catch {
+    return "t3";
+  }
+  const found = names.filter((name) => existsSync(join(versions, name, "t3"))).sort(byVersion);
+  const latest = found[found.length - 1];
+  return latest ? join(versions, latest, "t3") : "t3";
+}
+
+function list(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((item) => item.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const config = configDir(env);
+  const t3Home = absolute(env.T3_HOME || env.T3CODE_HOME || "~/.t3", process.cwd());
   return {
+    configDir: config,
+    ownerName: cleanOwnerName(env.CREW_OWNER_NAME),
     home: absolute(env.CREW_HOME || "~/crew", process.cwd()),
     host: env.CREW_HOST || "0.0.0.0",
     port: int(env.CREW_PORT, 4830),
-    t3Bin: absolute(env.T3_BIN || "/home/orchestrator/.t3/runtime/versions/0.1.10/t3", process.cwd()),
-    t3Db: absolute(env.T3_DB || "~/.t3/userdata/statev2.sqlite", process.cwd()),
+    t3Home,
+    t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
+    t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
@@ -119,14 +191,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
+    bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
+    bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),
     timezone: validTimeZone(env.CREW_TZ) ?? "UTC",
     quietHours: (env.CREW_QUIET_HOURS ?? "").trim(),
     watchdogMs: int(env.CREW_WATCHDOG_MS, 1800000),
-    agentsFile: absolute(env.CREW_AGENTS || "config/agents.json", repoRoot),
+    agentsFile: absolute(env.CREW_AGENTS || join(config, "agents.json"), repoRoot),
     voicesFile: absolute(env.CREW_VOICES || "config/voices.json", repoRoot),
+    elevenLabsKeyFile: absolute(env.CREW_ELEVENLABS_KEY_FILE || join(config, "keys", "elevenlabs.key"), process.cwd()),
+    allowedOrigins: list(env.CREW_ALLOWED_ORIGINS),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),
     repoRoot,
@@ -139,6 +215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 export function loadAgents(cfg: Config): AgentConfig[] {
+  if (!existsSync(cfg.agentsFile)) throw new Error(`no agents file at ${cfg.agentsFile}: copy config/agents.example.json there and edit it, or point CREW_AGENTS at your file (README, "Agents")`);
   const raw: unknown = JSON.parse(readFileSync(cfg.agentsFile, "utf8"));
   if (!Array.isArray(raw)) throw new Error(`${cfg.agentsFile}: expected an array of agents`);
   const seen = new Set<string>();

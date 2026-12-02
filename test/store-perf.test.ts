@@ -62,6 +62,8 @@ const QUERIES: Record<string, () => unknown> = {
   findCall: () => store.findCall(lastCall),
   findQuestion: () => store.findQuestion("rvn", openQuestion),
   lastAndreiAt: () => store.lastAndreiAt("rvn"),
+  lastMessageAt: () => store.lastMessageAt("rvn"),
+  agenda: () => store.agenda("rvn"),
   lastMessageId: () => store.lastMessageId("rvn"),
   recentMessages: () => store.recentMessages("rvn", 200),
 };
@@ -75,6 +77,7 @@ const PLANS: Record<string, [string, unknown[]]> = {
   unreadHidden: ["SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND role = 'agent' AND kind = 'text' AND json_extract(body_json, '$.via') = 'call' AND id > ?", ["rvn", 0]],
   findCall: ["SELECT * FROM messages WHERE kind = 'call' AND json_extract(body_json, '$.callId') = ?", ["c1"]],
   lastAndreiAt: ["SELECT created_at AS at FROM messages WHERE agent_id = ? AND role = 'andrei' ORDER BY id DESC LIMIT 1", ["rvn"]],
+  lastMessageAt: ["SELECT id, created_at FROM messages WHERE agent_id = ? AND role = ? ORDER BY id DESC LIMIT 1", ["rvn", "agent"]],
 };
 
 describe(`store with ${PER_AGENT} messages per agent`, () => {

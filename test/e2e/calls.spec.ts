@@ -354,3 +354,76 @@ test("the screen is kept on while a call is open and may sleep again after it", 
   await page.getByRole("dialog", { name: "Call with HeartBit" }).getByRole("button", { name: "End call" }).click();
   await expect.poll(wakeLog).toEqual(["request screen", "release"]);
 });
+
+test("text typed on the call screen goes to the agent as call words, shows in the transcript and is answered aloud; a paste with no field focused lands there", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, "#/heartbit");
+  await page.getByRole("button", { name: "Call HeartBit" }).click();
+  const dialog = page.getByRole("dialog", { name: "Call with HeartBit" });
+  await expect(dialog.locator(".call-phase-label")).toHaveText("listening");
+  const callId = await page.locator(".callrow").last().getAttribute("data-call");
+  const field = dialog.getByRole("textbox", { name: "Type a message to HeartBit in the call" });
+  await expect(field).toBeEnabled();
+  await field.fill("Скинь ссылку на сборку");
+  await field.press("Enter");
+  const sent = await expectFrame(request, { t: "call.text", agentId: "heartbit", callId, text: "Скинь ссылку на сборку" });
+  expect(typeof sent.clientId).toBe("string");
+  await expect(field).toHaveValue("");
+  await expect(dialog.locator(".tline-andrei").last()).toContainText("Скинь ссылку на сборку");
+  await expect(dialog.locator(".tline-agent").last()).toContainText("Понял: Скинь ссылку на сборку");
+  await shot(page, "call-typed-text");
+
+  await field.evaluate((el: HTMLInputElement) => el.blur());
+  await expect(field).not.toBeFocused();
+  await page.evaluate(() => navigator.clipboard.writeText("и ещё одна вещь"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("и ещё одна вещь");
+  await expect(page.getByRole("textbox", { name: "Message HeartBit" })).toHaveValue("");
+
+  await request.post("/__mock/end-call", { data: { callId } });
+  await expect(dialog).toBeHidden();
+});
+
+test("while the agent thinks in a call the phase pill and the call bar say what it is doing", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await open(page, "#/heartbit");
+  await page.getByRole("button", { name: "Call HeartBit" }).click();
+  const call = page.getByRole("dialog", { name: "Call with HeartBit" });
+  await expect(call.locator(".call-phase-label")).toHaveText("listening");
+  await expectFrame(request, { t: "call.start", agentId: "heartbit" });
+  const callId = await page.locator(".callrow").last().getAttribute("data-call");
+  const set = (kind: string | null) => request.post("/__mock/agent", { data: { id: "heartbit", status: "working", activity: kind ? { kind, at: new Date().toISOString() } : null } });
+  await set("web");
+  await expect(call.locator(".call-phase-label")).toHaveText("listening");
+  await request.post("/__mock/broadcast", { data: { t: "call.phase", callId, phase: "thinking" } });
+  await expect(call.locator(".call-phase-label")).toHaveText("searching the web");
+  await expect(call.locator('.call-phase.is-in[data-activity="web"] svg')).toHaveCount(1);
+  await expect(call.locator(".rings")).toHaveClass(/ph-thinking/);
+  await shot(page, "desktop-light-call-web");
+  for (const [kind, label] of [["agents", "messaging sub-agents"], ["memory", "checking notes"], ["tools", "running a command"]] as const) {
+    await set(kind);
+    await expect(call.locator(".call-phase-label")).toHaveText(label);
+    await expect(call.locator(`.call-phase.is-in[data-activity="${kind}"]`)).toHaveCount(1);
+  }
+  await set("thinking");
+  await expect(call.locator(".call-phase-label")).toHaveText("thinking");
+  await expect(call.locator(".call-phase.is-in .glyph-dots")).toHaveCount(1);
+  await set(null);
+  await expect(call.locator(".call-phase-label")).toHaveText("thinking");
+  await set("agents");
+  await expect(call.locator(".call-phase-label")).toHaveText("messaging sub-agents");
+  await expect(page.locator(".chat-head .act-tag")).toHaveCount(0);
+
+  await call.getByRole("button", { name: "Minimize call" }).click();
+  const bar = page.getByRole("region", { name: "Call with HeartBit" });
+  await expect(bar.locator('.bar-phase[data-activity="agents"]')).toHaveText("messaging sub-agents");
+  await shot(page, "desktop-light-callbar-agents");
+  await request.post("/__mock/broadcast", { data: { t: "call.phase", callId, phase: "speaking" } });
+  await expect(bar.locator(".bar-phase")).toHaveText("speaking");
+  await expect(bar.locator(".bar-phase")).not.toHaveAttribute("data-activity");
+  await bar.getByRole("button", { name: "Open call screen" }).click();
+  await expect(call.locator(".call-phase-label")).toHaveText("speaking");
+  await call.getByRole("button", { name: "End call" }).click();
+  await expectFrame(request, { t: "call.end", callId: callId as string });
+});

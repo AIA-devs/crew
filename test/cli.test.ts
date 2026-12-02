@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
@@ -11,7 +13,7 @@ type Run = { code: number | null; stdout: string; stderr: string };
 
 function crew(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}): Promise<Run> {
   return new Promise((resolve) => {
-    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" };
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CREW_CONFIG_DIR: join(tmpdir(), `crew-cli-no-install-${process.pid}`) };
     for (const [key, value] of Object.entries(opts.env ?? {})) if (value !== undefined) env[key] = value;
     const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
@@ -42,9 +44,20 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
+  });
+
+  test("crew.env in the install's folder gives the CLI its home, port and the owner's name", async () => {
+    const install = join(app.fx.dir, "install");
+    mkdirSync(install, { recursive: true });
+    writeFileSync(join(install, "crew.env"), `CREW_HOME=${app.fx.home}\nCREW_PORT=${env.CREW_PORT}\nCREW_OWNER_NAME=Vanya\n`);
+    const status = await crew(["status"], { env: { CREW_CONFIG_DIR: install, T3CODE_THREAD_ID: alpha } });
+    assert.equal(status.code, 0, status.stderr);
+    const help = await crew(["--help"], { env: { CREW_CONFIG_DIR: install } });
+    assert.ok(help.stdout.includes("post a message to Vanya right now"), help.stdout);
+    assert.ok((await crew(["--help"])).stdout.includes("post a message to Owner right now"));
   });
 
   test("without T3CODE_THREAD_ID it fails with a one-line error", async () => {
@@ -206,8 +219,63 @@ describe("crew CLI", () => {
     await app.subs.idle("alpha");
     const empty = await crew(["bg"], { env, input: "  " });
     assert.equal(empty.code, 1);
-    assert.equal(empty.stderr, 'crew: usage: crew bg "<what to do>" (or the text on stdin)\n');
+    assert.equal(empty.stderr, 'crew: usage: crew bg [--model sonnet|haiku|opus|fable] "<what to do>" (or the text on stdin)\n');
     for (const id of [placeholder, piped.stdout.split(" ")[0]!]) app.subs.mark("alpha", id, "stopped");
+  });
+
+  test("bg runs on the background model at low effort; --model picks another one for the job", async () => {
+    const plain = await crew(["bg", "Найди", "ссылку"], { env });
+    assert.equal(plain.code, 0, plain.stderr);
+    const opus = await crew(["bg", "--model", "opus", "Разбери", "лог"], { env });
+    assert.equal(opus.code, 0, opus.stderr);
+    const haiku = await crew(["bg", "--model=haiku", "-"], { env, input: "Сколько места на диске" });
+    assert.equal(haiku.code, 0, haiku.stderr);
+    await app.subs.idle("alpha");
+    const started = (title: string) => {
+      const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === title);
+      return call && call.kind === "start" ? [call.input.model, call.input.effort] : null;
+    };
+    assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-5", "low"]);
+    assert.deepEqual(started("Разбери лог"), ["claude-opus-5-5", "medium"]);
+    assert.deepEqual(started("Сколько места на диске"), ["claude-haiku-5-5", "low"]);
+    const bad = await crew(["bg", "--model", "gpt", "x"], { env });
+    assert.equal(bad.code, 1);
+    assert.equal(bad.stderr, "crew: --model must be sonnet, haiku, opus or fable\n");
+    for (const run of [plain, opus, haiku]) app.subs.mark("alpha", run.stdout.split(" ")[0]!, "stopped");
+  });
+
+  test("agenda add, update, done and list; sleep on and off; status shows both", async () => {
+    const added = await crew(["agenda", "add", "--task", "pay", "Оплата", "готова"], { env });
+    assert.equal(added.code, 0, added.stderr);
+    const id = added.stdout.trim().split(" ")[0]!;
+    assert.match(added.stdout, /^a\d+ added\n$/);
+    assert.equal((await crew(["agenda", "add", "--task", "pay", "-"], { env, input: "Оплата: два\nварианта" })).stdout, `${id} updated\n`);
+    const loose = (await crew(["agenda", "add", "Релиз"], { env })).stdout.trim().split(" ")[0]!;
+    assert.notEqual(loose, id);
+    assert.equal((await crew(["agenda", "add", "x".repeat(161)], { env })).stderr, "crew: the text is 161 characters; keep it to one line of at most 160\n");
+    assert.equal((await crew(["agenda", "add", "--task", "pay"], { env })).code, 1);
+    const list = await crew(["agenda", "list"], { env });
+    assert.equal(list.stdout, `${id} · pay · Оплата: два варианта · since Tue 2026-12-01 10:00\n${loose} · - · Релиз · since Tue 2026-12-01 10:00\n`);
+    const done = await crew(["agenda", "done", loose, "a99999"], { env });
+    assert.equal(done.code, 0, done.stderr);
+    assert.equal(done.stdout, `${loose} done\nno item a99999 on your list (crew agenda list)\n`);
+    assert.equal((await crew(["agenda", "done", loose], { env })).stdout, `${loose} was already removed\n`);
+    const unknown = await crew(["agenda", "done", "a99999"], { env });
+    assert.equal(unknown.code, 1);
+    assert.equal(unknown.stderr, "crew: no item a99999 on your list (crew agenda list)\n");
+    assert.equal(app.store.agendaItem("alpha", Number(loose.slice(1)))!.doneBy, "agent");
+    assert.deepEqual(app.supervisor.agentView("alpha").agenda.map((item) => [item.id, item.task, item.text]), [[id, "pay", "Оплата: два варианта"]]);
+    assert.equal((await crew(["sleep", "on"], { env })).stdout, "sleep on since Tue 2026-12-01 10:00\n");
+    assert.deepEqual(app.sleep.state(), { since: app.clock.now().toISOString(), by: "alpha" });
+    const status = (await crew(["status"], { env })).stdout;
+    assert.match(status, new RegExp(`\nTo discuss with Andrei: 1\n  ${id} · pay · Оплата: два варианта\nsleep: on since Tue 2026-12-01 10:00\nContext refresh: `));
+    assert.equal((await crew(["sleep", "maybe"], { env })).stderr, "crew: usage: crew sleep on|off\n");
+    assert.equal((await crew(["sleep", "off"], { env })).stdout, "sleep off\n");
+    assert.equal(app.sleep.state(), null);
+    assert.match((await crew(["status"], { env })).stdout, /\nsleep: off\n/);
+    assert.deepEqual(app.store.events("sleep-on").map((e) => [e.agentId, (e.detail as { how: string }).how]), [["alpha", "agent"]]);
+    assert.equal((await crew(["agenda", "done", id], { env })).stdout, `${id} done\n`);
+    assert.equal((await crew(["agenda", "list"], { env })).stdout, "(empty)\n");
   });
 
   test("status shows the start cost of the context once its first turn is measured", async () => {
@@ -237,7 +305,7 @@ describe("crew CLI", () => {
     assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
     assert.equal(lines[3], `Thread: ${alpha}`);
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
-    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 4 finished/);
+    assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 7 finished/);
     assert.match(run.stdout, / · done · linked · running · task vw-311 · .*«vw-311 · Turn by turn»/);
     assert.equal(lines.at(-1), "Context refresh: drop requested (тема закрыта)");
   });

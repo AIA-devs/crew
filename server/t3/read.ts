@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
-import { T3ReadError, threadLink } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
+import { T3ReadError, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -21,6 +21,19 @@ function json(value: unknown): any {
 }
 
 const HIDDEN_REQUEST_KEYS = new Set(["id", "nodeId", "providerTurnId", "nativeRequestRef", "responseCapability", "kind", "status", "createdAt", "resolvedAt"]);
+
+const HIDDEN_ITEM_KEYS = new Set(["id", "threadId", "runId", "nodeId", "providerThreadId", "providerTurnId", "nativeItemRef", "parentItemId", "ordinal", "status", "title", "startedAt", "completedAt", "updatedAt", "type"]);
+
+export const WAITING_PROMPTS_SQL =
+  "SELECT turn_item_id, thread_id, run_id, type, ordinal, payload_json FROM orchestration_v2_projection_turn_items WHERE status IN ('pending', 'running', 'waiting') AND type IN ('secret_request', 'approval_request', 'user_input_request', 'link_request')";
+
+const PROMPT_TYPES = new Set<string>(["secret_request", "approval_request", "user_input_request", "link_request"]);
+
+function stillWaiting(type: string, payload: Record<string, any>): boolean {
+  if (type === "secret_request") return payload.secretStatus === "pending";
+  if (type === "link_request") return payload.linkStatus === undefined || payload.linkStatus === "pending";
+  return true;
+}
 
 export class T3Reader {
   private readonly path: string;
@@ -105,6 +118,7 @@ export class T3Reader {
       deletedAt: str(row.deleted_at),
       settled: payload.settledOverride === "settled" || payload.settledOverride === "active" ? payload.settledOverride : null,
       limitAutoResume: payload.limitRecovery?.autoResume === true,
+      parentThreadId: typeof payload.lineage?.parentThreadId === "string" ? payload.lineage.parentThreadId : null,
     };
   }
 
@@ -234,6 +248,38 @@ export class T3Reader {
     });
   }
 
+  waitingPrompts(): T3Prompt[] {
+    const rows = this.query((sql) => sql(WAITING_PROMPTS_SQL).all());
+    const prompts: (T3Prompt & { ordinal: number })[] = [];
+    for (const row of rows) {
+      const type = String(row.type);
+      const payload = json(row.payload_json) ?? {};
+      if (!PROMPT_TYPES.has(type) || !stillWaiting(type, payload)) continue;
+      const visible: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(payload)) if (!HIDDEN_ITEM_KEYS.has(key) && key !== "requestId") visible[key] = value;
+      prompts.push({
+        id: String(row.turn_item_id),
+        threadId: String(row.thread_id),
+        runId: str(row.run_id),
+        type: type as PromptType,
+        startedAt: String(payload.startedAt ?? payload.updatedAt ?? ""),
+        requestId: typeof payload.requestId === "string" ? payload.requestId : null,
+        payload: visible,
+        ordinal: Number(row.ordinal ?? 0),
+      });
+    }
+    prompts.sort((a, b) => (a.startedAt === b.startedAt ? a.ordinal - b.ordinal : a.startedAt < b.startedAt ? -1 : 1));
+    return prompts.map(({ ordinal: _ordinal, ...prompt }) => prompt);
+  }
+
+  secretRequest(threadId: string, id: string): T3Secret | null {
+    const row = this.query((sql) =>
+      sql("SELECT turn_item_id, thread_id, run_id, payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ? AND thread_id = ? AND type = 'secret_request'").get(id, threadId),
+    );
+    if (!row) return null;
+    return toSecret(String(row.turn_item_id), String(row.thread_id), str(row.run_id), json(row.payload_json) ?? {});
+  }
+
   backgroundTasks(threadId: string): number {
     const row = this.query((sql) =>
       sql("SELECT COALESCE(SUM(json_array_length(payload_json, '$.pendingBackgroundTasks')), 0) AS n FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? AND json_type(payload_json, '$.pendingBackgroundTasks') = 'array'").get(threadId),
@@ -284,6 +330,23 @@ export class T3Reader {
       if (text) return { at: String(row.updated_at), text };
     }
     return null;
+  }
+
+  latestTurnItem(runId: string): T3TurnItem | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT type, status, updated_at, json_extract(payload_json, '$.startedAt') AS started, json_extract(payload_json, '$.toolName') AS tool, CASE json_type(payload_json, '$.input') WHEN 'text' THEN json_extract(payload_json, '$.input') END AS command, COALESCE(json_extract(payload_json, '$.fileName'), json_extract(payload_json, '$.input.file_path'), json_extract(payload_json, '$.input.notebook_path'), json_extract(payload_json, '$.input.path')) AS path FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1",
+      ).get(runId),
+    );
+    if (!row) return null;
+    return {
+      type: String(row.type),
+      status: String(row.status),
+      at: String(row.started ?? row.updated_at),
+      toolName: typeof row.tool === "string" ? row.tool : null,
+      command: typeof row.command === "string" ? row.command : null,
+      path: typeof row.path === "string" ? row.path : null,
+    };
   }
 
   interruptReason(runId: string): string | null {

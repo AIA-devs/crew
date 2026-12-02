@@ -7,7 +7,7 @@ import { clock, duration, listTime } from "../time.ts";
 import type { AgentView, Message, SleepState } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
-import { agentDot, attentionOf, cls, count, plainText, prefersReducedMotion, type Dot } from "../util.ts";
+import { agentDot, attentionOf, cls, count, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { RateSample } from "./VoicePicker.tsx";
@@ -86,6 +86,7 @@ function previewOf(m: Message | null, agentName: string): { text: string; at: st
   if (!m) return { text: "", at: null };
   const b = m.body ?? {};
   if (m.kind === "question") return { text: plainText(String(b.question ?? "")), at: m.createdAt };
+  if (m.kind === "secret") return { text: secretSummary(b), at: m.createdAt };
   if (m.kind === "call") {
     const status = b.status === "missed" ? "Missed call" : b.status === "declined" ? "Declined call" : b.direction === "in" ? "Outgoing call" : "Incoming call";
     return { text: status, at: m.createdAt };
@@ -179,7 +180,7 @@ function AgentRow({
   };
   const attention = attentionOf(agent);
   const dot = agentDot(agent, inCall || ringing);
-  const openQuestion = [...messages].reverse().find((m) => m.kind === "question" && m.body?.status === "open");
+  const openQuestion = [...messages].reverse().find((m) => (m.kind === "question" && m.body?.status === "open") || isPendingSecret(m));
   const last = lastVisible(messages);
   const preview = openQuestion ? previewOf(openQuestion, agent.name) : previewOf(last, agent.name);
   const lastAt = last?.createdAt ?? preview.at;
@@ -597,6 +598,7 @@ export function Sidebar({
     setMenu(null);
     if (refocus && row && document.contains(row)) row.focus({ preventScroll: true });
   };
+  const onlyQuestions = agents.every((a) => attentionOf(a) === (a.openQuestions || 0));
   const list = (
     <nav className="contacts" aria-label="Agents" ref={nav}>
       {agents.map((a) => (
@@ -636,7 +638,7 @@ export function Sidebar({
         {waiting > 0 && firstWaiting && (
           <button type="button" className="waiting-row" onClick={() => onSelect(firstWaiting.id)}>
             <span className="waiting-dot" aria-hidden="true" />
-            <span className="waiting-text">{count(waiting, "open question")}</span>
+            <span className="waiting-text">{onlyQuestions ? count(waiting, "open question") : `${waiting} waiting for you`}</span>
             <ChevronRightIcon size={18} strokeWidth={2.2} />
           </button>
         )}

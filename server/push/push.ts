@@ -5,7 +5,7 @@ import type { AgentView } from "../supervisor.ts";
 import type { CallView } from "../voice/call.ts";
 import { ApnsClient, type ApnsRequest, type ApnsResult, deadToken } from "./apns.ts";
 import { keyFileProblem } from "./keys.ts";
-import { type BadgeInput, badgePayload, badgeTotal, planFrame, type Presence, preview, type PushPlan, suppressed, withBadge } from "./policy.ts";
+import { type BadgeInput, badgePayload, badgeTotal, hushed, planFrame, type Presence, preview, type PushPlan, suppressed, withBadge } from "./policy.ts";
 
 export type PushSender = { send(request: ApnsRequest): Promise<ApnsResult>; close(): void };
 
@@ -15,6 +15,7 @@ export type PushDeps = {
   views(): AgentView[];
   agentName(agentId: string): string;
   presences(): Iterable<Presence>;
+  asleep?(): boolean;
   log(kind: string, agentId: string | null, detail: unknown): void;
   now?(): Date;
   badgeDelayMs?: number;
@@ -113,7 +114,8 @@ export class Push {
         this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose });
         continue;
       }
-      this.dispatch(plan);
+      const quiet = this.asleep() ? hushed(plan) : plan;
+      this.dispatch(quiet, quiet !== plan);
     }
   }
 
@@ -179,7 +181,15 @@ export class Push {
     return Math.floor(this.nowMs() / 1000) + seconds;
   }
 
-  private dispatch(plan: PushPlan): void {
+  private asleep(): boolean {
+    try {
+      return this.deps.asleep?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private dispatch(plan: PushPlan, quiet = false): void {
     const bundleId = this.deps.cfg.iosBundleId;
     if (plan.type === "voip") {
       for (const device of this.devices()) {
@@ -204,6 +214,7 @@ export class Push {
       this.deps.store.setDeviceBadge(device.deviceId, badge);
       const detail: Record<string, unknown> = { purpose: plan.purpose, badge, messageId: plan.payload.messageId };
       if (plan.payload.callId) detail.callId = plan.payload.callId;
+      if (quiet) detail.quiet = true;
       this.track(
         this.deliver(device, "apns", device.apnsToken, plan.agentId, detail, {
           token: device.apnsToken,

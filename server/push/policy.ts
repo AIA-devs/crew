@@ -9,7 +9,7 @@ export const MESSAGE_CATEGORY = "MESSAGE";
 export type Presence = { visible: boolean; agentId: string | null };
 
 export type AlertPayload = {
-  aps: { alert: { title: string; body: string }; sound: "default"; "thread-id": string; category?: string; badge?: number };
+  aps: { alert: { title: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
   agentId: string;
   messageId: number | null;
   questionId?: string;
@@ -19,7 +19,7 @@ export type AlertPayload = {
 export type VoipPayload = { callId: string; agentId: string; agentName: string; reason: string };
 
 export type PushPlan =
-  | { type: "alert"; purpose: "message" | "question" | "missed-call"; agentId: string; collapseId: string | null; suppressible: boolean; payload: AlertPayload }
+  | { type: "alert"; purpose: "message" | "question" | "secret" | "missed-call"; agentId: string; collapseId: string | null; suppressible: boolean; payload: AlertPayload }
   | { type: "voip"; purpose: "ring"; agentId: string; payload: VoipPayload };
 
 export type PlanContext = {
@@ -52,6 +52,7 @@ export function preview(text: string, max = PREVIEW_MAX): string {
 export function notifiable(message: Message): boolean {
   if (message.role !== "agent") return false;
   if (message.kind === "question") return message.body?.status !== "answered";
+  if (message.kind === "secret") return message.body?.status === "pending";
   if (message.kind !== "text") return false;
   const via = message.body?.via;
   if (via === "call" || via === "event") return false;
@@ -71,6 +72,19 @@ export function messageAlert(message: Message, agentName: string): PushPlan | nu
       collapseId: null,
       suppressible: true,
       payload: { aps: { alert: { title: agentName, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId },
+    };
+  }
+  if (message.kind === "secret") {
+    const label = preview(String(message.body?.label ?? ""), 120) || "a secret";
+    const from = message.body?.from;
+    const body = from?.kind === "sub-agent" || from?.kind === "linked" ? `“${preview(String(from.title ?? ""), 60)}” needs a secret: ${label}` : `Needs a secret: ${label}`;
+    return {
+      type: "alert",
+      purpose: "secret",
+      agentId: message.agentId,
+      collapseId: null,
+      suppressible: true,
+      payload: { aps: { alert: { title: agentName, body: preview(body) }, ...base }, agentId: message.agentId, messageId: message.id },
     };
   }
   const body = preview(plainText(String(message.body.text))) || "New message";
@@ -120,6 +134,12 @@ export function planFrame(frame: unknown, ctx: PlanContext): PushPlan[] {
     if (call.status === "missed") return [missedCallAlert(call, ctx.callMessageId(call.id), ctx.agentName(call.agentId))];
   }
   return [];
+}
+
+export function hushed(plan: PushPlan): PushPlan {
+  if (plan.type !== "alert" || (plan.purpose !== "message" && plan.purpose !== "question" && plan.purpose !== "secret")) return plan;
+  const { sound: _sound, ...aps } = plan.payload.aps;
+  return { ...plan, payload: { ...plan.payload, aps: { ...aps, "interruption-level": "passive" } } };
 }
 
 export function suppressed(plan: PushPlan, presences: Iterable<Presence>): boolean {

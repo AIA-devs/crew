@@ -16,6 +16,10 @@ function describe(node: EventTarget | Element | null): string {
   return `${node.tagName.toLowerCase()}${cls}`;
 }
 
+function hidden(node: EventTarget | null): boolean {
+  return node instanceof HTMLInputElement && (node.type === "password" || node.classList.contains("secret-input"));
+}
+
 function composer(): HTMLTextAreaElement | null {
   return document.querySelector<HTMLTextAreaElement>("textarea.composer-input");
 }
@@ -55,7 +59,8 @@ export function watchInput(): void {
     (e) => {
       const paste = (e.metaKey || e.ctrlKey) && (e.code === "KeyV" || e.key.toLowerCase() === "v");
       if (!paste && !["Meta", "Alt", "Control"].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) return;
-      note(`keydown key=${e.key} code=${e.code} m=${+e.metaKey} c=${+e.ctrlKey} a=${+e.altKey} s=${+e.shiftKey} rep=${+e.repeat} trusted=${+e.isTrusted} t=${describe(e.target)} active=${describe(document.activeElement)} len=${len()}`);
+      const masked = hidden(e.target) && !["Meta", "Alt", "Control", "Shift"].includes(e.key);
+      note(`keydown key=${masked ? "*" : e.key} code=${masked ? "*" : e.code} m=${+e.metaKey} c=${+e.ctrlKey} a=${+e.altKey} s=${+e.shiftKey} rep=${+e.repeat} trusted=${+e.isTrusted} t=${describe(e.target)} active=${describe(document.activeElement)} len=${len()}`);
       if (!paste) return;
       const seq = ++pasteSeq;
       const before = composer()?.value ?? null;
@@ -91,7 +96,7 @@ export function watchInput(): void {
       const target = e.target;
       const before = pasteBefore;
       const handled = e.defaultPrevented;
-      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types.join(",") || "none"} textLen=${size} handled=${+handled} len=${len()}`);
+      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types.join(",") || "none"} textLen=${hidden(target) ? "*" : size} handled=${+handled} len=${len()}`);
       setTimeout(() => {
         const after = composer()?.value ?? null;
         note(`after paste len=${len()}`);

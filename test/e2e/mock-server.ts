@@ -29,7 +29,7 @@ type AgentView = {
 };
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
-type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string; topic?: string | null };
+type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
 
@@ -101,7 +101,7 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false };
+const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
 let ignored: Frame[] = [];
@@ -348,8 +348,9 @@ function refresh(agentId: string): void {
   const a = agentById(agentId);
   if (!a) return;
   const open = messages.filter((m) => m.agentId === agentId && m.kind === "question" && m.body?.status === "open").length;
+  const secrets = messages.filter((m) => m.agentId === agentId && m.kind === "secret" && m.body?.status === "pending").length;
   const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
-  const attention = open + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
+  const attention = open + secrets + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
   const status = attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
   if (a.openQuestions === open && a.attention === attention && a.status === status) return;
   updateAgent(agentId, { openQuestions: open, attention, status });
@@ -441,6 +442,39 @@ function answerQuestion(m: Message, answer: string): void {
   m.body = { ...m.body, status: "answered", answer, answeredAt: new Date().toISOString() };
   broadcast({ t: "message", message: m });
   refresh(m.agentId);
+}
+
+const SECRET_TEXT: Record<string, string> = { saved: "saved securely", declined: "declined", cancelled: "request ended" };
+
+function secretText(label: string, status: string): string {
+  return status === "pending" ? `Needs a secret: ${label}. Enter it on Crew’s web page, or in T3.` : `Secret “${label}”: ${SECRET_TEXT[status] ?? SECRET_TEXT.cancelled}.`;
+}
+
+function setSecret(m: Message, status: string): void {
+  m.body = { ...m.body, status, answeredAt: new Date().toISOString(), text: secretText(m.body.label, status) };
+  broadcast({ t: "message", message: m });
+  refresh(m.agentId);
+}
+
+function answerSecret(frame: Frame, ws: WebSocket): void {
+  const nonce = String(frame.nonce ?? "");
+  const messageId = Number(frame.messageId);
+  const reply = (error: string | null) => {
+    if (config.secretSilent) return;
+    send(ws, error ? { t: "secret.result", nonce, messageId, ok: false, error } : { t: "secret.result", nonce, messageId, ok: true });
+  };
+  const m = messages.find((x) => x.id === messageId && x.agentId === String(frame.agentId ?? "") && x.kind === "secret");
+  const answer = frame.answer === "save" || frame.answer === "decline" ? frame.answer : null;
+  const secret = typeof frame.secret === "string" ? frame.secret : "";
+  later(config.secretReplyMs, () => {
+    if (!m || !answer) return reply("This secret request is no longer open.");
+    if (config.secretError) return reply(config.secretError);
+    if (m.body.status !== "pending") return reply("This secret request was already answered.");
+    if (answer === "save" && !secret.trim()) return reply("The secret is empty.");
+    reply(null);
+    if (config.secretSettleMs > 0) later(config.secretSettleMs, () => setSecret(m, answer === "save" ? "saved" : "declined"));
+    else setSecret(m, answer === "save" ? "saved" : "declined");
+  });
 }
 
 function findQuestion(agentId: string, questionId: unknown): Message | undefined {
@@ -564,6 +598,9 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "pong":
       return;
+    case "secret.answer":
+      answerSecret(frame, ws);
+      return;
     case "call.start": {
       if (!agentById(agentId)) return;
       if (config.raceRing) {
@@ -623,6 +660,28 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       c.status = "ended";
       c.endedAt = new Date().toISOString();
       saveCall(c);
+      return;
+    }
+    case "call.text": {
+      const c = calls.get(callId);
+      const text = String(frame.text ?? "").trim();
+      const refuse = !c || c.status !== "active" || c.agentId !== agentId ? "The call has ended." : !text ? "The message is empty." : "";
+      if (refuse || !c) {
+        if (clientId) {
+          rejected.set(clientId, refuse || "The call has ended.");
+          ack(ws, clientId);
+        }
+        return;
+      }
+      if (clientId) ack(ws, clientId, c.id);
+      bind(c.id, ws);
+      c.transcript.push({ who: "andrei", text, at: new Date().toISOString() });
+      saveCall(c);
+      phase(c.id, "thinking");
+      if (!config.callReplies) return;
+      later(400, () => {
+        if (calls.get(c.id)?.status === "active") speak(c, `Понял: ${text}`);
+      });
       return;
     }
     case "call.utterance": {
@@ -726,6 +785,33 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       });
       refresh(agentId);
       return json(res, 200, m);
+    }
+    case "/__mock/secret": {
+      const agentId = String(body.agentId);
+      const label = String(body.label ?? "OpenAI API key");
+      const status = String(body.status ?? "pending");
+      const id = seq + 1;
+      const m = post(agentId, "agent", "secret", {
+        requestId: `turn-item:secret-request:${agentId}-main:req-${id}`,
+        threadId: `${agentId}-main`,
+        label,
+        reason: String(body.reason ?? "The reports sub-agent needs it to call the **OpenAI API** for the November summary."),
+        ...(body.url ? { url: String(body.url) } : {}),
+        ...(body.placeholder ? { placeholder: String(body.placeholder) } : {}),
+        delivery: body.delivery === "ref" ? "ref" : "file",
+        status,
+        ...(status !== "pending" ? { answeredAt: new Date().toISOString() } : {}),
+        from: body.from ?? { kind: "agent" },
+        link: `${T3}/${agentId}-main`,
+        text: secretText(label, status)
+      });
+      refresh(agentId);
+      return json(res, 200, m);
+    }
+    case "/__mock/secret-status": {
+      const m = messages.find((x) => x.id === Number(body.messageId) && x.kind === "secret");
+      if (m) setSecret(m, String(body.status ?? "cancelled"));
+      return json(res, 200, m ?? null);
     }
     case "/__mock/restart": {
       const ids: string[] = [];
@@ -838,7 +924,11 @@ server.on("upgrade", (req, socket, head) => {
     const ping = setInterval(() => send(ws, { t: "ping" }), pingMs);
     let pending: Frame | null = null;
     const take = (frame: Frame, bytes: Buffer | null): void => {
-      const record = bytes ? { ...frame, binarySize: bytes.length } : frame;
+      let record = bytes ? { ...frame, binarySize: bytes.length } : frame;
+      if (frame.t === "secret.answer") {
+        const { secret, ...rest } = frame;
+        record = typeof secret === "string" ? { ...rest, secretLength: secret.length } : rest;
+      }
       if (dead.has(ws)) {
         ignored.push(record);
         return;

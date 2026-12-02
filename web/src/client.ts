@@ -4,7 +4,7 @@ import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
-export type OutKind = "text" | "voice" | "answer" | "call";
+export type OutKind = "text" | "voice" | "answer" | "call" | "calltext";
 
 export type Outgoing = {
   clientId: string;
@@ -63,6 +63,13 @@ const STORAGE_PREFIX = "crew.outbox.";
 const RELOADED_KEY = "crew.reloadedFor";
 const STORAGE_MAX_BYTES = 2_000_000;
 const STORAGE_MAX_AGE = 7 * 86400000;
+const SECRET_TIMEOUT = 20000;
+
+export const SECRET_OFFLINE = "No connection to Crew. Try again when it is back.";
+export const SECRET_NO_ANSWER = "No answer from Crew. Check the card or T3.";
+export const SECRET_DROPPED = "The connection dropped. Check the card or T3.";
+
+type SecretWait = { resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 export function callFromBody(m: Message): CallView | null {
   const b = m.body as CallBody | null;
@@ -210,6 +217,7 @@ export class CrewClient {
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
+  private secretWaits = new Map<string, SecretWait>();
   private lastRx = 0;
   private started = false;
   private url: string;
@@ -283,6 +291,7 @@ export class CrewClient {
     } catch {
       void 0;
     }
+    this.failSecrets(SECRET_DROPPED);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.attempt = 0;
@@ -331,6 +340,7 @@ export class CrewClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.failSecrets(SECRET_DROPPED);
       this.set({ conn: this.attempt >= 2 ? "closed" : "connecting" });
       this.scheduleRetry();
     };
@@ -461,6 +471,12 @@ export class CrewClient {
     return item.clientId;
   }
 
+  sendCallText(agentId: string, callId: string, text: string): string {
+    const item = this.makeItem("calltext", agentId, text, null);
+    this.add(item, { frame: { t: "call.text", agentId, callId, text, clientId: item.clientId } }, false);
+    return item.clientId;
+  }
+
   answer(agentId: string, questionId: string, value: string): string {
     this.dropFailedAnswers(questionId);
     const item = this.makeItem("answer", agentId, value, questionId);
@@ -486,6 +502,30 @@ export class CrewClient {
     const frame = { ...payload.frame, clientId: fresh.clientId } as ClientFrame;
     this.patchItems(new Set([clientId]), () => null);
     this.add(fresh, { frame, binary: payload.binary }, true);
+  }
+
+  answerSecret(agentId: string, messageId: number, answer: "save" | "decline", secret = ""): Promise<void> {
+    if (!this.isOpen()) return Promise.reject(new Error(SECRET_OFFLINE));
+    const nonce = newClientId();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.settleSecret(nonce, SECRET_NO_ANSWER), SECRET_TIMEOUT);
+      this.secretWaits.set(nonce, { resolve, reject, timer });
+      const sent = this.rawSend(answer === "save" ? { t: "secret.answer", agentId, messageId, answer, secret, nonce } : { t: "secret.answer", agentId, messageId, answer, nonce });
+      if (!sent) this.settleSecret(nonce, SECRET_OFFLINE);
+    });
+  }
+
+  private settleSecret(nonce: string, error: string | null): void {
+    const wait = this.secretWaits.get(nonce);
+    if (!wait) return;
+    this.secretWaits.delete(nonce);
+    clearTimeout(wait.timer);
+    if (error === null) wait.resolve();
+    else wait.reject(new Error(error));
+  }
+
+  private failSecrets(error: string): void {
+    for (const nonce of [...this.secretWaits.keys()]) this.settleSecret(nonce, error);
   }
 
   setVoice(agentId: string, voiceId: string): boolean {
@@ -571,7 +611,9 @@ export class CrewClient {
 
   private onAck(clientId: string, callId: string | null, error: string | null): void {
     const item = this.state.outbox.find((o) => o.clientId === clientId);
-    if (item && error && item.kind !== "call") {
+    if (item && item.kind === "calltext") {
+      this.patchItems(new Set([clientId]), () => null);
+    } else if (item && error && item.kind !== "call") {
       this.patchItems(new Set([clientId]), (o) => ({ ...o, failed: true, error, ackedAt: null }));
     } else if (item) {
       const answered = !!item.questionId && this.isAnswered(item.agentId, item.questionId);
@@ -651,6 +693,9 @@ export class CrewClient {
       case "ack":
         if (typeof frame.clientId === "string") this.onAck(frame.clientId, frame.callId ?? null, typeof frame.error === "string" && frame.error ? frame.error : null);
         return;
+      case "secret.result":
+        if (typeof frame.nonce === "string") this.settleSecret(frame.nonce, frame.ok === true ? null : typeof frame.error === "string" && frame.error ? frame.error : "Not saved. Try again.");
+        return;
       case "ping":
         this.rawSend({ t: "pong" });
         return;
@@ -682,7 +727,7 @@ export class CrewClient {
     }
     this.emit("snapshot");
     if (wasReady) {
-      const missed = all.filter((m) => m.kind === "question" && m.role === "agent" && m.body?.status === "open" && !known.has(m.id));
+      const missed = all.filter((m) => m.role === "agent" && ((m.kind === "question" && m.body?.status === "open") || (m.kind === "secret" && m.body?.status === "pending")) && !known.has(m.id));
       if (missed.length) this.emit("missedQuestions", missed);
     }
   }

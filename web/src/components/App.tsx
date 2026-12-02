@@ -7,7 +7,8 @@ import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, view
 import { toast, useToasts } from "../toast.ts";
 import type { Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
-import { attentionOf, cls, plainText, splitBanner, t3Link, truncate } from "../util.ts";
+import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
+import { activityOf } from "./Activity.tsx";
 import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
@@ -139,6 +140,7 @@ export function App() {
   const [scrollRequest, setScrollRequest] = useState(0);
   const [minimized, setMinimized] = useState(false);
   const [composerFocus, setComposerFocus] = useState(0);
+  const [agendaRequest, setAgendaRequest] = useState(0);
   const bump = () => setScrollRequest((n) => n + 1);
 
   const known = route.id !== null && state.agents.some((a) => a.id === route.id);
@@ -208,20 +210,23 @@ export function App() {
         return;
       }
       if (!isNew || m.role !== "agent") return;
-      if (m.kind !== "text" && m.kind !== "question") return;
+      if (m.kind !== "text" && m.kind !== "question" && m.kind !== "secret") return;
       if (m.kind === "text" && m.body?.via === "call") return;
+      if (m.kind === "secret" && m.body?.status !== "pending") return;
       if (viewing(m.agentId) || !isLeader()) return;
       const name = nameOf(m.agentId);
       const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "Urgent question" : "Question"}` : name;
-      const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : plainText(String(m.body?.text ?? ""));
+      const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : m.kind === "secret" ? secretSummary(m.body) : plainText(String(m.body?.text ?? ""));
       if (!asleep()) chime();
       notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, silent: asleep(), onClick: () => select(m.agentId) });
     });
     const offMissed = client.on("missedQuestions", (questions) => {
       const fresh = questions.filter((q) => !viewing(q.agentId));
       if (!fresh.length || !isLeader()) return;
-      const title = fresh.length === 1 ? `${nameOf(fresh[0].agentId)} · Question` : `New questions: ${fresh.length}`;
-      const body = fresh.map((q) => `${nameOf(q.agentId)}: ${q.body?.task ?? ""}`).join("\n");
+      const onlyQuestions = fresh.every((q) => q.kind === "question");
+      const one = fresh.length === 1 ? fresh[0] : null;
+      const title = one ? (one.kind === "secret" ? nameOf(one.agentId) : `${nameOf(one.agentId)} · Question`) : onlyQuestions ? `New questions: ${fresh.length}` : `Waiting for you: ${fresh.length}`;
+      const body = one?.kind === "secret" ? secretSummary(one.body) : fresh.map((q) => `${nameOf(q.agentId)}: ${q.kind === "secret" ? secretSummary(q.body) : (q.body?.task ?? "")}`).join("\n");
       if (!asleep()) chime();
       notify({ title, body: truncate(body, 200), tag: "crew-missed", silent: asleep(), onClick: () => select(fresh[0].agentId) });
     });
@@ -329,6 +334,7 @@ export function App() {
       session={session}
       sessionCall={sessionCall}
       sessionAgentName={sessionAgent?.name ?? session?.agentId ?? ""}
+      sessionActivity={activityOf(sessionAgent)}
       phase={session?.callId ? state.phases[session.callId] : undefined}
       minimized={!!session && minimized}
       liveCall={liveCall}
@@ -340,6 +346,14 @@ export function App() {
       onBack={back}
       onInfo={() => select(selected.id, true)}
       onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
+      onShowAgenda={() => {
+        if (narrow) {
+          select(selected.id, true);
+          return;
+        }
+        setPrefs({ right: "open" });
+        setAgendaRequest((n) => n + 1);
+      }}
       onSend={(text, replyTo) => {
         client.sendText(selected.id, text, replyTo);
         bump();
@@ -409,13 +423,14 @@ export function App() {
             />
           )}
           {view === "both" && selected && right === "open" && <PanelResizer side="right" />}
-          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} onClose={() => setPrefs({ right: "hidden" })} />}
+          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} agendaRequest={agendaRequest} onClose={() => setPrefs({ right: "hidden" })} />}
         </div>
         <CallStage
           session={session}
           agentName={sessionAgent?.name ?? session?.agentId ?? ""}
           call={sessionCall}
           phase={session?.callId ? state.phases[session.callId] : undefined}
+          activity={activityOf(sessionAgent)}
           offline={state.conn !== "open"}
           voiceWarning={bannerParts.call.join(" ")}
           otherRing={otherRing}

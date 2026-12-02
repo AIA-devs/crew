@@ -11,6 +11,7 @@ import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/pus
 import {
   agentBadge,
   badgeTotal,
+  hushed,
   messageAlert,
   missedCallAlert,
   parseDeviceFrame,
@@ -19,11 +20,12 @@ import {
   plainText,
   preview,
   type PlanContext,
+  ringPush,
   suppressed,
 } from "../server/push/policy.ts";
 import type { Message } from "../server/store.ts";
 import type { CallView } from "../server/voice/call.ts";
-import { Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from "./helpers.ts";
+import { boot, Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from "./helpers.ts";
 
 type Seen = { path: string; headers: Record<string, string>; body: any };
 
@@ -144,6 +146,17 @@ describe("push policy (pure)", () => {
     assert.equal(messageAlert(msg({ kind: "call", body: { callId: "c1", status: "ringing" } }), "Alpha"), null);
   });
 
+  test("a pending secret card alerts without a category, naming the sub-agent that asks; an answered one does not", () => {
+    const own = messageAlert(msg({ id: 12, kind: "secret", body: { requestId: "r", label: "APNs key", status: "pending", from: { kind: "agent" }, text: "Needs a secret: APNs key." } }), "Alpha");
+    assert.ok(own && own.type === "alert");
+    assert.equal(own.purpose, "secret");
+    assert.equal(own.suppressible, true);
+    assert.deepEqual(own.payload, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha" }, agentId: "alpha", messageId: 12 });
+    const sub = messageAlert(msg({ id: 13, kind: "secret", body: { requestId: "r", label: "ASC key", status: "pending", from: { kind: "sub-agent", title: "iOS build" } } }), "Alpha");
+    assert.equal(sub?.type === "alert" ? sub.payload.aps.alert.body : null, "“iOS build” needs a secret: ASC key");
+    assert.equal(messageAlert(msg({ kind: "secret", body: { requestId: "r", label: "APNs key", status: "saved", from: { kind: "agent" } } }), "Alpha"), null);
+  });
+
   test("frames: only new messages alert; a ring makes one VoIP push; a missed outgoing call alerts and is not suppressible", () => {
     const statuses = new Map<string, CallView["status"]>();
     let last = 5;
@@ -170,6 +183,26 @@ describe("push policy (pure)", () => {
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c2", direction: "in", status: "missed" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c3", status: "declined" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "agent", agent: {} }, ctx), []);
+  });
+
+  test("sleep mode: message and card alerts lose the sound and become passive; missed calls and rings are unchanged", () => {
+    const text = messageAlert(msg({ body: { text: "Готово.", via: "text" } }), "Кеша")!;
+    const quiet = hushed(text);
+    assert.ok(quiet.type === "alert");
+    assert.deepEqual(quiet.payload.aps, { alert: { title: "Кеша", body: "Готово." }, "interruption-level": "passive", "thread-id": "alpha", category: "MESSAGE" });
+    assert.ok(text.type === "alert" && text.payload.aps.sound === "default", "the original plan is not changed");
+    const card = hushed(messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship?", status: "open", options: [] } }), "Кеша")!);
+    assert.ok(card.type === "alert");
+    assert.equal(card.payload.aps.sound, undefined);
+    assert.equal(card.payload.aps["interruption-level"], "passive");
+    const secret = hushed(messageAlert(msg({ id: 12, kind: "secret", body: { requestId: "r", label: "APNs key", status: "pending", from: { kind: "agent" } } }), "Кеша")!);
+    assert.ok(secret.type === "alert");
+    assert.equal(secret.payload.aps.sound, undefined);
+    assert.equal(secret.payload.aps["interruption-level"], "passive");
+    const missed = missedCallAlert(call({ status: "missed" }), 42, "Кеша");
+    assert.equal(hushed(missed), missed);
+    const ring = ringPush(call({}), "Кеша");
+    assert.equal(hushed(ring), ring);
   });
 
   test("suppression: any visible presence suppresses message alerts, never calls", () => {
@@ -452,6 +485,21 @@ describe("push to the iPhone app", () => {
     assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
   });
 
+  test("a secret request alerts the iPhone once with the badge counting the card once; its answer does not alert", async () => {
+    const { app, apns } = await start();
+    register(app, "phone", { apnsToken: APNS });
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nподключи пуши", "andrei-text");
+    app.fake.requestSecret(alpha, { label: "APNs key" });
+    await app.supervisor.poll();
+    await waitFor(() => apns.seen.find((s) => s.body.aps.alert));
+    const card = app.store.recentMessages("alpha", 20).find((m) => m.kind === "secret")!;
+    assert.deepEqual(apns.seen.find((s) => s.body.aps.alert)!.body, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha", badge: 1 }, agentId: "alpha", messageId: card.id });
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "decline" }), { ok: true });
+    await pause(400);
+    assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
+  });
+
   test("an alert is suppressed while a socket reports visible presence, and sent again once it closes", async () => {
     const { app, apns } = await start({ badgeDelayMs: 60_000 });
     register(app, "phone", { apnsToken: APNS });
@@ -545,6 +593,37 @@ describe("push to the iPhone app", () => {
     app.stub.deps.saveCall({ ...missed });
     await pause(300);
     assert.equal(apns.seen.length, 3);
+  });
+
+  test("while Andrei sleeps message and card alerts arrive quietly under the agent's display name; a ring and a missed call still sound", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, "phone", { apnsToken: APNS, voipToken: VOIP });
+    app.agents.setProfile("alpha", "Кеша", null);
+    app.sleep.set(true, "alpha", "agent");
+    const message = app.actions.say("alpha", "Готово.");
+    await waitFor(() => apns.seen.length === 1);
+    assert.deepEqual(apns.seen[0]!.body, { aps: { alert: { title: "Кеша", body: "Готово." }, "interruption-level": "passive", "thread-id": "alpha", category: "MESSAGE", badge: 1 }, agentId: "alpha", messageId: message.id });
+    app.actions.ask("alpha", { task: "Release", question: "Ship?", recommendation: "Ship", ifNoAnswer: "Waits" });
+    await waitFor(() => apns.seen.length === 2);
+    assert.equal(apns.seen[1]!.body.aps.sound, undefined);
+    assert.equal(apns.seen[1]!.body.aps["interruption-level"], "passive");
+    await app.push.idle();
+    assert.deepEqual(app.store.events("push").map((e) => (e.detail as { quiet?: boolean }).quiet ?? false), [true, true]);
+    const ringing = app.actions.ring("alpha", "Prod is down");
+    await waitFor(() => apns.seen.length === 3);
+    assert.deepEqual(apns.seen[2]!.body, { callId: ringing.id, agentId: "alpha", agentName: "Кеша", reason: "Prod is down" });
+    const missed = { ...app.stub.calls.get(ringing.id)!, status: "missed" as const, endedAt: new Date(app.clock.ms).toISOString() };
+    app.stub.calls.set(ringing.id, missed);
+    app.stub.deps.saveCall({ ...missed });
+    await waitFor(() => apns.seen.length === 4);
+    assert.equal(apns.seen[3]!.body.aps.sound, "default");
+    assert.equal(apns.seen[3]!.body.aps["interruption-level"], undefined);
+    assert.equal(apns.seen[3]!.body.aps.alert.title, "Кеша");
+    app.sleep.set(false, null, "client");
+    app.actions.say("alpha", "Доброе утро.");
+    await waitFor(() => apns.seen.length === 5);
+    assert.equal(apns.seen[4]!.body.aps.sound, "default");
+    assert.equal(apns.seen[4]!.body.aps["interruption-level"], undefined);
   });
 
   test("410 and dead-token reasons clear that token from the device; other errors keep it", async () => {

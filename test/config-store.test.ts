@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { loadAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
+import { applyEnvFile, cleanOwnerName, findT3Bin, loadAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
 import { fakeReply } from "../server/main.ts";
+import { setOwnerName } from "../server/protocol.ts";
 import { Store } from "../server/store.ts";
 import { Clock, tempDir } from "./helpers.ts";
 
@@ -14,10 +15,12 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 describe("config", () => {
   test("defaults follow the contract", () => {
     const cfg = loadConfig({});
+    assert.equal(cfg.configDir, join(homedir(), ".config/crew"));
+    assert.equal(cfg.ownerName, "Owner");
     assert.equal(cfg.home, join(homedir(), "crew"));
     assert.equal(cfg.host, "0.0.0.0");
     assert.equal(cfg.port, 4830);
-    assert.equal(cfg.t3Bin, "/home/orchestrator/.t3/runtime/versions/0.1.10/t3");
+    assert.equal(cfg.t3Home, join(homedir(), ".t3"));
     assert.equal(cfg.t3Db, join(homedir(), ".t3/userdata/statev2.sqlite"));
     assert.equal(cfg.t3Mode, "real");
     assert.equal(cfg.voiceMode, "elevenlabs");
@@ -39,8 +42,49 @@ describe("config", () => {
     assert.equal(cfg.timezone, "UTC");
     assert.equal(cfg.quietHours, "");
     assert.equal(cfg.watchdogMs, 1800000);
-    assert.equal(cfg.agentsFile, join(repoRoot, "config/agents.json"));
+    assert.equal(cfg.agentsFile, join(homedir(), ".config/crew/agents.json"));
+    assert.equal(cfg.rulesDir, join(repoRoot, "agents"));
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
+    assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
+    assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
+    assert.deepEqual(cfg.allowedOrigins, []);
+    assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");
+  });
+
+  test("the install's folder holds the agents and the voice key; T3 paths follow T3_HOME; origins are a clean list", () => {
+    const cfg = loadConfig({ CREW_CONFIG_DIR: join(dir, "install"), T3_HOME: join(dir, "t3home"), CREW_ALLOWED_ORIGINS: " https://a.example.ts.net:8443/ ,, http://b:4830 " });
+    assert.equal(cfg.agentsFile, join(dir, "install", "agents.json"));
+    assert.equal(cfg.elevenLabsKeyFile, join(dir, "install", "keys", "elevenlabs.key"));
+    assert.equal(cfg.t3Db, join(dir, "t3home", "userdata", "statev2.sqlite"));
+    assert.equal(cfg.t3Bin, "t3");
+    assert.deepEqual(cfg.allowedOrigins, ["https://a.example.ts.net:8443", "http://b:4830"]);
+    assert.equal(loadConfig({ T3CODE_HOME: join(dir, "t3code") }).t3Home, join(dir, "t3code"));
+    assert.equal(loadConfig({ T3_BIN: "/opt/t3/t3", T3_HOME: join(dir, "t3home") }).t3Bin, "/opt/t3/t3");
+    assert.equal(loadConfig({ CREW_ELEVENLABS_KEY_FILE: "/k/eleven.key" }).elevenLabsKeyFile, "/k/eleven.key");
+  });
+
+  test("the T3 binary is the newest installed runtime version, else t3 on PATH", () => {
+    const home = join(dir, "t3versions");
+    for (const version of ["0.1.9", "0.1.10", "0.1.2", "0.2.0"]) mkdirSync(join(home, "runtime", "versions", version), { recursive: true });
+    for (const version of ["0.1.9", "0.1.10", "0.1.2"]) writeFileSync(join(home, "runtime", "versions", version, "t3"), "");
+    assert.equal(findT3Bin(home), join(home, "runtime", "versions", "0.1.10", "t3"));
+    assert.equal(findT3Bin(join(dir, "no-t3")), "t3");
+  });
+
+  test("the owner's name is one clean line; empty means Owner", () => {
+    assert.deepEqual(["  Ваня  ", "[Bad · name]\n", "", undefined, "x".repeat(60)].map(cleanOwnerName), ["Ваня", "Bad name", "Owner", "Owner", "x".repeat(40)]);
+  });
+
+  test("crew.env in the install's folder fills only what the environment does not set", () => {
+    const install = join(dir, "env-install");
+    mkdirSync(install, { recursive: true });
+    const env: NodeJS.ProcessEnv = { CREW_CONFIG_DIR: install, CREW_PORT: "4999" };
+    assert.equal(applyEnvFile(env), null);
+    writeFileSync(join(install, "crew.env"), "CREW_OWNER_NAME=Vanya\nCREW_PORT=4831\nCREW_ALLOWED_ORIGINS=\"https://v.example.ts.net:8443\"\nCREW_CONFIG_DIR=/elsewhere\n");
+    assert.equal(applyEnvFile(env), join(install, "crew.env"));
+    assert.deepEqual(env, { CREW_CONFIG_DIR: install, CREW_PORT: "4999", CREW_OWNER_NAME: "Vanya", CREW_ALLOWED_ORIGINS: "https://v.example.ts.net:8443" });
+    const cfg = loadConfig(env);
+    assert.deepEqual([cfg.ownerName, cfg.port, cfg.allowedOrigins], ["Vanya", 4999, ["https://v.example.ts.net:8443"]]);
   });
 
   test("env overrides", () => {
@@ -54,17 +98,36 @@ describe("config", () => {
     const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
     assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
     assert.deepEqual(["1.25", "1", "2", "0.5", "3", "fast", ""].map((value) => loadConfig({ CREW_SPEECH_RATE: value }).speechRate), [1.25, 1, 2, 1, 2, 1.5, 1.5]);
+    const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
+    assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
   });
 
   test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {
     assert.deepEqual([1.3, 1, 2, 0.5, 3, Number.NaN, Number.POSITIVE_INFINITY, "1.5", null, undefined].map(validSpeechRate), [1.3, 1, 2, 1, 2, null, null, null, null, null]);
   });
 
-  test("the repository's agents.json loads with identities resolved against the repo", () => {
-    const agents = loadAgents(loadConfig({}));
+  test("Andrei's profile loads with every identity next to its agents file; the example loads too", () => {
+    const agents = loadAgents(loadConfig({ CREW_AGENTS: "profiles/andrei/agents.json" }));
     assert.deepEqual(agents.map((a) => a.id), ["heartbit", "recapp", "rvn", "yourproblemsuka", "claude-workers", "chats"]);
-    assert.equal(agents[0]!.identity, join(repoRoot, "agents/heartbit.md"));
+    for (const agent of agents) assert.equal(agent.identity, join(repoRoot, "profiles/andrei", `${agent.id}.md`));
+    for (const agent of agents) assert.ok(readFileSync(agent.identity, "utf8").startsWith("## Your area: "), agent.id);
     assert.deepEqual(agents.map((a) => a.worktrees), [true, true, false, false, true, false]);
+    const example = loadAgents(loadConfig({ CREW_AGENTS: "config/agents.example.json" }));
+    assert.deepEqual(example.map((a) => [a.id, a.projectRoot]), [["my-project", join(homedir(), "projects/my-project")]]);
+  });
+
+  test("a missing agents file stops the start with a pointer to the example", () => {
+    assert.throws(() => loadAgents(loadConfig({ CREW_CONFIG_DIR: join(dir, "empty-install") })), /no agents file at .*empty-install\/agents\.json: copy config\/agents\.example\.json/);
+  });
+
+  test("the shared rules and the install examples name nobody: the owner, the server and the projects come from settings", () => {
+    for (const file of ["agents/SHARED.md", "agents/SUBAGENT.md", "config/agent.example.md", "config/agents.example.json", "config/crew.env.example", "deploy/crew.service", "deploy/crew-apns.conf.example"]) {
+      const text = readFileSync(join(repoRoot, file), "utf8");
+      assert.doesNotMatch(text, /Andrei|Андре|claude-box|tail44dc01|orchestrator|Tbilisi|recapp|KMW2MBWU83/i, file);
+    }
+    assert.deepEqual(readdirSync(join(repoRoot, "agents")).sort(), ["SHARED.md", "SUBAGENT.md"]);
+    assert.match(readFileSync(join(repoRoot, "agents/SHARED.md"), "utf8"), /^# You are \{\{name\}\}, one of \{\{owner\}\}'s super agents in Crew$/m);
+    assert.match(readFileSync(join(repoRoot, "agents/SUBAGENT.md"), "utf8"), /You never talk to \{\{owner\}\}/);
   });
 
   test("identity paths relative to the agents file win when they exist; bad ids are rejected", () => {
@@ -86,6 +149,7 @@ describe("deploy/crew.service", () => {
     assert.match(unit, /^Restart=always$/m);
     assert.doesNotMatch(unit, /network-online/);
     assert.match(unit, /^ExecStart=\/\S+\/node --no-warnings server\/main\.ts$/m);
+    assert.doesNotMatch(unit, /^Environment=CREW_/m);
   });
 });
 
@@ -130,10 +194,49 @@ describe("store", () => {
     assert.equal(reopened.setting("speechRate"), 1.8);
     reopened.close();
   });
+
+  test("agenda: one open item per task, removal by agent or Andrei, ids scoped to the agent; profile and pin columns; last message time", () => {
+    const clock = new Clock();
+    const store = new Store(join(dir, "agenda.sqlite"), clock.now);
+    store.ensureAgent("a", "A");
+    store.ensureAgent("b", "B");
+    assert.deepEqual([store.agent("a")!.alias, store.agent("a")!.persona, store.agent("a")!.pinned_at], [null, null, null]);
+    store.updateAgent("a", { alias: "Кеша", persona: "Шутит", pinned_at: clock.now().toISOString() });
+    assert.deepEqual([store.agent("a")!.alias, store.agent("a")!.persona], ["Кеша", "Шутит"]);
+    const first = store.addAgenda("a", "Оплата готова", "pay");
+    assert.equal(first.updated, false);
+    clock.advance(1000);
+    const again = store.addAgenda("a", "Оплата: два варианта", "pay");
+    assert.deepEqual([again.updated, again.item.id, again.item.text, again.item.createdAt === first.item.createdAt, again.item.updatedAt === clock.now().toISOString()], [true, first.item.id, "Оплата: два варианта", true, true]);
+    const loose = store.addAgenda("a", "Релиз", null);
+    const other = store.addAgenda("a", "Без задачи", null);
+    assert.notEqual(loose.item.id, other.item.id);
+    assert.deepEqual(store.agenda("a").map((item) => item.text), ["Оплата: два варианта", "Релиз", "Без задачи"]);
+    assert.equal(store.doneAgenda("b", first.item.id, "agent"), "unknown");
+    assert.equal(store.doneAgenda("a", first.item.id, "andrei"), "done");
+    assert.equal(store.doneAgenda("a", first.item.id, "agent"), "already");
+    assert.equal(store.agendaItem("a", first.item.id)!.doneBy, "andrei");
+    assert.equal(store.addAgenda("a", "Оплата снова", "pay").updated, false);
+    assert.deepEqual(store.agenda("a").map((item) => item.text), ["Релиз", "Без задачи", "Оплата снова"]);
+    assert.equal(store.lastMessageAt("a"), null);
+    store.addMessage("a", "andrei", "text", { text: "hi" });
+    const andreiAt = clock.now().toISOString();
+    clock.advance(1000);
+    store.addMessage("a", "system", "notice", { text: "n" });
+    assert.equal(store.lastMessageAt("a"), andreiAt);
+    store.addMessage("a", "agent", "call", { callId: "c1" });
+    assert.equal(store.lastMessageAt("a"), clock.now().toISOString());
+    store.enqueue("a", "old", "profile", null, {});
+    store.enqueue("a", "words", "andrei-text", null, {});
+    assert.equal(store.dropOutbox("a", "profile"), 1);
+    assert.deepEqual(store.outbox("a").map((item) => item.text), ["words"]);
+    store.close();
+  });
 });
 
 describe("fake T3 auto reply", () => {
   test("silent for control messages, includes the header for routing otherwise", () => {
+    setOwnerName("Andrei");
     assert.equal(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Crew · keepalive]\nx"), "[[topic: general]]\n(silent)");
     assert.match(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /^\[\[topic: general\]\]\nПонял: «привет»/);
     for (const control of ["[Crew · prepare for context refresh]", "[Crew · checkpoint]", "[Crew · keepalive]", "[Andrei · call ended · Tue 2026-12-01 10:00]"]) assert.equal(fakeReply(`${control}\n...`), "[[topic: general]]\n(silent)");
@@ -142,5 +245,6 @@ describe("fake T3 auto reply", () => {
     assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
     assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
+    assert.equal(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\nа что дальше?"), "[[topic: general]]\nПонял: а что дальше?. Сейчас всё идёт по плану.");
   });
 });

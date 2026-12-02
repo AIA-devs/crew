@@ -4,9 +4,11 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
+import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
-import { renderChatLine } from "./agents.ts";
+import { agendaLine, renderChatLine } from "./agents.ts";
+import { escapeRegExp, ownerName } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -24,6 +26,7 @@ export type ApiDeps = {
   clock: () => Date;
   fake: FakeT3 | null;
   push: Push;
+  sleep?: Sleep;
 };
 
 type Body = Record<string, unknown>;
@@ -33,7 +36,9 @@ type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
 
-const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
+function reserved(): RegExp {
+  return new RegExp(`^\\s*\\[?\\s*(${escapeRegExp(ownerName())}|crew|sub-agent|watchdog|linked thread)(?![\\p{L}\\p{N}_])`, "iu");
+}
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -42,7 +47,7 @@ function label(value: string): string {
 function quoteReserved(text: string): string {
   return text
     .split("\n")
-    .map((line) => (/^\s*\[/.test(line) && RESERVED.test(line) ? `> ${line}` : line))
+    .map((line) => (/^\s*\[/.test(line) && reserved().test(line) ? `> ${line}` : line))
     .join("\n");
 }
 
@@ -171,7 +176,39 @@ export class Api {
         });
         return this.startReply(started);
       },
-      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text))),
+      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text), body.model ? str(body.model) : null)),
+      "agenda/add": (agentId, body) => {
+        const { item, updated } = deps.agents.addAgenda(agentId, str(body.text), body.task ? str(body.task) : null);
+        return { text: `a${item.id} ${updated ? "updated" : "added"}`, id: `a${item.id}`, updated };
+      },
+      "agenda/done": (agentId, body) => {
+        const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((id) => str(id).trim()).filter(Boolean);
+        if (ids.length === 0) throw new UserError("usage: crew agenda done <id> [<id>…]");
+        const lines: string[] = [];
+        let known = 0;
+        for (const id of ids) {
+          const outcome = deps.agents.doneAgenda(agentId, id, "agent");
+          const label = /^\d+$/.test(id) ? `a${id}` : id;
+          if (outcome === "unknown") lines.push(`no item ${label} on your list (crew agenda list)`);
+          else {
+            known += 1;
+            lines.push(outcome === "done" ? `${label} done` : `${label} was already removed`);
+          }
+        }
+        if (known === 0) throw new UserError(lines.join("\n"), 404);
+        return { text: lines.join("\n") };
+      },
+      "agenda/list": (agentId) => {
+        const items = deps.store.agenda(agentId);
+        const lines = items.map((item) => `a${item.id} · ${item.task ?? "-"} · ${item.text} · since ${deps.agents.stamp(new Date(item.createdAt))}`);
+        return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items: items.map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt })) };
+      },
+      sleep: (agentId, body) => {
+        if (!deps.sleep) throw new UserError("sleep mode is not available", 503);
+        if (typeof body.on !== "boolean") throw new UserError("usage: crew sleep on|off");
+        const { sleep } = deps.sleep.set(body.on, agentId, "agent");
+        return { text: sleep ? `sleep on since ${deps.agents.stamp(new Date(sleep.since))}` : "sleep off", sleep };
+      },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
         return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
@@ -248,8 +285,10 @@ export class Api {
         : row.prepare_run_id
           ? `checkpoint in progress (${row.reset_reason ?? "context size"})`
           : "none pending";
+    const agenda = deps.store.agenda(agentId);
+    const sleep = deps.sleep?.state() ?? null;
     const lines = [
-      `${agent.name} (${agent.id}) · ${view.status} · model ${view.model}`,
+      `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
       `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
       `Thread: ${row.current_thread_id ?? "-"}`,
@@ -257,9 +296,12 @@ export class Api {
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
       `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
+      `To discuss with ${ownerName()}: ${agenda.length}`,
+      ...agenda.map((item) => `  ${agendaLine(item)}`),
+      `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
     ];
-    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)) };
+    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), sleep };
   }
 
   async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
@@ -306,7 +348,7 @@ export class Api {
       if (!text) throw new UserError("text is required");
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
       const from = label(str(body.from)) || "external";
-      if (RESERVED.test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+      if (reserved().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
       const re = label(str(body.re));
       const header = `[${from}${re ? ` · re ${re}` : ""}]`;
       const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });
@@ -480,6 +522,10 @@ export class Api {
           fake.think(threadOf(), str(body.text));
           result = {};
           break;
+        case "work":
+          fake.work(threadOf(), { type: str(body.type) || "command_execution", ...(body.toolName ? { toolName: str(body.toolName) } : {}), ...(body.command ? { command: str(body.command) } : {}), ...(body.path ? { path: str(body.path) } : {}) });
+          result = {};
+          break;
         case "compact":
           result = { runId: fake.compact(threadOf(), str(body.status) || "completed", body.reason ? str(body.reason) : null) };
           break;
@@ -504,6 +550,28 @@ export class Api {
           break;
         case "request":
           result = { requestId: fake.addRequest(threadOf(), str(body.kind) || "user_input", body.payload ?? { questions: ["Тестовый вопрос T3"] }) };
+          break;
+        case "secret":
+          result = {
+            requestId: fake.requestSecret(threadOf(), {
+              label: str(body.label) || "Test API key",
+              reason: str(body.reason) || "For a test of the secret card.",
+              ...(body.url ? { url: str(body.url) } : {}),
+              ...(body.placeholder ? { placeholder: str(body.placeholder) } : {}),
+              ...(body.delivery === "file" ? { delivery: "file" as const } : {}),
+            }),
+          };
+          break;
+        case "prompt": {
+          const type = str(body.type);
+          if (type !== "approval_request" && type !== "user_input_request" && type !== "link_request") throw new UserError("type must be approval_request, user_input_request or link_request");
+          const payload = body.payload && typeof body.payload === "object" ? (body.payload as Record<string, unknown>) : {};
+          result = { itemId: fake.addPrompt(threadOf(), type, payload, { requestId: body.requestId ? str(body.requestId) : null }) };
+          break;
+        }
+        case "end-prompt":
+          fake.endPrompt(str(body.itemId), body.status === "saved" || body.status === "declined" ? body.status : "cancelled");
+          result = {};
           break;
         case "fail":
           if ("start" in body) fake.failNextStart = body.start ? str(body.start) : null;

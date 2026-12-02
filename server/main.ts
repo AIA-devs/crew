@@ -9,16 +9,18 @@ import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
-import { type AgentConfig, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
+import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { createHttpServer, webBundle } from "./http.ts";
-import { CREW_MESSAGES } from "./protocol.ts";
+import { Prompts } from "./prompts.ts";
+import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { Settler } from "./settler.ts";
+import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
@@ -55,12 +57,14 @@ export type App = {
   subs: Subagents;
   actions: Actions;
   supervisor: Supervisor;
+  prompts: Prompts;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
   server: Server;
   calls: CallLike;
   push: Push;
+  sleep: Sleep;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -81,7 +85,8 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
+const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]"];
+const SILENT_OWNER_HEADERS = ["call ended]", "declined the call]", "missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 
 export function fakeReply(text: string): string | null {
@@ -94,12 +99,12 @@ export function fakeReply(text: string): string | null {
   const [rawHeader = "", ...rest] = text.split("\n");
   const header = rawHeader.replace(STAMP_FIELD, "]");
   const body = rest.join("\n").trim();
-  if (SILENT_HEADERS.some((prefix) => header.startsWith(prefix))) return topic("(silent)");
-  if (header.startsWith("[Andrei · call]")) {
+  if (SILENT_HEADERS.some((prefix) => header.startsWith(prefix)) || SILENT_OWNER_HEADERS.some((rest) => isOwnerHeader(header, rest))) return topic("(silent)");
+  if (isOwnerHeader(header, "call]")) {
     const said = rest.find((line) => line.trim() && !line.startsWith("(")) ?? "";
     return topic(`Понял: ${cut(said, 80)}. Сейчас всё идёт по плану.`);
   }
-  if (header.startsWith("[Andrei · answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
+  if (isOwnerHeader(header, "answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
   if (header.startsWith("[Sub-agent") || header.startsWith("[Linked thread")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
@@ -160,6 +165,7 @@ function packageVersion(repoRoot: string): string {
 
 export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const clock = overrides.clock ?? (() => new Date());
+  setOwnerName(cfg.ownerName);
   mkdirSync(join(cfg.home, "agents"), { recursive: true });
   mkdirSync(join(cfg.home, "audio-cache"), { recursive: true });
   const store = new Store(join(cfg.home, "crew.sqlite"), clock);
@@ -174,6 +180,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     push?.observe(msg);
   };
   const chat = new Chat(store, broadcast);
+  const sleep = new Sleep({ store, clock, broadcast });
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
@@ -206,6 +213,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
+    sleep: () => sleep.state(),
     voices,
     random: overrides.random,
   });
@@ -222,13 +230,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     banner,
     onChange: pushAgent,
     clock,
+    bg: { model: cfg.bgModel, effort: cfg.bgEffort },
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;
   else {
     try {
-      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home });
-      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey()) {
+      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home, keyFile: cfg.elevenLabsKeyFile });
+      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey(cfg.elevenLabsKeyFile)) {
         store.addEvent("voice-unavailable", null, { error: "ElevenLabs key not found" });
         banner("voice-key", "error", TEXT.voiceKeyMissing);
       }
@@ -237,7 +246,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       voice = unavailableVoice(errorText(error));
     }
   }
-  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast });
+  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -265,7 +274,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler });
+  const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
@@ -277,15 +287,16 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     cfg,
     store,
     views: () => supervisor!.views(),
-    agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId,
+    agentName: (agentId) => agents.displayName(agentId),
     presences: () => hub.presences(),
+    asleep: () => sleep.asleep(),
     log,
     now: clock,
     badgeDelayMs: overrides.push?.badgeDelayMs,
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep });
   const ws = new WsServer({
     hub,
     store,
@@ -300,13 +311,20 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     speechRate: speechRateNow,
     setSpeechRate,
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
+    setProfile: (agentId, alias, persona) => agents.setProfile(agentId, alias, persona),
+    agendaDone: (agentId, itemId) => void agents.doneAgenda(agentId, itemId, "andrei"),
+    setPinned: (agentId, pinned) => void agents.setPinned(agentId, pinned),
+    sleep: () => sleep.state(),
+    setSleep: (on) => void sleep.set(on, null, "client", "always"),
     deviceRegistered: () => push?.scheduleBadge(),
+    answerSecret: (input) => prompts.answer(input),
     now: () => clock().getTime(),
   });
   const startedAt = clock().toISOString();
   const version = { crew: packageVersion(cfg.repoRoot), git: gitVersion(cfg.repoRoot), node: process.version };
   const server = createHttpServer({
     webDist: cfg.webDist,
+    allowedOrigins: cfg.allowedOrigins,
     api,
     ws,
     log: (kind, detail) => log(kind, null, detail),
@@ -338,12 +356,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     subs,
     actions,
     supervisor,
+    prompts,
     watchdog,
     api,
     ws,
     server,
     calls,
     push,
+    sleep,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
@@ -387,6 +407,7 @@ function isMain(): boolean {
 }
 
 if (isMain()) {
+  const envFile = applyEnvFile();
   const cfg = loadConfig();
   let app: App;
   try {
@@ -398,7 +419,7 @@ if (isMain()) {
   try {
     const port = await app.listen();
     app.start();
-    console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents)`);
+    console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents, owner ${cfg.ownerName}, settings ${envFile ?? "environment only"})`);
     console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);
