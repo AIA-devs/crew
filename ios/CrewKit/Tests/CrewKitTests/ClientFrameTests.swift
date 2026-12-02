@@ -47,7 +47,7 @@ final class ClientFrameTests: XCTestCase {
     }
 
     func testDeviceRegister() {
-        let full = object(.deviceRegister(DeviceRegistration(deviceId: "d1", env: "sandbox", bundleId: "dev.aiadevs.crew", apnsToken: "aa", voipToken: "bb", appVersion: "0.1")))
+        let full = object(.deviceRegister(DeviceRegistration(deviceId: "d1", env: "sandbox", bundleId: "dev.aiadevs.crew", apnsToken: "aa", voipToken: "bb", appVersion: "0.1", liveActivityToken: "cc", liveActivities: false)))
         XCTAssertEqual(full["t"] as? String, "device.register")
         XCTAssertEqual(full["platform"] as? String, "ios")
         XCTAssertEqual(full["env"] as? String, "sandbox")
@@ -55,10 +55,14 @@ final class ClientFrameTests: XCTestCase {
         XCTAssertEqual(full["apnsToken"] as? String, "aa")
         XCTAssertEqual(full["voipToken"] as? String, "bb")
         XCTAssertEqual(full["appVersion"] as? String, "0.1")
+        XCTAssertEqual(full["liveActivityToken"] as? String, "cc")
+        XCTAssertEqual(full["liveActivities"] as? Bool, false)
         let bare = object(.deviceRegister(DeviceRegistration(deviceId: "d1", env: "production", bundleId: "x")))
         XCTAssertNil(bare["apnsToken"])
         XCTAssertNil(bare["voipToken"])
         XCTAssertNil(bare["appVersion"])
+        XCTAssertNil(bare["liveActivityToken"])
+        XCTAssertNil(bare["liveActivities"])
     }
 
     func testPresence() {

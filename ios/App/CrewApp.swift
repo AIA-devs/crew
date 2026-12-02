@@ -36,6 +36,11 @@ struct RootView: View {
                 model.scenePhaseChanged(phase)
             }
             .onOpenURL { (url: URL) in
+                if let link = CardLink(url: url) {
+                    guard model.state.agent(link.agentId) != nil else { return }
+                    model.calls.chatRequest = ChatRequest(agentId: link.agentId, questionId: link.questionId)
+                    return
+                }
                 model.receiveShared(url)
             }
             .onChange(of: model.state.connection, initial: true) { _, status in

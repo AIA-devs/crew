@@ -108,6 +108,8 @@ public actor CrewConnection {
     private var registration: DeviceRegistration?
     private var presence: (visible: Bool, agentId: String?)?
     private var apnsToken: String?
+    private var liveActivityToken: String?
+    private var liveActivities: Bool?
     private var ackWaiters: [Int: AckWaiter] = [:]
     private var nextWaiter = 0
     private var writeWaiters: [Int: WriteWaiter] = [:]
@@ -335,6 +337,8 @@ public actor CrewConnection {
     public func register(_ device: DeviceRegistration) {
         var device = device
         if device.apnsToken == nil { device.apnsToken = apnsToken }
+        if device.liveActivityToken == nil { device.liveActivityToken = liveActivityToken }
+        if device.liveActivities == nil { device.liveActivities = liveActivities }
         registration = device
         _ = rawSend(.deviceRegister(device))
     }
@@ -345,6 +349,25 @@ public actor CrewConnection {
         apnsToken = token
         guard var device = registration else { return }
         device.apnsToken = token
+        registration = device
+        _ = rawSend(.deviceRegister(device))
+    }
+
+    public func setLiveActivityToken(_ token: String) {
+        let token = token.lowercased()
+        guard !token.isEmpty, token != liveActivityToken else { return }
+        liveActivityToken = token
+        guard var device = registration else { return }
+        device.liveActivityToken = token
+        registration = device
+        _ = rawSend(.deviceRegister(device))
+    }
+
+    public func setLiveActivities(_ enabled: Bool) {
+        guard enabled != liveActivities else { return }
+        liveActivities = enabled
+        guard var device = registration else { return }
+        device.liveActivities = enabled
         registration = device
         _ = rawSend(.deviceRegister(device))
     }

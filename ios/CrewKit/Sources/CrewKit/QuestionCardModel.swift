@@ -28,6 +28,14 @@ public enum Answers {
         return o == "да" || o == "yes" || (!recommendation.isEmpty && o == norm(recommendation))
     }
 
+    public static func visible(_ options: [String], recommendation: String) -> [String] {
+        options.filter { option in
+            let t = option.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return false }
+            return recommendation.isEmpty || !duplicatesYes(t, recommendation: recommendation)
+        }
+    }
+
     private static func matches(_ text: String, _ pattern: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
@@ -58,11 +66,7 @@ public struct QuestionCardModel: Hashable, Sendable {
     public var showsRecommendation: Bool { !card.recommendation.isEmpty }
 
     public var options: [String] {
-        card.options.filter { option in
-            let t = option.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { return false }
-            return card.recommendation.isEmpty || !Answers.duplicatesYes(t, recommendation: card.recommendation)
-        }
+        Answers.visible(card.options, recommendation: card.recommendation)
     }
 
     public func picked(choice: String?) -> String? {

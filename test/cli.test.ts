@@ -44,7 +44,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-log [N]", "crew diag [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });

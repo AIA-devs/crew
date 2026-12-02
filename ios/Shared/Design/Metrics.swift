@@ -38,7 +38,6 @@ enum AvatarSize {
     static let sheet: CGFloat = 38
     static let notification: CGFloat = 40
     static let row: CGFloat = 56
-    static let pin: CGFloat = 80
     static let profile: CGFloat = 96
 }
 
@@ -47,7 +46,6 @@ enum Metrics {
     static let composerHeight: CGFloat = 46
     static let searchHeight: CGFloat = 48
     static let listRowHeight: CGFloat = 84
-    static let pinWidth: CGFloat = 120
     static let yesButtonHeight: CGFloat = 46
     static let sheetButtonHeight: CGFloat = 56
     static let sheetRowHeight: CGFloat = 50

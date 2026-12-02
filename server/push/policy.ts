@@ -199,11 +199,15 @@ export function parseDeviceFrame(frame: Record<string, unknown>): DeviceInput | 
   if (frame.env !== "sandbox" && frame.env !== "production") return null;
   const env: DeviceEnv = frame.env;
   const input: DeviceInput = { deviceId, platform: "ios", env, bundleId };
-  for (const key of ["apnsToken", "voipToken"] as const) {
+  for (const key of ["apnsToken", "voipToken", "liveActivityToken"] as const) {
     const value = frame[key];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string" || !HEX.test(value)) return null;
     input[key] = value.toLowerCase();
+  }
+  if (frame.liveActivities !== undefined && frame.liveActivities !== null) {
+    if (typeof frame.liveActivities !== "boolean") return null;
+    input.liveActivities = frame.liveActivities;
   }
   if (frame.appVersion !== undefined && frame.appVersion !== null) {
     const appVersion = shortString(frame.appVersion, 64);

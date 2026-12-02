@@ -177,7 +177,7 @@ The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aia
   CREW_APNS_TEAM_ID=<TeamID>
   ```
 
-  Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer.
+  Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer. Open questions then also show on the locked iPhone as one card with answer buttons (a Live Activity); that needs Broadcast turned on for Push Notifications on the App ID that signs the app (Certificates, IDs & Profiles → Identifiers), and until it is, questions arrive as ordinary notifications. `CREW_LIVE_CARDS=off` keeps them notifications.
 
 Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
 

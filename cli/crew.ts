@@ -44,6 +44,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           connected clients with their presence
   crew push-test [text]                   from any local tool: a test alert to every iPhone with an APNs token,
                                           one line per device with the APNs status and reason
+  crew push-test --card [question]        from any local tool: a test question card on the lock screen of every
+                                          iPhone that can show one, ended after 2 minutes; one line per device
   crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
                                           push-config and client-diag events, one line each
   crew diag [N] [--call <callId>|--agent <id>]
@@ -156,8 +158,11 @@ async function main(argv: string[]): Promise<string> {
     case "devices":
       if (rest.length > 0) throw new CliError("usage: crew devices");
       return post("/api/devices", {}, {});
-    case "push-test":
-      return post("/api/push-test", { text: rest.join(" ").trim() }, {});
+    case "push-test": {
+      const card = rest.includes("--card");
+      const text = rest.filter((word) => word !== "--card").join(" ").trim();
+      return post("/api/push-test", card ? { text, card: true } : { text }, {});
+    }
     case "push-log": {
       const count = rest[0];
       if (rest.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError("usage: crew push-log [N]");

@@ -4,9 +4,11 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     private(set) lazy var model: CrewModel = CrewModel()
     private(set) lazy var push: PushCenter = PushCenter(model: self.model)
+    private(set) lazy var cards: CardCenter = CardCenter(model: self.model, push: self.push)
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         push.install()
+        cards.install()
         return true
     }
 
