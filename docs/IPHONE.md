@@ -108,7 +108,7 @@ The slow part is the round trip through his phone: agents cannot see the iPhone 
 ## 11. Native design decisions (taken 2026-12-02 by the track, Andrei asleep, on Claude Workers' word)
 
 - His bubbles stay soft lavender (the web's `--me`), not solid accent.
-- Up to three pinned agents as big avatars on top of the list; more pinned ones are rows with a pin.
+- Pinned chats are ordinary rows at the top of the list with a small pin, as on the web. Until 2026-12-02 14:54 up to three of them were big avatars above the list (mockup 01); Andrei: a pin only keeps the chat on top, nothing else.
 - A card in the chat shows the recommendation and Yes; options, words and voice are in an answer sheet.
 - Ticks (Andrei, 2026-12-02 call, as in messengers; the web shows the same): clock = not accepted yet, ✓ grey = Crew accepted, ✓✓ grey = delivered to the agent's thread, ✓✓ accent = the agent started on it.
 - Not done yet: mute per agent (needs a server flag), answering secret requests in the app (read-only there), a camera option for attachments, the call in the Dynamic Island and CallKit (M2). Question cards on the lock screen and in the Dynamic Island: M1d.

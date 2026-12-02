@@ -104,8 +104,7 @@ struct SendToSheet: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let page: ChatListPage = model.state.chatList(query: "", now: Date(), calendar: Calendar.current)
-        let items: [ChatListItem] = page.pinned + page.rows
+        let items: [ChatListItem] = model.state.chatList().rows
         NavigationStack {
             List {
                 Section {

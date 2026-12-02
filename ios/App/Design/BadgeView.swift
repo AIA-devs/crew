@@ -20,10 +20,7 @@ enum BadgeKind: Hashable {
 struct BadgeView: View {
     let count: Int
     var kind: BadgeKind = .unread
-    var large: Bool = false
-    var ring: Color? = nil
-    @ScaledMetric(relativeTo: .footnote) private var regularHeight: CGFloat = 21
-    @ScaledMetric(relativeTo: .subheadline) private var largeHeight: CGFloat = 24
+    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 21
 
     static func text(_ count: Int) -> String {
         count > 99 ? "99+" : "\(count)"
@@ -34,18 +31,14 @@ struct BadgeView: View {
     }
 
     var body: some View {
-        let height: CGFloat = large ? largeHeight : regularHeight
-        let font: Font = large ? Font.subheadline.weight(.semibold) : Font.footnote.weight(.semibold)
         Text(BadgeView.text(count))
-            .font(font)
+            .font(Font.footnote.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(Palette.onAccent)
             .lineLimit(1)
             .padding(.horizontal, height * 0.29)
             .frame(minWidth: height, minHeight: height)
             .background(kind.color, in: Capsule())
-            .padding(ring == nil ? 0 : 3)
-            .background(ring ?? Color.clear, in: Capsule())
             .accessibilityLabel(BadgeView.accessibility(count, kind: kind))
     }
 
