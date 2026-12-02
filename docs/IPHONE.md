@@ -52,7 +52,7 @@ Hybrid is about a week faster to the first version and gets web features for fre
 
 claude-box is Linux; iOS apps build only on macOS with Xcode.
 
-- **Xcode Cloud** (25 compute hours a month included in the Developer Program): every push to the app branch builds the app and puts it into TestFlight; the phone installs it automatically. Needs the repository on GitHub (Crew has no remote yet, a private repo) and a one-time setup in Xcode on his Mac (about 15 minutes, with an agent guiding).
+- **Xcode Cloud** (25 compute hours a month included in the Developer Program): every push to the branch `release` builds the app and puts it into TestFlight; the phone installs it automatically. Uses the private GitHub repository `AIA-devs/crew` (`origin`) and a one-time setup in Xcode on his Mac (about 15 minutes, with an agent guiding).
 - **Optional, faster loop: his MacBook Air as a build host** (Remote Login over Tailscale, Xcode installed). Agents then build, run the simulator and look at screenshots themselves. Only while the Mac is awake.
 - On claude-box: the Swift parts without UIKit (protocol client, models, audio segmenter) are compiled and unit-tested with the Linux Swift toolchain, so most errors are caught before a cloud build.
 - TestFlight internal testing: no App Store review, builds live 90 days. No App Store release is needed.
