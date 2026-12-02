@@ -91,7 +91,7 @@ const QUIET_MS = 1200;
 const HANGUP_SLACK_MS = 600;
 const KEPT_TALKING = "(he kept talking before you answered: answer his earlier words and these together)";
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken: «${texts.join(" ")}». Answer all of it together.)`;
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
+export const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 const JUST_CALLED = "(he just called you)";
 const INTERRUPTED = "(he interrupted your previous answer)";
 const TYPED = "(he typed this in the call instead of saying it)";
@@ -593,7 +593,8 @@ export class CallManager {
     if (piece.typed) lines.push(piece.typed === "all" ? TYPED : TYPED_END);
     if (dropped.length > 0) lines.push(NOT_SAID([...new Set(dropped.map((request) => request.text))]));
     else if (waiting) lines.push(KEPT_TALKING);
-    lines.push(text, CALL_LINE);
+    lines.push(text);
+    if (justCalled) lines.push(CALL_LINE);
     live.justCalled = false;
     live.interrupted = false;
     const turn: Turn = { at: Date.now(), heardAt, stt: piece.via, sttMs: heardTextAt - heardAt, sendMs: null, run: null, replyAt: null, logged: false, spoke: false };

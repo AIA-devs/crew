@@ -291,12 +291,13 @@ describe("CallManager: Andrei calls", () => {
     const sent = h.calls();
     assert.equal(sent.length, 2);
     assert.equal(sent[0]!.text, `[Andrei · call]\n(he just called you)\nЧто сейчас происходит?\n${CALL_LINE}`);
-    assert.equal(sent[1]!.text, `[Andrei · call]\n(he kept talking before you answered: answer his earlier words and these together)\nИ ещё вопрос\n${CALL_LINE}`);
+    assert.equal(sent[1]!.text, `[Andrei · call]\n(he kept talking before you answered: answer his earlier words and these together)\nИ ещё вопрос`);
     assert.deepEqual(sent.map((entry) => entry.steer), [false, true], "his new words are steered into the running turn");
     await h.manager.agentReply(call.id, "(silent)");
     await h.manager.agentReply(call.id, "Отвечаю на оба.");
     await h.manager.utterance(call.id, speech("Понял"), "audio/wav");
-    assert.equal(h.calls()[2]!.text, `[Andrei · call]\nПонял\n${CALL_LINE}`, "after an answer the next words are an ordinary turn");
+    assert.equal(h.calls()[2]!.text, `[Andrei · call]\nПонял`, "after an answer the next words are an ordinary turn");
+    assert.equal(h.calls().filter((entry) => entry.text.includes("(Live call.")).length, 1, "the call format line comes once, with his first words");
     assert.equal(h.calls()[2]!.steer, false);
     assert.ok(sent.every((entry) => entry.callId === call.id && entry.agentId === "heartbit"));
     assert.deepEqual(h.transcript(call.id).slice(1, 3), [
@@ -379,7 +380,7 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), [], "held while he talks");
     await h.manager.utterance(call.id, speech("И ещё, проверь отчёты"), "audio/wav");
-    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken: «Рассылка готова.». Answer all of it together.)\nИ ещё, проверь отчёты\n${CALL_LINE}`);
+    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken: «Рассылка готова.». Answer all of it together.)\nИ ещё, проверь отчёты`);
     assert.equal(h.calls()[1]!.steer, false, "nothing to steer into: that turn already ended");
     await h.manager.agentReply(call.id, "Готова, отчёты смотрю.");
     await h.manager.settled(call.id);
@@ -506,7 +507,7 @@ describe("CallManager: Andrei calls", () => {
     h.manager.streamAudio(call.id, "s2", Buffer.from("сломается"));
     await h.manager.utterance(call.id, speech("Запасной путь"), "audio/wav", "s2");
     assert.equal(batchCalls, 1);
-    assert.match(h.calls()[1]!.text, /\nЗапасной путь\n/);
+    assert.match(h.calls()[1]!.text, /\nЗапасной путь$/);
     await h.manager.utterance(call.id, speech("Без потока"), "audio/wav", "unknown");
     assert.equal(batchCalls, 2);
     await h.manager.agentReply(call.id, "Ок.");
@@ -566,7 +567,7 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.calls().length, 1, "the spoken phrase is held: it looks cut off");
     await h.manager.typed(call.id, "сборку в TestFlight");
     assert.equal(h.calls().length, 2);
-    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he said the first part and typed the rest in the call)\nНужно, короче, на ночь поставить, э-э-э сборку в TestFlight\n${CALL_LINE}`);
+    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he said the first part and typed the rest in the call)\nНужно, короче, на ночь поставить, э-э-э сборку в TestFlight`);
     assert.deepEqual(h.transcript(call.id).filter(([who]) => who === "andrei"), [
       ["andrei", "Скинь ссылку на сборку, и ещё..."],
       ["andrei", "Нужно, короче, на ночь поставить, э-э-э сборку в TestFlight"],
@@ -719,7 +720,7 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.phases().at(-1), "listening");
     assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. Третье. Четвёртое. … (interrupted)");
     await h.manager.utterance(call.id, speech("Стоп, другое"), "audio/wav");
-    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\n(he interrupted your previous answer)\nСтоп, другое\n${CALL_LINE}`);
+    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\n(he interrupted your previous answer)\nСтоп, другое`);
     await h.manager.agentReply(call.id, "Слушаю внимательно.");
     await h.manager.settled(call.id);
     const last = h.audio().at(-1)!;
@@ -827,7 +828,7 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.phases().at(-1), "speaking");
     await h.manager.utterance(call.id, speech("А что с документацией?"), "audio/wav");
     assert.equal(h.phases().at(-1), "speaking");
-    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\nА что с документацией?\n${CALL_LINE}`);
+    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\nА что с документацией?`);
     voice.release();
     await h.manager.settled(call.id);
     assert.deepEqual(h.phases().slice(-2), ["speaking", "thinking"]);
@@ -858,7 +859,7 @@ describe("CallManager: Andrei calls", () => {
     const third = h.manager.utterance(call.id, speech("Третья фраза", 30), "audio/wav");
     await Promise.all([first, second, third]);
     assert.deepEqual(h.transcript(call.id).slice(1).map(([, text]) => text), ["Первая фраза медленная", "Вторая фраза быстрая", "Третья фраза"]);
-    assert.deepEqual(h.calls().map((entry) => entry.text.split("\n").at(-2)), ["Первая фраза медленная", "Вторая фраза быстрая", "Третья фраза"]);
+    assert.deepEqual(h.calls().map((entry) => entry.text.split("\n").filter((line) => !line.startsWith("(")).at(-1)), ["Первая фраза медленная", "Вторая фраза быстрая", "Третья фраза"]);
   });
 
   test("end during synthesis sends nothing more and saves nothing after the end", async () => {
@@ -1053,7 +1054,7 @@ describe("CallManager: the agent calls", () => {
     assert.equal(h.manager.get(call.id)!.status, "active");
     assert.equal(h.missed().length, 0);
     await h.manager.utterance(call.id, speech("Откатывай"), "audio/wav");
-    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\nОткатывай\n${CALL_LINE}`);
+    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\nОткатывай`);
   });
 
   test("decline makes the call declined and tells the agent", async () => {

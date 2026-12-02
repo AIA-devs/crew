@@ -240,7 +240,7 @@ describe("new contexts", () => {
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\n(he just called you)\nкак дела?"), "audio/wav");
     const thread = app.store.agent("alpha")!.current_thread_id!;
     const first = app.fake.userMessages(thread)[0]!;
-    assert.match(first, /Now handle this message in this same turn:\n\n\[Andrei · call · Tue 2026-12-01 10:00\]\n\(he just called you\)\nкак дела\?\n\(Live call\./);
+    assert.match(first, /Now handle this message in this same turn:\n\n\[Andrei · call · Tue 2026-12-01 10:00\]\n\(he just called you\)\nкак дела\?$/);
     const send = app.store.send(app.fake.runs(thread)[0]!.runId)!;
     assert.deepEqual([send.source, send.call_id], ["andrei-call", call.id]);
     app.fake.reply(thread, "[[topic: general]]\nВсё идёт по плану.");
@@ -623,7 +623,7 @@ describe("events during calls and while busy", () => {
     const bundled = unstamp(sentTo(app, alpha).at(-1)!);
     assert.equal(
       bundled,
-      `[Andrei · call]\nчто ещё?\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные\n\n[Watchdog]\n- s2 молчит`,
+      `[Andrei · call]\nчто ещё?\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nвсе тесты зелёные\n\n[Watchdog]\n- s2 молчит`,
     );
     const run = app.fake.runs(alpha).at(-1)!;
     assert.equal(app.store.send(run.runId)?.source, "andrei-call");
@@ -647,7 +647,7 @@ describe("events during calls and while busy", () => {
     assert.ok(app.store.events("send-dropped").some((e) => (e.detail as { kept: number }).kept === 1));
     app.clock.advance(MIN);
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nалё"), "audio/wav");
-    assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n${CALL_LINE}\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
+    assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.payload.text, app.fake.sentTo(alpha).at(-1));
   });
 
