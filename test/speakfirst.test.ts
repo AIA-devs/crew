@@ -27,6 +27,8 @@ function transcript(dir = join(projects, "-home-p")) {
     say: (text: string) => add({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } }),
     think: (text: string) => add({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: text }] } }),
     tool: (id: string) => add({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: {} }] } }),
+    blob: (bytes: number) => add({ type: "api-request-blob", message: { role: "assistant", content: "x".repeat(bytes) } }),
+    raw: (text: string) => appendFileSync(path, text),
     result: (promptId: string, id: string) => add({ type: "user", promptId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } }),
   };
 }
@@ -156,6 +158,17 @@ describe("speak first in call turns (PreToolUse hook)", () => {
     other.prompt("p1", CALL);
     assert.deepEqual(await late.gate.decide(late.input(other.path, "p1", "t9"), "thread-alpha"), {});
     assert.equal(late.logged.at(-1)!.detail.why, "tool call not written yet");
+  });
+
+  test("a prompt far back behind large entries is found, and lines written in parts are read whole", async () => {
+    const { gate, input } = setup({ waitMs: 2000 });
+    const file = transcript();
+    file.prompt("p1", CALL);
+    file.blob(700 * 1024);
+    const line = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] } });
+    setTimeout(() => file.raw(line.slice(0, 40)), 40);
+    setTimeout(() => file.raw(`${line.slice(40)}\n`), 120);
+    assert.equal(denied(await gate.decide(input(file.path, "p1", "t1"), "thread-alpha")), true);
   });
 
   test("a transcript outside Claude's folder, a missing file or a prompt it cannot find never blocks", async () => {

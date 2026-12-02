@@ -122,6 +122,20 @@ describe("run handling", () => {
     assert.deepEqual(texts(app, "alpha").slice(-2), ["Тесты зелёные. Осталось два упавших. Чиню.", "Проверил. Всё в порядке, пока!"]);
   });
 
+  test("in a call, the rest of a message cut short between two polls is still spoken when the run ends", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nчто там?"), "audio/wav");
+    const first = app.fake.narrate(alpha, "Смотрю. Сейчас про", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, first, "Смотрю. Сейчас проверю логи.", false);
+    app.fake.reply(alpha, "Всё чисто.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Смотрю.", " Сейчас проверю логи."]);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё чисто." }]);
+  });
+
   test("words steered into a running call turn are not sent again, and the agent answers them once in that turn", async () => {
     app = makeApp();
     const { alpha } = await boot(app);

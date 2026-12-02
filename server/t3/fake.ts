@@ -169,7 +169,7 @@ export class FakeT3 implements T3 {
 
   lastActivity(threadId: string): { at: string; text: string } | null {
     this.readCheck();
-    const list = (this.messageList.get(threadId) ?? []).filter((m) => m.role === "assistant" && !isThinking(m));
+    const list = (this.messageList.get(threadId) ?? []).filter((m) => m.role === "assistant");
     const last = list[list.length - 1];
     return last ? { at: last.createdAt, text: last.text } : null;
   }

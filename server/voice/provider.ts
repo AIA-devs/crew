@@ -65,10 +65,13 @@ export function finishedSentences(text: string, from = 0): number {
   }
   let end = from;
   let since = start;
+  const fences = [...text.matchAll(/```/g)].map((fence) => fence.index);
+  const openFence = fences.length % 2 === 1 ? fences.at(-1)! : Infinity;
   const pattern = new RegExp(SENTENCE_END.source, "gu");
   pattern.lastIndex = start;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const stop = match.index + match[0].length;
+    if (stop > openFence) break;
     if (endsWithAbbreviation(text.slice(since, stop)) || !/\p{L}/u.test(text.slice(since, stop))) continue;
     end = stop;
     since = stop;

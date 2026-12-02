@@ -292,6 +292,22 @@ export class Supervisor {
     }
   }
 
+  private finishEarly(threadId: string, runId: string, callId: string, source: string): void {
+    const spoken = this.spokenEarly.get(runId);
+    if (!spoken) return;
+    const calls = this.deps.calls();
+    const messages = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant");
+    for (const message of messages.slice(0, -1)) {
+      const from = spoken.get(message.id);
+      if (from === undefined || from === WHOLE) continue;
+      spoken.set(message.id, WHOLE);
+      const piece = message.text.slice(from);
+      if (!piece.trim()) continue;
+      if (source === "andrei-call") calls.agentInterim?.(callId, piece, runId, message.id);
+      else calls.agentSays?.(callId, piece, message.id);
+    }
+  }
+
   private spokenRest(threadId: string, runId: string): { key: string; rest: string } | null {
     const spoken = this.spokenEarly.get(runId);
     this.spokenEarly.delete(runId);
@@ -566,8 +582,9 @@ export class Supervisor {
       const spoken = splitHangup(parsed.text);
       const text = spoken.text;
       const silent = text === "" || text === SILENT;
-      const early = this.spokenRest(threadId, run.runId);
       const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
+      if (inCall) this.finishEarly(threadId, run.runId, callId!, source);
+      const early = this.spokenRest(threadId, run.runId);
       const ids: number[] = [];
       if (direct !== undefined) ids.push(direct);
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);

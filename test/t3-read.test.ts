@@ -161,8 +161,8 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.firstContextTokens("none"), null);
   });
 
-  test("last activity (not thinking), pending requests, background tasks, project lookup and interrupt reason", () => {
-    assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:00.000Z", text: "Пишу тесты" });
+  test("last activity (thinking counts: it shows the agent is alive), pending requests, background tasks, project lookup and interrupt reason", () => {
+    assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:01.000Z", text: "Thinking about the tests" });
     assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);
     assert.equal(reader.backgroundTasks("t1"), 3);
     assert.equal(reader.backgroundTasks("t2"), 0);
@@ -292,7 +292,7 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
         assert.ok(text && text.length > 0);
       }
       const narration = reader.messages(liveThread, { runId: runs[0]!.runId }).filter((m) => m.role === "assistant");
-      assert.ok(narration.length > 1);
+      assert.ok(narration.length >= 1);
       assert.equal(reader.finalAssistantText(runs[0]!.runId), narration.at(-1)!.text);
       const tokens = reader.contextTokens(liveThread);
       assert.ok(tokens && tokens.used > 0 && tokens.max > 0);

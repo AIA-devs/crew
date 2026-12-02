@@ -877,6 +877,13 @@ describe("CallManager: Andrei calls", () => {
     await parts.manager.settled(third.id);
     assert.deepEqual(parts.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Подробности в чате."], "pieces of one message written while it streams share the cap");
     assert.deepEqual(parts.transcript(third.id).filter(([who]) => who === "agent").slice(1), [["agent", "Раз. Два. Три. Четыре. Пять. Шесть."]], "and one line of the transcript");
+    const mixed = harness();
+    const fourth = await mixed.begin();
+    await mixed.manager.utterance(fourth.id, speech("Что с пул-реквестом?"), "audio/wav");
+    mixed.manager.agentInterim(fourth.id, "Раз. Два. Три.", null, "m2");
+    await mixed.manager.agentReply(fourth.id, " Pull request merged. Done.", null, "m2");
+    await mixed.manager.settled(fourth.id);
+    assert.deepEqual(mixed.said().slice(1), ["Раз.", "Два.", "Три.", "Pull request merged.", "Подробности в чате."], "a piece without Cyrillic keeps the language of the message");
   });
 
   test("barge-in drops the audio not yet sent, marks the line as cut off and tells the agent next time", async () => {

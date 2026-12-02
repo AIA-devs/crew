@@ -38,7 +38,7 @@ type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number; key: string | null };
-type Said = { sentences: number; chars: number; full: boolean; line: number | null };
+type Said = { sentences: number; chars: number; full: boolean; line: number | null; language: string | null };
 type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean; runId: string | null; over: Turn | null; answered: "spoke" | "silent" | null };
 type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; hangup?: boolean; key?: string | null };
 type Heard = { heard: { text: string; language: string | null; turnProbability?: number } | null; error: Error | null; via?: "live" | "batch" };
@@ -835,8 +835,11 @@ export class CallManager {
         outcome = "cut";
         return;
       }
-      const language = request.fixed ? phraseLanguage(request.language) : speechLanguage(request.text, request.language);
-      const parts = request.fixed ? [{ text: request.text, fixed: true }] : this.plan(request.text, language, this.saidFor(live, item.key));
+      const said = request.fixed ? null : this.saidFor(live, item.key);
+      const own = request.fixed ? phraseLanguage(request.language) : speechLanguage(request.text, request.language);
+      const language = said?.language && !/\p{Script=Cyrillic}/u.test(request.text) ? said.language : own;
+      if (said) said.language = language;
+      const parts = request.fixed ? [{ text: request.text, fixed: true }] : this.plan(request.text, language, said);
       if (parts.length === 0) return;
       this.track(live, item);
       this.setPhase(live, "speaking");
@@ -852,7 +855,7 @@ export class CallManager {
     if (key === null) return null;
     let said = live.said.get(key);
     if (!said) {
-      said = { sentences: 0, chars: 0, full: false, line: null };
+      said = { sentences: 0, chars: 0, full: false, line: null, language: null };
       live.said.set(key, said);
       if (live.said.size > KEEP_SAID) live.said.delete(live.said.keys().next().value!);
     }

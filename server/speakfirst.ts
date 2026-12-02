@@ -16,6 +16,7 @@ export type SpeakFirstDeps = {
 
 type Entry = { type?: string; promptId?: string; isMeta?: boolean; isSidechain?: boolean; isCompactSummary?: boolean; message?: { content?: unknown } };
 type Turn = { prompt: string | null; text: boolean; tool: boolean };
+type Cursor = { scan: TurnScan; offset: number };
 
 const TAIL_BYTES = [512 * 1024, 4 * 1024 * 1024];
 const WAIT_MS = 2000;
@@ -46,44 +47,56 @@ function promptText(entry: Entry): string | null {
   return texts.length > 0 ? texts.join("\n") : null;
 }
 
-export function readTurn(lines: string[], promptId: string, toolUseId: string): Turn {
-  const turn: Turn = { prompt: null, text: false, tool: false };
-  for (const line of lines) {
-    let entry: Entry;
-    try {
-      entry = JSON.parse(line) as Entry;
-    } catch {
-      continue;
-    }
-    if (entry.promptId === promptId) {
-      const text = promptText(entry);
-      if (text !== null) {
-        turn.prompt = text;
-        turn.text = false;
+class TurnScan {
+  readonly turn: Turn = { prompt: null, text: false, tool: false };
+  private readonly promptId: string;
+  private readonly toolUseId: string;
+
+  constructor(promptId: string, toolUseId: string) {
+    this.promptId = promptId;
+    this.toolUseId = toolUseId;
+  }
+
+  feed(lines: string[]): void {
+    const turn = this.turn;
+    for (const line of lines) {
+      let entry: Entry;
+      try {
+        entry = JSON.parse(line) as Entry;
+      } catch {
         continue;
       }
-    }
-    if (entry.type !== "assistant" || entry.isSidechain) continue;
-    const content = entry.message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      if (turn.prompt !== null && block?.type === "text" && typeof block.text === "string" && spokenText(block.text)) turn.text = true;
-      if (block?.type === "tool_use" && block.id === toolUseId) turn.tool = true;
+      if (entry.promptId === this.promptId) {
+        const text = promptText(entry);
+        if (text !== null) {
+          turn.prompt = text;
+          turn.text = false;
+          continue;
+        }
+      }
+      if (entry.type !== "assistant" || entry.isSidechain) continue;
+      const content = entry.message?.content;
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (turn.prompt !== null && block?.type === "text" && typeof block.text === "string" && spokenText(block.text)) turn.text = true;
+        if (block?.type === "tool_use" && block.id === this.toolUseId) turn.tool = true;
+      }
     }
   }
-  return turn;
 }
 
-async function tail(path: string, bytes: number): Promise<{ lines: string[]; whole: boolean }> {
+async function readLines(path: string, from: number | null, tailBytes: number): Promise<{ lines: string[]; next: number; whole: boolean }> {
   const file = await open(path, "r");
   try {
     const { size } = await file.stat();
-    const start = Math.max(0, size - bytes);
-    const buffer = Buffer.alloc(size - start);
+    const start = from ?? Math.max(0, size - tailBytes);
+    const buffer = Buffer.alloc(Math.max(0, size - start));
     const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
-    const lines = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
-    if (start > 0) lines.shift();
-    return { lines: lines.filter((line) => line.trim() !== ""), whole: start === 0 };
+    const data = buffer.subarray(0, bytesRead);
+    const last = data.lastIndexOf(0x0a);
+    const lines = last < 0 ? [] : data.subarray(0, last + 1).toString("utf8").split("\n");
+    if (from === null && start > 0) lines.shift();
+    return { lines: lines.filter((line) => line.trim() !== ""), next: start + last + 1, whole: start === 0 };
   } finally {
     await file.close();
   }
@@ -108,14 +121,21 @@ export class SpeakFirst {
     return clean.startsWith(root) ? clean : null;
   }
 
-  private async look(path: string, promptId: string, toolUseId: string): Promise<Turn> {
-    let turn: Turn = { prompt: null, text: false, tool: false };
-    for (const bytes of TAIL_BYTES) {
-      const { lines, whole } = await tail(path, bytes);
-      turn = readTurn(lines, promptId, toolUseId);
-      if (turn.prompt !== null || whole) break;
+  private async look(path: string, promptId: string, toolUseId: string, cursor: Cursor | null): Promise<Cursor> {
+    if (cursor) {
+      const { lines, next } = await readLines(path, cursor.offset, 0);
+      cursor.scan.feed(lines);
+      cursor.offset = next;
+      return cursor;
     }
-    return turn;
+    let found: Cursor = { scan: new TurnScan(promptId, toolUseId), offset: 0 };
+    for (const bytes of TAIL_BYTES) {
+      const { lines, next, whole } = await readLines(path, null, bytes);
+      found = { scan: new TurnScan(promptId, toolUseId), offset: next };
+      found.scan.feed(lines);
+      if (found.scan.turn.prompt !== null || whole) break;
+    }
+    return found;
   }
 
   private t3Spoke(threadId: string, prompt: string): boolean {
@@ -147,13 +167,14 @@ export class SpeakFirst {
     if (!path || !promptId || !toolUseId) return done("allow", "no transcript, prompt or tool id");
     const waitMs = this.deps.waitMs ?? WAIT_MS;
     const pollMs = this.deps.pollMs ?? POLL_MS;
+    let cursor: Cursor | null = null;
     for (;;) {
-      let turn: Turn;
       try {
-        turn = await this.look(path, promptId, toolUseId);
+        cursor = await this.look(path, promptId, toolUseId, cursor);
       } catch {
         return done("allow", "transcript unreadable");
       }
+      const turn = cursor.scan.turn;
       if (turn.prompt !== null && !callPrompt(turn.prompt)) return ALLOW;
       if (turn.text) return done("allow", "spoke");
       if (turn.prompt !== null && this.t3Spoke(threadId, turn.prompt)) return done("allow", "spoke (T3)");

@@ -233,7 +233,7 @@ export class T3Reader {
 
   lastActivity(threadId: string): { at: string; text: string } | null {
     const row = this.query((sql) =>
-      sql(`SELECT created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'assistant' AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT 1`).get(threadId),
+      sql(`SELECT created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'assistant' ORDER BY created_at DESC, message_id DESC LIMIT 1`).get(threadId),
     );
     return row ? { at: String(row.created_at), text: String(row.text ?? "") } : null;
   }
