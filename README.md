@@ -76,7 +76,7 @@ One entry per super agent:
 - `name`: shown in the apps.
 - `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
 - `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew.
-- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder.
+- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder. When a sub-agent is closed (`crew sub done` or `stop`), Crew removes its worktree if it is clean and merged into its base branch, and keeps it otherwise.
 - Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder) and `linkLaunched` (follow threads other threads launch in that project). See `docs/ARCHITECTURE.md`, section 3.
 
 Crew reads the file only at start: restart Crew after a change. Without the file Crew refuses to start and says where it looked.

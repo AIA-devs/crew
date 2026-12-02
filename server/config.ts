@@ -40,6 +40,7 @@ export type Config = {
   startWarnTokens: number;
   provider: string;
   subProvider: string;
+  subSendMaxTokens: number;
   bgModel: string;
   bgEffort: string;
   keepWarmMs: number;
@@ -190,6 +191,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
     subProvider: (env.CREW_SUB_PROVIDER ?? "").trim(),
+    subSendMaxTokens: int(env.CREW_SUB_SEND_MAX_TOKENS, 400000),
     bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),

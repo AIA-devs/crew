@@ -21,6 +21,7 @@ import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { Settler } from "./settler.ts";
+import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
@@ -39,6 +40,7 @@ export type AppOverrides = {
   voice?: VoiceProvider;
   calls?: (deps: ConstructorParameters<typeof CallManager>[0]) => CallLike;
   gitHead?: (root: string) => Promise<string>;
+  closeWorktree?: CloseWorktree;
   randomSuffix?: () => string;
   clock?: () => Date;
   agents?: AgentConfig[];
@@ -235,6 +237,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     bg: { model: cfg.bgModel, effort: cfg.bgEffort },
     provider: cfg.subProvider,
+    sendMaxTokens: cfg.subSendMaxTokens,
+    closeWorktree: overrides.closeWorktree ?? (fake ? undefined : closeWorktree),
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;

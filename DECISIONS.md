@@ -45,6 +45,8 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | Sub-agent context (2026-12-02 14:08) | Compact sub-agent contexts at about 400k tokens instead of Claude's ~970k: speed and quality first, not money. Super agents unchanged. Built as a separate T3 provider instance for sub-agents with its own «Auto-compact after» (`CREW_SUB_PROVIDER`); details in `docs/ARCHITECTURE.md` 9, Sub-agent context size. |
 | Calls keep the context (2026-12-02 14:09) | A call no longer starts a fresh context (it did above 80k tokens): the agent takes the call with the context it has. Only an agent with no usable context gets one before the greeting. |
 | Warm agent after a turn (2026-12-02 14:10) | Outside calls too, a super agent's current thread stays unsettled for 10 minutes after each of its turns, so his next message does not wait for a new Claude Code process (`CREW_TURN_HOLD_MS`). The thread stays in T3's active list for those minutes. |
+| Huge sub-agents get no new task (2026-12-02 14:11) | Crew refuses `crew sub send` to a sub-agent above about 400k tokens of context, tells the super agent to start a fresh one with a brief, and lets it resend with `--force` what continues the current work (an answer, a correction). |
+| Worktrees of closed sub-agents (2026-12-02 14:11) | On `crew sub done` or `stop` Crew removes the sub-agent's worktree when it is clean and its commits are in the base branch; the branch stays. Unmerged or uncommitted work is never deleted: Crew says what it kept and why. |
 
 ## v0 choices made during the build
 
