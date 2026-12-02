@@ -98,6 +98,15 @@ describe("topics", () => {
     assert.equal(spoken.some((text) => text.includes("topic") || text.includes("template")), false);
     await app.calls.agentReply(call.id, "[[template: none]]\n[[topic: x]]\nПрямо в звонок.");
     await (app.calls as unknown as CallManager).settled(call.id);
+    await app.calls.utterance(call.id, Buffer.from("FAKE:а тесты?"), "audio/wav");
+    await app.agents.kick("alpha");
+    const streamed = app.fake.narrate(alpha, "[[template: none]]\n[[topic: checks]]\nСейчас гляну. Секу", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, streamed, "[[template: none]]\n[[topic: checks]]\nСейчас гляну. Секунду.", false);
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    await (app.calls as unknown as CallManager).settled(call.id);
+    assert.ok(spoken.includes("Сейчас гляну."), "a sentence spoken while the text is still written");
     assert.equal(spoken.some((text) => text.includes("[[")), false);
     const transcript = (app.calls as unknown as CallManager).get(call.id)!.transcript.map((line) => line.text);
     assert.equal(transcript.some((text) => text.includes("[[")), false);
