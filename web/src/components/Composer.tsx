@@ -96,8 +96,11 @@ export function Composer({
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el) return;
+    const atEnd = document.activeElement === el && el.selectionEnd === el.value.length;
+    const top = el.scrollTop;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    el.scrollTop = atEnd ? el.scrollHeight : top;
   }, [text]);
 
   useEffect(() => () => recorder.cancel(owner), [owner]);
