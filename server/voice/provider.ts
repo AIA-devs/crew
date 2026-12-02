@@ -4,7 +4,7 @@ import { guessLanguage, normalizeLanguage } from "./language.ts";
 import { silentMp3, silentWav } from "./silence.ts";
 import { pcmToWav, WAV_MIME } from "./wav.ts";
 
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string };
+export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string; keyFile?: string };
 
 export type SpeechChunk = { mime: string; bytes: Buffer };
 
@@ -117,9 +117,9 @@ function fakeVoice(): IdentifiedVoice {
   };
 }
 
-async function elevenLabsKey(): Promise<string> {
-  const key = readElevenLabsKey();
-  if (!key) throw new Error("ElevenLabs key not found: set ELEVENLABS_API_KEY or create ~/.recapp/elevenlabs.key");
+async function elevenLabsKey(file: string | null): Promise<string> {
+  const key = readElevenLabsKey(file);
+  if (!key) throw new Error(`ElevenLabs key not found: set ELEVENLABS_API_KEY or put the key in ${file ?? "CREW_ELEVENLABS_KEY_FILE"}`);
   return key;
 }
 
@@ -242,7 +242,7 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
   const fallbackModel = cfg.fallbackModel && cfg.fallbackModel !== cfg.ttsModel ? cfg.fallbackModel : null;
 
   const speakFull = async (text: string, language: string | null, voiceId: string | null | undefined, signal: AbortSignal | undefined): Promise<Buffer> => {
-    const key = await elevenLabsKey();
+    const key = await elevenLabsKey(cfg.keyFile ?? null);
     const base = { key, voiceId: voiceId || cfg.voiceId, text, code: normalizeLanguage(language), stream: false, signal };
     const fetchAudio = async (model: string) => {
       const response = await requestSpeech({ ...base, model });
@@ -266,7 +266,7 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
     defaultVoiceId: cfg.voiceId,
 
     async transcribe(audio, mime) {
-      const key = await elevenLabsKey();
+      const key = await elevenLabsKey(cfg.keyFile ?? null);
       const form = new FormData();
       form.append("model_id", cfg.sttModel);
       form.append("tag_audio_events", "false");
@@ -289,11 +289,11 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
 
     liveTranscription() {
       const model = cfg.sttLiveModel ?? LIVE_MODEL;
-      return model === "off" ? null : openLiveTranscription({ key: elevenLabsKey, model });
+      return model === "off" ? null : openLiveTranscription({ key: () => elevenLabsKey(cfg.keyFile ?? null), model });
     },
 
     async *speakStream(text, language, voiceId, signal) {
-      const key = await elevenLabsKey();
+      const key = await elevenLabsKey(cfg.keyFile ?? null);
       let started = false;
       try {
         const response = await requestSpeech({ key, voiceId: voiceId || cfg.voiceId, model: cfg.ttsModel, text, code: normalizeLanguage(language), stream: true, signal });

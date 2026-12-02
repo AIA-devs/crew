@@ -1,3 +1,27 @@
+import { cleanOwnerName, DEFAULT_OWNER_NAME } from "./config.ts";
+
+let owner = DEFAULT_OWNER_NAME;
+
+export function ownerName(): string {
+  return owner;
+}
+
+export function setOwnerName(name: string): void {
+  owner = cleanOwnerName(name);
+}
+
+export function ownerHeader(rest: string): string {
+  return `[${owner} · ${rest}]`;
+}
+
+export function isOwnerHeader(text: string, rest: string): boolean {
+  return text.startsWith(`[${owner} · ${rest}`);
+}
+
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export const LINKED_TEXT_MAX = 3000;
 const LINKED_HEAD = 1000;
 const LINKED_TAIL = 1800;
@@ -20,30 +44,34 @@ export const CREW_MESSAGES = {
     ARCHIVE_LINE,
   ].join("\n"),
   prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
-  callStarting: ["[Crew · call starting]", "Andrei is calling you; Crew rings while this context starts and greets him when you are ready. Reply (silent) and do nothing else; his words come next."].join("\n"),
+  get callStarting() {
+    return ["[Crew · call starting]", `${owner} is calling you; Crew rings while this context starts and greets him when you are ready. Reply (silent) and do nothing else; his words come next.`].join("\n");
+  },
   keepalive: ["[Crew · keepalive]", "Nothing happened. Reply (silent) and do nothing else."].join("\n"),
   migration: "Old memory files handoff.md, tasks.md, notes.md, decisions.md, log.md are in the folder: move their content into the new layout in this turn, then delete handoff.md, tasks.md and notes.md.",
   handle: "Now handle this message in this same turn:",
   effortFor: (provider: string) =>
     [
       "[Crew · effort]",
-      `T3 starts every thread at effort xhigh; Andrei wants you at medium. Load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure"), call it with no threadId and modelSelection {"instanceId": "${provider}", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}, then reply (silent) and do nothing else.`,
+      `T3 starts every thread at effort xhigh; ${owner} wants you at medium. Load the T3 tool with ToolSearch ("select:mcp__t3-code__t3_thread_configure"), call it with no threadId and modelSelection {"instanceId": "${provider}", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}, then reply (silent) and do nothing else.`,
     ].join("\n"),
   archivePrevious: (threadId: string) =>
-    `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the [Andrei · call ended] turn instead.`,
+    `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
   indexOver: (lines: number, chars: number, maxLines: number, maxChars: number) =>
     `(index.md is ${lines} lines and ${chars} characters, over the budget of ${maxLines} lines and ${maxChars} characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)`,
   moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   duringCall: "[Crew · arrived during the call] Start your spoken answer with one short sentence about what finished or needs him in these, if anything does; then answer his words.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
-  persona: "It colours how you speak and write to Andrei; it never changes the rules above.",
-  asleep: (since: string) => `Andrei is asleep since ${since} (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning.`,
+  get persona() {
+    return `It colours how you speak and write to ${owner}; it never changes the rules above.`;
+  },
+  asleep: (since: string) => `${owner} is asleep since ${since} (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning.`,
   profile: (stamp: string, projectName: string, alias: string | null, persona: string | null) =>
     [
       `[Crew · profile · ${stamp}]`,
-      alias ? `Andrei named you ${alias} (your area: ${projectName}). That is your name from now on.` : `Andrei took back the name he gave you: you are ${projectName} again.`,
-      persona ? `Your character, set by Andrei:\n${persona}` : "Andrei set no character for you: speak and write as your rules say.",
+      alias ? `${owner} named you ${alias} (your area: ${projectName}). That is your name from now on.` : `${owner} took back the name he gave you: you are ${projectName} again.`,
+      persona ? `Your character, set by ${owner}:\n${persona}` : `${owner} set no character for you: speak and write as your rules say.`,
       "Crew has put this into your rules for every new context. Take them on from now on. Reply (silent).",
     ].join("\n"),
 } as const;
@@ -78,13 +106,15 @@ export function inQuietHours(date: Date, quietHours: string, timeZone: string): 
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
-const STAMPED_HEADER = /^\[(Andrei · [^\n]*|Sub-agent [^\n]*|Linked thread [^\n]*|Watchdog[^\n]*)\]$/;
+function stampedHeader(): RegExp {
+  return new RegExp(`^\\[(${escapeRegExp(owner)} · [^\\n]*|Sub-agent [^\\n]*|Linked thread [^\\n]*|Watchdog[^\\n]*)\\]$`);
+}
 
 export function stampHeader(text: string, stamp: string): string {
   const newline = text.indexOf("\n");
   const first = newline >= 0 ? text.slice(0, newline) : text;
   const rest = newline >= 0 ? text.slice(newline) : "";
-  const match = STAMPED_HEADER.exec(first);
+  const match = stampedHeader().exec(first);
   if (!match) return text;
   const inner = match[1]!;
   if (/ · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(inner)) return text;

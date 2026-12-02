@@ -2,6 +2,7 @@ import type { Agents, SendResult } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
+import { isOwnerHeader, ownerHeader } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import type { CallView } from "./voice/call.ts";
@@ -66,7 +67,7 @@ export type ActionsDeps = {
 
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;
-  return text.startsWith("[Andrei · call") ? text : `[Andrei · call]\n${text}`;
+  return isOwnerHeader(text, "call") ? text : `${ownerHeader("call")}\n${text}`;
 }
 
 export class Actions {
@@ -168,7 +169,7 @@ export class Actions {
     const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) });
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const result = await this.deps.agents.sendToAgent(agentId, `[Andrei · text]\n${this.replyLine(replyTo)}${clean}`, "andrei-text", { payload: { messageId: message.id } });
+    const result = await this.deps.agents.sendToAgent(agentId, `${ownerHeader("text")}\n${this.replyLine(replyTo)}${clean}`, "andrei-text", { payload: { messageId: message.id } });
     return { message, result };
   }
 
@@ -199,7 +200,7 @@ export class Actions {
     if (replyTo) body.replyTo = replyTo;
     const message = this.deps.chat.post(agentId, "andrei", "text", body);
     this.markRead(agentId);
-    await this.deps.agents.sendToAgent(agentId, `[Andrei · voice message]\n${this.replyLine(replyTo)}${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
+    await this.deps.agents.sendToAgent(agentId, `${ownerHeader("voice message")}\n${this.replyLine(replyTo)}${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
     return message;
   }
 
@@ -219,7 +220,7 @@ export class Actions {
     const updated = this.deps.chat.update(question.id, { ...body, status: "answered", answer, answeredAt: this.deps.clock().toISOString(), closedBy: "card", ...(clientId ? { clientId } : {}) });
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const header = `[Andrei · answer · question ${body.questionId} · task «${body.task}»]`;
+    const header = ownerHeader(`answer · question ${body.questionId} · task «${body.task}»`);
     await this.deps.agents.sendToAgent(agentId, `${header}\n${answer}`, "answer", { payload: { questionId: body.questionId, via } });
     return updated;
   }
@@ -354,10 +355,10 @@ export class Actions {
           const reason = String(body.reason ?? "");
           this.deps.chat.update(message.id, { ...body, status: "missed", endedAt: body.endedAt ?? now });
           this.postMissedReason(agentId, reason);
-          this.deps.agents.queue(agentId, `[Andrei · missed the call]\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
+          this.deps.agents.queue(agentId, `${ownerHeader("missed the call")}\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
         } else {
           this.deps.chat.update(message.id, { ...body, status: "ended", endedAt: body.endedAt ?? now });
-          this.deps.agents.queue(agentId, "[Andrei · call ended]\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).", "call-control", { callId });
+          this.deps.agents.queue(agentId, `${ownerHeader("call ended")}\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).`, "call-control", { callId });
         }
         this.deps.store.addEvent("stale-call-closed", agentId, { callId, status: body.status });
         this.staleCalls.push({ at: this.deps.clock().getTime(), messageId: message.id });

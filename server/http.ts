@@ -38,16 +38,7 @@ export type HttpDeps = {
   allowedOrigins?: string[];
 };
 
-export const DEFAULT_ORIGINS = ["http://claude-box:4830", "https://claude-box.tail44dc01.ts.net:8443"];
-
-export function extraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return (env.CREW_ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-}
-
-export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = [...DEFAULT_ORIGINS, ...extraOrigins()]): boolean {
+export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined || origin === "") return true;
   let parsed: URL;
   try {
@@ -212,8 +203,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       return;
     }
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    const allowed = deps.allowedOrigins ? [...DEFAULT_ORIGINS, ...deps.allowedOrigins] : undefined;
-    if (!originAllowed(origin, req.headers.host, allowed)) {
+    if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
       deps.log("ws-origin-rejected", { origin });
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;

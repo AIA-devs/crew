@@ -33,8 +33,6 @@ extension WebSocketTransport {
 }
 
 public final class URLSessionWebSocketTransport: WebSocketTransport, @unchecked Sendable {
-    public static let defaultURL = URL(string: "wss://claude-box.tail44dc01.ts.net:8443/ws")!
-
     private let url: URL
     private let headers: [String: String]
     private let openTimeout: TimeInterval

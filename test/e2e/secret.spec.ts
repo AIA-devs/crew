@@ -59,7 +59,7 @@ test.describe("desktop", () => {
     await expect(link).toHaveAttribute("target", "_blank");
     await expect(link).toHaveAttribute("rel", "noopener noreferrer");
     await expect(card).toContainText("Kept out of chat, in a private file this agent’s commands can read for 24 hours");
-    await expect(card).not.toContainText("Enter it in Crew on the Mac");
+    await expect(card).not.toContainText("Enter it on Crew’s web page");
     const field = card.getByLabel("OpenAI API key", { exact: true });
     await expect(field).toHaveAttribute("type", "text");
     expect(await field.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-text-security"))).toBe("disc");

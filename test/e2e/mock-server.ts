@@ -447,7 +447,7 @@ function answerQuestion(m: Message, answer: string): void {
 const SECRET_TEXT: Record<string, string> = { saved: "saved securely", declined: "declined", cancelled: "request ended" };
 
 function secretText(label: string, status: string): string {
-  return status === "pending" ? `Needs a secret: ${label}. Enter it in Crew on the Mac, or in T3.` : `Secret “${label}”: ${SECRET_TEXT[status] ?? SECRET_TEXT.cancelled}.`;
+  return status === "pending" ? `Needs a secret: ${label}. Enter it on Crew’s web page, or in T3.` : `Secret “${label}”: ${SECRET_TEXT[status] ?? SECRET_TEXT.cancelled}.`;
 }
 
 function setSecret(m: Message, status: string): void {

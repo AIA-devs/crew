@@ -23,7 +23,7 @@ export const TEXT = {
   subActive: (title: string) => `Sub-agent “${title}” is active again`,
   linked: (title: string) => `Following “${title}”, started outside Crew`,
   linkedDone: (title: string) => `No longer following “${title}”`,
-  secretAsk: (label: string) => `Needs a secret: ${label}. Enter it in Crew on the Mac, or in T3.`,
+  secretAsk: (label: string) => `Needs a secret: ${label}. Enter it on Crew’s web page, or in T3.`,
   secretClosed: (label: string, status: string) => `Secret “${label}”: ${status === "saved" ? "saved securely" : status === "declined" ? "declined" : "request ended"}.`,
   secretAlready: (status: string) => (status === "cancelled" ? "This secret request has ended." : "This secret request was already answered."),
   secretNotFound: "This secret request wasn’t found.",

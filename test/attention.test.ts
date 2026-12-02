@@ -96,7 +96,7 @@ describe("attention", () => {
       status: "pending",
       from: { kind: "agent" },
       link: app.fake.link(alpha),
-      text: "Needs a secret: APNs key. Enter it in Crew on the Mac, or in T3.",
+      text: "Needs a secret: APNs key. Enter it on Crew’s web page, or in T3.",
     });
     let view = app.supervisor.agentView("alpha");
     assert.equal(view.status, "waiting-for-you");

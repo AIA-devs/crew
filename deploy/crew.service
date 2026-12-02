@@ -4,11 +4,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-WorkingDirectory=/home/orchestrator/projects/claude-workers
+WorkingDirectory=/path/to/crew
 Environment=NODE_ENV=production
-Environment=CREW_TZ=Asia/Tbilisi
-Environment=CREW_PROVIDER=claudeCrew
-ExecStart=/home/orchestrator/.local/share/mise/installs/node/22/bin/node --no-warnings server/main.ts
+ExecStart=/path/to/node --no-warnings server/main.ts
 Restart=always
 RestartSec=3
 

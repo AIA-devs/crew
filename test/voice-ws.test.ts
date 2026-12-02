@@ -6,9 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, describe, test } from "node:test";
 import { WebSocket } from "ws";
+import { setOwnerName } from "../server/protocol.ts";
 import { CallManager } from "../server/voice/call.ts";
 import { createVoiceProvider } from "../server/voice/provider.ts";
 import { Hub, WsServer, type WsDeps } from "../server/ws.ts";
+
+setOwnerName("Andrei");
 
 const homes: string[] = [];
 const servers: Server[] = [];
