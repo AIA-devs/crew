@@ -61,7 +61,9 @@ test.describe("desktop", () => {
     await expect(card).toContainText("Kept out of chat, in a private file this agent’s commands can read for 24 hours");
     await expect(card).not.toContainText("Enter it in Crew on the Mac");
     const field = card.getByLabel("OpenAI API key", { exact: true });
-    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("type", "text");
+    expect(await field.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-text-security"))).toBe("disc");
+    await expect(card.locator("form, input[type=password]")).toHaveCount(0);
     await expect(field).toHaveAttribute("autocomplete", "off");
     await expect(field).toHaveAttribute("spellcheck", "false");
     await expect(field).toHaveAttribute("placeholder", "Paste the secret");
@@ -197,6 +199,34 @@ test.describe("desktop", () => {
     const all = await frames(request);
     expect(all.filter((f) => f.t === "diag")).toEqual([]);
     expect(JSON.stringify(all)).not.toContain(SECRET);
+  });
+
+  test("a paste made outside any field while a secret card waits goes into the secret field, never into the message box", async ({ page, context, request }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(page, "#/recapp");
+    const id = await ask(request, "recapp", { url: "https://platform.openai.com/api-keys" });
+    const card = cardOf(page, id);
+    const field = card.getByLabel("OpenAI API key", { exact: true });
+    const composer = page.getByRole("textbox", { name: "Message RECAPP" });
+    await card.getByRole("link", { name: "Open platform.openai.com" }).focus();
+    await droppedPaste(page, SECRET);
+    await expect(field).toHaveValue(SECRET);
+    await expect(field).toBeFocused();
+    await expect(composer).toHaveValue("");
+    await field.fill("");
+    await page.locator(".chat-name").click();
+    await page.evaluate((v) => navigator.clipboard.writeText(v), SECRET);
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(field).toHaveValue(SECRET);
+    await expect(composer).toHaveValue("");
+    const second = await ask(request, "recapp", { label: "Second key" });
+    await expect(cardOf(page, second)).toBeVisible();
+    await field.fill("");
+    await page.locator(".chat-name").click();
+    await droppedPaste(page, SECRET);
+    await expect(field).toHaveValue("");
+    await expect(cardOf(page, second).getByLabel("Second key", { exact: true })).toHaveValue("");
+    await expect(composer).toHaveValue("");
   });
 
   test("no typing indicator while a secret card waits, even when the agent reports working", async ({ page, request }) => {

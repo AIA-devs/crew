@@ -5,7 +5,7 @@ import { AGENTS as FLOCK, INK, BEAK } from '../../src/agents.mjs';
 import { WORD, WORD_W } from './styles.mjs';
 import { ROOT } from './assets.mjs';
 
-export const IDS = ['heartbit', 'recapp', 'rvn', 'yourproblemsuka', 'claude-workers'];
+export const IDS = ['heartbit', 'recapp', 'rvn', 'yourproblemsuka', 'claude-workers', 'chats'];
 
 export const MIX = {
   heartbit: { ...FLOCK.heartbit, shape: 'round', crestName: 'Pixel heart' },
@@ -13,6 +13,7 @@ export const MIX = {
   rvn: { ...FLOCK.rvn, shape: 'tri', crestName: 'Sail' },
   yourproblemsuka: { name: 'Yourproblemsuka', area: 'Telegram chats, answered by voice and text', base: '#2FBF71', deep: '#1E9A57', soft: '#CDF3DD', shape: 'round', crestName: 'Speech bubble with a voice wave' },
   'claude-workers': { name: 'Claude Workers', area: 'Builds Crew, the messenger of this flock', base: '#8B5CF6', deep: '#6A3FDB', soft: '#E4DAFF', shape: 'tri', crestName: 'Gear' },
+  chats: { name: 'Chats', area: 'His life: talks it through and keeps his plans', base: '#FF9F1C', deep: '#E57A00', soft: '#FFE3BF', shape: 'round', crestName: 'Sprout', crestFrom: 'life' },
 };
 
 const JAW = '#F08C00';
@@ -41,8 +42,9 @@ const gear = (cx, cy, ro, ri, n) => {
 };
 
 const crest = (id, a) => {
-  if (FLOCK[id]) {
-    const src = bird(id, { bg: false });
+  const from = a.crestFrom || id;
+  if (FLOCK[from]) {
+    const src = bird(from, { bg: false });
     return src.slice(src.indexOf('<g class="crest"'), src.indexOf('\n<path class="tail"'));
   }
   if (id === 'yourproblemsuka') {
@@ -93,7 +95,8 @@ export const MIX_CSS = flockCSS.trim().replace(/\.fl\b/g, '.mx').replace(/\bfl-/
 .mx[data-shape=tri] .pose,.mx[data-shape=tri] .loop{transform-origin:60px 74px}
 .mx[data-shape=tri] .eye,.mx[data-shape=tri] .eye circle:first-child{transform-origin:72px 62px}
 .mx[data-shape=tri] .pupil{transform-origin:74.3px 62.5px}
-.mx[data-shape=tri] .jaw{transform-origin:88px 72px}`.replace(/\n/g, '');
+.mx[data-shape=tri] .jaw{transform-origin:88px 72px}
+.mx[data-agent=chats] .crest{animation:mx-sway 5.2s ease-in-out infinite}`.replace(/\n/g, '');
 
 const strip = s => s.replace(/ xmlns="http:\/\/www.w3.org\/2000\/svg"/, '').replace(/ role="img" aria-label="[^"]*"/, '');
 const FEET = { round: 108.3, tri: 115.8 };

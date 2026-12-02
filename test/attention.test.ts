@@ -173,7 +173,8 @@ describe("attention", () => {
     const childSecret = app.fake.requestSecret(child, { label: "ASC key", delivery: "file" });
     const leadSecret = app.fake.requestSecret(lead, { label: "Slack token" });
     app.fake.requestSecret(stranger, { label: "Not ours" });
-    app.fake.addPrompt(sub, "approval_request", { requestKind: "command", prompt: "rm -rf build\n&& npm ci" }, { requestId: "rq-approve" });
+    const approve = app.fake.addRequest(sub, "command", { command: "rm -rf build" });
+    app.fake.addPrompt(sub, "approval_request", { requestKind: "command", prompt: "rm -rf build\n&& npm ci" }, { requestId: approve });
     app.fake.addPrompt(child, "user_input_request", { questions: [{ id: "q", header: "Цвет", question: "Какой цвет кнопки?", options: [] }] }, { requestId: "rq-question" });
     const link = app.fake.addPrompt(lead, "link_request", { label: "MacBook", reason: "iOS build", linkStatus: "pending" });
     const ownRuntime = app.fake.addRequest(alpha, "command", { command: "git push" });
@@ -191,10 +192,11 @@ describe("attention", () => {
     const notices = messages.filter((m) => m.kind === "notice" && m.body.t3Request).map((m) => m.body);
     assert.deepEqual(notices, [
       { text: "Alpha is waiting in T3: a command to approve", t3Request: { kind: "command", link: app.fake.link(alpha) } },
-      { text: "Sub-agent “iOS build” is waiting in T3: a command to approve: rm -rf build && npm ci", t3Request: { kind: "command", link: app.fake.link(sub), requestId: "rq-approve" } },
+      { text: "Sub-agent “iOS build” is waiting in T3: a command to approve: rm -rf build && npm ci", t3Request: { kind: "command", link: app.fake.link(sub), requestId: approve } },
       { text: "Sub-agent “iOS build” is waiting in T3: a question: Какой цвет кнопки?", t3Request: { kind: "user_input", link: app.fake.link(child), requestId: "rq-question" } },
       { text: "Linked thread “vw-311 · Lead” is waiting in T3: to link another machine: MacBook", t3Request: { kind: "link", link: app.fake.link(lead), requestId: link } },
     ]);
+    assert.equal(app.store.events("forward-request").filter((e) => (e.detail as { requestId?: string }).requestId === approve).length, 1, "the super agent still gets the sub-agent's request");
     let view = app.supervisor.agentView("alpha");
     assert.equal(view.status, "waiting-for-you");
     assert.equal(view.attention, 2 + 3 + 1);
@@ -202,6 +204,7 @@ describe("attention", () => {
 
     for (const prompt of app.fake.prompts) app.fake.endPrompt(prompt.id, "cancelled");
     app.fake.resolveRequest(ownRuntime);
+    app.fake.resolveRequest(approve);
     await app.supervisor.poll();
     view = app.supervisor.agentView("alpha");
     assert.equal(view.attention, 0);

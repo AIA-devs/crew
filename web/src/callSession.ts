@@ -3,6 +3,7 @@ import { client, newClientId } from "./client.ts";
 import { endTone } from "./notify.ts";
 import { toast } from "./toast.ts";
 import type { CallView } from "./types.ts";
+import { keepScreenOn } from "./wakeLock.ts";
 import { joinWavs } from "./wavJoin.ts";
 
 type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
@@ -203,6 +204,7 @@ class CallSessions {
   }
 
   private begin(agentId: string, callId: string | null): void {
+    void keepScreenOn(true);
     this.dropped = false;
     this.greetingOpen = callId === null;
     this.greetingPlayed = false;
@@ -544,6 +546,7 @@ class CallSessions {
   }
 
   private teardown(): void {
+    void keepScreenOn(false);
     this.captureToken++;
     this.captureAbort?.abort();
     this.captureAbort = null;

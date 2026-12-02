@@ -172,7 +172,7 @@ export class Prompts {
 
   private ensureNotice(owner: Owner, prompt: T3Prompt): void {
     const { store, t3, chat } = this.deps;
-    const key = `request:${prompt.requestId ?? prompt.id}`;
+    const key = `prompt:${prompt.id}`;
     if (store.isProcessed(key)) return;
     store.markProcessed(key, prompt.threadId);
     const text = clip(`${this.who(owner)} is waiting in T3: ${promptWhat(prompt)}`, NOTICE_MAX);

@@ -15,10 +15,22 @@ function textField(node: EventTarget | null): TextField | null {
   return null;
 }
 
-function composer(): HTMLTextAreaElement | null {
-  const el = document.querySelector<HTMLTextAreaElement>("textarea.composer-input");
-  if (!el || el.disabled || el.closest("[inert]") || el.getClientRects().length === 0) return null;
-  return el;
+function composer(): TextField | null {
+  for (const el of document.querySelectorAll<TextField>("textarea.composer-input, input.call-text-input")) {
+    if (el.disabled || el.closest("[inert]") || el.getClientRects().length === 0) continue;
+    return el;
+  }
+  return null;
+}
+
+function secretFields(): HTMLInputElement[] {
+  return Array.from(document.querySelectorAll<HTMLInputElement>("input.secret-input")).filter((el) => !el.disabled && !el.closest("[inert]") && el.getClientRects().length > 0);
+}
+
+function fallback(): TextField | null {
+  const secrets = secretFields();
+  if (secrets.length > 0) return secrets.length === 1 ? secrets[0]! : null;
+  return composer();
 }
 
 function focusEnd(el: TextField): void {
@@ -39,7 +51,7 @@ export function watchPaste(): void {
     (e) => {
       if (!(e.metaKey || e.ctrlKey) || (e.code !== "KeyV" && e.key.toLowerCase() !== "v")) return;
       if (isEditable(document.activeElement)) return;
-      const el = composer();
+      const el = fallback();
       if (el) focusEnd(el);
     },
     true
@@ -55,8 +67,11 @@ export function watchPaste(): void {
       if (field && (field.readOnly || field.disabled)) return;
       if (!field) {
         if (isEditable(e.target) || isEditable(active)) return;
-        field = composer();
-        if (!field) return;
+        field = fallback();
+        if (!field) {
+          if (secretFields().length > 0) e.preventDefault();
+          return;
+        }
       }
       e.preventDefault();
       if (field !== active) focusEnd(field);

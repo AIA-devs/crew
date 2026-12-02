@@ -17,7 +17,7 @@ function describe(node: EventTarget | Element | null): string {
 }
 
 function hidden(node: EventTarget | null): boolean {
-  return node instanceof HTMLInputElement && node.type === "password";
+  return node instanceof HTMLInputElement && (node.type === "password" || node.classList.contains("secret-input"));
 }
 
 function composer(): HTMLTextAreaElement | null {

@@ -106,6 +106,9 @@ export function SecretCard({ message, agentName, online }: { message: Message; a
       await client.answerSecret(message.agentId, message.id, answer, value);
       if (field) field.value = "";
       if (alive.current) setFilled(false);
+      setTimeout(() => {
+        if (alive.current) setBusy(null);
+      }, 5000);
     } catch (err) {
       if (!alive.current) return;
       setBusy(null);
@@ -143,18 +146,12 @@ export function SecretCard({ message, agentName, online }: { message: Message; a
                 </a>
               </div>
             )}
-            <form
-              className="scard-form"
-              autoComplete="off"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send("save");
-              }}
-            >
+            <div className="scard-form">
               <div className="scard-field">
                 <input
                   ref={input}
-                  type="password"
+                  type="text"
+                  className="secret-input"
                   name={`crew-secret-${message.id}`}
                   autoComplete="off"
                   autoCorrect="off"
@@ -167,6 +164,11 @@ export function SecretCard({ message, agentName, online }: { message: Message; a
                   placeholder={b.placeholder?.trim() || "Paste the secret"}
                   aria-label={label}
                   disabled={locked}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    void send("save");
+                  }}
                   onInput={(e) => {
                     setFilled(e.currentTarget.value.trim().length > 0);
                     if (error) setError(null);
@@ -174,7 +176,7 @@ export function SecretCard({ message, agentName, online }: { message: Message; a
                 />
               </div>
               <div className="scard-actions">
-                <button type="submit" className={cls("btn-yes scard-save", b.status === "saved" && "is-done")} disabled={locked || !filled || !online}>
+                <button type="button" className={cls("btn-yes scard-save", b.status === "saved" && "is-done")} disabled={locked || !filled || !online} onClick={() => void send("save")}>
                   <span className="yes-label">{busy === "save" ? "Saving…" : "Save securely"}</span>
                   <svg className="yes-check" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -184,7 +186,7 @@ export function SecretCard({ message, agentName, online }: { message: Message; a
                   {busy === "decline" ? "Declining…" : "Decline"}
                 </button>
               </div>
-            </form>
+            </div>
             {error && (
               <p className="qcard-failed scard-error" role="alert">
                 {error}

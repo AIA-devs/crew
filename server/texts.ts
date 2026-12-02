@@ -50,6 +50,7 @@ export const INTAKE_ERRORS = {
   emptyAnswer: "The answer is empty.",
   noAudio: "The recording is empty.",
   noCalls: "Calls aren’t available right now.",
+  noActiveCall: "The call has ended.",
   unknownVoice: "No such voice.",
 } as const;
 

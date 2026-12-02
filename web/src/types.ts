@@ -14,6 +14,12 @@ export type SubView = {
   waiting?: "secret" | "approval" | "question" | "link";
 };
 
+export type ActivityKind = "thinking" | "agents" | "web" | "memory" | "tools";
+
+export type AgentActivity = { kind: ActivityKind; at: string };
+
+export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+
 export type AgentView = {
   id: string;
   name: string;
@@ -26,7 +32,16 @@ export type AgentView = {
   voiceId?: string | null;
   link: string | null;
   subagents: SubView[];
+  projectName?: string;
+  alias?: string | null;
+  persona?: string | null;
+  activity?: AgentActivity | null;
+  agenda?: AgendaItem[];
+  pinnedAt?: string | null;
+  lastMessageAt?: string | null;
 };
+
+export type SleepState = { since: string; by: string | null } | null;
 
 export type VoiceView = {
   id: string;
@@ -111,7 +126,8 @@ export type Message = {
 export type Phase = "listening" | "thinking" | "speaking";
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState }
+  | { t: "sleep"; sleep: SleepState }
   | { t: "voices"; voices: VoiceView[] }
   | { t: "settings"; speechRate: number }
   | { t: "agent"; agent: AgentView }
@@ -132,6 +148,7 @@ export type ClientFrame =
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
   | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number }
   | { t: "call.start"; agentId: string; clientId?: string }
+  | { t: "call.text"; agentId: string; callId: string; text: string; clientId: string }
   | { t: "call.accept"; callId: string }
   | { t: "call.decline"; callId: string }
   | { t: "call.end"; callId: string }
@@ -146,4 +163,8 @@ export type ClientFrame =
   | { t: "presence"; visible: boolean; agentId: string | null }
   | { t: "settings.speechRate"; rate: number }
   | { t: "secret.answer"; agentId: string; messageId: number; answer: "save" | "decline"; secret?: string; nonce: string }
+  | { t: "agent.profile"; agentId: string; alias: string | null; persona: string | null }
+  | { t: "agenda.done"; agentId: string; itemId: string }
+  | { t: "agent.pin"; agentId: string; pinned: boolean }
+  | { t: "sleep.set"; on: boolean }
   | { t: "pong" };

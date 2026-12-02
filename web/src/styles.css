@@ -2017,8 +2017,12 @@ a {
   background: none;
   font-size: 15px;
 }
+.scard-field input {
+  -webkit-text-security: disc;
+}
 .scard-field input::placeholder {
   color: var(--text3);
+  -webkit-text-security: none;
 }
 .scard-actions {
   display: flex;
@@ -2374,9 +2378,14 @@ a {
 .panel-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
-  padding: 4px 12px 12px;
+  padding: 4px 12px 16px;
   scrollbar-width: thin;
+}
+.panel-scroll > * {
+  flex: none;
 }
 .subs {
   list-style: none;
@@ -2523,7 +2532,8 @@ a.sub:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 12px 16px;
+  margin-top: auto;
+  padding-top: 12px;
 }
 .panel-foot .panel-card {
   margin: 0;
@@ -3482,6 +3492,69 @@ a.sub:hover {
   align-items: center;
   gap: 22px;
   padding-bottom: 40px;
+}
+.call-text {
+  width: 560px;
+  max-width: calc(100% - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.call-text-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 6px 0 16px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background-color var(--d-fade) var(--ease-standard), border-color var(--d-fade) var(--ease-standard);
+}
+.call-text-box:focus-within {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.32);
+}
+.call-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+}
+.call-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+.call-text-send {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--accent);
+  transition: opacity var(--d-fade) linear, transform var(--d-press) var(--ease-standard);
+}
+.call-text-send:disabled {
+  opacity: 0.35;
+}
+.call-text-send:not(:disabled):active {
+  transform: scale(0.92);
+}
+.call-text.is-pending .call-text-send {
+  opacity: 0.6;
+}
+.call-text-note {
+  margin: 0 16px;
+  font-size: 12px;
+  line-height: 16px;
+  color: rgba(255, 255, 255, 0.75);
 }
 .st-ctl-row {
   display: flex;

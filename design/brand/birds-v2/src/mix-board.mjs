@@ -7,7 +7,7 @@ import { LIGHT, DARK } from './styles.mjs';
 const dir = writeMix();
 const out = path.join(ROOT, 'mix');
 const sv = n => `svg/${n}.svg`;
-const STATUS = { heartbit: 'work', recapp: 'quiet', rvn: 'wait', yourproblemsuka: 'work', 'claude-workers': 'quiet' };
+const STATUS = { heartbit: 'work', recapp: 'quiet', rvn: 'wait', yourproblemsuka: 'work', 'claude-workers': 'quiet', chats: 'wait' };
 const av = (id, s, t) => {
   const d = Math.max(8, Math.round(s * 0.28)), bw = s >= 48 ? 3 : 2, o = d + bw * 2;
   return `<div class="av" style="width:${s}px;height:${s}px"><img src="${sv(`${id}-avatar`)}" alt=""><i style="width:${o}px;height:${o}px;left:${s - o + 2}px;top:${s - o + 2}px;background:${t.surface};padding:${bw}px"><b style="background:${t[STATUS[id]]}"></b></i></div>`;
@@ -16,7 +16,7 @@ const panel = (theme) => {
   const t = theme === 'dark' ? DARK : LIGHT;
   return `<div class="pan" style="background:${t.surface};color:${t.text2}${theme === 'light' ? `;box-shadow:inset 0 0 0 1px ${t.border}` : ''}"><div class="cap" style="color:${t.text3}">${theme}</div>
 ${[32, 64].map(s => `<div class="r">${IDS.map(id => av(id, s, t)).join('')}<span>${s} px</span></div>`).join('')}
-${['claude-workers', 'yourproblemsuka', 'heartbit'].map(id => `<div class="li">${av(id, 40, t)}<div><b style="color:${t.text}">${MIX[id].name}</b><p>${MIX[id].area}</p></div></div>`).join('')}</div>`;
+${['chats', 'claude-workers', 'yourproblemsuka'].map(id => `<div class="li">${av(id, 40, t)}<div><b style="color:${t.text}">${MIX[id].name}</b><p>${MIX[id].area}</p></div></div>`).join('')}</div>`;
 };
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>Crew mix</title><style>
 @font-face{font-family:Inter;src:url(../../fonts/inter-latin.woff2) format('woff2');font-weight:100 900}
@@ -24,7 +24,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>Crew mix</
 body{font-family:Inter,system-ui,sans-serif;background:${LIGHT.canvas};color:${LIGHT.text};width:1700px;padding:50px 56px 56px;-webkit-font-smoothing:antialiased}
 h1{font-size:42px;font-weight:700;letter-spacing:-.025em}
 .lead{font-size:17px;color:${LIGHT.text2};margin-top:6px}
-.fam{margin-top:24px;background:#fff;border-radius:24px;box-shadow:inset 0 0 0 1px ${LIGHT.border};padding:26px 20px 22px;display:grid;grid-template-columns:repeat(5,1fr)}
+.fam{margin-top:24px;background:#fff;border-radius:24px;box-shadow:inset 0 0 0 1px ${LIGHT.border};padding:26px 20px 22px;display:grid;grid-template-columns:repeat(6,1fr)}
 .fam figure{display:flex;flex-direction:column;align-items:center}
 .fam img{width:250px;height:250px}
 .fam figcaption{text-align:center;font-size:17px;font-weight:650}

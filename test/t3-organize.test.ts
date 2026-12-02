@@ -7,7 +7,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { WebSocketServer } from "ws";
 import { T3Cli } from "../server/t3/cli.ts";
 import { T3NotSentError, T3Organizer, T3RefusedError } from "../server/t3/organize.ts";
-import { tempDir } from "./helpers.ts";
+import { tempDir, waitFor } from "./helpers.ts";
 
 const dir = tempDir();
 const log = join(dir, "calls.jsonl");
@@ -88,6 +88,17 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
   rmSync(dir, { recursive: true, force: true });
 });
+
+async function warm(organizer: T3Organizer): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await organizer.settle("warm-up", "r");
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
 
 beforeEach(() => {
   rmSync(log, { force: true });
@@ -170,8 +181,9 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
   });
 
   test("a transport failure marks the channel unhealthy until a command succeeds; a refusal by T3 does not", async () => {
-    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "no" } }] } });
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await warm(organizer);
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "no" } }] } });
     await assert.rejects(organizer.stop("x", "r"), /thread\.stop: no/);
     assert.equal(organizer.healthy, true);
     answer = () => null;
@@ -230,8 +242,7 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
     organizer.warm();
     organizer.warm();
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    assert.equal(cliCalls().length, 1);
+    await waitFor(() => cliCalls().length === 1 && (organizer as unknown as { session: unknown }).session !== null, 20_000);
     await organizer.answerSecret("t", "i", { type: "decline" });
     assert.equal(cliCalls().length, 1);
     assert.equal(seen.at(-1)!.bearer, "tok1");
@@ -247,8 +258,9 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
   });
 
   test("no answer times out instead of hanging Crew", async () => {
-    answer = () => null;
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
+    await warm(organizer);
+    answer = () => null;
     await assert.rejects(organizer.settle("a", "r"), /did not answer/);
   });
 

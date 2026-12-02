@@ -41,5 +41,12 @@
     "projectRoot": "/home/orchestrator/projects/claude-workers",
     "identity": "agents/claude-workers.md",
     "worktrees": true
+  },
+  {
+    "id": "chats",
+    "name": "Chats",
+    "projectRoot": "/home/orchestrator/chats",
+    "identity": "agents/chats.md",
+    "worktrees": false
   }
 ]

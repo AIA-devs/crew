@@ -225,7 +225,7 @@ export class WsServer {
   private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
     const intake = this.deps.actions.intake(frame, bytes);
     if (intake.ack) this.sendJson(socket, intake.ack);
-    if (frame.t === "call.start" && intake.callId) this.bind(intake.callId, socket);
+    if ((frame.t === "call.start" || frame.t === "call.text") && intake.callId) this.bind(intake.callId, socket);
     if (intake.error) {
       const agentId = str(frame.agentId);
       this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: intake.error });

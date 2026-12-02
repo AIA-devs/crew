@@ -135,10 +135,10 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, onClose 
         </header>
         <div className="panel-scroll" inert={sheet.open}>
           <SubList agent={agent} messages={messages} now={now} phone={false} />
-        </div>
-        <div className="panel-foot" inert={sheet.open}>
-          <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone={false} opener={sheet.opener} />
-          <ModelCard agent={agent} withAvatar />
+          <div className="panel-foot">
+            <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone={false} opener={sheet.opener} />
+            <ModelCard agent={agent} withAvatar />
+          </div>
         </div>
         <VoiceSheet agent={agent} voices={voices} open={sheet.open} phone={false} onClose={sheet.close} />
       </div>
