@@ -11,6 +11,7 @@ import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.t
 import { COMPACT_TEXT, isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
+import { finishedSentences } from "./voice/provider.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
@@ -64,10 +65,10 @@ export function sortViews(views: AgentView[]): AgentView[] {
 }
 
 export type CallHooks = {
-  agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
+  agentReply(callId: string, text: string, run?: RunTimes | null, key?: string | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
-  agentInterim?(callId: string, text: string, runId?: string | null): void;
-  agentSays?(callId: string, text: string): void;
+  agentInterim?(callId: string, text: string, runId?: string | null, key?: string | null): void;
+  agentSays?(callId: string, text: string, key?: string | null): void;
   quiet?(agentId: string): boolean;
 };
 
@@ -95,6 +96,7 @@ export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a
 export const MAX_RESUMES = 3;
 const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call"]);
 const SILENT = "(silent)";
+const WHOLE = -1;
 
 export type Finding = { at: string; count: number };
 export type Watch = { resumes?: number; resumedRun?: string; found?: Record<string, Finding | string> };
@@ -143,7 +145,7 @@ export class Supervisor {
   private readonly resuming = new Set<string>();
   private readonly blocked = new Map<string, number>();
   private readonly direct = new Map<string, number>();
-  private readonly spokenEarly = new Map<string, Set<string>>();
+  private readonly spokenEarly = new Map<string, Map<string, number>>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private callTimer: ReturnType<typeof setInterval> | null = null;
@@ -272,22 +274,30 @@ export class Supervisor {
     if (!latest || isTerminal(latest.status)) return;
     const send = this.deps.store.send(latest.runId);
     if (!send || send.call_id !== call.id) return;
-    const spoken = this.spokenEarly.get(latest.runId) ?? new Set<string>();
+    const spoken = this.spokenEarly.get(latest.runId) ?? new Map<string, number>();
     for (const message of this.deps.t3.messages(threadId, { runId: latest.runId })) {
-      if (message.role !== "assistant" || message.streaming || spoken.has(message.id) || !message.text.trim()) continue;
-      spoken.add(message.id);
+      if (message.role !== "assistant") continue;
+      const from = spoken.get(message.id) ?? 0;
+      if (from === WHOLE) continue;
+      const upTo = message.streaming ? finishedSentences(message.text, from) : message.text.length;
+      if (upTo <= from) continue;
+      spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);
-      if (send.source === "andrei-call") calls.agentInterim(call.id, message.text, latest.runId);
-      else calls.agentSays?.(call.id, message.text);
+      const piece = message.text.slice(from, upTo);
+      if (!piece.trim()) continue;
+      if (send.source === "andrei-call") calls.agentInterim(call.id, piece, latest.runId, message.id);
+      else calls.agentSays?.(call.id, piece, message.id);
     }
   }
 
-  private finalSpokenEarly(threadId: string, runId: string): boolean {
+  private spokenRest(threadId: string, runId: string): { key: string; rest: string } | null {
     const spoken = this.spokenEarly.get(runId);
     this.spokenEarly.delete(runId);
-    if (!spoken) return false;
+    if (!spoken) return null;
     const last = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant").at(-1);
-    return last !== undefined && spoken.has(last.id);
+    const from = last ? spoken.get(last.id) : undefined;
+    if (!last || from === undefined) return null;
+    return { key: last.id, rest: from === WHOLE ? "" : last.text.slice(from) };
   }
 
   private setDb(ok: boolean, error: string | null): void {
@@ -554,14 +564,14 @@ export class Supervisor {
       const spoken = splitHangup(parsed.text);
       const text = spoken.text;
       const silent = text === "" || text === SILENT;
-      const early = this.finalSpokenEarly(threadId, run.runId);
+      const early = this.spokenRest(threadId, run.runId);
       const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
       const ids: number[] = [];
       if (direct !== undefined) ids.push(direct);
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
-      if (source === "andrei-call" && callId) await this.reply(callId, early || silent ? SILENT : parsed.text, run);
-      else if (inCall && !early && !silent) this.says(callId!, parsed.text);
+      if (source === "andrei-call" && callId) await this.reply(callId, early ? early.rest.trim() || SILENT : silent ? SILENT : parsed.text, run, early?.key);
+      else if (inCall && !silent && (!early || early.rest.trim())) this.says(callId!, early ? early.rest : parsed.text, early?.key);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;
     }
@@ -594,17 +604,17 @@ export class Supervisor {
     await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
   }
 
-  private says(callId: string, text: string): void {
+  private says(callId: string, text: string, key: string | null = null): void {
     try {
-      this.deps.calls().agentSays?.(callId, text);
+      this.deps.calls().agentSays?.(callId, text, key);
     } catch (error) {
       this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
     }
   }
 
-  private async reply(callId: string, text: string, run: T3Run | null = null): Promise<void> {
+  private async reply(callId: string, text: string, run: T3Run | null = null, key: string | null = null): Promise<void> {
     try {
-      await this.deps.calls().agentReply(callId, text, run ? { runId: run.runId, requestedAt: run.requestedAt, completedAt: run.completedAt } : null);
+      await this.deps.calls().agentReply(callId, text, run ? { runId: run.runId, requestedAt: run.requestedAt, completedAt: run.completedAt } : null, key);
     } catch (error) {
       this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
     }

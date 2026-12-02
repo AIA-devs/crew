@@ -105,7 +105,7 @@ export class FakeT3 implements T3 {
 
   messages(threadId: string, opts: { runId?: string; afterCreatedAt?: string; limit?: number } = {}): T3Message[] {
     this.readCheck();
-    let list = (this.messageList.get(threadId) ?? []).filter((m) => (!opts.runId || m.runId === opts.runId) && (!opts.afterCreatedAt || m.createdAt > opts.afterCreatedAt));
+    let list = (this.messageList.get(threadId) ?? []).filter((m) => !isThinking(m) && (!opts.runId || m.runId === opts.runId) && (!opts.afterCreatedAt || m.createdAt > opts.afterCreatedAt));
     if (opts.limit !== undefined) list = list.slice(-opts.limit);
     return list.map((m) => ({ ...m }));
   }
@@ -113,7 +113,7 @@ export class FakeT3 implements T3 {
   finalAssistantText(runId: string): string | null {
     this.readCheck();
     for (const list of this.messageList.values()) {
-      const found = list.filter((m) => m.runId === runId && m.role === "assistant");
+      const found = list.filter((m) => m.runId === runId && m.role === "assistant" && !isThinking(m));
       if (found.length > 0) return found[found.length - 1]!.text;
     }
     return null;
@@ -169,7 +169,7 @@ export class FakeT3 implements T3 {
 
   lastActivity(threadId: string): { at: string; text: string } | null {
     this.readCheck();
-    const list = (this.messageList.get(threadId) ?? []).filter((m) => m.role === "assistant");
+    const list = (this.messageList.get(threadId) ?? []).filter((m) => m.role === "assistant" && !isThinking(m));
     const last = list[list.length - 1];
     return last ? { at: last.createdAt, text: last.text } : null;
   }
@@ -466,10 +466,19 @@ export class FakeT3 implements T3 {
     return runId;
   }
 
-  narrate(threadId: string, text: string): void {
+  narrate(threadId: string, text: string, opts: { streaming?: boolean; thinking?: boolean } = {}): string {
     const run = this.activeRun(threadId);
-    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: run?.runId ?? null, role: "assistant", text, createdAt: this.iso(), streaming: false });
-    this.items.push({ threadId, runId: run?.runId ?? null, kind: "assistant", text, at: this.iso() });
+    const id = opts.thinking ? `message:provider:claudeAgent:native-item:msg_${randomUUID()}%3Athinking%3A1` : randomUUID();
+    this.messageList.get(threadId)!.push({ id, threadId, runId: run?.runId ?? null, role: "assistant", text, createdAt: this.iso(), streaming: opts.streaming === true });
+    if (!opts.thinking) this.items.push({ threadId, runId: run?.runId ?? null, kind: "assistant", text, at: this.iso() });
+    return id;
+  }
+
+  stream(threadId: string, messageId: string, text: string, streaming = true): void {
+    const message = (this.messageList.get(threadId) ?? []).find((m) => m.id === messageId);
+    if (!message) throw new Error(`no message ${messageId} in ${threadId}`);
+    message.text = text;
+    message.streaming = streaming;
   }
 
   think(threadId: string, text: string): void {
@@ -529,6 +538,10 @@ export class FakeT3 implements T3 {
   userMessages(threadId: string): string[] {
     return (this.messageList.get(threadId) ?? []).filter((m) => m.role === "user").map((m) => m.text);
   }
+}
+
+function isThinking(message: T3Message): boolean {
+  return message.id.includes("%3Athinking%3A");
 }
 
 function threadIdTail(): string {

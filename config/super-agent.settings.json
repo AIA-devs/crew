@@ -5,6 +5,21 @@
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
   },
   "autoMemoryEnabled": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:4830/hooks/pre-tool",
+            "timeout": 5,
+            "headers": { "X-Crew-Thread": "$T3CODE_THREAD_ID" },
+            "allowedEnvVars": ["T3CODE_THREAD_ID"]
+          }
+        ]
+      }
+    ]
+  },
   "disableBundledSkills": true,
   "skillOverrides": {
     "plugin-authoring": "off",

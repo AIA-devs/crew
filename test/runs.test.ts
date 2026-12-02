@@ -98,6 +98,28 @@ describe("run handling", () => {
     await app.supervisor.pollCalls();
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" }, "a final text already spoken is not said twice");
     assert.deepEqual(texts(app, "alpha").at(-1), "Хорошо.");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nа тесты?"), "audio/wav");
+    app.fake.narrate(alpha, "The user asks about the tests, I should check", { thinking: true });
+    const streamed = app.fake.narrate(alpha, "[[topic: checks]]\nТесты зелёные. Осталось", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, streamed, "[[topic: checks]]\nТесты зелёные. Осталось два упавших. Чи");
+    await app.supervisor.pollCalls();
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, streamed, "[[topic: checks]]\nТесты зелёные. Осталось два упавших. Чиню.", false);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.slice(2).map((entry) => entry.text), ["[[topic: checks]]\nТесты зелёные.", " Осталось два упавших.", " Чиню."], "finished sentences are spoken while the text is still being written; thinking never is");
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи?"), "audio/wav");
+    const last = app.fake.narrate(alpha, "Проверил. Всё в поря", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, last, "Проверил. Всё в порядке, пока!\n[[hangup]]", false);
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.at(-1)!.text, "Проверил.");
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Всё в порядке, пока!\n[[hangup]]" }, "a run that ends mid-message hands over only the rest");
+    assert.deepEqual(texts(app, "alpha").slice(-2), ["Тесты зелёные. Осталось два упавших. Чиню.", "Проверил. Всё в порядке, пока!"]);
   });
 
   test("words steered into a running call turn are not sent again, and the agent answers them once in that turn", async () => {

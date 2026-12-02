@@ -70,6 +70,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 - **Pins are shared (2026-12-02):** a pinned chat is stored on the server, so the Mac page and the iPhone show the same order.
 - **A pin only keeps a chat on top (Andrei, 2026-12-02 14:54):** a pinned chat stays at the top of the list however long ago he last wrote there, and is otherwise an ordinary row with a small pin. The iPhone app no longer shows pinned chats as big avatars above the list.
 - **Pasting (2026-12-02):** the page inserts pasted plain text into its text fields itself instead of leaving it to the browser. Andrei's Chrome 155 on macOS drops most pastes from his dictation app and some quick pastes after copying in another app (a Chromium bug fixed in Chrome 157). Updating the browser also fixes it; the page workaround stays for any browser with the bug. Details: `docs/ARCHITECTURE.md` 14 (Composer).
+- **A sentence before any tool in a call (2026-12-02, Andrei: replies in calls are too slow, ~10 s of silence).** In a call turn Crew refuses a super agent's tool call until it has written something to say (a Claude Code hook that asks Crew, `ARCHITECTURE.md` 12.3), and speaks a reply sentence by sentence while it is still being written. Thinking effort in calls stays as it is: lowering it hurt the answers before.
 
 ## Memory and context of super agents (built from the memory lab)
 

@@ -22,6 +22,8 @@ function json(value: unknown): any {
 
 const HIDDEN_REQUEST_KEYS = new Set(["id", "nodeId", "providerTurnId", "nativeRequestRef", "responseCapability", "kind", "status", "createdAt", "resolvedAt"]);
 
+const NOT_THINKING = "instr(message_id, '%3Athinking%3A') = 0";
+
 const HIDDEN_ITEM_KEYS = new Set(["id", "threadId", "runId", "nodeId", "providerThreadId", "providerTurnId", "nativeItemRef", "parentItemId", "ordinal", "status", "title", "startedAt", "completedAt", "updatedAt", "type"]);
 
 export const WAITING_PROMPTS_SQL =
@@ -188,15 +190,15 @@ export class T3Reader {
     const limit = opts.limit ?? 1000;
     const rows = this.query((sql) => {
       const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages";
-      if (opts.runId) return sql(`${base} WHERE run_id = ? AND thread_id = ? AND created_at > ? ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(opts.runId, threadId, opts.afterCreatedAt ?? "", limit);
-      return sql(`${base} WHERE thread_id = ? AND created_at > ? ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(threadId, opts.afterCreatedAt ?? "", limit);
+      if (opts.runId) return sql(`${base} WHERE run_id = ? AND thread_id = ? AND created_at > ? AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(opts.runId, threadId, opts.afterCreatedAt ?? "", limit);
+      return sql(`${base} WHERE thread_id = ? AND created_at > ? AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT ?`).all(threadId, opts.afterCreatedAt ?? "", limit);
     });
     return rows.map((row) => this.toMessage(row)).reverse();
   }
 
   finalAssistantText(runId: string): string | null {
     const row = this.query((sql) =>
-      sql("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant' ORDER BY created_at DESC, message_id DESC LIMIT 1").get(runId),
+      sql(`SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant' AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT 1`).get(runId),
     );
     return row ? String(row.text ?? "") : null;
   }
@@ -231,7 +233,7 @@ export class T3Reader {
 
   lastActivity(threadId: string): { at: string; text: string } | null {
     const row = this.query((sql) =>
-      sql("SELECT created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'assistant' ORDER BY created_at DESC, message_id DESC LIMIT 1").get(threadId),
+      sql(`SELECT created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'assistant' AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT 1`).get(threadId),
     );
     return row ? { at: String(row.created_at), text: String(row.text ?? "") } : null;
   }

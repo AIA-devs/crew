@@ -868,6 +868,15 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(spoken.length, 2);
     assert.ok(spoken[0]!.length <= 501 && spoken[0]!.endsWith("…"));
     assert.equal(spoken[1], "Details are in the chat.");
+    const parts = harness();
+    const third = await parts.begin();
+    await parts.manager.utterance(third.id, speech("Расскажи подробно"), "audio/wav");
+    parts.manager.agentInterim(third.id, "[[topic: x]]\nРаз. Два.", null, "m1");
+    parts.manager.agentInterim(third.id, " Три. Четыре. Пять.", null, "m1");
+    await parts.manager.agentReply(third.id, " Шесть.", null, "m1");
+    await parts.manager.settled(third.id);
+    assert.deepEqual(parts.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Подробности в чате."], "pieces of one message written while it streams share the cap");
+    assert.deepEqual(parts.transcript(third.id).filter(([who]) => who === "agent").slice(1), [["agent", "Раз. Два. Три. Четыре. Пять. Шесть."]], "and one line of the transcript");
   });
 
   test("barge-in drops the audio not yet sent, marks the line as cut off and tells the agent next time", async () => {

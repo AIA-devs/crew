@@ -54,6 +54,28 @@ function endsWithAbbreviation(chunk: string): boolean {
   return ABBREVIATIONS.has(word.toLowerCase()) || /^\p{Lu}$/u.test(word);
 }
 
+const SENTENCE_END = /[.!?…]+[»"')\]]*(?=\s+[^\s\[])/gu;
+const LEADING_MARKERS = /^\s*(?:\[\[[^\]\n]*\]\]\s*)*/u;
+
+export function finishedSentences(text: string, from = 0): number {
+  let start = from;
+  if (from === 0) {
+    start = LEADING_MARKERS.exec(text)![0].length;
+    if (text.startsWith("[[", start)) return 0;
+  }
+  let end = from;
+  let since = start;
+  const pattern = new RegExp(SENTENCE_END.source, "gu");
+  pattern.lastIndex = start;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const stop = match.index + match[0].length;
+    if (endsWithAbbreviation(text.slice(since, stop)) || !/\p{L}/u.test(text.slice(since, stop))) continue;
+    end = stop;
+    since = stop;
+  }
+  return end;
+}
+
 export function splitSentences(text: string): string[] {
   const sentences: string[] = [];
   for (const line of text.split(/\n+/)) {

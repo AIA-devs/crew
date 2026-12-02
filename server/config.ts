@@ -26,6 +26,7 @@ export type Config = {
   t3Bin: string;
   t3Db: string;
   t3Mode: "real" | "fake";
+  claudeTranscripts: string;
   voiceMode: "elevenlabs" | "fake";
   voiceId: string;
   ttsModel: string;
@@ -178,6 +179,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
+    claudeTranscripts: join(absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd()), "projects"),
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
     ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
