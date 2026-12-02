@@ -1145,7 +1145,7 @@ type PullRequest = {
 ```
 
 - Crew asks GitHub through the `gh` CLI of the server's user, so nothing about one person is in the code: `gh api graphql` with the search `CREW_PR_QUERY` (default `is:pr is:open draft:false archived:false author:@me`; `off` turns pull requests off), the first 50 results, oldest first. It runs at start, every `CREW_PR_POLL_MS` (default 300000, 5 minutes), and on `inbox.refresh` when the last check is more than 30 s old; one check at a time, 20 s at most.
-- Agent of a repository: each agent's `projectRoot` git fetch remotes (`git remote -v`), read at every check; a GitHub URL (`https://github.com/owner/name(.git)`, `git@github.com:owner/name(.git)`, `ssh://git@github.com/owner/name`) gives `owner/name`, compared case-insensitively.
+- Agent of a repository: each agent's `projectRoot` git fetch remotes (`git remote -v`), read at every check; a folder that is no git repository (a workspace of several repositories, such as RVN's) is searched one level down (at most 40 folders, hidden ones skipped); a GitHub URL (`https://github.com/owner/name(.git)`, `git@github.com:owner/name(.git)`, `ssh://git@github.com/owner/name`) gives `owner/name`, compared case-insensitively.
 - A failed check (no `gh`, not logged in, a GitHub error, a timeout) keeps the last list and logs the event `prs-error` once per different error; `prs-ok` is logged when it works again. Tests and `CREW_T3=fake` without `CREW_PR_QUERY` set never call `gh`.
 - A change of the list pushes the `inbox` frame like any other change.
 

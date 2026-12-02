@@ -17,6 +17,7 @@ import { createHttpServer, webBundle } from "./http.ts";
 import { Memory } from "./memory.ts";
 import { SpeakFirst } from "./speakfirst.ts";
 import { Prompts } from "./prompts.ts";
+import { PullRequests, type Runner } from "./prs.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
@@ -51,6 +52,7 @@ export type AppOverrides = {
   voices?: Voice[];
   random?: () => number;
   push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
+  prRunner?: Runner;
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
 };
@@ -69,6 +71,7 @@ export type App = {
   actions: Actions;
   supervisor: Supervisor;
   prompts: Prompts;
+  pullRequests: PullRequests;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
@@ -309,7 +312,16 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs });
   const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, wake: (how, at) => sleep.wake(how, at) });
+  const pullRequests = new PullRequests({
+    query: cfg.prQuery,
+    pollMs: cfg.prPollMs,
+    agents: () => agents.list.map((agent) => ({ id: agent.id, projectRoot: agent.projectRoot })),
+    onChange: () => supervisor?.scheduleInbox(),
+    log: (kind, detail) => store.addEvent(kind, null, detail),
+    run: overrides.prRunner,
+    now: () => clock().getTime(),
+  });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
@@ -356,6 +368,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     deviceRegistered: () => push?.scheduleBadge(),
     answerSecret: (input) => prompts.answer(input),
     inbox: () => supervisor!.inbox(),
+    refreshInbox: () => void pullRequests.refresh(),
     memory,
     memoryPollMs: cfg.pollMs,
     now: () => clock().getTime(),
@@ -419,6 +432,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     actions,
     supervisor,
     prompts,
+    pullRequests,
     watchdog,
     api,
     ws: wsServer,
@@ -441,6 +455,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       if (started) return;
       started = true;
       supervisor!.start();
+      pullRequests.start();
       watchdog.start();
       schedules!.start();
       push!.start();
@@ -452,6 +467,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     stop: async () => {
       if (pruner) clearInterval(pruner);
       supervisor!.stop();
+      pullRequests.stop();
       watchdog.stop();
       schedules!.stop();
       await transcripts.stop();

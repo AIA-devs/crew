@@ -6,6 +6,7 @@ import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
+import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
@@ -89,6 +90,7 @@ export type SupervisorDeps = {
   subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void> };
   settler?: { kick(): Promise<void> };
   prompts?: Prompts;
+  pullRequests?: { list(): OwnedPullRequest[] };
 };
 
 function yieldToIo(): Promise<void> {
@@ -532,6 +534,7 @@ export class Supervisor {
       prompts: (agentId) => [...(this.blocked.get(agentId) ?? []), ...(this.deps.prompts?.waitingPrompts(agentId) ?? [])],
       missedCalls: (agentId) => store.missedCallsAfter(agentId, this.deps.agents.row(agentId).read_message_id ?? 0),
       agenda: (agentId) => store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
+      pullRequests: () => this.deps.pullRequests?.list() ?? [],
     });
   }
 

@@ -144,6 +144,7 @@ export type WsDeps = {
   deviceRegistered?(device: DeviceRow): void;
   answerSecret?(input: SecretAnswerInput): Promise<SecretResult>;
   inbox?(): InboxItem[];
+  refreshInbox?(): void;
   memory?: Memory;
   memoryPollMs?: number;
   now?(): number;
@@ -468,6 +469,9 @@ export class WsServer {
         return;
       case "secret.answer":
         await this.secretAnswer(socket, frame, agentId);
+        return;
+      case "inbox.refresh":
+        this.deps.refreshInbox?.();
         return;
       case "memory.get":
         this.watchMemory(socket, frame.agentId === null ? null : frame.agentId);
