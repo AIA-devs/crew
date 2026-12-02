@@ -8,7 +8,7 @@ Experiments on how a Crew super agent should keep its memory and context. The fi
 |---|---|
 | `run.ts` | Plays one scripted conversation against one design, on real T3 threads (Claude Opus 5.5, effort xhigh). |
 | `lib/driver.ts` | The simulated Crew server: bootstraps, context refresh rules, routing between desks, automatic "Да" on question cards. |
-| `lib/designs.ts` | The six designs as policies (A, B, C1, C2, D and the recommended F), and how each design's rules are rendered: A from `agents/SHARED.md`, B to D from it plus a fragment in `rules/`, F from `proposed/SHARED.md`. |
+| `lib/designs.ts` | The six designs as policies (A, B, C1, C2, D and the recommended F), and how each design's rules are rendered: A from `agents/SHARED.md` (owner Andrei), B to D from it plus a fragment in `rules/`, F from `proposed/SHARED.md`. |
 | `lib/world.ts` | The simulated area "Trailbook": eight open tasks, and the two memory layouts (v0 files, lazy index with per-task files). |
 | `lib/t3.ts` | T3 CLI wrapper for writes, read-only queries on T3's database for run state and token usage. |
 | `crew-stub.ts` | A stand-in for the `crew` command: records every call, answers like the real one, sub-agents are scripted. |

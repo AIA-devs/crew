@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -120,11 +120,14 @@ describe("config", () => {
     assert.throws(() => loadAgents(loadConfig({ CREW_CONFIG_DIR: join(dir, "empty-install") })), /no agents file at .*empty-install\/agents\.json: copy config\/agents\.example\.json/);
   });
 
-  test("the install examples name nobody: the owner, the server and the projects come from settings", () => {
-    for (const file of ["config/agent.example.md", "config/agents.example.json", "config/crew.env.example", "deploy/crew.service", "deploy/crew-apns.conf.example"]) {
+  test("the shared rules and the install examples name nobody: the owner, the server and the projects come from settings", () => {
+    for (const file of ["agents/SHARED.md", "agents/SUBAGENT.md", "config/agent.example.md", "config/agents.example.json", "config/crew.env.example", "deploy/crew.service", "deploy/crew-apns.conf.example"]) {
       const text = readFileSync(join(repoRoot, file), "utf8");
       assert.doesNotMatch(text, /Andrei|Андре|claude-box|tail44dc01|orchestrator|Tbilisi|recapp|KMW2MBWU83/i, file);
     }
+    assert.deepEqual(readdirSync(join(repoRoot, "agents")).sort(), ["SHARED.md", "SUBAGENT.md"]);
+    assert.match(readFileSync(join(repoRoot, "agents/SHARED.md"), "utf8"), /^# You are \{\{name\}\}, one of \{\{owner\}\}'s super agents in Crew$/m);
+    assert.match(readFileSync(join(repoRoot, "agents/SUBAGENT.md"), "utf8"), /You never talk to \{\{owner\}\}/);
   });
 
   test("identity paths relative to the agents file win when they exist; bad ids are rejected", () => {
