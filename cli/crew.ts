@@ -36,6 +36,9 @@ const HELP = `crew: talk to Crew from a super agent thread
                                           one line per device with the APNs status and reason
   crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
                                           push-config and client-diag events, one line each
+  crew diag [N] [--call <callId>|--agent <id>]
+                                          from any local tool: the last N (default 40) call-diag, client-diag
+                                          and call-turn events, one line each, for one call or agent if given
 ask JSON: {"task", "context", "question", "options": [..], "recommendation", "ifNoAnswer", "urgent": false}`;
 
 class CliError extends Error {}
@@ -149,6 +152,14 @@ async function main(argv: string[]): Promise<string> {
       const count = rest[0];
       if (rest.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError("usage: crew push-log [N]");
       return post("/api/push-log", count === undefined ? {} : { limit: Number(count) }, {});
+    }
+    case "diag": {
+      const usage = "usage: crew diag [N] [--call <callId>|--agent <id>]";
+      const parsed = parse(rest, ["call", "agent"]);
+      const count = parsed.positional[0];
+      if (parsed.positional.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError(usage);
+      if ([...parsed.flags.keys()].some((name) => name !== "call" && name !== "agent")) throw new CliError(usage);
+      return post("/api/diag", { ...(count === undefined ? {} : { limit: Number(count) }), callId: flag(parsed, "call") ?? null, agentId: flag(parsed, "agent") ?? null }, {});
     }
     case "ask": {
       const raw = await readStdin("question JSON");

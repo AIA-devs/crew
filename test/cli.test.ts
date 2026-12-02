@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
-import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, Clock, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 const CLI = join(repoRoot, "cli", "crew.ts");
 
@@ -42,7 +42,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-log [N]", "crew diag [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -68,6 +68,53 @@ describe("crew CLI", () => {
     assert.equal(wrongToken.code, 1);
     const usage = await crew(["notify", "alpha"], { env });
     assert.match(usage.stderr, /usage: crew notify/);
+  });
+
+  test("crew diag prints the call and client diagnostics in Tbilisi time, oldest first, for one call or agent if asked", async () => {
+    const clock = new Clock("2026-12-01T23:54:00.000Z");
+    const own = makeApp({ env: { CREW_TZ: "Asia/Tbilisi" }, clock });
+    try {
+      const ownEnv = { CREW_HOME: own.fx.home, CREW_PORT: String(await own.listen()) };
+      const empty = await crew(["diag"], { env: ownEnv });
+      assert.deepEqual([empty.code, empty.stdout], [0, "no diagnostic events yet\n"]);
+      const log = (kind: string, agentId: string | null, detail: unknown) => {
+        own.store.addEvent(kind, agentId, detail);
+        clock.advance(1_250);
+      };
+      log("call-diag", "alpha", { callId: "c1", event: "mic-open", detail: "route=receiver\nrate=48000" });
+      log("push", "alpha", { purpose: "message", status: 200 });
+      log("client-diag", null, { event: "apns-register-failed", detail: "x".repeat(400) });
+      log("call-turn", "alpha", { callId: "c1", runId: "r1", outcome: "replied", stt: "привет", sttMs: 820, sendMs: null, totalMs: 4100 });
+      log("call-diag", "beta", { callId: "c2", event: "interrupted", detail: "Another call or app took the audio" });
+      const all = await crew(["diag"], { env: ownEnv });
+      assert.equal(all.code, 0, all.stderr);
+      assert.equal(
+        all.stdout,
+        [
+          "Wed 2026-12-02 03:54:00 · call-diag · alpha · call c1 · mic-open: route=receiver rate=48000",
+          `Wed 2026-12-02 03:54:02 · client-diag · - · apns-register-failed: ${"x".repeat(299)}…`,
+          "Wed 2026-12-02 03:54:03 · call-turn · alpha · call c1 · replied: runId=r1 stt=привет sttMs=820 totalMs=4100",
+          "Wed 2026-12-02 03:54:05 · call-diag · beta · call c2 · interrupted: Another call or app took the audio",
+          "",
+        ].join("\n"),
+      );
+      const last = await crew(["diag", "2"], { env: ownEnv });
+      assert.deepEqual(last.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-turn", "call-diag"]);
+      const call = await crew(["diag", "--call", "c1"], { env: ownEnv });
+      assert.deepEqual(call.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-diag", "call-turn"]);
+      const agent = await crew(["diag", "--agent", "beta"], { env: ownEnv });
+      assert.equal(agent.stdout, "Wed 2026-12-02 03:54:05 · call-diag · beta · call c2 · interrupted: Another call or app took the audio\n");
+      const none = await crew(["diag", "--call", "c9"], { env: ownEnv });
+      assert.deepEqual([none.code, none.stdout], [0, "no diagnostic events for call c9\n"]);
+      for (const args of [["diag", "zero"], ["diag", "1", "2"], ["diag", "--since", "1h"]]) {
+        const bad = await crew(args, { env: ownEnv });
+        assert.deepEqual([bad.code, bad.stderr], [1, "crew: usage: crew diag [N] [--call <callId>|--agent <id>]\n"], args.join(" "));
+      }
+      const tooMany = await crew(["diag", "501"], { env: ownEnv });
+      assert.deepEqual([tooMany.code, tooMany.stderr], [1, "crew: N must be a whole number from 1 to 500\n"]);
+    } finally {
+      await own.cleanup();
+    }
   });
 
   test("an unknown thread and a wrong token are rejected", async () => {

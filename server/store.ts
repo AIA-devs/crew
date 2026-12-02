@@ -592,9 +592,19 @@ export class Store {
     }));
   }
 
-  eventsOfKinds(kinds: string[], limit: number): EventRow[] {
+  eventsOfKinds(kinds: string[], limit: number, filter: { agentId?: string | null; callId?: string | null } = {}): EventRow[] {
     if (kinds.length === 0) return [];
-    const rows = this.db.prepare(`SELECT * FROM events WHERE kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY id DESC LIMIT ?`).all(...kinds, limit);
+    const where = [`kind IN (${kinds.map(() => "?").join(", ")})`];
+    const args: string[] = [...kinds];
+    if (filter.agentId) {
+      where.push("agent_id = ?");
+      args.push(filter.agentId);
+    }
+    if (filter.callId) {
+      where.push("json_extract(detail_json, '$.callId') = ?");
+      args.push(filter.callId);
+    }
+    const rows = this.db.prepare(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args, limit);
     return rows.map((row) => ({
       id: Number(row.id),
       at: String(row.at),

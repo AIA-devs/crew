@@ -37,6 +37,10 @@ const NOTIFY_MAX = 8000;
 const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-config", "client-diag"];
 const PUSH_LOG_DEFAULT = 20;
 const PUSH_LOG_MAX = 500;
+const DIAG_KINDS = ["call-diag", "client-diag", "call-turn"];
+const DIAG_DEFAULT = 40;
+const DIAG_MAX = 500;
+const DIAG_DETAIL = 300;
 
 const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
 
@@ -461,6 +465,35 @@ export class Api {
       const events = this.deps.store.eventsOfKinds(PUSH_LOG_KINDS, limit).reverse();
       return {
         text: events.length > 0 ? events.map((event) => this.pushLogLine(event)).join("\n") : "no push events yet",
+        events: events.map((event) => ({ at: event.at, kind: event.kind, agentId: event.agentId, detail: event.detail })),
+      };
+    });
+  }
+
+  private diagLine(event: EventRow): string {
+    const detail = (event.detail && typeof event.detail === "object" ? event.detail : {}) as Record<string, unknown>;
+    const callId = str(detail.callId);
+    const head = `${this.deps.agents.stamp(new Date(event.at), true)} · ${event.kind} · ${event.agentId ?? "-"}${callId ? ` · call ${callId}` : ""}`;
+    if (event.kind === "call-turn") {
+      const rest = Object.entries(detail)
+        .filter(([key, value]) => key !== "callId" && key !== "outcome" && value !== null && value !== undefined && value !== "")
+        .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
+        .join(" ");
+      return `${head} · ${str(detail.outcome) || "-"}: ${short(rest, DIAG_DETAIL)}`;
+    }
+    return `${head} · ${str(detail.event) || "-"}: ${short(str(detail.detail), DIAG_DETAIL)}`;
+  }
+
+  diag(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, (body) => {
+      const limit = body.limit === undefined || body.limit === null ? DIAG_DEFAULT : Number(body.limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > DIAG_MAX) throw new UserError(`N must be a whole number from 1 to ${DIAG_MAX}`);
+      const callId = str(body.callId).trim() || null;
+      const agentId = str(body.agentId).trim() || null;
+      const events = this.deps.store.eventsOfKinds(DIAG_KINDS, limit, { callId, agentId }).reverse();
+      const scope = [callId ? `call ${callId}` : "", agentId ? `agent ${agentId}` : ""].filter(Boolean).join(" and ");
+      return {
+        text: events.length > 0 ? events.map((event) => this.diagLine(event)).join("\n") : `no diagnostic events${scope ? ` for ${scope}` : " yet"}`,
         events: events.map((event) => ({ at: event.at, kind: event.kind, agentId: event.agentId, detail: event.detail })),
       };
     });

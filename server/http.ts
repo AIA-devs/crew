@@ -192,6 +192,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/devices") return deps.api.devices(req, res);
       if (path === "/api/push-test") return deps.api.pushTest(req, res);
       if (path === "/api/push-log") return deps.api.pushLog(req, res);
+      if (path === "/api/diag") return deps.api.diag(req, res);
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
