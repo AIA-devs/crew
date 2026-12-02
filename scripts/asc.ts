@@ -9,7 +9,7 @@ const USAGE = `usage: node --no-warnings scripts/asc.ts <command>
   builds [--limit N]   the latest builds of the app (bundle id CREW_IOS_BUNDLE_ID, default dev.aiadevs.crew):
                        version (build number), processing state, upload date, TestFlight internal state
   runs [--limit N]     the latest Xcode Cloud build runs of the app (at most 5), with the actions and issues of a failed one
-  start [branch]       starts the app's Xcode Cloud workflow on a branch (default release); the workflow starts only by hand
+  start [branch]       starts the app's Xcode Cloud workflow on a branch (default release); a push to release starts it by itself, so this only rebuilds without a push
   apps                 the team's apps: id, bundle id, name
 
 env: CREW_ASC_KEY_ID, CREW_ASC_ISSUER_ID, CREW_ASC_KEY_FILE (default ~/.config/crew/keys/asc-AuthKey_<keyId>.p8),
