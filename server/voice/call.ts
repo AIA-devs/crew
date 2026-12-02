@@ -816,8 +816,9 @@ export class CallManager {
   private scheduleHangup(live: Live): void {
     if (live.view.status !== "active") return;
     const wait = Math.max(0, live.playbackEnd - Date.now()) + HANGUP_SLACK_MS;
+    const before = new Set(live.pending);
     this.setTimer(live, "hangup", wait, () => {
-      if (live.view.status !== "active" || live.hearing || this.pendingCount(live) > 0) return;
+      if (live.view.status !== "active" || live.hearing || live.draft || live.pending.some((turn) => !before.has(turn))) return;
       this.end(live.view.id, true);
     });
   }
