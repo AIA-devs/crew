@@ -2777,6 +2777,483 @@ a.sub:hover {
   color: var(--text3);
 }
 
+:root {
+  --act-web: #0a78bd;
+  --act-web-soft: #e1f0fa;
+  --act-memory: #b13d78;
+  --act-memory-soft: #fbe8f1;
+  --act-tools: #55555d;
+  --act-tools-soft: #ececea;
+}
+:root[data-theme="dark"] {
+  --act-web: #63bdf6;
+  --act-web-soft: #10293b;
+  --act-memory: #f28dbe;
+  --act-memory-soft: #3a1a2b;
+  --act-tools: #c2c2ca;
+  --act-tools-soft: #2c2c31;
+}
+.act-thinking {
+  --act-c: var(--accent-text);
+  --act-bg: var(--accent-soft);
+  --act-stage: #f5c451;
+}
+.act-agents {
+  --act-c: var(--work);
+  --act-bg: var(--work-soft);
+  --act-stage: #5fe0a0;
+}
+.act-web {
+  --act-c: var(--act-web);
+  --act-bg: var(--act-web-soft);
+  --act-stage: #7cc8ff;
+}
+.act-memory {
+  --act-c: var(--act-memory);
+  --act-bg: var(--act-memory-soft);
+  --act-stage: #f7a6cd;
+}
+.act-tools {
+  --act-c: var(--act-tools);
+  --act-bg: var(--act-tools-soft);
+  --act-stage: rgba(255, 255, 255, 0.78);
+}
+.act-slot {
+  flex: none;
+  display: inline-grid;
+  vertical-align: middle;
+}
+.act-slot > * {
+  grid-area: 1 / 1;
+  justify-self: start;
+  align-self: center;
+}
+.act-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 9px;
+  background: var(--act-bg);
+  color: var(--act-c);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+  transition: background-color var(--d-fade), color var(--d-fade);
+}
+.act-tag svg {
+  flex: none;
+}
+.act-tag.is-in {
+  animation: pill-in 240ms var(--ease-enter) both;
+}
+.act-tag.is-out {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 120ms var(--ease-exit), transform 120ms var(--ease-exit);
+}
+.act-typing .act-tag {
+  gap: 6px;
+  padding: 4px 11px 4px 9px;
+  border-radius: 13px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.typing-row {
+  align-items: center;
+  gap: 8px;
+}
+.typing-row .act-slot {
+  transition: opacity 120ms var(--ease-exit);
+}
+.typing-row.is-leaving .act-slot {
+  opacity: 0;
+}
+.chat-sub .act-slot {
+  margin-right: 2px;
+}
+.chat-sub-sep {
+  flex: none;
+}
+.chat-sub-agenda {
+  flex: none;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--accent-text);
+  font-weight: 500;
+  white-space: nowrap;
+  text-underline-offset: 3px;
+}
+button.chat-sub-agenda:hover {
+  text-decoration: underline;
+}
+.glyph-act {
+  color: var(--act-stage);
+}
+.bar-phase .glyph-act {
+  color: var(--act-c);
+}
+
+.agenda {
+  transition: box-shadow 600ms var(--ease-standard), background-color 600ms var(--ease-standard);
+}
+.agenda.panel-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 4px 0 10px;
+  padding: 12px 12px 4px 16px;
+}
+.agenda.panel-card.is-flash {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  transition: none;
+}
+.agenda-head {
+  margin: 0;
+}
+.agenda-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.agenda-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+.agenda-item + .agenda-item {
+  border-top: 1px solid var(--border);
+}
+.agenda-item.is-leaving {
+  animation: agenda-out 220ms var(--ease-exit) both;
+}
+@keyframes agenda-out {
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.agenda-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: opacity var(--d-fade);
+}
+.agenda-item.is-pending .agenda-main {
+  opacity: 0.5;
+}
+.agenda-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.agenda-age {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text3);
+}
+.agenda-done {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--d-fade), border-color var(--d-fade), color var(--d-fade), transform var(--d-press) var(--ease-standard);
+}
+.agenda-done:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.agenda-done:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.agenda-item.is-pending .agenda-done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.agenda-item.is-pending .agenda-done svg {
+  animation: agenda-pop 260ms var(--ease-pop) both;
+}
+@keyframes agenda-pop {
+  from {
+    transform: scale(0.5);
+  }
+}
+
+.profile-card.panel-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -2px 0 4px;
+}
+.profile-name {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.profile-project {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text3);
+}
+.profile-persona {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.profile-persona.is-empty {
+  color: var(--text3);
+}
+.profile-form {
+  animation: profile-in 200ms var(--ease-enter) both;
+}
+@keyframes profile-in {
+  from {
+    opacity: 0;
+  }
+}
+.profile-form.panel-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.pf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pf-field-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text2);
+}
+.pf-field-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--canvas);
+  font-size: 13px;
+  line-height: 18px;
+  outline: none;
+  transition: border-color var(--d-fade), box-shadow var(--d-fade);
+}
+.pf-field-input::placeholder {
+  color: var(--text3);
+}
+.pf-field-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.pf-field-input:read-only {
+  color: var(--text2);
+}
+.pf-field-area {
+  min-height: 80px;
+  max-height: 280px;
+  resize: vertical;
+}
+.pf-field-count {
+  align-self: flex-end;
+  margin-top: -6px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.pf-field-count.is-full {
+  color: var(--wait);
+}
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.form-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  transition: background-color var(--d-fade), opacity var(--d-fade), filter var(--d-press), transform var(--d-press) var(--ease-standard);
+}
+.form-btn:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+.form-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.form-btn.primary {
+  background: var(--accent);
+  color: #fff;
+}
+.form-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.form-btn.is-pending {
+  opacity: 0.7;
+}
+.pin-tile.is-pending {
+  opacity: 0.6;
+}
+
+@media (max-width: 760px) {
+  .info-status .act-slot {
+    margin-right: 2px;
+  }
+  .phone-head-title .act-slot {
+    flex: 0 1 auto;
+    min-width: 0;
+    grid-template-columns: minmax(0, max-content);
+  }
+  .phone-head-title .act-tag {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .phone-head-title .act-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .phone-head-title .act-slot ~ .chat-sub-text {
+    display: none;
+  }
+  .avatar-btn {
+    position: relative;
+  }
+  .avatar-agenda {
+    position: absolute;
+    top: -4px;
+    right: -6px;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 10px;
+    border: 2px solid var(--sidebar);
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    line-height: 15px;
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    animation: agenda-pop 280ms var(--ease-pop) both;
+  }
+  .agenda.is-phone .agenda-item {
+    gap: 12px;
+    padding: 12px 10px 12px 14px;
+  }
+  .agenda.is-phone .agenda-item + .agenda-item {
+    border-top: 0.5px solid var(--border-strong);
+  }
+  .agenda.is-phone .agenda-text {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .agenda.is-phone .agenda-age {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .agenda.is-phone .agenda-done {
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+  }
+  .profile-card.is-phone {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px 14px;
+  }
+  .profile-card.is-phone .profile-head {
+    position: absolute;
+    top: 11px;
+    right: 14px;
+    margin: 0;
+  }
+  .profile-card.is-phone .profile-edit {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .profile-card.is-phone .profile-name {
+    padding-right: 56px;
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .profile-card.is-phone .profile-project {
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text2);
+  }
+  .profile-card.is-phone .profile-persona {
+    font-size: 15px;
+    line-height: 20px;
+    -webkit-line-clamp: 4;
+  }
+  .profile-form.is-phone {
+    gap: 12px;
+    padding: 14px;
+  }
+  .profile-form.is-phone .pf-field-label {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .profile-form.is-phone .pf-field-input {
+    padding: 9px 12px;
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .profile-form.is-phone .form-btn {
+    flex: 1 1 0;
+    height: 42px;
+    font-size: 15px;
+    border-radius: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act-tag.is-in,
+  .agenda-item.is-leaving {
+    transform: none !important;
+  }
+}
+
 .call-stage {
   --level: 0;
   --amp: 0;
