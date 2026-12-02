@@ -3086,6 +3086,7 @@ button.chat-sub-agenda:hover {
 }
 .pf-field-count {
   align-self: flex-end;
+  margin-top: -6px;
   font-size: 11px;
   line-height: 14px;
   color: var(--text3);

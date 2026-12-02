@@ -122,12 +122,12 @@ export function ProfileCard({ agent, phone }: { agent: AgentView; phone: boolean
             placeholder="A few traits, for fun: how it talks, what it’s like"
             readOnly={!!pending}
           />
-          {text.length >= COUNT_FROM && (
-            <span className={cls("pf-field-count", text.length >= PERSONA_MAX && "is-full")} aria-live="polite">
-              {text.length} / {PERSONA_MAX}
-            </span>
-          )}
         </label>
+        {text.length >= COUNT_FROM && (
+          <span className={cls("pf-field-count", text.length >= PERSONA_MAX && "is-full")} aria-live="polite">
+            {text.length} / {PERSONA_MAX}
+          </span>
+        )}
         <div className="profile-actions">
           <button type="button" className="form-btn" onClick={close}>
             Cancel

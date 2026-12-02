@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectFrame, frames, open, previews, shot, trackPage } from "./helpers.ts";
+import { expectFrame, frames, ignoredFrames, open, previews, shot, trackPage } from "./helpers.ts";
 
 trackPage(test);
 
@@ -240,6 +240,123 @@ test.describe("desktop", () => {
     await expect(card.locator(".voice-name")).toContainText("Artem Lebedev");
     expect((await frames(request)).filter((f) => f.t === "agent.voice")).toHaveLength(1);
     expect(await previews(request)).toEqual(["v-kari:ru", "v-kari:en"]);
+  });
+
+  test("the list to discuss sits at the top of the panel with each item's age; the remove button sends agenda.done and the item goes when the agent frame drops it", async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+    await request.post("/__mock/agenda", { data: { agentId: "rvn", text: "Миграция отчётов готова: обсудить, когда выкатывать", task: "reports-api", createdAt: ago(42) } });
+    await request.post("/__mock/agenda", { data: { agentId: "rvn", text: "Письмо клиенту по счёту: проверь тон", createdAt: ago(185) } });
+    await open(page, "#/rvn");
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    const agenda = panel.getByRole("region", { name: "To discuss" });
+    await expect(agenda.locator(".agenda-head")).toHaveText("To discuss · 2");
+    const first = agenda.locator('[data-item="a1"]');
+    await expect(first.locator(".agenda-text")).toHaveText("Миграция отчётов готова: обсудить, когда выкатывать");
+    await expect(first.locator(".agenda-age")).toHaveText("42 min ago");
+    await expect(agenda.locator('[data-item="a2"] .agenda-age')).toHaveText("3 h ago");
+    await expect(agenda).not.toContainText("reports-api");
+    const top = await panel.locator(".panel-scroll > *").first().getAttribute("class");
+    expect(top).toContain("agenda");
+    const link = page.locator(".chat-head").getByRole("button", { name: "2 to discuss" });
+    await expect(link).toBeVisible();
+    await shot(page, "desktop-light-agenda");
+
+    await page.getByRole("button", { name: "Sub-agents panel" }).click();
+    await expect(page.locator(".app")).toHaveAttribute("data-right", "hidden");
+    await link.click();
+    await expect(page.locator(".app")).toHaveAttribute("data-right", "open");
+    await expect(agenda).toHaveClass(/is-flash/);
+
+    await first.getByRole("button", { name: /^Discussed, remove: Миграция/ }).click();
+    await expectFrame(request, { t: "agenda.done", agentId: "rvn", itemId: "a1" });
+    await expect(first).toHaveCount(0);
+    await expect(agenda.locator(".agenda-head")).toHaveText("To discuss · 1");
+    await expect(page.locator(".chat-head").getByRole("button", { name: "1 to discuss" })).toBeVisible();
+
+    await request.post("/__mock/agenda", { data: { agentId: "rvn", text: "Доступы подрядчика: решить до пятницы" } });
+    await expect(agenda.locator('[data-item="a3"] .agenda-age')).toHaveText("just now");
+    await expect(agenda.locator(".agenda-head")).toHaveText("To discuss · 2");
+
+    await page.locator('[data-agent="heartbit"]').click();
+    await expect(panel.getByRole("region", { name: "To discuss" })).toHaveCount(0);
+    await expect(page.locator(".chat-head .chat-sub-agenda")).toHaveCount(0);
+    await page.locator('[data-agent="rvn"]').click();
+
+    await request.post("/__mock/deaf");
+    const second = agenda.locator('[data-item="a2"]');
+    await second.getByRole("button", { name: /^Discussed, remove:/ }).click();
+    await expect.poll(async () => (await ignoredFrames(request)).filter((f) => f.t === "agenda.done" && f.itemId === "a2").length).toBe(1);
+    await expect(second).toHaveClass(/is-pending/);
+    await expect(second.getByRole("button", { name: /^Discussed, remove:/ })).toBeDisabled();
+    await expect(page.locator(".toast")).toHaveText("Couldn’t remove it from the list. Try again.", { timeout: 9_000 });
+    await expect(second).not.toHaveClass(/is-pending/);
+    await expect(second.getByRole("button", { name: /^Discussed, remove:/ })).toBeEnabled();
+    expect((await frames(request)).filter((f) => f.t === "agenda.done")).toHaveLength(1);
+  });
+
+  test("the name and character are edited in the panel: Save sends agent.profile and the new name shows in the list, the header and the composer; Cancel and Esc change nothing", async ({ page, request }) => {
+    test.setTimeout(60_000);
+    await open(page, "#/rvn");
+    const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
+    const card = panel.locator(".profile-card");
+    const foot = panel.locator(".panel-foot > *");
+    await expect(foot.first()).toHaveClass(/profile-card/);
+    await expect(foot.nth(1)).toHaveClass(/voice-card/);
+    await expect(card.locator(".profile-name")).toHaveText("RVN");
+    await expect(card.locator(".profile-project")).toHaveCount(0);
+    await expect(card.locator(".profile-persona")).toHaveText("No character set");
+
+    const edit = card.getByRole("button", { name: "Edit the name and character of RVN" });
+    await edit.click();
+    const form = panel.getByRole("form", { name: /^Name and character of / });
+    const name = form.getByRole("textbox", { name: "Name" });
+    const persona = form.getByRole("textbox", { name: "Character" });
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute("placeholder", "RVN");
+    await expect(name).toHaveAttribute("maxlength", "32");
+    await expect(persona).toHaveAttribute("maxlength", "1500");
+    await name.fill("Кеша");
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    await expect(card.locator(".profile-name")).toHaveText("RVN");
+
+    await edit.click();
+    await expect(name).toHaveValue("");
+    await name.fill("Кеша");
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toHaveCount(0);
+    expect((await frames(request)).filter((f) => f.t === "agent.profile")).toHaveLength(0);
+
+    await edit.click();
+    await persona.fill("x".repeat(1250));
+    await expect(form.locator(".pf-field-count")).toHaveText("1250 / 1500");
+    await name.fill("  Кеша ");
+    await persona.fill("Говорит коротко, любит точные цифры\nи шутит про бухгалтерию.");
+    await expect(form.locator(".pf-field-count")).toHaveCount(0);
+    await shot(page, "desktop-light-profile-edit");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expectFrame(request, { t: "agent.profile", agentId: "rvn", alias: "Кеша", persona: "Говорит коротко, любит точные цифры\nи шутит про бухгалтерию." });
+    await expect(form).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Edit the name and character of Кеша" })).toBeFocused();
+    await expect(card.locator(".profile-name")).toHaveText("Кеша");
+    await expect(card.locator(".profile-project")).toHaveText("RVN");
+    await expect(card.locator(".profile-persona")).toContainText("Говорит коротко, любит точные цифры");
+    await expect(page.locator('.contact[data-agent="rvn"] .contact-name')).toHaveText("Кеша");
+    await expect(page.locator(".chat-name")).toHaveText("Кеша");
+    await expect(page.locator("textarea.composer-input")).toHaveAttribute("placeholder", "Message Кеша");
+    await shot(page, "desktop-light-profile");
+
+    await card.getByRole("button", { name: "Edit the name and character of Кеша" }).click();
+    await expect(name).toHaveValue("Кеша");
+    await name.fill("");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expectFrame(request, { t: "agent.profile", agentId: "rvn", alias: null });
+    await expect(card.locator(".profile-name")).toHaveText("RVN");
+    await expect(card.locator(".profile-project")).toHaveCount(0);
+    await expect(page.locator(".chat-name")).toHaveText("RVN");
+    expect((await frames(request)).filter((f) => f.t === "agent.profile")).toHaveLength(2);
   });
 
   test("agent markdown renders safely", async ({ page, request }) => {
@@ -586,6 +703,65 @@ for (const scheme of ["light", "dark"] as const) {
       await shot(page, `phone-${scheme}-settings`);
       await sample.tap();
       await expect.poll(() => previews(request)).toEqual(["v-river:ru"]);
+    });
+
+    test("the agent page lists what to discuss first, edits the name and character and pins the chat", async ({ page, request }) => {
+      test.setTimeout(60_000);
+      await request.post("/__mock/agenda", { data: { agentId: "rvn", text: "Миграция отчётов готова: обсудить, когда выкатывать", task: "reports-api", createdAt: new Date(Date.now() - 42 * 60000).toISOString() } });
+      await request.post("/__mock/agenda", { data: { agentId: "rvn", text: "Письмо клиенту по счёту: проверь тон" } });
+      await open(page);
+      await page.locator('[data-agent="rvn"]').click();
+      await expect(page.locator(".phone-head .avatar-agenda")).toHaveText("2");
+      await expect(page.locator(".phone-head .chat-sub-agenda")).toHaveCount(0);
+      await page.getByRole("button", { name: "About RVN, 2 to discuss" }).click();
+      const info = page.locator(".info");
+      const sections = info.locator(".info-section");
+      await expect(sections.nth(0)).toHaveText("To discuss · 2");
+      await expect(sections.nth(1)).toHaveText(/^Sub-agents/);
+      await expect(sections.nth(2)).toHaveText("Name and character");
+      await expect(sections.nth(3)).toHaveText("Voice");
+      await expect(info.locator('[data-item="a1"] .agenda-age')).toHaveText("42 min ago");
+      await expect(info.getByRole("region", { name: "To discuss" })).not.toContainText("reports-api");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await shot(page, `phone-${scheme}-agent-agenda`);
+      await info.locator('[data-item="a1"]').getByRole("button", { name: /^Discussed, remove:/ }).tap();
+      await expectFrame(request, { t: "agenda.done", agentId: "rvn", itemId: "a1" });
+      await expect(info.locator('[data-item="a1"]')).toHaveCount(0);
+      await expect(sections.nth(0)).toHaveText("To discuss · 1");
+
+      const pin = info.locator(".info-actions .pin-tile");
+      await expect(pin).toHaveText("Pin");
+      await expect(pin).toHaveAttribute("data-pinned", "0");
+      await pin.tap();
+      await expectFrame(request, { t: "agent.pin", agentId: "rvn", pinned: true });
+      await expect(pin).toHaveAttribute("data-pinned", "1");
+      await expect(pin).toHaveText("Unpin");
+      await pin.tap();
+      await expectFrame(request, { t: "agent.pin", agentId: "rvn", pinned: false });
+      await expect(pin).toHaveAttribute("data-pinned", "0");
+      await expect(pin).toHaveText("Pin");
+
+      const card = info.locator(".profile-card");
+      await expect(card.locator(".profile-persona")).toHaveText("No character set");
+      await card.getByRole("button", { name: "Edit the name and character of RVN" }).tap();
+      const form = info.getByRole("form", { name: /^Name and character of / });
+      await form.getByRole("textbox", { name: "Name" }).fill("Кеша");
+      await form.getByRole("textbox", { name: "Character" }).fill("Ворчит на медленные тесты, но всегда доводит до конца.");
+      await form.scrollIntoViewIfNeeded();
+      await shot(page, `phone-${scheme}-agent-profile-edit`);
+      await form.getByRole("button", { name: "Save" }).tap();
+      await expectFrame(request, { t: "agent.profile", agentId: "rvn", alias: "Кеша", persona: "Ворчит на медленные тесты, но всегда доводит до конца." });
+      await expect(info.locator(".info-name")).toHaveText("Кеша");
+      await expect(card.locator(".profile-name")).toHaveText("Кеша");
+      await expect(card.locator(".profile-project")).toHaveText("RVN");
+      await shot(page, `phone-${scheme}-agent-profile`);
+      await card.getByRole("button", { name: "Edit the name and character of Кеша" }).tap();
+      await form.getByRole("textbox", { name: "Name" }).fill("Другое");
+      await form.getByRole("button", { name: "Cancel" }).tap();
+      await expect(card.locator(".profile-name")).toHaveText("Кеша");
+      await page.getByRole("button", { name: "Back to the chat" }).click();
+      await expect(page.locator(".chat-name")).toHaveText("Кеша");
+      expect((await frames(request)).filter((f) => f.t === "agent.profile")).toHaveLength(1);
     });
 
     test("single column: list, chat, agent details, call", async ({ page, request }) => {
