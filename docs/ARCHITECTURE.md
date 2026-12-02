@@ -976,3 +976,104 @@ Client → server (no `clientId`, no ack; a malformed frame is ignored and logge
 ### 17.6 What the iPhone app adds
 
 Read 17.1–17.3. The app: shows `name` (and `projectName` on the agent page); sorts the list as in 17.1; shows `activity` as a label in the chat (typing row and header) and on the call screen while thinking; shows `agenda` on the agent page with a remove action (`agenda.done`), and the item count on the chat header or the agent page entry; edits the name and character (`agent.profile`); pins and unpins chats (`agent.pin`, a swipe or long-press action) and marks pinned rows, which stay ordinary rows at the top of the list as on the web; shows sleep mode (snapshot `sleep`, frame `sleep`) with a switch (`sleep.set`) and a visible indicator while on; shows delivery ticks on his messages and answered cards from `deliveredUpTo` and `readUpTo` (section 13: ✓✓ grey once delivered, ✓✓ accent once the agent started on it; the web shows the same). Push needs no change in the app: quiet alerts arrive with `interruption-level: passive`.
+
+## 18. Added 2026-12-02 (Andrei, 14:31): "Waiting for you" across all agents, and "What I remember"
+
+Both features exist on the web page and in the iPhone app (Andrei's rule). This section is the contract for both clients.
+
+### 18.1 "Waiting for you": one list across all agents
+
+Andrei: one combined list over every agent of everything he still has to answer or not forget, answered in place, instead of opening each chat.
+
+**Items.** The server builds the list (`server/inbox.ts`, pure `buildInbox`), so it is complete whatever a client has loaded:
+
+```ts
+type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "agenda";
+type InboxItem = {
+  id: string;            // stable key: "q<messageId>", "s<messageId>", "c<messageId>", "p<request or turn item id>", "a<agenda id>"
+  agentId: string;
+  kind: InboxKind;
+  urgent: boolean;       // a question card with urgent: true
+  at: string;            // since when it waits: the message's createdAt, the agenda item's createdAt, the prompt's start (or when Crew first saw it)
+  message?: Message;     // question, secret, missed-call: the whole chat message, exactly as in the chat (section 5)
+  agenda?: AgendaItem;   // agenda: the item as in AgentView.agenda (17.1)
+  prompt?: { text: string; kind: string; link: string }; // prompt: the notice text, T3's prompt kind, the T3 link of the waiting thread
+};
+```
+
+- `question`: every open question card of the agent (`status: "open"`), whatever its age.
+- `secret`: every pending secret card (13.2).
+- `prompt`: every T3 prompt Andrei has to answer in T3 that counts in `attention` today: runtime requests on the agent's own thread (step 10.4, text "<Name> is waiting in T3: …") and waiting approvals, questions and link requests in its sub-agent, linked and child threads (13.2, text "Sub-agent “<title>” is waiting in T3: …"). Secret requests are `secret` items instead.
+- `missed-call`: every missed call (`kind: "call"`, `status: "missed"`) after the agent's read mark: exactly the missed calls `attention` counts. It leaves the list as it leaves `attention`: when he opens that chat (the `read` frame) or calls back (the call screen opens the chat).
+- `agenda`: every open item of the agent's list to discuss (17.3).
+- Not in it: unread messages (they are not to-dos), a call that is ringing (it has its own screen).
+
+**Order** (the server sends them sorted; clients keep the order): rank first, then the oldest `at` first, then `id`. Rank: 0 an urgent question; 1 a secret or a prompt (they block work); 2 a question; 3 a missed call; 4 an agenda item. Clients show three sections in this order, each only when not empty: "Needs an answer" (question, secret, prompt), "Missed calls", "To discuss".
+
+**Frames.** The snapshot carries `inbox: InboxItem[]`. `{ t: "inbox", items: InboxItem[] }` is broadcast whenever the list changes (the whole list; at most once per event-loop turn, compared as JSON with the last one sent). A client keeps the newest one. An older client ignores both.
+
+**Answering in place** uses the frames that already exist; the confirmation is the next `inbox` frame (and the `message` / `agent` frames as before):
+
+- question: `answer` (13, 13.1), `voice.message` with `questionId`;
+- secret: `secret.answer` (13.2);
+- prompt: open `prompt.link` in T3;
+- missed call: "Call back" = `call.start` for that agent; "Open chat" opens it (and marks it read);
+- agenda: "Done" = `agenda.done` (17.2); "Call" = `call.start` (the agent leads through its list, SHARED.md); "Open chat".
+
+**Counts.** `items.length` is the list's count. Its tone is "needs you" (amber) when any item is not `agenda`, otherwise quiet (grey). The page title keeps summing `attention` (section 13).
+
+### 18.2 "What I remember": an agent's memory in view
+
+Andrei: see what an agent will carry into its next context and correct or forget a line; tucked away in Settings, not on the agent page ("чтоб глаза не мозолило").
+
+**What is shown** (`server/memory.ts`, pure `parseMemory(indexMd, decisionsMd)`): the agent's `memory/index.md` and the end of `memory/decisions.md` (section 3, SHARED.md "Memory").
+
+```ts
+type MemoryItem = {
+  id: string;             // "m" + 12 hex: sha1 of the section key and the line text; stable while the line is unchanged
+  text: string;           // the line as written, list marker removed, continuation lines joined with a space
+  task?: string;          // tasks only: the slug before the first " · "
+  title?: string;         // tasks only: the part after it
+  state?: string;         // tasks only: the rest, " · "-joined
+  date?: string;          // decisions only: the leading "yyyy-MM-dd" or "yyyy-MM-dd HH:mm"
+  pending?: { action: "forget" | "correct"; text: string | null; at: string }; // Andrei asked to change it and the line is still there
+};
+type MemorySection = { key: "rules" | "tasks" | "now" | "other" | "decisions"; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] };
+type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null }; // updatedAt: newest mtime of the two files
+```
+
+- `index.md` is split at `## ` headings. "Standing rules" → `rules`, "Open tasks" → `tasks`, "Now" → `now` (matched case-insensitively); "Where the rest is" is left out; any other heading (an agent's "Facts") → `other` with its own title. The `# Index` title and text before the first `## ` are left out.
+- Items: a line starting with `- `, `* `, `+ ` or `1. ` starts one; indented lines after it continue it; a plain paragraph (a run of non-empty lines without a marker) is one item too. A line that is only `(none)`, `(empty)` or `-` is skipped. Inline Markdown is kept as text.
+- Tasks: when the text has a " · " and the part before it is a slug (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`), `task`, `title` and `state` are filled; otherwise only `text`.
+- `decisions.md`: its list items, the newest 10, newest first (the file is appended in time order), with `date` when the text starts with one; section key `decisions`, title "Recent decisions".
+- Section order: rules, tasks, the `other` sections in file order, now, decisions. Titles: "Standing rules", "Open tasks", the heading as written, "Now", "Recent decisions". Empty sections are sent with no items (clients show "Nothing here").
+- Identical lines in one section get `-2`, `-3` appended to the id.
+
+**Frames.**
+
+- Client → server `{ t: "memory.get", agentId: string | null }`: answer `{ t: "memory", memory: MemoryView }` to that socket at once (an unknown agent: `{ t: "memory", agentId, memory: null }`), and from then on send it again to that socket whenever the view changes (the files are checked on every supervisor poll, by mtime and size, only for agents someone watches; a fix changes it too). One watched agent per socket; `agentId: null` stops watching; closing the socket forgets it. No `clientId`, no ack.
+- Client → server `{ t: "memory.fix", clientId, agentId, itemId, action: "forget" | "correct", text? }`: Andrei's input, so it is acked like `send` (13.1, `ACKED_FRAMES`). Refused with the ack `error`: an unknown agent; an item id not in the current view ("This line has changed. Look again."); `correct` with an empty text, the same text, or over 1000 characters ("Write the corrected line, up to 1000 characters."); a line with a fix already pending for it gets it replaced (the newest wins).
+
+**What a fix does** (`Actions.memoryFix`):
+
+1. Stores it in `memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT)` and logs `memory-fix`.
+2. Posts a notice in the agent's chat: `Asked <Name> to forget: «<line, 120 characters>»` or `Asked <Name> to correct: «<old>» → «<new>»`.
+3. Queues to the agent, through the outbox like his text (source `andrei-memory`; it counts as his input: `last_andrei_at`, sleep mode off with `how: "memory"`):
+
+```
+[Andrei · memory · Tue 2026-12-02 15:10]
+He looked at what you remember (Crew's "What I remember") and asks you to forget this line of index.md, «Standing rules»:
+«<the line>»
+Take it out of your memory files, and out of anything that repeats it, and stop following it from now on. Then reply (silent). Only if forgetting it would break something he must know about, say so in one sentence instead.
+```
+
+or for `correct`: `… and corrected this line of decisions.md, «Recent decisions»:` / `«<old>»` / `It should say:` / `«<new>»` / `Change it in your memory files, and in anything that repeats it, and act on the corrected version from now on. Then reply (silent). …` (same last sentence).
+
+4. The item carries `pending` while its line is still in the file and the fix is under 24 hours old; when the view no longer has that id (the agent removed or rewrote the line), the fix gets `done_at` (event `memory-fix-done`). A fix older than 24 hours whose line is still there is dropped from the view (the agent did not act on it; Andrei can ask again).
+
+The agent learns the header from its rules (`agents/SHARED.md`, "Memory").
+
+**Where the clients show it.** Only under Settings, nowhere on the agent page:
+
+- Web: the settings menu (left panel footer, the phone list's gear) gets a last row "Agent memory" with a chevron; it opens a dialog "What I remember" (centered, max 640 px wide, full screen at phone width) with the agents as a segmented row (avatar and name; the selected chat's agent first selected) and the sections below it: section header with the count, each line as a row (tasks: title in bold, the state under it; decisions: the date in grey), and on hover (always on touch) two quiet buttons "Correct" and "Forget". "Correct" turns the row into a text field with Save and Cancel (Enter saves, Esc cancels); "Forget" asks inline "Forget this line? Forget · Cancel". A pending row is faded with "Forgetting… · asked 2 min ago" or "Correcting to «…» · asked …" and no buttons. Footer: "Updated <time>" from `updatedAt`. Sending uses the outbox like every acked frame; a refused ack shows its error under the row.
+- iPhone: Settings gets a section "Agents" with a row "Agent memory" → a list of the agents (avatar, name) → the memory page of one agent: an inset grouped list with the same sections; swipe left on a row: Forget (destructive, confirmed) and Correct (opens a sheet with the line in a text field, Save); a long press offers the same two; pending rows are faded with the same texts. Pull to refresh sends `memory.get` again.
