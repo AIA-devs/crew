@@ -81,7 +81,7 @@ public struct AgentStatusLine: Hashable, Sendable {
         if let call, call.agentId == agent.id {
             if call.status == .active { return AgentStatusLine(tone: .work, text: "In a call") }
             if call.status == .ringing {
-                return AgentStatusLine(tone: .work, text: call.direction == .incoming ? "Calling you" : "Ringing…")
+                return AgentStatusLine(tone: .work, text: call.direction == .outgoing ? "Calling you" : "Ringing…")
             }
         }
         let subs = agent.subagents.filter { $0.state == .active || $0.state == .queued }.count
