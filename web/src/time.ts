@@ -71,3 +71,10 @@ export function listTime(iso: string | null | undefined, now: number): string {
   if (diff < 7) return d.toLocaleDateString("en-US", { weekday: "short" });
   return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
 }
+
+export function ageLabel(iso: string | null | undefined, now: number): string {
+  const short = relativeShort(iso, now);
+  if (!short) return "";
+  if (short === "now") return "just now";
+  return /\d (min|h)$/.test(short) ? `${short} ago` : `since ${short}`;
+}

@@ -5,14 +5,16 @@ import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { clock, duration, listTime } from "../time.ts";
-import type { AgentView, Message, SleepState } from "../types.ts";
+import type { AgentView, InboxItem, Message, SleepState } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
-import { agentDot, attentionOf, cls, count, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
+import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
+import { InboxGlyph } from "./Inbox.tsx";
+import { openMemory } from "./Memory.tsx";
 import { RateSample } from "./VoicePicker.tsx";
-import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, PhoneIcon, PinIcon, PinOffIcon, SettingsIcon, SunIcon } from "./icons.tsx";
+import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
 
@@ -552,11 +554,70 @@ export function SettingsButton({ className, agentId = null }: { className?: stri
               </div>
             </div>
             <SpeechSpeed agentId={agentId} />
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => {
+                setOpen(false);
+                openMemory(agentId, button.current);
+              }}
+            >
+              <NotebookIcon size={14} strokeWidth={2.2} />
+              <span className="settings-link-label">Agent memory</span>
+              <ChevronRightIcon size={16} strokeWidth={2} />
+            </button>
           </div>,
           document.body
         )}
     </div>
   );
+}
+
+function inboxCountLabel(n: number): string {
+  return n === 1 ? "1 item waits for you" : `${n} items wait for you`;
+}
+
+function InboxRow({ items, selected, rail, onOpen }: { items: InboxItem[]; selected: boolean; rail: boolean; onOpen: () => void }) {
+  const tone = inboxTone(items);
+  const summary = inboxSummary(items);
+  const label = items.length > 0 ? inboxCountLabel(items.length) : "Nothing waits for you";
+  return (
+    <div className="inbox-slot">
+      <button
+        type="button"
+        className={cls("inbox-row", selected && "is-selected")}
+        onClick={onOpen}
+        aria-current={selected ? "page" : undefined}
+        aria-label={rail ? `Waiting for you, ${label}` : undefined}
+        title={rail ? "Waiting for you" : undefined}
+        data-tone={tone}
+      >
+        <span className="contact-avatar">
+          <InboxGlyph size={44} />
+        </span>
+        <span className="contact-main">
+          <span className="contact-top">
+            <span className="contact-name">Waiting for you</span>
+          </span>
+          <span className="contact-bottom">
+            <span className="contact-preview">
+              <span className="contact-preview-text">{summary}</span>
+            </span>
+          </span>
+        </span>
+        <span className="counter-slot">
+          <Counter value={items.length} tone={tone} label={label} />
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function phoneWaitingText(items: InboxItem[]): string {
+  const n = items.length;
+  if (items.every((i) => i.kind === "question")) return count(n, "open question");
+  if (items.every((i) => i.kind === "agenda")) return `${n} to discuss`;
+  return `${n} waiting for you`;
 }
 
 export function Sidebar({
@@ -570,7 +631,10 @@ export function Sidebar({
   conn,
   sleep,
   mode,
+  inbox,
+  inboxSelected,
   onSelect,
+  onInbox,
   now
 }: {
   agents: AgentView[];
@@ -583,7 +647,10 @@ export function Sidebar({
   conn: ConnState;
   sleep: SleepState;
   mode: LeftPanel | "phone";
+  inbox: InboxItem[] | null;
+  inboxSelected: boolean;
   onSelect: (id: string) => void;
+  onInbox: () => void;
   now: number;
 }) {
   const phone = mode === "phone";
@@ -636,13 +703,22 @@ export function Sidebar({
         <h1 className="phone-title">
           <CrewLogo kind="lockup" height={34} />
         </h1>
-        {waiting > 0 && firstWaiting && (
-          <button type="button" className="waiting-row" onClick={() => onSelect(firstWaiting.id)}>
-            <span className="waiting-dot" aria-hidden="true" />
-            <span className="waiting-text">{onlyQuestions ? count(waiting, "open question") : `${waiting} waiting for you`}</span>
-            <ChevronRightIcon size={18} strokeWidth={2.2} />
-          </button>
-        )}
+        {inbox
+          ? inbox.length > 0 && (
+              <button type="button" className={cls("waiting-row", inboxTone(inbox) === "quiet" && "is-quiet")} onClick={onInbox}>
+                <span className="waiting-dot" aria-hidden="true" />
+                <span className="waiting-text">{phoneWaitingText(inbox)}</span>
+                <ChevronRightIcon size={18} strokeWidth={2.2} />
+              </button>
+            )
+          : waiting > 0 &&
+            firstWaiting && (
+              <button type="button" className="waiting-row" onClick={() => onSelect(firstWaiting.id)}>
+                <span className="waiting-dot" aria-hidden="true" />
+                <span className="waiting-text">{onlyQuestions ? count(waiting, "open question") : `${waiting} waiting for you`}</span>
+                <ChevronRightIcon size={18} strokeWidth={2.2} />
+              </button>
+            )}
         {list}
       </aside>
     );
@@ -657,6 +733,7 @@ export function Sidebar({
             <CrewLogo kind="mark" height={30} className="brand-mark" />
           </span>
         </header>
+        {inbox && <InboxRow items={inbox} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}
         <footer className="sidebar-foot">
           <SleepPill sleep={sleep} icon={rail} />

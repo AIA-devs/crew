@@ -1,10 +1,10 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import type { AgentView, Attachment, CallBody, CallView, ClientFrame, InboxItem, MemoryAction, MemoryView, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
-export type OutKind = "text" | "voice" | "answer" | "call" | "calltext";
+export type OutKind = "text" | "voice" | "answer" | "call" | "calltext" | "memory";
 
 export type Outgoing = {
   clientId: string;
@@ -14,6 +14,7 @@ export type Outgoing = {
   questionId: string | null;
   replyTo?: ReplyRef | null;
   attachments?: Attachment[];
+  memory?: { itemId: string; action: MemoryAction };
   createdAt: string;
   sentAt: number | null;
   ackedAt: number | null;
@@ -33,6 +34,8 @@ export type State = {
   phases: Record<string, Phase>;
   banner: { level: "info" | "error"; text: string } | null;
   outbox: Outgoing[];
+  inbox: InboxItem[] | null;
+  memories: Record<string, MemoryView | null>;
 };
 
 type AudioHeader = { callId: string; seq: number; mime: string; kind?: string };
@@ -168,6 +171,28 @@ function restore(): { item: Outgoing; payload: Payload }[] {
   return out.sort((a, b) => a.item.createdAt.localeCompare(b.item.createdAt));
 }
 
+function inboxOf(value: unknown): InboxItem[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((i): i is InboxItem => !!i && typeof i.id === "string" && typeof i.agentId === "string" && typeof i.kind === "string");
+}
+
+export function memoryItemOf(view: MemoryView | null | undefined, itemId: string) {
+  for (const section of view?.sections ?? []) {
+    const item = section.items.find((i) => i.id === itemId);
+    if (item) return item;
+  }
+  return null;
+}
+
+function memorySettled(item: Outgoing, view: MemoryView | null | undefined): boolean {
+  if (!item.memory || !view || view.agentId !== item.agentId) return false;
+  const line = memoryItemOf(view, item.memory.itemId);
+  if (!line) return true;
+  const p = line.pending;
+  if (!p || p.action !== item.memory.action) return false;
+  return item.memory.action === "forget" || (p.text ?? "") === item.text;
+}
+
 function settledBy(item: Outgoing, m: Message): boolean {
   if (m.agentId !== item.agentId) return false;
   const body = m.body ?? {};
@@ -195,7 +220,9 @@ export class CrewClient {
     calls: {},
     phases: {},
     banner: null,
-    outbox: []
+    outbox: [],
+    inbox: null,
+    memories: {}
   };
   private listeners = new Set<() => void>();
   private handlers: { [K in keyof Handlers]: Set<Handlers[K]> } = {
@@ -215,6 +242,7 @@ export class CrewClient {
   private retryAt = 0;
   private callActive = false;
   private presence: { visible: boolean; agentId: string | null } | null = null;
+  private memoryWatch: string | null = null;
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
@@ -319,6 +347,7 @@ export class CrewClient {
       this.set({ conn: "open" });
       this.resendAll();
       if (this.presence) this.rawSend({ t: "presence", ...this.presence });
+      if (this.memoryWatch) this.rawSend({ t: "memory.get", agentId: this.memoryWatch });
       this.emit("open");
     };
     ws.onmessage = (ev) => {
@@ -487,6 +516,33 @@ export class CrewClient {
     return item.clientId;
   }
 
+  watchMemory(agentId: string | null): void {
+    if (this.memoryWatch === agentId) return;
+    this.memoryWatch = agentId;
+    this.rawSend({ t: "memory.get", agentId });
+  }
+
+  fixMemory(agentId: string, itemId: string, action: MemoryAction, text = ""): string {
+    this.dropFailedMemory(agentId, itemId);
+    const item: Outgoing = { ...this.makeItem("memory", agentId, action === "correct" ? text : "", null), memory: { itemId, action } };
+    const frame: ClientFrame = action === "correct" ? { t: "memory.fix", clientId: item.clientId, agentId, itemId, action, text } : { t: "memory.fix", clientId: item.clientId, agentId, itemId, action };
+    this.add(item, { frame }, true);
+    return item.clientId;
+  }
+
+  dropFailedMemory(agentId?: string, itemId?: string): void {
+    const ids = new Set(
+      this.state.outbox.filter((o) => o.kind === "memory" && o.failed && (agentId === undefined || o.agentId === agentId) && (itemId === undefined || o.memory?.itemId === itemId)).map((o) => o.clientId)
+    );
+    if (ids.size) this.patchItems(ids, () => null);
+  }
+
+  private settleMemory(agentId: string): void {
+    const view = this.state.memories[agentId];
+    const ids = new Set(this.state.outbox.filter((o) => o.kind === "memory" && o.agentId === agentId && o.ackedAt !== null && memorySettled(o, view)).map((o) => o.clientId));
+    if (ids.size) this.patchItems(ids, () => null);
+  }
+
   private dropFailedAnswers(questionId: string): void {
     const ids = new Set(this.state.outbox.filter((o) => o.questionId === questionId && o.failed).map((o) => o.clientId));
     if (ids.size) this.patchItems(ids, () => null);
@@ -605,7 +661,7 @@ export class CrewClient {
         if (!o.failed && o.sentAt !== null && now - o.sentAt > ACK_TIMEOUT) failing.add(o.clientId);
         continue;
       }
-      const ttl = o.kind === "answer" || o.questionId ? ACKED_ANSWER_TTL : ACKED_MESSAGE_TTL;
+      const ttl = o.kind === "answer" || o.kind === "memory" || o.questionId ? ACKED_ANSWER_TTL : ACKED_MESSAGE_TTL;
       if (now - o.ackedAt > ttl) drop.add(o.clientId);
     }
     if (failing.size) this.patchItems(failing, (o) => ({ ...o, failed: true }));
@@ -617,10 +673,12 @@ export class CrewClient {
     if (item && item.kind === "calltext") {
       this.patchItems(new Set([clientId]), () => null);
     } else if (item && error && item.kind !== "call") {
+      if (item.kind === "memory") unstore(clientId);
       this.patchItems(new Set([clientId]), (o) => ({ ...o, failed: true, error, ackedAt: null }));
     } else if (item) {
       const answered = !!item.questionId && this.isAnswered(item.agentId, item.questionId);
-      if (item.kind === "call" || answered) this.patchItems(new Set([clientId]), () => null);
+      const fixed = item.kind === "memory" && memorySettled(item, this.state.memories[item.agentId]);
+      if (item.kind === "call" || answered || fixed) this.patchItems(new Set([clientId]), () => null);
       else {
         unstore(clientId);
         this.patchItems(new Set([clientId]), (o) => ({ ...o, ackedAt: Date.now(), failed: false }));
@@ -649,8 +707,21 @@ export class CrewClient {
   private handle(frame: ServerFrame): void {
     switch (frame.t) {
       case "snapshot":
-        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep));
+        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox));
         return;
+      case "inbox": {
+        const inbox = inboxOf(frame.items);
+        if (inbox) this.set({ inbox });
+        return;
+      }
+      case "memory": {
+        const agentId = frame.memory && typeof frame.memory.agentId === "string" ? frame.memory.agentId : typeof frame.agentId === "string" ? frame.agentId : null;
+        if (!agentId) return;
+        const view = frame.memory && Array.isArray(frame.memory.sections) ? frame.memory : null;
+        this.set({ memories: { ...this.state.memories, [agentId]: view } });
+        this.settleMemory(agentId);
+        return;
+      }
       case "sleep":
         this.set({ sleep: sleepOf(frame.sleep) });
         return;
@@ -705,7 +776,7 @@ export class CrewClient {
     }
   }
 
-  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState): void {
+  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState, inbox: InboxItem[] | null): void {
     const msgs: Record<string, Message[]> = {};
     const calls: Record<string, CallView> = {};
     for (const [agentId, list] of Object.entries(messages)) {
@@ -721,7 +792,7 @@ export class CrewClient {
     const known = new Set<number>();
     for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
     const prevCalls = this.state.calls;
-    this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases: {}, speechRate, sleep });
+    this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases: {}, speechRate, sleep, inbox });
     const all = Object.values(msgs).flat();
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
     for (const c of Object.values(calls)) {

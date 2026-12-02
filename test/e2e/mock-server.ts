@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, normalize, sep } from "node:path";
@@ -36,6 +36,13 @@ type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutra
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
+type InboxItem = { id: string; agentId: string; kind: "question" | "secret" | "prompt" | "missed-call" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string } };
+type Prompt = { id: string; agentId: string; text: string; kind: string; link: string; at: string };
+type MemoryKey = "rules" | "tasks" | "now" | "other" | "decisions";
+type MemoryFix = { action: "forget" | "correct"; text: string | null; at: string };
+type MemoryItem = { id: string; text: string; task?: string; title?: string; state?: string; date?: string; pending?: MemoryFix };
+type MemoryLines = { key: MemoryKey; title: string; file: "index.md" | "decisions.md"; lines: string[] };
+type MemoryView = { agentId: string; sections: { key: MemoryKey; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] }[]; updatedAt: string | null };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "..", "..", "web", "dist");
@@ -105,7 +112,7 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false };
+const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
 let ignored: Frame[] = [];
@@ -122,6 +129,14 @@ let uploads: { agentId: string; name: string; mime: string; size: number }[] = [
 let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
+let prompts: Prompt[] = [];
+let promptSeq = 0;
+let lastInbox = "";
+let inboxQueued = false;
+let memory = new Map<string, { sections: MemoryLines[]; updatedAt: string | null }>();
+let memoryFixes = new Map<string, MemoryFix>();
+let heldFixes: (() => void)[] = [];
+const watchers = new Map<WebSocket, string>();
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -163,6 +178,11 @@ function reset(): void {
   for (const release of heldUploads.splice(0)) release();
   sleep = null;
   agendaSeq = 0;
+  prompts = [];
+  promptSeq = 0;
+  memory = seedMemory();
+  memoryFixes = new Map();
+  heldFixes = [];
   messages = [];
   calls = new Map();
   frames = [];
@@ -301,6 +321,176 @@ function reset(): void {
 
   for (const a of agents) a.lastMessageAt = lastMessageAt(a.id);
   for (const a of agents) a.readMessageId = markFor(a.id, a.unread);
+  lastInbox = JSON.stringify(inboxItems());
+}
+
+function seedMemory(): Map<string, { sections: MemoryLines[]; updatedAt: string | null }> {
+  const sections = (rules: string[], tasks: string[], other: [string, string[]][], now: string[], decisions: string[]): MemoryLines[] => [
+    { key: "rules", title: "Standing rules", file: "index.md", lines: rules },
+    { key: "tasks", title: "Open tasks", file: "index.md", lines: tasks },
+    ...other.map(([title, lines]) => ({ key: "other" as const, title, file: "index.md" as const, lines })),
+    { key: "now", title: "Now", file: "index.md", lines: now },
+    { key: "decisions", title: "Recent decisions", file: "decisions.md", lines: decisions }
+  ];
+  return new Map([
+    [
+      "rvn",
+      {
+        updatedAt: ago(38),
+        sections: sections(
+          [
+            "Answer Andrei in Russian: short, the most important thing first.",
+            "Never push to main in client repositories; open a branch and ask.",
+            "Accounting exports go out only after Andrei's OK."
+          ],
+          [
+            "reports-migration · Move the reports to the new API · tests green, waits for the release decision (q2)",
+            "invoice-214 · Reply to the client about invoice 214 · draft in the mailbox, sending is Andrei's",
+            "access-audit · Contractor access review · report sent, one account still to revoke (q3)",
+            "reports-reconcile · Reconcile the export with accounting · queued after the migration"
+          ],
+          [
+            [
+              "Facts",
+              [
+                "Accounting closes the month on the 5th; exports must be ready by the 3rd.",
+                "Staging database reports-staging is read-only for sub-agents.",
+                "Andrei prefers a call for anything that needs a decision within the hour."
+              ]
+            ]
+          ],
+          ["2026-12-02 11:40: waiting for Andrei on the release time of the new export and on the contractor access."],
+          [
+            "2026-12-02 11:40 Keep the old export for a week as a fallback after the release.",
+            "2026-12-01 Round VAT per line, as the new API does.",
+            "2026-11-28 The reports migration runs in its own branch with a sub-agent.",
+            "2026-11-27 Client letters: polite tone, no discounts without Andrei."
+          ]
+        )
+      }
+    ],
+    [
+      "heartbit",
+      {
+        updatedAt: ago(70),
+        sections: sections(
+          ["Andrei tests builds on his own iPhone; never ask him to install TestFlight betas at night.", "Design decisions go to Andrei as one question with screenshots."],
+          ["onboarding · Goal picker onboarding screen · empty and network error states left", "ios-push · Push notifications on iOS · blocked: no signing profile, needs Andrei's Apple account"],
+          [["Facts", ["Bundle id app.heartbit; the team is the free Personal Team for now."]]],
+          ["Building the empty state of the goal picker."],
+          ["2026-12-01 Onboarding asks for at most three goals.", "2026-11-30 Pushes wait until the paid Apple account is set up."]
+        )
+      }
+    ],
+    [
+      "recapp",
+      {
+        updatedAt: ago(26 * 60),
+        sections: sections(["Keep the demo video under two minutes."], [], [], [], ["2026-11-29 Demo recorded on the staging build."])
+      }
+    ],
+    ["life", { updatedAt: null, sections: sections([], [], [], [], []) }]
+  ]);
+}
+
+const SLUG = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const DATED = /^(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)\s+(.+)$/;
+
+function memoryItem(key: MemoryKey, line: string, taken: Set<string>): MemoryItem {
+  const base = `m${createHash("sha1").update(`${key}\n${line}`).digest("hex").slice(0, 12)}`;
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  taken.add(id);
+  const item: MemoryItem = { id, text: line };
+  if (key === "tasks") {
+    const [task, title, ...rest] = line.split(" · ");
+    if (title !== undefined && SLUG.test(task)) Object.assign(item, { task, title, ...(rest.length ? { state: rest.join(" · ") } : {}) });
+  }
+  if (key === "decisions") {
+    const m = DATED.exec(line);
+    if (m) Object.assign(item, { date: m[1], text: m[2] });
+  }
+  return item;
+}
+
+function memoryView(agentId: string): MemoryView | null {
+  const mem = memory.get(agentId);
+  if (!mem) return null;
+  return {
+    agentId,
+    updatedAt: mem.updatedAt,
+    sections: mem.sections.map((s) => {
+      const taken = new Set<string>();
+      const items = s.lines.map((line) => memoryItem(s.key, line, taken));
+      for (const item of items) {
+        const fix = memoryFixes.get(`${agentId}:${item.id}`);
+        if (fix) item.pending = fix;
+      }
+      return { key: s.key, title: s.title, file: s.file, items };
+    })
+  };
+}
+
+function findMemoryLine(agentId: string, itemId: string): { section: MemoryLines; index: number; item: MemoryItem } | null {
+  const mem = memory.get(agentId);
+  for (const section of mem?.sections ?? []) {
+    const taken = new Set<string>();
+    for (let index = 0; index < section.lines.length; index++) {
+      const item = memoryItem(section.key, section.lines[index], taken);
+      if (item.id === itemId) return { section, index, item };
+    }
+  }
+  return null;
+}
+
+function pushMemory(agentId: string): void {
+  const view = memoryView(agentId);
+  for (const [ws, watched] of watchers) if (watched === agentId) send(ws, { t: "memory", memory: view });
+}
+
+function applyFix(agentId: string, itemId: string): void {
+  const key = `${agentId}:${itemId}`;
+  const fix = memoryFixes.get(key);
+  const found = findMemoryLine(agentId, itemId);
+  memoryFixes.delete(key);
+  const mem = memory.get(agentId);
+  if (!fix || !found || !mem) return;
+  if (fix.action === "forget") found.section.lines.splice(found.index, 1);
+  else found.section.lines[found.index] = found.item.date ? `${found.item.date} ${fix.text}` : String(fix.text);
+  mem.updatedAt = new Date().toISOString();
+  pushMemory(agentId);
+}
+
+function rank(item: InboxItem): number {
+  if (item.kind === "question") return item.urgent ? 0 : 2;
+  if (item.kind === "secret" || item.kind === "prompt") return 1;
+  return item.kind === "missed-call" ? 3 : 4;
+}
+
+function inboxItems(): InboxItem[] {
+  const out: InboxItem[] = [];
+  for (const m of messages) {
+    if (m.role !== "agent") continue;
+    if (m.kind === "question" && m.body?.status === "open") out.push({ id: `q${m.id}`, agentId: m.agentId, kind: "question", urgent: m.body?.urgent === true, at: m.createdAt, message: m });
+    else if (m.kind === "secret" && m.body?.status === "pending") out.push({ id: `s${m.id}`, agentId: m.agentId, kind: "secret", urgent: false, at: m.createdAt, message: m });
+    else if (m.kind === "call" && m.body?.status === "missed" && m.id > (agentById(m.agentId)?.readMessageId ?? 0)) out.push({ id: `c${m.id}`, agentId: m.agentId, kind: "missed-call", urgent: false, at: m.createdAt, message: m });
+  }
+  for (const p of prompts) out.push({ id: p.id, agentId: p.agentId, kind: "prompt", urgent: false, at: p.at, prompt: { text: p.text, kind: p.kind, link: p.link } });
+  for (const a of agents) for (const item of a.agenda) out.push({ id: item.id, agentId: a.id, kind: "agenda", urgent: false, at: item.createdAt, agenda: item });
+  return out.sort((x, y) => rank(x) - rank(y) || (x.at < y.at ? -1 : x.at > y.at ? 1 : 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+}
+
+function scheduleInbox(): void {
+  if (inboxQueued) return;
+  inboxQueued = true;
+  setImmediate(() => {
+    inboxQueued = false;
+    const items = inboxItems();
+    const json = JSON.stringify(items);
+    if (json === lastInbox) return;
+    lastInbox = json;
+    for (const ws of clients) send(ws, { t: "inbox", items });
+  });
 }
 
 function countsUnread(m: Message): boolean {
@@ -370,12 +560,13 @@ function send(ws: WebSocket, frame: object): void {
 
 function broadcast(frame: object): void {
   for (const ws of clients) send(ws, frame);
+  scheduleInbox();
 }
 
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep };
+  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems() };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -535,7 +726,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
     ack(ws, clientId, accepted.get(clientId) ?? null);
     return;
   }
-  if (clientId && config.rejectNext && ["send", "answer", "voice.message"].includes(frame.t)) {
+  if (clientId && config.rejectNext && ["send", "answer", "voice.message", "memory.fix"].includes(frame.t)) {
     rejected.set(clientId, config.rejectNext);
     config.rejectNext = "";
     ack(ws, clientId);
@@ -650,6 +841,44 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "pong":
       return;
+    case "memory.get": {
+      if (frame.agentId === null) {
+        watchers.delete(ws);
+        return;
+      }
+      const view = memoryView(agentId);
+      if (!view) {
+        watchers.delete(ws);
+        send(ws, { t: "memory", agentId, memory: null });
+        return;
+      }
+      watchers.set(ws, agentId);
+      send(ws, { t: "memory", memory: view });
+      return;
+    }
+    case "memory.fix": {
+      const itemId = String(frame.itemId ?? "");
+      const action = frame.action === "forget" || frame.action === "correct" ? frame.action : null;
+      const text = typeof frame.text === "string" ? frame.text.replace(/\s+/g, " ").trim() : "";
+      const found = agentById(agentId) && action ? findMemoryLine(agentId, itemId) : null;
+      const refuse = !agentById(agentId) || !action ? "No such agent." : !found ? "This line has changed. Look again." : action === "correct" && (!text || text === found.item.text || text.length > 1000) ? "Write the corrected line, up to 1000 characters." : "";
+      if (refuse) {
+        if (clientId) {
+          rejected.set(clientId, refuse);
+          ack(ws, clientId);
+        }
+        return;
+      }
+      if (clientId) ack(ws, clientId);
+      memoryFixes.set(`${agentId}:${itemId}`, { action: action as MemoryFix["action"], text: action === "correct" ? text : null, at: new Date().toISOString() });
+      const name = agentById(agentId)?.name ?? agentId;
+      post(agentId, "system", "notice", { text: action === "forget" ? `Asked ${name} to forget: «${found!.item.text.slice(0, 120)}»` : `Asked ${name} to correct: «${found!.item.text.slice(0, 120)}» → «${text.slice(0, 120)}»` });
+      pushMemory(agentId);
+      const apply = () => applyFix(agentId, itemId);
+      if (config.memoryHold) heldFixes.push(apply);
+      else later(config.memoryApplyMs, apply);
+      return;
+    }
     case "secret.answer":
       answerSecret(frame, ws);
       return;
@@ -779,6 +1008,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/reset":
       reset();
       for (const ws of clients) send(ws, snapshot());
+      for (const agentId of new Set(watchers.values())) pushMemory(agentId);
       return json(res, 200, { ok: true });
     case "/__mock/config":
       config = { ...config, ...body };
@@ -854,12 +1084,44 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       const agentId = String(body.agentId);
       const name = agentById(agentId)?.name ?? agentId;
       t3Pending.set(agentId, (t3Pending.get(agentId) ?? 0) + 1);
-      const m = post(agentId, "system", "notice", {
-        text: body.text ?? `${name} is waiting in T3: a question`,
-        t3Request: { kind: body.kind ?? "user_input", link: body.link ?? `${T3}/${agentId}-main` }
-      });
+      const text = String(body.text ?? `${name} is waiting in T3: a question`);
+      const kind = String(body.kind ?? "user_input");
+      const link = String(body.link ?? `${T3}/${agentId}-main`);
+      const m = post(agentId, "system", "notice", { text, t3Request: { kind, link } });
+      prompts.push({ id: `p${++promptSeq}`, agentId, text, kind, link, at: m.createdAt });
       refresh(agentId);
-      return json(res, 200, m);
+      return json(res, 200, { ...m, promptId: `p${promptSeq}` });
+    }
+    case "/__mock/end-prompt": {
+      const p = prompts.find((x) => x.id === String(body.id));
+      if (!p) return json(res, 404, { error: "no prompt" });
+      prompts = prompts.filter((x) => x !== p);
+      t3Pending.set(p.agentId, Math.max(0, (t3Pending.get(p.agentId) ?? 0) - 1));
+      refresh(p.agentId);
+      scheduleInbox();
+      return json(res, 200, { ok: true });
+    }
+    case "/__mock/inbox-clear": {
+      for (const m of messages) {
+        if (m.kind === "question" && m.body?.status === "open") answerQuestion(m, "Да");
+        else if (m.kind === "secret" && m.body?.status === "pending") setSecret(m, "cancelled");
+      }
+      prompts = [];
+      t3Pending = new Map();
+      missedUnseen = new Map();
+      for (const a of agents) {
+        updateAgent(a.id, { agenda: [], unread: 0, readMessageId: lastId(a.id) });
+        refresh(a.id);
+      }
+      return json(res, 200, { ok: true });
+    }
+    case "/__mock/memory-apply":
+      config.memoryHold = false;
+      for (const apply of heldFixes.splice(0)) apply();
+      return json(res, 200, { ok: true });
+    case "/__mock/memory": {
+      const agentId = String(body.agentId);
+      return json(res, 200, memoryView(agentId));
     }
     case "/__mock/secret": {
       const agentId = String(body.agentId);
@@ -1088,8 +1350,12 @@ server.on("upgrade", (req, socket, head) => {
     ws.on("close", () => {
       clearInterval(ping);
       clients.delete(ws);
+      watchers.delete(ws);
     });
-    ws.on("error", () => clients.delete(ws));
+    ws.on("error", () => {
+      clients.delete(ws);
+      watchers.delete(ws);
+    });
   });
 });
 

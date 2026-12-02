@@ -131,8 +131,41 @@ export type Message = {
 
 export type Phase = "listening" | "thinking" | "speaking";
 
+export type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "agenda";
+
+export type InboxItem = {
+  id: string;
+  agentId: string;
+  kind: InboxKind;
+  urgent: boolean;
+  at: string;
+  message?: Message;
+  agenda?: AgendaItem;
+  prompt?: { text: string; kind: string; link: string };
+};
+
+export type MemoryAction = "forget" | "correct";
+
+export type MemoryItem = {
+  id: string;
+  text: string;
+  task?: string;
+  title?: string;
+  state?: string;
+  date?: string;
+  pending?: { action: MemoryAction; text: string | null; at: string };
+};
+
+export type MemorySectionKey = "rules" | "tasks" | "now" | "other" | "decisions";
+
+export type MemorySection = { key: MemorySectionKey; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] };
+
+export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
+
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[] }
+  | { t: "inbox"; items: InboxItem[] }
+  | { t: "memory"; memory: MemoryView | null; agentId?: string }
   | { t: "sleep"; sleep: SleepState }
   | { t: "voices"; voices: VoiceView[] }
   | { t: "settings"; speechRate: number }
@@ -173,4 +206,6 @@ export type ClientFrame =
   | { t: "agenda.done"; agentId: string; itemId: string }
   | { t: "agent.pin"; agentId: string; pinned: boolean }
   | { t: "sleep.set"; on: boolean }
+  | { t: "memory.get"; agentId: string | null }
+  | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
   | { t: "pong" };

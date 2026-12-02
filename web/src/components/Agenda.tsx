@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { client } from "../client.ts";
-import { relativeShort } from "../time.ts";
+import { ageLabel } from "../time.ts";
 import { toast } from "../toast.ts";
 import type { AgendaItem, AgentView } from "../types.ts";
 import { cls } from "../util.ts";
@@ -10,27 +10,20 @@ const CONFIRM_MS = 6000;
 const LEAVE_MS = 220;
 const NONE: AgendaItem[] = [];
 
-type Row = { item: AgendaItem; leaving: boolean };
+export type Row<T> = { item: T; leaving: boolean };
 
 export function agendaCount(agent: AgentView): number {
   return agent.agenda?.length ?? 0;
 }
 
-function ageOf(iso: string, now: number): string {
-  const short = relativeShort(iso, now);
-  if (!short) return "";
-  if (short === "now") return "just now";
-  return /\d (min|h)$/.test(short) ? `${short} ago` : `since ${short}`;
-}
-
-function useRows(items: AgendaItem[]): Row[] {
-  const [rows, setRows] = useState<Row[]>(() => items.map((item) => ({ item, leaving: false })));
+export function useLeavingRows<T extends { id: string }>(items: T[]): Row<T>[] {
+  const [rows, setRows] = useState<Row<T>[]>(() => items.map((item) => ({ item, leaving: false })));
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => {
     const ids = new Set(items.map((i) => i.id));
     let gone: string[] = [];
     setRows((prev) => {
-      const next: Row[] = items.map((item) => ({ item, leaving: false }));
+      const next: Row<T>[] = items.map((item) => ({ item, leaving: false }));
       prev.forEach((r, i) => {
         if (ids.has(r.item.id)) return;
         if (!r.leaving) gone.push(r.item.id);
@@ -50,17 +43,17 @@ function useRows(items: AgendaItem[]): Row[] {
   return rows;
 }
 
-function usePending(agent: AgentView) {
+export function useDonePending(openIds: string[]) {
   const [pending, setPending] = useState<Set<string>>(() => new Set());
-  const items = agent.agenda ?? NONE;
+  const key = openIds.join(" ");
   useEffect(() => {
     setPending((prev) => {
       if (prev.size === 0) return prev;
-      const open = new Set(items.map((i) => i.id));
+      const open = new Set(openIds);
       const next = new Set([...prev].filter((id) => open.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [items]);
+  }, [key]);
   useEffect(() => {
     if (pending.size === 0) return;
     const t = setTimeout(() => {
@@ -69,20 +62,27 @@ function usePending(agent: AgentView) {
     }, CONFIRM_MS);
     return () => clearTimeout(t);
   }, [pending]);
-  const remove = (itemId: string) => {
-    if (pending.has(itemId)) return;
-    if (!client.agendaDone(agent.id, itemId)) {
+  const mark = (id: string, send: () => boolean) => {
+    if (pending.has(id)) return;
+    if (!send()) {
       toast("No connection to the server");
       return;
     }
-    setPending((prev) => new Set(prev).add(itemId));
+    setPending((prev) => new Set(prev).add(id));
   };
+  return { pending, mark };
+}
+
+function usePending(agent: AgentView) {
+  const items = agent.agenda ?? NONE;
+  const { pending, mark } = useDonePending(items.map((i) => i.id));
+  const remove = (itemId: string) => mark(itemId, () => client.agendaDone(agent.id, itemId));
   return { pending, remove };
 }
 
 export function Agenda({ agent, now, phone, flash = 0 }: { agent: AgentView; now: number; phone: boolean; flash?: number }) {
   const items = agent.agenda ?? NONE;
-  const rows = useRows(items);
+  const rows = useLeavingRows(items);
   const { pending, remove } = usePending(agent);
   const [flashing, setFlashing] = useState(false);
   useEffect(() => {
@@ -102,7 +102,7 @@ export function Agenda({ agent, now, phone, flash = 0 }: { agent: AgentView; now
           <li key={item.id} className={cls("agenda-item", busy && "is-pending", leaving && "is-leaving")} data-item={item.id}>
             <div className="agenda-main">
               <p className="agenda-text">{item.text}</p>
-              <span className="agenda-age">{ageOf(item.createdAt, now)}</span>
+              <span className="agenda-age">{ageLabel(item.createdAt, now)}</span>
             </div>
             <button
               type="button"

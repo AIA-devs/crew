@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView, Message, SecretBody, SleepState, SubView } from "./types.ts";
+import type { AgentStatus, AgentView, InboxItem, InboxKind, Message, SecretBody, SleepState, SubView } from "./types.ts";
 
 export function cls(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -178,4 +178,20 @@ export function sleepOf(value: unknown): SleepState {
   const v = value as { since?: unknown; by?: unknown };
   if (typeof v.since !== "string") return null;
   return { since: v.since, by: typeof v.by === "string" ? v.by : null };
+}
+
+export function inboxSummary(items: InboxItem[]): string {
+  if (items.length === 0) return "Nothing waits for you";
+  const n = (kind: InboxKind) => items.filter((i) => i.kind === kind).length;
+  const parts: string[] = [];
+  if (n("question")) parts.push(count(n("question"), "question"));
+  if (n("secret")) parts.push(count(n("secret"), "secret"));
+  if (n("prompt")) parts.push(count(n("prompt"), "prompt in T3", "prompts in T3"));
+  if (n("missed-call")) parts.push(count(n("missed-call"), "missed call"));
+  if (n("agenda")) parts.push(`${n("agenda")} to discuss`);
+  return parts.join(" · ");
+}
+
+export function inboxTone(items: InboxItem[]): "wait" | "quiet" {
+  return items.some((i) => i.kind !== "agenda") ? "wait" : "quiet";
 }
