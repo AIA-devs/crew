@@ -82,6 +82,7 @@ struct SettingsView: View {
             callsSection
             notificationsSection
             appearanceSection
+            agentsSection
             if !serverFirst {
                 serverSection
             }
@@ -189,6 +190,24 @@ struct SettingsView: View {
             CrewSectionHeader(title: "Appearance")
         } footer: {
             Text("Text follows the iPhone’s text size.")
+                .font(.crew(.footnote))
+                .foregroundStyle(Palette.text2)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var agentsSection: some View {
+        Section {
+            NavigationLink {
+                AgentMemoryListView()
+            } label: {
+                SettingsIconLabel(title: "Agent memory", systemImage: "brain.head.profile", color: Palette.actMemory)
+            }
+            .disabled(model.serverURL == nil)
+        } header: {
+            CrewSectionHeader(title: "Agents")
+        } footer: {
+            Text("What each agent remembers for its next context. Correct or forget a line.")
                 .font(.crew(.footnote))
                 .foregroundStyle(Palette.text2)
         }

@@ -33,7 +33,7 @@ export function clipLinked(text: string, threadId: string): string {
 }
 
 export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed"]);
-export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer"]);
+export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer", "andrei-memory"]);
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
 

@@ -205,6 +205,21 @@ describe("attention", () => {
     let view = app.supervisor.agentView("alpha");
     assert.equal(view.status, "waiting-for-you");
     assert.equal(view.attention, 2 + 3 + 1);
+    const inbox = app.supervisor.inbox();
+    assert.equal(inbox.filter((item) => item.kind === "secret" || item.kind === "prompt").length, view.attention);
+    assert.deepEqual(inbox.filter((item) => item.kind === "secret").map((item) => item.message!.body.requestId), [childSecret, leadSecret]);
+    assert.deepEqual(
+      inbox
+        .filter((item) => item.kind === "prompt")
+        .map((item) => [item.prompt!.text, item.prompt!.kind, item.prompt!.link])
+        .sort((a, b) => a[0]!.localeCompare(b[0]!)),
+      [
+        ["Alpha is waiting in T3: a command to approve", "command", app.fake.link(alpha)],
+        ["Linked thread “vw-311 · Lead” is waiting in T3: to link another machine: MacBook", "link", app.fake.link(lead)],
+        ["Sub-agent “iOS build” is waiting in T3: a command to approve: rm -rf build && npm ci", "command", app.fake.link(sub)],
+        ["Sub-agent “iOS build” is waiting in T3: a question: Какой цвет кнопки?", "user_input", app.fake.link(child)],
+      ],
+    );
     assert.deepEqual(Object.fromEntries(view.subagents.map((s) => [s.title, s.waiting])), { "iOS build": "secret", "vw-311 · Lead": "secret" });
 
     for (const prompt of app.fake.prompts) app.fake.endPrompt(prompt.id, "cancelled");
@@ -213,6 +228,7 @@ describe("attention", () => {
     await app.supervisor.poll();
     view = app.supervisor.agentView("alpha");
     assert.equal(view.attention, 0);
+    assert.deepEqual(app.supervisor.inbox(), []);
     assert.deepEqual(view.subagents.map((s) => s.waiting), [undefined, undefined]);
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "secret" && m.body.status === "pending").length, 0);
   });
@@ -223,10 +239,15 @@ describe("attention", () => {
     app.actions.ask("alpha", { task: "T", context: "", question: "Q?", recommendation: "R", ifNoAnswer: "" });
     app.actions.ring("alpha", "Срочно");
     assert.equal(app.supervisor.agentView("alpha").attention, 2);
-    app.store.addMessage("beta", "agent", "call", { callId: "cm", direction: "out", status: "missed", reason: "r", startedAt: "", transcript: [] });
+    const missed = app.store.addMessage("beta", "agent", "call", { callId: "cm", direction: "out", status: "missed", reason: "r", startedAt: "", transcript: [] });
     assert.equal(app.supervisor.agentView("beta").attention, 1);
+    assert.deepEqual(app.supervisor.inbox().map((item) => [item.id, item.agentId, item.kind]), [
+      [`q${app.store.openQuestions("alpha")[0]!.id}`, "alpha", "question"],
+      [`c${missed.id}`, "beta", "missed-call"],
+    ]);
     app.actions.markRead("beta");
     assert.equal(app.supervisor.agentView("beta").attention, 0);
+    assert.deepEqual(app.supervisor.inbox().map((item) => item.kind), ["question"]);
   });
 
   test("unread skips call texts and notices", async () => {

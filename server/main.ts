@@ -14,6 +14,7 @@ import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
 import { createHttpServer, webBundle } from "./http.ts";
+import { Memory } from "./memory.ts";
 import { SpeakFirst } from "./speakfirst.ts";
 import { Prompts } from "./prompts.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
@@ -279,7 +280,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     kick: (agentId) => void agents.kick(agentId).catch((error) => store.addEvent("transcript-kick-failed", agentId, { error: errorText(error) })),
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   });
-  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how) });
+  const memory = new Memory({ store, clock, dir: (agentId) => agents.memoryDir(agentId), has: (agentId) => agents.has(agentId), log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
+  let ws: WsServer | null = null;
+  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -332,7 +335,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   });
   store.addEvent("push-config", null, push.status);
   const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules });
-  const ws = new WsServer({
+  const wsServer = new WsServer({
     hub,
     store,
     chat,
@@ -354,9 +357,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     setSleep: (on) => void sleep.set(on, null, "client", "always"),
     deviceRegistered: () => push?.scheduleBadge(),
     answerSecret: (input) => prompts.answer(input),
+    inbox: () => supervisor!.inbox(),
+    memory,
+    memoryPollMs: cfg.pollMs,
     now: () => clock().getTime(),
   });
   const serverFiles = policyFromConfig(cfg, agents.list);
+  ws = wsServer;
   const speakFirst = new SpeakFirst({
     t3,
     transcriptsDir: cfg.claudeTranscripts,
@@ -370,7 +377,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     webDist: cfg.webDist,
     allowedOrigins: cfg.allowedOrigins,
     api,
-    ws,
+    ws: wsServer,
     files,
     serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
@@ -418,7 +425,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     prompts,
     watchdog,
     api,
-    ws,
+    ws: wsServer,
     server,
     calls,
     push,
@@ -456,7 +463,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       await supervisor!.idle();
       await schedules!.idle();
       push!.stop();
-      ws.close();
+      wsServer.close();
       await new Promise<void>((resolve) => {
         if (!server.listening) return resolve();
         server.close(() => resolve());

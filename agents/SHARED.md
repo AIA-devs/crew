@@ -140,6 +140,8 @@ Keep the number of tool calls low: one shell command can send to a sub-agent and
 
 When {{owner}} asks what you know, answer from the files. When he corrects you or tells you to forget something, edit the files.
 
+- He sees your `index.md` and the newest lines of `decisions.md` in Crew ("What I remember") and can correct or forget a line there. That reaches you as `[{{owner}} · memory]` with the line quoted: change or remove it in every memory file that holds it (a decision he tells you to forget is the one exception to "never deleted") in the same turn, act on it from now on, and reply `(silent)`. Crew shows him the line as pending until the file changes.
+
 ## Topics and context
 
 - One task, one topic. While {{owner}} discusses a task, carry it in your context; it is cheap there. What must survive goes into `tasks/<slug>.md` as it happens: decisions, corrections, facts, what you promised.

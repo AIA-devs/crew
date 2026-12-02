@@ -5,11 +5,13 @@ import CrewKit
 enum CrewRoute: Hashable {
     case chat(String)
     case info(String)
+    case inbox
 
-    var agentId: String {
+    var agentId: String? {
         switch self {
         case .chat(let id): return id
         case .info(let id): return id
+        case .inbox: return nil
         }
     }
 
@@ -115,6 +117,8 @@ struct AgentListView: View {
             ChatView(agentId: agentId)
         case .info(let agentId):
             AgentPanelView(agentId: agentId)
+        case .inbox:
+            InboxView(path: $path)
         }
     }
 
@@ -154,7 +158,8 @@ struct ChatListScreen: View {
 
     var body: some View {
         let page: ChatListPage = model.state.chatList(query: query)
-        list(page)
+        let inbox: InboxPage = model.state.inboxPage(now: Date(), calendar: Calendar.current)
+        list(page, inbox: inbox)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
@@ -165,6 +170,7 @@ struct ChatListScreen: View {
                 }
             }
             .animation(.snappy, value: page.rows.map(\.id))
+            .animation(.snappy, value: inbox.isEmpty)
             .searchable(text: $query, prompt: Text("Search"))
             .navigationTitle("Crew")
             .navigationBarTitleDisplayMode(.inline)
@@ -184,10 +190,13 @@ struct ChatListScreen: View {
             }
     }
 
-    private func list(_ page: ChatListPage) -> some View {
+    private func list(_ page: ChatListPage, inbox: InboxPage) -> some View {
         List {
             if !page.searching {
                 header(page)
+                if !inbox.isEmpty {
+                    inboxRow(inbox)
+                }
             }
             rows(page.rows)
             footer
@@ -210,6 +219,19 @@ struct ChatListScreen: View {
                 headerVisible = false
             }
         }
+    }
+
+    private func inboxRow(_ inbox: InboxPage) -> some View {
+        Button {
+            path.append(.inbox)
+        } label: {
+            WaitingForYouRow(page: inbox)
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Palette.canvas)
+        .listRowSeparator(.hidden)
+        .accessibilityLabel(WaitingForYouRow.accessibility(inbox))
+        .accessibilityHint("Opens the list")
     }
 
     private var sleepDetail: String? {

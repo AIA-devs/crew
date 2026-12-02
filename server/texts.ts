@@ -42,6 +42,8 @@ export const TEXT = {
   agentVoiceDown: "The agent’s voice is unavailable right now.",
   callCut: " … (interrupted)",
   profileTooLong: "Name up to 32 characters, character up to 1500.",
+  memoryForget: (name: string, line: string) => `Asked ${name} to forget: «${line}»`,
+  memoryCorrect: (name: string, change: string) => `Asked ${name} to correct: ${change}`,
 } as const;
 
 export const INTAKE_ERRORS = {
@@ -58,6 +60,8 @@ export const INTAKE_ERRORS = {
   fileTooLarge: "The file is larger than 25 MB.",
   audioTooLarge: "The recording is larger than 500 MB.",
   fileEmpty: "The file is empty.",
+  memoryLineChanged: "This line has changed. Look again.",
+  memoryCorrection: "Write the corrected line, up to 1000 characters.",
 } as const;
 
 export const SERVER_FILE_ERRORS = {

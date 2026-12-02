@@ -1,0 +1,50 @@
+{
+  "t": "memory",
+  "memory": {
+    "agentId": "rvn",
+    "sections": [
+      {
+        "key": "rules",
+        "title": "Standing rules",
+        "file": "index.md",
+        "items": [
+          { "id": "m3f2a9c1d4b5e", "text": "Отвечать по-русски, коротко" },
+          { "id": "m8c1e0b7a2d94", "text": "Не выкатывать в пятницу после 16:00", "pending": { "action": "forget", "text": null, "at": "2026-12-02T09:28:00.000Z" } }
+        ]
+      },
+      {
+        "key": "tasks",
+        "title": "Open tasks",
+        "file": "index.md",
+        "items": [
+          { "id": "m51d7c2e9f0a3", "text": "export · Новая выгрузка · ждёт сверки", "task": "export", "title": "Новая выгрузка", "state": "ждёт сверки" },
+          { "id": "m0a4b6c8d2e1f", "text": "Разобрать старые отчёты", "pending": { "action": "correct", "text": "Разобрать старые отчёты до пятницы", "at": "2026-12-02T08:30:00.000Z" } }
+        ]
+      },
+      {
+        "key": "other",
+        "title": "Facts",
+        "file": "index.md",
+        "items": []
+      },
+      {
+        "key": "now",
+        "title": "Now",
+        "file": "index.md",
+        "items": [
+          { "id": "m7e9d1c3b5a20", "text": "Жду ответа Андрея по доступам" }
+        ]
+      },
+      {
+        "key": "decisions",
+        "title": "Recent decisions",
+        "file": "decisions.md",
+        "items": [
+          { "id": "m2b4d6f8a0c1e", "text": "Выкатываем новую выгрузку в 19:00", "date": "2026-12-02 09:28" },
+          { "id": "m2b4d6f8a0c1e-2", "text": "Без даты: оставили старый API до января" }
+        ]
+      }
+    ],
+    "updatedAt": "2026-12-02T09:29:00.000Z"
+  }
+}

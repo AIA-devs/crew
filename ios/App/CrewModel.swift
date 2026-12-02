@@ -358,6 +358,44 @@ final class CrewModel {
         Task { await connection.setSleep(on) }
     }
 
+    func call(agentId: String) {
+        if let session = calls.session, session.agentId == agentId {
+            calls.maximize()
+            return
+        }
+        if let live = calls.liveCall(agentId: agentId) {
+            if live.status == .ringing && live.direction == .outgoing {
+                calls.accept(live)
+                return
+            }
+            if live.status == .active {
+                calls.rejoin(live)
+                return
+            }
+        }
+        calls.start(agentId: agentId)
+    }
+
+    func canCall(agentId: String) -> Bool {
+        guard let session = calls.session else { return true }
+        return session.agentId == agentId
+    }
+
+    func watchMemory(_ agentId: String?) {
+        let connection = self.connection
+        Task { await connection.watchMemory(agentId: agentId) }
+    }
+
+    func refreshMemory() {
+        let connection = self.connection
+        Task { await connection.refreshMemory() }
+    }
+
+    func fixMemory(agentId: String, itemId: String, action: MemoryFixAction, text: String? = nil) {
+        let connection = self.connection
+        Task { _ = await connection.fixMemory(agentId: agentId, itemId: itemId, action: action, text: text) }
+    }
+
     func setServerURL(_ text: String) -> Bool {
         guard let url = ServerAddress.parse(text) else {
             return false

@@ -101,17 +101,25 @@ function useLiveNow(live: boolean, now: number): number {
   return live ? Math.max(tick, now) : now;
 }
 
-function Notice({ message, enter }: { message: Message; enter: string }) {
-  const link = t3Link(message);
+export function NoticeBody({ text, link, keyPrefix }: { text: string; link: string | null; keyPrefix: string }) {
   return (
-    <div className={cls("notice", link !== null && "notice-t3", enter)} data-message={message.id}>
+    <>
       {link !== null ? <AlertIcon size={12} strokeWidth={2} /> : <SparkleIcon size={12} />}
-      <span className="notice-text">{linkify(String(message.body?.text ?? ""), `n${message.id}`)}</span>
+      <span className="notice-text">{linkify(text, keyPrefix)}</span>
       {link && (
         <a className="notice-btn" href={link} target="_blank" rel="noopener noreferrer">
           Open in T3
         </a>
       )}
+    </>
+  );
+}
+
+function Notice({ message, enter }: { message: Message; enter: string }) {
+  const link = t3Link(message);
+  return (
+    <div className={cls("notice", link !== null && "notice-t3", enter)} data-message={message.id}>
+      <NoticeBody text={String(message.body?.text ?? "")} link={link} keyPrefix={`n${message.id}`} />
     </div>
   );
 }

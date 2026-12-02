@@ -5,6 +5,7 @@ import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
+import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
@@ -96,7 +97,7 @@ function yieldToIo(): Promise<void> {
 
 export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
 export const MAX_RESUMES = 3;
-const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call"]);
+const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call", "andrei-memory"]);
 const SILENT = "(silent)";
 const WHOLE = -1;
 
@@ -145,7 +146,10 @@ export class Supervisor {
   private readonly startRecorded = new Map<string, string>();
   private readonly sentViews = new Map<string, string>();
   private readonly resuming = new Set<string>();
-  private readonly blocked = new Map<string, number>();
+  private readonly blocked = new Map<string, InboxPrompt[]>();
+  private inboxJson: string | null = null;
+  private inboxScheduled = false;
+  private stopped = false;
   private readonly direct = new Map<string, number>();
   private readonly spokenEarly = new Map<string, Map<string, number>>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -189,6 +193,7 @@ export class Supervisor {
     this.callTimer = null;
     this.timer = null;
     this.heartbeatTimer = null;
+    this.stopped = true;
   }
 
   async idle(): Promise<void> {
@@ -435,7 +440,7 @@ export class Supervisor {
     } else {
       this.agentActive.set(agentId, false);
       this.tokens.set(agentId, null);
-      this.blocked.set(agentId, 0);
+      this.blocked.set(agentId, []);
     }
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
     await this.deps.agents.checkTriggers(agentId);
@@ -499,8 +504,12 @@ export class Supervisor {
 
   private noticeAgentRequests(agentId: string, threadId: string): void {
     const requests = this.deps.t3.pendingRequests(threadId);
-    this.blocked.set(agentId, requests.length);
     const name = this.deps.agents.displayName(agentId);
+    const link = this.deps.t3.link(threadId);
+    this.blocked.set(
+      agentId,
+      requests.map((request) => ({ id: request.id, text: TEXT.blocked(name, request.kind), kind: request.kind, link, at: request.createdAt })),
+    );
     for (const request of requests) {
       const key = `request:${request.id}`;
       if (this.deps.store.isProcessed(key)) continue;
@@ -511,7 +520,43 @@ export class Supervisor {
   }
 
   blockedRequests(agentId: string): number {
-    return this.blocked.get(agentId) ?? 0;
+    return this.blocked.get(agentId)?.length ?? 0;
+  }
+
+  inbox(): InboxItem[] {
+    const store = this.deps.store;
+    return buildInbox({
+      agentIds: this.deps.agents.list.map((agent) => agent.id),
+      questions: (agentId) => store.openQuestions(agentId),
+      secrets: (agentId) => store.pendingSecretsOf(agentId),
+      prompts: (agentId) => [...(this.blocked.get(agentId) ?? []), ...(this.deps.prompts?.waitingPrompts(agentId) ?? [])],
+      missedCalls: (agentId) => store.missedCallsAfter(agentId, this.deps.agents.row(agentId).read_message_id ?? 0),
+      agenda: (agentId) => store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
+    });
+  }
+
+  pushInbox(): void {
+    const items = this.inbox();
+    const json = JSON.stringify(items);
+    if (json === this.inboxJson) return;
+    this.inboxJson = json;
+    this.deps.broadcast({ t: "inbox", items });
+  }
+
+  scheduleInbox(): void {
+    if (this.inboxScheduled) return;
+    this.inboxScheduled = true;
+    setImmediate(() => {
+      this.inboxScheduled = false;
+      if (this.stopped) return;
+      try {
+        this.pushInbox();
+      } catch (error) {
+        try {
+          this.deps.store.addEvent("inbox-error", null, { error: errorText(error) });
+        } catch {}
+      }
+    });
   }
 
   async handleAgentRun(agentId: string, threadId: string, run: T3Run): Promise<void> {
@@ -878,6 +923,7 @@ export class Supervisor {
   }
 
   pushAgent(agentId: string): void {
+    this.scheduleInbox();
     const view = this.agentView(agentId);
     const json = JSON.stringify(view);
     if (this.sentViews.get(agentId) === json) return;

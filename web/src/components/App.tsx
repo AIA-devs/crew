@@ -5,7 +5,7 @@ import { chime, closeNotification, notify } from "../notify.ts";
 import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
 import { toast, useToasts } from "../toast.ts";
-import type { Message } from "../types.ts";
+import type { InboxItem, Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
 import { activityOf } from "./Activity.tsx";
@@ -13,30 +13,37 @@ import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { FileViewer } from "./FileViewer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
+import { InboxPane } from "./Inbox.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
+import { closeMemory, MemoryDialog, useMemoryOpen } from "./Memory.tsx";
 import { PanelResizer } from "./PanelResizer.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 
 const EMPTY: Message[] = [];
+const NO_ITEMS: InboxItem[] = [];
 
 const IDLE_MS = 10 * 60_000;
 const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
 
-type Route = { id: string | null; info: boolean };
+type Route = { id: string | null; info: boolean; inbox: boolean };
+
+const INBOX = "inbox";
 
 function readHash(): Route {
   const raw = location.hash.replace(/^#\/?/, "");
-  if (!raw) return { id: null, info: false };
+  if (!raw) return { id: null, info: false, inbox: false };
+  if (raw === INBOX) return { id: null, info: false, inbox: true };
   try {
     const [id, rest] = decodeURIComponent(raw).split("/");
-    return { id: id || null, info: rest === "info" };
+    return { id: id || null, info: rest === "info", inbox: false };
   } catch {
-    return { id: null, info: false };
+    return { id: null, info: false, inbox: false };
   }
 }
 
 function hashOf(r: Route): string {
+  if (r.inbox) return `#/${INBOX}`;
   if (!r.id) return location.pathname + location.search;
   return `#/${encodeURIComponent(r.id)}${r.info ? "/info" : ""}`;
 }
@@ -127,7 +134,7 @@ function useActive(idleMs: number): boolean {
   return active;
 }
 
-function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) => void, () => void] {
+function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) => void, () => void, () => void] {
   const [route, setRoute] = useState<Route>(readHash);
   useEffect(() => {
     const f = () => setRoute(readHash());
@@ -140,7 +147,7 @@ function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) 
   }, []);
   const select = useCallback(
     (id: string | null, info = false) => {
-      const next = { id, info: !!id && info };
+      const next = { id, info: !!id && info, inbox: false };
       const current = readHash();
       const deeper = narrow && !!id && (!current.id || (info && !current.info));
       if (deeper) history.pushState({ crew: (history.state?.crew ?? 0) + 1 }, "", hashOf(next));
@@ -149,6 +156,13 @@ function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) 
     },
     [narrow]
   );
+  const openInbox = useCallback(() => {
+    const next = { id: null, info: false, inbox: true };
+    const current = readHash();
+    if (narrow && !current.id && !current.inbox) history.pushState({ crew: (history.state?.crew ?? 0) + 1 }, "", hashOf(next));
+    else history.replaceState(history.state, "", hashOf(next));
+    setRoute(next);
+  }, [narrow]);
   const back = useCallback(() => {
     if ((history.state as { crew?: number } | null)?.crew) history.back();
     else {
@@ -156,7 +170,7 @@ function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) 
       select(current.info ? current.id : null);
     }
   }, [select]);
-  return [route, select, back];
+  return [route, select, back, openInbox];
 }
 
 function Toasts() {
@@ -199,7 +213,8 @@ export function App() {
   const shown = useShown();
   const active = useActive(IDLE_MS);
   const now = useNow(30000);
-  const [route, select, back] = useRoute(narrow);
+  const [route, select, back, openInbox] = useRoute(narrow);
+  const memoryOpen = useMemoryOpen();
   const [declined, setDeclined] = useState<Set<string>>(() => new Set());
   const [scrollRequest, setScrollRequest] = useState(0);
   const [minimized, setMinimized] = useState(false);
@@ -207,28 +222,30 @@ export function App() {
   const [agendaRequest, setAgendaRequest] = useState(0);
   const bump = () => setScrollRequest((n) => n + 1);
 
+  const inboxShown = route.inbox && state.inbox !== null;
   const known = route.id !== null && state.agents.some((a) => a.id === route.id);
-  const selectedId = known ? route.id : narrow ? null : (state.agents[0]?.id ?? null);
+  const selectedId = inboxShown ? null : known ? route.id : narrow ? null : (state.agents[0]?.id ?? null);
   const selected = state.agents.find((a) => a.id === selectedId) ?? null;
-  const view: "list" | "chat" | "info" | "both" = narrow ? (selected ? (route.info ? "info" : "chat") : "list") : "both";
+  const view: "list" | "inbox" | "chat" | "info" | "both" = narrow ? (inboxShown ? "inbox" : selected ? (route.info ? "info" : "chat") : "list") : "both";
   const prevView = useRef(view);
   const nav = useRef<"" | "push" | "back">("");
   if (prevView.current !== view) {
-    const depth = { both: 0, list: 0, chat: 1, info: 2 };
+    const depth = { both: 0, list: 0, inbox: 1, chat: 2, info: 3 };
     nav.current = depth[view] > depth[prevView.current] ? "push" : "back";
     prevView.current = view;
   }
 
   useEffect(() => {
-    if (!state.ready || narrow) return;
-    if (route.id !== selectedId || route.info) select(selectedId);
-  }, [state.ready, narrow, route.id, route.info, selectedId, select]);
+    if (!state.ready || narrow || inboxShown) return;
+    if (route.id !== selectedId || route.info || route.inbox) select(selectedId);
+  }, [state.ready, narrow, inboxShown, route.id, route.info, route.inbox, selectedId, select]);
 
   const sessionKey = session ? `${session.agentId}:${session.since}` : null;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
   useEffect(() => {
     setMinimized(false);
+    if (session) closeMemory();
     if (session && session.agentId !== selectedRef.current) select(session.agentId);
   }, [sessionKey]);
 
@@ -346,7 +363,7 @@ export function App() {
   const bannerParts = state.banner ? splitBanner(state.banner.text) : { call: [], other: [] };
   const topBanner = state.banner && bannerParts.other.length ? { level: state.banner.level, text: bannerParts.other.join(" · ") } : null;
   const left = narrow ? "open" : prefLeft;
-  const right = narrow ? "hidden" : prefRight;
+  const right = narrow || inboxShown ? "hidden" : prefRight;
   const ringingIds = useMemo(() => new Set(ringing.map((c) => c.agentId)), [ringing]);
 
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -388,6 +405,30 @@ export function App() {
     select(agentId);
     setComposerFocus((n) => n + 1);
   };
+
+  const callBusy = (agentId: string) => !!session || Object.values(state.calls).some((c) => c.agentId === agentId && (c.status === "active" || c.status === "ringing"));
+
+  const inboxPane = (
+    <InboxPane
+      items={state.inbox ?? NO_ITEMS}
+      agents={state.agents}
+      messages={state.messages}
+      outbox={state.outbox}
+      conn={state.conn}
+      now={now}
+      narrow={narrow}
+      callBusy={callBusy}
+      onBack={back}
+      onOpenChat={(agentId, read) => {
+        if (read) client.markRead(agentId);
+        select(agentId);
+      }}
+      onCall={(agentId, from, read) => {
+        if (read) client.markRead(agentId);
+        startCall(agentId, from);
+      }}
+    />
+  );
 
   const chatPane = selected ? (
     <ChatPane
@@ -457,7 +498,7 @@ export function App() {
     >
       {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
       <div className="main">
-        <div className="layout" inert={modal}>
+        <div className="layout" inert={modal || memoryOpen}>
           {(view === "both" || view === "list") && (
             <Sidebar
               agents={state.agents}
@@ -470,12 +511,16 @@ export function App() {
               conn={state.conn}
               sleep={state.sleep}
               mode={narrow ? "phone" : left}
+              inbox={state.inbox}
+              inboxSelected={!narrow && inboxShown}
               onSelect={(id) => select(id)}
+              onInbox={openInbox}
               now={now}
             />
           )}
           {view === "both" && <PanelResizer side="left" />}
-          {(view === "both" || view === "chat") && chatPane}
+          {(view === "inbox" || (view === "both" && inboxShown)) && inboxPane}
+          {(view === "chat" || (view === "both" && !inboxShown)) && chatPane}
           {view === "info" && selected && (
             <AgentInfo
               agent={selected}
@@ -525,6 +570,7 @@ export function App() {
       <Toasts />
       <FileViewer />
       <Lightbox />
+      <MemoryDialog agents={state.agents} narrow={narrow} now={now} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { Chat } from "./chat.ts";
 import { errorText } from "./errors.ts";
+import type { InboxPrompt } from "./inbox.ts";
 import type { Message, Store, SubRow } from "./store.ts";
 import { T3NotSentError, T3OrganizeError, T3RefusedError } from "./t3/organize.ts";
 import type { PromptType, SecretStatus, T3, T3Prompt } from "./t3/types.ts";
@@ -79,6 +80,7 @@ function refusal(error: unknown): string {
 export class Prompts {
   private readonly deps: PromptsDeps;
   private waiting = new Map<string, number>();
+  private waitingList = new Map<string, InboxPrompt[]>();
   private subWaiting = new Map<string, WaitingKind>();
   private readonly answering = new Set<number>();
 
@@ -91,6 +93,7 @@ export class Prompts {
     const prompts = t3.waitingPrompts();
     const owners = new Map<string, Owner | null>();
     const counts = new Map<string, number>();
+    const lists = new Map<string, InboxPrompt[]>();
     const subWaiting = new Map<string, WaitingKind>();
     const waitingIds = new Set<string>();
     for (const prompt of prompts) {
@@ -105,10 +108,22 @@ export class Prompts {
       if (owner.current && prompt.requestId !== null) continue;
       counts.set(owner.agentId, (counts.get(owner.agentId) ?? 0) + 1);
       this.ensureNotice(owner, prompt);
+      const list = lists.get(owner.agentId) ?? [];
+      list.push({ id: prompt.id, text: this.noticeText(owner, prompt), kind: NOTICE_KINDS[prompt.type], link: t3.link(prompt.threadId), at: prompt.startedAt });
+      lists.set(owner.agentId, list);
     }
     this.syncCards(waitingIds);
     this.waiting = counts;
+    this.waitingList = lists;
     this.subWaiting = subWaiting;
+  }
+
+  waitingPrompts(agentId: string): InboxPrompt[] {
+    return this.waitingList.get(agentId) ?? [];
+  }
+
+  private noticeText(owner: Owner, prompt: T3Prompt): string {
+    return clip(`${this.who(owner)} is waiting in T3: ${promptWhat(prompt)}`, NOTICE_MAX);
   }
 
   attention(agentId: string): number {
@@ -176,7 +191,7 @@ export class Prompts {
     const key = `prompt:${prompt.id}`;
     if (store.isProcessed(key)) return;
     store.markProcessed(key, prompt.threadId);
-    const text = clip(`${this.who(owner)} is waiting in T3: ${promptWhat(prompt)}`, NOTICE_MAX);
+    const text = this.noticeText(owner, prompt);
     store.addEvent("prompt-waiting", owner.agentId, { threadId: prompt.threadId, itemId: prompt.id, requestId: prompt.requestId, type: prompt.type });
     chat.post(owner.agentId, "system", "notice", { text, t3Request: { kind: NOTICE_KINDS[prompt.type], link: t3.link(prompt.threadId), requestId: prompt.requestId ?? prompt.id } });
   }

@@ -30,6 +30,9 @@ public struct CrewState: Hashable, Sendable {
     public var webVersion: String?
     public var speechRate: Double = SpeechRate.min
     public var sleep: SleepState?
+    public var inbox: [InboxItem] = []
+    public var memory: [String: MemoryView] = [:]
+    public var memoryMissing: Set<String> = []
 
     public init() {}
 
@@ -51,7 +54,7 @@ public struct CrewState: Hashable, Sendable {
 
     public mutating func apply(_ frame: ServerFrame) {
         switch frame {
-        case .snapshot(let agents, let lists, let rate, let sleep):
+        case .snapshot(let agents, let lists, let rate, let sleep, let inbox):
             var sortedLists: [String: [Message]] = [:]
             var calls: [String: CallView] = [:]
             for (agentId, list) in lists {
@@ -76,8 +79,19 @@ public struct CrewState: Hashable, Sendable {
             self.ready = true
             if let rate { speechRate = SpeechRate.clamp(rate) }
             self.sleep = sleep
+            self.inbox = inbox ?? []
         case .sleep(let sleep):
             self.sleep = sleep
+        case .inbox(let items):
+            inbox = items
+        case .memory(let agentId, let view):
+            if let view {
+                memory[agentId] = view
+                memoryMissing.remove(agentId)
+            } else {
+                memory[agentId] = nil
+                memoryMissing.insert(agentId)
+            }
         case .voices(let voices):
             self.voices = voices
         case .settings(let rate):

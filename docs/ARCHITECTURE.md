@@ -72,6 +72,8 @@ server/api.ts             HTTP API used by the `crew` CLI
 server/files.ts           files Andrei attaches: storage under CREW_HOME/files, image type and size from the bytes, audio length from the header, claims, pruning (section 13.3)
 server/transcripts.ts     recordings Andrei attaches: the transcription queue, the transcript file, holding his message until it is ready (section 13.4)
 server/serverFiles.ts     opening a file of the server by its path: what may be opened, its kind, /api/fs and /api/fs/raw (section 13.5)
+server/inbox.ts           the "Waiting for you" list across all agents, built and ordered (section 19.1)
+server/memory.ts          the "What I remember" view of an agent's memory files and Andrei's fixes (section 19.2)
 server/ws.ts              browser WebSocket protocol
 server/http.ts            HTTP server: static web build, /healthz, /api, /ws upgrade
 server/push/policy.ts     the pure push policy: which frame makes which push, suppression, badge, frame validation (section 16)
@@ -270,6 +272,7 @@ live_cards(env TEXT PRIMARY KEY, channel_id TEXT, started_at TEXT, last_start_at
 settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)
 files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, mime TEXT, size INTEGER, width INTEGER, height INTEGER, message_id INTEGER, created_at TEXT)
 agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT)
+memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT)
 schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER, last_exit INTEGER, last_output TEXT, fail_streak INTEGER, done_at TEXT, done_by TEXT)
 ```
 
@@ -279,12 +282,13 @@ schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text T
 - `settings`: Crew-wide settings, one JSON value per key. `speechRate` (a number, 1.0–2.0, set by `settings.speechRate`, section 13; a missing or invalid value means the config default) and `sleep` (`{ since, by }` while sleep mode is on, `null` when off; `by` is the id of the agent that turned it on, `null` for Andrei; section 17.3).
 - `schedules`: each agent's reminders (`kind = "reminder"`, ids shown as `r<id>`) and watchers (`kind = "watch"`, `w<id>`), section 18. Open items have `done_at` NULL. `rule_json` (reminders): `{ type: "once", at }`, `{ type: "weekly", days: [0–6, 0 = Sunday], time: "HH:MM" }` or `{ type: "interval", everyMs }`; `check_cmd`, `every_ms` (watchers); `until_at`: a watcher's end, a repeating reminder's `--until`; `next_at`: the next firing or check; `runs`: firings or checks so far; `last_at`, `last_exit`, `last_output` (the last 4000 characters), `fail_streak`: the last check of a watcher; `done_by`: `fired` (a one-time reminder), `ended` (a repeating one past `--until`), `met`, `expired`, `agent`, `andrei`. Indexes `(agent_id, done_at, id)` and `(done_at, next_at)`.
 - `agenda`: each agent's list to discuss with Andrei (section 17.3). Open items have `done_at` NULL; ids are shown as `a<id>`; `done_by` is `agent` or `andrei`. Index `(agent_id, done_at, id)`.
+- `memory_fixes`: a correction or a forget Andrei asked for in "What I remember" (section 19.2). Open while `done_at` is NULL; closed when the line is gone from the file, after 24 hours, or when a newer fix of the same line replaces it. Index `(agent_id, done_at, id)`.
 - `subagents.state`: `active`, `queued` (every `crew sub start` and `crew bg` creates the row in this state with a placeholder id `pending-…` and returns it at once; while T3 starts the thread it stays `queued`, then the row takes the real thread id and keeps the placeholder in `alias`), `done`, `stopped` (also a start that failed). `subagents.task`: the `--task` slug. `subagents.bg = 1`: a `crew bg` job (section 9). `subagents.linked = 1`: a linked thread, started outside Crew and only followed (sections 9 to 11); its `task` is the `--task` of `crew sub link`, else the part of its title before ` · ` when that is a slug (`bw-3096 · Clicking gallery dots…` → `bw-3096`).
 - `subagent_queue.kind`: `start` (payload: the whole prepared start input; `thread_id` = the placeholder) or `send` (payload `{ text }`).
 - `outbox`: every message to a super agent goes through it (section 8.5); `thread_id`, `first_attempt_at`, `attempts` track a failed delivery so a retry can tell whether the first attempt reached T3.
 - `devices`: one row per iPhone app install (`device.register`, section 13). `env` is `sandbox` or `production`; tokens are lower-case hex; a token is held by one device only (registering it elsewhere clears it from the other row); `last_badge` is the badge last pushed to that device (NULL = unknown). `live_activity_token` is the Live Activity push-to-start token (held by one device only, like the others); `live_activities` is 1 or 0 as the app last reported whether Live Activities are on, NULL until it does.
 - `live_cards`: the question card on the lock screen, one row per APNs env (section 16). `channel_id` is the broadcast channel of the running card; `started_at` is when the card first started, `last_start_at` its last start or restart; `last_timestamp` the last ActivityKit `timestamp` sent for that env (unix seconds); `content_json` the last content-state sent; `devices_json` the ids of the devices whose start push was accepted; `ended_at` is set when the card ended (NULL while it runs).
-- `sends.source`: `andrei-text`, `andrei-voice`, `andrei-call`, `answer`, `subagent-event`, `watchdog`, `external`, `profile`, `schedule`, `schedule-removed`, `call-control`, `checkpoint`, `prepare`, `keepalive`, `effort`, `other`. A bootstrap run gets the source of the input it carries (payload `bootstrap: true`).
+- `sends.source`: `andrei-text`, `andrei-voice`, `andrei-call`, `andrei-memory` (a fix from "What I remember", section 19.2), `answer`, `subagent-event`, `watchdog`, `external`, `profile`, `schedule`, `schedule-removed`, `call-control`, `checkpoint`, `prepare`, `keepalive`, `effort`, `other`. A bootstrap run gets the source of the input it carries (payload `bootstrap: true`).
 
 Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
 
@@ -303,6 +307,7 @@ Every message Crew sends to a super agent starts with one header line in square 
 - `[Andrei · text · Tue 2026-12-01 09:14]`, `[Andrei · voice message · …]` then the text. Attachments (added 2026-12-02) add one line each before the text, `(attached: <absolute path under CREW_HOME/files>)`; a message of attachments only ends with those lines. In "The last messages of your chat" and in `crew recall` the line ends with ` (attached: <path>, <path>)`. A recording (section 13.4) adds a line right under its own: `(transcript of <file name>: <transcript path> · 47 min · Russian · 2 speakers · 8,912 words)` (parts that are unknown are left out; speakers only when more than one), or `(no transcript of <file name>: <reason>)`; in the chat lines its path reads `<path> with its transcript <transcript path>`. A reply (added 2026-12-01) has one line between the header and the text: `(he replies to your message of Tue 2026-12-01 09:10: «<quote>»)`, or `his own message` / `his own voice message`; the quote is the original as plain text on one line, at most 280 characters. In "The last messages of your chat" a reply reads `time · Andrei (in reply to «<quote, 120 characters>»): text`.
 - `[Andrei · call · …]` then what he said (the first utterance of a call is prefixed with the line `(he just called you)`, an utterance that interrupted the agent with `(he interrupted your previous answer)`; words that came while his previous words were still unanswered with `(he kept talking before you answered: answer his earlier words and these together)`, or, when an answer had come but was held because he was talking, with `(he kept talking before your answer was said aloud, so it was not spoken: «…». Answer all of it together.)`; text he typed on the call screen with `(he typed this in the call instead of saying it)`, or `(he said the first part and typed the rest in the call)` when it completed a spoken phrase held as unfinished); the first utterance of a call also ends with the line `(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)`, later utterances carry only the header, and the same format rules stand in `agents/SHARED.md` "Calls". Crew greets him itself when he calls; there is no `[Andrei · call started]` message.
 - `[Andrei · answer · question <questionId> · task «<task>» · …]` then his answer. A tap on "Да" is sent as `Да — принимаю рекомендацию: <recommendation>`.
+- `[Andrei · memory · …]` then a line of the agent's memory Andrei asked to forget or correct in "What I remember", quoted whole, and what to do (exact text in section 19.2). Source `andrei-memory`: his input (it moves `last_andrei_at`, ends sleep mode, is re-sent once like his text when its run is interrupted), but no chat message and no ticks: the chat gets a notice.
 - `[Andrei · call ended · …]` (asks it to record the decisions of the call in memory and reply `(silent)`; the only moment memory is written for a call), `[Andrei · declined the call · …]`, `[Andrei · missed the call · …]`.
 - `[Sub-agent <threadId> «<title>» · turn ended · <status> · …]` then the sub-agent's final text (or `(no text)`); `· blocked on a T3 prompt · …`, `· thread archived · …` and similar events of a sub-agent use the same form.
 - `[Linked thread <threadId> «<title>» · turn ended · <status> · …]` and the other sub-agent events in the same form for a linked thread. Its final text is cut above 3000 characters to the first 1000 and the last 1800 with the line `[… <n> characters cut here; the whole text: crew sub show <threadId> …]` between them (a lead's closing lines say what it waits for). When Crew starts following a launched thread whose latest run has already completed or failed, that run is announced once as `[Linked thread … · linked · last turn ended · <status> · …]`, its final text, and the line `(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)`; earlier turns are never replayed.
@@ -628,6 +633,7 @@ Browser → server:
 - `{ t: "presence", visible: boolean, agentId: string | null, why?: string }`: whether Andrei is looking at this client (section 16); `why` (optional, only with `visible: false`, lower-case letters, spaces and dashes, at most 24 characters, otherwise dropped) says why not: the web page sends `hidden` or `idle`
 - `{ t: "agent.profile", agentId, alias, persona }`, `{ t: "agenda.done", agentId, itemId }`, `{ t: "agent.pin", agentId, pinned }`, `{ t: "sleep.set", on }`: section 17.2
 - `{ t: "schedule.cancel", agentId, itemId }`: section 18.1
+- `{ t: "memory.get", agentId }`, `{ t: "memory.fix", clientId, agentId, itemId, action, text? }` (acked): section 19.2; server → client `{ t: "inbox", items }` and the snapshot's `inbox` (19.1), `{ t: "memory", memory }` (19.2)
 
 iPhone app frames (added 2026-12-01). Neither has a `clientId` or an ack; a malformed frame is ignored (logged as `ws-rejected`).
 - `device.register`: the app sends it after every connect and whenever a token changes. `deviceId` is the app's own stable id (1–200 characters), `bundleId` its bundle id, tokens are hex strings (16–400 characters, any case; stored lower case), `appVersion` at most 64 characters. `liveActivityToken` (added 2026-12-02) is the Live Activity push-to-start token, hex like the others; the app sends it only on iOS 18 or later. `liveActivities` is a boolean, whether Live Activities are on for the app; the app sends it with every `device.register` and again when it changes. Any other type in either field refuses the frame. The server upserts the `devices` row by `deviceId`: a token present in the frame replaces the stored one and is cleared from any other device that held it; a token or `liveActivities` missing from the frame keeps the stored one; a frame with no token just records the device. The `device-registered` event logs whether the device now holds each token (`apns`, `voip`, `liveActivity`) and its stored `liveActivities`, never a token.
@@ -688,7 +694,7 @@ Static files carry an `ETag` and answer `304` to a matching `If-None-Match`. `/a
 
 ### 13.1 Delivery guarantees (added after the UI review)
 
-- Every browser frame that carries Andrei's input has a `clientId` (random string made by the browser): `send`, `answer`, `voice.message`, `call.start`, `call.text`. `voice.message` may also carry `questionId` (a voice answer to a card).
+- Every browser frame that carries Andrei's input has a `clientId` (random string made by the browser): `send`, `answer`, `voice.message`, `call.start`, `call.text`, `memory.fix` (19.2). `voice.message` may also carry `questionId` (a voice answer to a card).
 - The server answers each of them with `{ t: "ack", clientId, callId? }` as soon as it has accepted the frame (for `voice.message` after the bytes arrived, before transcription; for `call.start` with the call id it created or joined). A frame whose `clientId` the server has already accepted is acknowledged again and otherwise ignored, so re-sending after a reconnect is always safe.
 - Andrei's resulting message keeps the id in `body.clientId`. A failed transcription produces a `notice` with `body.clientId` too, so the browser can clear its pending bubble.
 - The browser keeps every un-acknowledged frame (and voice bytes) and re-sends it after each reconnect; after 45 s without an ack it shows "not delivered · Retry" and keeps the text.
@@ -1012,7 +1018,7 @@ Client → server (no `clientId`, no ack; a malformed frame is ignored and logge
 - **Name and character.** Stored in `agents.alias` and `agents.persona`. The agent's rules (`RULES.md`, section 8.6) use the display name for `{{name}}`, add the line "Andrei named you <alias>; your area is <projectName>." after the title when an alias is set, and end with "## Your character (set by Andrei)" and the text when a persona is set: it colours how the agent speaks and writes, never the rules. On every change Crew re-renders `RULES.md` and queues the event `[Crew · profile · <time>]` for the agent (source `profile`, held and batched like other events, section 8.5; its exact text in section 6) with the new name and character and "Take them on from now on. Reply (silent)."; event `agent-profile` with the values before and after. A change replaces a `profile` event that still waits in the outbox; it is not queued when the agent has no usable thread, and a new context drops one still waiting (section 8.1): the next context reads both from its rules. A `profile` event writes a `forwarded` line, so "What reached you since Andrei's last message" mentions it. Crew's own texts about an agent (the notices "<Name> is waiting in T3", "<Name> started a new context…", the refresh banner, push titles and the VoIP `agentName`) use the display name; the T3 thread title stays `<configured name> · Crew` (8.1).
 - **Activity.** On every poll (and every view pushed between polls), for an agent whose current thread has an active run, the newest turn item of that run (T3 `orchestration_v2_projection_turn_items`, by `run_id` and `ordinal`, `T3.latestTurnItem`, section 4) gives the kind, by the pure `classifyActivity` in `server/activity.ts`: `web_search`, or a tool named `WebSearch`/`WebFetch` → `web`; a command whose text runs `crew sub` or `crew bg`, a T3 thread tool (`mcp__t3-code__t3_thread_*`, `delegate_task`), `Agent`, `SendMessage`, or an item of type `subagent` → `agents`; a command, file change or file tool that touches the agent's memory folder (`~/crew/agents/<id>/memory`, written as an absolute path, with `~/`, `$HOME/` or `${HOME}/`), or runs `crew recall`, `crew status`, `crew agenda`, `crew later` or `crew watch` → `memory`; any other command, file change or tool → `tools`; reasoning, assistant text or no item → `thinking`. While that newest item is a T3 prompt still waiting (`secret_request`, `approval_request`, `user_input_request` or `link_request` with status `pending`, `running` or `waiting`, section 13.2), `activity` is `null`: the agent is waiting for Andrei, not thinking.
 - **The list to discuss (agenda).** Table `agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT)`; open items have `done_at` NULL. The agent adds an item when something is ready and waits to be discussed with Andrei, and removes it once discussed or no longer needed (`crew agenda`, section 9 below). Text: one line, at most 160 characters. An `add` with the `--task` of an open item replaces that item's text (one item per task). The agent's removal sets `done_by = "agent"`, Andrei's `done_by = "andrei"`; the agent is not told (its next context shows the list as it is). Every new context carries the section "## To discuss with Andrei (your list in Crew)" with one line per open item: `a12 · task · text`.
-- **Sleep mode.** Crew-wide (Andrei sleeps, not an agent), stored in `settings` under `sleep` as `{ since, by }`. On: an agent runs `crew sleep on` when Andrei says he is going to sleep or leaving for the night («всё, я спать», «спокойной ночи»), or Andrei turns it on in a client. Off: Andrei turns it off in a client, an agent runs `crew sleep off`, or the first input from Andrei after `since` reaches Crew: a text, a voice message, a card answer, an answer to a secret card (section 13.2), a call he starts, or a message he types into an agent's T3 thread. His words in a call an agent rang him with do not turn it off. "After `since`" is the time the input reached Crew, for a message typed into T3 the time its run was requested, so the «спокойной ночи» that made the agent turn it on never turns it off. Accepting a call an agent rang does not turn it off either. Events `sleep-on`, `sleep-off` with `{ how, by, since }` (`how`: `agent`, `client`, `text`, `voice`, `answer`, `call` or `direct`; the event's agent id is the agent that turned it on or off, none for Andrei). `crew sleep on` while it is on keeps the first `since`. While on: message and card alerts to the iPhone have no `sound` and carry `"interruption-level": "passive"` (they arrive quietly, with the badge); missed-call alerts and VoIP rings are unchanged (the `push` event of a quiet alert has `quiet: true`); the web page plays no chime and shows browser notifications with `silent: true`. `crew status` shows `sleep: on since <time>` and a new context carries the line "Andrei is asleep since <time> (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning."
+- **Sleep mode.** Crew-wide (Andrei sleeps, not an agent), stored in `settings` under `sleep` as `{ since, by }`. On: an agent runs `crew sleep on` when Andrei says he is going to sleep or leaving for the night («всё, я спать», «спокойной ночи»), or Andrei turns it on in a client. Off: Andrei turns it off in a client, an agent runs `crew sleep off`, or the first input from Andrei after `since` reaches Crew: a text, a voice message, a card answer, an answer to a secret card (section 13.2), a call he starts, or a message he types into an agent's T3 thread. His words in a call an agent rang him with do not turn it off. "After `since`" is the time the input reached Crew, for a message typed into T3 the time its run was requested, so the «спокойной ночи» that made the agent turn it on never turns it off. Accepting a call an agent rang does not turn it off either. Events `sleep-on`, `sleep-off` with `{ how, by, since }` (`how`: `agent`, `client`, `text`, `voice`, `answer`, `memory`, `call` or `direct`; the event's agent id is the agent that turned it on or off, none for Andrei). `crew sleep on` while it is on keeps the first `since`. While on: message and card alerts to the iPhone have no `sound` and carry `"interruption-level": "passive"` (they arrive quietly, with the badge); missed-call alerts and VoIP rings are unchanged (the `push` event of a quiet alert has `quiet: true`); the web page plays no chime and shows browser notifications with `silent: true`. `crew status` shows `sleep: on since <time>` and a new context carries the line "Andrei is asleep since <time> (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning."
 - **Pinned chats.** `agents.pinned_at`. `lastMessageAt` is the newest `created_at` among the agent's messages with role `andrei` or `agent`.
 - **Background model.** `crew bg` jobs start on `CREW_BG_MODEL` (default `claude-sonnet-5-5`; a slug, or `sonnet`, `haiku`, `opus`, `fable`) at effort `CREW_BG_EFFORT` (default `low`) instead of Opus at `xhigh`: they are look-ups and simple commands. `crew bg --model sonnet|haiku|opus|fable` picks another one for a job (Sonnet and Haiku at `CREW_BG_EFFORT`, Opus and Fable at effort `medium`). The start goes through `thread.create` with `modelSelection` `{ instanceId: <subProvider>, model, options: [{ id: "effort", value }] }` like any sub-agent (section 4), so the first turn already runs on that model and effort; `subagent-start` logs both. `crew sub start` is unchanged (Opus or Fable at `xhigh`).
 
@@ -1093,3 +1099,110 @@ Clients show the list in the agent panel ("Reminders · N", after "To discuss" a
 ### 18.4 What the iPhone app adds
 
 Decodes `schedules` (an empty list when a server does not send it), shows the "Reminders" section on the agent page as in 18.1 (SF Symbols `bell`, `repeat`, `eye`), never shows `check` or `task`, and removes an item with a swipe action or the context menu (`schedule.cancel`).
+
+## 19. Added 2026-12-02 (Andrei, 14:31): "Waiting for you" across all agents, and "What I remember"
+
+Both features exist on the web page and in the iPhone app (Andrei's rule). This section is the contract for both clients.
+
+### 19.1 "Waiting for you": one list across all agents
+
+Andrei: one combined list over every agent of everything he still has to answer or not forget, answered in place, instead of opening each chat.
+
+**Items.** The server builds the list (`server/inbox.ts`, pure `buildInbox`), so it is complete whatever a client has loaded:
+
+```ts
+type InboxKind = "question" | "secret" | "prompt" | "missed-call" | "agenda";
+type InboxItem = {
+  id: string;            // stable key: "q<messageId>", "s<messageId>", "c<messageId>", "p<request or turn item id>", "a<agenda id>"
+  agentId: string;
+  kind: InboxKind;
+  urgent: boolean;       // a question card with urgent: true
+  at: string;            // since when it waits: the message's createdAt, the agenda item's createdAt, the prompt's start (or when Crew first saw it)
+  message?: Message;     // question, secret, missed-call: the whole chat message, exactly as in the chat (section 5)
+  agenda?: AgendaItem;   // agenda: the item as in AgentView.agenda (17.1)
+  prompt?: { text: string; kind: string; link: string }; // prompt: the notice text, T3's prompt kind, the T3 link of the waiting thread
+};
+```
+
+- `question`: every open question card of the agent (`status: "open"`), whatever its age.
+- `secret`: every pending secret card (13.2).
+- `prompt`: every T3 prompt Andrei has to answer in T3 that counts in `attention` today: runtime requests on the agent's own thread (step 10.4, text "<Name> is waiting in T3: …") and waiting approvals, questions and link requests in its sub-agent, linked and child threads (13.2, text "Sub-agent “<title>” is waiting in T3: …"). Secret requests are `secret` items instead.
+- `missed-call`: every missed call (`kind: "call"`, `status: "missed"`) after the agent's read mark: exactly the missed calls `attention` counts. It leaves the list as it leaves `attention`: when he opens that chat (the `read` frame) or calls back (the call screen opens the chat).
+- `agenda`: every open item of the agent's list to discuss (17.3).
+- Not in it: unread messages (they are not to-dos), a call that is ringing (it has its own screen).
+
+**Order** (the server sends them sorted; clients keep the order): rank first, then the oldest `at` first, then `id`. Rank: 0 an urgent question; 1 a secret or a prompt (they block work); 2 a question; 3 a missed call; 4 an agenda item. Clients show three sections in this order, each only when not empty: "Needs an answer" (question, secret, prompt), "Missed calls", "To discuss".
+
+**Frames.** The snapshot carries `inbox: InboxItem[]`. `{ t: "inbox", items: InboxItem[] }` is broadcast whenever the list changes (the whole list; at most once per event-loop turn, compared as JSON with the last one sent). A client keeps the newest one. An older client ignores both.
+
+**Answering in place** uses the frames that already exist; the confirmation is the next `inbox` frame (and the `message` / `agent` frames as before):
+
+- question: `answer` (13, 13.1), `voice.message` with `questionId`;
+- secret: `secret.answer` (13.2);
+- prompt: open `prompt.link` in T3;
+- missed call: "Call back" = `call.start` for that agent; "Open chat" opens it (and marks it read);
+- agenda: "Done" = `agenda.done` (17.2); "Call" = `call.start` (the agent leads through its list, SHARED.md); "Open chat".
+
+**Counts.** `items.length` is the list's count. Its tone is "needs you" (amber) when any item is not `agenda`, otherwise quiet (grey). The page title keeps summing `attention` (section 13).
+
+**Where the clients show it.**
+
+- Web, desktop: a row "Waiting for you" at the top of the left panel's list, above the agents (an inbox icon in a soft accent circle the size of an avatar, the title, a one-line summary such as "2 questions · 1 missed call · 3 to discuss" or "Nothing waits for you", and the counter in its tone); selected like an agent row. In the rail it is the icon with the counter. It opens the list in the chat column (route `#/inbox`; the right panel is not shown for it). Phone width: the existing "N waiting for you" row of the list (14) opens the list instead of the first waiting agent's chat, and it shows whenever the list is not empty.
+- Web, the list: a header like the chat header ("Waiting for you" and the summary), then the sections. Every item starts with a line: the agent's avatar (small) and name (a click opens that chat) and the age («3 h ago»). Then by kind: the question card exactly as in the chat (Yes, options, words, voice); the secret card exactly as in the chat; a prompt as the amber notice with "Open in T3"; a missed call as a row "Missed call" with the reason and time and the buttons "Call back" and "Open chat"; an agenda item as its text with "Call", "Open chat" and a check button "Done" (faded until the frames drop it, back with a toast after 6 s, as in the right panel, 17.5). An answered card stays in place, collapsed, until the next `inbox` frame drops it. Empty: a check in a circle and "Nothing waits for you".
+- iPhone: a row "Waiting for you" at the top of the chats list, above the agent rows (the same icon, title, summary and badge: amber `BadgeKind.attention` or `.muted`); hidden when the list is empty. It pushes the list page (route `.inbox`): large title "Waiting for you", the summary under it, inset grouped sections as above; question cards as `QuestionCardView` (Yes inline, the answer sheet for the rest), secret cards as `SecretCardView`, prompts as the amber notice with "Open in T3", missed calls with "Call back", agenda items with swipe "Done" and the buttons "Call" and "Chat"; a tap on the agent line opens the chat. Empty: "Nothing waits for you".
+
+### 19.2 "What I remember": an agent's memory in view
+
+Andrei: see what an agent will carry into its next context and correct or forget a line; tucked away in Settings, not on the agent page ("чтоб глаза не мозолило").
+
+**What is shown** (`server/memory.ts`, pure `parseMemory(indexMd, decisionsMd)`): the agent's `memory/index.md` and the end of `memory/decisions.md` (section 3, SHARED.md "Memory").
+
+```ts
+type MemoryItem = {
+  id: string;             // "m" + 12 hex: sha1 of the section key and the line text; stable while the line is unchanged
+  text: string;           // the line as written, list marker removed, continuation lines joined with a space
+  task?: string;          // tasks only: the slug before the first " · "
+  title?: string;         // tasks only: the part after it
+  state?: string;         // tasks only: the rest, " · "-joined
+  date?: string;          // decisions only: the leading "yyyy-MM-dd" or "yyyy-MM-dd HH:mm", which is then left out of `text`
+  pending?: { action: "forget" | "correct"; text: string | null; at: string }; // Andrei asked to change it and the line is still there
+};
+type MemorySection = { key: "rules" | "tasks" | "now" | "other" | "decisions"; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] };
+type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null }; // updatedAt: newest mtime of the two files
+```
+
+- `index.md` is split at `## ` headings. "Standing rules" → `rules`, "Open tasks" → `tasks`, "Now" → `now` (matched case-insensitively); "Where the rest is" is left out; any other heading (an agent's "Facts") → `other` with its own title. The `# Index` title and text before the first `## ` are left out.
+- Items: a line starting with `- `, `* `, `+ ` or `1. ` starts one, and so does a plain line without a marker (agents write one line per entry, often without a marker); indented lines after either continue it. A line that is only `(none)`, `(empty)` or `-` is skipped. Inline Markdown is kept as text.
+- Tasks: when the text has a " · " and the part before it is a slug (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`), `task`, `title` and `state` are filled; otherwise only `text`.
+- `decisions.md`: its list items only (a plain line such as a description under the title is left out), the newest 10, newest first (the file is appended in time order), with `date` when the text starts with one (then `text` is the rest of the line; the message to the agent quotes the whole line); section key `decisions`, title "Recent decisions".
+- Section order: rules, tasks, the `other` sections in file order, now, decisions. Titles: "Standing rules", "Open tasks", the heading as written, "Now", "Recent decisions". Empty sections are sent with no items (clients show "Nothing here").
+- Identical lines in one section get `-2`, `-3` appended to the id.
+
+**Frames.**
+
+- Client → server `{ t: "memory.get", agentId: string | null }`: answer `{ t: "memory", memory: MemoryView }` to that socket at once (an unknown agent: `{ t: "memory", agentId, memory: null }`), and from then on send it again to that socket whenever the view changes (the files are checked on every supervisor poll, by mtime and size, only for agents someone watches; a fix changes it too). One watched agent per socket; `agentId: null` stops watching; closing the socket forgets it. No `clientId`, no ack.
+- Client → server `{ t: "memory.fix", clientId, agentId, itemId, action: "forget" | "correct", text? }`: Andrei's input, so it is acked like `send` (13.1, `ACKED_FRAMES`). Refused with the ack `error`: an unknown agent; an item id not in the current view ("This line has changed. Look again."); `correct` with an empty text, the same text, or over 1000 characters ("Write the corrected line, up to 1000 characters."); a line with a fix already pending for it gets it replaced (the newest wins).
+
+**What a fix does** (`Actions.memoryFix`):
+
+1. Stores it in `memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT)` and logs `memory-fix`.
+2. Posts a notice in the agent's chat: `Asked <Name> to forget: «<line, 120 characters>»` or `Asked <Name> to correct: «<old>» → «<new>»`.
+3. Queues to the agent, through the outbox like his text (source `andrei-memory`; it counts as his input: `last_andrei_at`, sleep mode off with `how: "memory"`):
+
+```
+[Andrei · memory · Tue 2026-12-02 15:10]
+He looked at what you remember (Crew's "What I remember") and asks you to forget this line of index.md, «Standing rules»:
+«<the line>»
+Take it out of your memory files, and out of anything that repeats it, and stop following it from now on. Then reply (silent). Only if forgetting it would break something he must know about, say so in one sentence instead.
+```
+
+or for `correct`: `… and corrected this line of decisions.md, «Recent decisions»:` / `«<old>»` / `It should say:` / `«<new>»` / `Change it in your memory files, and in anything that repeats it, and act on the corrected version from now on. Then reply (silent). …` (same last sentence).
+
+4. The item carries `pending` while its line is still in the file and the fix is under 24 hours old; when the view no longer has that id (the agent removed or rewrote the line), the fix gets `done_at` (event `memory-fix-done`). A fix older than 24 hours whose line is still there is dropped from the view (the agent did not act on it; Andrei can ask again).
+
+The agent learns the header from its rules (`agents/SHARED.md`, "Memory").
+
+**Where the clients show it.** Only under Settings, nowhere on the agent page:
+
+- Web: the settings menu (left panel footer, the phone list's gear) gets a last row "Agent memory" with a chevron; it opens a dialog "What I remember" (centered, max 640 px wide, full screen at phone width) with the agents as a segmented row (avatar and name; the selected chat's agent first selected) and the sections below it: section header with the count, each line as a row (tasks: title in bold, the state under it; decisions: the date in grey), and on hover (always on touch) two quiet buttons "Correct" and "Forget". "Correct" turns the row into a text field with Save and Cancel (Enter saves, Esc cancels); "Forget" asks inline "Forget this line? Forget · Cancel". A pending row is faded with "Forgetting… · asked 2 min ago" or "Correcting to «…» · asked …" and no buttons. Footer: "Updated <time>" from `updatedAt`. Sending uses the outbox like every acked frame; a refused ack shows its error under the row.
+- iPhone: Settings gets a section "Agents" with a row "Agent memory" → a list of the agents (avatar, name) → the memory page of one agent: an inset grouped list with the same sections; swipe left on a row: Forget (destructive, confirmed) and Correct (opens a sheet with the line in a text field, Save); a long press offers the same two; pending rows are faded with the same texts. Pull to refresh sends `memory.get` again.

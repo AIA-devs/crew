@@ -158,6 +158,8 @@ export type FileRow = {
   createdAt: string;
 };
 
+export type MemoryFixRow = { id: number; agentId: string; itemId: string; section: string; file: string; action: "forget" | "correct"; oldText: string; newText: string | null; createdAt: string; doneAt: string | null };
+
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
 const SCHEMA = `
@@ -191,6 +193,8 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, 
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS agenda_agent_idx ON agenda(agent_id, done_at, id);
+CREATE TABLE IF NOT EXISTS memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT);
+CREATE INDEX IF NOT EXISTS memory_fixes_agent_idx ON memory_fixes(agent_id, done_at, id);
 CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
 CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(done_at, next_at);
@@ -951,6 +955,57 @@ export class Store {
     if (item.doneAt) return "already";
     this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
     return "done";
+  }
+
+  private toMemoryFix(row: Record<string, unknown>): MemoryFixRow {
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      itemId: String(row.item_id),
+      section: String(row.section ?? ""),
+      file: String(row.file ?? ""),
+      action: row.action === "correct" ? "correct" : "forget",
+      oldText: String(row.old_text ?? ""),
+      newText: row.new_text == null ? null : String(row.new_text),
+      createdAt: String(row.created_at),
+      doneAt: row.done_at == null ? null : String(row.done_at),
+    };
+  }
+
+  openMemoryFixes(agentId: string): MemoryFixRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_fixes WHERE agent_id = ? AND done_at IS NULL ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toMemoryFix(row));
+  }
+
+  addMemoryFix(fix: Omit<MemoryFixRow, "id" | "createdAt" | "doneAt">): MemoryFixRow {
+    return this.tx(() => {
+      const now = this.now();
+      this.db.prepare("UPDATE memory_fixes SET done_at = ? WHERE agent_id = ? AND item_id = ? AND done_at IS NULL").run(now, fix.agentId, fix.itemId);
+      const result = this.db
+        .prepare("INSERT INTO memory_fixes(agent_id, item_id, section, file, action, old_text, new_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(fix.agentId, fix.itemId, fix.section, fix.file, fix.action, fix.oldText, fix.newText, now);
+      return this.toMemoryFix(this.db.prepare("SELECT * FROM memory_fixes WHERE id = ?").get(Number(result.lastInsertRowid))!);
+    });
+  }
+
+  closeMemoryFix(id: number): void {
+    this.db.prepare("UPDATE memory_fixes SET done_at = ? WHERE id = ? AND done_at IS NULL").run(this.now(), id);
+  }
+
+  missedCallsAfter(agentId: string, afterId: number): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'call' AND json_extract(body_json, '$.status') = 'missed' AND id > ? ORDER BY id")
+      .all(agentId, afterId)
+      .map((row) => this.toMessage(row));
+  }
+
+  pendingSecretsOf(agentId: string): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'secret' AND json_extract(body_json, '$.status') = 'pending' ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toMessage(row));
   }
 
   private toSchedule(row: Record<string, unknown>): ScheduleRow {

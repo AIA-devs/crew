@@ -13,6 +13,7 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
         case answer
         case voice
         case call
+        case memory
     }
 
     public enum Status: Hashable, Sendable {
@@ -111,6 +112,26 @@ public struct Outbox: Hashable, Sendable {
         return add(kind: .voice, agentId: agentId, text: "", questionId: questionId, frame: .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: target, attachments: files.map(\.id)), binary: data, replyTo: ref, attachments: files, clientId: clientId, now: now)
     }
 
+    @discardableResult
+    public mutating func addMemoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, now: Date) -> OutboxItem {
+        items.removeAll { $0.kind == .memory && $0.failed && $0.agentId == agentId && $0.memoryFix?.itemId == itemId }
+        let clientId = ClientID.make()
+        let correction: String? = action == .correct ? text : nil
+        return add(kind: .memory, agentId: agentId, text: correction ?? "", questionId: nil, frame: .memoryFix(agentId: agentId, itemId: itemId, action: action, text: correction, clientId: clientId), clientId: clientId, now: now)
+    }
+
+    public mutating func settleMemory(_ view: MemoryView) {
+        items.removeAll { item in
+            guard item.kind == .memory, item.agentId == view.agentId, item.ackedAt != nil, let fix = item.memoryFix else { return false }
+            guard let line = view.item(fix.itemId) else { return true }
+            return line.pending != nil
+        }
+    }
+
+    public mutating func dropRejectedMemoryFixes(agentId: String) {
+        items.removeAll { $0.kind == .memory && $0.agentId == agentId && $0.failed && $0.error != nil }
+    }
+
     public mutating func prepareResend(now: Date) -> [OutboxItem] {
         items.removeAll { $0.kind == .call && now.timeIntervalSince($0.createdAt) > callStartTTL }
         return items.filter { $0.ackedAt == nil }
@@ -146,7 +167,7 @@ public struct Outbox: Hashable, Sendable {
                 return now.timeIntervalSince(item.createdAt) > callStartTTL + 3
             }
             guard let ackedAt = item.ackedAt else { return false }
-            let ttl = (item.kind == .answer || item.questionId != nil) ? ackedAnswerTTL : ackedMessageTTL
+            let ttl = (item.kind == .answer || item.kind == .memory || item.questionId != nil) ? ackedAnswerTTL : ackedMessageTTL
             return now.timeIntervalSince(ackedAt) > ttl
         }
         for index in items.indices {
@@ -182,7 +203,7 @@ public struct Outbox: Hashable, Sendable {
     public mutating func settle(with messages: [Message]) {
         var used = Set<Int>()
         var settled = Set<String>()
-        for item in items where item.kind != .call {
+        for item in items where item.kind != .call && item.kind != .memory {
             guard let hit = messages.first(where: { !used.contains($0.id) && (Outbox.settles(item, $0) || Outbox.questionSettles(item, $0)) }) else { continue }
             settled.insert(item.clientId)
             if hit.kind != .question { used.insert(hit.id) }

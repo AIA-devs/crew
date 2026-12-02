@@ -3,6 +3,7 @@ import type { Chat } from "./chat.ts";
 import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList } from "./files.ts";
+import { FIX_TEXT_MAX, fixMessage, type Memory, type MemoryLine } from "./memory.ts";
 import { isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
@@ -28,13 +29,17 @@ export type CallControl = {
   typed?(callId: string, text: string): Promise<void>;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
 const NOTHING = async () => null;
 
 export const STALE_CALL_NOTICE_MS = 15 * 60 * 1000;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
 
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -67,6 +72,8 @@ export type ActionsDeps = {
   onChange(agentId: string): void;
   broadcast(msg: object): void;
   wake?(how: string): void;
+  memory?: Memory;
+  memoryChanged?(agentId: string): void;
 };
 
 export function normalizeCallText(text: string, source: string): string {
@@ -135,7 +142,29 @@ export class Actions {
       const typed = calls.typed.bind(calls);
       return { ack: this.frames.accept(clientId, kind, agentId, { callId }), duplicate: false, callId, error: null, run: () => typed(callId, text) };
     }
+    if (kind === "memory.fix") {
+      const memory = this.deps.memory;
+      const action = frame.action === "forget" || frame.action === "correct" ? frame.action : null;
+      const line = memory ? memory.line(agentId, str(frame.itemId)) : null;
+      if (!action || !line) return reject(INTAKE_ERRORS.memoryLineChanged);
+      const text = action === "correct" ? str(frame.text).replace(/\s+/g, " ").trim() : null;
+      if (action === "correct" && (!text || text.length > FIX_TEXT_MAX || text === line.text || text === line.raw)) return reject(INTAKE_ERRORS.memoryCorrection);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.memoryFix(agentId, action, line, text) };
+    }
     return { ack: null, duplicate: false, callId: null, error: null, run: NOTHING };
+  }
+
+  async memoryFix(agentId: string, action: "forget" | "correct", line: MemoryLine, text: string | null): Promise<void> {
+    this.requireAgent(agentId);
+    this.wake("memory");
+    const store = this.deps.store;
+    const fix = store.addMemoryFix({ agentId, itemId: line.id, section: line.section, file: line.file, action, oldText: line.raw, newText: text });
+    store.addEvent("memory-fix", agentId, { fixId: fix.id, itemId: line.id, section: line.section, file: line.file, action });
+    const name = this.deps.agents.displayName(agentId);
+    const shown = clip(line.raw, 120);
+    this.deps.chat.notice(agentId, action === "forget" ? TEXT.memoryForget(name, shown) : TEXT.memoryCorrect(name, `«${shown}» → «${clip(text ?? "", 120)}»`));
+    this.deps.memoryChanged?.(agentId);
+    await this.deps.agents.sendToAgent(agentId, fixMessage({ action, line, text }, ownerHeader("memory")), "andrei-memory", { payload: { memoryFixId: fix.id } });
   }
 
   private wake(how: string): void {
