@@ -135,6 +135,35 @@ describe("WebSocket protocol", () => {
     assert.equal(sentTo(app, alpha)[0], `[Andrei · answer · question ${question.body.questionId} · task «Цвет»]\nлучше зелёный`);
   });
 
+  test("secret.answer reaches T3 once, its result goes back only to the socket that sent it, and neither the value nor a bad frame is logged", async () => {
+    const { alpha, client } = await connect();
+    const other = new Client((app.server.address() as { port: number }).port);
+    await other.open();
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nключ", "andrei-text");
+    const requestId = app.fake.requestSecret(alpha, { label: "APNs key", delivery: "file" });
+    await app.supervisor.poll();
+    const card = await client.find((f) => f.t === "message" && f.message.kind === "secret");
+    assert.equal(card.message.body.status, "pending");
+    const value = "test-secret-ws-9f8e7d";
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: "nope", answer: "save", secret: value, nonce: "n0" });
+    assert.deepEqual(await client.find((f) => f.t === "secret.result" && f.nonce === "n0"), { t: "secret.result", nonce: "n0", messageId: null, ok: false, error: "This secret request wasn’t found." });
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: card.message.id, answer: "save", secret: value, nonce: "n1" });
+    assert.deepEqual(await client.find((f) => f.t === "secret.result" && f.nonce === "n1"), { t: "secret.result", nonce: "n1", messageId: card.message.id, ok: true });
+    await other.find((f) => f.t === "message" && f.message.id === card.message.id && f.message.body.status === "saved");
+    await client.find((f) => f.t === "message" && f.message.id === card.message.id && f.message.body.status === "saved");
+    assert.deepEqual(app.fake.secretAnswers, [{ threadId: alpha, id: requestId, type: "save", secret: value }]);
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: card.message.id, answer: "save", secret: value, nonce: "n2" });
+    assert.equal((await client.find((f) => f.t === "secret.result" && f.nonce === "n2")).error, "This secret request was already answered.");
+    assert.equal(app.fake.secretAnswers.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(other.frames.some((f) => f.t === "secret.result"), false);
+    other.close();
+    assert.ok(app.store.events("ws-rejected").some((e) => (e.detail as { frame?: string }).frame === "secret.answer"));
+    const db = app.store.db;
+    const all = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(({ name }) => JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all())).join("\n");
+    assert.equal(all.includes(value), false);
+  });
+
   test("read clears unread and moves the read mark the page places its unread divider by", async () => {
     const { client } = await connect();
     const before = app.supervisor.agentView("alpha").readMessageId;

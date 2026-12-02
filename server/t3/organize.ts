@@ -22,7 +22,20 @@ type Persist = { threadId: string; messageId: string; attachments: UploadImage[]
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
 const SEND_TIMEOUT_MS = 3_000;
+const SECRET_TIMEOUT_MS = 15_000;
 const IMAGE_SEND_TIMEOUT_MS = 20_000;
+const PERSIST_TAG = "assets.persistChatAttachments";
+const COMMAND_TAG = "orchestration.dispatchCommand";
+const SECRET_TAG = "secrets.answerRequest";
+
+export const SECRET_FAILURES: Record<string, string> = {
+  load_failed: "T3 could not load the secret request.",
+  not_found: "This secret request no longer exists.",
+  already_answered: "This secret request was already answered.",
+  agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
+  store_failed: "T3 could not store the secret.",
+  record_failed: "T3 saved the secret but could not update the request.",
+};
 
 export class T3Organizer {
   private readonly cli: T3Cli;
@@ -35,12 +48,14 @@ export class T3Organizer {
   lastErrorAt = 0;
   private issuing: Promise<string> | null = null;
   private readonly sendTimeoutMs: number;
+  private readonly secretTimeoutMs: number;
 
-  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; sendTimeoutMs?: number; now?: () => number }) {
+  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; sendTimeoutMs?: number; secretTimeoutMs?: number; now?: () => number }) {
     this.cli = opts.cli;
     this.runtimeFile = opts.runtimeFile;
     this.timeoutMs = opts.timeoutMs ?? 15_000;
     this.sendTimeoutMs = opts.sendTimeoutMs ?? Math.min(SEND_TIMEOUT_MS, this.timeoutMs);
+    this.secretTimeoutMs = opts.secretTimeoutMs ?? Math.min(SECRET_TIMEOUT_MS, this.timeoutMs);
     this.now = opts.now ?? Date.now;
   }
 
@@ -53,12 +68,12 @@ export class T3Organizer {
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
-    return this.serial(() => this.command({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
+    return this.serial(() => this.dispatch({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
   }
 
   createThread(input: { threadId: string; projectId: string; title: string; modelSelection: Record<string, unknown>; branch?: string | null; worktreePath?: string | null }): Promise<void> {
     return this.serial(() =>
-      this.command({
+      this.dispatch({
         type: "thread.create",
         commandId: `crew:create:${randomUUID()}`,
         threadId: input.threadId,
@@ -77,7 +92,9 @@ export class T3Organizer {
 
   sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown>; images?: UploadImage[] }): Promise<DispatchOutcome> {
     const images = input.images ?? [];
-    return this.dispatch(
+    return this.call(
+      COMMAND_TAG,
+      "message.dispatch",
       {
         type: "message.dispatch",
         commandId: `crew:send:${randomUUID()}`,
@@ -97,15 +114,23 @@ export class T3Organizer {
   }
 
   archive(threadId: string): Promise<void> {
-    return this.serial(() => this.command({ type: "thread.archive", commandId: `crew:archive:${randomUUID()}`, threadId }));
+    return this.serial(() => this.dispatch({ type: "thread.archive", commandId: `crew:archive:${randomUUID()}`, threadId }));
   }
 
   stop(threadId: string, reason: string): Promise<void> {
-    return this.serial(() => this.command({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
+    return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
+  }
+
+  warm(): void {
+    void this.token().catch(() => {});
+  }
+
+  answerSecret(threadId: string, turnItemId: string, answer: { type: "save"; secret: string } | { type: "decline" }): Promise<void> {
+    return this.call(SECRET_TAG, SECRET_TAG, { threadId, turnItemId, answer }, this.secretTimeoutMs).then(() => undefined);
   }
 
   setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
-    return this.serial(() => this.command({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
+    return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
   }
 
   private serial<T>(task: () => Promise<T>): Promise<T> {
@@ -162,13 +187,13 @@ export class T3Organizer {
     throw new T3OrganizeError("T3 rejected Crew's session");
   }
 
-  private async command(command: Record<string, unknown>): Promise<void> {
-    await this.dispatch(command);
+  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs): Promise<void> {
+    await this.call(COMMAND_TAG, String(command.type), command, limitMs);
   }
 
-  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs, persist: Persist | null = null): Promise<DispatchOutcome> {
+  private async call(tag: string, label: string, payload: Record<string, unknown>, limitMs: number, persist: Persist | null = null): Promise<DispatchOutcome> {
     try {
-      const outcome = await this.dispatchOnce(command, limitMs, persist);
+      const outcome = await this.callOnce(tag, label, payload, limitMs, persist);
       this.lastError = null;
       return outcome;
     } catch (error) {
@@ -180,10 +205,10 @@ export class T3Organizer {
     }
   }
 
-  private async dispatchOnce(command: Record<string, unknown>, limitMs: number, persist: Persist | null): Promise<DispatchOutcome> {
+  private async callOnce(tag: string, label: string, payload: Record<string, unknown>, limitMs: number, persist: Persist | null): Promise<DispatchOutcome> {
     const started = this.now();
     const left = () => Math.max(1, limitMs - (this.now() - started));
-    const notSent = (detail: string) => new T3NotSentError(`${command.type}: ${detail}`);
+    const notSent = (detail: string) => new T3NotSentError(`${label}: ${detail}`);
     let ticket: string;
     let origin: string;
     try {
@@ -212,15 +237,15 @@ export class T3Organizer {
         if (error) reject(error);
         else resolve();
       };
-      const failure = (detail: string) => (sent ? new T3OrganizeError(`${command.type}: ${detail}`) : notSent(detail));
+      const failure = (detail: string) => (sent ? new T3OrganizeError(`${label}: ${detail}`) : notSent(detail));
       const timer = setTimeout(() => finish(failure(`T3 did not answer in ${(limitMs / 1000).toFixed(limitMs < 10_000 ? 1 : 0)} s`)), left());
-      const sendCommand = (payload: Record<string, unknown>) => {
+      const request = (body: Record<string, unknown>) => {
         sent = true;
-        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload, headers: [] }));
+        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload: body, headers: [] }));
       };
       ws.on("open", () => {
-        if (persist) ws.send(JSON.stringify({ _tag: "Request", id: "persist", tag: "assets.persistChatAttachments", payload: persist, headers: [] }));
-        else sendCommand(command);
+        if (persist) ws.send(JSON.stringify({ _tag: "Request", id: "persist", tag: PERSIST_TAG, payload: persist, headers: [] }));
+        else request(payload);
       });
       ws.on("message", (data: WebSocket.RawData) => {
         let frame: any;
@@ -235,16 +260,16 @@ export class T3Organizer {
             const stored = message.exit?._tag === "Success" ? message.exit.value?.attachments : null;
             if (Array.isArray(stored) && stored.length > 0) {
               outcome.attached = stored.length;
-              sendCommand({ ...command, attachments: stored });
+              request({ ...payload, attachments: stored });
             } else {
               outcome.attachError = message.exit?._tag === "Success" ? "T3 stored no attachments" : failureText(message.exit);
-              sendCommand(command);
+              request(payload);
             }
             continue;
           }
           if (message.requestId !== "1") continue;
           if (message.exit?._tag === "Success") finish(null);
-          else finish(new T3RefusedError(`${command.type}: ${failureText(message.exit)}`));
+          else finish(new T3RefusedError(`${label}: ${tag === SECRET_TAG ? secretFailure(message.exit) : failureText(message.exit)}`));
         }
       });
       ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(notSent(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));
@@ -263,6 +288,16 @@ function withLimit<T>(work: Promise<T>, ms: number, error: () => Error): Promise
       timer = setTimeout(() => reject(error()), ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+function secretFailure(exit: any): string {
+  const causes = Array.isArray(exit?.cause) ? exit.cause : [exit?.cause];
+  for (const cause of causes) {
+    const error = cause?.error;
+    if (error?._tag === "SecretRequestError" && typeof error.reason === "string" && SECRET_FAILURES[error.reason]) return SECRET_FAILURES[error.reason]!;
+    if (error?._tag === "EnvironmentAuthorizationError") return "T3 did not allow Crew to answer it.";
+  }
+  return "T3 refused the answer.";
 }
 
 function failureText(exit: any): string {

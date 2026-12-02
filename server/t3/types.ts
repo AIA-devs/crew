@@ -17,6 +17,7 @@ export type T3Thread = {
   deletedAt: string | null;
   settled: "settled" | "active" | null;
   limitAutoResume: boolean;
+  parentThreadId?: string | null;
 };
 
 export type LaunchedThread = T3Thread & { launcherThreadId: string };
@@ -24,6 +25,48 @@ export type LaunchedThread = T3Thread & { launcherThreadId: string };
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
 export type T3TurnItem = { type: string; status: string; at: string; toolName: string | null; command: string | null; path: string | null };
+
+export type PromptType = "secret_request" | "approval_request" | "user_input_request" | "link_request";
+
+export type SecretStatus = "pending" | "saved" | "declined" | "cancelled";
+
+export type T3Prompt = { id: string; threadId: string; runId: string | null; type: PromptType; startedAt: string; requestId: string | null; payload: Record<string, unknown> };
+
+export type T3Secret = { id: string; threadId: string; runId: string | null; label: string; reason: string; url: string | null; placeholder: string | null; delivery: "file" | "ref"; status: SecretStatus; startedAt: string };
+
+export type SecretAnswer = { type: "save"; secret: string } | { type: "decline" };
+
+const SECRET_STATUSES = new Set<string>(["pending", "saved", "declined", "cancelled"]);
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function webUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.host !== "" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function toSecret(id: string, threadId: string, runId: string | null, payload: Record<string, any>): T3Secret {
+  const status = String(payload.secretStatus ?? "");
+  return {
+    id,
+    threadId,
+    runId,
+    label: text(payload.label) ?? "Secret",
+    reason: typeof payload.reason === "string" ? payload.reason : "",
+    url: webUrl(payload.url),
+    placeholder: text(payload.placeholder),
+    delivery: payload.delivery === "file" ? "file" : "ref",
+    status: SECRET_STATUSES.has(status) ? (status as SecretStatus) : "cancelled",
+    startedAt: String(payload.startedAt ?? payload.updatedAt ?? ""),
+  };
+}
 
 export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; effort?: string; worktreeBase?: string; branch?: string };
 
@@ -61,6 +104,10 @@ export interface T3 {
   cacheExpiresAt(threadId: string): string | null;
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];
+  waitingPrompts(): T3Prompt[];
+  secretRequest(threadId: string, id: string): T3Secret | null;
+  answerSecret?(threadId: string, id: string, answer: SecretAnswer): Promise<void>;
+  warmSecretAnswer?(): void;
   backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
   interruptReason(runId: string): string | null;

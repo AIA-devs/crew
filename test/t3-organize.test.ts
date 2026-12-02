@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { WebSocketServer } from "ws";
 import { T3Cli } from "../server/t3/cli.ts";
-import { T3NotSentError, T3Organizer } from "../server/t3/organize.ts";
-import { tempDir } from "./helpers.ts";
+import { T3NotSentError, T3Organizer, T3RefusedError } from "../server/t3/organize.ts";
+import { tempDir, waitFor } from "./helpers.ts";
 
 const dir = tempDir();
 const log = join(dir, "calls.jsonl");
@@ -243,6 +243,46 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
       settleDelayMs = 0;
       ticketHangs = false;
     }
+  });
+
+  test("a secret answer goes to secrets.answerRequest as T3's own card sends it, without waiting behind slow settles", async () => {
+    settleDelayMs = 1500;
+    try {
+      const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+      await organizer.settle("warm-up", "r");
+      const settles = [organizer.settle("a", "r"), organizer.settle("b", "r")];
+      const started = Date.now();
+      await organizer.answerSecret("mcp:abc", "turn-item:secret-request:mcp%3Aabc:apns", { type: "save", secret: "test-secret-123" });
+      assert.ok(Date.now() - started < 1000, `the answer took ${Date.now() - started} ms behind two slow settles`);
+      await Promise.all(settles);
+      await organizer.answerSecret("mcp:abc", "turn-item:secret-request:mcp%3Aabc:other", { type: "decline" });
+      const sent = seen.filter((s) => s.request.tag === "secrets.answerRequest").map((s) => s.request.payload);
+      assert.deepEqual(sent, [
+        { threadId: "mcp:abc", turnItemId: "turn-item:secret-request:mcp%3Aabc:apns", answer: { type: "save", secret: "test-secret-123" } },
+        { threadId: "mcp:abc", turnItemId: "turn-item:secret-request:mcp%3Aabc:other", answer: { type: "decline" } },
+      ]);
+    } finally {
+      settleDelayMs = 0;
+    }
+  });
+
+  test("warming up issues the session ahead of the answer, once, and the answer then reuses it", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    organizer.warm();
+    organizer.warm();
+    await waitFor(() => cliCalls().length === 1 && (organizer as unknown as { session: unknown }).session !== null, 20_000);
+    await organizer.answerSecret("t", "i", { type: "decline" });
+    assert.equal(cliCalls().length, 1);
+    assert.equal(seen.at(-1)!.bearer, "tok1");
+  });
+
+  test("T3's refusal of a secret answer comes back in T3's words, and an unknown one never echoes what T3 sent back", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "SecretRequestError", reason: "already_answered" } }] } });
+    await assert.rejects(organizer.answerSecret("t", "i", { type: "save", secret: "test-secret-123" }), (error: Error) => error instanceof T3RefusedError && error.message === "secrets.answerRequest: This secret request was already answered.");
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "SchemaError", message: 'Expected a string, actual "test-secret-123"' } }] } });
+    await assert.rejects(organizer.answerSecret("t", "i", { type: "save", secret: "test-secret-123" }), (error: Error) => error.message === "secrets.answerRequest: T3 refused the answer." && !error.message.includes("test-secret-123"));
+    assert.equal(organizer.healthy, true);
   });
 
   test("no answer times out instead of hanging Crew", async () => {

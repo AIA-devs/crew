@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3Health, type T3Image, type T3Message, type T3Request, type T3Run, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3Health, type T3Image, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -83,6 +83,22 @@ export class RealT3 implements T3 {
 
   pendingRequests(threadId: string): T3Request[] {
     return this.reader.pendingRequests(threadId);
+  }
+
+  waitingPrompts(): T3Prompt[] {
+    return this.reader.waitingPrompts();
+  }
+
+  secretRequest(threadId: string, id: string): T3Secret | null {
+    return this.reader.secretRequest(threadId, id);
+  }
+
+  answerSecret(threadId: string, id: string, answer: SecretAnswer): Promise<void> {
+    return this.organizer.answerSecret(threadId, id, answer);
+  }
+
+  warmSecretAnswer(): void {
+    this.organizer.warm();
   }
 
   backgroundTasks(threadId: string): number {
