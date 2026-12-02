@@ -38,6 +38,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/Crew.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Config/Info.plist
+        "INFOPLIST_FILE[sdk=macosx*]": Config/CrewMac-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Crew
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Crew uses the microphone for voice messages and calls with your agents.
