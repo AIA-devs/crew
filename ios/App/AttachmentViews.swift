@@ -237,15 +237,15 @@ struct FileAttachmentRow: View {
     }
 
     static func icon(_ file: Attachment) -> String {
-        icon(mime: file.mime)
+        icon(mime: file.mime, audio: file.isAudio)
     }
 
-    static func icon(mime type: String) -> String {
+    static func icon(mime type: String, audio: Bool? = nil) -> String {
         let mime: String = type.lowercased()
         if mime.hasPrefix("image/") { return "photo" }
         if mime == "application/pdf" { return "doc.richtext" }
         if mime.hasPrefix("text/") { return "doc.plaintext" }
-        if file.isAudio { return "waveform" }
+        if audio ?? mime.hasPrefix("audio/") { return "waveform" }
         if mime.hasPrefix("video/") { return "film" }
         if mime.contains("zip") || mime.contains("compressed") { return "doc.zipper" }
         return "doc"
