@@ -706,7 +706,7 @@ Devices and hosts: every `devices` row with `platform = "ios"` and `bundle_id = 
 
 What is pushed (the policy is `server/push/policy.ts`, pure; `server/push/push.ts` applies it to every frame Crew broadcasts):
 
-| Event | Push | Suppressed while Andrei looks |
+| Event | Push | Suppressed while Andrei looks at this chat |
 |---|---|---|
 | New agent message: role `agent`, kind `text` (not `via: "call"`, not `via: "event"`, not empty) | alert with `category: "MESSAGE"` (the app offers Reply) to `apnsToken`s, priority 10, expires in 24 h; while sleep mode is on without `sound` and with `"interruption-level": "passive"` | yes |
 | New question card (role `agent`, kind `question`) | alert with `category: "QUESTION"` (the app adds Yes / Answer), priority 10, expires in 24 h; quiet in sleep mode as above | yes |
