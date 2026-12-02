@@ -297,6 +297,22 @@ describe("call audio pipeline", () => {
     assert.deepEqual([seen.maybe, seen.starts, seen.gone, seen.utterances.length], [2, 1, 1, 1]);
   });
 
+  test("the pipeline tells whether he is in the middle of confirmed speech, from the speech start until the utterance or a misfire", async () => {
+    const { pipeline, feed } = setup();
+    await feed(20, "quiet");
+    await feed(3, "speech");
+    assert.equal(pipeline.inSpeech, false, "not before the speech is confirmed");
+    await feed(20, "speech");
+    assert.equal(pipeline.inSpeech, true);
+    await feed(10, "quiet");
+    assert.equal(pipeline.inSpeech, true, "a short pause inside his phrase still counts as speaking");
+    await feed(40, "quiet");
+    assert.equal(pipeline.inSpeech, false, "over once the utterance is cut");
+    await feed(20, "speech");
+    pipeline.reset();
+    assert.equal(pipeline.inSpeech, false, "a reset (mute) ends it too");
+  });
+
   test("while he speaks the frames of the utterance stream out once, in order, from the speech start; together they are the utterance", async () => {
     const { seen, feed } = setup();
     await feed(20, "quiet");

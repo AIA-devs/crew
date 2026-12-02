@@ -19,7 +19,7 @@ export type CallAudioOptions = {
   onStall?(reason: Stall, leftMs: number | null): void;
   signal?: AbortSignal;
 };
-export type CallAudio = { stop(): void; setMuted(muted: boolean): void };
+export type CallAudio = { stop(): void; setMuted(muted: boolean): void; inSpeech(): boolean };
 
 const WATCH_MS = 250;
 const STALL_MS = 2500;
@@ -319,7 +319,7 @@ class CallCapture {
     this.diag("detector", `${this.pipeline.detector} reason=${this.reason} ms=${this.ms()}`);
     this.timers.push(setTimeout(() => this.report(), LEVEL_REPORT_MS));
     this.settled = true;
-    this.resolveStart({ stop: () => this.stop(), setMuted: (muted) => this.setMuted(muted) });
+    this.resolveStart({ stop: () => this.stop(), setMuted: (muted) => this.setMuted(muted), inSpeech: () => !this.muted && this.pipeline.inSpeech });
   }
 
   private report(): void {

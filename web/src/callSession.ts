@@ -7,7 +7,7 @@ import { keepScreenOn } from "./wakeLock.ts";
 import { joinWavs } from "./wavJoin.ts";
 
 type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
-type Capture = { stop(): void; setMuted(muted: boolean): void };
+type Capture = { stop(): void; setMuted(muted: boolean): void; inSpeech(): boolean };
 
 export type Session = {
   agentId: string;
@@ -97,6 +97,7 @@ class CallSessions {
   private dropped = false;
   private seenLines = 0;
   private spokenAudio = 0;
+  private bargedIn = false;
 
   constructor() {
     client.on("call", (c) => this.onCall(c));
@@ -109,6 +110,7 @@ class CallSessions {
     client.on("audio", (h, data) => {
       if (this.session?.callId !== h.callId) return;
       this.pickUp();
+      if (this.talkingOver(h.callId)) return;
       if (h.kind ? h.kind !== "filler" : client.phase(h.callId) === "speaking") this.spokenAudio++;
       const greeting = h.kind ? h.kind === "greeting" : this.greetingOpen;
       if (greeting) this.greetingPlayed = true;
@@ -356,7 +358,10 @@ class CallSessions {
         onUtterance: (wav) => this.onUtterance(wav),
         onSpeechStart: () => this.onSpeechStart(),
         onSpeechMaybe: () => this.onSpeechMaybe(),
-        onSpeechGone: () => this.player?.duck(false),
+        onSpeechGone: () => {
+          this.bargedIn = false;
+          this.player?.duck(false);
+        },
         onSpeechFrames: (frames, first) => this.onSpeechFrames(frames, first),
         onLevel: (level) => this.onLevel(level),
         onDiag: (event, detail) => this.diag(event, detail),
@@ -430,8 +435,21 @@ class CallSessions {
     if (!client.callFrame({ t: "call.stream", callId, stream: this.streamId }, audio.encodePcm16(samples))) this.streamId = null;
   }
 
+  private talkingOver(callId: string): boolean {
+    const s = this.session;
+    if (!s || s.muted || !this.capture?.inSpeech()) return false;
+    this.player?.stopAll();
+    if (s.speaking) this.patch({ speaking: false });
+    if (!this.bargedIn) {
+      this.bargedIn = true;
+      client.callFrame({ t: "call.bargein", callId });
+    }
+    return true;
+  }
+
   private onUtterance(wav: ArrayBuffer): void {
     const s = this.session;
+    this.bargedIn = false;
     this.flushStream();
     const stream = this.streamId;
     this.streamId = null;
@@ -480,9 +498,11 @@ class CallSessions {
     if (playing || client.phase(s.callId) === "speaking") {
       this.player?.stopAll();
       if (s.speaking) this.patch({ speaking: false });
+      this.bargedIn = true;
       client.callFrame({ t: "call.bargein", callId: s.callId });
     } else {
       this.player?.duck(false);
+      this.bargedIn = false;
       client.callFrame({ t: "call.hearing", callId: s.callId });
     }
   }

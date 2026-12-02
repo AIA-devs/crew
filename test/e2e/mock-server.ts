@@ -904,6 +904,11 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/sleep":
       setSleep(body.on ? { since: body.since ?? new Date().toISOString(), by: body.by ?? null } : null, "mock");
       return json(res, 200, { sleep });
+    case "/__mock/speak": {
+      const c = calls.get(String(body.callId ?? ""));
+      if (c && c.status === "active") speak(c, String(body.text ?? "Говорю поверх."));
+      return json(res, 200, { ok: !!c });
+    }
     case "/__mock/broadcast":
       broadcast(body);
       return json(res, 200, { ok: true });
