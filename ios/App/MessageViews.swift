@@ -637,18 +637,47 @@ struct SwipeToReply: ViewModifier {
     let enabled: Bool
     let onReply: () -> Void
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.78))) private var track: SwipeTrack = SwipeTrack()
+    @State private var pan: SwipeTrack = SwipeTrack()
 
     func body(content: Content) -> some View {
-        content
-            .offset(x: track.offset)
-            .overlay(alignment: track.offset < 0 ? .trailing : .leading) {
-                if track.offset != 0 {
-                    SwipeHint(progress: min(1, abs(track.offset) / SwipeToReply.threshold), armed: track.armed)
-                        .padding(.horizontal, 6)
-                        .allowsHitTesting(false)
+        let shown: SwipeTrack = track.offset != 0 ? track : pan
+        return recognized(
+            content
+                .offset(x: shown.offset)
+                .overlay(alignment: shown.offset < 0 ? .trailing : .leading) {
+                    if shown.offset != 0 {
+                        SwipeHint(progress: min(1, abs(shown.offset) / SwipeToReply.threshold), armed: shown.armed)
+                            .padding(.horizontal, 6)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
-            .simultaneousGesture(drag, including: enabled ? .all : .subviews)
+        )
+    }
+
+    @ViewBuilder
+    private func recognized(_ view: some View) -> some View {
+        if #available(iOS 18, *) {
+            view.gesture(SwipeReplyPan(enabled: enabled, onChange: moved, onEnd: ended))
+        } else {
+            view.simultaneousGesture(drag, including: enabled ? .all : .subviews)
+        }
+    }
+
+    private func moved(_ dx: CGFloat) {
+        let armed: Bool = abs(dx) >= SwipeToReply.threshold
+        if armed && !pan.armed {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        pan = SwipeTrack(horizontal: true, offset: SwipeToReply.resisted(dx), armed: armed)
+    }
+
+    private func ended(_ dx: CGFloat) {
+        if abs(dx) >= SwipeToReply.threshold {
+            onReply()
+        }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+            pan = SwipeTrack()
+        }
     }
 
     private var drag: some Gesture {
@@ -685,6 +714,55 @@ struct SwipeToReply: ViewModifier {
         let room: CGFloat = limit - threshold
         let eased: CGFloat = threshold + room * (1 - damping)
         return sign * eased
+    }
+}
+
+final class SwipeReplyRecognizer: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let moved: CGPoint = translation(in: nil)
+        let speed: CGPoint = velocity(in: nil)
+        let startX: CGFloat = location(in: nil).x - moved.x
+        guard startX > SwipeToReply.edgeGuard else { return false }
+        if abs(moved.x) + abs(moved.y) > 1 {
+            return abs(moved.x) > abs(moved.y) * 1.4
+        }
+        return abs(speed.x) > abs(speed.y) * 1.4
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
+@available(iOS 18.0, *)
+struct SwipeReplyPan: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let onChange: (CGFloat) -> Void
+    let onEnd: (CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> SwipeReplyRecognizer {
+        let recognizer: SwipeReplyRecognizer = SwipeReplyRecognizer()
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delegate = recognizer
+        recognizer.isEnabled = enabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: SwipeReplyRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: SwipeReplyRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed:
+            onChange(recognizer.translation(in: nil).x)
+        case .ended:
+            onEnd(recognizer.translation(in: nil).x)
+        case .cancelled, .failed:
+            onEnd(0)
+        default:
+            break
+        }
     }
 }
 
