@@ -61,6 +61,41 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(PushPayload().intent(action: "com.apple.UNNotificationDefaultActionIdentifier"), .ignore)
     }
 
+    func testQuestionAlertCarriesOptionsAndRecommendation() {
+        let userInfo: [AnyHashable: Any] = jsonObject(#"{"aps":{"alert":{"title":"RVN","subtitle":"Question · Аудит прав доступа","body":"Отозвать доступ прямо сейчас?"},"thread-id":"rvn","category":"QUESTION"},"agentId":"rvn","messageId":345,"questionId":"q12","options":["Отложить на неделю",7,"Оставить"],"recommendation":"Отозвать сейчас"}"#)
+        let payload = PushPayload(userInfo: userInfo)
+        XCTAssertEqual(payload, PushPayload(agentId: "rvn", questionId: "q12", options: ["Отложить на неделю", "Оставить"], recommendation: "Отозвать сейчас"))
+        XCTAssertEqual(payload.choices.map(\.label), ["Отозвать сейчас", "Отложить на неделю", "Оставить"])
+        let bare = PushPayload(userInfo: jsonObject(#"{"agentId":"rvn","questionId":"q12","options":"Оставить","recommendation":5}"#))
+        XCTAssertEqual(bare, PushPayload(agentId: "rvn", questionId: "q12"))
+        XCTAssertEqual(bare.choices, [CardChoice(label: "Yes", value: "yes", recommended: true)])
+    }
+
+    func testChoiceActionsPutTheRecommendedFirst() {
+        let payload = PushPayload(agentId: "rvn", questionId: "q12", options: ["Отложить на неделю", "Отозвать сейчас", "Оставить"], recommendation: "Отозвать сейчас")
+        XCTAssertEqual(payload.choiceActions, [
+            PushChoiceAction(identifier: "choice.1", title: "Отозвать сейчас", recommended: true),
+            PushChoiceAction(identifier: "choice.0", title: "Отложить на неделю", recommended: false),
+            PushChoiceAction(identifier: "choice.2", title: "Оставить", recommended: false),
+        ])
+        XCTAssertEqual(PushPayload(agentId: "rvn", questionId: "q12").choiceActions, [PushChoiceAction(identifier: "choice.0", title: "Yes", recommended: true)])
+    }
+
+    func testChoiceActionsAnswerWithTheChoiceValue() {
+        let payload = PushPayload(agentId: "rvn", questionId: "q12", options: ["Отложить на неделю", "Оставить"], recommendation: "Отозвать сейчас")
+        XCTAssertEqual(payload.intent(action: "choice.0"), .answer(agentId: "rvn", questionId: "q12", value: "yes"))
+        XCTAssertEqual(payload.intent(action: "choice.1"), .answer(agentId: "rvn", questionId: "q12", value: "Отложить на неделю"))
+        XCTAssertEqual(payload.intent(action: PushActionID.choice(2)), .answer(agentId: "rvn", questionId: "q12", value: "Оставить"))
+        for action in ["choice.3", "choice.-1", "choice.x", "choice.", "choice.+1", "choice.1.0"] {
+            XCTAssertEqual(payload.intent(action: action), .ignore, action)
+        }
+        XCTAssertEqual(PushPayload(agentId: "rvn", options: ["Оставить"]).intent(action: "choice.0"), .ignore)
+        XCTAssertEqual(PushPayload(agentId: "rvn", questionId: "q12").intent(action: "choice.0"), .answer(agentId: "rvn", questionId: "q12", value: "yes"))
+        XCTAssertEqual(payload.intent(action: PushActionID.yes), .answer(agentId: "rvn", questionId: "q12", value: "yes"))
+        XCTAssertEqual(PushActionID.choiceIndex("choice.12"), 12)
+        XCTAssertNil(PushActionID.choiceIndex("yes"))
+    }
+
     func testBannerIsHiddenOnlyInTheOpenChatOfTheActiveApp() {
         let payload = PushPayload(agentId: "rvn")
         XCTAssertFalse(payload.showsBanner(appActive: true, openAgentId: "rvn"))
@@ -254,18 +289,85 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(CardDeck.empty, try JSONDecoder().decode(CardDeck.self, from: Data(#"{"total":0,"questions":[]}"#.utf8)))
     }
 
-    func testCardShowsOptionsThatAreNotYes() {
+    func testCardButtonsAreTheChoices() {
         var question = cardQuestion("rvn", "q12", messageId: 345)
         question.recommendation = "Отозвать сейчас"
-        question.options = ["Отложить на неделю", "  Оставить ", "Да", "Отозвать сейчас.", "", "yes"]
-        XCTAssertEqual(question.visibleOptions, ["Отложить на неделю", "Оставить"])
-        XCTAssertEqual(question.recommendationLine, "Recommended: Отозвать сейчас")
+        question.options = ["Отложить на неделю", "  Оставить ", "", "Отложить на неделю."]
+        XCTAssertEqual(question.choices, [
+            CardChoice(label: "Отозвать сейчас", value: "yes", recommended: true),
+            CardChoice(label: "Отложить на неделю", value: "Отложить на неделю"),
+            CardChoice(label: "Оставить", value: "Оставить"),
+        ])
         XCTAssertEqual(question.tag, "Question")
+        question.options = ["Отложить на неделю", "Отозвать сейчас"]
+        XCTAssertEqual(question.choices.map(\.value), ["Отложить на неделю", "Отозвать сейчас"])
+        XCTAssertEqual(question.choices.map(\.recommended), [false, true])
         question.recommendation = " "
-        XCTAssertNil(question.recommendationLine)
+        question.options = []
+        XCTAssertEqual(question.choices, [CardChoice(label: "Yes", value: "yes", recommended: true)])
         XCTAssertEqual(question.answer(" Оставить "), CardAnswer(agentId: "rvn", questionId: "q12", value: "Оставить", test: false))
         question.test = true
         XCTAssertEqual(question.answer("yes"), CardAnswer(agentId: "rvn", questionId: "q12", value: "yes", test: true))
+    }
+
+    func choice(_ label: String, recommended: Bool = false) -> CardChoice {
+        CardChoice(label: label, value: label, recommended: recommended)
+    }
+
+    func testCardLayoutTriesEveryChoiceFirstThenFewer() {
+        let three = CardLayout.candidates(for: 3)
+        XCTAssertEqual(three.count, 23)
+        XCTAssertEqual(Array(three.prefix(10)), [
+            CardLayout(style: .row, shown: 3, questionLines: 2),
+            CardLayout(style: .grid, shown: 3, questionLines: 2),
+            CardLayout(style: .grid, shown: 3, questionLines: 1),
+            CardLayout(style: .tight, shown: 3, questionLines: 2),
+            CardLayout(style: .tight, shown: 3, questionLines: 1),
+            CardLayout(style: .stack, shown: 3, questionLines: 2),
+            CardLayout(style: .stack, shown: 3, questionLines: 1),
+            CardLayout(style: .grid, shown: 3, questionLines: 1, chip: false),
+            CardLayout(style: .tight, shown: 3, questionLines: 1, chip: false),
+            CardLayout(style: .row, shown: 2, questionLines: 2),
+        ])
+        XCTAssertFalse(three.dropFirst(9).contains { !$0.chip })
+        XCTAssertEqual(three.last, CardLayout(style: .stack, shown: 1, questionLines: 1))
+        XCTAssertEqual(CardLayout.candidates(for: 0), CardLayout.candidates(for: 1))
+        XCTAssertEqual(CardLayout.candidates(for: 1).map(\.shown), [1, 1, 1, 1, 1, 1, 1])
+        XCTAssertTrue(CardLayout.candidates(for: 1).allSatisfy(\.chip))
+    }
+
+    func testCardLayoutRowsEndWithTheChip() {
+        let choices: [CardChoice] = [choice("Looks good", recommended: true), choice("Not now"), choice("Let me think it over and ask me again tomorrow morning")]
+        let more: CardCell = .chip("More…")
+        let other: CardCell = .chip("Other answer…")
+        let cells: [CardCell] = choices.map { CardCell.choice($0) }
+
+        XCTAssertEqual(CardLayout(style: .row, shown: 3, questionLines: 2).rows(choices), [cells + [other]])
+        XCTAssertEqual(CardLayout(style: .grid, shown: 3, questionLines: 1).rows(choices), [[cells[0], cells[1]], [cells[2], other]])
+        XCTAssertEqual(CardLayout(style: .grid, shown: 2, questionLines: 1).rows(choices), [[cells[0], cells[1]], [more]])
+        XCTAssertEqual(CardLayout(style: .stack, shown: 2, questionLines: 1).rows(choices), [[cells[0]], [cells[1], more]])
+        XCTAssertEqual(CardLayout(style: .stack, shown: 3, questionLines: 2).rows(choices), [[cells[0]], [cells[1]], [cells[2], other]])
+        XCTAssertEqual(CardLayout(style: .row, shown: 1, questionLines: 2).rows(choices), [[cells[0], more]])
+        XCTAssertEqual(CardLayout(style: .tight, shown: 3, questionLines: 1).rows(choices), [[cells[0], cells[1]], [cells[2], other]])
+        XCTAssertEqual(CardLayout(style: .tight, shown: 3, questionLines: 1, chip: false).rows(choices), [[cells[0], cells[1]], [cells[2]]])
+        XCTAssertEqual(CardLayout(style: .grid, shown: 2, questionLines: 1, chip: false).rows(choices), [[cells[0], cells[1]], [more]])
+        XCTAssertEqual(CardLayout(style: .stack, shown: 3, questionLines: 1, chip: false).rows(choices), [[cells[0]], [cells[1]], [cells[2]]])
+        XCTAssertEqual(CardLayout.Style.grid.labelLines, 2)
+        XCTAssertEqual(CardLayout.Style.tight.labelLines, 1)
+        XCTAssertTrue(CardLayout.Style.tight.isGrid)
+        XCTAssertFalse(CardLayout.Style.stack.isGrid)
+    }
+
+    func testCardLayoutKeepsTheRecommendedChoiceWhenSomeAreHidden() {
+        let choices: [CardChoice] = [choice("A"), choice("B"), choice("C"), choice("D"), choice("E", recommended: true), choice("F")]
+        XCTAssertEqual(CardLayout.pick(choices, count: 3).map(\.label), ["A", "B", "E"])
+        XCTAssertEqual(CardLayout.pick(choices, count: 1).map(\.label), ["E"])
+        XCTAssertEqual(CardLayout.pick(choices, count: 6).map(\.label), ["A", "B", "C", "D", "E", "F"])
+        XCTAssertEqual(CardLayout.pick(choices, count: 9).count, 6)
+        XCTAssertEqual(CardLayout.pick(choices, count: 0), [])
+        let first: [CardChoice] = [choice("A", recommended: true), choice("B"), choice("C")]
+        XCTAssertEqual(CardLayout.pick(first, count: 2).map(\.label), ["A", "B"])
+        XCTAssertEqual(CardLayout(style: .grid, shown: 2, questionLines: 1).rows(choices), [[.choice(choices[0]), .choice(choices[4])], [.chip("More…")]])
     }
 
     func testCardCounter() {

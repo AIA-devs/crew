@@ -32,7 +32,7 @@ export function clipLinked(text: string, threadId: string): string {
   return `${text.slice(0, LINKED_HEAD)}\n\n[… ${cutCount} characters cut here; the whole text: crew sub show ${threadId} …]\n\n${text.slice(-LINKED_TAIL)}`;
 }
 
-export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile"]);
+export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer", "andrei-memory"]);
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';

@@ -1,0 +1,29 @@
+{
+  "t": "agent",
+  "agent": {
+    "id": "rvn",
+    "name": "RVN",
+    "status": "idle",
+    "unread": 0,
+    "openQuestions": 0,
+    "attention": 0,
+    "contextTokens": 64000,
+    "model": "claude-opus-5-5",
+    "voiceId": null,
+    "link": null,
+    "subagents": [],
+    "projectName": "RVN",
+    "alias": null,
+    "persona": null,
+    "activity": null,
+    "agenda": [],
+    "schedules": [
+      { "id": "r4", "kind": "reminder", "text": "Проверить, дошёл ли платёж", "task": "billing", "createdAt": "2026-12-02T09:00:00.000Z", "nextAt": "2026-12-02T15:30:00.000Z", "repeat": null, "every": null, "until": null, "check": null, "lastCheckAt": null, "failing": false },
+      { "id": "r2", "kind": "reminder", "text": "Утренняя сводка по задачам", "task": null, "createdAt": "2026-11-30T08:00:00.000Z", "nextAt": "2026-12-03T08:00:00.000Z", "repeat": "weekdays 09:00", "every": null, "until": "2026-12-31T22:00:00.000Z", "check": null, "lastCheckAt": null, "failing": false },
+      { "id": "w3", "kind": "watch", "text": "CI на ветке release зелёный", "task": "release", "createdAt": "2026-12-02T09:10:00.000Z", "nextAt": "2026-12-02T09:45:00.000Z", "repeat": null, "every": 300000, "until": "2026-12-05T13:40:00.000Z", "check": "gh run list --branch release --limit 1 --json conclusion | grep -q success", "lastCheckAt": "2026-12-02T09:40:00.000Z", "failing": true },
+      { "id": "w5", "kind": "watch", "text": "Сервер снова отвечает", "task": null, "createdAt": "2026-12-02T09:20:00.000Z", "nextAt": "2026-12-02T09:42:00.000Z", "repeat": null, "every": 60000, "until": null, "check": "curl -fsS http://127.0.0.1:4821/health", "lastCheckAt": null, "failing": false }
+    ],
+    "pinnedAt": null,
+    "lastMessageAt": "2026-12-02T09:30:00.000Z"
+  }
+}

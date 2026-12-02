@@ -61,6 +61,10 @@ export const TEST_TEXT = "Test notification from Crew";
 
 export const TEST_CARD_TEXT = "Test question from Crew";
 
+const TEST_CARD_RECOMMENDATION = "Looks good";
+
+const TEST_CARD_OPTIONS = ["Looks good", "Not now", "Let me think it over and ask me again tomorrow morning"];
+
 export const TEST_CARD_MS = 120_000;
 
 const ENVS: DeviceEnv[] = ["sandbox", "production"];
@@ -574,7 +578,7 @@ export class Push {
     const question = preview(plainText(text), CARD_LIMITS.question) || TEST_CARD_TEXT;
     const deck: CardDeck = {
       total: 1,
-      questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question, recommendation: "Looks good", options: ["Not now"], urgent: false, askedAt, test: true }],
+      questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question, recommendation: TEST_CARD_RECOMMENDATION, options: TEST_CARD_OPTIONS, urgent: false, askedAt, test: true }],
     };
     const alert = cardAlert("Crew", preview(plainText(text)) || TEST_CARD_TEXT, true);
     const results = new Map<DeviceRow, TestCardResult>();

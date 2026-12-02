@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
 type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+type ScheduleItem = { id: string; kind: "reminder" | "watch"; text: string; task: string | null; createdAt: string; nextAt: string | null; repeat: string | null; every: number | null; until: string | null; check: string | null; lastCheckAt: string | null; failing: boolean };
 type AgentActivity = { kind: "thinking" | "agents" | "web" | "memory" | "tools"; at: string };
 type AgentView = {
   id: string;
@@ -26,6 +27,7 @@ type AgentView = {
   persona: string | null;
   activity: AgentActivity | null;
   agenda: AgendaItem[];
+  schedules: ScheduleItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
@@ -137,6 +139,8 @@ let memory = new Map<string, { sections: MemoryLines[]; updatedAt: string | null
 let memoryFixes = new Map<string, MemoryFix>();
 let heldFixes: (() => void)[] = [];
 const watchers = new Map<WebSocket, string>();
+let reminderSeq = 0;
+let watchSeq = 0;
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -183,6 +187,8 @@ function reset(): void {
   memory = seedMemory();
   memoryFixes = new Map();
   heldFixes = [];
+  reminderSeq = 0;
+  watchSeq = 0;
   messages = [];
   calls = new Map();
   frames = [];
@@ -531,8 +537,8 @@ function lastMessageAt(agentId: string): string | null {
   return at;
 }
 
-function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
-  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
+function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "schedules" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
+  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], schedules: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
 }
 
 function sortedAgents(): AgentView[] {
@@ -811,6 +817,12 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       const agent = agentById(agentId);
       if (!agent || !agent.agenda.some((i) => i.id === frame.itemId)) return;
       updateAgent(agentId, { agenda: agent.agenda.filter((i) => i.id !== frame.itemId) });
+      return;
+    }
+    case "schedule.cancel": {
+      const agent = agentById(agentId);
+      if (!agent || !agent.schedules.some((i) => i.id === frame.itemId)) return;
+      updateAgent(agentId, { schedules: agent.schedules.filter((i) => i.id !== frame.itemId) });
       return;
     }
     case "agent.pin": {
@@ -1186,6 +1198,34 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       const now = new Date().toISOString();
       const item: AgendaItem = { id: `a${++agendaSeq}`, text: String(body.text ?? ""), task: body.task ? String(body.task) : null, createdAt: body.createdAt ?? now, updatedAt: now };
       updateAgent(a.id, { agenda: [...a.agenda, item] });
+      return json(res, 200, item);
+    }
+    case "/__mock/schedule": {
+      const a = agentById(String(body.agentId));
+      if (!a) return json(res, 404, { error: "no agent" });
+      const watch = body.kind === "watch";
+      const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+      const item: ScheduleItem = {
+        id: watch ? `w${++watchSeq}` : `r${++reminderSeq}`,
+        kind: watch ? "watch" : "reminder",
+        text: String(body.text ?? ""),
+        task: str(body.task),
+        createdAt: new Date().toISOString(),
+        nextAt: str(body.nextAt),
+        repeat: watch ? null : str(body.repeat),
+        every: watch && typeof body.every === "number" ? body.every : null,
+        until: str(body.until),
+        check: watch ? str(body.check) : null,
+        lastCheckAt: watch ? str(body.lastCheckAt) : null,
+        failing: watch && body.failing === true
+      };
+      const num = (s: ScheduleItem) => Number(s.id.slice(1));
+      const schedules = [...a.schedules, item].sort((x, y) => {
+        if (x.kind !== y.kind) return x.kind === "reminder" ? -1 : 1;
+        if (x.kind === "reminder") return (x.nextAt ?? "").localeCompare(y.nextAt ?? "") || num(x) - num(y);
+        return num(x) - num(y);
+      });
+      updateAgent(a.id, { schedules });
       return json(res, 200, item);
     }
     case "/__mock/sleep":

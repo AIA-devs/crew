@@ -203,6 +203,78 @@ public struct AgendaItem: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public struct ScheduleKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let reminder = ScheduleKind(rawValue: "reminder")
+    public static let watch = ScheduleKind(rawValue: "watch")
+}
+
+public enum ScheduleIcon: String, Hashable, Sendable {
+    case once
+    case repeating
+    case watch
+}
+
+public struct ScheduleItem: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var kind: ScheduleKind
+    public var text: String
+    public var task: String?
+    public var createdAt: String
+    public var nextAt: String?
+    public var repeatRule: String?
+    public var every: Int?
+    public var until: String?
+    public var check: String?
+    public var lastCheckAt: String?
+    public var failing: Bool
+
+    public init(id: String, kind: ScheduleKind, text: String, task: String? = nil, createdAt: String = "", nextAt: String? = nil, repeatRule: String? = nil, every: Int? = nil, until: String? = nil, check: String? = nil, lastCheckAt: String? = nil, failing: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.task = task
+        self.createdAt = createdAt
+        self.nextAt = nextAt
+        self.repeatRule = repeatRule
+        self.every = every
+        self.until = until
+        self.check = check
+        self.lastCheckAt = lastCheckAt
+        self.failing = failing
+    }
+
+    public var isWatch: Bool { kind == .watch }
+    public var repeats: Bool { !isWatch && !(repeatRule ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var icon: ScheduleIcon { isWatch ? .watch : (repeats ? .repeating : .once) }
+    public var createdDate: Date? { CrewDate.parse(createdAt) }
+    public var nextDate: Date? { nextAt.flatMap(CrewDate.parse) }
+    public var untilDate: Date? { until.flatMap(CrewDate.parse) }
+    public var lastCheckDate: Date? { lastCheckAt.flatMap(CrewDate.parse) }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, text, task, createdAt, nextAt, every, until, check, lastCheckAt, failing
+        case repeatRule = "repeat"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = c.lenient(ScheduleKind.self, .kind) ?? (id.hasPrefix("w") ? .watch : .reminder)
+        text = c.lenient(String.self, .text) ?? ""
+        task = c.lenient(String.self, .task)
+        createdAt = c.lenient(String.self, .createdAt) ?? ""
+        nextAt = c.lenient(String.self, .nextAt)
+        repeatRule = c.lenient(String.self, .repeatRule)
+        every = c.lenient(Int.self, .every)
+        until = c.lenient(String.self, .until)
+        check = c.lenient(String.self, .check)
+        lastCheckAt = c.lenient(String.self, .lastCheckAt)
+        failing = c.lenient(Bool.self, .failing) ?? false
+    }
+}
+
 public struct SleepState: Codable, Hashable, Sendable {
     public var since: String
     public var by: String?
@@ -243,13 +315,14 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
     public var persona: String?
     public var activity: AgentActivity?
     public var agenda: [AgendaItem]
+    public var schedules: [ScheduleItem]
     public var pinnedAt: String?
     public var lastMessageAt: String?
     public var deliveredUpTo: Int?
     public var readUpTo: Int?
     public var readMessageId: Int?
 
-    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil, readMessageId: Int? = nil) {
+    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], schedules: [ScheduleItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil, readMessageId: Int? = nil) {
         self.id = id
         self.name = name
         self.status = status
@@ -266,6 +339,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         self.persona = persona
         self.activity = activity
         self.agenda = agenda
+        self.schedules = schedules
         self.pinnedAt = pinnedAt
         self.lastMessageAt = lastMessageAt
         self.deliveredUpTo = deliveredUpTo
@@ -280,7 +354,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, status, unread, openQuestions, attention, contextTokens, model, voiceId, link, subagents
-        case projectName, alias, persona, activity, agenda, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo, readMessageId
+        case projectName, alias, persona, activity, agenda, schedules, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo, readMessageId
     }
 
     public init(from decoder: Decoder) throws {
@@ -301,6 +375,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         persona = c.lenient(String.self, .persona)
         activity = c.lenient(AgentActivity.self, .activity)
         agenda = (c.lenient([Lossy<AgendaItem>].self, .agenda) ?? []).compactMap(\.value)
+        schedules = (c.lenient([Lossy<ScheduleItem>].self, .schedules) ?? []).compactMap(\.value)
         pinnedAt = c.lenient(String.self, .pinnedAt)
         lastMessageAt = c.lenient(String.self, .lastMessageAt)
         deliveredUpTo = c.lenient(Int.self, .deliveredUpTo)

@@ -346,6 +346,11 @@ public actor CrewConnection {
     }
 
     @discardableResult
+    public func cancelSchedule(agentId: String, itemId: String) -> Bool {
+        rawSend(.scheduleCancel(agentId: agentId, itemId: itemId))
+    }
+
+    @discardableResult
     public func setPinned(agentId: String, pinned: Bool) -> Bool {
         rawSend(.agentPin(agentId: agentId, pinned: pinned))
     }

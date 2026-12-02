@@ -171,6 +171,8 @@ describe("push policy (pure)", () => {
       agentId: "alpha",
       messageId: 11,
       questionId: "q11",
+      options: [],
+      recommendation: "",
     });
     const urgent = messageAlert(msg({ id: 12, kind: "question", body: { questionId: "q12", task: "Доступ подрядчика к проду", question: "Отозвать сейчас?", status: "open", urgent: true, options: [] } }), "Alpha");
     assert.ok(urgent && urgent.type === "alert");
@@ -183,6 +185,24 @@ describe("push policy (pure)", () => {
     assert.equal(messageAlert(msg({ role: "andrei", body: { text: "hi", via: "text" } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ role: "system", kind: "notice", body: { text: "Context refreshed" } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ kind: "call", body: { callId: "c1", status: "ringing" } }), "Alpha"), null);
+  });
+
+  test("a question alert carries its options and recommendation as plain text: at most 6 options of 64, empty ones dropped, the recommendation cut at 120", () => {
+    const plan = messageAlert(
+      question(14, { recommendation: "_Отозвать_ **сейчас** ".repeat(10), options: ["`Да`, отозвать", "  ", "**Отложить** на неделю", "x".repeat(70), "d", "e", "f", "g"] }),
+      "Alpha",
+    );
+    assert.ok(plan && plan.type === "alert");
+    assert.deepEqual(plan.payload.options, ["Да, отозвать", "Отложить на неделю", `${"x".repeat(63)}…`, "d", "e", "f"]);
+    assert.equal(plan.payload.recommendation?.length, 120);
+    assert.ok(plan.payload.recommendation?.startsWith("Отозвать сейчас Отозвать"), plan.payload.recommendation);
+    assert.ok(plan.payload.recommendation?.endsWith("…"), plan.payload.recommendation);
+    const plain = messageAlert(question(15, { recommendation: "Ship it", options: ["Ship it", "Wait"] }), "Alpha");
+    assert.ok(plain && plain.type === "alert");
+    assert.deepEqual([plain.payload.options, plain.payload.recommendation], [["Ship it", "Wait"], "Ship it"]);
+    const quiet = hushed(plain);
+    assert.ok(quiet.type === "alert");
+    assert.deepEqual([quiet.payload.options, quiet.payload.recommendation], [["Ship it", "Wait"], "Ship it"]);
   });
 
   test("a pending secret card alerts without a category, naming the sub-agent that asks; an answered one does not", () => {
@@ -305,21 +325,21 @@ describe("question cards (pure)", () => {
     assert.deepEqual(cardDeck([question(30, { status: "answered" })], () => "Alpha"), { total: 0, questions: [] });
   });
 
-  test("card texts are plain and cut with an ellipsis: name 32, task 60, question 160, recommendation 120, at most 4 options of 48", () => {
+  test("card texts are plain and cut with an ellipsis: name 32, task 60, question 160, recommendation 120, at most 6 options of 64", () => {
     const [card] = cardDeck(
-      [question(31, { task: "**Аудит** прав ".repeat(10), question: "Отозвать `доступ` сейчас? ".repeat(10), recommendation: "_Отозвать_ сейчас ".repeat(10), options: ["a".repeat(60), "b", "c", "d", "e"] })],
+      [question(31, { task: "**Аудит** прав ".repeat(10), question: "Отозвать `доступ` сейчас? ".repeat(10), recommendation: "_Отозвать_ сейчас ".repeat(10), options: ["a".repeat(70), "**b**", "`c`", "d", "e", "f", "g"] })],
       () => "Очень длинное имя агента для карточки",
     ).questions;
     assert.ok(card);
     assert.deepEqual([card.agentName.length, card.task.length, card.question.length, card.recommendation.length], [32, 60, 160, 120]);
     for (const text of [card.agentName, card.task, card.question, card.recommendation]) assert.ok(text.endsWith("…"), text);
     assert.doesNotMatch(`${card.task}${card.question}${card.recommendation}`, /[*`_]/);
-    assert.deepEqual(card.options, [`${"a".repeat(47)}…`, "b", "c", "d"]);
+    assert.deepEqual(card.options, [`${"a".repeat(63)}…`, "b", "c", "d", "e", "f"]);
     assert.equal("test" in card, false);
   });
 
   test("a card payload over 3800 bytes drops questions from the end until it fits and keeps the total; update and end payloads", () => {
-    const big = (id: number) => question(id, { task: "Ж".repeat(80), question: "Щ".repeat(200), recommendation: "Ю".repeat(150), options: ["Э".repeat(60), "Я".repeat(60), "Ё".repeat(60), "Ы".repeat(60)] });
+    const big = (id: number) => question(id, { task: "Ж".repeat(80), question: "Щ".repeat(200), recommendation: "Ю".repeat(150), options: ["Э", "Я", "Ё", "Ы", "Ъ", "Ь"].map((letter) => letter.repeat(70)) });
     const deck = cardDeck([big(1), big(2), big(3), big(4)], () => "Ф".repeat(40));
     assert.equal(deck.questions.length, 3);
     const start = startPayload(deck, { title: "A", body: "B", sound: "default" }, "chan", 1);
@@ -617,7 +637,7 @@ describe("push to the iPhone app", () => {
     assert.equal(app.store.device("phone")!.lastBadge, 1);
   });
 
-  test("a question card alerts with the QUESTION category and its id; an update of the card does not alert again", async () => {
+  test("a question card alerts with the QUESTION category, its id, options and recommendation; an update of the card does not alert again", async () => {
     const { app, apns } = await start();
     register(app, "phone", { apnsToken: APNS });
     const question = app.actions.ask("alpha", { task: "Release", question: "Ship it on Friday?", recommendation: "Yes", options: ["Yes", "No"] });
@@ -627,6 +647,8 @@ describe("push to the iPhone app", () => {
       agentId: "alpha",
       messageId: question.id,
       questionId: question.body.questionId,
+      options: ["Yes", "No"],
+      recommendation: "Yes",
     });
     app.actions.closeQuestion("alpha", question.body.questionId, "done");
     await pause(400);
@@ -1188,7 +1210,7 @@ describe("push to the iPhone app", () => {
       aps: {
         timestamp: now,
         event: "start",
-        "content-state": { total: 1, questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question: "Ship it?", recommendation: "Looks good", options: ["Not now"], urgent: false, askedAt: now, test: true }] },
+        "content-state": { total: 1, questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question: "Ship it?", recommendation: "Looks good", options: ["Looks good", "Not now", "Let me think it over and ask me again tomorrow morning"], urgent: false, askedAt: now, test: true }] },
         "attributes-type": "CrewCardAttributes",
         attributes: { kind: "questions" },
         alert: { title: "Crew", body: "Ship it?", sound: "default" },

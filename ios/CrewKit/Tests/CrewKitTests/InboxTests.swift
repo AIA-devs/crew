@@ -55,13 +55,13 @@ final class InboxTests: XCTestCase {
     }
 
     func testTheSnapshotCarriesTheInboxAndAnOlderOneDoesNot() throws {
-        guard case .snapshot(_, _, _, _, let inbox) = try Fixture.frame("snapshot-v18.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, _, _, let inbox) = try Fixture.frame("snapshot-v19.json") else { return XCTFail("not a snapshot") }
         XCTAssertEqual(inbox?.map(\.id), ["q17", "s20", "pturn-item:approval:thread-sub-2:7"])
         guard case .snapshot(_, _, _, _, let old) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
         XCTAssertNil(old)
 
         var state = CrewState()
-        state.apply(try Fixture.frame("snapshot-v18.json"))
+        state.apply(try Fixture.frame("snapshot-v19.json"))
         XCTAssertEqual(state.inbox.count, 3)
         state.apply(try Fixture.frame("snapshot-v17.json"))
         XCTAssertEqual(state.inbox, [])

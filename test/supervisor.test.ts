@@ -463,6 +463,8 @@ describe("agent activity (pure)", () => {
       [item({ command: "crew recall pay" }), "memory"],
       [item({ command: "crew status" }), "memory"],
       [item({ command: 'crew agenda add --task pay "Оплата"' }), "memory"],
+      [item({ command: 'crew later --at "thu 10:00" "Оплата"' }), "memory"],
+      [item({ command: "crew watch --check 'exit 1' \"Сборка\"" }), "memory"],
       [item({ command: "cat ~/crew/agents/alpha/memory/index.md" }), "memory"],
       [item({ command: "M=/home/x/crew/agents/alpha/memory; cat > $M/tasks/a.md" }), "memory"],
       [item({ type: "file_change", path: "/home/x/crew/agents/alpha/memory/tasks/a.md" }), "memory"],

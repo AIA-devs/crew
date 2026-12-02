@@ -227,6 +227,7 @@ public enum ClientFrame: Hashable, Sendable {
     case settingsSpeechRate(rate: Double)
     case agentProfile(agentId: String, alias: String?, persona: String?)
     case agendaDone(agentId: String, itemId: String)
+    case scheduleCancel(agentId: String, itemId: String)
     case agentPin(agentId: String, pinned: Bool)
     case sleepSet(on: Bool)
     case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
@@ -338,6 +339,8 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "agent.profile", "agentId": .string(agentId), "alias": JSONValue(alias), "persona": JSONValue(persona)]
         case .agendaDone(let agentId, let itemId):
             return ["t": "agenda.done", "agentId": .string(agentId), "itemId": .string(itemId)]
+        case .scheduleCancel(let agentId, let itemId):
+            return ["t": "schedule.cancel", "agentId": .string(agentId), "itemId": .string(itemId)]
         case .agentPin(let agentId, let pinned):
             return ["t": "agent.pin", "agentId": .string(agentId), "pinned": .bool(pinned)]
         case .sleepSet(let on):

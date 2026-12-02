@@ -32,11 +32,24 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
   crew agenda list                        your open list to discuss
+  crew later --at <when> [--task <slug>] <text>|-
+                                          wake me once at a time in your time zone ("thu 10:00", "18:00",
+                                          "2026-12-04 10:00", "tomorrow 09:30", "+2h"); prints its id (r12)
+  crew later --every <rule> [--until <when>] [--task <slug>] <text>|-
+                                          wake me repeatedly ("mon 10:00", "mon,thu 09:30", "weekdays 09:00",
+                                          "daily 09:00", or every "2h", at least 15m)
+  crew later list                         your reminders
+  crew watch --check <command> [--every 5m] [--for 7d] [--task <slug>] <text>|-
+                                          Crew runs the command every few minutes in your project folder
+                                          (exit 0 = it happened, 1 = not yet, else a failed check) and wakes
+                                          you when it exits 0, or when --for runs out; prints its id (w3)
+  crew watch list                         your watchers with their checks
+  crew later cancel <id> [<id>…]          cancel reminders (r12) or watchers (w3); crew watch cancel too
   crew sleep on|off                       ${owner}'s sleep mode: alerts arrive quietly, only a call rings
   crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
   crew model opus|fable                   model for your future contexts
   crew reset --reason <text>              drop a context that has gone wrong, after this turn
-  crew status                             open questions, sub-agents, context size, model
+  crew status                             open questions, sub-agents, lists, context size, model
 
   crew notify <agent> [--from <name>] [--re <id>] <text>|-
                                           from any local tool: hand a message to a super agent as an event
@@ -230,6 +243,10 @@ async function main(argv: string[]): Promise<string> {
     }
     case "agenda":
       return agenda(rest);
+    case "later":
+      return later(rest);
+    case "watch":
+      return watch(rest);
     case "sleep": {
       const mode = rest[0];
       if (rest.length !== 1 || (mode !== "on" && mode !== "off")) throw new CliError("usage: crew sleep on|off");
@@ -256,6 +273,43 @@ async function agenda(args: string[]): Promise<string> {
     default:
       throw new CliError("usage: crew agenda add|done|list (crew --help)");
   }
+}
+
+async function cancel(args: string[], command: string): Promise<string> {
+  if (args.length === 0) throw new CliError(`usage: crew ${command} cancel <id> [<id>…] (r12 for a reminder, w3 for a watcher)`);
+  return call("schedule/cancel", { ids: args });
+}
+
+async function later(args: string[]): Promise<string> {
+  const [first, ...rest] = args;
+  if (first === "list") {
+    if (rest.length > 0) throw new CliError("usage: crew later list");
+    return call("later/list", {});
+  }
+  if (first === "cancel") return cancel(rest, "later");
+  const parsed = parse(args, ["at", "every", "until", "task"]);
+  const usage = "usage: crew later --at <when> | --every <rule> [--until <when>] [--task <slug>] <text>|-";
+  if ([...parsed.flags.keys()].some((name) => !["at", "every", "until", "task"].includes(name))) throw new CliError(usage);
+  const at = flag(parsed, "at");
+  const every = flag(parsed, "every");
+  if (!at === !every) throw new CliError(usage);
+  if (parsed.positional.length === 0) throw new CliError(usage);
+  return call("later/add", { at: at ?? null, every: every ?? null, until: flag(parsed, "until") ?? null, task: flag(parsed, "task") ?? null, text: await textArg(parsed.positional, "text") });
+}
+
+async function watch(args: string[]): Promise<string> {
+  const [first, ...rest] = args;
+  if (first === "list") {
+    if (rest.length > 0) throw new CliError("usage: crew watch list");
+    return call("watch/list", {});
+  }
+  if (first === "cancel") return cancel(rest, "watch");
+  const parsed = parse(args, ["check", "every", "for", "task"]);
+  const usage = "usage: crew watch --check <command> [--every 5m] [--for 7d] [--task <slug>] <text>|-";
+  if ([...parsed.flags.keys()].some((name) => !["check", "every", "for", "task"].includes(name))) throw new CliError(usage);
+  const check = flag(parsed, "check");
+  if (!check || !check.trim() || parsed.positional.length === 0) throw new CliError(usage);
+  return call("watch/add", { check, every: flag(parsed, "every") ?? null, for: flag(parsed, "for") ?? null, task: flag(parsed, "task") ?? null, text: await textArg(parsed.positional, "text") });
 }
 
 async function sub(args: string[]): Promise<string> {
