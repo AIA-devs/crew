@@ -12,7 +12,7 @@ export type CallView = { id: string; agentId: string; direction: "in" | "out"; s
 export type CallDeps = {
   voice: VoiceProvider;
   home: string;
-  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string, opts?: { steer?: boolean }): Promise<void>;
+  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string, opts?: { steer?: boolean }): Promise<void | { merged?: boolean }>;
   saveCall(call: CallView): void;
   postMissedReason(agentId: string, reason: string): void;
   broadcast(msg: object): void;
@@ -575,8 +575,13 @@ export class CallManager {
       this.armFiller(live);
     }
     try {
-      await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id, busy && dropped.length === 0 ? { steer: true } : undefined);
+      const sent = await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id, busy && dropped.length === 0 ? { steer: true } : undefined);
       turn.sendMs = Date.now() - heardTextAt;
+      if (sent && sent.merged) {
+        const index = live.pending.indexOf(turn);
+        if (index >= 0) live.pending.splice(index, 1);
+        this.schedulePending(live);
+      }
     } catch (error) {
       console.error(`call ${live.view.id}: could not reach the agent: ${(error as Error).message}`);
       live.justCalled ||= justCalled;

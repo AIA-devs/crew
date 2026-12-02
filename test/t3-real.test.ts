@@ -36,6 +36,7 @@ chmodSync(bin, 0o755);
 const db = new DatabaseSync(dbPath);
 db.exec(`
   CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+  CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
   CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
   INSERT INTO projection_projects VALUES ('proj-1', 'Alpha', '/projects/alpha', '2026-12-01T00:00:00Z', NULL);
 `);
@@ -43,7 +44,7 @@ db.exec(`
 let server: Server;
 let wss: WebSocketServer;
 let commands: any[] = [];
-let mode: "ok" | "silent-but-recorded" | "silent" | "refuse" | "hang-ticket" = "ok";
+let mode: "ok" | "silent-but-recorded" | "silent" | "refuse" | "hang-ticket" | "attach" | "attach-silent" = "ok";
 
 function recordRun(threadId: string, messageId: string, status: string): void {
   const ordinal = Number((db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id = ?").get(threadId) as { n: number }).n) + 1;
@@ -67,6 +68,11 @@ before(async () => {
         const command = request.payload;
         commands.push(command);
         if (mode === "silent") return;
+        if (mode === "attach" || mode === "attach-silent") {
+          db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', 0, ?, '{}')").run(command.messageId, command.threadId, `run:${command.threadId}:running`, new Date().toISOString());
+          if (mode === "attach") ws.send(JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: {} } }));
+          return;
+        }
         if (command.type === "message.dispatch") recordRun(command.threadId, command.messageId, command.dispatchMode.type === "queue_after_active" ? "queued" : "running");
         if (mode === "silent-but-recorded") return;
         const exit = mode === "refuse" ? { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "Thread is archived." } }] } : { _tag: "Success", value: {} };
@@ -162,6 +168,14 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const steered = await t3.steer("th-5", "[Andrei · call]\nи ещё");
     assert.deepEqual(commands.map((c) => [c.type, c.text, c.dispatchMode, c.deliveryIntent]), [["message.dispatch", "[Andrei · call]\nи ещё", { type: "start_immediately" }, "steer"]]);
     assert.equal(steered.runId, "run:th-5:1");
+  });
+
+  test("a steer T3 attaches to the running turn without a run of its own counts as delivered, also when its answer is lost", async () => {
+    mode = "attach";
+    assert.deepEqual(await t3.steer("th-12", "[Andrei · call]\nи ещё"), { runId: null });
+    mode = "attach-silent";
+    assert.deepEqual(await t3.steer("th-12", "[Andrei · call]\nи ещё раз"), { runId: null });
+    assert.deepEqual(threadCli(), [], "nothing is sent a second time");
   });
 
   test("restart replaces the running turn with new words; stop ends the thread's run", async () => {
