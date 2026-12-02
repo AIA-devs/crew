@@ -730,7 +730,7 @@ final class SwipeReplyRecognizer: UIPanGestureRecognizer, UIGestureRecognizerDel
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        otherGestureRecognizer.view is UIScrollView
     }
 }
 
