@@ -13,9 +13,16 @@ export type DispatchMode = { type: "queue_after_active" } | { type: "start_immed
 
 type Session = { id: string; token: string; expiresAt: number };
 
+export type UploadImage = { type: "image"; name: string; mimeType: string; sizeBytes: number; dataUrl: string };
+
+export type DispatchOutcome = { attached: number; attachError?: string };
+
+type Persist = { threadId: string; messageId: string; attachments: UploadImage[] };
+
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
 const SEND_TIMEOUT_MS = 3_000;
+const IMAGE_SEND_TIMEOUT_MS = 20_000;
 
 export class T3Organizer {
   private readonly cli: T3Cli;
@@ -46,12 +53,12 @@ export class T3Organizer {
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
-    return this.serial(() => this.dispatch({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
+    return this.serial(() => this.command({ type: "thread.settle", commandId: `crew:settle:${randomUUID()}`, threadId, expectedLatestRunId }));
   }
 
   createThread(input: { threadId: string; projectId: string; title: string; modelSelection: Record<string, unknown>; branch?: string | null; worktreePath?: string | null }): Promise<void> {
     return this.serial(() =>
-      this.dispatch({
+      this.command({
         type: "thread.create",
         commandId: `crew:create:${randomUUID()}`,
         threadId: input.threadId,
@@ -68,7 +75,8 @@ export class T3Organizer {
     );
   }
 
-  sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown> }): Promise<void> {
+  sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown>; images?: UploadImage[] }): Promise<DispatchOutcome> {
+    const images = input.images ?? [];
     return this.dispatch(
       {
         type: "message.dispatch",
@@ -83,20 +91,21 @@ export class T3Organizer {
         dispatchMode: input.mode.type === "steer" ? { type: "start_immediately" } : input.mode,
         ...(input.mode.type === "restart_active" ? { deliveryIntent: "restart" } : input.mode.type === "steer" ? { deliveryIntent: "steer" } : {}),
       },
-      this.sendTimeoutMs,
+      images.length > 0 ? Math.max(this.sendTimeoutMs, IMAGE_SEND_TIMEOUT_MS) : this.sendTimeoutMs,
+      images.length > 0 ? { threadId: input.threadId, messageId: input.messageId, attachments: images } : null,
     );
   }
 
   archive(threadId: string): Promise<void> {
-    return this.serial(() => this.dispatch({ type: "thread.archive", commandId: `crew:archive:${randomUUID()}`, threadId }));
+    return this.serial(() => this.command({ type: "thread.archive", commandId: `crew:archive:${randomUUID()}`, threadId }));
   }
 
   stop(threadId: string, reason: string): Promise<void> {
-    return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
+    return this.serial(() => this.command({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
   }
 
   setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
-    return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
+    return this.serial(() => this.command({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
   }
 
   private serial<T>(task: () => Promise<T>): Promise<T> {
@@ -153,10 +162,15 @@ export class T3Organizer {
     throw new T3OrganizeError("T3 rejected Crew's session");
   }
 
-  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs): Promise<void> {
+  private async command(command: Record<string, unknown>): Promise<void> {
+    await this.dispatch(command);
+  }
+
+  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs, persist: Persist | null = null): Promise<DispatchOutcome> {
     try {
-      await this.dispatchOnce(command, limitMs);
+      const outcome = await this.dispatchOnce(command, limitMs, persist);
       this.lastError = null;
+      return outcome;
     } catch (error) {
       if (!(error instanceof T3RefusedError)) {
         this.lastError = (error as Error).message;
@@ -166,7 +180,7 @@ export class T3Organizer {
     }
   }
 
-  private async dispatchOnce(command: Record<string, unknown>, limitMs: number): Promise<void> {
+  private async dispatchOnce(command: Record<string, unknown>, limitMs: number, persist: Persist | null): Promise<DispatchOutcome> {
     const started = this.now();
     const left = () => Math.max(1, limitMs - (this.now() - started));
     const notSent = (detail: string) => new T3NotSentError(`${command.type}: ${detail}`);
@@ -183,6 +197,7 @@ export class T3Organizer {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("orchestrationProtocol", "2");
     url.searchParams.set("wsTicket", ticket);
+    const outcome: DispatchOutcome = { attached: 0 };
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       let done = false;
@@ -199,9 +214,13 @@ export class T3Organizer {
       };
       const failure = (detail: string) => (sent ? new T3OrganizeError(`${command.type}: ${detail}`) : notSent(detail));
       const timer = setTimeout(() => finish(failure(`T3 did not answer in ${(limitMs / 1000).toFixed(limitMs < 10_000 ? 1 : 0)} s`)), left());
-      ws.on("open", () => {
+      const sendCommand = (payload: Record<string, unknown>) => {
         sent = true;
-        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: command, headers: [] }));
+        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload, headers: [] }));
+      };
+      ws.on("open", () => {
+        if (persist) ws.send(JSON.stringify({ _tag: "Request", id: "persist", tag: "assets.persistChatAttachments", payload: persist, headers: [] }));
+        else sendCommand(command);
       });
       ws.on("message", (data: WebSocket.RawData) => {
         let frame: any;
@@ -211,7 +230,19 @@ export class T3Organizer {
           return;
         }
         for (const message of Array.isArray(frame) ? frame : [frame]) {
-          if (message?._tag !== "Exit" || message.requestId !== "1") continue;
+          if (message?._tag !== "Exit") continue;
+          if (message.requestId === "persist" && !sent) {
+            const stored = message.exit?._tag === "Success" ? message.exit.value?.attachments : null;
+            if (Array.isArray(stored) && stored.length > 0) {
+              outcome.attached = stored.length;
+              sendCommand({ ...command, attachments: stored });
+            } else {
+              outcome.attachError = message.exit?._tag === "Success" ? "T3 stored no attachments" : failureText(message.exit);
+              sendCommand(command);
+            }
+            continue;
+          }
+          if (message.requestId !== "1") continue;
           if (message.exit?._tag === "Success") finish(null);
           else finish(new T3RefusedError(`${command.type}: ${failureText(message.exit)}`));
         }
@@ -220,6 +251,7 @@ export class T3Organizer {
       ws.on("error", (error: Error) => finish(failure(`T3 WebSocket: ${error.message}`)));
       ws.on("close", () => finish(failure("T3 closed the connection without an answer")));
     });
+    return outcome;
   }
 }
 

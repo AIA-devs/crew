@@ -18,6 +18,7 @@ export type AgentView = {
   name: string;
   status: AgentStatus;
   unread: number;
+  readMessageId?: number;
   openQuestions: number;
   attention: number;
   contextTokens: number | null;
@@ -52,7 +53,9 @@ export type CallView = {
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
 
-export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+
+export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef; attachments?: Attachment[] };
 
 export type QuestionBody = {
   questionId: string;
@@ -109,9 +112,9 @@ export type ServerFrame =
   | { t: "version"; web: string };
 
 export type ClientFrame =
-  | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number }
+  | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
-  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number }
+  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number; attachments?: string[] }
   | { t: "call.start"; agentId: string; clientId?: string }
   | { t: "call.accept"; callId: string }
   | { t: "call.decline"; callId: string }

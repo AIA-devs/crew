@@ -101,6 +101,8 @@ export type DeviceRow = {
   updatedAt: string;
 };
 
+export type FileRow = { id: string; agentId: string; name: string; mime: string; size: number; width: number | null; height: number | null; messageId: number | null; createdAt: string };
+
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
 const SCHEMA = `
@@ -129,6 +131,8 @@ CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, 
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
 CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, mime TEXT, size INTEGER, width INTEGER, height INTEGER, message_id INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 `;
 
 const AFTER_MIGRATIONS = `
@@ -673,6 +677,48 @@ export class Store {
     this.db
       .prepare("INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
       .run(key, JSON.stringify(value ?? null), this.now());
+  }
+
+  addFile(row: Omit<FileRow, "messageId" | "createdAt">): FileRow {
+    this.db
+      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)")
+      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, this.now());
+    return this.file(row.id)!;
+  }
+
+  private toFile(row: Record<string, unknown>): FileRow {
+    return {
+      id: String(row.id),
+      agentId: String(row.agent_id),
+      name: String(row.name),
+      mime: String(row.mime),
+      size: Number(row.size),
+      width: row.width == null ? null : Number(row.width),
+      height: row.height == null ? null : Number(row.height),
+      messageId: row.message_id == null ? null : Number(row.message_id),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  file(id: string): FileRow | null {
+    const row = this.db.prepare("SELECT * FROM files WHERE id = ?").get(id);
+    return row ? this.toFile(row) : null;
+  }
+
+  attachFiles(ids: string[], messageId: number): void {
+    const update = this.db.prepare("UPDATE files SET message_id = ? WHERE id = ? AND message_id IS NULL");
+    for (const id of ids) update.run(messageId, id);
+  }
+
+  unusedFiles(before: string): FileRow[] {
+    return this.db
+      .prepare("SELECT * FROM files WHERE message_id IS NULL AND created_at < ? ORDER BY created_at")
+      .all(before)
+      .map((row) => this.toFile(row));
+  }
+
+  deleteFile(id: string): void {
+    this.db.prepare("DELETE FROM files WHERE id = ?").run(id);
   }
 
   heartbeat(): void {

@@ -88,14 +88,15 @@ export function watchInput(): void {
     (e) => {
       const types = e.clipboardData ? Array.from(e.clipboardData.types) : [];
       const size = e.clipboardData?.getData("text/plain").length ?? -1;
+      const files = e.clipboardData?.files.length ?? 0;
       const target = e.target;
       const before = pasteBefore;
       const handled = e.defaultPrevented;
-      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types.join(",") || "none"} textLen=${size} handled=${+handled} len=${len()}`);
+      note(`paste t=${describe(target)} active=${describe(document.activeElement)} types=${types.join(",") || "none"} textLen=${size} files=${files} handled=${+handled} len=${len()}`);
       setTimeout(() => {
         const after = composer()?.value ?? null;
         note(`after paste len=${len()}`);
-        if (after !== before || target instanceof HTMLInputElement) return;
+        if (after !== before || target instanceof HTMLInputElement || (files > 0 && size <= 0)) return;
         if (handled || size > 0) report("paste-no-text");
         else if (types.includes("text/plain")) report("paste-empty");
       }, 200);

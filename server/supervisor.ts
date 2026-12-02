@@ -14,7 +14,7 @@ const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
-export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
+export type AgentView = { id: string; name: string; status: AgentStatus; unread: number; readMessageId: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
 
 export type CallHooks = {
   agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
@@ -734,6 +734,7 @@ export class Supervisor {
       name: agent.name,
       status,
       unread,
+      readMessageId: row.read_message_id,
       openQuestions,
       attention: openQuestions + blocked + ringing + missedUnseen,
       contextTokens: this.tokens.get(agentId) ?? null,

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_SPEECH_RATE, MIN_SPEECH_RATE } from "../audio/stretch.ts";
+import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { duration, listTime } from "../time.ts";
@@ -92,7 +93,7 @@ function previewOf(m: Message | null, agentName: string): { text: string; at: st
   }
   if (m.kind === "notice" || m.role === "system") return { text: String(b.text ?? ""), at: m.createdAt };
   const text = plainText(String(b.text ?? ""));
-  if (m.role === "andrei") return { text: b.via === "voice" ? `You: voice message` : `You: ${text}`, at: m.createdAt };
+  if (m.role === "andrei") return { text: b.via === "voice" ? `You: voice message` : `You: ${text || attachmentLabel(attachmentsOf(b))}`, at: m.createdAt };
   return { text: text || agentName, at: m.createdAt };
 }
 

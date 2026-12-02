@@ -1,0 +1,238 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import type { FileRow, Store } from "./store.ts";
+import { INTAKE_ERRORS } from "./texts.ts";
+
+export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const ATTACH_MAX = 10;
+export const UNUSED_FILE_TTL_MS = 24 * 60 * 60 * 1000;
+export const NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+export const NATIVE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const NATIVE_IMAGE_MAX_SIDE = 8000;
+const NAME_MAX = 120;
+
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+export type AttachedFile = Attachment & { path: string };
+
+const EXTENSION_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".heic": "image/heic",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".log": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".zip": "application/zip",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+};
+
+const TYPE_EXTENSIONS: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+  "text/plain": ".txt",
+};
+
+function u16be(bytes: Buffer, at: number): number {
+  return bytes.readUInt16BE(at);
+}
+
+function jpegRotated(bytes: Buffer, start: number, end: number): boolean {
+  end = Math.min(end, bytes.length);
+  if (end - start < 14 || bytes.toString("latin1", start, start + 4) !== "Exif") return false;
+  const tiff = start + 6;
+  const little = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
+  if (!little && !(bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d)) return false;
+  const read16 = (at: number) => (little ? bytes.readUInt16LE(at) : bytes.readUInt16BE(at));
+  const read32 = (at: number) => (little ? bytes.readUInt32LE(at) : bytes.readUInt32BE(at));
+  const ifd = tiff + read32(tiff + 4);
+  if (ifd + 2 > end) return false;
+  const count = read16(ifd);
+  for (let index = 0; index < count; index += 1) {
+    const entry = ifd + 2 + index * 12;
+    if (entry + 12 > end) return false;
+    if (read16(entry) === 0x0112) {
+      const orientation = read16(entry + 8);
+      return orientation >= 5 && orientation <= 8;
+    }
+  }
+  return false;
+}
+
+function jpegSize(bytes: Buffer): { width: number; height: number } | null {
+  let at = 2;
+  let rotated = false;
+  while (at + 9 <= bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1]!;
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = u16be(bytes, at + 5);
+      const width = u16be(bytes, at + 7);
+      return rotated ? { width: height, height: width } : { width, height };
+    }
+    if (marker === 0xd9 || marker === 0xda) return null;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      at += 2;
+      continue;
+    }
+    const length = u16be(bytes, at + 2);
+    if (marker === 0xe1 && !rotated) rotated = jpegRotated(bytes, at + 4, at + 2 + length);
+    at += 2 + length;
+  }
+  return null;
+}
+
+export function sniffImage(bytes: Buffer): { mime: string; width: number; height: number } | null {
+  const sized = (mime: string, size: { width: number; height: number } | null) => (size && size.width > 0 && size.height > 0 ? { mime, ...size } : null);
+  if (bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47 && bytes.toString("latin1", 12, 16) === "IHDR") {
+    return sized("image/png", { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) });
+  }
+  if (bytes.length >= 10 && bytes.toString("latin1", 0, 4) === "GIF8") return sized("image/gif", { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) });
+  if (bytes.length >= 16 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") {
+    const chunk = bytes.toString("latin1", 12, 16);
+    if (chunk === "VP8 " && bytes.length >= 30) return sized("image/webp", { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff });
+    if (chunk === "VP8L" && bytes.length >= 25) {
+      const bits = bytes.readUInt32LE(21);
+      return sized("image/webp", { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 });
+    }
+    if (chunk === "VP8X" && bytes.length >= 30) return sized("image/webp", { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 });
+    return null;
+  }
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    try {
+      return sized("image/jpeg", jpegSize(bytes));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function normalizeMime(raw: string | null | undefined, name: string): string {
+  const mime = (raw ?? "").split(";")[0]!.trim().toLowerCase();
+  if (/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mime) && mime !== "application/octet-stream") return mime;
+  return EXTENSION_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream";
+}
+
+export function safeName(raw: string, mime: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? "";
+  let name = base
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[<>:"|?*]/g, "_")
+    .trim()
+    .replace(/^[.\s]+/, "");
+  if (name.length > NAME_MAX) {
+    const extension = extname(name).slice(0, 16);
+    name = name.slice(0, NAME_MAX - extension.length).trimEnd() + extension;
+  }
+  return name || `file${TYPE_EXTENSIONS[mime] ?? ""}`;
+}
+
+export function toAttachment(row: FileRow): Attachment {
+  return { id: row.id, name: row.name, mime: row.mime, size: row.size, ...(row.width && row.height ? { width: row.width, height: row.height } : {}) };
+}
+
+export function isAttachmentList(value: unknown): value is Attachment[] {
+  return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item.id === "string" && typeof item.name === "string");
+}
+
+export function attachmentLabel(attachments: { name: string; mime: string }[]): string {
+  if (attachments.length === 0) return "";
+  if (attachments.every((file) => NATIVE_IMAGE_MIMES.has(file.mime))) return attachments.length === 1 ? "Image" : `${attachments.length} images`;
+  const first = attachments[0]!.name;
+  return attachments.length === 1 ? first : `${first} and ${attachments.length - 1} more`;
+}
+
+export function attachmentLines(files: { path: string }[]): string {
+  return files.map((file) => `(attached: ${file.path})\n`).join("");
+}
+
+export function nativeImages(value: unknown): AttachedFile[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (file): file is AttachedFile =>
+      !!file &&
+      typeof file.path === "string" &&
+      NATIVE_IMAGE_MIMES.has(file.mime) &&
+      typeof file.size === "number" &&
+      file.size > 0 &&
+      file.size <= NATIVE_IMAGE_MAX_BYTES &&
+      (typeof file.width !== "number" || file.width <= NATIVE_IMAGE_MAX_SIDE) &&
+      (typeof file.height !== "number" || file.height <= NATIVE_IMAGE_MAX_SIDE),
+  );
+}
+
+export class Files {
+  readonly dir: string;
+  private readonly store: Store;
+  private readonly clock: () => Date;
+
+  constructor(opts: { home: string; store: Store; clock: () => Date }) {
+    this.dir = join(opts.home, "files");
+    this.store = opts.store;
+    this.clock = opts.clock;
+  }
+
+  pathOf(file: { id: string; name: string }): string {
+    return join(this.dir, file.id, file.name);
+  }
+
+  save(agentId: string, rawName: string, rawMime: string | null, bytes: Buffer): Attachment {
+    const image = sniffImage(bytes);
+    const declared = normalizeMime(rawMime, rawName);
+    const mime = image ? image.mime : declared.startsWith("image/") && NATIVE_IMAGE_MIMES.has(declared) ? "application/octet-stream" : declared;
+    const name = safeName(rawName, mime);
+    const id = `f${randomBytes(10).toString("hex")}`;
+    const folder = join(this.dir, id);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, name), bytes, { mode: 0o600 });
+    return toAttachment(this.store.addFile({ id, agentId, name, mime, size: bytes.length, width: image?.width ?? null, height: image?.height ?? null }));
+  }
+
+  get(id: string): FileRow | null {
+    return /^f[0-9a-f]{20}$/.test(id) ? this.store.file(id) : null;
+  }
+
+  claim(agentId: string, raw: unknown): AttachedFile[] | { error: string } {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) return { error: INTAKE_ERRORS.noAttachment };
+    const ids = [...new Set(raw.map((value) => (typeof value === "string" ? value : "")))];
+    if (ids.length > ATTACH_MAX) return { error: INTAKE_ERRORS.tooManyAttachments };
+    const files: AttachedFile[] = [];
+    for (const id of ids) {
+      const row = this.get(id);
+      if (!row || row.agentId !== agentId) return { error: INTAKE_ERRORS.noAttachment };
+      files.push({ ...toAttachment(row), path: this.pathOf(row) });
+    }
+    return files;
+  }
+
+  attach(files: { id: string }[], messageId: number): void {
+    if (files.length > 0) this.store.attachFiles(files.map((file) => file.id), messageId);
+  }
+
+  prune(): number {
+    const before = new Date(this.clock().getTime() - UNUSED_FILE_TTL_MS).toISOString();
+    let removed = 0;
+    for (const row of this.store.unusedFiles(before)) {
+      rmSync(join(this.dir, row.id), { recursive: true, force: true });
+      this.store.deleteFile(row.id);
+      removed += 1;
+    }
+    return removed;
+  }
+}

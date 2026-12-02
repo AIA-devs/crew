@@ -9,6 +9,7 @@ import type { Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, splitBanner, t3Link, truncate } from "../util.ts";
 import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
+import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -338,12 +339,12 @@ export function App() {
       onInfo={() => select(selected.id, true)}
       onShowLeft={() => setPrefs({ left: "open" })}
       onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
-      onSend={(text, replyTo) => {
-        client.sendText(selected.id, text, replyTo);
+      onSend={(text, replyTo, attachments) => {
+        client.sendText(selected.id, text, replyTo, attachments);
         bump();
       }}
-      onVoice={(data, mime, replyTo) => {
-        client.sendVoice(selected.id, mime, data, null, replyTo);
+      onVoice={(data, mime, replyTo, attachments) => {
+        client.sendVoice(selected.id, mime, data, null, replyTo, attachments);
         bump();
       }}
       onAnswer={(qid, value) => {
@@ -355,6 +356,7 @@ export function App() {
         bump();
       }}
       scrollRequest={scrollRequest}
+      attentive={attention}
       onRetry={(clientId) => client.retry(clientId)}
       onCall={(from) => startCall(selected.id, from)}
       onMaximize={() => setMinimized(false)}
@@ -431,6 +433,7 @@ export function App() {
         )}
       </div>
       <Toasts />
+      <Lightbox />
     </div>
   );
 }

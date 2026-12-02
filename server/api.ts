@@ -6,7 +6,7 @@ import { errorText, UserError } from "./errors.ts";
 import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
-import { renderChatLine } from "./agents.ts";
+import { attachedSuffix, renderChatLine } from "./agents.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -151,7 +151,8 @@ export class Api {
           .map((m) => {
             if (m.kind !== "text") return renderChatLine(m, stamp);
             const who = m.role === "andrei" ? "Andrei" : m.role === "agent" ? "you" : null;
-            return who ? `${stamp(m.createdAt)} · ${who}${m.body.via === "voice" ? " (voice)" : m.body.via === "call" ? " (in a call)" : ""}: ${cutText(String(m.body.text ?? ""), 1500)}` : null;
+            const text = cutText(String(m.body.text ?? ""), 1500);
+            return who ? `${stamp(m.createdAt)} · ${who}${m.body.via === "voice" ? " (voice)" : m.body.via === "call" ? " (in a call)" : ""}:${text ? ` ${text}` : ""}${attachedSuffix(m.body, deps.agents.filesDir())}` : null;
           })
           .filter((line): line is string => line !== null);
         return { text: full.length > 0 ? full.join("\n") : `no chat messages filed under "${slug}"`, count: full.length };

@@ -3762,6 +3762,350 @@ a.sub:hover {
   }
 }
 
+.attach-btn:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--text);
+}
+.composer .lay-empty {
+  padding-left: 6px;
+}
+.composer.files-only .swap {
+  width: 74px;
+  grid-template-columns: 32px 32px;
+  column-gap: 10px;
+}
+.composer.files-only .swap > .mic-btn {
+  grid-area: 1 / 1;
+}
+.composer.files-only .swap > .send-btn {
+  grid-area: 1 / 2;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition: opacity var(--d-fade) var(--ease-standard), transform 200ms var(--ease-pop), visibility 0s;
+}
+.round-btn.send-btn.is-waiting {
+  animation: att-wait 1s ease-in-out infinite;
+}
+@keyframes att-wait {
+  50% {
+    opacity: 0.55;
+  }
+}
+.attach-strip {
+  display: flex;
+  gap: 8px;
+  padding: 8px 8px 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.att-draft {
+  position: relative;
+  flex: none;
+  height: 64px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--muted);
+  animation: msg-in var(--d-msg) var(--ease-enter) both;
+}
+.att-draft.is-image {
+  width: 64px;
+}
+.att-draft.is-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.att-draft.is-file {
+  width: 184px;
+}
+.att-draft-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 28px 0 10px;
+  color: var(--text2);
+}
+.att-draft-file > svg {
+  flex: none;
+}
+.att-draft-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.att-draft-name {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.att-draft-size {
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.att-draft.is-failed {
+  box-shadow: inset 0 0 0 2px var(--urgent);
+}
+.att-draft.is-failed img,
+.att-draft.is-uploading img,
+.att-draft.is-preparing img {
+  opacity: 0.6;
+}
+.att-draft.is-failed .att-draft-size {
+  color: var(--urgent);
+}
+.att-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+.att-remove:hover {
+  background: rgba(0, 0, 0, 0.75);
+}
+.att-progress {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.55);
+}
+.att-draft.is-file .att-progress {
+  background: var(--border-strong);
+}
+.att-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 160ms linear;
+}
+.att-retry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--urgent);
+  color: #fff;
+}
+.att-draft.is-file .att-retry {
+  left: auto;
+  right: 28px;
+  margin: -15px 0 0;
+}
+.field.has-attachments .lay-rec {
+  top: auto;
+  height: 42px;
+}
+
+.atts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 6px;
+  min-width: 0;
+}
+.bubble.has-atts .atts:last-child {
+  margin-bottom: 0;
+}
+.bubble-voice .atts {
+  margin: 0;
+}
+.bubble.is-media {
+  padding: 4px;
+}
+.bubble.is-media .att-img {
+  border-radius: 14px;
+}
+.att-images {
+  max-width: 100%;
+}
+.att-images.is-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 140px));
+  gap: 4px;
+}
+.att-img {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--muted);
+  cursor: zoom-in;
+}
+.att-images.is-grid .att-img {
+  width: 100%;
+  aspect-ratio: 1;
+}
+.att-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.att-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 12px 7px 7px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: inherit;
+  text-decoration: none;
+}
+.att-file:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.att-file-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.att-file-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.att-file-name {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 19px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.att-file-size {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text2);
+}
+
+.drop-zone {
+  position: absolute;
+  inset: 8px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 10%, color-mix(in srgb, var(--canvas) 88%, transparent));
+  color: var(--accent-text);
+  font-size: 15px;
+  font-weight: 600;
+  pointer-events: none;
+  animation: fade-in var(--d-fade) var(--ease-standard) both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 16px 16px;
+  background: rgba(8, 8, 10, 0.88);
+  animation: fade-in var(--d-fade) var(--ease-standard) both;
+}
+.lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+.lightbox-bar {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 16px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #fff;
+}
+.lightbox-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  opacity: 0.85;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lightbox .icon-btn {
+  color: #fff;
+}
+.lightbox .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.unread-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--accent-text);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.unread-sep::before,
+.unread-sep::after {
+  content: "";
+  flex: 1 1 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.unread-sep span {
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
 @media (max-width: 760px) {
   body {
     font-size: 17px;
@@ -4088,7 +4432,17 @@ a.sub:hover {
     border-color: var(--border-strong);
   }
   .composer-phone .lay-empty {
-    padding: 0 14px;
+    padding: 0 14px 0 0;
+  }
+  .composer-phone .attach-btn {
+    color: var(--text2);
+  }
+  .composer-phone .field.has-attachments .lay-rec {
+    height: 36px;
+  }
+  .composer-phone.files-only .swap {
+    width: 86px;
+    grid-template-columns: 38px 38px;
   }
   .composer-phone .composer-input {
     min-height: 36px;

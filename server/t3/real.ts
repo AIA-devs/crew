@@ -1,17 +1,32 @@
 import { basename, dirname, join } from "node:path";
 import { T3Cli } from "./cli.ts";
-import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError } from "./organize.ts";
+import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type StartInput, type StartResult, type T3, type T3Health, type T3Message, type T3Request, type T3Run, type T3Thread, wantedSelection } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3Health, type T3Image, type T3Message, type T3Request, type T3Run, type T3Thread, wantedSelection } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
 const SENT_CHECK_MS = 1_000;
 const CHANNEL_COOLDOWN_MS = 30_000;
+const CLI_NO_IMAGES = "sent through the T3 CLI, which takes no attachments";
+
+export function uploadImages(images: T3Image[]): { uploads: UploadImage[]; error: string | null } {
+  const uploads: UploadImage[] = [];
+  const errors: string[] = [];
+  for (const image of images) {
+    try {
+      const bytes = readFileSync(image.path);
+      uploads.push({ type: "image", name: image.name, mimeType: image.mime, sizeBytes: bytes.length, dataUrl: `data:${image.mime};base64,${bytes.toString("base64")}` });
+    } catch (error) {
+      errors.push(`${image.name}: ${(error as Error).message}`);
+    }
+  }
+  return { uploads, error: errors.length > 0 ? errors.join("; ") : null };
+}
 
 export class RealT3 implements T3 {
   readonly reader: T3Reader;
@@ -234,14 +249,17 @@ export class RealT3 implements T3 {
     return null;
   }
 
-  async send(threadId: string, message: string, opts: { modelSelection?: ModelSelection } = {}): Promise<{ runId: string; delivery: string }> {
+  async send(threadId: string, message: string, opts: SendOptions = {}): Promise<SendOutcome> {
     const delivered = (run: { runId: string; status: string }) => ({ runId: run.runId, delivery: run.status === "queued" ? "queued" : "started" });
+    const images = opts.images ?? [];
     if (!this.organizer.failedWithin(CHANNEL_COOLDOWN_MS)) {
       const messageId = `crew:${randomUUID()}`;
+      const { uploads, error: readError } = uploadImages(images);
       try {
-        await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}) });
+        const outcome = await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}), ...(uploads.length > 0 ? { images: uploads } : {}) });
         const run = await this.runStatusFor(threadId, messageId);
-        if (run) return delivered(run);
+        const attachError = [readError, outcome.attachError].filter(Boolean).join("; ");
+        if (run) return images.length > 0 ? { ...delivered(run), attached: outcome.attached, ...(attachError ? { attachError } : {}) } : delivered(run);
         throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
       } catch (error) {
         if (!(error instanceof T3NotSentError) && !(error instanceof T3RefusedError)) {
@@ -251,7 +269,8 @@ export class RealT3 implements T3 {
         }
       }
     }
-    return this.cli.send(threadId, message);
+    const result = await this.cli.send(threadId, message);
+    return images.length > 0 ? { ...result, attached: 0, attachError: CLI_NO_IMAGES } : result;
   }
 
   async steer(threadId: string, message: string): Promise<{ runId: string }> {

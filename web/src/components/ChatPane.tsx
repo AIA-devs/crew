@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState } from "react";
+import { addFiles } from "../attachments.ts";
 import type { ConnState, Outgoing } from "../client.ts";
 import { calls as callSessions, type Session } from "../callSession.ts";
 import { duration, parseTime } from "../time.ts";
-import type { AgentView, CallView, Message, Phase, ReplyRef } from "../types.ts";
+import type { AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -30,6 +31,10 @@ export function statusParts(agent: AgentView): string[] {
   if (subs > 0) parts.push(count(subs, "sub-agent"));
   if (parts.length === 0) parts.push(statusLabel(agent.status));
   return parts;
+}
+
+function carriesFiles(e: DragEvent): boolean {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
 }
 
 export function ChatPane({
@@ -60,7 +65,8 @@ export function ChatPane({
   onRetry,
   onCall,
   onMaximize,
-  scrollRequest
+  scrollRequest,
+  attentive
 }: {
   agent: AgentView;
   messages: Message[];
@@ -82,14 +88,15 @@ export function ChatPane({
   onInfo: () => void;
   onShowLeft: () => void;
   onToggleRight: () => void;
-  onSend: (text: string, replyTo: ReplyRef | null) => void;
-  onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null) => void;
+  onSend: (text: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
+  onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
   onAnswer: (questionId: string, value: string) => void;
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
   onRetry: (clientId: string) => void;
   onCall: (from: Element | null) => void;
   onMaximize: () => void;
   scrollRequest: number;
+  attentive: boolean;
 }) {
   const link = safeUrl(agent.link);
   const inCall = !!session && session.agentId === agent.id;
@@ -98,6 +105,33 @@ export function ChatPane({
   const parts = statusParts(agent);
   const [stripShown, setStripShown] = useState(!!strip);
   useEffect(() => setStripShown(!!strip), [strip?.id]);
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
+  const dropHandlers = {
+    onDragEnter: (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDropping(true);
+    },
+    onDragOver: (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDropping(false);
+    },
+    onDrop: (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDropping(false);
+      addFiles(agent.id, Array.from(e.dataTransfer.files));
+    }
+  };
 
   const status = (
     <p className={cls("chat-sub", inCall && "is-call")}>
@@ -116,7 +150,12 @@ export function ChatPane({
   );
 
   return (
-    <section className={cls("chat", narrow && "chat-phone")} aria-label={`Chat with ${agent.name}`}>
+    <section className={cls("chat", narrow && "chat-phone")} aria-label={`Chat with ${agent.name}`} {...dropHandlers}>
+      {dropping && (
+        <div className="drop-zone" aria-hidden="true">
+          <span>Drop files to attach</span>
+        </div>
+      )}
       {narrow ? (
         <header className="chat-head phone-head">
           <button type="button" className="back-btn" onClick={onBack} aria-label="Back to agents">
@@ -203,6 +242,7 @@ export function ChatPane({
         onVoiceAnswer={onVoiceAnswer}
         onRetry={onRetry}
         scrollRequest={scrollRequest}
+        attentive={attentive}
         now={now}
       />
       <Composer

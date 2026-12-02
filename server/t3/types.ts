@@ -27,6 +27,12 @@ export type StartInput = { projectRoot: string; message: string; title: string; 
 
 export type ModelSelection = { instanceId: string; model: string; options?: { id: string; value: unknown }[] };
 
+export type T3Image = { path: string; name: string; mime: string; size: number };
+
+export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[] };
+
+export type SendOutcome = { runId: string; delivery: string; attached?: number; attachError?: string };
+
 export type StartResult = { threadId: string; runId: string; link: string; selectionError?: string };
 
 export function wantedSelection(input: StartInput): ModelSelection | null {
@@ -62,7 +68,7 @@ export interface T3 {
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   link(threadId: string): string;
   startThread(input: StartInput): Promise<StartResult>;
-  send(threadId: string, message: string, opts?: { modelSelection?: ModelSelection }): Promise<{ runId: string; delivery: string }>;
+  send(threadId: string, message: string, opts?: SendOptions): Promise<SendOutcome>;
   restart?(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }>;
   steer?(threadId: string, message: string): Promise<{ runId: string }>;
   stop?(threadId: string, reason: string): Promise<void>;

@@ -11,6 +11,7 @@ import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
 import { type AgentConfig, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
+import { Files } from "./files.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { CREW_MESSAGES } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
@@ -51,6 +52,7 @@ export type App = {
   fake: FakeT3 | null;
   hub: Hub;
   chat: Chat;
+  files: Files;
   agents: Agents;
   subs: Subagents;
   actions: Actions;
@@ -174,6 +176,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     push?.observe(msg);
   };
   const chat = new Chat(store, broadcast);
+  const files = new Files({ home: cfg.home, store, clock });
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
@@ -237,7 +240,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       voice = unavailableVoice(errorText(error));
     }
   }
-  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast });
+  const actions = new Actions({ store, files, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -308,6 +311,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     webDist: cfg.webDist,
     api,
     ws,
+    files,
+    agentIds: () => agents.list.map((agent) => agent.id),
     log: (kind, detail) => log(kind, null, detail),
     voicePreview: (voiceId, language) => voicePreview(voices, voice, cfg.home, voiceId, previewLanguage(language)),
     health: () => {
@@ -326,6 +331,15 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   });
   if (fake) fake.autoReply = (threadId, text) => (agents.agentForThread(threadId) ? fakeReply(text) : null);
   let started = false;
+  let pruner: ReturnType<typeof setInterval> | null = null;
+  const prune = () => {
+    try {
+      const removed = files.prune();
+      if (removed > 0) store.addEvent("files-pruned", null, { removed });
+    } catch (error) {
+      log("files-prune-failed", null, { error: errorText(error) });
+    }
+  };
   return {
     cfg,
     store,
@@ -333,6 +347,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     fake,
     hub,
     chat,
+    files,
     agents,
     subs,
     actions,
@@ -358,8 +373,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       started = true;
       supervisor!.start();
       watchdog.start();
+      prune();
+      pruner = setInterval(prune, 60 * 60 * 1000);
+      pruner.unref?.();
     },
     stop: async () => {
+      if (pruner) clearInterval(pruner);
       supervisor!.stop();
       watchdog.stop();
       await supervisor!.idle();

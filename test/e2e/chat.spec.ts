@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { deflateSync } from "node:zlib";
 import { expectFrame, frames, open, shot, stubNotifications, trackPage } from "./helpers.ts";
 
 trackPage(test);
@@ -30,8 +31,56 @@ async function fill(request: import("@playwright/test").APIRequestContext, agent
   }
 }
 
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes: Buffer): number {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+function pngBytes(width: number, height: number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x++) row.set([91, 91, 214 - Math.round((x / width) * 120)], 1 + x * 3);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+async function uploads(request: APIRequestContext): Promise<{ agentId: string; name: string; mime: string; size: number }[]> {
+  return (await (await request.get("/__mock/uploads")).json()) as { agentId: string; name: string; mime: string; size: number }[];
+}
+
+async function pick(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles(files);
+}
+
+async function readAll(request: APIRequestContext, agentId: string): Promise<void> {
+  await request.post("/__mock/unread", { data: { agentId, count: 0 } });
+}
+
 test("sending a text, a voice message or a card answer scrolls the chat to the bottom", async ({ page, request }) => {
   await fill(request, "heartbit", 25);
+  await readAll(request, "heartbit");
   await open(page, "#/heartbit");
   await expect.poll(() => atBottom(page)).toBe(true);
   await scrollTop(page);
@@ -50,6 +99,7 @@ test("sending a text, a voice message or a card answer scrolls the chat to the b
   await expect.poll(() => atBottom(page)).toBe(true);
 
   await fill(request, "rvn", 25);
+  await readAll(request, "rvn");
   await page.locator('[data-agent="rvn"]').click();
   const card = page.locator('[data-question="q2"]');
   await card.scrollIntoViewIfNeeded();
@@ -276,8 +326,193 @@ test("a double click on a message makes it the reply target; the sent message qu
   await expect(page.getByRole("textbox", { name: "Message HeartBit" })).toHaveValue("черновик");
 });
 
+test("a chat with unread messages opens at an «Unread messages» line before the first of them; it stays while the chat is open and is gone after leaving it", async ({ page, request }) => {
+  await open(page, "#/recapp");
+  await fill(request, "heartbit", 14);
+  await request.post("/__mock/unread", { data: { agentId: "heartbit", count: 14 } });
+  await page.locator('[data-agent="heartbit"]').click();
+  const line = page.locator("[data-unread-divider]");
+  await expect(line).toHaveText("Unread messages");
+  await expect(page.locator("[data-unread-divider] + .row")).toContainText("Отчёт 1");
+  const lineTop = () => line.evaluate((el) => el.getBoundingClientRect().top - (el.closest(".messages") as HTMLElement).getBoundingClientRect().top);
+  await expect.poll(lineTop).toBeLessThan(24);
+  expect(await lineTop()).toBeGreaterThanOrEqual(0);
+  expect(await atBottom(page)).toBe(false);
+  await expectFrame(request, { t: "read", agentId: "heartbit" });
+  await shot(page, "desktop-light-unread-divider");
+  const more = await (await request.post("/__mock/message", { data: { agentId: "heartbit", role: "agent", kind: "text", body: { text: "Ещё новость", via: "text" } } })).json();
+  await expect(page.locator(`[data-message="${more.id}"]`)).toBeAttached();
+  await expect(line).toHaveCount(1);
+  await expect(page.locator("[data-unread-divider] + .row")).toContainText("Отчёт 1");
+
+  await page.locator('[data-agent="recapp"]').click();
+  await page.locator('[data-agent="heartbit"]').click();
+  await expect(page.locator(`[data-message="${more.id}"]`)).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await expect.poll(() => atBottom(page)).toBe(true);
+});
+
+test("files attach with the paperclip, upload at once as tiles and go with the message; pictures are shrunk to 2000 px and shown at their shape, other files as a row; the picture opens full screen", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await open(page, "#/heartbit");
+  await pick(page, [
+    { name: "screen.png", mimeType: "image/png", buffer: pngBytes(3000, 1500) },
+    { name: "build.log", mimeType: "text/plain", buffer: Buffer.from("error: boom\n") }
+  ]);
+  const tiles = page.locator(".attach-strip [role=listitem]");
+  await expect(tiles).toHaveCount(2);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(2);
+  const sent = (await uploads(request)).sort((a, b) => a.name.localeCompare(b.name));
+  expect(sent.map(({ agentId, name, mime }) => [agentId, name, mime])).toEqual([
+    ["heartbit", "build.log", "text/plain"],
+    ["heartbit", "screen.png", "image/png"]
+  ]);
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await shot(page, "desktop-light-attachments-composer");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Вот что падает");
+  await input.press("Enter");
+  const frame = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Вот что падает" });
+  expect((frame.attachments as string[]).length).toBe(2);
+  await expect(tiles).toHaveCount(0);
+  const bubble = page.locator(".row-me .bubble").last();
+  await expect(bubble.locator(".plain")).toHaveText("Вот что падает");
+  const image = bubble.locator(".att-img");
+  await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000);
+  expect(await image.evaluate((el) => getComputedStyle(el).aspectRatio)).toBe("2000 / 1000");
+  const box = await image.boundingBox();
+  expect(Math.round(box!.width)).toBe(300);
+  expect(Math.round(box!.height)).toBe(150);
+  await expect(bubble.locator(".att-file")).toContainText("build.log");
+  await expect(bubble.locator(".att-file")).toHaveAttribute("href", /^\/files\/f[0-9a-f]{20}$/);
+  await expect(page.locator(".bubble-agent").last()).toContainText("Принял");
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await expect(page.locator(".jump-new")).toBeHidden();
+  await shot(page, "desktop-light-attachments-sent");
+  await image.click();
+  const viewer = page.getByRole("dialog", { name: "screen.png" });
+  await expect(viewer).toBeVisible();
+  await shot(page, "desktop-light-attachments-viewer");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+
+  await pick(page, [{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("заметки") }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+  await input.press("Enter");
+  const bare = await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+  expect((bare.attachments as string[]).length).toBe(1);
+  await expect(page.locator(".row-me .bubble").last().locator(".att-file")).toContainText("notes.txt");
+  await expect(page.locator(".row-me .bubble").last().locator(".plain")).toHaveCount(0);
+  const fileBubble = page.locator(".row-me .bubble").last();
+  const fileBox = (await fileBubble.boundingBox())!;
+  await fileBubble.dblclick({ position: { x: fileBox.width / 2, y: 3 } });
+  await expect(page.locator(".reply-bar .quote-text")).toHaveText("notes.txt");
+  await input.press("Escape");
+  await expect(page.locator(".reply-bar")).toHaveCount(0);
+});
+
+test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes stay text; a failed upload holds the message until retried; Enter during an upload sends when it is done; a voice message takes the attachments", async ({ page, context, request }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, "#/heartbit");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  const tiles = page.locator(".attach-strip [role=listitem]");
+  await input.click();
+  await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
+  }, pngBytes(40, 30).toString("base64"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(tiles).toHaveCount(1);
+  await expect(input).toHaveValue("");
+  await page.evaluate(() => navigator.clipboard.writeText("Продиктовал"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(input).toHaveValue("Продиктовал");
+  await expect(tiles).toHaveCount(1);
+
+  await page.locator(".chat").evaluate((chat) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["лог"], "drop.log", { type: "text/plain" }));
+    chat.dispatchEvent(new DragEvent("dragenter", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator(".drop-zone")).toBeVisible();
+  await page.locator(".chat").evaluate((chat) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["лог"], "drop.log", { type: "text/plain" }));
+    chat.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator(".drop-zone")).toBeHidden();
+  await expect(tiles).toHaveCount(2);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(2);
+  await input.press("Enter");
+  const both = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Продиктовал" });
+  expect((both.attachments as string[]).length).toBe(2);
+  expect((await frames(request)).filter((f) => f.t === "diag")).toEqual([]);
+
+  await request.post("/__mock/config", { data: { uploadFail: 1 } });
+  await pick(page, [{ name: "broken.log", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+  const failed = page.locator('.att-draft[data-draft="failed"]');
+  await expect(failed).toBeVisible();
+  await expect(failed).toContainText("Disk is full");
+  await shot(page, "desktop-light-attachments-failed");
+  await input.fill("С логом");
+  await input.press("Enter");
+  await expect(page.getByText("Some attachments didn’t upload. Retry or remove them.")).toBeVisible();
+  await expect(input).toHaveValue("С логом");
+  await page.getByRole("button", { name: "Retry broken.log" }).click();
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", agentId: "heartbit", text: "С логом" });
+
+  await request.post("/__mock/config", { data: { uploadDelayMs: 1500 } });
+  await pick(page, [{ name: "slow.log", mimeType: "text/plain", buffer: Buffer.from("slow") }]);
+  await input.fill("Пока грузится");
+  await input.press("Enter");
+  await expect(page.locator(".send-btn.is-waiting")).toBeVisible();
+  expect((await frames(request)).some((f) => f.t === "send" && f.text === "Пока грузится")).toBe(false);
+  const slow = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Пока грузится" });
+  expect((slow.attachments as string[]).length).toBe(1);
+  await expect(input).toHaveValue("");
+  await request.post("/__mock/config", { data: { uploadDelayMs: 0 } });
+
+  await pick(page, [{ name: "screen.png", mimeType: "image/png", buffer: pngBytes(64, 48) }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await shot(page, "desktop-light-attachments-mic-and-send");
+  await page.getByRole("button", { name: "Record a voice message" }).click();
+  await expect(page.locator(".composer .recording")).toBeVisible();
+  await expect(tiles).toHaveCount(1);
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Send voice message" }).click();
+  const voice = await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
+  expect((voice.attachments as string[]).length).toBe(1);
+  await expect(tiles).toHaveCount(0);
+  await expect(page.locator(".row-me .bubble-voice").last().locator(".att-img")).toBeVisible();
+});
+
 test.describe("on a touch phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("in the dark, a chat opens at its unread line and a picture attaches and shows in the chat", async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await fill(request, "heartbit", 16);
+    await request.post("/__mock/unread", { data: { agentId: "heartbit", count: 16 } });
+    await open(page);
+    await page.locator('[data-agent="heartbit"]').click();
+    const line = page.locator("[data-unread-divider]");
+    await expect(line).toBeVisible();
+    await expect.poll(() => line.evaluate((el) => el.getBoundingClientRect().top - (el.closest(".messages") as HTMLElement).getBoundingClientRect().top)).toBeLessThan(24);
+    await shot(page, "phone-dark-unread-divider");
+    await pick(page, [{ name: "photo.png", mimeType: "image/png", buffer: pngBytes(1200, 1600) }]);
+    await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+    await shot(page, "phone-dark-attachments-composer");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+    const image = page.locator(".row-me .bubble").last().locator(".att-img");
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1200);
+    await shot(page, "phone-dark-attachments-sent");
+  });
 
   test("swiping a message to the left makes it the reply target; a short or vertical swipe does not", async ({ page, request }) => {
     await open(page);

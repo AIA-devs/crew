@@ -3,7 +3,7 @@ import { afterEach, describe, test } from "node:test";
 import { renderChatLine } from "../server/agents.ts";
 import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import { boot, Clock, fakeVoice, fixture, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, Clock, fakeVoice, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 describe("Liveness and call sockets", () => {
   test("sweep pings live sockets and drops those silent for 60 s", () => {
@@ -79,6 +79,57 @@ describe("intake: acks and duplicate frames", () => {
     const long = app.chat.post("alpha", "agent", "text", { text: "а".repeat(400), via: "text" });
     assert.equal(app.actions.replyRef("alpha", long.id)!.text.length, 280);
     assert.equal(app.actions.replyRef("alpha", "nope"), null);
+  });
+
+  test("attachments: shown in the chat, listed to the agent by path, images handed to T3; text may be empty; another agent's upload is refused", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const shot = app.files.save("alpha", "shot.png", "image/png", png(1600, 900));
+    const log = app.files.save("alpha", "build.log", "text/plain", Buffer.from("error: boom"));
+    const theirs = app.files.save("beta", "x.png", "image/png", png(10, 10));
+    assert.deepEqual(app.actions.intake({ t: "send", agentId: "alpha", text: "смотри", clientId: "f-0", attachments: [theirs.id] }).ack, { t: "ack", clientId: "f-0", error: "An attachment wasn’t found. Attach it again." });
+    const intake = app.actions.intake({ t: "send", agentId: "alpha", text: "Вот что падает", clientId: "f-1", attachments: [shot.id, log.id] });
+    assert.deepEqual(intake.ack, { t: "ack", clientId: "f-1" });
+    await intake.run();
+    const message = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.deepEqual(message.body.attachments, [
+      { id: shot.id, name: "shot.png", mime: "image/png", size: 33, width: 1600, height: 900 },
+      { id: log.id, name: "build.log", mime: "text/plain", size: 11 },
+    ]);
+    assert.equal(app.files.get(shot.id)!.messageId, message.id);
+    const shotPath = app.files.pathOf(shot);
+    const logPath = app.files.pathOf(log);
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${shotPath})\n(attached: ${logPath})\nВот что падает`);
+    assert.deepEqual(app.fake.images.at(-1)!.images.map((image) => image.path), [shotPath], "only the picture goes to T3 as an image");
+    assert.equal(app.store.events("images-attached").length, 1);
+    assert.equal(renderChatLine(message, () => "T", new Set(), app.agents.filesDir()), `T · Andrei: Вот что падает (attached: ${shotPath}, ${logPath})`);
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "f-2", attachments: [log.id] }).run();
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${logPath})`);
+    const bare = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.equal(bare.body.text, "");
+    assert.equal(app.actions.replyRef("alpha", bare.id)!.text, "build.log");
+    app.fake.imagesRefused = "sent through the T3 CLI, which takes no attachments";
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "ещё раз", clientId: "f-3", attachments: [shot.id] }).run();
+    assert.match(sentTo(app, alpha).at(-1)!, /\(attached: .*shot\.png\)\nещё раз$/);
+    assert.equal(app.store.events("images-path-only").length, 1);
+  });
+
+  test("a voice message carries the attachments; when the voice is not recognized the attachments still go", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const shot = app.files.save("alpha", "shot.png", "image/png", png(800, 600));
+    await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-1", attachments: [shot.id] }, Buffer.from("FAKE:вот тут кнопка съехала")).run();
+    const voice = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.equal(voice.body.via, "voice");
+    assert.equal(voice.body.attachments[0].id, shot.id);
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · voice message]\n(attached: ${app.files.pathOf(shot)})\nвот тут кнопка съехала`);
+    const second = app.files.save("alpha", "second.png", "image/png", png(800, 600));
+    await app.actions.intake({ t: "voice.message", agentId: "alpha", mime: "audio/webm", clientId: "v-2", attachments: [second.id] }, Buffer.from("FAKE:")).run();
+    const kept = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.equal(kept.body.clientId, "v-2", "the page's pending bubble is settled by the message with the attachments");
+    assert.equal(kept.body.attachments[0].id, second.id);
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(second)})`);
+    assert.ok(app.store.recentMessages("alpha", 50).some((m) => m.kind === "notice" && m.body.text === "No speech in the voice message." && m.body.clientId === undefined));
   });
 
   test("frames without a clientId still work but get no ack; invalid frames are acked with an error", async () => {
