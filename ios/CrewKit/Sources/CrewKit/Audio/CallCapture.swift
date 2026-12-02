@@ -43,6 +43,12 @@ public final class CallCapture {
         setInputRate(inputRate)
     }
 
+    public func rearm(now: TimeInterval) {
+        guard frames == 0, !failed, captureAt != nil else { return }
+        captureAt = now
+        stalled = false
+    }
+
     public func setInputRate(_ rate: Double) {
         guard rate > 0, rate != inputRate else { return }
         inputRate = rate

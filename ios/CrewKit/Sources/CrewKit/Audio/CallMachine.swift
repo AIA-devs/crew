@@ -258,6 +258,15 @@ public struct CallMachine: Sendable {
         }
     }
 
+    public mutating func micRecovered(token: Int, flowing: Bool) -> [CallEffect] {
+        run {
+            guard token == $0.micToken, $0.session?.mic == .error else { return }
+            $0.session?.mic = flowing ? .on : .starting
+            $0.session?.micProblem = nil
+            $0.session?.micNote = nil
+        }
+    }
+
     public mutating func micStalled(token: Int, note: String) -> [CallEffect] {
         run {
             guard token == $0.micToken, $0.session?.mic == .starting else { return }

@@ -17,7 +17,7 @@ final class TonePlayer {
 
     func startRingtone() {
         guard ring == nil else { return }
-        try? AudioSession.activate(.tone)
+        _ = try? AudioSession.activate(.tone)
         let player = try? AVAudioPlayer(data: ringData, fileTypeHint: AVFileType.wav.rawValue)
         player?.numberOfLoops = -1
         player?.prepareToPlay()
@@ -45,7 +45,7 @@ final class TonePlayer {
     }
 
     func playEndTone() {
-        try? AudioSession.activate(.tone)
+        _ = try? AudioSession.activate(.tone)
         let player = try? AVAudioPlayer(data: endData, fileTypeHint: AVFileType.wav.rawValue)
         player?.prepareToPlay()
         player?.play()

@@ -60,13 +60,23 @@ final class CallController {
             guard let self else { return }
             self.apply(self.machine.playbackIdle())
         }
-        engine.onRestart = { [weak self] detail in
+        engine.onDiag = { [weak self] event, detail in
             guard let self else { return }
-            self.speaker = self.engine.outputIsSpeaker
-            self.apply(self.machine.diag("route", detail))
+            self.apply(self.machine.diag(event, detail))
         }
-        engine.onInterruption = { [weak self] began, resume in
-            self?.interrupted(began: began, resume: resume)
+        engine.onRoute = { [weak self] in
+            guard let self, self.session != nil else { return }
+            self.speaker = self.engine.outputIsSpeaker
+        }
+        engine.onResumed = { [weak self] in
+            self?.engineResumed()
+        }
+        engine.onProblem = { [weak self] problem in
+            guard let self else { return }
+            self.apply(self.machine.micFailed(token: self.machine.micToken, problem: problem))
+        }
+        engine.onFailed = { [weak self] problem in
+            self?.engineFailed(problem)
         }
     }
 
@@ -289,14 +299,15 @@ final class CallController {
             try engine.start()
         } catch {
             self.capture = nil
-            apply(machine.diag("mic-failed", "\(error) ms=\(capture.ms(ProcessInfo.processInfo.systemUptime))"))
-            apply(machine.micFailed(token: token, problem: .unavailable))
+            let problem: MicProblem = AudioDiag.problem(error)
+            apply(machine.diag("mic-failed", "start \(AudioDiag.error(error)) problem=\(problem.rawValue) ms=\(capture.ms(ProcessInfo.processInfo.systemUptime))"))
+            apply(machine.micFailed(token: token, problem: problem))
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
         capture.captureStarted(inputRate: engine.inputRate, now: now)
         speaker = engine.outputIsSpeaker
-        apply(machine.diag("mic-open", "ms=\(capture.ms(now)) rate=\(Int(engine.inputRate)) vp=\(engine.voiceProcessing) \(AudioSession.routeDescription)"))
+        apply(machine.diag("mic-open", "ms=\(capture.ms(now)) \(engine.summary)"))
         apply(machine.diag("capture", "processor=AVAudioEngine ms=\(capture.ms(now))"))
     }
 
@@ -345,16 +356,17 @@ final class CallController {
         engine.stop()
     }
 
-    private func interrupted(began: Bool, resume: Bool) {
+    private func engineResumed() {
         guard session != nil else { return }
-        if began {
-            apply(machine.diag("interrupted", "began \(AudioSession.routeDescription)"))
-            apply(machine.micFailed(token: machine.micToken, problem: .interrupted))
-            stopCapture()
-        } else {
-            apply(machine.diag("interrupted", "ended resume=\(resume)"))
-            if resume { retryMic() }
-        }
+        capture?.rearm(now: ProcessInfo.processInfo.systemUptime)
+        let flowing: Bool = (capture?.frames ?? 0) > 0
+        apply(machine.micRecovered(token: machine.micToken, flowing: flowing))
+    }
+
+    private func engineFailed(_ problem: MicProblem) {
+        guard session != nil else { return }
+        apply(machine.micFailed(token: machine.micToken, problem: problem))
+        stopCapture()
     }
 
     private func startTicking() {
@@ -370,7 +382,8 @@ final class CallController {
 
     private func tick() {
         apply(machine.tick(now: Date()))
-        guard let capture else { return }
+        engine.watch()
+        guard let capture, !engine.suspended else { return }
         let token = machine.micToken
         for event in capture.watch(now: ProcessInfo.processInfo.systemUptime) {
             switch event {
