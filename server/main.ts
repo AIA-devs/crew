@@ -19,6 +19,7 @@ import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { Settler } from "./settler.ts";
+import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
@@ -61,6 +62,7 @@ export type App = {
   server: Server;
   calls: CallLike;
   push: Push;
+  sleep: Sleep;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -81,7 +83,7 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
+const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · effort]", "[Crew · call starting]", "[Andrei · call ended]", "[Andrei · declined the call]", "[Andrei · missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 
 export function fakeReply(text: string): string | null {
@@ -174,6 +176,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     push?.observe(msg);
   };
   const chat = new Chat(store, broadcast);
+  const sleep = new Sleep({ store, clock, broadcast });
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
@@ -206,6 +209,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
+    sleep: () => sleep.state(),
     voices,
     random: overrides.random,
   });
@@ -222,6 +226,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     banner,
     onChange: pushAgent,
     clock,
+    bg: { model: cfg.bgModel, effort: cfg.bgEffort },
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;
@@ -237,7 +242,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       voice = unavailableVoice(errorText(error));
     }
   }
-  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast });
+  const actions = new Actions({ store, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -265,7 +270,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
@@ -277,15 +282,16 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     cfg,
     store,
     views: () => supervisor!.views(),
-    agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId,
+    agentName: (agentId) => agents.displayName(agentId),
     clients: () => hub.clientStates(),
+    asleep: () => sleep.asleep(),
     log,
     now: clock,
     badgeDelayMs: overrides.push?.badgeDelayMs,
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, clients: () => hub.clientStates() });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates() });
   const ws = new WsServer({
     hub,
     store,
@@ -300,6 +306,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     speechRate: speechRateNow,
     setSpeechRate,
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
+    setProfile: (agentId, alias, persona) => agents.setProfile(agentId, alias, persona),
+    agendaDone: (agentId, itemId) => void agents.doneAgenda(agentId, itemId, "andrei"),
+    setPinned: (agentId, pinned) => void agents.setPinned(agentId, pinned),
+    sleep: () => sleep.state(),
+    setSleep: (on) => void sleep.set(on, null, "client", "always"),
     deviceRegistered: () => push?.scheduleBadge(),
     now: () => clock().getTime(),
   });
@@ -344,6 +355,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     server,
     calls,
     push,
+    sleep,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {

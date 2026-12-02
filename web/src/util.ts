@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView, Message, SubView } from "./types.ts";
+import type { AgentStatus, AgentView, Message, SleepState, SubView } from "./types.ts";
 
 export function cls(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -137,4 +137,27 @@ export function isYesAnswer(answer: string | undefined): boolean {
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function sortAgents(agents: AgentView[]): AgentView[] {
+  return agents.slice().sort((a, b) => {
+    const pa = a.pinnedAt ?? "";
+    const pb = b.pinnedAt ?? "";
+    if (pa || pb) {
+      if (!pa) return 1;
+      if (!pb) return -1;
+      if (pa !== pb) return pa < pb ? 1 : -1;
+    }
+    const la = a.lastMessageAt ?? "";
+    const lb = b.lastMessageAt ?? "";
+    if (la === lb) return 0;
+    return la < lb ? 1 : -1;
+  });
+}
+
+export function sleepOf(value: unknown): SleepState {
+  if (!value || typeof value !== "object") return null;
+  const v = value as { since?: unknown; by?: unknown };
+  if (typeof v.since !== "string") return null;
+  return { since: v.since, by: typeof v.by === "string" ? v.by : null };
 }

@@ -17,7 +17,7 @@ export type ClientState = { kind: ClientKind; heardAt: number; presence: Presenc
 export type Looker = { kind: ClientKind; agentId: string | null; ageMs: number };
 
 export type AlertPayload = {
-  aps: { alert: { title: string; body: string }; sound: "default"; "thread-id": string; category?: string; badge?: number };
+  aps: { alert: { title: string; body: string }; sound?: "default"; "interruption-level"?: "passive"; "thread-id": string; category?: string; badge?: number };
   agentId: string;
   messageId: number | null;
   questionId?: string;
@@ -142,6 +142,12 @@ export function suppressors(plan: PushPlan, clients: Iterable<ClientState>, now:
     found.push({ kind: client.kind, agentId: client.presence.agentId, ageMs: Math.max(0, now - client.heardAt) });
   }
   return found;
+}
+
+export function hushed(plan: PushPlan): PushPlan {
+  if (plan.type !== "alert" || (plan.purpose !== "message" && plan.purpose !== "question")) return plan;
+  const { sound: _sound, ...aps } = plan.payload.aps;
+  return { ...plan, payload: { ...plan.payload, aps: { ...aps, "interruption-level": "passive" } } };
 }
 
 export function agentBadge(input: BadgeInput): number {

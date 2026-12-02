@@ -6,7 +6,8 @@ import type { Chat } from "./chat.ts";
 import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
 import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
-import { humanError } from "./texts.ts";
+import type { SleepState } from "./sleep.ts";
+import { humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
 import type { VoiceView } from "./voice/voices.ts";
@@ -114,6 +115,11 @@ export type WsDeps = {
   speechRate?(): number;
   setSpeechRate?(rate: unknown): void;
   setVoice?(agentId: string, voiceId: string): void;
+  setProfile?(agentId: string, alias: string | null, persona: string | null): "changed" | "same" | "too-long";
+  agendaDone?(agentId: string, itemId: string): void;
+  setPinned?(agentId: string, pinned: boolean): void;
+  sleep?(): SleepState;
+  setSleep?(on: boolean): void;
   deviceRegistered?(device: DeviceRow): void;
   now?(): number;
   pingMs?: number;
@@ -128,11 +134,37 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number } {
+function nullableText(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" ? value : undefined;
+}
+
+export function parseProfileFrame(frame: Record<string, unknown>, agentIds: readonly string[]): { agentId: string; alias: string | null; persona: string | null } | null {
+  const agentId = str(frame.agentId);
+  const alias = nullableText(frame.alias);
+  const persona = nullableText(frame.persona);
+  if (!agentIds.includes(agentId) || alias === undefined || persona === undefined) return null;
+  return { agentId, alias, persona };
+}
+
+export function parseAgendaDone(frame: Record<string, unknown>, agentIds: readonly string[]): { agentId: string; itemId: string } | null {
+  const agentId = str(frame.agentId);
+  const itemId = str(frame.itemId);
+  if (!agentIds.includes(agentId) || !/^a\d+$/.test(itemId)) return null;
+  return { agentId, itemId };
+}
+
+export function parsePin(frame: Record<string, unknown>, agentIds: readonly string[]): { agentId: string; pinned: boolean } | null {
+  const agentId = str(frame.agentId);
+  if (!agentIds.includes(agentId) || typeof frame.pinned !== "boolean") return null;
+  return { agentId, pinned: frame.pinned };
+}
+
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep: SleepState } {
   const messages: Record<string, Message[]> = {};
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
   const rate = deps.speechRate?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }) };
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null };
 }
 
 export class WsServer {
@@ -245,7 +277,7 @@ export class WsServer {
   private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
     const intake = this.deps.actions.intake(frame, bytes);
     if (intake.ack) this.sendJson(socket, intake.ack);
-    if (frame.t === "call.start" && intake.callId) this.bind(intake.callId, socket);
+    if ((frame.t === "call.start" || frame.t === "call.text") && intake.callId) this.bind(intake.callId, socket);
     if (intake.error) {
       const agentId = str(frame.agentId);
       this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: intake.error });
@@ -303,6 +335,43 @@ export class WsServer {
         return;
       case "settings.speechRate":
         this.deps.setSpeechRate?.(frame.rate);
+        return;
+      case "agent.profile": {
+        const input = parseProfileFrame(frame, this.deps.agentIds());
+        if (!input || !this.deps.setProfile) {
+          this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: "bad profile frame" });
+          return;
+        }
+        if (this.deps.setProfile(input.agentId, input.alias, input.persona) === "too-long") {
+          this.deps.log("ws-rejected", input.agentId, { frame: frame.t, error: "profile too long", alias: input.alias?.length ?? 0, persona: input.persona?.length ?? 0 });
+          this.deps.chat.notice(input.agentId, TEXT.profileTooLong);
+        }
+        return;
+      }
+      case "agenda.done": {
+        const input = parseAgendaDone(frame, this.deps.agentIds());
+        if (!input) {
+          this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: "bad agenda frame" });
+          return;
+        }
+        this.deps.agendaDone?.(input.agentId, input.itemId);
+        return;
+      }
+      case "agent.pin": {
+        const input = parsePin(frame, this.deps.agentIds());
+        if (!input) {
+          this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: "bad pin frame" });
+          return;
+        }
+        this.deps.setPinned?.(input.agentId, input.pinned);
+        return;
+      }
+      case "sleep.set":
+        if (typeof frame.on !== "boolean") {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad sleep frame" });
+          return;
+        }
+        this.deps.setSleep?.(frame.on);
         return;
       case "call.accept":
         this.bind(callId, socket);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Message, T3Request, T3Run, T3Thread, T3TurnItem } from "./types.ts";
 import { T3ReadError, threadLink } from "./types.ts";
 
 export { T3ReadError };
@@ -284,6 +284,23 @@ export class T3Reader {
       if (text) return { at: String(row.updated_at), text };
     }
     return null;
+  }
+
+  latestTurnItem(runId: string): T3TurnItem | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT type, status, updated_at, json_extract(payload_json, '$.startedAt') AS started, json_extract(payload_json, '$.toolName') AS tool, CASE json_type(payload_json, '$.input') WHEN 'text' THEN json_extract(payload_json, '$.input') END AS command, COALESCE(json_extract(payload_json, '$.fileName'), json_extract(payload_json, '$.input.file_path'), json_extract(payload_json, '$.input.notebook_path'), json_extract(payload_json, '$.input.path')) AS path FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1",
+      ).get(runId),
+    );
+    if (!row) return null;
+    return {
+      type: String(row.type),
+      status: String(row.status),
+      at: String(row.started ?? row.updated_at),
+      toolName: typeof row.tool === "string" ? row.tool : null,
+      command: typeof row.command === "string" ? row.command : null,
+      path: typeof row.path === "string" ? row.path : null,
+    };
   }
 
   interruptReason(runId: string): string | null {

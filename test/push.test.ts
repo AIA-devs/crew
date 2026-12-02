@@ -12,6 +12,7 @@ import {
   agentBadge,
   badgeTotal,
   type ClientState,
+  hushed,
   messageAlert,
   missedCallAlert,
   parseDeviceFrame,
@@ -22,6 +23,7 @@ import {
   type PlanContext,
   PRESENCE_FRESH_MS,
   suppressors,
+  ringPush,
 } from "../server/push/policy.ts";
 import type { Message } from "../server/store.ts";
 import type { CallView } from "../server/voice/call.ts";
@@ -172,6 +174,22 @@ describe("push policy (pure)", () => {
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c2", direction: "in", status: "missed" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "call", call: call({ id: "c3", status: "declined" }) }, ctx), []);
     assert.deepEqual(planFrame({ t: "agent", agent: {} }, ctx), []);
+  });
+
+  test("sleep mode: message and card alerts lose the sound and become passive; missed calls and rings are unchanged", () => {
+    const text = messageAlert(msg({ body: { text: "Готово.", via: "text" } }), "Кеша")!;
+    const quiet = hushed(text);
+    assert.ok(quiet.type === "alert");
+    assert.deepEqual(quiet.payload.aps, { alert: { title: "Кеша", body: "Готово." }, "interruption-level": "passive", "thread-id": "alpha", category: "MESSAGE" });
+    assert.ok(text.type === "alert" && text.payload.aps.sound === "default", "the original plan is not changed");
+    const card = hushed(messageAlert(msg({ id: 11, kind: "question", body: { questionId: "q11", task: "Release", question: "Ship?", status: "open", options: [] } }), "Кеша")!);
+    assert.ok(card.type === "alert");
+    assert.equal(card.payload.aps.sound, undefined);
+    assert.equal(card.payload.aps["interruption-level"], "passive");
+    const missed = missedCallAlert(call({ status: "missed" }), 42, "Кеша");
+    assert.equal(hushed(missed), missed);
+    const ring = ringPush(call({}), "Кеша");
+    assert.equal(hushed(ring), ring);
   });
 
   test("suppression: a visible presence heard from within 30 s suppresses message alerts and names its client, never calls; an older one is ignored", () => {
@@ -661,6 +679,37 @@ describe("push to the iPhone app", () => {
     app.stub.deps.saveCall({ ...missed });
     await pause(300);
     assert.equal(apns.seen.length, 3);
+  });
+
+  test("while Andrei sleeps message and card alerts arrive quietly under the agent's display name; a ring and a missed call still sound", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, "phone", { apnsToken: APNS, voipToken: VOIP });
+    app.agents.setProfile("alpha", "Кеша", null);
+    app.sleep.set(true, "alpha", "agent");
+    const message = app.actions.say("alpha", "Готово.");
+    await waitFor(() => apns.seen.length === 1);
+    assert.deepEqual(apns.seen[0]!.body, { aps: { alert: { title: "Кеша", body: "Готово." }, "interruption-level": "passive", "thread-id": "alpha", category: "MESSAGE", badge: 1 }, agentId: "alpha", messageId: message.id });
+    app.actions.ask("alpha", { task: "Release", question: "Ship?", recommendation: "Ship", ifNoAnswer: "Waits" });
+    await waitFor(() => apns.seen.length === 2);
+    assert.equal(apns.seen[1]!.body.aps.sound, undefined);
+    assert.equal(apns.seen[1]!.body.aps["interruption-level"], "passive");
+    await app.push.idle();
+    assert.deepEqual(app.store.events("push").map((e) => (e.detail as { quiet?: boolean }).quiet ?? false), [true, true]);
+    const ringing = app.actions.ring("alpha", "Prod is down");
+    await waitFor(() => apns.seen.length === 3);
+    assert.deepEqual(apns.seen[2]!.body, { callId: ringing.id, agentId: "alpha", agentName: "Кеша", reason: "Prod is down" });
+    const missed = { ...app.stub.calls.get(ringing.id)!, status: "missed" as const, endedAt: new Date(app.clock.ms).toISOString() };
+    app.stub.calls.set(ringing.id, missed);
+    app.stub.deps.saveCall({ ...missed });
+    await waitFor(() => apns.seen.length === 4);
+    assert.equal(apns.seen[3]!.body.aps.sound, "default");
+    assert.equal(apns.seen[3]!.body.aps["interruption-level"], undefined);
+    assert.equal(apns.seen[3]!.body.aps.alert.title, "Кеша");
+    app.sleep.set(false, null, "client");
+    app.actions.say("alpha", "Доброе утро.");
+    await waitFor(() => apns.seen.length === 5);
+    assert.equal(apns.seen[4]!.body.aps.sound, "default");
+    assert.equal(apns.seen[4]!.body.aps["interruption-level"], undefined);
   });
 
   test("410 and dead-token reasons clear that token from the device; other errors keep it", async () => {

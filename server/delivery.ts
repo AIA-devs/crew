@@ -3,7 +3,7 @@ import type { Store } from "./store.ts";
 export const PING_MS = 25_000;
 export const DEAD_MS = 60_000;
 export const CLIENT_FRAME_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const ACKED_FRAMES: ReadonlySet<string> = new Set(["send", "answer", "voice.message", "call.start"]);
+export const ACKED_FRAMES: ReadonlySet<string> = new Set(["send", "answer", "voice.message", "call.start", "call.text"]);
 export const PING_FRAME = { t: "ping" } as const;
 
 export type Ack = { t: "ack"; clientId: string; callId?: string; error?: string };

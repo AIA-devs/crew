@@ -37,6 +37,8 @@ export type Config = {
   idleDropTokens: number;
   startWarnTokens: number;
   provider: string;
+  bgModel: string;
+  bgEffort: string;
   keepWarmMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
@@ -119,6 +121,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
+    bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
+    bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),

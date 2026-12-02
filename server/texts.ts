@@ -30,6 +30,7 @@ export const TEXT = {
   speechNotRecognized: "Speech isn’t being recognized in this call.",
   agentVoiceDown: "The agent’s voice is unavailable right now.",
   callCut: " … (interrupted)",
+  profileTooLong: "Name up to 32 characters, character up to 1500.",
 } as const;
 
 export const INTAKE_ERRORS = {
@@ -39,6 +40,7 @@ export const INTAKE_ERRORS = {
   emptyAnswer: "The answer is empty.",
   noAudio: "The recording is empty.",
   noCalls: "Calls aren’t available right now.",
+  noActiveCall: "The call has ended.",
   unknownVoice: "No such voice.",
 } as const;
 
