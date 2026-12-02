@@ -522,7 +522,7 @@ describe("push to the iPhone app", () => {
     app.actions.say("alpha", "fifth");
     await waitFor(() => app.store.events("push-suppressed").length === 3);
     assert.ok(!apns.seen.some((s) => s.body.aps.alert?.body === "fifth"));
-    assert.deepEqual(app.store.events("push-suppressed")[0]!.detail.by, [{ kind: "ios", agentId: "alpha", ageMs: 0 }]);
+    assert.deepEqual((app.store.events("push-suppressed")[0]!.detail as { by: unknown }).by, [{ kind: "ios", agentId: "alpha", ageMs: 0 }]);
   });
 
   test("a visible presence from a socket silent for over 30 s does not hold an alert back; any frame from it makes it count again", async () => {
