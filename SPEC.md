@@ -99,8 +99,14 @@ Speech recognition detects the language; the reply uses a voice for that languag
 
 ### 7.1 Claude subscription
 
-- Since February 2026 Anthropic allows subscription OAuth tokens only in Claude Code and claude.ai. Reports from May 2026 say the Agent SDK, `claude -p` headless runs and third-party tools draw on a separate usage pool funded by a credit equal to the subscription fee. Secondary sources; **Check** the current rule.
-- Every agent is the official `claude` CLI, directly or through T3. No custom harness on the Agent SDK with the subscription. No Claude subscription inside a third-party voice service.
+Checked on Anthropic's own pages on 2026-12-02:
+
+- **Allowed:** an end user signs in to the unmodified Claude Code binary with their own Claude subscription, "including where a platform hosts Claude Code" (Claude Code legal and compliance page).
+- **Not allowed:** a product that offers Claude.ai login itself, routes requests through Free, Pro, Max or Ultra credentials on its users' behalf, or collects, stores or intermediates Claude.ai credentials or session tokens. A vendor may not pay for, resell or intermediate its users' Claude usage. Since 2026-11-12 the Usage Policy also bans services "that route requests through consumer subscriptions". One subscription serving several people is therefore never allowed.
+- **Limits:** Agent SDK, `claude -p` and third-party app usage draw from the normal plan limits. The separate pool announced in May 2026 was paused on 2026-06-15 and is still paused. Advertised limits "assume ordinary, individual usage".
+- **Open:** the Agent SDK overview still says "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products", and T3 drives Claude Code through the Agent SDK. Fine for Andrei's own use; ask Anthropic sales in writing before offering Crew to other people.
+- **Regions:** Russia is not in Anthropic's supported regions.
+- Every agent is the official, unmodified `claude` CLI, directly or through T3, signed in by its owner through Anthropic's own flow. No custom harness on the Agent SDK with the subscription. The voice service only transcribes and synthesises; it never calls Claude with the subscription.
 
 ### 7.2 Server (claude-box)
 
@@ -152,7 +158,7 @@ The phone (PWA, then native apps with push), the super agent calling him, a live
 ## 11. Sources
 
 - Claude Code channels (not used in version 2, kept for reference): https://code.claude.com/docs/en/channels
-- Anthropic on subscriptions in third-party tools: https://www.theregister.com/2026/02/20/anthropic_clarifies_ban_third_party_claude_access and https://www.theregister.com/ai-ml/2026/05/14/anthropic-tosses-agents-into-the-api-billing-pool/5240748
+- Anthropic on subscriptions in third-party tools: https://code.claude.com/docs/en/legal-and-compliance , https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan , https://www.anthropic.com/legal/aup , https://code.claude.com/docs/en/agent-sdk/overview , https://www.anthropic.com/legal/supported-regions
 - Auto-compaction ignoring custom instructions: https://claudeissues.com/issue/14160-feature-allow-custom-instructions-for-auto-compact-via-settings-or-claude-md
 - Grok Bot docs: https://docs.x.ai/grok-bot/get-started , voice https://cursor.com/help/grok-bot/voice-chat , computer view https://docs.x.ai/grok-bot/computer-and-apps
 - Agents claiming success on failures (CURA, OSWorld): https://arxiv.org/abs/2608.27808
