@@ -110,7 +110,7 @@ function figureHtml(key, initials, size, state) {
 
 function layout() {
   const size = SIZES[shown.variant || "phone"].rings;
-  const scale = Math.min(window.innerWidth, window.innerHeight) / (size * 1.12);
+  const scale = Math.min(1, Math.min(window.innerWidth, window.innerHeight) / (size * 1.12));
   fit.style.transform = "scale(" + (Number.isFinite(scale) && scale > 0 ? scale : 1) + ")";
 }
 
