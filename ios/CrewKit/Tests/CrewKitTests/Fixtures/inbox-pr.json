@@ -1,0 +1,45 @@
+{
+  "t": "inbox",
+  "items": [
+    {
+      "id": "q17",
+      "agentId": "rvn",
+      "kind": "question",
+      "urgent": true,
+      "at": "2026-12-02T09:31:00.000Z",
+      "message": { "id": 17, "agentId": "rvn", "role": "agent", "kind": "question", "body": { "questionId": "q8", "task": "Аудит прав доступа", "question": "Отозвать доступ прямо сейчас?", "context": "", "options": [], "recommendation": "Отозвать сейчас", "ifNoAnswer": "", "urgent": true, "status": "open" }, "createdAt": "2026-12-02T09:31:00.000Z", "topic": null }
+    },
+    {
+      "id": "c30",
+      "agentId": "recapp",
+      "kind": "missed-call",
+      "urgent": false,
+      "at": "2026-12-02T08:40:00.000Z",
+      "message": { "id": 30, "agentId": "recapp", "role": "agent", "kind": "call", "body": { "callId": "c30", "direction": "out", "status": "missed", "reason": "Сборка упала на шаге тестов", "startedAt": "2026-12-02T08:40:00.000Z", "endedAt": "2026-12-02T08:40:30.000Z", "transcript": [] }, "createdAt": "2026-12-02T08:40:00.000Z", "topic": null }
+    },
+    {
+      "id": "pr:AIA-devs/crew#41",
+      "agentId": "claude-workers",
+      "kind": "pr",
+      "urgent": false,
+      "at": "2026-11-30T12:00:00.000Z",
+      "pr": { "repo": "AIA-devs/crew", "number": 41, "title": "Show the waiting-for-you list in the iPhone app", "url": "https://github.com/AIA-devs/crew/pull/41", "createdAt": "2026-11-30T12:00:00.000Z", "updatedAt": "2026-12-02T09:00:00.000Z", "review": "changes_requested", "checks": "failing", "conflicts": true }
+    },
+    {
+      "id": "pr:acme/website#7",
+      "agentId": null,
+      "kind": "pr",
+      "urgent": false,
+      "at": "2026-12-01T08:00:00.000Z",
+      "pr": { "repo": "acme/website", "number": 7, "title": "Fix the footer links", "url": "https://github.com/acme/website/pull/7", "createdAt": "2026-12-01T08:00:00.000Z", "updatedAt": "2026-12-01T08:00:00.000Z", "review": null, "checks": null, "conflicts": false }
+    },
+    {
+      "id": "a3",
+      "agentId": "claude-workers",
+      "kind": "agenda",
+      "urgent": false,
+      "at": "2026-12-02T07:05:00.000Z",
+      "agenda": { "id": "a3", "text": "Новая выгрузка готова к выкатке", "task": "export", "createdAt": "2026-12-02T07:05:00.000Z", "updatedAt": "2026-12-02T07:40:00.000Z" }
+    }
+  ]
+}

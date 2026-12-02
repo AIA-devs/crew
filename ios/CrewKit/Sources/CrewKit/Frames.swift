@@ -232,6 +232,7 @@ public enum ClientFrame: Hashable, Sendable {
     case sleepSet(on: Bool)
     case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
     case memoryGet(agentId: String?)
+    case inboxRefresh
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
 
     public var clientId: String? {
@@ -351,6 +352,8 @@ public enum ClientFrame: Hashable, Sendable {
             return .object(object)
         case .memoryGet(let agentId):
             return ["t": "memory.get", "agentId": JSONValue(agentId)]
+        case .inboxRefresh:
+            return ["t": "inbox.refresh"]
         case .memoryFix(let agentId, let itemId, let action, let text, let clientId):
             var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
             if action == .correct, let text { object["text"] = .string(text) }

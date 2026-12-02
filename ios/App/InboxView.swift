@@ -5,6 +5,7 @@ import CrewKit
 struct InboxView: View {
     @Binding var path: [CrewRoute]
     @Environment(CrewModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var removals: AgendaRemovals = AgendaRemovals()
 
     var body: some View {
@@ -15,6 +16,9 @@ struct InboxView: View {
         .navigationTitle(InboxText.title)
         .navigationBarTitleDisplayMode(.large)
         .toolbar(.visible, for: .navigationBar)
+        .onAppear {
+            model.refreshInbox()
+        }
         .onChange(of: model.state.inbox) { _, items in
             removals.confirm(items.compactMap(\.agenda))
         }
@@ -56,6 +60,9 @@ struct InboxView: View {
         .scrollContentBackground(.hidden)
         .background(Palette.canvas.ignoresSafeArea())
         .animation(.snappy, value: ids)
+        .refreshable {
+            await refresh()
+        }
         .overlay {
             if page.isEmpty && model.state.ready {
                 ContentUnavailableView(InboxText.empty, systemImage: "checkmark.circle")
@@ -68,6 +75,8 @@ struct InboxView: View {
         switch InboxSectionKind.of(entry.kind) ?? .needsAnswer {
         case .missedCalls:
             missedCallRow(entry)
+        case .pullRequests:
+            pullRequestRow(entry)
         case .toDiscuss:
             agendaRow(entry)
         case .needsAnswer:
@@ -138,6 +147,38 @@ struct InboxView: View {
         .listRowBackground(Palette.cell)
     }
 
+    private func pullRequestRow(_ entry: InboxEntry) -> some View {
+        let link: URL? = entry.pr?.link
+        return VStack(alignment: .leading, spacing: 10) {
+            InboxAgentLine(entry: entry) {
+                openChat(entry.agentId)
+            }
+            if let pr = entry.pr {
+                PullRequestBody(pr: pr) {
+                    if let link {
+                        openURL(link)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if let link {
+                    InboxButton(title: "Open on GitHub", systemImage: "arrow.up.right.square", prominent: true) {
+                        openURL(link)
+                    }
+                }
+                if entry.hasAgent {
+                    InboxButton(title: "Chat", systemImage: "bubble.left.fill") {
+                        openChat(entry.agentId)
+                    }
+                    .accessibilityLabel("Open the chat with \(entry.agentName)")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(Palette.cell)
+    }
+
     private func agendaRow(_ entry: InboxEntry) -> some View {
         let busy: Bool = entry.agenda.map { removals.isPending($0.id) } ?? false
         let callable: Bool = model.canCall(agentId: entry.agentId)
@@ -178,7 +219,13 @@ struct InboxView: View {
     }
 
     private func openChat(_ agentId: String) {
+        guard !agentId.isEmpty else { return }
         path.append(.chat(agentId))
+    }
+
+    private func refresh() async {
+        model.refreshInbox()
+        try? await Task.sleep(nanoseconds: 800_000_000)
     }
 
     private func callBack(_ agentId: String) {
@@ -197,33 +244,141 @@ struct InboxAgentLine: View {
     let entry: InboxEntry
     let open: () -> Void
 
+    private var label: String {
+        entry.age.isEmpty ? entry.agentName : "\(entry.agentName), \(entry.age)"
+    }
+
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 8) {
+        if entry.hasAgent {
+            Button(action: open) {
+                line
+            }
+            .buttonStyle(DimOnPress())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityHint("Opens the chat")
+            .accessibilityAddTraits(.isButton)
+        } else {
+            line
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+        }
+    }
+
+    private var line: some View {
+        HStack(spacing: 8) {
+            if entry.hasAgent {
                 AgentAvatar(agentId: entry.agentId, name: entry.agentName, size: AvatarSize.island)
-                Text(entry.agentName)
-                    .font(.crew(.footnoteEmphasized))
-                    .foregroundStyle(Palette.text)
+            } else {
+                Image(systemName: "arrow.triangle.pull")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.text2)
+                    .frame(width: AvatarSize.island, height: AvatarSize.island)
+                    .background(Palette.muted, in: Circle())
+            }
+            Text(entry.agentName)
+                .font(.crew(.footnoteEmphasized))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            if !entry.age.isEmpty {
+                Text(entry.age)
+                    .font(.crew(.caption))
+                    .foregroundStyle(Palette.text3)
                     .lineLimit(1)
-                if !entry.age.isEmpty {
-                    Text(entry.age)
-                        .font(.crew(.caption))
-                        .foregroundStyle(Palette.text3)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
+            }
+            Spacer(minLength: 4)
+            if entry.hasAgent {
                 Image(systemName: "chevron.right")
                     .font(.crew(.caption))
                     .fontWeight(.semibold)
                     .foregroundStyle(Palette.text3)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(DimOnPress())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(entry.age.isEmpty ? entry.agentName : "\(entry.agentName), \(entry.age)")
-        .accessibilityHint("Opens the chat")
-        .accessibilityAddTraits(.isButton)
+        .contentShape(Rectangle())
+    }
+}
+
+struct PullRequestBody: View {
+    let pr: InboxPullRequest
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.triangle.pull")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.work)
+                .frame(width: 36, height: 36)
+                .background(Palette.workSoft, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Button(action: open) {
+                    Text(verbatim: pr.title.isEmpty ? pr.line : pr.title)
+                        .font(.crew(.subheadline).weight(.semibold))
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(DimOnPress())
+                .accessibilityHint("Opens it on GitHub")
+                Text(verbatim: pr.line)
+                    .font(.crew(.caption))
+                    .foregroundStyle(Palette.text2)
+                    .lineLimit(1)
+                if !pr.chips.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            chips
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            chips
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var chips: some View {
+        ForEach(pr.chips) { (chip: PullRequestChip) in
+            PullRequestChipView(chip: chip)
+        }
+    }
+}
+
+struct PullRequestChipView: View {
+    let chip: PullRequestChip
+
+    static func color(_ tone: PullRequestChipTone) -> Color {
+        switch tone {
+        case .green: return Palette.work
+        case .red: return Palette.urgent
+        case .amber: return Palette.wait
+        case .grey: return Palette.text2
+        }
+    }
+
+    static func soft(_ tone: PullRequestChipTone) -> Color {
+        switch tone {
+        case .green: return Palette.workSoft
+        case .red: return Palette.urgentSoft
+        case .amber: return Palette.waitSoft
+        case .grey: return Palette.muted
+        }
+    }
+
+    var body: some View {
+        Text(verbatim: chip.text)
+            .font(.crew(.caption).weight(.semibold))
+            .foregroundStyle(PullRequestChipView.color(chip.tone))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(PullRequestChipView.soft(chip.tone), in: Capsule())
     }
 }
 

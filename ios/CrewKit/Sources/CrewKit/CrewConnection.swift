@@ -294,6 +294,11 @@ public actor CrewConnection {
     }
 
     @discardableResult
+    public func refreshInbox() -> Bool {
+        rawSend(.inboxRefresh)
+    }
+
+    @discardableResult
     public func refreshMemory() -> Bool {
         guard let agentId = memoryWatch else { return false }
         return rawSend(.memoryGet(agentId: agentId))
