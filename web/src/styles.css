@@ -1652,6 +1652,36 @@ a {
   line-height: 18px;
   color: var(--text2);
 }
+.voice-line {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-text.is-more {
+  cursor: pointer;
+}
+.voice-chev {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -4px -6px -4px auto;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text3);
+}
+.voice-chev svg {
+  transition: transform 200ms var(--ease-standard);
+}
+.voice-chev.is-open svg {
+  transform: rotate(180deg);
+}
+.voice-chev:hover {
+  color: var(--text2);
+  background: color-mix(in srgb, var(--text3) 14%, transparent);
+}
 
 .typing-row {
   animation: msg-in var(--d-msg) var(--ease-enter) both;

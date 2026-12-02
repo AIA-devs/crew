@@ -133,7 +133,7 @@ function wave(seed: string, n: number): number[] {
   return Array.from({ length: n }, (_, i) => WAVE[(i + shift) % WAVE.length]);
 }
 
-function VoiceHead({ seed, label }: { seed: string; label: ReactNode }) {
+function VoiceHead({ seed, label, open, onToggle }: { seed: string; label: ReactNode; open?: boolean; onToggle?: () => void }) {
   return (
     <span className="voice-head">
       <span className="voice-icon" aria-hidden="true">
@@ -145,8 +145,29 @@ function VoiceHead({ seed, label }: { seed: string; label: ReactNode }) {
         ))}
       </span>
       <span className="via">{label}</span>
+      {onToggle && (
+        <button type="button" className={cls("voice-chev", open && "is-open")} onClick={onToggle} aria-expanded={open} aria-label={open ? "Hide transcript" : "Show transcript"}>
+          <ChevronDownIcon size={16} />
+        </button>
+      )}
     </span>
   );
+}
+
+function useClipped(text: string, active: boolean) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!active || !el) return;
+    const check = () => setClipped(el.scrollWidth > el.clientWidth + 1);
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, active]);
+  return { ref, clipped };
 }
 
 const SWIPE_REPLY = 56;
@@ -306,6 +327,9 @@ function TextBubble({ message, agentName, tick, enter, onJump }: { message: Mess
   const mediaOnly = !voice && !b.text && !b.replyTo && atts.length > 0 && atts.every(isInlineImage);
   const reply = () => setReply(message.agentId, message);
   const swipe = useSwipeReply(reply);
+  const [open, setOpen] = useState(false);
+  const transcript = useClipped(b.text ?? "", voice && !open);
+  const long = voice && transcript.clipped;
   return (
     <div
       className={cls("row", mine ? "row-me" : "row-agent", enter)}
@@ -325,19 +349,44 @@ function TextBubble({ message, agentName, tick, enter, onJump }: { message: Mess
       </span>
       <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", mediaOnly && "is-media")} title={clock(message.createdAt)}>
         {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
-        {voice && <VoiceHead seed={String(message.id)} label="Voice" />}
+        {voice && <VoiceHead seed={String(message.id)} label="Voice" open={open} onToggle={long ? () => setOpen((v) => !v) : undefined} />}
         <Attachments list={atts} />
-        {mine ? (
-          (b.text || voice) && (
-            <div className={cls("plain", voice && "voice-text", tick && "has-tick")}>
-              {voice ? `«${b.text}»` : b.text}
+        {voice ? (
+          b.text && (
+            <div
+              className={cls("plain voice-text", tick && "has-tick", long && !open && "is-more")}
+              onClick={
+                long && !open
+                  ? (e) => {
+                      if (e.detail <= 1) setOpen(true);
+                    }
+                  : undefined
+              }
+            >
+              {open ? (
+                <>
+                  {`«${b.text}»`}
+                  {tick && <Tick state={tick} />}
+                </>
+              ) : (
+                <>
+                  {tick && <Tick state={tick} />}
+                  <span ref={transcript.ref} className="voice-line">{`«${b.text}»`}</span>
+                </>
+              )}
+            </div>
+          )
+        ) : mine ? (
+          b.text && (
+            <div className={cls("plain", tick && "has-tick")}>
+              {b.text}
               {tick && <Tick state={tick} />}
             </div>
           )
         ) : (
           (b.text || atts.length === 0) && <Markdown text={b.text ?? ""} />
         )}
-        {tick && !(b.text || voice) && <Tick state={tick} className={mediaOnly ? "is-over" : "is-own-line"} />}
+        {tick && !b.text && <Tick state={tick} className={mediaOnly ? "is-over" : "is-own-line"} />}
         <time className="meta sr-only" dateTime={message.createdAt}>
           {clock(message.createdAt)}
         </time>

@@ -46,6 +46,8 @@ struct ChatView: View {
     @State private var divider: UnreadDivider? = nil
     @State private var placed: Bool = false
     @State private var regainedAt: Date? = nil
+    @State private var leftAtBottom: Bool = false
+    @State private var pinRequest: Int = 0
     @State private var viewer: ImageViewerItem? = nil
     @State private var answerSheet: AnswerSheetItem? = nil
 
@@ -107,11 +109,21 @@ struct ChatView: View {
                 divider = currentDivider
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { old, phase in
             if phase == .active {
                 regainedAt = Date()
                 regain()
+                if leftAtBottom {
+                    pinRequest += 1
+                }
+            } else if old == .active {
+                leftAtBottom = atBottom
             }
+        }
+        .onChange(of: model.state.snapshotCount) { _, _ in
+            guard leftAtBottom, let regainedAt, Date().timeIntervalSince(regainedAt) < 10 else { return }
+            leftAtBottom = false
+            pinRequest += 1
         }
         .onChange(of: model.state.agent(agentId)?.unread ?? 0) { _, unread in
             guard unread > 0, scenePhase == .active else { return }
@@ -194,6 +206,12 @@ struct ChatView: View {
         }
         .onChange(of: scrollRequest) { _, _ in
             withAnimation(.smooth(duration: 0.28)) {
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
+        }
+        .onChange(of: pinRequest) { _, _ in
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            DispatchQueue.main.async {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
         }

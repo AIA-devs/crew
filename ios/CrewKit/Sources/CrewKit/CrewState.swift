@@ -33,6 +33,7 @@ public struct CrewState: Hashable, Sendable {
     public var inbox: [InboxItem] = []
     public var memory: [String: MemoryView] = [:]
     public var memoryMissing: Set<String> = []
+    public private(set) var snapshotCount: Int = 0
 
     public init() {}
 
@@ -64,6 +65,7 @@ public struct CrewState: Hashable, Sendable {
                     seen.insert(message.id)
                     unique.append(message)
                 }
+                unique = CrewState.keepingEarlier(messages[agentId] ?? [], before: unique)
                 if unique.count > CrewState.maxMessages {
                     unique.removeFirst(unique.count - CrewState.maxMessages)
                 }
@@ -77,6 +79,7 @@ public struct CrewState: Hashable, Sendable {
             self.calls = calls
             self.phases = [:]
             self.ready = true
+            snapshotCount += 1
             if let rate { speechRate = SpeechRate.clamp(rate) }
             self.sleep = sleep
             self.inbox = inbox ?? []
@@ -116,6 +119,11 @@ public struct CrewState: Hashable, Sendable {
         case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .ping, .unknown:
             break
         }
+    }
+
+    static func keepingEarlier(_ held: [Message], before fresh: [Message]) -> [Message] {
+        guard let first = fresh.first, held.contains(where: { $0.id == first.id }) else { return fresh }
+        return held.filter { $0.id < first.id } + fresh
     }
 
     @discardableResult

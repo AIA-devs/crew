@@ -160,6 +160,7 @@ struct BubbleModel: Hashable {
     var time: String
     var tick: TickState?
     var seed: String
+    var transcriptOpen: Bool = false
 
     var images: [Attachment] { attachments.filter(\.isInlineImage) }
     var files: [Attachment] { attachments.filter { !$0.isInlineImage } }
@@ -202,6 +203,13 @@ struct BubbleBody: View {
     let agentName: String
     let onJump: (Int) -> Void
     let onOpenImages: ([Attachment], Int) -> Void
+    var onToggleTranscript: (() -> Void)? = nil
+    @State private var transcriptSize: CGSize = .zero
+    @State private var lineSize: CGSize = .zero
+
+    private var transcriptLong: Bool {
+        model.voice && model.hasText && lineSize.width > 0 && transcriptSize.width > lineSize.width + 0.5
+    }
 
     private var metaOnImage: Bool {
         !model.images.isEmpty && !model.hasText && model.files.isEmpty && !model.voice
@@ -234,7 +242,7 @@ struct BubbleBody: View {
                 imageSection(images)
             }
             if model.voice {
-                VoiceHead(seed: model.seed, mine: model.mine)
+                VoiceHead(seed: model.seed, mine: model.mine, open: transcriptLong ? model.transcriptOpen : nil)
                     .padding(.leading, 8)
                     .padding(.trailing, 12)
                     .padding(.top, 8)
@@ -257,6 +265,7 @@ struct BubbleBody: View {
             BubbleShape(mine: model.mine, tail: model.tail)
                 .fill(model.fill)
         }
+        .modifier(TranscriptToggle(action: model.voice ? onToggleTranscript : nil, enabled: transcriptLong))
     }
 
     private var fixedWidth: CGFloat? {
@@ -318,11 +327,35 @@ struct BubbleBody: View {
     @ViewBuilder
     private func voiceText(trailer: Text) -> some View {
         if model.hasText {
-            Text("\(Text(verbatim: "«" + model.text + "»"))\(trailer)")
-                .font(.crew(.subheadline))
-                .foregroundStyle(Palette.text2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 2)
+            let quoted: String = "«" + model.text + "»"
+            Group {
+                if model.transcriptOpen {
+                    Text("\(Text(verbatim: quoted))\(trailer)")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
+                        Text(verbatim: quoted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        trailer
+                            .fixedSize()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .leading) {
+                Text("\(Text(verbatim: quoted))\(trailer)")
+                    .lineLimit(1)
+                    .fixedSize()
+                    .background(BubbleSizeReader(size: $transcriptSize))
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .background(BubbleSizeReader(size: $lineSize))
+            .font(.crew(.subheadline))
+            .foregroundStyle(Palette.text2)
+            .padding(.leading, 2)
         } else {
             Text("\(Text(verbatim: model.voiceStatus ?? "Voice message"))\(trailer)")
                 .font(.crew(.subheadline))
@@ -385,6 +418,25 @@ struct BubbleStack: Layout {
     }
 }
 
+struct TranscriptToggle: ViewModifier {
+    let action: (() -> Void)?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if let action {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if enabled {
+                        action()
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
 struct BubbleSizeReader: View {
     @Binding var size: CGSize
 
@@ -408,6 +460,7 @@ struct ChatTextBubble: View {
     @Environment(CrewModel.self) private var model
     @State private var size: CGSize = .zero
     @State private var selecting: Bool = false
+    @State private var transcriptOpen: Bool = false
 
     private var mine: Bool { message.role == .andrei }
     private var text: String { message.text ?? "" }
@@ -418,7 +471,7 @@ struct ChatTextBubble: View {
             if mine {
                 Spacer(minLength: Spacing.bubbleSideInset)
             }
-            BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages)
+            BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages, onToggleTranscript: toggleTranscript)
                 .background(BubbleSizeReader(size: $size))
                 .contentShape(.contextMenuPreview, BubbleShape(mine: mine, tail: layout.tail))
                 .contextMenu {
@@ -460,8 +513,15 @@ struct ChatTextBubble: View {
             attachments: message.attachments,
             time: TimeText.clock(message.createdDate),
             tick: mine ? model.state.tick(for: message) : nil,
-            seed: String(message.id)
+            seed: String(message.id),
+            transcriptOpen: transcriptOpen
         )
+    }
+
+    private func toggleTranscript() {
+        withAnimation(.snappy(duration: 0.25)) {
+            transcriptOpen.toggle()
+        }
     }
 
     private var copyText: String {
@@ -828,6 +888,7 @@ struct QuoteBlock: View {
 struct VoiceHead: View {
     let seed: String
     var mine: Bool = true
+    var open: Bool? = nil
 
     var body: some View {
         let heights: [Int] = VoiceWave.heights(seed: seed, count: 30)
@@ -847,6 +908,12 @@ struct VoiceHead: View {
             .frame(height: 28)
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
+            if let open {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text3)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Voice message")
