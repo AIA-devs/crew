@@ -488,8 +488,9 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await input.press("Enter");
   await expectFrame(request, { t: "send", agentId: "heartbit", text: "С логом" });
 
-  await request.post("/__mock/config", { data: { uploadDelayMs: 1500 } });
+  await request.post("/__mock/config", { data: { uploadDelayMs: 6000 } });
   await pick(page, [{ name: "slow.log", mimeType: "text/plain", buffer: Buffer.from("slow") }]);
+  await expect(page.locator('.att-draft[data-draft="uploading"]')).toHaveCount(1);
   await input.fill("Пока грузится");
   await input.press("Enter");
   await expect(page.locator(".send-btn.is-waiting")).toBeVisible();
