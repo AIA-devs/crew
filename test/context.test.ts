@@ -177,7 +177,7 @@ describe("new contexts", () => {
     assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
     assert.match(first, /\n## Your repository now\nbranch main · origin https:\/\/github\.com\/acme\/alpha\.git\n## Sub-agents now\n/, "the remote is read from git, not from rules or memory");
     assert.doesNotMatch(first, /s3cret/);
-    assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
+    assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
     assert.ok(first.endsWith("\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 13:00]\nЧто с рассылкой?"));
     assert.doesNotMatch(first, /Old memory files/);
     const run = app.fake.runs(thread)[0]!;
@@ -207,7 +207,7 @@ describe("new contexts", () => {
     assert.doesNotMatch(first, /line 61/);
     assert.match(first, /\n## Open questions to Andrei\n\(2 older open questions are not shown here; crew status lists them all\)\nq\d+ · Задача 3 · /);
     assert.doesNotMatch(first, /Задача 2 ·/);
-    assert.match(first, /Задача 12 · Вопрос 12\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you/);
+    assert.match(first, /Задача 12 · Вопрос 12\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## What reached you/);
   });
 
   test("a long index.md is cut by characters, and a short one is pasted whole", async () => {
@@ -312,7 +312,7 @@ describe("new contexts", () => {
     const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
     assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
     assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · https:\/\/app\.t3\.codes\//);
-    assert.match(first, /\n## Open questions to Andrei\n\(none\)\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## What reached you/);
+    assert.match(first, /\n## Open questions to Andrei\n\(none\)\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## What reached you/);
     assert.doesNotMatch(first, /asleep/);
   });
 
@@ -333,7 +333,7 @@ describe("new contexts", () => {
     assert.notEqual(fresh, alpha);
     assert.ok(app.sleep.state(), "an event does not wake him");
     const first = app.fake.userMessages(fresh)[0]!;
-    assert.match(first, new RegExp(`\\n## To discuss with Andrei \\(your list in Crew\\)\\na${pay.id} · pay · Оплата: два варианта\\na${release.id} · - · Релиз готов\\n## What reached you`));
+    assert.match(first, new RegExp(`\\n## To discuss with Andrei \\(your list in Crew\\)\\na${pay.id} · pay · Оплата: два варианта\\na${release.id} · - · Релиз готов\\n## Your reminders and watchers in Crew \\(crew later, crew watch\\)\\n\\(none\\)\\n## What reached you`));
     assert.match(first, /\n\nAndrei is asleep since Tue 2026-12-01 10:00 \(sleep mode\): only a call reaches him audibly, so call only for what cannot wait until morning\.\n\nNow handle this message in this same turn:/);
     assert.match(first, /^\[Crew · new context · [^\]]+\]\n(.*\n)?# You are Кеша \(alpha\)\n\nAndrei named you Кеша; your area is Alpha\.\n/);
     assert.match(first, /## Your character \(set by Andrei\)\n\n[^\n]+\n\nГоворит коротко\.\n/);

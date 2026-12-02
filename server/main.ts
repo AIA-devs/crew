@@ -18,6 +18,7 @@ import { SpeakFirst } from "./speakfirst.ts";
 import { Prompts } from "./prompts.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
+import { type CheckRunner, Scheduler } from "./schedules.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
@@ -49,6 +50,8 @@ export type AppOverrides = {
   voices?: Voice[];
   random?: () => number;
   push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
+  runCheck?: CheckRunner;
+  checkTimeoutMs?: number;
 };
 
 export type App = {
@@ -72,6 +75,7 @@ export type App = {
   calls: CallLike;
   push: Push;
   sleep: Sleep;
+  schedules: Scheduler;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -114,6 +118,11 @@ export function fakeReply(text: string): string | null {
   if (isOwnerHeader(header, "answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
   if (header.startsWith("[Sub-agent") || header.startsWith("[Linked thread")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
+  if (header.startsWith("[Crew · reminder") || header.startsWith("[Crew · watch")) {
+    if (header.includes(" · removed by ")) return topic("(silent)");
+    const what = header.startsWith("[Crew · reminder") ? "Напоминаю" : header.includes(" · expired") ? "Не дождался" : header.includes(" · check failing") ? "Проверка сломана, чиню" : "Дождался";
+    return topic(`${what}: ${cut(rest[0] ?? "", 120)}`);
+  }
   return topic(`Понял: «${cut(body, 120)}». Сейчас разберусь и вернусь с планом.\n\n(получено: ${header})`);
 }
 
@@ -192,6 +201,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
+  let schedules: Scheduler | null = null;
   const voices = overrides.voices ?? catalogue(cfg, store);
   const speechRateNow = () => validSpeechRate(store.setting("speechRate")) ?? cfg.speechRate;
   const setSpeechRate = (value: unknown) => {
@@ -221,12 +231,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
+    scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
     sleep: () => sleep.state(),
     voices,
     random: overrides.random,
   });
   agents.init();
   agents.assignVoices();
+  schedules = new Scheduler({ store, agents, clock, timezone: cfg.timezone, onChange: pushAgent, runCheck: overrides.runCheck, checkTimeoutMs: overrides.checkTimeoutMs });
   if (fake) forgetUnknownFakeThreads(store, fake, agents);
   subs = new Subagents({
     store,
@@ -316,7 +328,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates() });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules });
   const ws = new WsServer({
     hub,
     store,
@@ -333,6 +345,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     setVoice: (agentId, voiceId) => agents.setVoice(agentId, voiceId),
     setProfile: (agentId, alias, persona) => agents.setProfile(agentId, alias, persona),
     agendaDone: (agentId, itemId) => void agents.doneAgenda(agentId, itemId, "andrei"),
+    scheduleCancel: (agentId, itemId) => void schedules!.cancel(agentId, itemId, "andrei"),
     setPinned: (agentId, pinned) => void agents.setPinned(agentId, pinned),
     sleep: () => sleep.state(),
     setSleep: (on) => void sleep.set(on, null, "client", "always"),
@@ -405,6 +418,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     calls,
     push,
     sleep,
+    schedules: schedules!,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
@@ -420,6 +434,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       started = true;
       supervisor!.start();
       watchdog.start();
+      schedules!.start();
       push!.start();
       prune();
       transcripts.resume();
@@ -430,8 +445,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       if (pruner) clearInterval(pruner);
       supervisor!.stop();
       watchdog.stop();
+      schedules!.stop();
       await transcripts.stop();
       await supervisor!.idle();
+      await schedules!.idle();
       push!.stop();
       ws.close();
       await new Promise<void>((resolve) => {
@@ -439,7 +456,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
-      t3.close();
+      await Promise.resolve()
+        .then(() => t3.close())
+        .catch((error) => console.error(`crew: T3 session not revoked: ${errorText(error)}`));
       store.close();
     },
   };
@@ -478,7 +497,7 @@ if (isMain()) {
     if (stopping) return;
     stopping = true;
     console.log(`crew: ${signal}, stopping`);
-    const force = setTimeout(() => process.exit(0), 5000);
+    const force = setTimeout(() => process.exit(0), 20_000);
     force.unref();
     app.stop().finally(() => process.exit(0));
   };

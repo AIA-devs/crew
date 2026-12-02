@@ -553,6 +553,10 @@ export class CrewClient {
     return this.rawSend({ t: "agenda.done", agentId, itemId });
   }
 
+  scheduleCancel(agentId: string, itemId: string): boolean {
+    return this.rawSend({ t: "schedule.cancel", agentId, itemId });
+  }
+
   setPinned(agentId: string, pinned: boolean): boolean {
     return this.rawSend({ t: "agent.pin", agentId, pinned });
   }

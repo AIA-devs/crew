@@ -79,7 +79,7 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "readUpTo", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "readUpTo", "schedules", "status", "subagents", "unread", "voiceId"]);
     assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt, view.deliveredUpTo, view.readUpTo], ["Alpha", "Alpha", null, null, null, [], null, null, null, null]);
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
@@ -282,6 +282,24 @@ describe("WebSocket protocol", () => {
     await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.pinnedAt === null && client.frames.indexOf(f) > client.frames.indexOf(pinned));
     assert.deepEqual(app.supervisor.views().map((v) => v.id), ["beta", "alpha"]);
     assert.equal(app.store.events("ws-rejected").length, 2);
+  });
+
+  test("schedule.cancel removes a reminder or watcher for Andrei and tells the agent; a malformed frame is ignored", async () => {
+    const { client } = await connect();
+    const { row } = app.schedules.addReminder("beta", { at: "thu 10:00", text: "Оплата" });
+    const shown = await client.find((f) => f.t === "agent" && f.agent.id === "beta" && f.agent.schedules.length === 1);
+    assert.deepEqual(shown.agent.schedules.map((item: { id: string; kind: string; nextAt: string }) => [item.id, item.kind, item.nextAt]), [[`r${row.id}`, "reminder", "2026-12-03T10:00:00.000Z"]]);
+    const rejected = app.store.events("ws-rejected").length;
+    client.send({ t: "schedule.cancel", agentId: "beta", itemId: "a1" });
+    client.send({ t: "schedule.cancel", agentId: "nobody", itemId: `r${row.id}` });
+    client.send({ t: "schedule.cancel", agentId: "beta", itemId: "r99999" });
+    client.send({ t: "schedule.cancel", agentId: "beta", itemId: `r${row.id}` });
+    await client.find((f) => f.t === "agent" && f.agent.id === "beta" && f.agent.schedules.length === 0);
+    assert.equal(app.store.schedule(row.id)!.doneBy, "andrei");
+    assert.equal(app.store.events("ws-rejected").length, rejected + 2);
+    await app.agents.kick("beta");
+    const thread = app.store.agent("beta")!.current_thread_id!;
+    assert.match(app.fake.sentTo(thread).at(-1)!, new RegExp(`^\\[Crew · reminder r${row.id} · removed by Andrei · [^\\]]+\\]\\nОплата\\n`));
   });
 
   test("sleep.set turns sleep mode on and off for every page; Andrei's next text turns it off by itself", async () => {
