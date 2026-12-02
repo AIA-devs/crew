@@ -432,6 +432,24 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.manager.quiet("heartbit"), false, "not right after speaking");
   });
 
+  test("a goodbye with [[hangup]] spoken before its turn has ended still ends the call; new words from him after it keep the call", async () => {
+    const h = harness();
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Всё, спасибо, спокойной ночи."), "audio/wav");
+    h.manager.agentInterim(call.id, "[[topic: x]]\nСпокойной ночи, выспись хорошо!\n[[hangup]]");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), ["Спокойной ночи, выспись хорошо!"]);
+    await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
+    assert.match(h.agent().at(-1)!.text, /You ended the call after your goodbye\./);
+    const second = await h.begin("recapp");
+    await h.manager.utterance(second.id, speech("Пока."), "audio/wav");
+    h.manager.agentInterim(second.id, "Пока!\n[[hangup]]");
+    await h.manager.settled(second.id);
+    await h.manager.utterance(second.id, speech("Подожди, ещё вопрос."), "audio/wav");
+    await pause(1500);
+    assert.equal(h.manager.get(second.id)!.status, "active", "he said something new after the goodbye");
+  });
+
   test("an agent goodbye that ends with [[hangup]] ends the call after it was played, unless he speaks", async () => {
     const h = harness();
     const call = await h.begin();
