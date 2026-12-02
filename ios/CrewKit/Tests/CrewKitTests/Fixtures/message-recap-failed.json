@@ -1,0 +1,28 @@
+{
+  "t": "message",
+  "message": {
+    "id": 42,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "recap",
+    "body": {
+      "recapId": "r14",
+      "title": "Settings page",
+      "subagent": null,
+      "task": "settings",
+      "status": "failed",
+      "step": null,
+      "playable": false,
+      "startedAt": "2026-12-02T12:00:00.000Z",
+      "readyAt": null,
+      "durationMs": null,
+      "points": null,
+      "error": "The site did not come up in 90 s",
+      "url": null,
+      "poster": null,
+      "text": "Recap «Settings page» · failed"
+    },
+    "createdAt": "2026-12-02T12:00:00.000Z",
+    "topic": null
+  }
+}

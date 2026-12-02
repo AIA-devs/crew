@@ -1,0 +1,28 @@
+{
+  "t": "message",
+  "message": {
+    "id": 40,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "recap",
+    "body": {
+      "recapId": "r12",
+      "title": "Login screen",
+      "subagent": { "id": "thread-sub-7", "title": "vw-311 · Fix the login form" },
+      "task": "login-screen",
+      "status": "ready",
+      "step": null,
+      "playable": false,
+      "startedAt": "2026-12-02T10:00:00.000Z",
+      "readyAt": "2026-12-02T10:03:18.000Z",
+      "durationMs": 198000,
+      "points": 5,
+      "error": null,
+      "url": "https://claude-box.tail44dc01.ts.net:4821/r/1a2b3c4d?k=viewer-key",
+      "poster": "/api/recaps/r12/poster",
+      "text": "Recap «Login screen» · ready · 3:18"
+    },
+    "createdAt": "2026-12-02T10:00:00.000Z",
+    "topic": null
+  }
+}

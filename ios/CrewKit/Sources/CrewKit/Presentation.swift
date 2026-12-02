@@ -115,6 +115,8 @@ extension CrewState {
             return callTitle(message.call)
         case .secret:
             return message.secret?.summary ?? ""
+        case .recap where message.recap != nil:
+            return message.recap?.summary ?? ""
         case .notice:
             return message.text ?? ""
         default:

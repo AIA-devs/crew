@@ -1,0 +1,28 @@
+{
+  "t": "message",
+  "message": {
+    "id": 41,
+    "agentId": "rvn",
+    "role": "agent",
+    "kind": "recap",
+    "body": {
+      "recapId": "r13",
+      "title": "Export to PDF",
+      "subagent": { "id": "thread-sub-8", "title": "Export reports" },
+      "task": null,
+      "status": "preparing",
+      "step": "Reading the thread",
+      "playable": false,
+      "startedAt": "2026-12-02T11:00:00.000Z",
+      "readyAt": null,
+      "durationMs": null,
+      "points": null,
+      "error": null,
+      "url": "https://claude-box.tail44dc01.ts.net:4821/r/5e6f7a8b?k=viewer-key",
+      "poster": null,
+      "text": "Recap «Export to PDF» · preparing"
+    },
+    "createdAt": "2026-12-02T11:00:00.000Z",
+    "topic": null
+  }
+}

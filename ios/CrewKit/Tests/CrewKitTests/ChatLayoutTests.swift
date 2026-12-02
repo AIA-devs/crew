@@ -101,6 +101,8 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(TimelineItem.message(message(6, .agent, .call)).bubbleSide)
         XCTAssertNil(TimelineItem.message(message(7, .system, .notice)).bubbleSide)
         XCTAssertNil(TimelineItem.message(message(8, .agent, .secret)).bubbleSide)
+        XCTAssertNil(TimelineItem.message(message(10, .agent, MessageKind(rawValue: "recap"), ["recapId": "r1", "status": "ready"])).bubbleSide)
+        XCTAssertEqual(TimelineItem.message(message(11, .agent, MessageKind(rawValue: "recap"), ["status": "ready", "text": "Recap"])).bubbleSide, .theirs)
         XCTAssertEqual(TimelineItem.message(message(9, .agent, MessageKind(rawValue: "poll"))).bubbleSide, .theirs)
         XCTAssertEqual(TimelineItem.pending(pending).bubbleSide, .mine)
         XCTAssertEqual(TimelineItem.typing.bubbleSide, .theirs)

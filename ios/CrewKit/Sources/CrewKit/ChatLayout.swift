@@ -75,6 +75,8 @@ extension TimelineItem {
             switch message.kind {
             case .question, .call, .notice, .secret:
                 return nil
+            case .recap where message.recap != nil:
+                return nil
             case .text where message.isCallText:
                 return nil
             default:

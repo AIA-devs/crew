@@ -35,6 +35,7 @@ public struct MessageKind: RawRepresentable, Codable, Hashable, Sendable {
     public static let call = MessageKind(rawValue: "call")
     public static let notice = MessageKind(rawValue: "notice")
     public static let secret = MessageKind(rawValue: "secret")
+    public static let recap = MessageKind(rawValue: "recap")
 }
 
 public struct CallStatus: RawRepresentable, Codable, Hashable, Sendable {
