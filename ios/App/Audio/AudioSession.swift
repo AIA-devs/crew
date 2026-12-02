@@ -36,6 +36,7 @@ enum AudioSessionUse {
     case recording
     case tone
     case playback
+    case viewer
 }
 
 struct AudioSessionFailure: Error {
@@ -88,6 +89,8 @@ enum AudioSession {
             try session.setCategory(.soloAmbient, mode: .default, options: [])
         case .playback:
             try session.setCategory(.playback, mode: .default, options: [])
+        case .viewer:
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
         }
         do {
             try session.setActive(true)

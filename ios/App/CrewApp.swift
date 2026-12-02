@@ -28,6 +28,10 @@ struct RootView: View {
             .overlay {
                 CallOverlay()
             }
+            .fullScreenCover(item: recapBinding) { (playback: RecapPlayback) in
+                RecapViewer(playback: playback)
+                    .environment(model)
+            }
             .preferredColorScheme(scheme)
             .task {
                 model.start()
@@ -48,6 +52,16 @@ struct RootView: View {
                     push.connected()
                 }
             }
+    }
+
+    private var recapBinding: Binding<RecapPlayback?> {
+        Binding(get: {
+            model.recap
+        }, set: { (next: RecapPlayback?) in
+            if next == nil {
+                model.closeRecap()
+            }
+        })
     }
 
     private var scheme: ColorScheme? {

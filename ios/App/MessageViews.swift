@@ -58,7 +58,7 @@ struct TimelineRowView: View {
     static func sideInset(_ item: TimelineItem) -> CGFloat {
         switch item {
         case .message(let message):
-            if message.kind == .question || message.kind == .secret {
+            if message.kind == .question || message.kind == .secret || message.recap != nil {
                 return Metrics.cardSideInset
             }
             return Spacing.gutter
@@ -80,6 +80,8 @@ struct ChatMessageRow: View {
             ChatQuestionCard(message: message, card: card, agentName: actions.agentName)
         } else if message.kind == .secret, let secret = message.secret {
             SecretCardView(message: message, secret: secret, agentName: actions.agentName)
+        } else if message.kind == .recap, let recap = message.recap {
+            RecapCardView(message: message, card: recap, agentName: actions.agentName)
         } else if message.kind == .call {
             ChatCallRow(message: message, agentName: actions.agentName)
         } else {

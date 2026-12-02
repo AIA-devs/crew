@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import CrewKit
 
@@ -18,6 +19,7 @@ final class CrewModel {
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
     var questionRequest: CardLink?
     private(set) var sharedFiles: [SharedFile] = []
+    private(set) var recap: RecapPlayback?
 
     let connection: CrewConnection
     let calls: CallController
@@ -52,6 +54,9 @@ final class CrewModel {
         if let url, let cached = store?.load(server: url.absoluteString) {
             state = cached
             cachedState = cached
+        }
+        calls.beforeCall = { [weak self] in
+            self?.closeRecap()
         }
     }
 
@@ -255,6 +260,49 @@ final class CrewModel {
 
     var webURL: URL? {
         serverURL.flatMap { FileEndpoint.httpBase(socket: $0) }
+    }
+
+    func watchRecap(_ card: RecapCard) {
+        guard calls.session == nil, card.canWatch, let url = card.watchURL else { return }
+        recap?.stop()
+        recap = RecapPlayback(recapId: card.recapId, url: url, title: card.heading)
+    }
+
+    func closeRecap() {
+        guard let playback = recap else { return }
+        recap = nil
+        playback.stop()
+        if calls.session == nil {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    func recapShown(_ playback: RecapPlayback) {
+        guard recap === playback else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        if calls.session == nil && calls.incoming == nil {
+            playback.takeAudio()
+        }
+    }
+
+    func recapGone(_ playback: RecapPlayback) {
+        playback.stop()
+        if recap === playback {
+            recap = nil
+        }
+        if calls.session == nil {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    func recapRinging(_ playback: RecapPlayback, ringing: Bool) {
+        guard recap === playback else { return }
+        if ringing {
+            playback.hush()
+            playback.releaseAudio()
+        } else if calls.session == nil {
+            playback.takeAudio()
+        }
     }
 
     func answer(agentId: String, questionId: String, value: String) {

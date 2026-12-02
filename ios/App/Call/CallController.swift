@@ -31,6 +31,7 @@ final class CallController {
     private(set) var toast: CallToast?
     private(set) var declined: Set<String> = []
     var chatRequest: ChatRequest?
+    @ObservationIgnored var beforeCall: (@MainActor () -> Void)?
 
     @ObservationIgnored private(set) var micLevel: Double = 0
     @ObservationIgnored private var machine = CallMachine()
@@ -127,16 +128,19 @@ final class CallController {
     }
 
     func start(agentId: String) {
+        beforeCall?()
         minimized = false
         apply(machine.start(agentId: agentId, now: Date()))
     }
 
     func accept(_ call: CallView) {
+        beforeCall?()
         minimized = false
         apply(machine.accept(call, now: Date()))
     }
 
     func rejoin(_ call: CallView) {
+        beforeCall?()
         minimized = false
         apply(machine.rejoin(call, now: Date()))
     }
