@@ -131,6 +131,8 @@ Settings file: at start the server (`server/main.ts`) and the `crew` CLI read `<
 | subSendMaxTokens | `CREW_SUB_SEND_MAX_TOKENS` | `400000`: `crew sub send` to a sub-agent whose context is larger is refused unless `--force` (section 9); `0` turns the check off |
 | bgModel | `CREW_BG_MODEL` | `claude-sonnet-5-5`: the model `crew bg` jobs start on (a slug, or `sonnet`/`haiku`/`opus`/`fable`), on `subProvider` (section 9) |
 | bgEffort | `CREW_BG_EFFORT` | `low`: their effort (also for `crew bg --model sonnet\|haiku`; `opus` and `fable` run at `medium`) |
+| prQuery | `CREW_PR_QUERY` | `is:pr is:open draft:false archived:false author:@me`: the GitHub search whose pull requests join the waiting-for-you list (section 19.3), run with the server user's `gh`; `off` turns it off; with `CREW_T3=fake` off unless set |
+| prPollMs | `CREW_PR_POLL_MS` | `300000` (at least 60000): how often the pull requests are checked |
 | startWarnTokens | `CREW_START_WARN_TOKENS` | `70000`: a new context whose first turn is larger leaves a notice in the agent's chat (8.1, start cost) |
 | idleDropTokens | `CREW_IDLE_DROP_TOKENS` | `200000`: a context this large is dropped when the conversation goes cold; a smaller one is kept |
 | keepWarmMs | `CREW_KEEP_WARM_MS` | `10800000` (3 h after the last real turn Crew keeps the prompt cache alive) |
