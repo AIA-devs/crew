@@ -16,6 +16,9 @@ import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 
 const EMPTY: Message[] = [];
 
+const IDLE_MS = 60_000;
+const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+
 type Route = { id: string | null; info: boolean };
 
 function readHash(): Route {
@@ -61,6 +64,53 @@ function useAttention(): boolean {
     };
   }, []);
   return on;
+}
+
+function useActive(idleMs: number): boolean {
+  const [active, setActive] = useState(true);
+  useEffect(() => {
+    let last = Date.now();
+    let on = true;
+    let x = Number.NaN;
+    let y = Number.NaN;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      const idle = Date.now() - last;
+      if (idle < idleMs) {
+        timer = setTimeout(check, idleMs - idle);
+        return;
+      }
+      timer = null;
+      on = false;
+      setActive(false);
+    };
+    const touch = (ev: Event) => {
+      if (ev.type === "pointermove") {
+        const p = ev as PointerEvent;
+        if (p.screenX === x && p.screenY === y) return;
+        x = p.screenX;
+        y = p.screenY;
+      }
+      if (ev.type === "visibilitychange" && document.visibilityState !== "visible") return;
+      last = Date.now();
+      if (on) return;
+      on = true;
+      setActive(true);
+      timer = setTimeout(check, idleMs);
+    };
+    const opts = { capture: true, passive: true };
+    for (const name of ACTIVITY) document.addEventListener(name, touch, opts);
+    document.addEventListener("visibilitychange", touch);
+    window.addEventListener("focus", touch);
+    timer = setTimeout(check, idleMs);
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const name of ACTIVITY) document.removeEventListener(name, touch, opts);
+      document.removeEventListener("visibilitychange", touch);
+      window.removeEventListener("focus", touch);
+    };
+  }, [idleMs]);
+  return active;
 }
 
 function useRoute(narrow: boolean): [Route, (id: string | null, info?: boolean) => void, () => void] {
@@ -130,6 +180,7 @@ export function App() {
   const narrow = useMedia("(max-width: 760px)");
   const docked = useMedia("(min-width: 1100px)");
   const attention = useAttention();
+  const active = useActive(IDLE_MS);
   const now = useNow(30000);
   const [route, select, back] = useRoute(narrow);
   const [declined, setDeclined] = useState<Set<string>>(() => new Set());
@@ -169,8 +220,8 @@ export function App() {
   useEffect(() => {
     const viewed = view === "chat" || view === "both" ? selectedId : null;
     setPresence({ attention, agentId: viewed });
-    client.setPresence(attention, viewed);
-  }, [attention, view, selectedId]);
+    client.setPresence(attention && active, viewed);
+  }, [attention, active, view, selectedId]);
 
   useEffect(() => {
     if (!selected || selected.unread <= 0 || !attention || state.conn !== "open" || view === "list") return;

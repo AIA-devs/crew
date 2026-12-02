@@ -11,6 +11,7 @@ import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/pus
 import {
   agentBadge,
   badgeTotal,
+  type ClientState,
   messageAlert,
   missedCallAlert,
   parseDeviceFrame,
@@ -19,7 +20,8 @@ import {
   plainText,
   preview,
   type PlanContext,
-  suppressed,
+  PRESENCE_FRESH_MS,
+  suppressors,
 } from "../server/push/policy.ts";
 import type { Message } from "../server/store.ts";
 import type { CallView } from "../server/voice/call.ts";
@@ -172,16 +174,25 @@ describe("push policy (pure)", () => {
     assert.deepEqual(planFrame({ t: "agent", agent: {} }, ctx), []);
   });
 
-  test("suppression: any visible presence suppresses message alerts, never calls", () => {
+  test("suppression: a visible presence heard from within 30 s suppresses message alerts and names its client, never calls; an older one is ignored", () => {
     const alert = messageAlert(msg({ body: { text: "hi", via: "text" } }), "Alpha")!;
     const missed = missedCallAlert(call({ status: "missed" }), 1, "Alpha");
     const ring = planFrame({ t: "call", call: call({}) }, { agentName: () => "Alpha", isNewMessage: () => true, previousCallStatus: () => null, callMessageId: () => null })[0]!;
-    const looking = [{ visible: false, agentId: null }, { visible: true, agentId: "beta" }];
-    assert.equal(suppressed(alert, looking), true);
-    assert.equal(suppressed(alert, [{ visible: false, agentId: "alpha" }]), false);
-    assert.equal(suppressed(alert, []), false);
-    assert.equal(suppressed(missed, looking), false);
-    assert.equal(suppressed(ring, looking), false);
+    const now = 1_000_000;
+    const looking: ClientState[] = [
+      { kind: "web", heardAt: now - 1000, presence: { visible: false, agentId: null } },
+      { kind: "ios", heardAt: now - 2500, presence: { visible: true, agentId: "beta" } },
+    ];
+    assert.equal(PRESENCE_FRESH_MS, 30_000);
+    assert.deepEqual(suppressors(alert, looking, now), [{ kind: "ios", agentId: "beta", ageMs: 2500 }]);
+    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now - 30_000, presence: { visible: true, agentId: null } }], now), [{ kind: "web", agentId: null, ageMs: 30_000 }]);
+    assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 30_001, presence: { visible: true, agentId: "alpha" } }], now), []);
+    assert.deepEqual(suppressors(alert, [{ kind: "ios", heardAt: now - 61_000, presence: { visible: true, agentId: "alpha" } }, ...looking.slice(0, 1)], now), []);
+    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now, presence: null }], now), []);
+    assert.deepEqual(suppressors(alert, [{ kind: "web", heardAt: now, presence: { visible: false, agentId: "alpha" } }], now), []);
+    assert.deepEqual(suppressors(alert, [], now), []);
+    assert.deepEqual(suppressors(missed, looking, now), []);
+    assert.deepEqual(suppressors(ring, looking, now), []);
   });
 
   test("badge = attention + unread - the unread items already in attention, summed over agents", () => {
@@ -357,7 +368,7 @@ describe("push to the iPhone app", () => {
     const env = await cliEnv(app);
     const empty = await crewCli(["devices"], env);
     assert.equal(empty.code, 0, empty.stderr);
-    assert.equal(empty.stdout, "push on (bundle dev.aiadevs.crew)\nno devices registered yet: open Crew on the iPhone\n");
+    assert.equal(empty.stdout, "push on (bundle dev.aiadevs.crew)\nno devices registered yet: open Crew on the iPhone\nno clients connected\n");
     const none = await crewCli(["push-test"], env);
     assert.deepEqual([none.code, none.stderr], [1, "crew: no devices registered yet: open Crew on the iPhone\n"]);
     register(app, "free-build", { bundleId: "com.example.crew" });
@@ -372,6 +383,7 @@ describe("push to the iPhone app", () => {
         "push on (bundle dev.aiadevs.crew)",
         `1A2B3C4D · sandbox · dev.aiadevs.crew · app 0.1 · apns …${APNS.slice(-6)} · voip …${VOIP.slice(-6)} · updated Tue 2026-12-01 10:00 (just now)`,
         "free-bui · sandbox · com.example.crew · app - · apns none · voip none · updated Tue 2026-12-01 10:00 (just now) · no pushes: bundle id com.example.crew is not dev.aiadevs.crew",
+        "no clients connected",
         "",
       ].join("\n"),
     );
@@ -458,10 +470,13 @@ describe("push to the iPhone app", () => {
     const ws = await socket(app);
     ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "beta" }));
     await waitFor(() => app.hub.presences().some((p) => p.visible));
-    app.actions.say("alpha", "first");
+    const first = app.actions.say("alpha", "first");
     await pause(300);
     assert.equal(apns.seen.length, 0);
-    assert.equal(app.store.events("push-suppressed").length, 1);
+    const held = app.store.events("push-suppressed");
+    assert.equal(held.length, 1);
+    assert.equal(held[0]!.agentId, "alpha");
+    assert.deepEqual(held[0]!.detail, { purpose: "message", messageId: first.id, by: [{ kind: "web", agentId: "beta", ageMs: 0 }] });
     ws.send(JSON.stringify({ t: "presence", visible: false, agentId: "beta" }));
     await waitFor(() => app.hub.presences().every((p) => !p.visible));
     app.actions.say("alpha", "second");
@@ -474,6 +489,107 @@ describe("push to the iPhone app", () => {
     app.actions.say("alpha", "third");
     await waitFor(() => apns.seen.length === 2);
     assert.equal(apns.seen[1]!.body.aps.alert.body, "third");
+  });
+
+  test("a visible presence from a socket silent for over 30 s does not hold an alert back; any frame from it makes it count again", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    const ws = await socket(app);
+    ws.send(JSON.stringify({ t: "device.register", deviceId: PHONE, platform: "ios", env: "production", bundleId: BUNDLE, apnsToken: APNS }));
+    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
+    await waitFor(() => app.hub.presences().some((p) => p.visible) && app.store.device(PHONE));
+    assert.deepEqual(app.hub.clientStates(), [{ kind: "ios", heardAt: app.clock.ms, presence: { visible: true, agentId: "alpha" } }]);
+    app.clock.advance(31_000);
+    const card = app.actions.ask("alpha", { task: "Release", question: "Ship it tonight?", recommendation: "Yes", options: ["Yes", "No"] });
+    await waitFor(() => apns.seen.length === 1);
+    assert.equal(apns.seen[0]!.body.questionId, card.body.questionId);
+    assert.equal(app.store.events("push-suppressed").length, 0);
+    ws.send(JSON.stringify({ t: "pong" }));
+    await waitFor(() => app.hub.clientStates()[0]!.heardAt === app.clock.ms);
+    app.clock.advance(4_000);
+    const text = app.actions.say("alpha", "back on screen");
+    await pause(300);
+    assert.equal(apns.seen.length, 1);
+    const held = app.store.events("push-suppressed");
+    assert.equal(held.length, 1);
+    assert.deepEqual(held[0]!.detail, { purpose: "message", messageId: text.id, by: [{ kind: "ios", agentId: "alpha", ageMs: 4000 }] });
+  });
+
+  test("crew devices lists the connected clients with kind, presence, chat and last frame age", async () => {
+    const { app } = await start({ badgeDelayMs: 60_000 });
+    const env = await cliEnv(app);
+    const mac = await socket(app);
+    mac.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
+    await waitFor(() => app.hub.presences().length === 1);
+    const phone = await socket(app);
+    phone.send(JSON.stringify({ t: "device.register", deviceId: PHONE, platform: "ios", env: "production", bundleId: BUNDLE, apnsToken: APNS }));
+    phone.send(JSON.stringify({ t: "presence", visible: false, agentId: null }));
+    await waitFor(() => app.hub.presences().length === 2 && app.store.device(PHONE));
+    await socket(app);
+    await waitFor(() => app.hub.clients.size === 3);
+    app.clock.advance(31_000);
+    phone.send(JSON.stringify({ t: "pong" }));
+    await waitFor(() => app.hub.clientStates()[1]!.heardAt === app.clock.ms);
+    app.clock.advance(1_500);
+    const run = await crewCli(["devices"], env);
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(run.stdout.trimEnd().split("\n").slice(2), [
+      "client web · visible but stale, ignored · chat alpha · last frame 32.5 s ago",
+      "client ios · not visible · list · last frame 1.5 s ago",
+      "client web · no presence yet · last frame 32.5 s ago",
+    ]);
+    mac.send(JSON.stringify({ t: "pong" }));
+    await waitFor(() => app.hub.clientStates()[0]!.heardAt === app.clock.ms);
+    const again = await crewCli(["devices"], env);
+    assert.equal(again.stdout.trimEnd().split("\n")[2], "client web · visible · chat alpha · last frame 0.0 s ago");
+  });
+
+  test("crew push-log prints the last push, push-suppressed, push-config and client-diag events in Tbilisi time, one line each", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000, env: { CREW_TZ: "Asia/Tbilisi" } });
+    const env = await cliEnv(app);
+    const empty = makeApp({ fx: fixture({ CREW_TZ: "Asia/Tbilisi" }), overrides: { push: { badgeDelayMs: 60_000 } } });
+    empty.store.db.prepare("DELETE FROM events").run();
+    const none = await crewCli(["push-log"], await cliEnv(empty));
+    await empty.cleanup();
+    assert.deepEqual([none.code, none.stdout], [0, "no push events yet\n"]);
+    register(app, PHONE, { apnsToken: APNS });
+    apns.respond = () => ({ status: 200 });
+    app.clock.advance(5_000);
+    app.actions.say("alpha", "Готово");
+    await waitFor(() => apns.seen.length === 1);
+    await app.push.idle();
+    const ws = await socket(app);
+    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "beta" }));
+    await waitFor(() => app.hub.presences().some((p) => p.visible));
+    app.clock.advance(2_500);
+    app.actions.ask("alpha", { task: "Release", question: "Ship it?", recommendation: "Yes", options: ["Yes", "No"] });
+    await waitFor(() => app.store.events("push-suppressed").length === 1);
+    app.clock.advance(1_000);
+    ws.send(JSON.stringify({ t: "diag", agentId: "alpha", event: "paste-missing", detail: "keys=Meta+v" }));
+    await waitFor(() => app.store.events("client-diag").length === 1);
+    ws.send(JSON.stringify({ t: "presence", visible: false, agentId: "beta" }));
+    await waitFor(() => app.hub.presences().every((p) => !p.visible));
+    app.clock.advance(1_500);
+    apns.respond = () => ({ status: 410, reason: "Unregistered" });
+    app.actions.say("beta", "Ещё одно");
+    await waitFor(() => app.store.events("push").length === 2);
+    const run = await crewCli(["push-log"], env);
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(
+      run.stdout,
+      [
+        "Tue 2026-12-01 14:00:00 · push-config · push on",
+        `Tue 2026-12-01 14:00:05 · push · alpha · message · 200 OK · ${PHONE.slice(0, 8)} sandbox`,
+        "Tue 2026-12-01 14:00:07 · push-suppressed · alpha · question · Andrei looks: web chat beta, last frame 2.5 s ago",
+        "Tue 2026-12-01 14:00:08 · client-diag · alpha · paste-missing: keys=Meta+v",
+        `Tue 2026-12-01 14:00:10 · push · beta · message · 410 Unregistered · ${PHONE.slice(0, 8)} sandbox · token cleared`,
+        "",
+      ].join("\n"),
+    );
+    assert.equal(run.stdout.includes(APNS), false);
+    const last = await crewCli(["push-log", "2"], env);
+    assert.deepEqual(last.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["client-diag", "push"]);
+    const bad = await crewCli(["push-log", "two"], env);
+    assert.deepEqual([bad.code, bad.stderr], [1, "crew: usage: crew push-log [N]\n"]);
   });
 
   test("badge-only pushes are debounced, carry only the badge at priority 5, and skip devices that already show it", async () => {

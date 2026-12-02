@@ -500,6 +500,31 @@ describe("WebSocket frames of the iPhone app", () => {
     assert.deepEqual(app.hub.presences(), [{ visible: false, agentId: null }]);
   });
 
+  test("every frame from a socket, a pong too, records when it was last heard from; a socket that sent device.register is an ios client", async () => {
+    app = makeApp();
+    const start = app.clock.ms;
+    const web = await open();
+    const phone = await open();
+    phone.send({ t: "device.register", deviceId: "phone-1", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew" });
+    phone.send({ t: "presence", visible: true, agentId: "alpha" });
+    await waitFor(() => app.hub.presences().length === 1);
+    assert.deepEqual(app.hub.clientStates(), [
+      { kind: "web", heardAt: start, presence: null },
+      { kind: "ios", heardAt: start, presence: { visible: true, agentId: "alpha" } },
+    ]);
+    app.clock.advance(10_000);
+    web.send({ t: "pong" });
+    await waitFor(() => app.hub.clientStates()[0]!.heardAt === start + 10_000);
+    app.clock.advance(5_000);
+    phone.send({ t: "read", agentId: "alpha" });
+    await waitFor(() => app.hub.clientStates()[1]!.heardAt === start + 15_000);
+    assert.equal(app.hub.clientStates()[0]!.heardAt, start + 10_000);
+    phone.close();
+    await waitFor(() => app.hub.clients.size === 1);
+    assert.deepEqual(app.hub.clientStates(), [{ kind: "web", heardAt: start + 10_000, presence: null }]);
+    assert.equal(app.hub.ios.size + app.hub.heardAt.size, 1);
+  });
+
   test("a native client without an Origin header can connect", async () => {
     app = makeApp();
     const port = await app.listen();

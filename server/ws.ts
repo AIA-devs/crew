@@ -5,7 +5,7 @@ import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
 import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
-import { parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
+import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
 import { humanError } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
@@ -18,9 +18,26 @@ export class Hub {
   private readonly banners = new Map<string, { level: Level; text: string }>();
   readonly callSockets = new CallSockets<WebSocket>();
   readonly presence = new Map<WebSocket, Presence>();
+  readonly heardAt = new Map<WebSocket, number>();
+  readonly ios = new Set<WebSocket>();
 
   presences(): Presence[] {
     return [...this.presence.entries()].filter(([client]) => this.clients.has(client)).map(([, presence]) => presence);
+  }
+
+  heard(client: WebSocket, at: number): void {
+    if (this.clients.has(client)) this.heardAt.set(client, at);
+  }
+
+  forget(client: WebSocket): void {
+    this.clients.delete(client);
+    this.presence.delete(client);
+    this.heardAt.delete(client);
+    this.ios.delete(client);
+  }
+
+  clientStates(): ClientState[] {
+    return [...this.clients].map((client) => ({ kind: this.ios.has(client) ? "ios" : "web", heardAt: this.heardAt.get(client) ?? 0, presence: this.presence.get(client) ?? null }));
   }
 
   broadcast(msg: object): void {
@@ -143,6 +160,10 @@ export class WsServer {
     return { pinged: ping.length, dropped: drop.length };
   }
 
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
   private sendJson(socket: WebSocket, frame: object): void {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
   }
@@ -160,6 +181,7 @@ export class WsServer {
   private connect(socket: WebSocket): void {
     const hub = this.deps.hub;
     hub.clients.add(socket);
+    hub.heard(socket, this.now());
     this.liveness.track(socket);
     try {
       socket.send(JSON.stringify(snapshot(this.deps)));
@@ -175,6 +197,7 @@ export class WsServer {
     let pending: Frame | null = null;
     socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
       this.liveness.touch(socket);
+      hub.heard(socket, this.now());
       if (isBinary) {
         const frame = pending;
         pending = null;
@@ -201,8 +224,7 @@ export class WsServer {
   }
 
   private disconnect(socket: WebSocket): void {
-    this.deps.hub.clients.delete(socket);
-    this.deps.hub.presence.delete(socket);
+    this.deps.hub.forget(socket);
     this.liveness.forget(socket);
     for (const callId of this.deps.hub.unbindSocket(socket)) {
       try {
@@ -260,6 +282,7 @@ export class WsServer {
         actions.markRead(agentId);
         return;
       case "device.register": {
+        if (this.deps.hub.clients.has(socket)) this.deps.hub.ios.add(socket);
         const input = parseDeviceFrame(frame);
         if (!input) {
           this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad device frame" });

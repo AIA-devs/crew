@@ -30,9 +30,12 @@ const HELP = `crew: talk to Crew from a super agent thread
 
   crew notify <agent> [--from <name>] [--re <id>] <text>|-
                                           from any local tool: hand a message to a super agent as an event
-  crew devices                            from any local tool: push state and the registered iPhones
+  crew devices                            from any local tool: push state, the registered iPhones and the
+                                          connected clients with their presence
   crew push-test [text]                   from any local tool: a test alert to every iPhone with an APNs token,
                                           one line per device with the APNs status and reason
+  crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
+                                          push-config and client-diag events, one line each
 ask JSON: {"task", "context", "question", "options": [..], "recommendation", "ifNoAnswer", "urgent": false}`;
 
 class CliError extends Error {}
@@ -142,6 +145,11 @@ async function main(argv: string[]): Promise<string> {
       return post("/api/devices", {}, {});
     case "push-test":
       return post("/api/push-test", { text: rest.join(" ").trim() }, {});
+    case "push-log": {
+      const count = rest[0];
+      if (rest.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError("usage: crew push-log [N]");
+      return post("/api/push-log", count === undefined ? {} : { limit: Number(count) }, {});
+    }
     case "ask": {
       const raw = await readStdin("question JSON");
       let body: unknown;

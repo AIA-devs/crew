@@ -217,8 +217,8 @@ export class Agents {
     return this.deps.cfg.capTokens;
   }
 
-  stamp(date: Date = this.deps.clock()): string {
-    return formatStamp(date, this.deps.cfg.timezone);
+  stamp(date: Date = this.deps.clock(), seconds = false): string {
+    return formatStamp(date, this.deps.cfg.timezone, seconds);
   }
 
   init(): void {

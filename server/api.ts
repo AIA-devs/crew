@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
+import { type ClientState, fresh, type Looker } from "./push/policy.ts";
 import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
@@ -24,6 +25,7 @@ export type ApiDeps = {
   clock: () => Date;
   fake: FakeT3 | null;
   push: Push;
+  clients(): ClientState[];
 };
 
 type Body = Record<string, unknown>;
@@ -32,6 +34,9 @@ type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
 
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
+const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-config", "client-diag"];
+const PUSH_LOG_DEFAULT = 20;
+const PUSH_LOG_MAX = 500;
 
 const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
 
@@ -113,6 +118,23 @@ function cutText(text: string, max: number): string {
 
 function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id;
+}
+
+function seconds(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+}
+
+function outcome(status: number | null, reason: string | null): string {
+  if (status === null) return `no response${reason ? ` (${reason})` : ""}`;
+  return `${status}${reason ? ` ${reason}` : status === 200 ? " OK" : ""}`;
+}
+
+function screen(agentId: string | null): string {
+  return agentId ? `chat ${agentId}` : "list";
+}
+
+function lookerText(looker: Looker): string {
+  return `${looker.kind} ${screen(looker.agentId)}, last frame ${seconds(looker.ageMs)} ago`;
 }
 
 function tokenEqual(given: string, expected: string): boolean {
@@ -337,10 +359,27 @@ export class Api {
     return parts.join(" · ");
   }
 
+  private clientLine(client: ClientState, now: number): string {
+    const parts = [`client ${client.kind}`];
+    const presence = client.presence;
+    if (!presence) parts.push("no presence yet");
+    else {
+      parts.push(presence.visible ? (fresh(client, now) ? "visible" : "visible but stale, ignored") : "not visible", screen(presence.agentId));
+    }
+    parts.push(`last frame ${seconds(now - client.heardAt)} ago`);
+    return parts.join(" · ");
+  }
+
   devices(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return this.tokenOnly(req, res, () => {
       const devices = this.deps.store.devices();
-      const lines = [this.pushLine(), ...(devices.length > 0 ? devices.map((device) => this.deviceLine(device)) : ["no devices registered yet: open Crew on the iPhone"])];
+      const clients = this.deps.clients();
+      const now = this.deps.clock().getTime();
+      const lines = [
+        this.pushLine(),
+        ...(devices.length > 0 ? devices.map((device) => this.deviceLine(device)) : ["no devices registered yet: open Crew on the iPhone"]),
+        ...(clients.length > 0 ? clients.map((client) => this.clientLine(client, now)) : ["no clients connected"]),
+      ];
       return {
         text: lines.join("\n"),
         push: { enabled: this.deps.push.enabled, missing: this.deps.push.status.missing },
@@ -354,6 +393,13 @@ export class Api {
           updatedAt: device.updatedAt,
           pushes: this.deps.push.skipReason(device) === null,
         })),
+        clients: clients.map((client) => ({
+          kind: client.kind,
+          visible: client.presence?.visible ?? null,
+          agentId: client.presence?.agentId ?? null,
+          lastFrameMs: Math.max(0, now - client.heardAt),
+          fresh: fresh(client, now),
+        })),
       };
     });
   }
@@ -361,8 +407,7 @@ export class Api {
   private testLine(result: TestPushResult): string {
     const head = `${shortId(result.deviceId)} · ${result.env} · apns ${result.token ? tail(result.token) : "none"}`;
     if (result.skipped) return `${head} · skipped: ${result.skipped}`;
-    const outcome = result.status === null ? `no response${result.reason ? ` (${result.reason})` : ""}` : `${result.status}${result.reason ? ` ${result.reason}` : result.status === 200 ? " OK" : ""}`;
-    return `${head} · ${outcome}${result.tokenCleared ? " · token cleared" : ""}`;
+    return `${head} · ${outcome(result.status, result.reason)}${result.tokenCleared ? " · token cleared" : ""}`;
   }
 
   pushTest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -381,6 +426,42 @@ export class Api {
       return {
         text: results.map((result) => this.testLine(result)).join("\n"),
         results: results.map((result) => ({ ...result, token: result.token ? tail(result.token) : null })),
+      };
+    });
+  }
+
+  private pushLogLine(event: EventRow): string {
+    const detail = (event.detail && typeof event.detail === "object" ? event.detail : {}) as Record<string, unknown>;
+    const head = `${this.deps.agents.stamp(new Date(event.at), true)} · ${event.kind}`;
+    const agent = event.agentId ?? "-";
+    switch (event.kind) {
+      case "push": {
+        const status = typeof detail.status === "number" ? detail.status : null;
+        const reason = typeof detail.reason === "string" ? detail.reason : null;
+        return `${head} · ${agent} · ${str(detail.purpose) || "-"} · ${outcome(status, reason)} · ${shortId(str(detail.device))} ${str(detail.env)}${detail.tokenCleared ? " · token cleared" : ""}`;
+      }
+      case "push-suppressed": {
+        const by = Array.isArray(detail.by) ? (detail.by as Looker[]) : [];
+        const why = by.length > 0 ? `Andrei looks: ${by.map((looker) => lookerText(looker)).join("; ")}` : "a visible presence (no details recorded)";
+        return `${head} · ${agent} · ${str(detail.purpose) || "-"} · ${why}`;
+      }
+      case "push-config": {
+        const missing = Array.isArray(detail.missing) ? detail.missing.map(String) : [];
+        return `${head} · ${detail.enabled ? "push on" : `push off: missing ${missing.join(", ") || "?"}`}`;
+      }
+      default:
+        return `${head} · ${agent} · ${str(detail.event) || "-"}: ${short(str(detail.detail), 200)}`;
+    }
+  }
+
+  pushLog(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, (body) => {
+      const limit = body.limit === undefined || body.limit === null ? PUSH_LOG_DEFAULT : Number(body.limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > PUSH_LOG_MAX) throw new UserError(`N must be a whole number from 1 to ${PUSH_LOG_MAX}`);
+      const events = this.deps.store.eventsOfKinds(PUSH_LOG_KINDS, limit).reverse();
+      return {
+        text: events.length > 0 ? events.map((event) => this.pushLogLine(event)).join("\n") : "no push events yet",
+        events: events.map((event) => ({ at: event.at, kind: event.kind, agentId: event.agentId, detail: event.detail })),
       };
     });
   }

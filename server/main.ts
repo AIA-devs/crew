@@ -277,14 +277,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     store,
     views: () => supervisor!.views(),
     agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId,
-    presences: () => hub.presences(),
+    clients: () => hub.clientStates(),
     log,
     now: clock,
     badgeDelayMs: overrides.push?.badgeDelayMs,
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, clients: () => hub.clientStates() });
   const ws = new WsServer({
     hub,
     store,

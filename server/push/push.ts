@@ -5,7 +5,7 @@ import type { AgentView } from "../supervisor.ts";
 import type { CallView } from "../voice/call.ts";
 import { ApnsClient, type ApnsRequest, type ApnsResult, deadToken } from "./apns.ts";
 import { keyFileProblem } from "./keys.ts";
-import { type BadgeInput, badgePayload, badgeTotal, planFrame, type Presence, preview, type PushPlan, suppressed, withBadge } from "./policy.ts";
+import { type BadgeInput, badgePayload, badgeTotal, type ClientState, planFrame, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
 
 export type PushSender = { send(request: ApnsRequest): Promise<ApnsResult>; close(): void };
 
@@ -14,7 +14,7 @@ export type PushDeps = {
   store: Store;
   views(): AgentView[];
   agentName(agentId: string): string;
-  presences(): Iterable<Presence>;
+  clients(): Iterable<ClientState>;
   log(kind: string, agentId: string | null, detail: unknown): void;
   now?(): Date;
   badgeDelayMs?: number;
@@ -109,8 +109,9 @@ export class Push {
     if (f?.t === "call" && f.call && typeof f.call.id === "string") this.rememberCall(f.call);
     if (!this.sender) return;
     for (const plan of plans) {
-      if (suppressed(plan, this.deps.presences())) {
-        this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose });
+      const by = suppressors(plan, this.deps.clients(), this.nowMs());
+      if (by.length > 0) {
+        this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose, messageId: plan.type === "alert" ? plan.payload.messageId : null, by });
         continue;
       }
       this.dispatch(plan);

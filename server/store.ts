@@ -592,6 +592,18 @@ export class Store {
     }));
   }
 
+  eventsOfKinds(kinds: string[], limit: number): EventRow[] {
+    if (kinds.length === 0) return [];
+    const rows = this.db.prepare(`SELECT * FROM events WHERE kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY id DESC LIMIT ?`).all(...kinds, limit);
+    return rows.map((row) => ({
+      id: Number(row.id),
+      at: String(row.at),
+      kind: String(row.kind),
+      agentId: row.agent_id == null ? null : String(row.agent_id),
+      detail: parse(row.detail_json),
+    }));
+  }
+
   registerDevice(input: DeviceInput): DeviceRow {
     const now = this.now();
     return this.tx(() => {

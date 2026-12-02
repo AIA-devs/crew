@@ -6,7 +6,15 @@ export const PREVIEW_MAX = 180;
 export const QUESTION_CATEGORY = "QUESTION";
 export const MESSAGE_CATEGORY = "MESSAGE";
 
+export const PRESENCE_FRESH_MS = 30_000;
+
 export type Presence = { visible: boolean; agentId: string | null };
+
+export type ClientKind = "web" | "ios";
+
+export type ClientState = { kind: ClientKind; heardAt: number; presence: Presence | null };
+
+export type Looker = { kind: ClientKind; agentId: string | null; ageMs: number };
 
 export type AlertPayload = {
   aps: { alert: { title: string; body: string }; sound: "default"; "thread-id": string; category?: string; badge?: number };
@@ -122,10 +130,18 @@ export function planFrame(frame: unknown, ctx: PlanContext): PushPlan[] {
   return [];
 }
 
-export function suppressed(plan: PushPlan, presences: Iterable<Presence>): boolean {
-  if (plan.type !== "alert" || !plan.suppressible) return false;
-  for (const presence of presences) if (presence.visible) return true;
-  return false;
+export function fresh(client: ClientState, now: number): boolean {
+  return now - client.heardAt <= PRESENCE_FRESH_MS;
+}
+
+export function suppressors(plan: PushPlan, clients: Iterable<ClientState>, now: number): Looker[] {
+  if (plan.type !== "alert" || !plan.suppressible) return [];
+  const found: Looker[] = [];
+  for (const client of clients) {
+    if (!client.presence?.visible || !fresh(client, now)) continue;
+    found.push({ kind: client.kind, agentId: client.presence.agentId, ageMs: Math.max(0, now - client.heardAt) });
+  }
+  return found;
 }
 
 export function agentBadge(input: BadgeInput): number {
