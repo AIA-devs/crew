@@ -26,7 +26,12 @@ enum MicPermission {
 
     @MainActor
     static func openSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        #if targetEnvironment(macCatalyst)
+        let address: String = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        #else
+        let address: String = UIApplication.openSettingsURLString
+        #endif
+        guard let url = URL(string: address) else { return }
         UIApplication.shared.open(url)
     }
 }

@@ -316,7 +316,12 @@ struct SettingsView: View {
     }
 
     private func openAppSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        #if targetEnvironment(macCatalyst)
+        let address: String = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "dev.aiadevs.crew")"
+        #else
+        let address: String = UIApplication.openSettingsURLString
+        #endif
+        guard let url = URL(string: address) else { return }
         UIApplication.shared.open(url)
     }
 

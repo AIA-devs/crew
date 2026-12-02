@@ -134,11 +134,13 @@ struct CallScreen: View {
 
     private var controls: some View {
         HStack(alignment: .top, spacing: 0) {
+            #if !targetEnvironment(macCatalyst)
             CallRoundButton(systemImage: calls.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", label: "Speaker", on: calls.speaker) {
                 CallHaptics.toggle()
                 calls.toggleSpeaker()
             }
             Spacer(minLength: 4)
+            #endif
             CallRoundButton(systemImage: "mic.slash", label: "Mute", on: session.muted, disabled: session.mic == .error) {
                 CallHaptics.toggle()
                 calls.toggleMute()
