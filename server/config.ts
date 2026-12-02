@@ -43,6 +43,7 @@ export type Config = {
   bgModel: string;
   bgEffort: string;
   keepWarmMs: number;
+  turnHoldMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
   timezone: string;
@@ -192,6 +193,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
+    turnHoldMs: int(env.CREW_TURN_HOLD_MS, 600000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),
     timezone: validTimeZone(env.CREW_TZ) ?? "UTC",

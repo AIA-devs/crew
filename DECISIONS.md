@@ -44,6 +44,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | iPhone design (2026-12-02) | A native iOS app in Crew's style, not a copy of the web (Andrei, 04:12). Direction and mockups: `design/v3-ios/`; the choices made while he slept are in `docs/IPHONE.md` section 11. |
 | Sub-agent context (2026-12-02 14:08) | Compact sub-agent contexts at about 400k tokens instead of Claude's ~970k: speed and quality first, not money. Super agents unchanged. Built as a separate T3 provider instance for sub-agents with its own «Auto-compact after» (`CREW_SUB_PROVIDER`); details in `docs/ARCHITECTURE.md` 9, Sub-agent context size. |
 | Calls keep the context (2026-12-02 14:09) | A call no longer starts a fresh context (it did above 80k tokens): the agent takes the call with the context it has. Only an agent with no usable context gets one before the greeting. |
+| Warm agent after a turn (2026-12-02 14:10) | Outside calls too, a super agent's current thread stays unsettled for 10 minutes after each of its turns, so his next message does not wait for a new Claude Code process (`CREW_TURN_HOLD_MS`). The thread stays in T3's active list for those minutes. |
 
 ## v0 choices made during the build
 

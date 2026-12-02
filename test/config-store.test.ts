@@ -35,6 +35,7 @@ describe("config", () => {
     assert.equal(cfg.capTokens, 300000);
     assert.equal(cfg.idleDropTokens, 200000);
     assert.equal(cfg.keepWarmMs, 10800000);
+    assert.equal(cfg.turnHoldMs, 600000);
     assert.equal(cfg.keepAliveEveryMs, 3000000);
     assert.equal(cfg.tailMessages, 6);
     assert.equal(cfg.timezone, "UTC");
@@ -100,6 +101,7 @@ describe("config", () => {
     const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
     assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
     assert.equal(loadConfig({ CREW_SUB_PROVIDER: " claudeSub " }).subProvider, "claudeSub");
+    assert.equal(loadConfig({ CREW_TURN_HOLD_MS: "0" }).turnHoldMs, 0);
   });
 
   test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {
