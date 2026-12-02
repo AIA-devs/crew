@@ -232,6 +232,7 @@ describe("HTTP server", () => {
     assert.equal(originAllowed("https://crew.example.ts.net:8443", "127.0.0.1:4830", allowed), true);
     assert.equal(originAllowed("https://CREW.example.ts.net:8443", "127.0.0.1:4830", allowed), true);
     assert.equal(originAllowed("https://crew.example.ts.net:8443", "127.0.0.1:4830"), false);
+    assert.equal(originAllowed("https://claude-box.tail44dc01.ts.net:8443", "127.0.0.1:4830"), false);
     assert.equal(originAllowed("http://claude-box:4830", "127.0.0.1:4830", allowed), false);
     assert.equal(originAllowed("https://claude-box.tail44dc01.ts.net:8443", "127.0.0.1:4830", allowed), false);
     assert.equal(originAllowed("http://localhost:5173", "127.0.0.1:4830"), true);
