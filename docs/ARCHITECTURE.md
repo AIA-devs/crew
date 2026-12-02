@@ -244,7 +244,8 @@ Message `role`: `andrei`, `agent`, `system`. Message `kind` and `body`:
 - `text`: `{ text, via: "text" | "voice" | "call" | "event", language?, clientId?, urgent?, direct?, replyTo?: { id, role: "andrei" | "agent", text, via?: "voice" } }` (`direct: true`: Andrei typed it straight into the agent's T3 thread; `replyTo`: the message Andrei replied to, a snapshot of its text as plain text, at most 280 characters)
 - `question`: `{ questionId, task, context, question, options: string[], recommendation, ifNoAnswer, urgent, status: "open" | "answered", answer?: string, answeredAt?, closedBy?: "card" | "chat", clientId? }`
 - `call`: `{ callId, direction: "in" | "out", status: "ringing" | "active" | "ended" | "missed" | "declined", reason?, startedAt, endedAt?, transcript: { who: "andrei" | "agent", text, at }[] }`
-- `notice`: `{ text, clientId?, t3Request?: { kind, link } }` (system lines such as "context refreshed from memory", "sub-agent started"; `clientId` when it answers a failed voice message, `t3Request` when the agent is blocked in T3)
+- `notice`: `{ text, clientId?, t3Request?: { kind, link, requestId? } }` (system lines such as "context refreshed from memory", "sub-agent started"; `clientId` when it answers a failed voice message, `t3Request` when the agent or one of its sub-agents is blocked in T3, section 13.2)
+- `secret`: role `agent`, a T3 secret request shown as a secure card (section 13.2); the body never holds the value
 
 `events` is an append-only log of what Crew did (drops, checkpoints, keep-alives, watchdog findings, forwards, errors), used for the morning report and debugging. Kind `forwarded` (one row per sub-agent event or watchdog finding queued for an agent, with a one-line summary) feeds "What reached you since Andrei's last message" in the bootstrap.
 
@@ -380,7 +381,7 @@ Every `pollMs`:
 2. Super agent run completed: look up `sends` by run id for the source. Apply section 7 (topic line, `(silent)`, topic filing). For `andrei-call` hand the text to the CallManager (`agentReply`); for an event run sent with a call id while that call is active, `agentSays`. A `[[hangup]]` marker is removed from the chat text and passed on to the call. While a call is active, every assistant message of the caller's running turn that T3 has stored (a finished text block, written before the agent's tools) is spoken at once (`agentInterim`, or `agentSays` for an event run), on every poll and call poll; when the run ends and its final message was already spoken this way, the CallManager gets `(silent)` instead. The placeholder run of a steered message (4.1, `payload.steeredInto`) ends `cancelled`: it gets `(silent)` in the call, no notice and no re-send. `keepalive`, `effort`, `checkpoint`, `prepare`: never shown; a checkpoint or prepare run that ended (in any status) sets `stale = 1`. Every terminal run except `keepalive` and `effort` sets `last_real_turn_at`. Failed: `notice`. Interrupted without an interrupt request, or cancelled, when the source was Andrei's message: re-send that message once.
 2a. **Launched threads.** For every agent with `linkLaunched`, `launchedThreads({ projectRoot, since: now − 24 h })`; each one that is not a Crew thread or sub-agent row yet (any state, so a linked thread marked done is never taken again) and not settled in T3 becomes a linked thread of that agent: the row is added (`linked = 1`, `state = active`, title and link from T3, task from the title), all its terminal runs are marked processed, an event `subagent-linked` `{ threadId, title, task, launcher, how }` is logged, the notice «Following “<title>”, started outside Crew» is posted, and when its latest run has completed or failed it is announced once (section 6). A thread whose first message has not reached T3's turn items yet is found on the next poll.
 3. Sub-agent run completed or failed: forward `[Sub-agent …]` with the final text to the super agent (source `subagent-event`, with a one-line summary for 8.1), update the sub-agent row. A `crew bg` job (`bg = 1`) whose ended run is its latest run is then marked `done` and its thread archived (`t3.archive`; a failure is logged as `archive-failed`); the forwarded text ends with `(Background job: Crew marked it done and archived its thread.)`. Interrupted: re-send `[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.` to the sub-agent once per run (recorded before sending), log an event. A linked thread is handled the same way, with the `[Linked thread …]` header and its cut text, except that an interrupted run is only recorded (`subagent-run-ended`): Crew never writes to a linked thread; the watchdog reports it if nothing resumes it. A sub-agent whose thread is archived, deleted or missing is set to `stopped` and its super agent gets one message.
-4. Pending runtime requests on a sub-agent: forward once per request id. On a super agent's own thread: a notice with `t3Request` and the status `waiting-for-you`.
+4. Pending runtime requests on a sub-agent: forward once per request id. On a super agent's own thread: a notice with `t3Request` and the status `waiting-for-you`. Then every waiting T3 prompt of every thread is read in one query and given to its agent: secret requests become secret cards, other prompts in sub-agent, linked and child threads a notice (section 13.2).
 5. Section 8.2 and 8.3 (drops, checkpoints, keep-alive) for every agent, after its runs are handled.
 6. **Sub-agent starts.** There is no cap on running sub-agents (removed 2026-12-01). Every start (`crew sub start`, `crew bg`) is a `start` row in `subagent_queue` behind a placeholder sub-agent row, and the queue is pumped right away by the start itself as well as on every poll (which also drains rows an older Crew queued). Per agent: queued `send` rows whose target is running are delivered at once; then every executable row is executed, oldest first: a `start` starts the thread (the placeholder row takes the real thread id, its alias keeps the placeholder; a sub-agent marked done or stopped while T3 was starting it keeps that state), a `send` delivers every queued `send` row for that sub-agent as one message, in order, separated by blank lines (sends to a placeholder wait until its thread exists). A `start` T3 refuses is not retried: the row is marked `stopped`, its queued sends are dropped, and the super agent gets `[Sub-agent pending-… «<title>» · start failed]` (source `subagent-event`, held and batched like other sub-agent events); a start with the same title within 10 minutes adopts a thread T3 created despite the error. One pump runs per agent at a time; a pump requested while one runs makes the running one go round once more instead of waiting, and the poll does not wait for it, so a poll (and a call's fast poll) never waits for a T3 start.
 7. Update view state (agent status, sub-agent run status, activity line = first line of the newest reasoning or assistant turn item of the active run, context tokens) and broadcast changes over the WebSocket.
@@ -543,10 +544,10 @@ iPhone app frames (added 2026-12-01). Neither has a `clientId` or an ack; a malf
 Types:
 
 ```ts
-type SubView = { id: string; title: string; state: "active" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: true };
+type SubView = { id: string; title: string; state: "active" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: true; waiting?: "secret" | "approval" | "question" | "link" };
 type AgentView = { id: string; name: string; status: "idle" | "working" | "waiting-for-you" | "refreshing" | "error"; unread: number; openQuestions: number; attention: number; contextTokens: number | null; model: string; voiceId: string | null; link: string | null; subagents: SubView[] };
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
-type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string };
+type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 ```
 
@@ -562,9 +563,9 @@ Call audio (changed 2026-12-01, streaming):
 - `seq` grows by one per frame within a call. Play the frames of a call in `seq` order, each starting exactly where the previous one ends (schedule on the `AudioContext` clock, as `createPlayer` does); then the WAV chunks join without gaps.
 - `call.stopAudio` still means: stop and drop everything queued for that call. No frame of the interrupted answer follows it.
 
-- `attention` = open question cards + pending T3 runtime requests on the agent's own thread (it is blocked in T3) + a ringing call + missed calls Andrei has not seen. The page title sums it over all agents. Any of these makes `status` `waiting-for-you`.
+- `attention` = open question cards + pending T3 runtime requests on the agent's own thread (it is blocked in T3) + pending secret cards + waiting T3 prompts in its sub-agent, linked and child threads (section 13.2) + a ringing call + missed calls Andrei has not seen. The page title sums it over all agents. Any of these makes `status` `waiting-for-you`.
 - `unread` counts agent messages after the last `read`, except texts with `body.via === "call"` (shown inside the call, not in the chat); Andrei's messages and notices never count.
-- A notice about the agent being blocked in T3 carries `body.t3Request: { kind: "user_input" | "command" | string, link }` (text "<Name> is waiting in T3: a question" / "… a command to approve"), so the UI can show a button that opens the thread.
+- A notice about the agent being blocked in T3 carries `body.t3Request: { kind: "user_input" | "command" | "link" | string, link, requestId? }` (text "<Name> is waiting in T3: a question" / "… a command to approve", or for a sub-agent the text of section 13.2), so the UI can show a button that opens the thread.
 - Calls that Crew closed as stale at startup (ringing → `missed`, active → `ended`) are sent to every client that connects in the next 15 minutes as `{ t: "message" }` + `{ t: "call" }` right after the snapshot, so a tab that was in the call learns it dropped.
 - Notice, banner and intake error texts are short plain English (`server/texts.ts`); technical error details go only to the `events` table (and the service log). What the agents write and say stays in their language.
 
@@ -591,6 +592,53 @@ Static files carry an `ETag` and answer `304` to a matching `If-None-Match`. `/a
 - Liveness: the server sends `{ t: "ping" }` every 25 s; the browser answers `{ t: "pong" }` and reconnects if it has received nothing for 60 s. The server drops sockets that have not answered for 60 s.
 - The server ignores an `answer` to a question that is already answered (and acks it).
 - `{ t: "call.moved", callId }` is sent to the previously bound socket when another socket takes over a call; that tab releases its microphone.
+
+### 13.2 T3 prompts: secret cards and "waiting in T3" (added 2026-12-02)
+
+Until then an agent that asked for a secret with T3's `request_secret` tool showed only "typing" in Crew: T3 opened its secure card in its own app, and Crew never saw the request. What T3 0.1.10 does (read from its code and database on 2026-12-02):
+
+- `request_secret` (a T3 MCP tool every Claude thread has) records a turn item `type = 'secret_request'` in `orchestration_v2_projection_turn_items` of the asking thread, id `turn-item:secret-request:<thread>:<client request id>`. Its status is `waiting` while it waits, then `completed` (saved) or `cancelled` (declined or ended); the payload has `label`, `reason`, `url?`, `placeholder?`, `delivery?: "file"` and `secretStatus: "pending" | "saved" | "declined" | "cancelled"`. It is not a runtime request, which is why Crew never saw it. The tool keeps the run `running` until an answer; it gives up after `timeoutMs` (default 10 minutes, at most 1 hour) or when the run ends, and then records `cancelled`.
+- The answer is the WebSocket RPC `secrets.answerRequest` with `{ threadId, turnItemId, answer: { type: "save", secret } | { type: "decline" } }`: the same socket, session and framing as `orchestration.dispatchCommand` (section 4.1), scope `orchestration:operate`, which Crew's session already has. It is what T3's own card sends. T3 stores the value in its own secret store; with `delivery: "file"` the agent gets a private file its commands can read for 24 hours, otherwise a `secretRef` it can hand to T3 tools, never the value. A refusal is `SecretRequestError { reason }`: `not_found`, `already_answered`, `agent_stopped` (the run has ended), `store_failed`, `record_failed`, `load_failed`.
+- T3's other prompts that stop an agent are turn items too: `approval_request` (`requestKind`, `prompt`: the command), `user_input_request` (`questions[]` with `header`, `question`, `options`) and `link_request` (a pairing code for another machine: `label`, `reason`, `hint`). The first two carry `requestId`, the id of the row in `orchestration_v2_projection_runtime_requests` that step 10.4 reads.
+- A waiting item has status `pending`, `running` or `waiting`. With exactly `status IN ('pending', 'running', 'waiting')` in the query, SQLite reads T3's partial index `orchestration_v2_projection_turn_items_active_run_idx`, so one query over every thread costs about 0.02 ms (`T3.waitingPrompts()`). Filtering on `type` alone scans the table: about 6 s on the live database (97 000 items).
+
+**Whose prompt.** A waiting prompt belongs to a super agent when its thread is the agent's current or earlier thread (`agent_threads`), one of its sub-agents or linked threads (any state), or a T3 child of one of these (`lineage.parentThreadId`, followed up to 5 levels: `delegate_task` children). Prompts in other threads, Andrei's own included, are left to T3.
+
+**Secret card.** Each `secret_request` of an agent becomes one message, role `agent`, kind `secret` (once per request id: processed key `secret:<turnItemId>`):
+
+```ts
+type SecretBody = {
+  requestId: string;
+  threadId: string;
+  label: string;
+  reason: string;
+  url?: string;
+  placeholder?: string;
+  delivery: "file" | "ref";
+  status: "pending" | "saved" | "declined" | "cancelled";
+  answeredAt?: string;
+  from: { kind: "agent" } | { kind: "sub-agent" | "linked"; title: string };
+  link: string;
+  text: string;
+};
+```
+
+- `url` only when it is `http(s)`. `delivery: "file"`: "Kept out of chat, in a private file this agent's commands can read for 24 hours"; `"ref"`: "Stored securely, never shown to the agent" (T3's own wording). `from.kind` is `agent` when the super agent itself asked; otherwise the sub-agent's or linked thread's title (a child thread counts as the sub-agent it descends from). `link` opens the asking thread in T3.
+- `text` is a plain-language fallback for clients that do not draw the card (the iPhone app draws an unknown kind as a text bubble from `body.text`): `Needs a secret: <label>. Enter it in Crew on the Mac, or in T3.` while pending, then `Secret “<label>”: saved securely.`, `… declined.`, `… request ended.`
+- The status follows T3 on every poll: `pending` while the item is waiting; after that T3's `secretStatus` (`cancelled` also when the item is gone). The body never holds the value, and nothing in Crew stores, logs or broadcasts it.
+
+**Answering.**
+
+- Browser → server: `{ t: "secret.answer", agentId, messageId, answer: "save" | "decline", secret?: string, nonce: string }`. It has no `clientId` and is never acknowledged, queued, stored or re-sent: the page sends it once, only while connected.
+- Server → that socket only: `{ t: "secret.result", nonce, messageId, ok: true }` or `{ t: "secret.result", nonce, messageId, ok: false, error }`, `error` a short English sentence (T3's wording for its refusals, e.g. "This secret request was already answered.").
+- The server accepts it only for a `secret` message of that agent with status `pending`, and for `save` a `secret` that is not empty after trimming and at most 65 536 characters. It calls `secrets.answerRequest` straight away (not behind the queue of settles and starts), with a 10 s limit, and on success sets the card to `saved` or `declined` with `answeredAt` and broadcasts it. If T3 may have got the answer but did not reply, the error says so; the next poll shows T3's state either way.
+- The value exists only in the frame and in memory for that call. The event `secret-answered` logs `{ messageId, requestId, threadId, answer, ok, error? }`; a rejected frame is logged by its type only.
+
+**Other prompts.** A waiting approval, question or link request in a sub-agent's, linked or child thread posts one notice in the agent's chat (key `request:<requestId or turn item id>`, shared with step 10.4, so one prompt never gets two notices): `body.t3Request: { kind: "command" | "user_input" | "link", link, requestId }`, text `Sub-agent “<title>” is waiting in T3: a command to approve: <command>` (`… a question: <first question>`, `… to link another machine`), cut at 200 characters. Prompts on the super agent's own thread keep the notice of step 10.4. Sub-agent runtime requests are still forwarded to the super agent as well: it can answer a question with T3's `t3_pending_request` tool, but not an approval or a secret.
+
+**Status.** `attention` also counts pending secret cards and waiting prompts in sub-agent, linked and child threads, so the agent shows `waiting-for-you` and the typing indicator gives way. `SubView.waiting?: "secret" | "approval" | "question" | "link"` names the first thing a sub-agent (or its child threads) waits for in T3.
+
+**For the iPhone app.** To draw the same card: render kind `secret` with `status: "pending"` as a card with the label, the reason, an "Open <host>" link for `url`, a secure text field (no autocorrect or suggestions, not saved by the keyboard), "Save securely" and "Decline", and the `delivery` sentence; send `secret.answer` with a fresh `nonce` and wait for `secret.result` with the same `nonce`; show `error` when `ok` is false, and clear the field when it is true. Other statuses are one line: `<label> · Saved securely and kept private` / `Declined` / `Request ended`. Until then `body.text` tells him where to enter it.
 
 ## 14. Web app (`web/`)
 
@@ -678,13 +726,14 @@ What is pushed (the policy is `server/push/policy.ts`, pure; `server/push/push.t
 |---|---|---|
 | New agent message: role `agent`, kind `text` (not `via: "call"`, not `via: "event"`, not empty) | alert with `category: "MESSAGE"` (the app offers Reply) to `apnsToken`s, priority 10, expires in 24 h | yes |
 | New question card (role `agent`, kind `question`) | alert with `category: "QUESTION"` (the app adds Yes / Answer), priority 10, expires in 24 h | yes |
+| New secret card (role `agent`, kind `secret`, status `pending`, section 13.2) | alert without a category, body `Needs a secret: <label>` (from a sub-agent `“<title>” needs a secret: <label>`), priority 10, expires in 24 h | yes |
 | A call Crew rang (`direction: "out"`) becomes `missed` | alert "Missed call. Reason: …", priority 10, expires in 24 h, `apns-collapse-id: call-<callId>` | no |
 | A call Crew rings (`crew call`, status becomes `ringing`, `direction: "out"`) | VoIP push to `voipToken`s, topic `<bundleId>.voip`, priority 10, expires in 60 s | no |
 | The badge total changes without an alert | badge-only push, push type `alert`, priority 5, expires in 1 h, `apns-collapse-id: badge` | no |
 
 - Only messages created after the server started alert (an update of a message, e.g. an answered card, never does). The text with `via: "event"` is the missed-call reason Crew posts next to the missed call; the missed-call alert covers it. Nothing is pushed when a ring ends: the app learns that over the WebSocket.
 - "Andrei looks" = any connected socket's last `presence` has `visible: true` (the Mac page in front, or the app in the foreground). Then message and card alerts are skipped (an event `push-suppressed`); the badge-only push still follows.
-- Alert payload: `{ aps: { alert: { title: <agent name>, body }, badge, sound: "default", "thread-id": <agentId>, category? }, agentId, messageId, questionId? (cards), callId? (missed calls) }`; `category` is `"MESSAGE"` for a text message, `"QUESTION"` for a card, none for a missed call. `body` is the message text without Markdown markers (code fences, backticks, link syntax, list bullets, `* _ ~ # > |`), whitespace collapsed, cut at 180 characters with "…"; for a card the question; for a missed call `Missed call. Reason: <reason>` (or `Missed call.`). `messageId` of a missed call is the call's message.
+- Alert payload: `{ aps: { alert: { title: <agent name>, body }, badge, sound: "default", "thread-id": <agentId>, category? }, agentId, messageId, questionId? (cards), callId? (missed calls) }`; `category` is `"MESSAGE"` for a text message, `"QUESTION"` for a card, none for a missed call or a secret card. `body` is the message text without Markdown markers (code fences, backticks, link syntax, list bullets, `* _ ~ # > |`), whitespace collapsed, cut at 180 characters with "…"; for a card the question; for a missed call `Missed call. Reason: <reason>` (or `Missed call.`). `messageId` of a missed call is the call's message.
 - VoIP payload: `{ callId, agentId, agentName, reason }` (no `aps`).
 - Badge-only payload: `{ aps: { badge } }`.
 
@@ -693,7 +742,7 @@ Badge: the number of things Andrei still has to look at, the same items the web 
 ```
 badge = Σ over agents  attention + unread − overlap
 overlap = the agent's unread messages (role agent, id > read mark) that attention already counts:
-          open question cards, ringing or missed calls, and the missed-call reason text (via "event")
+          open question cards, pending secret cards, ringing or missed calls, and the missed-call reason text (via "event")
 ```
 
 `attention` and `unread` are the `AgentView` fields (section 13). So an unread open card counts once, a card Andrei has read but not answered still counts, and a missed call with its reason text counts once. Every alert carries the badge computed at that moment and stores it as the device's `last_badge`. After any `agent` frame Crew waits 3 s (one timer for a burst of changes), computes the badge and sends a badge-only push to each device whose `last_badge` differs. Registering a device also schedules this check. A failed send resets `last_badge` to unknown.
@@ -702,4 +751,4 @@ Token cleanup: a response `410`, or reason `BadDeviceToken`, `Unregistered` or `
 
 - Test push (`crew push-test`, section 9): an alert to every device that gets pushes and has an APNs token, sent at once and never suppressed by presence, priority 10, expires in 24 h, payload `{ aps: { alert: { title: "Crew", body }, sound: "default", badge }, test: true }` (no agent, no category), the same badge bookkeeping and token cleanup as any alert.
 
-Log: every send is an `events` row of kind `push` with the agent id (none for badge-only and test pushes) and `detail: { purpose: "message" | "question" | "missed-call" | "ring" | "badge" | "test", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.
+Log: every send is an `events` row of kind `push` with the agent id (none for badge-only and test pushes) and `detail: { purpose: "message" | "question" | "secret" | "missed-call" | "ring" | "badge" | "test", pushType, device, env, token: "…<last 6 hex>", status, reason, badge?, messageId?, callId?, tokenCleared? }`. The full token and the key are never logged.
