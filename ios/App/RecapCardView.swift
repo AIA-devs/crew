@@ -105,8 +105,8 @@ struct RecapCardView: View {
                     .font(.system(size: 14, weight: .bold))
                 Text(card.watchTitle)
                     .font(.crew(.headline))
-                    .lineLimit(1)
-                    .fixedSize()
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
             .foregroundStyle(Palette.onAccent)
             .padding(.horizontal, 18)
@@ -132,8 +132,8 @@ struct RecapCardView: View {
                     .font(.system(size: 15, weight: .medium))
                 Text("Open in Safari")
                     .font(.crew(.subheadline).weight(.medium))
-                    .lineLimit(1)
-                    .fixedSize()
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 18)
