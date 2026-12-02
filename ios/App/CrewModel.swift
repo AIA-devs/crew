@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 import CrewKit
 
 @MainActor
@@ -15,6 +16,7 @@ final class CrewModel {
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
+    private(set) var sharedFiles: [SharedFile] = []
 
     let connection: CrewConnection
     let calls: CallController
@@ -32,6 +34,7 @@ final class CrewModel {
     private let snapshots: SnapshotStore?
 
     init() {
+        AttachmentStaging.clear()
         let store: SnapshotStore? = SnapshotStore.applicationSupport()
         snapshots = store
         let stored: String? = UserDefaults.standard.string(forKey: CrewModel.urlKey)
@@ -196,6 +199,46 @@ final class CrewModel {
     func sendVoice(agentId: String, data: Data, mime: String, questionId: String? = nil, replyTo: Int? = nil, attachments: [Attachment] = []) {
         let connection = self.connection
         Task { _ = await connection.sendVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyTo, attachments: attachments) }
+    }
+
+    func receiveShared(_ url: URL) {
+        guard url.isFileURL else { return }
+        let name: String = url.lastPathComponent
+        let scoped: Bool = url.startAccessingSecurityScopedResource()
+        let type: UTType? = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+        let mime: String = AttachmentPreparer.mime(for: type, name: name)
+        Task { @MainActor in
+            let staged: URL? = await Task.detached(priority: .userInitiated) { () -> URL? in
+                defer {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                }
+                return AttachmentStaging.take(url, name: name)
+            }.value
+            guard let staged else { return }
+            let file = SharedFile(id: UUID().uuidString, url: staged, name: name, mime: mime, size: AttachmentUploads.fileSize(staged))
+            sharedFiles.append(file)
+        }
+    }
+
+    func sendShared(to agentId: String) {
+        let files: [SharedFile] = sharedFiles
+        sharedFiles = []
+        for file in files {
+            guard let id = uploads.begin(agentId: agentId, name: file.name, mime: file.mime) else {
+                AttachmentStaging.remove(file.url)
+                continue
+            }
+            uploads.prepared(id, file: file.url, name: file.name, mime: file.mime)
+        }
+    }
+
+    func cancelShared() {
+        let files: [SharedFile] = sharedFiles
+        guard !files.isEmpty else { return }
+        sharedFiles = []
+        for file in files {
+            AttachmentStaging.remove(file.url)
+        }
     }
 
     func fileURL(_ fileId: String) -> URL? {

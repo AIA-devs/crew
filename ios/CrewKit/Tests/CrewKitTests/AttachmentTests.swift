@@ -214,13 +214,196 @@ final class AttachmentTests: XCTestCase {
         XCTAssertEqual(UploadFailure.status(502).message, "Upload failed (502)")
         XCTAssertEqual(UploadFailure.noConnection.message, "No connection")
         XCTAssertEqual(UploadFailure.cancelled.message, "Cancelled")
+        XCTAssertEqual(UploadFailure.unreadable.message, "Couldn’t read the file")
     }
 
     func testLimits() {
         XCTAssertEqual(AttachmentLimits.maxPerMessage, 10)
         XCTAssertEqual(AttachmentLimits.maxFileBytes, 26_214_400)
+        XCTAssertEqual(AttachmentLimits.maxAudioBytes, 524_288_000)
         XCTAssertEqual(AttachmentLimits.imageSoftMaxBytes, Int(3.5 * 1024 * 1024))
         XCTAssertEqual(AttachmentLimits.agentImageMaxBytes, Int(3.75 * 1024 * 1024))
         XCTAssertEqual(ImageShrink.resizable, ["image/png", "image/jpeg", "image/webp"])
+    }
+
+    func testAudioMessageCarriesDurationAndTranscript() throws {
+        let text = """
+        {"t":"message","message":{"id":40,"agentId":"rvn","role":"andrei","kind":"text","createdAt":"2026-12-02T10:00:00.000Z","body":{"text":"Вот запись","attachments":[
+          {"id":"fa1","name":"Meeting.m4a","mime":"audio/mp4","size":29360128,"duration":2830.4,"transcript":{"state":"done","id":"ft1","words":8912,"language":"ru","speakers":2,"duration":2830.4}},
+          {"id":"fa2","name":"Call.mp3","mime":"audio/mpeg","size":1048576,"transcript":{"state":"pending"}},
+          {"id":"fa3","name":"Noise.wav","mime":"audio/wav","size":2048,"duration":3,"transcript":{"state":"failed","error":"The transcription service failed."}},
+          {"id":"fa4","name":"Silence.m4a","mime":"audio/x-m4a","size":4096,"duration":"long","transcript":{"state":"skipped","error":"No speech in the recording."}},
+          {"id":"fa5","name":"Future.ogg","mime":"audio/ogg","size":10,"duration":-4,"transcript":{"state":"queued","id":"fx"}},
+          {"id":"fa6","name":"Odd.flac","mime":"audio/flac","size":10,"transcript":"done"}
+        ]}}}
+        """
+        guard case .message(let message) = try XCTUnwrap(ServerFrame.decode(text)) else {
+            return XCTFail("not a message frame")
+        }
+        let list = message.attachments
+        XCTAssertEqual(list.map(\.id), ["fa1", "fa2", "fa3", "fa4", "fa5", "fa6"])
+        XCTAssertTrue(list.allSatisfy(\.isAudio))
+
+        XCTAssertEqual(list[0].duration, 2830.4)
+        XCTAssertEqual(list[0].transcript, AttachmentTranscript(state: .done, id: "ft1", words: 8912, language: "ru", speakers: 2, duration: 2830.4))
+        XCTAssertEqual(list[0].transcript?.fileId, "ft1")
+        XCTAssertNil(list[0].transcript?.error)
+
+        XCTAssertNil(list[1].duration)
+        XCTAssertEqual(list[1].transcript, AttachmentTranscript(state: .pending))
+        XCTAssertNil(list[1].transcript?.fileId)
+
+        XCTAssertEqual(list[2].duration, 3)
+        XCTAssertEqual(list[2].transcript?.state, .failed)
+        XCTAssertEqual(list[2].transcript?.error, "The transcription service failed.")
+
+        XCTAssertNil(list[3].duration)
+        XCTAssertEqual(list[3].transcript?.state, .skipped)
+        XCTAssertEqual(list[3].transcript?.error, "No speech in the recording.")
+
+        XCTAssertNil(list[4].duration)
+        XCTAssertNil(list[4].transcript)
+        XCTAssertEqual(list[4].name, "Future.ogg")
+        XCTAssertNil(list[5].transcript)
+    }
+
+    func testTranscriptJSONIsLenient() throws {
+        XCTAssertNil(AttachmentTranscript(json: nil))
+        XCTAssertNil(AttachmentTranscript(json: "done"))
+        XCTAssertNil(AttachmentTranscript(json: ["state": "DONE"]))
+        XCTAssertNil(AttachmentTranscript(json: ["state": 1]))
+        XCTAssertNil(AttachmentTranscript(json: ["id": "ft1"]))
+        let messy = try XCTUnwrap(AttachmentTranscript(json: ["state": "done", "id": "", "words": -3, "language": "  ", "speakers": 0, "duration": "x", "error": ""]))
+        XCTAssertEqual(messy, AttachmentTranscript(state: .done))
+        XCTAssertNil(messy.fileId)
+        let failed = try XCTUnwrap(AttachmentTranscript(json: ["state": "failed", "id": "ft9", "error": " Too long. "]))
+        XCTAssertNil(failed.fileId)
+        XCTAssertEqual(failed.error, "Too long.")
+        XCTAssertEqual(AttachmentTranscript(json: ["state": "done", "id": "ft2", "words": 12.0])?.words, 12)
+        XCTAssertNil(AttachmentTranscript(json: ["state": "done", "id": "ft2", "words": 12.5])?.words)
+    }
+
+    func testTranscriptSurvivesCodableAndUnknownStatesDecodeAsNone() throws {
+        let full = Attachment(id: "fa1", name: "Meeting.m4a", mime: "audio/mp4", size: 100, duration: 61.5, transcript: AttachmentTranscript(state: .done, id: "ft1", words: 3, language: "en", speakers: 1, duration: 61.5))
+        XCTAssertEqual(try JSONDecoder().decode(Attachment.self, from: JSONEncoder().encode(full)), full)
+        let pending = Attachment(id: "fa2", name: "a.mp3", mime: "audio/mpeg", size: 1, transcript: AttachmentTranscript(state: .pending))
+        XCTAssertEqual(try JSONDecoder().decode(Attachment.self, from: JSONEncoder().encode(pending)), pending)
+
+        let unknown = try JSONDecoder().decode(Attachment.self, from: Data(#"{"id":"fa3","name":"b.m4a","mime":"audio/mp4","size":5,"duration":"soon","transcript":{"state":"archived","id":"ft3"}}"#.utf8))
+        XCTAssertEqual(unknown, Attachment(id: "fa3", name: "b.m4a", mime: "audio/mp4", size: 5))
+        let skipped = try JSONDecoder().decode(Attachment.self, from: Data(#"{"id":"fa4","name":"c.wav","mime":"audio/wav","duration":0,"transcript":{"state":"skipped","words":"many","error":"Not speech."}}"#.utf8))
+        XCTAssertNil(skipped.duration)
+        XCTAssertEqual(skipped.transcript, AttachmentTranscript(state: .skipped, error: "Not speech."))
+        XCTAssertThrowsError(try JSONDecoder().decode(AttachmentTranscript.self, from: Data(#"{"state":"unknown"}"#.utf8)))
+    }
+
+    func testAnUpdatedMessageReplacesTheChipInPlace() throws {
+        func frame(_ transcript: String) -> String {
+            #"{"t":"message","message":{"id":41,"agentId":"rvn","role":"andrei","kind":"text","createdAt":"2026-12-02T10:00:00.000Z","body":{"text":"","attachments":[{"id":"fa1","name":"Meeting.m4a","mime":"audio/mp4","size":10,"transcript":"#
+                + transcript + "}]}}}"
+        }
+        var state = CrewState()
+        state.apply(try XCTUnwrap(ServerFrame.decode(frame(#"{"state":"pending"}"#))))
+        XCTAssertEqual(state.messages(for: "rvn").count, 1)
+        XCTAssertEqual(state.messages(for: "rvn").first?.attachments.first?.transcript?.state, .pending)
+        state.apply(try XCTUnwrap(ServerFrame.decode(frame(#"{"state":"done","id":"ft1","words":8912}"#))))
+        XCTAssertEqual(state.messages(for: "rvn").count, 1)
+        XCTAssertEqual(state.messages(for: "rvn").first?.attachments.first?.transcript, AttachmentTranscript(state: .done, id: "ft1", words: 8912))
+    }
+
+    func testAudioIsKnownByTypeOrExtension() {
+        XCTAssertTrue(file("a", "x", "audio/mp4").isAudio)
+        XCTAssertTrue(file("a", "x.bin", "AUDIO/X-M4A").isAudio)
+        for ext in ["m4a", "mp3", "wav", "aac", "caf", "ogg", "oga", "opus", "flac", "amr", "aif", "aiff", "weba"] {
+            XCTAssertTrue(file("a", "Recording.\(ext)", "application/octet-stream").isAudio, ext)
+            XCTAssertTrue(AudioFiles.isAudio(mime: "", name: "REC.\(ext.uppercased())"), ext)
+            XCTAssertTrue(AudioFiles.mime(forName: "r.\(ext)")?.hasPrefix("audio/") ?? false, ext)
+        }
+        XCTAssertFalse(file("a", "movie.mp4", "video/mp4").isAudio)
+        XCTAssertFalse(file("a", "notes.txt", "text/plain").isAudio)
+        XCTAssertFalse(file("a", "m4a", "application/octet-stream").isAudio)
+        XCTAssertFalse(file("a", ".m4a", "application/octet-stream").isAudio)
+        XCTAssertFalse(file("a", "archive.m4a.zip", "application/zip").isAudio)
+        XCTAssertEqual(AudioFiles.mime(forName: "Meeting.m4a"), "audio/mp4")
+        XCTAssertEqual(AudioFiles.mime(forName: "a.MP3"), "audio/mpeg")
+        XCTAssertNil(AudioFiles.mime(forName: "a.pdf"))
+        XCTAssertNil(AudioFiles.mime(forName: "noext"))
+        XCTAssertEqual(AudioFiles.fileExtension("a.b.M4A"), "m4a")
+        XCTAssertEqual(AudioFiles.fileExtension("noext"), "")
+    }
+
+    func testPerFileLimit() {
+        let audioLimit = 500 * 1024 * 1024
+        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "audio/mp4", name: "a.m4a"), audioLimit)
+        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "application/octet-stream", name: "a.m4a"), audioLimit)
+        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "application/pdf", name: "a.pdf"), AttachmentLimits.maxFileBytes)
+        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "video/mp4", name: "a.mp4"), AttachmentLimits.maxFileBytes)
+        XCTAssertNil(AttachmentLimits.problem(size: audioLimit, mime: "audio/mp4", name: "a.m4a"))
+        XCTAssertEqual(AttachmentLimits.problem(size: audioLimit + 1, mime: "audio/mp4", name: "a.m4a"), "Larger than 500 MB")
+        XCTAssertNil(AttachmentLimits.problem(size: AttachmentLimits.maxFileBytes, mime: "application/pdf", name: "a.pdf"))
+        XCTAssertEqual(AttachmentLimits.problem(size: AttachmentLimits.maxFileBytes + 1, mime: "application/pdf", name: "a.pdf"), "Larger than 25 MB")
+        XCTAssertEqual(AttachmentLimits.problem(size: 0, mime: "audio/mp4", name: "a.m4a"), "The file is empty")
+        XCTAssertTrue(AttachmentLimits.uploadsFromDisk(mime: "audio/mp4", name: "a.m4a", size: 10))
+        XCTAssertTrue(AttachmentLimits.uploadsFromDisk(mime: "application/zip", name: "a.zip", size: AttachmentLimits.maxFileBytes + 1))
+        XCTAssertFalse(AttachmentLimits.uploadsFromDisk(mime: "application/pdf", name: "a.pdf", size: AttachmentLimits.maxFileBytes))
+
+        var drafts = AttachmentDrafts()
+        drafts.add(agentId: "rvn", name: "Meeting.m4a", mime: "audio/mp4", id: "long")
+        drafts.add(agentId: "rvn", name: "Huge.m4a", mime: "audio/mp4", id: "huge")
+        drafts.add(agentId: "rvn", name: "movie.mov", mime: "video/quicktime", id: "movie")
+        XCTAssertTrue(drafts.prepared("long", name: "Meeting.m4a", mime: "audio/mp4", size: 400 * 1024 * 1024))
+        XCTAssertEqual(drafts.draft("long")?.state, .uploading)
+        XCTAssertEqual(drafts.draft("long")?.isAudio, true)
+        XCTAssertFalse(drafts.prepared("huge", name: "Huge.m4a", mime: "audio/mp4", size: audioLimit + 1))
+        XCTAssertEqual(drafts.draft("huge")?.error, "Larger than 500 MB")
+        XCTAssertFalse(drafts.prepared("movie", name: "movie.mov", mime: "video/quicktime", size: 30 * 1024 * 1024))
+        XCTAssertEqual(drafts.draft("movie")?.error, "Larger than 25 MB")
+        XCTAssertEqual(drafts.draft("movie")?.isAudio, false)
+    }
+
+    func testDurationLabels() {
+        XCTAssertEqual(AttachmentText.duration(0), "")
+        XCTAssertEqual(AttachmentText.duration(-3), "")
+        XCTAssertEqual(AttachmentText.duration(.nan), "")
+        XCTAssertEqual(AttachmentText.duration(0.3), "1 s")
+        XCTAssertEqual(AttachmentText.duration(45), "45 s")
+        XCTAssertEqual(AttachmentText.duration(59.4), "59 s")
+        XCTAssertEqual(AttachmentText.duration(59.6), "1 min")
+        XCTAssertEqual(AttachmentText.duration(89), "1 min")
+        XCTAssertEqual(AttachmentText.duration(90), "2 min")
+        XCTAssertEqual(AttachmentText.duration(2830), "47 min")
+        XCTAssertEqual(AttachmentText.duration(3569), "59 min")
+        XCTAssertEqual(AttachmentText.duration(3570), "1 h")
+        XCTAssertEqual(AttachmentText.duration(3600), "1 h")
+        XCTAssertEqual(AttachmentText.duration(4320), "1 h 12 min")
+        XCTAssertEqual(AttachmentText.duration(7260), "2 h 1 min")
+    }
+
+    func testAudioRowTexts() {
+        let meeting = Attachment(id: "fa1", name: "Meeting.m4a", mime: "audio/mp4", size: 28 * 1024 * 1024, duration: 2830, transcript: AttachmentTranscript(state: .done, id: "ft1", words: 8912))
+        XCTAssertEqual(AttachmentText.audioDetail(meeting), "47 min · 28 MB")
+        XCTAssertEqual(AttachmentText.audioDetail(file("fa2", "short.m4a", "audio/mp4", size: 512_000)), "500 KB")
+        XCTAssertEqual(AttachmentText.audioDetail(Attachment(id: "fa3", name: "a.m4a", mime: "audio/mp4", size: 300_000, transcript: AttachmentTranscript(state: .done, duration: 45))), "45 s · 293 KB")
+        XCTAssertEqual(AttachmentText.count(0), "0")
+        XCTAssertEqual(AttachmentText.count(999), "999")
+        XCTAssertEqual(AttachmentText.count(8912), "8,912")
+        XCTAssertEqual(AttachmentText.count(1_234_567), "1,234,567")
+        XCTAssertEqual(AttachmentText.words(1), "1 word")
+        XCTAssertEqual(AttachmentText.words(8912), "8,912 words")
+        XCTAssertEqual(AttachmentText.transcript(AttachmentTranscript(state: .pending)), "Transcribing…")
+        XCTAssertEqual(AttachmentText.transcript(AttachmentTranscript(state: .done)), "Transcript")
+        XCTAssertEqual(AttachmentText.transcript(AttachmentTranscript(state: .failed)), "Transcript failed")
+        XCTAssertEqual(AttachmentText.transcript(AttachmentTranscript(state: .skipped)), "Not transcribed")
+        XCTAssertEqual(AttachmentText.transcriptDetail(AttachmentTranscript(state: .done, id: "ft1", words: 8912)), "8,912 words")
+        XCTAssertNil(AttachmentText.transcriptDetail(AttachmentTranscript(state: .done, id: "ft1")))
+        XCTAssertNil(AttachmentText.transcriptDetail(AttachmentTranscript(state: .pending, error: "x")))
+        XCTAssertEqual(AttachmentText.transcriptDetail(AttachmentTranscript(state: .skipped, error: "Shorter than 5 seconds.")), "Shorter than 5 seconds.")
+        XCTAssertEqual(AttachmentText.spoken(meeting), "Meeting.m4a, 47 min · 28 MB, Transcript, 8,912 words")
+        XCTAssertEqual(AttachmentText.spoken(file("f1", "report.pdf", "application/pdf", size: 2048)), "report.pdf, 2 KB")
+        XCTAssertEqual(AttachmentText.transcriptName(for: "Meeting.m4a"), "Meeting.transcript.md")
+        XCTAssertEqual(AttachmentText.transcriptName(for: "Встреча 2.12.m4a"), "Встреча 2.12.transcript.md")
+        XCTAssertEqual(AttachmentText.transcriptName(for: "noext"), "noext.transcript.md")
+        XCTAssertEqual(AttachmentText.transcriptName(for: ".m4a"), ".m4a.transcript.md")
+        XCTAssertEqual(AttachmentText.transcriptName(for: ""), "recording.transcript.md")
     }
 }

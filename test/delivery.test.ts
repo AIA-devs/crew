@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, test } from "node:test";
 import { renderChatLine, tickOf } from "../server/agents.ts";
 import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import { boot, Clock, fakeVoice, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { AUDIO_MAX_BYTES } from "../server/files.ts";
+import { boot, Clock, fakeVoice, fixture, m4a, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 describe("Liveness and call sockets", () => {
   test("sweep pings live sockets and drops those silent for 60 s", () => {
@@ -112,6 +114,90 @@ describe("intake: acks and duplicate frames", () => {
     await app.actions.intake({ t: "send", agentId: "alpha", text: "ещё раз", clientId: "f-3", attachments: [shot.id] }).run();
     assert.match(sentTo(app, alpha).at(-1)!, /\(attached: .*shot\.png\)\nещё раз$/);
     assert.equal(app.store.events("images-path-only").length, 1);
+  });
+
+  test("a recording waits for its transcript, Andrei's later words wait behind it, reports do not; the agent gets the recording and the transcript by path", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const upload = async (name: string, bytes: Buffer) => {
+      const saved = await app.files.saveStream("alpha", name, "audio/x-m4a", (async function* () {
+        yield bytes;
+      })(), AUDIO_MAX_BYTES);
+      assert.ok(typeof saved === "object");
+      return saved;
+    };
+    const memo = await upload("Новая запись 12.m4a", m4a(125.4, "[wait 200] Привет, это планёрка. Решили выпускать в пятницу. | Хорошо, я беру тесты."));
+    assert.equal(memo.duration, 125.4);
+    const before = sentTo(app, alpha).length;
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "Разбери запись", clientId: "a-1", attachments: [memo.id] }).run();
+    const posted = app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!;
+    assert.deepEqual(posted.body.attachments[0].transcript, { state: "pending" });
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "И ещё: тесты важнее", clientId: "a-2" }).run();
+    await app.agents.sendToAgent("alpha", "[Sub-agent t-9 «tests» · turn ended · completed]\nготово", "subagent-event");
+    assert.deepEqual(sentTo(app, alpha).slice(before), ["[Sub-agent t-9 «tests» · turn ended · completed]\nготово"], "only the report goes while the transcript is being made");
+    assert.equal(app.store.agent("alpha")!.delivered_up_to ?? null, null);
+    await app.transcripts.idle();
+    await app.agents.kick("alpha");
+    const done = app.store.message(posted.id)!.body.attachments[0];
+    assert.equal(done.transcript.state, "done");
+    assert.equal(done.transcript.name, "Новая запись 12.transcript.md");
+    assert.deepEqual({ ...done.transcript, id: "" }, { state: "done", id: "", name: "Новая запись 12.transcript.md", words: 11, language: "ru", speakers: 2, duration: 5.5 });
+    const transcriptPath = app.files.pathOf({ id: done.transcript.id, name: done.transcript.name });
+    assert.equal(app.files.get(done.transcript.id)!.messageId, posted.id);
+    assert.equal(
+      readFileSync(transcriptPath, "utf8"),
+      "# Transcript of Новая запись 12.m4a\n\n- Length: 00:05\n- Language: Russian\n- Speakers: 2 (told apart by the transcriber, who may mix them up)\n- Words: 11\n\n[00:00] Speaker 1: Привет, это планёрка. Решили выпускать в пятницу.\n\n[00:03] Speaker 2: Хорошо, я беру тесты.\n",
+    );
+    assert.deepEqual(sentTo(app, alpha).slice(before + 1), [
+      `[Andrei · text]\n(attached: ${app.files.pathOf(memo)})\n(transcript of Новая запись 12.m4a: ${transcriptPath} · 2 min · Russian · 2 speakers · 11 words)\nРазбери запись`,
+      "[Andrei · text]\nИ ещё: тесты важнее",
+    ]);
+    assert.equal(renderChatLine(app.store.message(posted.id)!, () => "T", new Set(), app.agents.filesDir()), `T · Andrei: Разбери запись (attached: ${app.files.pathOf(memo)} with its transcript ${transcriptPath})`);
+    assert.equal(app.store.events("transcribed").length, 1);
+
+    const broken = await upload("broken.m4a", m4a(60, "[fail]"));
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "a-3", attachments: [broken.id] }).run();
+    await app.transcripts.idle();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(broken)})\n(no transcript of broken.m4a: Transcription failed.)`);
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!.body.attachments[0].transcript.state, "failed");
+    assert.equal(app.store.events("transcribe-file-failed").length, 1);
+
+    const saveText = app.files.saveText.bind(app.files);
+    app.files.saveText = () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    const unsaved = await upload("full-disk.m4a", m4a(60, "слова есть, места нет"));
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "a-3b", attachments: [unsaved.id] }).run();
+    await app.transcripts.idle();
+    await app.agents.kick("alpha");
+    app.files.saveText = saveText;
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(unsaved)})\n(no transcript of full-disk.m4a: Transcription failed.)`, "an error after the transcriber answered still lets the message go");
+    assert.equal(app.files.get(unsaved.id)!.transcript?.state, "failed");
+
+    const marathon = await upload("conference.m4a", m4a(5 * 3600, "не должно расшифроваться"));
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "это просто сохрани", clientId: "a-4", attachments: [marathon.id] }).run();
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(marathon)})\n(no transcript of conference.m4a: Longer than 4 hours: not transcribed.)\nэто просто сохрани`);
+    assert.equal(app.store.events("transcribed").length, 1);
+  });
+
+  test("a transcript still being made when Crew stops is made again on the next start, and the held message then goes", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const saved = await app.files.saveStream("alpha", "memo.m4a", "audio/mp4", (async function* () {
+      yield m4a(30, "[wait 60000] не дождёмся");
+    })(), AUDIO_MAX_BYTES);
+    assert.ok(typeof saved === "object");
+    const before = sentTo(app, alpha).length;
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "вот", clientId: "r-1", attachments: [saved.id] }).run();
+    await app.transcripts.stop();
+    assert.equal(app.files.get(saved.id)!.transcript?.state, "pending");
+    writeFileSync(app.files.pathOf(saved), m4a(30, "теперь дождались"));
+    app.transcripts.resume();
+    await app.transcripts.idle();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).length, before + 1);
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · text\]\n\(attached: .*memo\.m4a\)\n\(transcript of memo\.m4a: .*memo\.transcript\.md · 30 s · Russian · 2 words\)\nвот$/);
   });
 
   test("a voice message carries the attachments; when the voice is not recognized the attachments still go", async () => {

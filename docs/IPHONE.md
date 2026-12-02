@@ -101,7 +101,7 @@ The slow part is the round trip through his phone: agents cannot see the iPhone 
 ## 10. Branches and builds
 
 - `main` on `AIA-devs/crew`: pushed at milestones; GitHub Actions (`.github/workflows/ios.yml`) compiles the app without signing on every push that changes `ios/`.
-- `release`: Xcode Cloud archives it and puts the build into TestFlight (internal testing). The workflow «Internal TestFlight Build» starts only by hand (no automatic start on a push): after moving `release`, run `node --no-warnings scripts/asc.ts start` (same env as below), then `scripts/asc.ts runs` and `builds` to follow it. Moved to a checked `main` only at significant milestones (a slice Andrei should install). Created 2026-12-01 at `64d0426`.
+- `release`: Xcode Cloud archives it and puts the build into TestFlight (internal testing). The workflow «Internal TestFlight Build» starts only by hand (no automatic start on a push): after moving `release`, run `node --no-warnings scripts/asc.ts start` (same env as below), then `scripts/asc.ts runs` and `builds` to follow it. Moved to a checked `main` only at significant milestones (a slice Andrei should install). Created 2026-12-01 at `64d0426`. For Vanya to release too, the guide (section 4В) has Andrei add a Branch Changes start condition on `release`; once he has, a push to `release` starts the build and `scripts/asc.ts start` would build it a second time.
 - Watching a build: `CREW_ASC_KEY_ID=SDSMS57LFM CREW_ASC_ISSUER_ID=5a720110-1f7e-4ad8-a902-28c967920f1a node --no-warnings scripts/asc.ts builds` (key in `~/.config/crew/keys/`).
 
 ## 11. Native design decisions (taken 2026-12-02 by the track, Andrei asleep, on Claude Workers' word)

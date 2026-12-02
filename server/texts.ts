@@ -56,7 +56,18 @@ export const INTAKE_ERRORS = {
   noAttachment: "An attachment wasn’t found. Attach it again.",
   tooManyAttachments: "At most 10 attachments per message.",
   fileTooLarge: "The file is larger than 25 MB.",
+  audioTooLarge: "The recording is larger than 500 MB.",
   fileEmpty: "The file is empty.",
+} as const;
+
+export const TRANSCRIPT_ERRORS = {
+  failed: "Transcription failed.",
+  refused: "ElevenLabs refused the key, or its credits ran out.",
+  unreadable: "ElevenLabs couldn’t read this recording.",
+  timeout: "The transcriber didn’t answer in time.",
+  silent: "No speech in the recording.",
+  tooLong: "Longer than 4 hours: not transcribed.",
+  noVoice: "Speech-to-text isn’t set up on the server.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [

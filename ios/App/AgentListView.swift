@@ -26,6 +26,7 @@ enum CrewRoute: Hashable {
 struct AgentListView: View {
     @Environment(CrewModel.self) private var model
     @State private var showSettings: Bool = false
+    @State private var showSendTo: Bool = false
     @State private var path: [CrewRoute] = []
 
     var body: some View {
@@ -60,6 +61,50 @@ struct AgentListView: View {
             SettingsView()
                 .environment(model)
         }
+        .sheet(isPresented: $showSendTo, onDismiss: {
+            model.cancelShared()
+        }) {
+            SendToSheet(files: model.sharedFiles, onPick: { (agentId: String) in
+                sendShared(to: agentId)
+            }, onCancel: {
+                showSendTo = false
+                model.cancelShared()
+            })
+            .environment(model)
+        }
+        .onChange(of: model.sharedFiles.isEmpty, initial: true) { _, empty in
+            if empty {
+                showSendTo = false
+            } else {
+                presentSendTo()
+            }
+        }
+    }
+
+    private func presentSendTo() {
+        if model.serverURL == nil {
+            model.cancelShared()
+            showSettings = true
+            return
+        }
+        guard !showSendTo else { return }
+        showSettings = false
+        if ScreenPresentations.dismissAll() {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if !model.sharedFiles.isEmpty {
+                    showSendTo = true
+                }
+            }
+            return
+        }
+        showSendTo = true
+    }
+
+    private func sendShared(to agentId: String) {
+        model.sendShared(to: agentId)
+        showSendTo = false
+        path = [.chat(agentId)]
     }
 
     @ViewBuilder

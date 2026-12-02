@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { backgroundLine, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
+import { type CloseWorktree, closeWorktree } from "../server/worktrees.ts";
 import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 describe("sub-agent naming", () => {
@@ -56,6 +58,56 @@ describe("sub-agent naming", () => {
         await assert.rejects(gitHead(join(repo, "missing")));
       })
       .finally(() => rmSync(repo, { recursive: true, force: true }));
+  });
+});
+
+describe("closeWorktree", () => {
+  test("removes a clean worktree whose commits are in the base and keeps its branch; keeps one with uncommitted or unmerged work, the project folder, the main worktree and any other folder, saying why", async () => {
+    const dir = tempDir();
+    const repo = join(dir, "repo");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" });
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "init");
+      const worktree = (name: string) => {
+        const path = join(dir, name);
+        git(repo, "worktree", "add", "-q", "-b", `crew/alpha/${name}`, path, "main");
+        return path;
+      };
+      const merged = worktree("merged");
+      writeFileSync(join(merged, "feature.txt"), "done\n");
+      git(merged, "add", ".");
+      git(merged, "commit", "-q", "-m", "feature");
+      git(repo, "merge", "-q", "--ff-only", "crew/alpha/merged");
+      mkdirSync(join(merged, "node_modules"));
+      writeFileSync(join(merged, "node_modules/x.js"), "ignored\n");
+      const untouched = worktree("untouched");
+      const dirty = worktree("dirty");
+      writeFileSync(join(dirty, "draft.txt"), "not committed\n");
+      const ahead = worktree("ahead");
+      writeFileSync(join(ahead, "work.txt"), "unmerged\n");
+      git(ahead, "add", ".");
+      git(ahead, "commit", "-q", "-m", "work");
+      const other = join(dir, "other");
+      mkdirSync(other);
+
+      const close = (path: string, bases = ["main"]) => closeWorktree({ projectRoot: repo, path, bases });
+      assert.deepEqual(await close(merged), { removed: true });
+      assert.equal(existsSync(merged), false);
+      assert.match(git(repo, "branch", "--list", "crew/alpha/merged"), /crew\/alpha\/merged/, "the branch stays");
+      assert.deepEqual(await close(untouched, ["develop", "main"]), { removed: true }, "a branch with nothing beyond its base goes too; any base that holds it will do");
+      assert.deepEqual(await close(dirty), { removed: false, reason: "1 uncommitted change (git status in the worktree)" });
+      assert.deepEqual(await close(ahead), { removed: false, reason: "1 commit not in main" });
+      assert.deepEqual(await close(ahead, []), { removed: false, reason: "no base branch to check it against" });
+      assert.deepEqual(await close(repo), { removed: false, reason: "it runs in the project folder itself, not in a worktree" });
+      assert.deepEqual(await close(other), { removed: false, reason: `it is not a worktree of ${repo}` });
+      assert.ok(existsSync(join(dirty, "draft.txt")) && existsSync(join(ahead, "work.txt")), "nothing of the kept work was touched");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -262,6 +314,78 @@ describe("Subagents", () => {
     assert.equal(app.store.sub(threadId)!.state, "active", "sending to a finished sub-agent reactivates it");
     app.subs.mark("alpha", threadId, "stopped");
     assert.equal(app.store.sub(threadId)!.state, "stopped");
+  });
+
+  test("a send to a sub-agent over the context limit is refused with advice to start a fresh one; --force sends it, and at the limit it goes", async () => {
+    app = makeApp();
+    await boot(app);
+    const threadId = await startSub(app, "alpha", { title: "Звонки", brief: "b", task: "calls" });
+    app.fake.reply(threadId, "Готово.");
+    app.fake.setTokens(threadId, 864_000);
+    await assert.rejects(
+      app.subs.send("alpha", threadId, "Новая задача: паузы режут фразу"),
+      (error: Error) => {
+        assert.match(error.message, new RegExp(`^Not sent: ${threadId} «Звонки» holds 864k tokens of context \\(over 400k\\)`));
+        assert.match(error.message, /start a fresh sub-agent: crew sub start --title "<title>" --task calls/);
+        assert.match(error.message, new RegExp(`send it again with --force: crew sub send --force ${threadId}`));
+        return true;
+      },
+    );
+    assert.deepEqual(sentTo(app, threadId), [], "nothing reached the sub-agent");
+    assert.deepEqual(app.store.events("subagent-send-refused").map((event) => event.detail), [{ threadId, tokens: 864_000, max: 400_000 }]);
+    assert.equal((await app.subs.send("alpha", threadId, "Ответ на твой вопрос: да", true)).delivery, "delivered");
+    app.fake.reply(threadId, "Принято.");
+    app.fake.setTokens(threadId, 400_000);
+    assert.equal((await app.subs.send("alpha", threadId, "И ещё мелочь")).delivery, "delivered");
+    assert.deepEqual(sentTo(app, threadId), ["Ответ на твой вопрос: да", "И ещё мелочь"]);
+  });
+
+  test("crew sub done and stop remove a finished sub-agent's worktree through git when it is safe, report what was kept and why, and a sub-agent whose worktree is gone takes no more work", async () => {
+    const calls: { projectRoot: string; path: string; bases: string[] }[] = [];
+    const outcomes = new Map<string, Awaited<ReturnType<CloseWorktree>>>();
+    const closer: CloseWorktree = async (input) => {
+      calls.push(input);
+      return outcomes.get(input.path) ?? { removed: true };
+    };
+    app = makeApp({ overrides: { closeWorktree: closer } });
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const cli = async (command: string, body: object) => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/cli/${command}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": alpha, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return ((await response.json()) as { text?: string; error?: string }).text ?? "";
+    };
+    const done = await startSub(app, "alpha", { title: "Готовый", brief: "b" });
+    const path = app.fake.thread(done)!.worktreePath!;
+    const branch = app.store.sub(done)!.branch!;
+    assert.equal(app.store.sub(done)!.base, "main", "the base is kept with the sub-agent");
+    assert.equal(await cli("sub/done", { id: done }), `${done} marked done\nworktree kept: ${path}: its thread is still running in T3. Run crew sub done ${done} again once it has stopped.`);
+    assert.equal(calls.length, 0, "a running thread's worktree is not touched");
+    app.fake.reply(done, "Готово.");
+    assert.equal(await cli("sub/done", { id: done }), `${done} marked done\nworktree removed: ${path} (branch ${branch} kept)`);
+    assert.deepEqual(calls, [{ projectRoot: app.store.sub(done)!.project_root, path, bases: ["main", "main"] }]);
+    assert.ok(app.store.sub(done)!.worktree_removed_at);
+    assert.deepEqual(app.store.events("worktree-removed").map((event) => event.detail), [{ threadId: done, path, branch }]);
+    await assert.rejects(app.subs.send("alpha", done, "ещё одно", true), /is closed and its worktree was removed, so it cannot work again\. Start a fresh sub-agent/);
+    assert.deepEqual(sentTo(app, done), []);
+    assert.equal(await cli("sub/done", { id: done }), `${done} marked done`, "nothing more to remove");
+
+    const kept = await startSub(app, "alpha", { title: "Недоделанный", brief: "b" });
+    const keptPath = app.fake.thread(kept)!.worktreePath!;
+    outcomes.set(keptPath, { removed: false, reason: "2 commits not in main" });
+    app.fake.reply(kept, "Остановился.");
+    assert.equal(await cli("sub/stop", { id: kept }), `${kept} marked stopped\nworktree kept, nothing deleted: ${keptPath}: 2 commits not in main. Merge or drop that work first if it is not needed, then run crew sub stop ${kept} again to remove it.`);
+    assert.equal(app.store.sub(kept)!.worktree_removed_at, null);
+    assert.deepEqual(app.store.events("worktree-kept").map((event) => (event.detail as { reason: string }).reason).sort(), ["2 commits not in main", "still running"]);
+    assert.equal((await app.subs.send("alpha", kept, "доделай")).delivery, "delivered", "a kept worktree can still take work");
+
+    const plain = await startSub(app, "alpha", { title: "Без worktree", brief: "b", noWorktree: true });
+    app.fake.reply(plain, "Готово.");
+    assert.equal(await cli("sub/done", { id: plain }), `${plain} marked done`);
+    assert.equal(calls.length, 2);
   });
 
   test("show cuts long messages at 1500 characters", async () => {

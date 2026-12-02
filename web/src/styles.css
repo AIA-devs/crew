@@ -5081,6 +5081,52 @@ button.chat-sub-agenda:hover {
   line-height: 16px;
   color: var(--text2);
 }
+.att-audio {
+  align-items: flex-start;
+}
+.att-audio:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.att-audio .att-file-name {
+  color: inherit;
+  text-decoration: none;
+}
+.att-audio .att-file-name:hover {
+  text-decoration: underline;
+}
+.att-transcript {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text2);
+  text-decoration: none;
+}
+.att-transcript.is-done {
+  color: var(--accent);
+  font-weight: 600;
+}
+.att-transcript.is-done:hover {
+  text-decoration: underline;
+}
+.att-transcript.is-failed {
+  color: var(--red);
+}
+.att-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--text2) 35%, transparent);
+  border-top-color: var(--text2);
+  animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .att-spinner {
+    animation: none;
+  }
+}
 
 .drop-zone {
   position: absolute;

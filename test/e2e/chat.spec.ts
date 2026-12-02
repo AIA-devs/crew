@@ -623,8 +623,65 @@ test("his messages and answered cards carry ticks: ✓ once Crew has them, ✓�
   await expect(page.locator('[data-question="q-chat"] .tick')).toHaveCount(0);
 });
 
+test("a recording over 25 MB attaches and goes with the message; its chip shows the length, «Transcribing…», then a link to the transcript, or why there is none", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await open(page, "#/heartbit");
+  const memo = Buffer.alloc(26 * 1024 * 1024, 1);
+  await pick(page, [{ name: "Новая запись 12.m4a", mimeType: "audio/x-m4a", buffer: memo }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1, { timeout: 30_000 });
+  expect((await uploads(request)).map(({ name, mime, size }) => [name, mime, size])).toEqual([["Новая запись 12.m4a", "audio/x-m4a", memo.length]]);
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Разбери запись");
+  await input.press("Enter");
+  const frame = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Разбери запись" });
+  expect((frame.attachments as string[]).length).toBe(1);
+  const sentChip = page.locator(".row-me .bubble").last().locator(".att-audio");
+  await expect(sentChip).toHaveAttribute("data-transcript", "pending");
+  const chip = page.locator(`.att-audio[data-attachment="${await sentChip.getAttribute("data-attachment")}"]`);
+  await expect(chip.locator(".att-file-size")).toHaveText("47 min · 26 MB");
+  await expect(chip.locator(".att-transcript")).toHaveText("Transcribing…");
+  await expect(chip.locator(".att-file-name")).toHaveAttribute("href", /^\/files\/f[0-9a-f]{20}$/);
+  await shot(page, "desktop-light-recording-transcribing");
+  await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "done", words: 8912, text: "# Transcript of Новая запись 12.m4a\n\n[00:00] Speaker 1: Привет, это планёрка.\n" } });
+  const link = chip.locator(".att-transcript.is-done");
+  await expect(link).toHaveText("Transcript · 8,912 words");
+  const href = (await link.getAttribute("href"))!;
+  expect(href).toMatch(/^\/files\/f[0-9a-f]{20}$/);
+  expect(await (await request.get(href)).text()).toContain("[00:00] Speaker 1: Привет, это планёрка.");
+  await expect(chip).toHaveAttribute("data-transcript", "done");
+  await shot(page, "desktop-light-recording-transcript");
+
+  await pick(page, [{ name: "broken.m4a", mimeType: "audio/mp4", buffer: Buffer.from("not audio") }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+  await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "failed", error: "ElevenLabs refused the key, or its credits ran out." } });
+  const failed = page.locator(".row-me .bubble").last().locator(".att-audio");
+  await expect(failed).toHaveAttribute("data-transcript", "failed");
+  await expect(failed.locator(".att-transcript")).toHaveText("ElevenLabs refused the key, or its credits ran out.");
+  await expect(chip.locator(".att-transcript.is-done")).toBeVisible();
+});
+
 test.describe("on a touch phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("in the dark, a recording shows its length and then its transcript link", async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page);
+    await page.locator('[data-agent="heartbit"]').click();
+    await pick(page, [{ name: "Планёрка в понедельник с командой.m4a", mimeType: "audio/x-m4a", buffer: Buffer.alloc(2048, 1) }]);
+    await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+    const chip = page.locator(".row-me .bubble").last().locator(".att-audio");
+    await expect(chip.locator(".att-transcript")).toHaveText("Transcribing…");
+    await shot(page, "phone-dark-recording-transcribing");
+    await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "done", words: 1204 } });
+    await expect(chip.locator(".att-transcript")).toHaveText("Transcript · 1,204 words");
+    const box = (await chip.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await shot(page, "phone-dark-recording-transcript");
+  });
 
   test("in the dark, a chat opens at its unread line and a picture attaches and shows in the chat", async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: "dark" });

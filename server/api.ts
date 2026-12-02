@@ -265,7 +265,7 @@ export class Api {
         return { text: sleep ? `sleep on since ${deps.agents.stamp(new Date(sleep.since))}` : "sleep off", sleep };
       },
       "sub/send": async (agentId, body) => {
-        const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
+        const sent = await deps.subs.send(agentId, str(body.id), str(body.text), body.force === true);
         return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
       },
       "sub/list": (agentId) => {
@@ -280,13 +280,15 @@ export class Api {
         const shown = deps.subs.show(agentId, str(body.id), Number(body.messages ?? 6));
         return { text: shown.text, id: shown.sub.thread_id };
       },
-      "sub/done": (agentId, body) => {
+      "sub/done": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "done");
-        return { text: `${row.thread_id} marked done${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
+        const worktree = await deps.subs.closeWorktree(row);
+        return { text: [`${row.thread_id} marked done${row.linked ? " (Crew no longer follows it)" : ""}`, ...(worktree ? [worktree] : [])].join("\n"), id: row.thread_id };
       },
-      "sub/stop": (agentId, body) => {
+      "sub/stop": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "stopped");
-        return { text: `${row.thread_id} marked stopped${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
+        const worktree = await deps.subs.closeWorktree(row);
+        return { text: [`${row.thread_id} marked stopped${row.linked ? " (Crew no longer follows it)" : ""}`, ...(worktree ? [worktree] : [])].join("\n"), id: row.thread_id };
       },
       model: (agentId, body) => {
         const slug = deps.agents.setModel(agentId, str(body.model));

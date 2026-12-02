@@ -1,11 +1,15 @@
 import { strict as assert } from "node:assert";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { cachedSpeech, cachePath } from "../server/voice/cache.ts";
 import { readElevenLabsKey } from "../server/voice/key.ts";
 import { normalizeLanguage } from "../server/voice/language.ts";
+import { elevenLabsTranscribeFile } from "../server/voice/longform.ts";
 import { createVoiceProvider, fillerPhrase, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
 
 const homes: string[] = [];
@@ -346,6 +350,81 @@ describe("ElevenLabs provider", () => {
     assert.equal(file.type, "audio/wav");
     assert.equal(file.name, "speech.wav");
     assert.equal(Buffer.from(await file.arrayBuffer()).toString("latin1"), "RIFF0000WAVE");
+  });
+
+  test("transcribeFile streams a recording from disk as one multipart upload asking for speakers and word times, retries once when busy, and reads words and speakers", async () => {
+    type Seen = { key: unknown; declared: number; received: number; form: FormData };
+    const seen: Seen[] = [];
+    const replies: [number, unknown][] = [];
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", async () => {
+        const raw = Buffer.concat(chunks);
+        const form = await new Request("http://local/", { method: "POST", headers: { "content-type": String(req.headers["content-type"]) }, body: raw }).formData();
+        seen.push({ key: req.headers["xi-api-key"], declared: Number(req.headers["content-length"]), received: raw.length, form });
+        const [status, reply] = replies.shift() ?? [500, { detail: "no scripted reply" }];
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(reply));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const home = tempHome();
+    const path = join(home, "Новая запись.m4a");
+    const audio = randomBytes(3 * 1024 * 1024 + 7);
+    writeFileSync(path, audio);
+    const answer = {
+      language_code: "rus",
+      audio_duration_secs: 12.5,
+      text: "Привет. Да.",
+      words: [
+        { text: "Привет.", start: 0.1, end: 0.6, type: "word", speaker_id: "speaker_0", logprob: -0.1 },
+        { text: " ", start: 0.6, end: 0.7, type: "spacing", speaker_id: "speaker_0" },
+        { text: "Да.", start: 1, end: 1.2, type: "word", speaker_id: "speaker_1" },
+      ],
+    };
+    try {
+      replies.push([200, answer]);
+      const voice = createVoiceProvider({ ...config("elevenlabs"), api });
+      const heard = await voice.transcribeFile!(path, "audio/x-m4a");
+      assert.deepEqual(heard, {
+        text: "Привет. Да.",
+        language: "ru",
+        duration: 12.5,
+        words: [
+          { text: "Привет.", start: 0.1, end: 0.6, type: "word", speaker: "speaker_0" },
+          { text: " ", start: 0.6, end: 0.7, type: "spacing", speaker: "speaker_0" },
+          { text: "Да.", start: 1, end: 1.2, type: "word", speaker: "speaker_1" },
+        ],
+      });
+      const first = seen[0]!;
+      assert.equal(first.key, "test-key-123");
+      assert.equal(first.declared, first.received);
+      assert.equal(first.form.get("model_id"), "scribe_v3");
+      assert.equal(first.form.get("diarize"), "true");
+      assert.equal(first.form.get("timestamps_granularity"), "word");
+      assert.equal(first.form.get("tag_audio_events"), "false");
+      const file = first.form.get("file") as File;
+      assert.equal(file.name, "recording.m4a");
+      assert.equal(file.type, "audio/x-m4a");
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), audio);
+
+      replies.push([429, { detail: { status: "system_busy", message: "busy" } }], [200, answer]);
+      const retried = await elevenLabsTranscribeFile({ key: "k", model: "scribe_v3", path, mime: "audio/mp4", api, retryPauseMs: 5 });
+      assert.equal(retried.words.length, 3);
+      assert.equal(seen.length, 3);
+
+      replies.push([401, { detail: { status: "quota_exceeded", message: "This request exceeds your quota." } }]);
+      await assert.rejects(elevenLabsTranscribeFile({ key: "k", model: "scribe_v3", path, mime: "audio/mp4", api, retryPauseMs: 5 }), (error: Error & { status?: number }) => {
+        assert.equal(error.status, 401);
+        assert.match(error.message, /quota_exceeded: This request exceeds your quota/);
+        return true;
+      });
+      assert.equal(seen.length, 4, "a refused key is not retried");
+    } finally {
+      server.close();
+    }
   });
 });
 
