@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 export type Role = "andrei" | "agent" | "system";
-export type Kind = "text" | "question" | "call" | "notice";
+export type Kind = "text" | "question" | "call" | "notice" | "secret";
 
 export type Message = {
   id: number;
@@ -316,6 +316,18 @@ export class Store {
       .prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'question' AND json_extract(body_json, '$.status') = 'open' ORDER BY id")
       .all(agentId)
       .map((row) => this.toMessage(row));
+  }
+
+  pendingSecrets(): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE kind = 'secret' AND json_extract(body_json, '$.status') = 'pending' ORDER BY id")
+      .all()
+      .map((row) => this.toMessage(row));
+  }
+
+  pendingSecretCount(agentId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND kind = 'secret' AND json_extract(body_json, '$.status') = 'pending'").get(agentId);
+    return Number(row?.n ?? 0);
   }
 
   findCall(callId: string): Message | null {
@@ -669,6 +681,7 @@ export class Store {
       .prepare(
         `SELECT COUNT(*) AS n FROM messages WHERE agent_id = ? AND role = 'agent' AND id > ? AND (
            (kind = 'question' AND json_extract(body_json, '$.status') = 'open')
+           OR (kind = 'secret' AND json_extract(body_json, '$.status') = 'pending')
            OR (kind = 'call' AND json_extract(body_json, '$.status') IN ('ringing', 'missed'))
            OR (kind = 'text' AND json_extract(body_json, '$.via') = 'event'))`,
       )

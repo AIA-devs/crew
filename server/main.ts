@@ -12,6 +12,7 @@ import { Chat } from "./chat.ts";
 import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { createHttpServer, webBundle } from "./http.ts";
+import { Prompts } from "./prompts.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { Store } from "./store.ts";
@@ -56,6 +57,7 @@ export type App = {
   subs: Subagents;
   actions: Actions;
   supervisor: Supervisor;
+  prompts: Prompts;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
@@ -272,7 +274,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, wake: (how, at) => sleep.wake(how, at) });
+  const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
@@ -314,6 +317,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sleep: () => sleep.state(),
     setSleep: (on) => void sleep.set(on, null, "client", "always"),
     deviceRegistered: () => push?.scheduleBadge(),
+    answerSecret: (input) => prompts.answer(input),
     now: () => clock().getTime(),
   });
   const startedAt = clock().toISOString();
@@ -352,6 +356,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     subs,
     actions,
     supervisor,
+    prompts,
     watchdog,
     api,
     ws,

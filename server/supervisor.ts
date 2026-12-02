@@ -3,6 +3,7 @@ import type { Agents } from "./agents.ts";
 import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
+import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import type { Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
@@ -12,8 +13,10 @@ import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
+const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
+const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 
-export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean };
+export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean; waiting?: WaitingKind };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
 export type AgentView = {
@@ -74,6 +77,7 @@ export type SupervisorDeps = {
   wake?(how: string, at: string): void;
   subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void> };
   settler?: { kick(): Promise<void> };
+  prompts?: Prompts;
 };
 
 function yieldToIo(): Promise<void> {
@@ -323,6 +327,13 @@ export class Supervisor {
           await this.pollSub(sub);
         } catch (error) {
           note(error, sub.agent_id, sub.thread_id);
+        }
+      }
+      if (this.deps.prompts) {
+        try {
+          this.deps.prompts.poll();
+        } catch (error) {
+          note(error, null, null);
         }
       }
     }
@@ -739,6 +750,7 @@ export class Supervisor {
       branch: sub.branch,
       task: sub.task,
       ...(sub.linked ? { linked: true } : {}),
+      ...(this.deps.prompts?.subWaitingKind(sub.thread_id) ? { waiting: this.deps.prompts.subWaitingKind(sub.thread_id) } : {}),
     }));
   }
 
@@ -754,7 +766,7 @@ export class Supervisor {
       call = this.deps.calls().activeCall(agentId);
     } catch {}
     const missedUnseen = store.countCalls(agentId, "missed", row.read_message_id);
-    const blocked = this.blockedRequests(agentId);
+    const blocked = this.blockedRequests(agentId) + (this.deps.prompts?.attention(agentId) ?? 0);
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
     let activity: AgentActivity | null = null;
@@ -765,7 +777,7 @@ export class Supervisor {
         agentWorking = running || this.deps.agents.inflightFor(row.current_thread_id) > 0;
         if (running) {
           const item = this.deps.t3.latestTurnItem(latest.runId);
-          activity = { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
+          activity = item && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status) ? null : { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
         }
       } catch {}
     }

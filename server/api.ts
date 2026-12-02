@@ -551,6 +551,28 @@ export class Api {
         case "request":
           result = { requestId: fake.addRequest(threadOf(), str(body.kind) || "user_input", body.payload ?? { questions: ["Тестовый вопрос T3"] }) };
           break;
+        case "secret":
+          result = {
+            requestId: fake.requestSecret(threadOf(), {
+              label: str(body.label) || "Test API key",
+              reason: str(body.reason) || "For a test of the secret card.",
+              ...(body.url ? { url: str(body.url) } : {}),
+              ...(body.placeholder ? { placeholder: str(body.placeholder) } : {}),
+              ...(body.delivery === "file" ? { delivery: "file" as const } : {}),
+            }),
+          };
+          break;
+        case "prompt": {
+          const type = str(body.type);
+          if (type !== "approval_request" && type !== "user_input_request" && type !== "link_request") throw new UserError("type must be approval_request, user_input_request or link_request");
+          const payload = body.payload && typeof body.payload === "object" ? (body.payload as Record<string, unknown>) : {};
+          result = { itemId: fake.addPrompt(threadOf(), type, payload, { requestId: body.requestId ? str(body.requestId) : null }) };
+          break;
+        }
+        case "end-prompt":
+          fake.endPrompt(str(body.itemId), body.status === "saved" || body.status === "declined" ? body.status : "cancelled");
+          result = {};
+          break;
         case "fail":
           if ("start" in body) fake.failNextStart = body.start ? str(body.start) : null;
           if ("send" in body) fake.failNextSend = body.send ? str(body.send) : null;

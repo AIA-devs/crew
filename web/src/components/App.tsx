@@ -7,7 +7,7 @@ import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, view
 import { toast, useToasts } from "../toast.ts";
 import type { Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
-import { attentionOf, cls, plainText, splitBanner, t3Link, truncate } from "../util.ts";
+import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
 import { activityOf } from "./Activity.tsx";
 import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { ChatPane } from "./ChatPane.tsx";
@@ -206,20 +206,23 @@ export function App() {
         return;
       }
       if (!isNew || m.role !== "agent") return;
-      if (m.kind !== "text" && m.kind !== "question") return;
+      if (m.kind !== "text" && m.kind !== "question" && m.kind !== "secret") return;
       if (m.kind === "text" && m.body?.via === "call") return;
+      if (m.kind === "secret" && m.body?.status !== "pending") return;
       if (viewing(m.agentId) || !isLeader()) return;
       const name = nameOf(m.agentId);
       const title = m.kind === "question" ? `${name} · ${m.body?.urgent ? "Urgent question" : "Question"}` : name;
-      const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : plainText(String(m.body?.text ?? ""));
+      const body = m.kind === "question" ? `${m.body?.task ?? ""}: ${m.body?.question ?? ""}` : m.kind === "secret" ? secretSummary(m.body) : plainText(String(m.body?.text ?? ""));
       chime();
       notify({ title, body: truncate(body, 200), tag: `crew-${m.agentId}`, onClick: () => select(m.agentId) });
     });
     const offMissed = client.on("missedQuestions", (questions) => {
       const fresh = questions.filter((q) => !viewing(q.agentId));
       if (!fresh.length || !isLeader()) return;
-      const title = fresh.length === 1 ? `${nameOf(fresh[0].agentId)} · Question` : `New questions: ${fresh.length}`;
-      const body = fresh.map((q) => `${nameOf(q.agentId)}: ${q.body?.task ?? ""}`).join("\n");
+      const onlyQuestions = fresh.every((q) => q.kind === "question");
+      const one = fresh.length === 1 ? fresh[0] : null;
+      const title = one ? (one.kind === "secret" ? nameOf(one.agentId) : `${nameOf(one.agentId)} · Question`) : onlyQuestions ? `New questions: ${fresh.length}` : `Waiting for you: ${fresh.length}`;
+      const body = one?.kind === "secret" ? secretSummary(one.body) : fresh.map((q) => `${nameOf(q.agentId)}: ${q.kind === "secret" ? secretSummary(q.body) : (q.body?.task ?? "")}`).join("\n");
       chime();
       notify({ title, body: truncate(body, 200), tag: "crew-missed", onClick: () => select(fresh[0].agentId) });
     });
