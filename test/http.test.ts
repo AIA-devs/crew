@@ -48,6 +48,34 @@ describe("HTTP server", () => {
     assert.equal(JSON.parse((await get(port, "/healthz")).text).t3.dbReadable, false);
   });
 
+  test("the pre-tool hook answers Claude Code on loopback: a tool call before any spoken text in a call turn is refused, everything else passes", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const dir = join(app.cfg.claudeTranscripts, "-projects-alpha");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "session.jsonl");
+    const prompt = "[Andrei · call · Wed 2026-12-02 14:46]\nзапусти тесты";
+    writeFileSync(path, [{ type: "user", promptId: "p1", message: { role: "user", content: prompt } }, { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] } }].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    const hook = (threadId: string) =>
+      fetch(`http://127.0.0.1:${port}/hooks/pre-tool`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-crew-thread": threadId },
+        body: JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s", transcript_path: path, prompt_id: "p1", tool_use_id: "t1", tool_name: "Bash" }),
+      }).then(async (response) => ({ status: response.status, body: await response.json() }));
+    assert.deepEqual(await hook(alpha), { status: 200, body: {} }, "no call: allowed");
+    app.stub.start("alpha");
+    const refused = await hook(alpha);
+    assert.equal(refused.status, 200);
+    assert.equal(refused.body.hookSpecificOutput.permissionDecision, "deny");
+    assert.equal(refused.body.hookSpecificOutput.hookEventName, "PreToolUse");
+    assert.deepEqual(await hook("not-a-super-agent"), { status: 200, body: {} });
+    assert.equal(app.store.events("speak-first").length, 1);
+    assert.equal((await get(port, "/hooks/pre-tool")).status, 405);
+    const broken = await fetch(`http://127.0.0.1:${port}/hooks/pre-tool`, { method: "POST", body: "{not json" });
+    assert.deepEqual({ status: broken.status, body: await broken.json() }, { status: 200, body: {} }, "a request it cannot read never blocks");
+  });
+
   test("without a web build the root is a one-line text page", async () => {
     app = makeApp();
     const port = await app.listen();

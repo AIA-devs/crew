@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { JUST_LEFT_MS, type JustLeftMode, parseJustLeft } from "./push/policy.ts";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -26,6 +27,7 @@ export type Config = {
   t3Bin: string;
   t3Db: string;
   t3Mode: "real" | "fake";
+  claudeTranscripts: string;
   voiceMode: "elevenlabs" | "fake";
   voiceId: string;
   ttsModel: string;
@@ -64,6 +66,8 @@ export type Config = {
   apnsHost: string | null;
   iosBundleId: string;
   liveCards: boolean;
+  pushJustLeft: JustLeftMode;
+  pushJustLeftMs: number;
 };
 
 export function expandHome(path: string): string {
@@ -189,6 +193,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
+    claudeTranscripts: join(absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd()), "projects"),
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
     ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
@@ -227,6 +232,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apnsHost: env.CREW_APNS_HOST?.trim().replace(/\/+$/, "") || null,
     iosBundleId: env.CREW_IOS_BUNDLE_ID?.trim() || "dev.aiadevs.crew",
     liveCards: (env.CREW_LIVE_CARDS ?? "").trim().toLowerCase() !== "off",
+    pushJustLeft: parseJustLeft(env.CREW_PUSH_JUST_LEFT),
+    pushJustLeftMs: int(env.CREW_PUSH_JUST_LEFT_S, JUST_LEFT_MS / 1000) * 1000,
   };
 }
 

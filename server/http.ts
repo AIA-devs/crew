@@ -2,7 +2,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
-import { sendJson } from "./api.ts";
+import { readBody, sendJson } from "./api.ts";
 import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
 import { type FilePolicy, handleServerFile } from "./serverFiles.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
@@ -44,7 +44,22 @@ export type HttpDeps = {
   files?: Files;
   agentIds?(): string[];
   serverFiles?: FilePolicy | null;
+  preToolHook?(input: Record<string, unknown>, threadId: string): Promise<object>;
 };
+
+const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+async function preToolHook(deps: HttpDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!deps.preToolHook || !LOOPBACK.has(req.socket.remoteAddress ?? "")) return sendJson(res, 404, { ok: false, error: "not found" });
+  if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+  let decision: object = {};
+  try {
+    decision = await deps.preToolHook(await readBody(req), header(req.headers["x-crew-thread"])?.trim() ?? "");
+  } catch (error) {
+    deps.log("pre-tool-hook-error", { error: (error as Error).message });
+  }
+  sendJson(res, 200, decision);
+}
 
 const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain"]);
 export const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
@@ -268,6 +283,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     const path = url.pathname;
     const handle = async () => {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
+      if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
       if (path === "/api/notify") return deps.api.notify(req, res);
       if (path === "/api/devices") return deps.api.devices(req, res);
       if (path === "/api/push-test") return deps.api.pushTest(req, res);

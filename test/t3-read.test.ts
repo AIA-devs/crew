@@ -42,6 +42,8 @@ function build(): void {
   msg.run("m2", "t1", "r1", "assistant", 0, "2026-12-01T10:00:30.000Z", JSON.stringify({ text: "Смотрю память" }));
   msg.run("m3", "t1", "r1", "assistant", 0, "2026-12-01T10:00:59.000Z", JSON.stringify({ text: "Итоговый ответ" }));
   msg.run("m4", "t1", "r3", "assistant", 1, "2026-12-01T10:05:00.000Z", JSON.stringify({ text: "Пишу тесты" }));
+  msg.run("message:provider:claudeAgent:native-item:msg_01%3Athinking%3A1", "t1", "r1", "assistant", 0, "2026-12-01T10:00:59.500Z", JSON.stringify({ text: "I should check the memory first" }));
+  msg.run("message:provider:claudeAgent:native-item:msg_02%3Athinking%3A1", "t1", "r3", "assistant", 0, "2026-12-01T10:05:01.000Z", JSON.stringify({ text: "Thinking about the tests" }));
   const turn = db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?, ?, ?)");
   turn.run("pt1", "t1", 1, "completed", "2026-12-01T10:00:01.000Z", "2026-12-01T10:01:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 120000, maxTokens: 1000000 } }));
   turn.run("pt2", "t1", 2, "completed", "2026-12-01T10:02:01.000Z", "2026-12-01T10:03:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 130500, maxTokens: 1000000 } }));
@@ -136,12 +138,12 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.latestRun("none"), null);
   });
 
-  test("final assistant text ignores narration earlier in the run", () => {
+  test("final assistant text ignores narration earlier in the run and the thinking T3 keeps as assistant messages", () => {
     assert.equal(reader.finalAssistantText("r1"), "Итоговый ответ");
     assert.equal(reader.finalAssistantText("r2"), null);
   });
 
-  test("messages in order, filtered by run, limited to the latest", () => {
+  test("messages in order, filtered by run, limited to the latest, without thinking", () => {
     assert.deepEqual(reader.messages("t1").map((m) => m.id), ["m1", "m2", "m3", "m4"]);
     assert.deepEqual(reader.messages("t1", { limit: 2 }).map((m) => m.id), ["m3", "m4"]);
     assert.deepEqual(reader.messages("t1", { runId: "r1" }).map((m) => m.id), ["m1", "m2", "m3"]);
@@ -159,8 +161,8 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.firstContextTokens("none"), null);
   });
 
-  test("last activity, pending requests, background tasks, project lookup and interrupt reason", () => {
-    assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:00.000Z", text: "Пишу тесты" });
+  test("last activity (thinking counts: it shows the agent is alive), pending requests, background tasks, project lookup and interrupt reason", () => {
+    assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:01.000Z", text: "Thinking about the tests" });
     assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);
     assert.equal(reader.backgroundTasks("t1"), 3);
     assert.equal(reader.backgroundTasks("t2"), 0);
@@ -290,7 +292,7 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
         assert.ok(text && text.length > 0);
       }
       const narration = reader.messages(liveThread, { runId: runs[0]!.runId }).filter((m) => m.role === "assistant");
-      assert.ok(narration.length > 1);
+      assert.ok(narration.length >= 1);
       assert.equal(reader.finalAssistantText(runs[0]!.runId), narration.at(-1)!.text);
       const tokens = reader.contextTokens(liveThread);
       assert.ok(tokens && tokens.used > 0 && tokens.max > 0);

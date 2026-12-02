@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { LOOKING_PING_MS } from "../server/delivery.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, fixture, makeApp, type TestApp, waitFor, sentTo, unstamp, userMessages } from "./helpers.ts";
@@ -529,6 +530,22 @@ describe("WebSocket delivery guarantees", () => {
     client.send({ t: "call.text", agentId: "alpha", callId: "c-none", text: "куда", clientId: "t-4" });
     assert.equal((await client.find((f) => f.t === "ack" && f.clientId === "t-4")).error, "The call has ended.");
     assert.equal(app.stub.log.filter((line) => line.startsWith("typed")).length, 1);
+  });
+
+  test("every 10 s the server also pings the sockets whose presence is visible, so one late pong never makes a look stale", async () => {
+    const { port } = await start();
+    const looking = await connect(port);
+    const away = await connect(port);
+    const fresh = await connect(port);
+    looking.send({ t: "presence", visible: true, agentId: "alpha" });
+    away.send({ t: "presence", visible: false, agentId: "alpha", why: "hidden" });
+    await waitFor(() => app.hub.presences().length === 2);
+    assert.equal(LOOKING_PING_MS, 10_000);
+    assert.equal(app.ws.pingLooking(), 1);
+    await looking.find((f) => f.t === "ping");
+    await pause(100);
+    assert.equal(away.frames.some((f) => f.t === "ping"), false);
+    assert.equal(fresh.frames.some((f) => f.t === "ping"), false);
   });
 
   test("the server pings live sockets and terminates those silent for 60 s", async () => {

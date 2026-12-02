@@ -25,7 +25,7 @@ import {
   updatePayload,
 } from "./cards.ts";
 import { keyFileProblem } from "./keys.ts";
-import { type BadgeInput, badgePayload, badgeTotal, type ClientState, hushed, planFrame, plainText, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
+import { type BadgeInput, badgePayload, badgeTotal, bystanders, type ClientState, hushed, JUST_LEFT_MS, justLeft, planFrame, plainText, preview, type PushPlan, suppressors, withBadge } from "./policy.ts";
 
 export type PushSender = {
   send(request: ApnsRequest): Promise<ApnsResult>;
@@ -36,11 +36,12 @@ export type PushSender = {
 };
 
 export type PushDeps = {
-  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId" | "liveCards">;
+  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId" | "liveCards"> & Partial<Pick<Config, "pushJustLeft" | "pushJustLeftMs">>;
   store: Store;
   views(): AgentView[];
   agentName(agentId: string): string;
   clients(): Iterable<ClientState>;
+  leftAt?(): number | null;
   asleep?(): boolean;
   log(kind: string, agentId: string | null, detail: unknown): void;
   now?(): Date;
@@ -167,18 +168,29 @@ export class Push {
     if (!this.sender) return;
     let carded = false;
     for (const plan of plans) {
-      const by = suppressors(plan, this.deps.clients(), this.nowMs());
+      const clients = [...this.deps.clients()];
+      const now = this.nowMs();
+      const messageId = plan.type === "alert" ? plan.payload.messageId : null;
+      const by = suppressors(plan, clients, now);
       if (by.length > 0) {
-        this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose, messageId: plan.type === "alert" ? plan.payload.messageId : null, by });
+        this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose, messageId, by });
         continue;
       }
-      const quiet = this.asleep() ? hushed(plan) : plan;
+      const others = bystanders(plan, clients, now);
+      const left = justLeft(plan, clients, this.deps.leftAt?.() ?? null, now, this.deps.cfg.pushJustLeft ?? "quiet", this.deps.cfg.pushJustLeftMs ?? JUST_LEFT_MS);
+      if (left.mode === "hold") {
+        this.deps.log("push-suppressed", plan.agentId, { purpose: plan.purpose, messageId, by: [], leftAgoMs: left.agoMs, clients: others });
+        continue;
+      }
+      const note: Record<string, unknown> = plan.type === "alert" && plan.suppressible ? { clients: others } : {};
+      if (left.mode === "quiet") note.leftAgoMs = left.agoMs;
+      const quiet = this.asleep() || left.mode === "quiet" ? hushed(plan) : plan;
       if (this.cardsOn && quiet.type === "alert" && quiet.purpose === "question") {
-        this.cardQuestion(quiet, quiet !== plan);
+        this.cardQuestion(quiet, quiet !== plan, note);
         carded = true;
         continue;
       }
-      this.dispatch(quiet, quiet !== plan);
+      this.dispatch(quiet, quiet !== plan, undefined, note);
     }
     if (!carded && this.cardsOn && f?.t === "message" && f.message?.kind === "question") this.syncCards();
   }
@@ -262,7 +274,7 @@ export class Push {
     }
   }
 
-  private dispatch(plan: PushPlan, quiet = false, targets?: DeviceRow[]): void {
+  private dispatch(plan: PushPlan, quiet = false, targets?: DeviceRow[], note: Record<string, unknown> = {}): void {
     const bundleId = this.deps.cfg.iosBundleId;
     if (plan.type === "voip") {
       for (const device of this.devices()) {
@@ -290,6 +302,7 @@ export class Push {
       const detail: Record<string, unknown> = { purpose: plan.purpose, badge, messageId: plan.payload.messageId };
       if (plan.payload.callId) detail.callId = plan.payload.callId;
       if (quiet) detail.quiet = true;
+      Object.assign(detail, note);
       this.track(
         this.deliver(device, "apns", device.apnsToken, plan.agentId, detail, {
           token: device.apnsToken,
@@ -393,13 +406,13 @@ export class Push {
     for (const env of ENVS) this.cardOp(env, () => this.refreshCard(env, "change"));
   }
 
-  private cardQuestion(plan: AlertPlan, quiet: boolean): void {
+  private cardQuestion(plan: AlertPlan, quiet: boolean, note: Record<string, unknown> = {}): void {
     const devices = this.devices();
     const cards = devices.filter((device) => this.cardSkipReason(device) === null);
-    this.dispatch(plan, quiet, devices.filter((device) => !cards.includes(device)));
+    this.dispatch(plan, quiet, devices.filter((device) => !cards.includes(device)), note);
     for (const env of ENVS) {
       const group = cards.filter((device) => device.env === env);
-      if (group.length > 0) this.cardOp(env, () => this.questionCard(env, plan, quiet, group));
+      if (group.length > 0) this.cardOp(env, () => this.questionCard(env, plan, quiet, group, note));
       else this.cardOp(env, () => this.refreshCard(env, "change"));
     }
   }
@@ -430,20 +443,21 @@ export class Push {
     return planCard({ active: active ? { lastStartAt: Date.parse(active.lastStartAt), content: active.content } : null, deck, now: this.nowMs(), trigger });
   }
 
-  private async questionCard(env: DeviceEnv, plan: AlertPlan, quiet: boolean, devices: DeviceRow[]): Promise<void> {
+  private async questionCard(env: DeviceEnv, plan: AlertPlan, quiet: boolean, devices: DeviceRow[], note: Record<string, unknown> = {}): Promise<void> {
     const active = this.activeCard(env);
     const deck = this.deck();
     const decision = this.plan(active, deck, "question");
     const alert = cardAlert(plan.payload.aps.alert.title, plan.payload.aps.alert.body, !quiet);
     const detail: Record<string, unknown> = { messageId: plan.payload.messageId };
     if (quiet) detail.quiet = true;
+    Object.assign(detail, note);
     let missed: DeviceRow[] = [];
     if (decision.kind === "update" && active) {
       const shown = await this.updateCard(env, active, deck, alert, plan.agentId, detail);
       missed = shown ? devices.filter((device) => !active.devices.includes(device.deviceId)) : devices;
     } else if (decision.kind === "start") missed = await this.startCard(env, devices, deck, alert, active, plan.agentId, detail);
     else if (decision.kind === "end" && active) await this.endCard(env, active);
-    if (missed.length > 0 && !this.stopped) this.dispatch(plan, quiet, missed);
+    if (missed.length > 0 && !this.stopped) this.dispatch(plan, quiet, missed, note);
   }
 
   private async refreshCard(env: DeviceEnv, trigger: "change" | "age"): Promise<void> {

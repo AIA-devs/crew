@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
-import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader } from "../server/protocol.ts";
+import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader, stripControl } from "../server/protocol.ts";
 import { repositoryNow } from "../server/repo.ts";
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
@@ -119,11 +119,26 @@ describe("protocol helpers", () => {
     assert.equal(stampHeader("[Crew · keepalive]\nx", stamp), "[Crew · keepalive]\nx");
   });
 
-  test("the topic line is stripped and returned", () => {
+  test("the topic line is stripped and returned, wherever it stands, and no other control line is left in the text", () => {
     assert.deepEqual(parseTopic("[[topic: mailing-v2]]\nГотово."), { topic: "mailing-v2", text: "Готово." });
     assert.deepEqual(parseTopic("  [[topic:  general ]]  \n\n(silent)\n"), { topic: "general", text: "(silent)" });
     assert.deepEqual(parseTopic("Без темы"), { topic: null, text: "Без темы" });
-    assert.deepEqual(parseTopic("Текст\n[[topic: x]]"), { topic: null, text: "Текст\n[[topic: x]]" });
+    assert.deepEqual(parseTopic("[[template: none]]\n[[topic: general]]\nПривет."), { topic: "general", text: "Привет." });
+    assert.deepEqual(parseTopic("\n[[Template]]\n[[TOPIC:general]]\r\n[[note: x]]\n(silent)"), { topic: "general", text: "(silent)" });
+    assert.deepEqual(parseTopic("Текст\n[[topic: x]]"), { topic: "x", text: "Текст" });
+    assert.deepEqual(parseTopic("[[topic: a]]\nОдин\n[[topic: b]]\nДва"), { topic: "a", text: "Один\nДва" });
+    assert.deepEqual(parseTopic("[[ topic: a ]]\nОдин\n\n[[status: done]]\n\nДва\n[[ hangup ]]"), { topic: "a", text: "Один\n\nДва\n[[hangup]]" });
+    assert.deepEqual(parseTopic("[[topic: a]]\n> [[note: quoted]]"), { topic: "a", text: "> [[note: quoted]]" });
+    assert.deepEqual(parseTopic("[[topic: t]]\nПока!\n[[hangup]]"), { topic: "t", text: "Пока!\n[[hangup]]" });
+    assert.deepEqual(parseTopic("[[topic: t]]\nСсылка [[topic: x]] в строке и [[wiki]]."), { topic: "t", text: "Ссылка [[topic: x]] в строке и [[wiki]]." });
+    assert.deepEqual(parseTopic("[[topic: t]]\nCargo.toml:\n[[bin]]\n[[Страница]]\n[[Big Page]]"), { topic: "t", text: "Cargo.toml:\n[[bin]]\n[[Страница]]\n[[Big Page]]" });
+    const fenced = "Пример:\n```\n[[topic: x]]\n[[bin]]\n```\nВсё.";
+    assert.deepEqual(parseTopic(`[[topic: t]]\n${fenced}`), { topic: "t", text: fenced });
+  });
+
+  test("stripControl leaves no control line in a text and reports [[hangup]]", () => {
+    assert.deepEqual(stripControl("[[template: none]]\n[[topic: general]]\nДо связи.\n[[hangup]]"), { text: "До связи.", hangup: true });
+    assert.deepEqual(stripControl("[[template: none]]\nПривет."), { text: "Привет.", hangup: false });
   });
 
   test("quiet hours wrap around midnight in the configured zone", () => {
