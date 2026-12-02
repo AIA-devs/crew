@@ -7,7 +7,7 @@ struct ConnectionBanner: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.state.connection != .open {
+            if model.serverURL != nil && model.state.connection != .open {
                 bar(text: model.state.connection == .offline ? "No connection — is Tailscale on?" : "Connecting…", tint: Color(uiColor: .secondaryLabel), spinner: model.state.connection == .connecting)
             }
             if let banner = model.state.banner {

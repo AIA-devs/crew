@@ -12,7 +12,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("wss://host:port/ws", text: $urlText)
+                    TextField("wss://my-server.my-tailnet.ts.net:8443/ws", text: $urlText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -22,14 +22,10 @@ struct SettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(Color.red)
                     }
-                    Button("Use default") {
-                        urlText = model.defaultURL.absoluteString
-                        invalid = false
-                    }
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("Crew is reached over Tailscale. Keep Tailscale on.")
+                    Text("The address of your own Crew server, reached over Tailscale: wss://<server>.<tailnet>.ts.net:8443/ws. Keep Tailscale on.")
                 }
                 Section("Calls") {
                     SpeechSpeedControl()
@@ -58,7 +54,7 @@ struct SettingsView: View {
                 }
             }
             .onAppear {
-                urlText = model.serverURL.absoluteString
+                urlText = model.serverURL?.absoluteString ?? ""
             }
         }
     }

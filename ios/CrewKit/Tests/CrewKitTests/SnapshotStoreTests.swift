@@ -56,24 +56,27 @@ final class SnapshotStoreTests: XCTestCase {
     func testNothingToLoadOrSaveIsSafe() throws {
         let store = SnapshotStore(directory: directory)
         XCTAssertNil(store.load())
+        XCTAssertNil(store.lastServer())
         try store.save(CrewState())
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: store.url)
         XCTAssertNil(store.load())
+        XCTAssertNil(store.lastServer())
         try store.save(try liveState())
         XCTAssertNotNil(store.load())
         store.clear()
         XCTAssertNil(store.load())
     }
 
-    func testOtherVersionIsIgnored() throws {
-        var cache = CachedCrew(state: try liveState())
+    func testOtherVersionIsIgnoredButItsServerIsKept() throws {
+        var cache = CachedCrew(state: try liveState(), server: "wss://crew.example.ts.net:8443/ws")
         cache.version = 99
         let store = SnapshotStore(directory: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try SnapshotStore.encode(cache).write(to: store.url)
         XCTAssertNil(store.load())
+        XCTAssertEqual(store.lastServer(), "wss://crew.example.ts.net:8443/ws")
     }
 
     func testConnectionShowsTheCacheUntilTheServerSnapshot() async throws {
