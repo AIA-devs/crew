@@ -807,7 +807,7 @@ export class Agents {
     if (previous) {
       try {
         const thread = this.deps.t3.thread(previous);
-        if (thread && !thread.archivedAt && !thread.deletedAt) archive = [CREW_MESSAGES.archivePrevious(previous)];
+        if (thread && !thread.archivedAt && !thread.deletedAt && !this.threadBusy(previous)) archive = [CREW_MESSAGES.archivePrevious(previous)];
       } catch {
         archive = [];
       }

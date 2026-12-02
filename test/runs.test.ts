@@ -225,6 +225,7 @@ describe("run handling", () => {
     assert.match(first, /Now handle this message in this same turn:\n\n\[Crew · call starting\]/);
     assert.match(first, /## What reached you since Andrei's last message\n\S+ \S+ 10:01 · sub-agent s1 «Сборка» ended a turn: сборка уже в TestFlight\n## /, "a report that came before the call reaches the new context");
     assert.deepEqual(app.fake.sentTo(alpha).at(-1), CREW_MESSAGES.callCheckpoint, "the old context, still warm, writes down what it knows");
+    assert.ok(!first.includes(CREW_MESSAGES.archivePrevious(alpha)), "the new context does not archive the old one while it writes; the old one archives itself");
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(settled, false, "the call waits while the new context loads");
     app.fake.reply(fresh, "(silent)");
@@ -250,6 +251,7 @@ describe("run handling", () => {
     app.fake.reply(app.store.agent("alpha")!.current_thread_id!, "(silent)");
     assert.equal(await prepared, "fresh");
     assert.equal(app.fake.sentTo(alpha).length, sent, "nothing is sent to a cold context");
+    assert.ok(app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!.includes(CREW_MESSAGES.archivePrevious(alpha)), "the new context archives the idle old one");
     assert.equal(app.store.events("checkpoint").length, 0);
     assert.equal((app.store.events("context-dropped")[0]!.detail as { checkpoint: boolean }).checkpoint, false);
   });
