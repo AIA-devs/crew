@@ -113,8 +113,8 @@ export class RealT3 implements T3 {
     return this.reader.interruptReason(runId);
   }
 
-  runUserText(runId: string): string | null {
-    return this.reader.runUserText(runId);
+  runUserMessage(runId: string): { text: string; createdBy: string | null } | null {
+    return this.reader.runUserMessage(runId);
   }
 
   runActivity(runId: string): { at: string; text: string } | null {

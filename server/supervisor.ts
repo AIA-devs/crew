@@ -16,6 +16,7 @@ import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
+const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
 const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 
@@ -389,7 +390,7 @@ export class Supervisor {
   }
 
   isCompact(run: T3Run): boolean {
-    if ((this.deps.t3.runUserText(run.runId) ?? "").trim() === COMPACT_TEXT) return true;
+    if ((this.deps.t3.runUserMessage(run.runId)?.text ?? "").trim() === COMPACT_TEXT) return true;
     return run.status === "interrupted" && (this.deps.t3.interruptReason(run.runId) ?? "").startsWith("Skipped compaction");
   }
 
@@ -456,8 +457,13 @@ export class Supervisor {
       if (store.send(run.runId) || store.isProcessed(run.runId) || store.isProcessed(key)) continue;
       if (this.deps.agents.deliveryPending(threadId)) return;
       store.markProcessed(key, threadId);
-      const text = (this.deps.t3.runUserText(run.runId) ?? "").trim();
+      const user = this.deps.t3.runUserMessage(run.runId);
+      const text = (user?.text ?? "").trim();
       if (!text || text === COMPACT_TEXT || CREW_HEADER.test(text)) continue;
+      if (user?.createdBy === "agent" || HARNESS_TAG.test(text)) {
+        store.addEvent("t3-injected", agentId, { threadId, runId: run.runId, createdBy: user?.createdBy ?? null, text: text.slice(0, 200) });
+        continue;
+      }
       try {
         this.deps.wake?.("direct", run.requestedAt);
       } catch {}
