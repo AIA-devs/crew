@@ -8,6 +8,7 @@ import { type ContextDecision, type ContextInput, decideContext } from "./contex
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
+import { repositoryNow } from "./repo.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
@@ -44,6 +45,8 @@ export const INDEX_TEMPLATE = [
   "# Index",
   "",
   "## Standing rules",
+  "",
+  "## Facts",
   "",
   "## Open tasks",
   "",
@@ -820,6 +823,8 @@ export class Agents {
       "## index.md, as it is now",
       index,
       ...migration,
+      "## Your repository now",
+      repositoryNow(agent.projectRoot),
       "## Sub-agents now",
       newest(subs, "(none)", CREW_MESSAGES.moreSubs),
       `## Open questions to ${ownerName()}`,
