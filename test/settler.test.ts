@@ -3,6 +3,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, describe, test } from "node:test";
 import { BACKGROUND_CAP_MS, CALL_HOLD_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
+
+const TURN_HOLD_MS = 10 * 60_000;
 import { Store } from "../server/store.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, makeApp, tempDir, waitFor } from "./helpers.ts";
@@ -169,6 +171,31 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.equal(t3.thread(current)!.settled, "settled");
   });
 
+  test("an agent's current thread stays unsettled for the turn hold after each of its turns; its past thread and its sub-agents are settled at once", async () => {
+    const hold = 10 * 60_000;
+    settler = new Settler({ store, t3, clock: clock.now, turnHoldMs: hold });
+    store.ensureAgent("alpha", "Alpha");
+    const current = t3.createThread({ title: "Alpha · Crew" });
+    const past = t3.createThread({ title: "Alpha · Crew" });
+    store.updateAgent("alpha", { current_thread_id: current });
+    store.addAgentThread(past, "alpha", "first");
+    store.endAgentThread(past, "replaced");
+    const worker = sub("Worker");
+    for (const id of [current, past, worker]) await t3.send(id, "x");
+    for (const id of [current, past, worker]) t3.reply(id, "ok");
+    await settler.kick();
+    assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([past, worker]));
+    clock.advance(hold - 60_000);
+    await t3.send(current, "his next message");
+    t3.reply(current, "answer");
+    clock.advance(hold - 1000);
+    await settler.kick();
+    assert.equal(t3.settles.filter((s) => s.threadId === current).length, 0, "each turn starts the hold again");
+    clock.advance(1000);
+    await settler.kick();
+    assert.equal(t3.thread(current)!.settled, "settled");
+  });
+
   test("a refused settle is logged once and retried after the back-off", async () => {
     const id = sub("Refused");
     await t3.send(id, "x");
@@ -189,11 +216,10 @@ describe("Settler keeps Crew's T3 threads settled", () => {
 });
 
 describe("Crew's poll settles threads", () => {
-  test("during a call the caller's thread is never settled between utterances, so T3 keeps its Claude Code process; five minutes after the call it is", async () => {
+  test("during a call the caller's thread is never settled between utterances, so T3 keeps its Claude Code process; ten minutes after its last turn it is", async () => {
     const app = makeApp();
     try {
       const { alpha } = await boot(app);
-      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
       const before = app.fake.settles.length;
       const call = app.stub.start("alpha");
       for (let turn = 0; turn < 4; turn += 1) {
@@ -208,7 +234,9 @@ describe("Crew's poll settles threads", () => {
       await app.agents.kick("alpha");
       app.fake.reply(alpha, "[[topic: general]]\n(silent)");
       await app.supervisor.poll();
-      app.clock.advance(CALL_HOLD_MS - 1000);
+      app.clock.advance(CALL_HOLD_MS);
+      await app.supervisor.poll();
+      app.clock.advance(TURN_HOLD_MS - CALL_HOLD_MS - 1000);
       await app.supervisor.poll();
       assert.equal(app.fake.thread(alpha)!.settled, null);
       app.clock.advance(1000);
@@ -219,14 +247,25 @@ describe("Crew's poll settles threads", () => {
     }
   });
 
-  test("a super agent's finished turn is settled by the next poll", async () => {
+  test("a super agent's current thread stays unsettled for ten minutes after a turn, so his next message finds its Claude Code process; then a poll settles it, while a sub-agent's turn is settled at once", async () => {
     const app = makeApp();
     try {
       const { alpha } = await boot(app);
-      await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
+      const sub = (await (await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." })).started)!;
+      app.fake.reply(sub, "Готово.");
+      await app.supervisor.poll();
+      await waitFor(() => app.fake.thread(sub)!.settled === "settled");
+      await app.agents.kick("alpha");
+      app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+      app.clock.advance(5 * 60_000);
       await app.agents.sendToAgent("alpha", "[Andrei · text]\nещё", "andrei-text");
-      assert.equal(app.fake.thread(alpha)!.settled, null);
       app.fake.reply(alpha, "[[topic: general]]\nок");
+      await app.supervisor.poll();
+      app.clock.advance(TURN_HOLD_MS - 1000);
+      await app.supervisor.poll();
+      assert.equal(app.fake.thread(alpha)!.settled, null);
+      assert.equal(app.fake.settles.filter((s) => s.threadId === alpha).length, 0);
+      app.clock.advance(1000);
       await app.supervisor.poll();
       await waitFor(() => app.fake.thread(alpha)!.settled === "settled");
     } finally {

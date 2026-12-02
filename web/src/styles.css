@@ -33,6 +33,7 @@
   --accent-soft: #ececfc;
   --accent-text: #4747c2;
   --me: #e4e4fa;
+  --tick: #9a9ab0;
   --agent: #ffffff;
   --wait: #d98200;
   --wait-soft: #fdf2df;
@@ -80,6 +81,7 @@
   --accent-soft: #26264d;
   --accent-text: #a9a9ff;
   --me: #30305e;
+  --tick: #8888a6;
   --agent: #1f1f24;
   --wait: #f5a524;
   --wait-soft: #3a2a0e;
@@ -1543,6 +1545,51 @@ a {
 .meta-failed {
   color: var(--urgent) !important;
 }
+.tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 12px;
+  color: var(--tick);
+  transition: color 200ms var(--ease-standard);
+}
+.tick-read {
+  color: var(--accent);
+}
+.has-tick,
+.bubble .meta.has-tick {
+  display: flow-root;
+}
+.has-tick > .tick {
+  float: right;
+  margin: 5px -5px 0 6px;
+}
+.voice-text.has-tick > .tick {
+  margin-top: 3px;
+}
+.meta.has-tick > .tick {
+  margin-top: 2px;
+}
+.bubble > .tick.is-own-line {
+  display: flex;
+  margin: 4px -5px 0 auto;
+}
+.bubble.is-media {
+  position: relative;
+}
+.bubble > .tick.is-over {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  height: auto;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.38);
+  color: #fff;
+}
 .link-btn {
   color: var(--accent-text);
   font-weight: 600;
@@ -2023,6 +2070,11 @@ a {
   line-height: 16px;
   color: var(--text2);
 }
+.qcard-sending {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .qcard-failed {
   color: var(--urgent);
 }
@@ -2079,6 +2131,9 @@ a {
   flex: none;
   font-size: 12px;
   color: var(--text3);
+}
+.qcard-answer .tick {
+  margin-left: -5px;
 }
 .qans-note {
   margin: -6px 0 0;

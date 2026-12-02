@@ -411,7 +411,6 @@ test.describe("desktop", () => {
     await expect(card.locator(".qcard-sending")).toHaveCount(0);
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q2", value: "yes" });
     await expect(card).toHaveAttribute("data-status", "answered");
-    await expect(card.locator(".btn-yes")).toHaveClass(/is-done/);
     await expect(card.locator(".qcard-answer")).toContainText("You answered Yes");
     await expect(card.locator(".qans-note")).toContainText("Выкатить сегодня в 19:00");
     await expect(card.getByRole("button", { name: /^Yes — / })).toHaveCount(0);

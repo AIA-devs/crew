@@ -19,6 +19,7 @@ test("a message sent over a dead socket stays visible and is re-sent and acked a
   const bubble = page.locator("[data-pending]");
   await expect(bubble).toContainText("Проверка мёртвого сокета");
   await expect(bubble).toHaveAttribute("data-state", "sending");
+  await expect(bubble.locator(".tick")).toHaveAttribute("data-tick", "pending");
   await expect.poll(async () => (await ignoredFrames(request)).filter((f) => f.t === "send").length).toBe(1);
   const lost = (await ignoredFrames(request)).find((f) => f.t === "send");
   expect(typeof lost?.clientId).toBe("string");
@@ -43,6 +44,7 @@ test("without an ack for 45 s the bubble keeps the text with «not delivered · 
   await expect(bubble).toHaveAttribute("data-state", "failed");
   await expect(bubble).toContainText("Потерянное сообщение");
   await expect(bubble).toContainText("not delivered");
+  await expect(bubble.locator(".tick")).toHaveCount(0);
   await shot(page, "desktop-light-failed");
   await bubble.getByRole("button", { name: "Retry" }).click();
   const lost = (await ignoredFrames(request)).find((f) => f.t === "send");
@@ -73,6 +75,7 @@ test("a message typed offline survives a reload and is delivered once when the c
   await expect(page.locator(".conn")).not.toHaveAttribute("data-conn", "open");
   await say(page, "HeartBit", "Написал без связи");
   await expect(page.locator("[data-pending]")).toContainText("waiting for connection");
+  await expect(page.locator("[data-pending] .tick")).toHaveAttribute("data-tick", "pending");
   await page.reload();
   await expect(page.locator(".chat-placeholder")).toContainText("Connecting");
   const kept = await page.evaluate(() =>

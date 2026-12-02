@@ -1,14 +1,14 @@
 import { isReadError } from "./agents.ts";
 import { errorText } from "./errors.ts";
 import type { Store } from "./store.ts";
-import type { T3 } from "./t3/types.ts";
+import type { T3, T3Run } from "./t3/types.ts";
 
 export const SETTLE_RETRY_MS = 5 * 60_000;
 export const INTERRUPTED_GRACE_MS = 10 * 60_000;
 export const BACKGROUND_CAP_MS = 60 * 60_000;
 export const CALL_HOLD_MS = 5 * 60_000;
 
-export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean };
+export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean; turnHoldMs?: number };
 
 export class Settler {
   private readonly deps: SettlerDeps;
@@ -38,8 +38,8 @@ export class Settler {
     }
     if (thread.settled !== null) return null;
     const now = this.deps.clock().getTime();
-    if (this.callHold(threadId, now)) return null;
     const run = t3.latestRun(threadId);
+    if (this.hold(threadId, now, run)) return null;
     if (!run) return null;
     if (run.status === "failed" && thread.limitAutoResume) return null;
     if (run.status === "interrupted") {
@@ -56,12 +56,19 @@ export class Settler {
     return run.runId;
   }
 
-  private callHold(threadId: string, now: number): boolean {
-    const inCall = this.deps.inCall;
-    if (!inCall) return false;
+  private hold(threadId: string, now: number, run: T3Run | null): boolean {
     const { store } = this.deps;
     const agentId = store.agentForThread(threadId);
     if (!agentId || store.agent(agentId)?.current_thread_id !== threadId) return false;
+    if (this.callHold(agentId, now)) return true;
+    const turnHold = this.deps.turnHoldMs ?? 0;
+    if (!run || turnHold <= 0) return false;
+    return now - Date.parse(run.completedAt ?? run.requestedAt) < turnHold;
+  }
+
+  private callHold(agentId: string, now: number): boolean {
+    const inCall = this.deps.inCall;
+    if (!inCall) return false;
     if (inCall(agentId)) {
       this.callSeen.set(agentId, now);
       return true;

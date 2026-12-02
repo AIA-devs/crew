@@ -196,12 +196,27 @@ describe("run handling", () => {
     assert.equal(app.fake.selections.find((entry) => entry.message.includes("на фейбле"))?.modelSelection, null);
   });
 
-  test("a call to an agent with a large context starts a fresh one first and resolves when it is up; a small or busy one is kept", async () => {
+  test("a call keeps the agent's context whatever its size and sends it nothing before his words; a busy one is kept too", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    app.fake.setTokens(alpha, 50_000);
-    assert.equal(await app.agents.prepareCall("alpha", "call-1"), "kept");
+    app.fake.setTokens(alpha, 900_000);
+    app.fake.setCacheExpiry(alpha, new Date(app.clock.now().getTime() + 30 * 60_000).toISOString());
+    const sent = app.fake.sentTo(alpha).length;
+    const starts = app.fake.calls.filter((c) => c.kind === "start").length;
+    const call = app.stub.start("alpha");
+    assert.equal(await app.agents.prepareCall("alpha", call.id), "kept");
     assert.equal(app.store.agent("alpha")!.current_thread_id, alpha);
+    assert.equal(app.store.agent("alpha")!.stale, 0);
+    assert.equal(app.fake.sentTo(alpha).length, sent, "no call-start or checkpoint message");
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, starts, "no new context");
+    assert.deepEqual([app.store.events("context-dropped").length, app.store.events("call-fresh-context").length, app.store.events("checkpoint").length], [0, 0, 0]);
+    await app.actions.andreiText("alpha", "занят?");
+    assert.equal(await app.agents.prepareCall("alpha", "call-2"), "busy", "an agent in the middle of a turn is not interrupted");
+  });
+
+  test("a call to an agent whose context was already dropped starts the new one first, with the reports that came before the call, and resolves when it is up", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
     await app.actions.andreiText("alpha", "собери сборку");
     app.fake.reply(alpha, "[[topic: general]]\nсобираю");
     await app.supervisor.poll();
@@ -210,7 +225,7 @@ describe("run handling", () => {
     app.fake.reply(alpha, "[[topic: general]]\n(silent)");
     await app.supervisor.poll();
     app.clock.advance(60_000);
-    app.fake.setTokens(alpha, 120_000);
+    app.agents.dropContext("alpha", "cold and large, cache already expired");
     const call = app.stub.start("alpha");
     let settled = false;
     const prepared = app.agents.prepareCall("alpha", call.id, 5_000).then((result) => {
@@ -224,26 +239,19 @@ describe("run handling", () => {
     assert.match(first, /^\[Crew · new context/);
     assert.match(first, /Now handle this message in this same turn:\n\n\[Crew · call starting\]/);
     assert.match(first, /## What reached you since Andrei's last message\n\S+ \S+ 10:01 · sub-agent s1 «Сборка» ended a turn: сборка уже в TestFlight\n## /, "a report that came before the call reaches the new context");
-    assert.deepEqual(app.fake.sentTo(alpha).at(-1), CREW_MESSAGES.callCheckpoint, "the old context, still warm, writes down what it knows");
-    assert.ok(!first.includes(CREW_MESSAGES.archivePrevious(alpha)), "the new context does not archive the old one while it writes; the old one archives itself");
+    assert.ok(first.includes(CREW_MESSAGES.archivePrevious(alpha)), "the new context archives the idle old one");
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(settled, false, "the call waits while the new context loads");
     app.fake.reply(fresh, "(silent)");
-    assert.equal(await prepared, "fresh", "the call does not wait for the old context's checkpoint");
-    assert.equal(app.fake.latestRun(alpha)!.status, "running");
-    assert.equal(app.store.events("call-fresh-context").length, 1);
-    assert.deepEqual(app.store.events("checkpoint").map((event) => event.detail), [{ runId: app.fake.latestRun(alpha)!.runId, reason: "call start", threadId: alpha }]);
-    app.fake.reply(alpha, "(silent)");
-    await app.supervisor.poll();
-    await app.actions.andreiText("alpha", "занят?");
-    assert.equal(await app.agents.prepareCall("alpha", "call-2"), "busy", "an agent in the middle of a turn is not interrupted");
+    assert.equal(await prepared, "fresh");
+    assert.deepEqual(app.store.events("call-fresh-context").map((event) => event.detail), [{ from: alpha, to: fresh }]);
+    assert.equal(app.store.events("checkpoint").length, 0);
   });
 
-  test("a call stops waiting for the fresh context once it turns to his words, so the greeting never comes after its answer", async () => {
+  test("a call stops waiting for the new context once it turns to his words, so the greeting never comes after its answer", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
-    app.fake.setTokens(alpha, 120_000);
-    app.fake.setCacheExpiry(alpha, new Date(app.clock.now().getTime() + 30_000).toISOString());
+    app.agents.dropContext("alpha", "already dropped before the call");
     const call = app.stub.start("alpha");
     let settled = false;
     const prepared = app.agents.prepareCall("alpha", call.id, 5_000).then((result) => {
@@ -252,6 +260,7 @@ describe("run handling", () => {
     });
     for (let waited = 0; app.store.agent("alpha")!.current_thread_id === alpha && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
     const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
     const words = app.agents.sendToAgent("alpha", "[Andrei · call]\nАлло", "andrei-call", { callId: call.id });
     app.fake.reply(fresh, "(silent)");
     await app.supervisor.poll();
@@ -261,23 +270,6 @@ describe("run handling", () => {
     assert.equal(await prepared, "fresh");
     assert.equal(app.fake.latestRun(fresh)!.status, "running", "his words are still being answered");
     assert.match(app.fake.userMessages(fresh).at(-1)!, /Алло/);
-  });
-
-  test("a call to an agent whose large context is already cold starts a fresh one without a checkpoint", async () => {
-    app = makeApp();
-    const { alpha } = await boot(app);
-    app.fake.setTokens(alpha, 120_000);
-    app.fake.setCacheExpiry(alpha, new Date(app.clock.now().getTime() + 30_000).toISOString());
-    const sent = app.fake.sentTo(alpha).length;
-    const call = app.stub.start("alpha");
-    const prepared = app.agents.prepareCall("alpha", call.id, 5_000);
-    for (let waited = 0; app.store.agent("alpha")!.current_thread_id === alpha && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
-    app.fake.reply(app.store.agent("alpha")!.current_thread_id!, "(silent)");
-    assert.equal(await prepared, "fresh");
-    assert.equal(app.fake.sentTo(alpha).length, sent, "nothing is sent to a cold context");
-    assert.ok(app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!.includes(CREW_MESSAGES.archivePrevious(alpha)), "the new context archives the idle old one");
-    assert.equal(app.store.events("checkpoint").length, 0);
-    assert.equal((app.store.events("context-dropped")[0]!.detail as { checkpoint: boolean }).checkpoint, false);
   });
 
   test("a poll lets waiting requests in between agents instead of holding the server for the whole pass", async () => {
