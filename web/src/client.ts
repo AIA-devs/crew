@@ -1,5 +1,5 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import type { AgentView, Attachment, CallBody, CallView, ClientFrame, Message, Phase, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -13,6 +13,7 @@ export type Outgoing = {
   text: string;
   questionId: string | null;
   replyTo?: ReplyRef | null;
+  attachments?: Attachment[];
   createdAt: string;
   sentAt: number | null;
   ackedAt: number | null;
@@ -63,6 +64,13 @@ const STORAGE_PREFIX = "crew.outbox.";
 const RELOADED_KEY = "crew.reloadedFor";
 const STORAGE_MAX_BYTES = 2_000_000;
 const STORAGE_MAX_AGE = 7 * 86400000;
+const SECRET_TIMEOUT = 20000;
+
+export const SECRET_OFFLINE = "No connection to Crew. Try again when it is back.";
+export const SECRET_NO_ANSWER = "No answer from Crew. Check the card or T3.";
+export const SECRET_DROPPED = "The connection dropped. Check the card or T3.";
+
+type SecretWait = { resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 export function callFromBody(m: Message): CallView | null {
   const b = m.body as CallBody | null;
@@ -167,7 +175,7 @@ function settledBy(item: Outgoing, m: Message): boolean {
   if (item.questionId && m.kind === "question") return body.questionId === item.questionId && body.status === "answered";
   if (m.role !== "andrei" || m.kind !== "text") return false;
   if (item.kind === "voice" && !item.questionId) return body.via === "voice";
-  if (item.kind === "text") return body.via !== "voice" && typeof body.text === "string" && body.text.trim() === item.text.trim();
+  if (item.kind === "text") return body.via !== "voice" && typeof body.text === "string" && body.text.trim() === item.text.trim() && (body.attachments?.length ?? 0) === (item.attachments?.length ?? 0);
   return false;
 }
 
@@ -210,6 +218,7 @@ export class CrewClient {
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
+  private secretWaits = new Map<string, SecretWait>();
   private lastRx = 0;
   private started = false;
   private url: string;
@@ -283,6 +292,7 @@ export class CrewClient {
     } catch {
       void 0;
     }
+    this.failSecrets(SECRET_DROPPED);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.attempt = 0;
@@ -331,6 +341,7 @@ export class CrewClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.failSecrets(SECRET_DROPPED);
       this.set({ conn: this.attempt >= 2 ? "closed" : "connecting" });
       this.scheduleRetry();
     };
@@ -445,18 +456,20 @@ export class CrewClient {
     return { clientId: newClientId(), kind, agentId, text, questionId, createdAt: new Date().toISOString(), sentAt: null, ackedAt: null, failed: false, error: null };
   }
 
-  sendText(agentId: string, text: string, replyTo: ReplyRef | null = null): string {
-    const item = { ...this.makeItem("text", agentId, text, null), ...(replyTo ? { replyTo } : {}) };
-    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) } }, true);
+  sendText(agentId: string, text: string, replyTo: ReplyRef | null = null, attachments: Attachment[] = []): string {
+    const files = attachments.length > 0 ? { attachments: attachments.map((a) => a.id) } : {};
+    const item = { ...this.makeItem("text", agentId, text, null), ...(replyTo ? { replyTo } : {}), ...(attachments.length > 0 ? { attachments } : {}) };
+    this.add(item, { frame: { t: "send", agentId, text, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}), ...files } }, true);
     return item.clientId;
   }
 
-  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null, replyTo: ReplyRef | null = null): string {
+  sendVoice(agentId: string, mime: string, data: ArrayBuffer, questionId: string | null = null, replyTo: ReplyRef | null = null, attachments: Attachment[] = []): string {
     if (questionId) this.dropFailedAnswers(questionId);
-    const item = { ...this.makeItem("voice", agentId, "", questionId), ...(replyTo && !questionId ? { replyTo } : {}) };
+    const withFiles = !questionId && attachments.length > 0;
+    const item = { ...this.makeItem("voice", agentId, "", questionId), ...(replyTo && !questionId ? { replyTo } : {}), ...(withFiles ? { attachments } : {}) };
     const frame: ClientFrame = questionId
       ? { t: "voice.message", agentId, mime, clientId: item.clientId, questionId }
-      : { t: "voice.message", agentId, mime, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}) };
+      : { t: "voice.message", agentId, mime, clientId: item.clientId, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(withFiles ? { attachments: attachments.map((a) => a.id) } : {}) };
     this.add(item, { frame, binary: data }, true);
     return item.clientId;
   }
@@ -492,6 +505,30 @@ export class CrewClient {
     const frame = { ...payload.frame, clientId: fresh.clientId } as ClientFrame;
     this.patchItems(new Set([clientId]), () => null);
     this.add(fresh, { frame, binary: payload.binary }, true);
+  }
+
+  answerSecret(agentId: string, messageId: number, answer: "save" | "decline", secret = ""): Promise<void> {
+    if (!this.isOpen()) return Promise.reject(new Error(SECRET_OFFLINE));
+    const nonce = newClientId();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.settleSecret(nonce, SECRET_NO_ANSWER), SECRET_TIMEOUT);
+      this.secretWaits.set(nonce, { resolve, reject, timer });
+      const sent = this.rawSend(answer === "save" ? { t: "secret.answer", agentId, messageId, answer, secret, nonce } : { t: "secret.answer", agentId, messageId, answer, nonce });
+      if (!sent) this.settleSecret(nonce, SECRET_OFFLINE);
+    });
+  }
+
+  private settleSecret(nonce: string, error: string | null): void {
+    const wait = this.secretWaits.get(nonce);
+    if (!wait) return;
+    this.secretWaits.delete(nonce);
+    clearTimeout(wait.timer);
+    if (error === null) wait.resolve();
+    else wait.reject(new Error(error));
+  }
+
+  private failSecrets(error: string): void {
+    for (const nonce of [...this.secretWaits.keys()]) this.settleSecret(nonce, error);
   }
 
   setVoice(agentId: string, voiceId: string): boolean {
@@ -659,6 +696,9 @@ export class CrewClient {
       case "ack":
         if (typeof frame.clientId === "string") this.onAck(frame.clientId, frame.callId ?? null, typeof frame.error === "string" && frame.error ? frame.error : null);
         return;
+      case "secret.result":
+        if (typeof frame.nonce === "string") this.settleSecret(frame.nonce, frame.ok === true ? null : typeof frame.error === "string" && frame.error ? frame.error : "Not saved. Try again.");
+        return;
       case "ping":
         this.rawSend({ t: "pong" });
         return;
@@ -690,7 +730,7 @@ export class CrewClient {
     }
     this.emit("snapshot");
     if (wasReady) {
-      const missed = all.filter((m) => m.kind === "question" && m.role === "agent" && m.body?.status === "open" && !known.has(m.id));
+      const missed = all.filter((m) => m.role === "agent" && ((m.kind === "question" && m.body?.status === "open") || (m.kind === "secret" && m.body?.status === "pending")) && !known.has(m.id));
       if (missed.length) this.emit("missedQuestions", missed);
     }
   }

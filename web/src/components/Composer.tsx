@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { addFiles, clearDrafts, type Draft, draftsOf, draftsStatus, readyAttachments, removeDraft, retryDraft, setFileSink, sizeLabel, useDrafts } from "../attachments.ts";
 import { calls } from "../callSession.ts";
 import { duration } from "../time.ts";
 import { useNow } from "../useNow.ts";
 import { clearReply, useReply } from "../reply.ts";
-import type { ReplyRef } from "../types.ts";
+import { toast } from "../toast.ts";
+import type { Attachment, ReplyRef } from "../types.ts";
 import { cls } from "../util.ts";
 import { recorder, useRecorder } from "../voiceRecorder.ts";
-import { ArrowUpIcon, CloseIcon, MicIcon, PhoneIcon, ReplyIcon } from "./icons.tsx";
+import { ArrowUpIcon, CloseIcon, FileIcon, MicIcon, PaperclipIcon, PhoneIcon, RefreshIcon, ReplyIcon } from "./icons.tsx";
 
 const drafts = new Map<string, string>();
 let focusHandled = 0;
@@ -57,6 +59,43 @@ export function LevelBars({ active, count = BARS }: { active: boolean; count?: n
   );
 }
 
+const UPLOAD_FAILED = "Some attachments didn’t upload. Retry or remove them.";
+
+type Waiting = { kind: "text" } | { kind: "voice"; data: ArrayBuffer; mime: string; reply: ReplyRef | null };
+
+function DraftTile({ agentId, draft }: { agentId: string; draft: Draft }) {
+  const busy = draft.state === "preparing" || draft.state === "uploading";
+  const image = !!draft.preview && draft.mime.startsWith("image/");
+  return (
+    <div role="listitem" className={cls("att-draft", image ? "is-image" : "is-file", `is-${draft.state}`)} data-draft={draft.state} title={draft.error ? `${draft.name}: ${draft.error}` : draft.name}>
+      {image ? (
+        <img src={draft.preview!} alt={draft.name} draggable={false} />
+      ) : (
+        <span className="att-draft-file">
+          <FileIcon size={18} />
+          <span className="att-draft-text">
+            <span className="att-draft-name">{draft.name}</span>
+            <span className="att-draft-size">{draft.state === "failed" ? (draft.error ?? "Failed") : sizeLabel(draft.size)}</span>
+          </span>
+        </span>
+      )}
+      {busy && (
+        <span className="att-progress" role="progressbar" aria-label={`Uploading ${draft.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(draft.progress * 100)}>
+          <i style={{ transform: `scaleX(${Math.max(0.04, draft.progress)})` }} />
+        </span>
+      )}
+      {draft.state === "failed" && (
+        <button type="button" className="att-retry" onClick={() => retryDraft(agentId, draft.key)} aria-label={`Retry ${draft.name}`} title={draft.error ?? "Retry"}>
+          <RefreshIcon size={16} />
+        </button>
+      )}
+      <button type="button" className="att-remove" onClick={() => removeDraft(agentId, draft.key)} aria-label={`Remove ${draft.name}`} title="Remove">
+        <CloseIcon size={12} strokeWidth={2.4} />
+      </button>
+    </div>
+  );
+}
+
 export function Composer({
   agentId,
   agentName,
@@ -72,8 +111,8 @@ export function Composer({
   showCall: boolean;
   callDisabled: boolean;
   focusRequest: number;
-  onSend: (text: string, replyTo: ReplyRef | null) => void;
-  onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null) => void;
+  onSend: (text: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
+  onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
   onCall: (from: Element | null) => void;
 }) {
   const reply = useReply(agentId);
@@ -87,6 +126,12 @@ export function Composer({
   const mine = rec?.owner === owner ? rec : null;
   const voiceRef = useRef(onVoice);
   voiceRef.current = onVoice;
+  const picker = useRef<HTMLInputElement>(null);
+  const attached = useDrafts(agentId);
+  const status = draftsStatus(attached);
+  const [waiting, setWaiting] = useState<Waiting | null>(null);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
 
   const setText = (v: string) => {
     drafts.set(agentId, v);
@@ -105,6 +150,27 @@ export function Composer({
 
   useEffect(() => () => recorder.cancel(owner), [owner]);
 
+  useEffect(
+    () => () => {
+      const held = waitingRef.current;
+      if (held?.kind !== "voice") return;
+      const now = draftsOf(agentId);
+      voiceRef.current(held.data, held.mime, held.reply, readyAttachments(now));
+      clearReply(agentId);
+      for (const d of now) if (d.state === "ready") removeDraft(agentId, d.key);
+      if (now.some((d) => d.state !== "ready")) toast("The voice message went without the files still uploading");
+    },
+    [agentId]
+  );
+
+  useEffect(
+    () =>
+      setFileSink((files) => {
+        if (addFiles(agentId, files) > 0) ta.current?.focus();
+      }),
+    [agentId]
+  );
+
   useEffect(() => {
     if (reply) ta.current?.focus();
   }, [reply?.id]);
@@ -115,20 +181,62 @@ export function Composer({
     ta.current?.focus();
   }, [focusRequest]);
 
-  const send = () => {
+  const deliverText = () => {
     const t = text.trim();
-    if (!t) return;
-    onSend(t, reply);
+    const files = readyAttachments(attached);
+    if (!t && files.length === 0) return;
+    onSend(t, reply, files);
     clearReply(agentId);
+    clearDrafts(agentId);
     setText("");
     ta.current?.focus();
   };
 
+  const deliverVoice = (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null) => {
+    const now = draftsOf(agentId);
+    voiceRef.current(data, mime, replyTo, readyAttachments(now));
+    clearReply(agentId);
+    if (draftsStatus(now) === "failed") {
+      for (const d of now) if (d.state === "ready") removeDraft(agentId, d.key);
+      toast(UPLOAD_FAILED);
+    } else clearDrafts(agentId);
+  };
+
+  const send = () => {
+    if (waiting || (!text.trim() && attached.length === 0)) return;
+    if (status === "busy") {
+      setWaiting({ kind: "text" });
+      return;
+    }
+    if (status === "failed") {
+      toast(UPLOAD_FAILED);
+      return;
+    }
+    deliverText();
+  };
+
+  useEffect(() => {
+    if (!waiting || status === "busy") return;
+    setWaiting(null);
+    if (waiting.kind === "voice") {
+      deliverVoice(waiting.data, waiting.mime, waiting.reply);
+      return;
+    }
+    if (status === "failed") {
+      toast(UPLOAD_FAILED);
+      return;
+    }
+    deliverText();
+  }, [waiting, status]);
+
   const stopRec = async () => {
     const out = await recorder.stop(owner);
     if (!out) return;
-    voiceRef.current(out.data, out.mime, replyRef.current);
-    clearReply(agentId);
+    if (draftsStatus(draftsOf(agentId)) === "busy") {
+      setWaiting({ kind: "voice", data: out.data, mime: out.mime, reply: replyRef.current });
+      return;
+    }
+    deliverVoice(out.data, out.mime, replyRef.current);
   };
 
   const startRec = () => {
@@ -136,14 +244,28 @@ export function Composer({
   };
 
   const hasText = text.trim().length > 0;
+  const filesOnly = !hasText && attached.length > 0;
+  const canSend = hasText || filesOnly;
   const phone = !showCall;
+  const attachButton = (
+    <button
+      type="button"
+      className="round-btn attach-btn"
+      onClick={() => picker.current?.click()}
+      disabled={!!mine}
+      aria-label="Attach files"
+      title="Attach files"
+    >
+      <PaperclipIcon size={phone ? 22 : 20} strokeWidth={phone ? 2 : 1.8} />
+    </button>
+  );
 
   const micButton = (
     <button
       type="button"
       className={cls("round-btn", phone ? "mic-btn soft" : "mic-btn")}
       onClick={startRec}
-      disabled={!!session || !!mine}
+      disabled={!!session || !!mine || !!waiting}
       aria-label="Record a voice message"
       title="Record a voice message"
       tabIndex={hasText || mine ? -1 : 0}
@@ -152,15 +274,36 @@ export function Composer({
     </button>
   );
   const sendButton = (
-    <button type="button" className="round-btn send-btn" onClick={send} aria-label="Send" title="Send (Enter)" tabIndex={hasText && !mine ? 0 : -1}>
+    <button
+      type="button"
+      className={cls("round-btn send-btn", waiting && "is-waiting")}
+      onClick={send}
+      aria-label={waiting ? "Sending when the attachments are uploaded" : "Send"}
+      aria-busy={!!waiting}
+      title={waiting ? "Waiting for the upload" : "Send (Enter)"}
+      tabIndex={canSend && !mine ? 0 : -1}
+    >
       <ArrowUpIcon size={18} />
     </button>
   );
 
   return (
     <div className="composer-wrap">
-      <div className={cls("composer", mine && "is-recording", hasText && "has-text", phone && "composer-phone")} data-state={mine ? "rec" : hasText ? "text" : "empty"}>
-        <div className={cls("field", reply && "has-reply")}>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          const files = Array.from(e.currentTarget.files ?? []);
+          e.currentTarget.value = "";
+          if (addFiles(agentId, files) > 0) ta.current?.focus();
+        }}
+      />
+      <div className={cls("composer", mine && "is-recording", hasText && "has-text", filesOnly && "files-only", phone && "composer-phone")} data-state={mine ? "rec" : hasText ? "text" : filesOnly ? "files" : "empty"}>
+        <div className={cls("field", reply && "has-reply", attached.length > 0 && "has-attachments")}>
           {reply && (
             <div className="reply-bar" data-reply={reply.id}>
               <ReplyIcon size={18} className="reply-bar-icon" />
@@ -176,7 +319,15 @@ export function Composer({
               </button>
             </div>
           )}
+          {attached.length > 0 && (
+            <div className="attach-strip" role="list" aria-label="Attachments">
+              {attached.map((d) => (
+                <DraftTile key={d.key} agentId={agentId} draft={d} />
+              ))}
+            </div>
+          )}
           <div className="lay lay-empty" inert={!!mine}>
+            {attachButton}
             <textarea
               ref={ta}
               className="composer-input"

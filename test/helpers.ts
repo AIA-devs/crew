@@ -32,6 +32,8 @@ export function fixture(env: Record<string, string> = {}, agents?: AgentsArg): F
   ];
   writeFileSync(agentsFile, JSON.stringify(typeof agents === "function" ? agents(defaults) : (agents ?? defaults)));
   const cfg = loadConfig({
+    CREW_CONFIG_DIR: join(dir, "config"),
+    CREW_OWNER_NAME: "Andrei",
     CREW_HOME: home,
     CREW_HOST: "127.0.0.1",
     CREW_PORT: "0",
@@ -187,6 +189,17 @@ export class StubCalls implements CallLike {
     const call = this.calls.get(callId);
     return call ? { ...call } : null;
   }
+}
+
+export function png(width: number, height: number): Buffer {
+  const bytes = Buffer.alloc(33);
+  bytes.writeUInt32BE(0x89504e47, 0);
+  bytes.writeUInt32BE(0x0d0a1a0a, 4);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write("IHDR", 12, "latin1");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
 }
 
 export const fakeVoice: VoiceProvider = {

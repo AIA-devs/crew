@@ -11,6 +11,7 @@ export type SubView = {
   branch: string | null;
   task?: string | null;
   linked?: boolean;
+  waiting?: "secret" | "approval" | "question" | "link";
 };
 
 export type ActivityKind = "thinking" | "agents" | "web" | "memory" | "tools";
@@ -24,6 +25,7 @@ export type AgentView = {
   name: string;
   status: AgentStatus;
   unread: number;
+  readMessageId?: number;
   openQuestions: number;
   attention: number;
   contextTokens: number | null;
@@ -67,7 +69,9 @@ export type CallView = {
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
 
-export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+
+export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef; attachments?: Attachment[] };
 
 export type QuestionBody = {
   questionId: string;
@@ -93,13 +97,30 @@ export type CallBody = {
   transcript?: TranscriptLine[];
 };
 
-export type NoticeBody = { text: string };
+export type T3Request = { kind: "user_input" | "command" | "link" | string; link: string; requestId?: string };
+
+export type NoticeBody = { text: string; t3Request?: T3Request };
+
+export type SecretBody = {
+  requestId: string;
+  threadId: string;
+  label: string;
+  reason: string;
+  url?: string;
+  placeholder?: string;
+  delivery: "file" | "ref";
+  status: "pending" | "saved" | "declined" | "cancelled";
+  answeredAt?: string;
+  from: { kind: "agent" } | { kind: "sub-agent" | "linked"; title: string };
+  link: string;
+  text: string;
+};
 
 export type Message = {
   id: number;
   agentId: string;
   role: "andrei" | "agent" | "system";
-  kind: "text" | "question" | "call" | "notice";
+  kind: "text" | "question" | "call" | "notice" | "secret";
   body: any;
   createdAt: string;
   topic?: string | null;
@@ -121,13 +142,14 @@ export type ServerFrame =
   | { t: "call.moved"; callId: string }
   | { t: "banner"; level: "info" | "error"; text: string }
   | { t: "ack"; clientId: string; callId?: string; error?: string }
+  | { t: "secret.result"; nonce: string; messageId: number; ok: boolean; error?: string }
   | { t: "ping" }
   | { t: "version"; web: string };
 
 export type ClientFrame =
-  | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number }
+  | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
-  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number }
+  | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number; attachments?: string[] }
   | { t: "call.start"; agentId: string; clientId?: string }
   | { t: "call.text"; agentId: string; callId: string; text: string; clientId: string }
   | { t: "call.accept"; callId: string }
@@ -143,6 +165,7 @@ export type ClientFrame =
   | { t: "agent.voice"; agentId: string; voiceId: string }
   | { t: "presence"; visible: boolean; agentId: string | null }
   | { t: "settings.speechRate"; rate: number }
+  | { t: "secret.answer"; agentId: string; messageId: number; answer: "save" | "decline"; secret?: string; nonce: string }
   | { t: "agent.profile"; agentId: string; alias: string | null; persona: string | null }
   | { t: "agenda.done"; agentId: string; itemId: string }
   | { t: "agent.pin"; agentId: string; pinned: boolean }

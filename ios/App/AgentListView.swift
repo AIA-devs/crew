@@ -41,6 +41,25 @@ struct AgentListView: View {
                 model.calls.chatRequest = nil
             }
         }
+        .overlay {
+            if model.serverURL == nil {
+                ContentUnavailableView {
+                    Label("No server yet", systemImage: "server.rack")
+                } description: {
+                    Text("Enter the address of your Crew server.")
+                } actions: {
+                    Button("Open Settings") {
+                        showSettings = true
+                    }
+                }
+                .background(Palette.canvas.ignoresSafeArea())
+            }
+        }
+        .onAppear {
+            if model.serverURL == nil {
+                showSettings = true
+            }
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environment(model)

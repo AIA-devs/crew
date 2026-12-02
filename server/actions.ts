@@ -2,6 +2,8 @@ import type { Agents, SendResult } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
+import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList } from "./files.ts";
+import { isOwnerHeader, ownerHeader } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import type { CallView } from "./voice/call.ts";
@@ -25,7 +27,7 @@ export type CallControl = {
   typed?(callId: string, text: string): Promise<void>;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; callId?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
@@ -54,6 +56,7 @@ export function quoteText(text: string): string {
 
 export type ActionsDeps = {
   store: Store;
+  files: Files;
   chat: Chat;
   agents: Agents;
   voice: () => VoiceProvider;
@@ -64,12 +67,9 @@ export type ActionsDeps = {
   wake?(how: string): void;
 };
 
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
-
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;
-  const body = text.startsWith("[Andrei · call]") ? text : `[Andrei · call]\n${text}`;
-  return body.includes("(Live call.") ? body : `${body}\n${CALL_LINE}`;
+  return isOwnerHeader(text, "call") ? text : `${ownerHeader("call")}\n${text}`;
 }
 
 export class Actions {
@@ -93,9 +93,11 @@ export class Actions {
     if (!this.deps.agents.has(agentId)) return reject(INTAKE_ERRORS.unknownAgent);
     if (kind === "send") {
       const text = str(frame.text).trim();
-      if (!text) return reject(INTAKE_ERRORS.emptyMessage);
+      const files = this.deps.files.claim(agentId, frame.attachments);
+      if (!Array.isArray(files)) return reject(files.error);
+      if (!text && files.length === 0) return reject(INTAKE_ERRORS.emptyMessage);
       const replyTo = this.replyRef(agentId, frame.replyTo);
-      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiText(agentId, text, clientId, replyTo) };
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiText(agentId, text, clientId, replyTo, files) };
     }
     if (kind === "answer") {
       const questionId = str(frame.questionId);
@@ -110,7 +112,9 @@ export class Actions {
       const mime = str(frame.mime) || "audio/webm";
       const questionId = str(frame.questionId) || null;
       const replyTo = questionId ? null : this.replyRef(agentId, frame.replyTo);
-      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiVoice(agentId, bytes, mime, questionId, clientId, replyTo) };
+      const files = questionId ? [] : this.deps.files.claim(agentId, frame.attachments);
+      if (!Array.isArray(files)) return reject(files.error);
+      return { ack: this.frames.accept(clientId, kind, agentId), duplicate: false, callId: null, error: null, run: () => this.andreiVoice(agentId, bytes, mime, questionId, clientId, replyTo, files) };
     }
     if (kind === "call.start") {
       const calls = this.deps.calls();
@@ -150,7 +154,7 @@ export class Actions {
     const original = this.deps.store.message(id);
     if (!original || original.agentId !== agentId || original.kind !== "text") return null;
     if (original.role !== "andrei" && original.role !== "agent") return null;
-    const text = quoteText(String(original.body?.text ?? ""));
+    const text = quoteText(String(original.body?.text ?? "")) || (isAttachmentList(original.body?.attachments) ? attachmentLabel(original.body.attachments) : "");
     if (!text) return null;
     return { id, role: original.role, text, ...(original.body?.via === "voice" ? { via: "voice" as const } : {}) };
   }
@@ -160,39 +164,60 @@ export class Actions {
     const original = this.deps.store.message(reply.id);
     const when = original ? ` of ${this.deps.agents.stamp(new Date(original.createdAt))}` : "";
     const whose = reply.role === "agent" ? "your message" : reply.via === "voice" ? "his own voice message" : "his own message";
-    return `(he replies to ${whose}${when}: «${reply.text}»)\n`;
+    return `(he replies to ${whose}${when}: «${reply.text}»)`;
   }
 
-  async andreiText(agentId: string, text: string, clientId: string | null = null, replyTo: ReplyRef | null = null): Promise<{ message: Message; result: SendResult }> {
+  private agentText(header: string, reply: ReplyRef | null, files: AttachedFile[], text: string): string {
+    const lines = [this.replyLine(reply), attachmentLines(files).trimEnd(), text].filter(Boolean);
+    return `${header}\n${lines.join("\n")}`;
+  }
+
+  private postWithFiles(agentId: string, body: Record<string, unknown>, files: AttachedFile[]): Message {
+    const attachments = files.map(({ path: _path, ...attachment }) => attachment);
+    const message = this.deps.chat.post(agentId, "andrei", "text", attachments.length > 0 ? { ...body, attachments } : body);
+    this.deps.files.attach(files, message.id);
+    return message;
+  }
+
+  private payloadFor(message: Message, files: AttachedFile[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return { messageId: message.id, ...extra, ...(files.length > 0 ? { attachments: files } : {}) };
+  }
+
+  async andreiText(agentId: string, text: string, clientId: string | null = null, replyTo: ReplyRef | null = null, files: AttachedFile[] = []): Promise<{ message: Message; result: SendResult }> {
     this.requireAgent(agentId);
     const clean = (text ?? "").trim();
-    if (!clean) throw new UserError("empty message");
+    if (!clean && files.length === 0) throw new UserError("empty message");
     this.wake("text");
-    const message = this.deps.chat.post(agentId, "andrei", "text", { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) });
+    const message = this.postWithFiles(agentId, { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) }, files);
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const result = await this.deps.agents.sendToAgent(agentId, `[Andrei · text]\n${this.replyLine(replyTo)}${clean}`, "andrei-text", { payload: { messageId: message.id } });
+    const result = await this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("text"), replyTo, files, clean), "andrei-text", { payload: this.payloadFor(message, files) });
     return { message, result };
   }
 
-  async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null, replyTo: ReplyRef | null = null): Promise<Message | null> {
+  async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null, replyTo: ReplyRef | null = null, files: AttachedFile[] = []): Promise<Message | null> {
     this.requireAgent(agentId);
     this.wake("voice");
     this.deps.agents.noteAndrei(agentId);
     const tag = clientId ? { clientId } : {};
+    const unheard = async (notice: string): Promise<Message | null> => {
+      if (files.length === 0) {
+        this.deps.chat.post(agentId, "system", "notice", { text: notice, ...tag });
+        return null;
+      }
+      this.deps.chat.post(agentId, "system", "notice", { text: notice });
+      const { message } = await this.andreiText(agentId, "", clientId, replyTo, files);
+      return message;
+    };
     let heard: { text: string; language: string | null };
     try {
       heard = await this.deps.voice().transcribe(audio, mime);
     } catch (error) {
       this.deps.store.addEvent("transcribe-failed", agentId, { error: errorText(error) });
-      this.deps.chat.post(agentId, "system", "notice", { text: TEXT.voiceNotRecognized, ...tag });
-      return null;
+      return unheard(TEXT.voiceNotRecognized);
     }
     const text = heard.text.trim();
-    if (!text) {
-      this.deps.chat.post(agentId, "system", "notice", { text: TEXT.voiceSilent, ...tag });
-      return null;
-    }
+    if (!text) return unheard(TEXT.voiceSilent);
     if (questionId && this.deps.store.findQuestion(agentId, questionId)?.body.status === "open") {
       const answered = await this.answer(agentId, questionId, text, "voice", clientId);
       if (answered) return answered;
@@ -200,9 +225,9 @@ export class Actions {
     const body: Record<string, unknown> = { text, via: "voice", ...tag };
     if (heard.language) body.language = heard.language;
     if (replyTo) body.replyTo = replyTo;
-    const message = this.deps.chat.post(agentId, "andrei", "text", body);
+    const message = this.postWithFiles(agentId, body, files);
     this.markRead(agentId);
-    await this.deps.agents.sendToAgent(agentId, `[Andrei · voice message]\n${this.replyLine(replyTo)}${text}`, "andrei-voice", { payload: { messageId: message.id, language: heard.language } });
+    await this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("voice message"), replyTo, files, text), "andrei-voice", { payload: this.payloadFor(message, files, { language: heard.language }) });
     return message;
   }
 
@@ -222,7 +247,7 @@ export class Actions {
     const updated = this.deps.chat.update(question.id, { ...body, status: "answered", answer, answeredAt: this.deps.clock().toISOString(), closedBy: "card", ...(clientId ? { clientId } : {}) });
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const header = `[Andrei · answer · question ${body.questionId} · task «${body.task}»]`;
+    const header = ownerHeader(`answer · question ${body.questionId} · task «${body.task}»`);
     await this.deps.agents.sendToAgent(agentId, `${header}\n${answer}`, "answer", { payload: { questionId: body.questionId, via } });
     return updated;
   }
@@ -357,10 +382,10 @@ export class Actions {
           const reason = String(body.reason ?? "");
           this.deps.chat.update(message.id, { ...body, status: "missed", endedAt: body.endedAt ?? now });
           this.postMissedReason(agentId, reason);
-          this.deps.agents.queue(agentId, `[Andrei · missed the call]\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
+          this.deps.agents.queue(agentId, `${ownerHeader("missed the call")}\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
         } else {
           this.deps.chat.update(message.id, { ...body, status: "ended", endedAt: body.endedAt ?? now });
-          this.deps.agents.queue(agentId, "[Andrei · call ended]\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).", "call-control", { callId });
+          this.deps.agents.queue(agentId, `${ownerHeader("call ended")}\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).`, "call-control", { callId });
         }
         this.deps.store.addEvent("stale-call-closed", agentId, { callId, status: body.status });
         this.staleCalls.push({ at: this.deps.clock().getTime(), messageId: message.id });

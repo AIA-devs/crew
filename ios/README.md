@@ -1,6 +1,14 @@
 # Crew for iPhone
 
-Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (Russian): `docs/IPHONE-GUIDE-RU.md`.
+Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (Russian): `docs/IPHONE-GUIDE-RU.md`. Setting up the app and push for another owner: `README.md`, step 8.
+
+## Server address
+
+No server is built in: every owner runs their own Crew. On launch the app takes the address saved in Settings (`UserDefaults` key `crew.serverURL`), else the server its offline cache was saved for (`SnapshotStore.lastServer()`, read whatever the cache version; this keeps an install that used the old built-in address connected after the update, and saves that address), else none: then it does not connect, the agent list says "No server yet" with "Open Settings", the connection banner is hidden and Settings opens by itself. An address is `ws://` or `wss://` with a host (`ServerAddress.parse`); the iPhone needs `wss://` through `tailscale serve`, e.g. `wss://<server>.<tailnet>.ts.net:8443/ws`. Saving a new address clears the cache and reconnects.
+
+## Building your own
+
+The TestFlight build is signed by Andrei's team. To sign your own: your team in `project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `Config/Crew.xcconfig` (`CREW_BUNDLE_ID`), then `xcodegen` and build in Xcode; on the server set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your team.
 
 ## Layout
 
@@ -39,7 +47,8 @@ Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (R
   - `CrewConnection.swift` — actor over a `WebSocketTransport`: reconnects with backoff, answers `ping`, resends the outbox, replays `device.register` and `presence` on every connect, pairs `call.audio` headers with their binary frames; `setAPNsToken` puts the token into `device.register` (sent at once and on every connect); `waitForAck(clientId:timeout:)` returns when the server acks or rejects the frame, when it settles, or at the timeout; `diag` sends a `diag` frame; `suspend(timeout:)` sends `presence visible: false`, waits until the transport has written it (at most `timeout`), closes the socket and does not reconnect until `resume()`, which reconnects and replays `device.register` and the last `presence`; `setProfile(agentId:alias:persona:)`, `removeAgendaItem(agentId:itemId:)`, `setPinned(agentId:pinned:)` and `setSleep(_:)` send the section 17.2 frames (no `clientId`, no ack, nothing queued offline; they return `false` when the socket is closed; the confirmation is the server's `agent` or `sleep` frame).
   - `SocketLifecycle.swift` — when the app may close its socket in the background: `backgroundAction(callActive:ringing:handlingNotification:)` (keep it for a call, a ring or a notification action, otherwise close after presence) and the bookkeeping of the background phase, running notification actions and whether the socket is already parked.
   - `Push.swift` — the push payload (`agentId`, `questionId`, `callId`; `aps.thread-id` as a fallback for the agent), notification actions → intents (answer, send, open chat), the foreground banner rule, the token as lower-case hex.
-  - `Transport.swift` — `URLSessionWebSocketTransport` (default URL `wss://claude-box.tail44dc01.ts.net:8443/ws`).
+  - `Transport.swift` — `URLSessionWebSocketTransport` (no default URL).
+  - `ServerAddress.swift` — which server the app connects to: `parse` (a `ws`/`wss` URL with a host), `resolve(stored:cachedServer:)` (Settings first, then the cached server, then none), `unset` (the URL a connection holds while it has no server; it is never started).
   - `Tests/CrewKitTests/Fixtures/` — frames captured from a real Crew server in fake mode; `Scripts/capture-fixtures.mjs` captures them again. `snapshot-v17.json`, `agent-v17.json`, `sleep-on.json` and `sleep-off.json` are written by hand from ARCHITECTURE.md section 17 and the `deliveredUpTo` / `readUpTo` watermarks (not captured yet).
 
 ## Native design system

@@ -23,6 +23,17 @@ export const TEXT = {
   subActive: (title: string) => `Sub-agent “${title}” is active again`,
   linked: (title: string) => `Following “${title}”, started outside Crew`,
   linkedDone: (title: string) => `No longer following “${title}”`,
+  secretAsk: (label: string) => `Needs a secret: ${label}. Enter it on Crew’s web page, or in T3.`,
+  secretClosed: (label: string, status: string) => `Secret “${label}”: ${status === "saved" ? "saved securely" : status === "declined" ? "declined" : "request ended"}.`,
+  secretAlready: (status: string) => (status === "cancelled" ? "This secret request has ended." : "This secret request was already answered."),
+  secretNotFound: "This secret request wasn’t found.",
+  secretEmpty: "The secret is empty.",
+  secretTooLong: "The secret is too long.",
+  secretBusy: "An answer to this request is already on its way.",
+  secretUnsupported: "Crew can’t pass secrets to this T3. Answer it in T3.",
+  secretUnreachable: "Crew couldn’t reach T3. Try again, or answer it in T3.",
+  secretUnconfirmed: "T3 didn’t confirm the answer. Check the card in a moment, or T3.",
+  secretFailed: "T3 refused the answer. Try again, or answer it in T3.",
   blocked: (name: string, kind: string) => `${name} is waiting in T3: ${kind === "user_input" ? "a question" : kind === "command" ? "a command to approve" : "an action"}`,
   startOver: (name: string, tokens: number, budget: number) => `${name} started a new context at ${Math.round(tokens / 1000)}k tokens, above the ${Math.round(budget / 1000)}k budget.`,
   missedCall: (reason: string) => (reason ? `Missed call. Reason: ${reason}` : "Missed call."),
@@ -42,6 +53,10 @@ export const INTAKE_ERRORS = {
   noCalls: "Calls aren’t available right now.",
   noActiveCall: "The call has ended.",
   unknownVoice: "No such voice.",
+  noAttachment: "An attachment wasn’t found. Attach it again.",
+  tooManyAttachments: "At most 10 attachments per message.",
+  fileTooLarge: "The file is larger than 25 MB.",
+  fileEmpty: "The file is empty.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [

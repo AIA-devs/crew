@@ -16,6 +16,11 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("pointerdown", () => {
   document.documentElement.dataset.input = "pointer";
 }, true);
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, (e) => {
+    if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault();
+  });
+}
 client.start();
 watchInput();
 watchPaste();

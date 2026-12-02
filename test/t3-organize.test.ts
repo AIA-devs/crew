@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { WebSocketServer } from "ws";
 import { T3Cli } from "../server/t3/cli.ts";
-import { T3NotSentError, T3Organizer } from "../server/t3/organize.ts";
-import { tempDir } from "./helpers.ts";
+import { T3NotSentError, T3Organizer, T3RefusedError } from "../server/t3/organize.ts";
+import { tempDir, waitFor } from "./helpers.ts";
 
 const dir = tempDir();
 const log = join(dir, "calls.jsonl");
@@ -180,6 +180,34 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     assert.equal(organizer.healthy, true);
   });
 
+  test("images are stored through assets.persistChatAttachments on the same connection first, then the message carries T3's stored attachments; a refused store still sends the text", async () => {
+    let refuseStore = false;
+    answer = (request) => {
+      if (request.tag !== "assets.persistChatAttachments") return { _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: { sequence: 7 } } };
+      if (refuseStore) return { _tag: "Exit", requestId: request.id, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: "Attachment shot.png has an invalid image payload." } }] } };
+      const stored = request.payload.attachments.map((image: any, index: number) => ({ type: "image", id: `crew-t1-${index}`, name: image.name, mimeType: image.mimeType, sizeBytes: image.sizeBytes }));
+      return { _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: { attachments: stored } } };
+    };
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    const image = { type: "image" as const, name: "shot.png", mimeType: "image/png", sizeBytes: 3, dataUrl: "data:image/png;base64,AAAA" };
+    const sent = await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m1", text: "смотри", mode: { type: "queue_after_active" }, images: [image] });
+    assert.deepEqual(sent, { attached: 1 });
+    assert.deepEqual(
+      seen.map((entry) => entry.request.tag),
+      ["assets.persistChatAttachments", "orchestration.dispatchCommand"],
+    );
+    assert.deepEqual(seen[0]!.request.payload, { threadId: "crew:t1", messageId: "crew:m1", attachments: [image] });
+    assert.deepEqual(seen[1]!.request.payload.attachments, [{ type: "image", id: "crew-t1-0", name: "shot.png", mimeType: "image/png", sizeBytes: 3 }]);
+    assert.equal(seen[1]!.request.payload.text, "смотри");
+    seen = [];
+    refuseStore = true;
+    const refused = await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m2", text: "ещё", mode: { type: "queue_after_active" }, images: [image] });
+    assert.deepEqual(refused, { attached: 0, attachError: "Attachment shot.png has an invalid image payload." });
+    assert.deepEqual(seen[1]!.request.payload.attachments, []);
+    assert.equal(seen[1]!.request.payload.text, "ещё");
+    assert.equal(organizer.healthy, true);
+  });
+
   test("a transport failure marks the channel unhealthy until a command succeeds; a refusal by T3 does not", async () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile, timeoutMs: 300 });
     await warm(organizer);
@@ -215,6 +243,46 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
       settleDelayMs = 0;
       ticketHangs = false;
     }
+  });
+
+  test("a secret answer goes to secrets.answerRequest as T3's own card sends it, without waiting behind slow settles", async () => {
+    settleDelayMs = 1500;
+    try {
+      const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+      await organizer.settle("warm-up", "r");
+      const settles = [organizer.settle("a", "r"), organizer.settle("b", "r")];
+      const started = Date.now();
+      await organizer.answerSecret("mcp:abc", "turn-item:secret-request:mcp%3Aabc:apns", { type: "save", secret: "test-secret-123" });
+      assert.ok(Date.now() - started < 1000, `the answer took ${Date.now() - started} ms behind two slow settles`);
+      await Promise.all(settles);
+      await organizer.answerSecret("mcp:abc", "turn-item:secret-request:mcp%3Aabc:other", { type: "decline" });
+      const sent = seen.filter((s) => s.request.tag === "secrets.answerRequest").map((s) => s.request.payload);
+      assert.deepEqual(sent, [
+        { threadId: "mcp:abc", turnItemId: "turn-item:secret-request:mcp%3Aabc:apns", answer: { type: "save", secret: "test-secret-123" } },
+        { threadId: "mcp:abc", turnItemId: "turn-item:secret-request:mcp%3Aabc:other", answer: { type: "decline" } },
+      ]);
+    } finally {
+      settleDelayMs = 0;
+    }
+  });
+
+  test("warming up issues the session ahead of the answer, once, and the answer then reuses it", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    organizer.warm();
+    organizer.warm();
+    await waitFor(() => cliCalls().length === 1 && (organizer as unknown as { session: unknown }).session !== null, 20_000);
+    await organizer.answerSecret("t", "i", { type: "decline" });
+    assert.equal(cliCalls().length, 1);
+    assert.equal(seen.at(-1)!.bearer, "tok1");
+  });
+
+  test("T3's refusal of a secret answer comes back in T3's words, and an unknown one never echoes what T3 sent back", async () => {
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "SecretRequestError", reason: "already_answered" } }] } });
+    await assert.rejects(organizer.answerSecret("t", "i", { type: "save", secret: "test-secret-123" }), (error: Error) => error instanceof T3RefusedError && error.message === "secrets.answerRequest: This secret request was already answered.");
+    answer = () => ({ _tag: "Exit", requestId: "1", exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "SchemaError", message: 'Expected a string, actual "test-secret-123"' } }] } });
+    await assert.rejects(organizer.answerSecret("t", "i", { type: "save", secret: "test-secret-123" }), (error: Error) => error.message === "secrets.answerRequest: T3 refused the answer." && !error.message.includes("test-secret-123"));
+    assert.equal(organizer.healthy, true);
   });
 
   test("no answer times out instead of hanging Crew", async () => {

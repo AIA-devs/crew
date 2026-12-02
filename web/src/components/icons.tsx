@@ -55,6 +55,8 @@ export const PanelLeftIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2
 export const CheckIcon = stroke(["M20 6L9 17l-5-5"]);
 export const CloseIcon = stroke(["M18 6L6 18", "M6 6l12 12"]);
 export const ReplyIcon = stroke(["M9 17l-5-5 5-5", "M20 18v-2a4 4 0 0 0-4-4H4"]);
+export const PaperclipIcon = stroke(["M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"]);
+export const FileIcon = stroke(["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6"]);
 export const AlertIcon = stroke(["M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z", "M12 9v4", "M12 17h.01"]);
 export const MinimizeIcon = stroke(["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M3 21l7-7"]);
 export const MaximizeIcon = stroke(["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"]);
@@ -66,6 +68,7 @@ export const SettingsIcon = stroke(["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3
 export const RefreshIcon = stroke(["M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5"]);
 export const SunIcon = stroke(["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2", "M12 20v2", "M4.93 4.93l1.41 1.41", "M17.66 17.66l1.41 1.41", "M2 12h2", "M20 12h2", "M6.34 17.66l-1.41 1.41", "M19.07 4.93l-1.41 1.41"]);
 export const MoonIcon = stroke(["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"]);
+export const LockIcon = stroke(["M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4"]);
 export const MonitorIcon = stroke(["M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z", "M8 21h8", "M12 17v4"]);
 export const HangupIcon = filled([
   "M2.6 14.6c-.85-.85-.8-2.25.13-3.02C5.2 9.5 8.5 8.3 12 8.3s6.8 1.2 9.27 3.28c.93.77.98 2.17.13 3.02l-1.25 1.25c-.68.68-1.76.76-2.53.18l-1.62-1.2a1.9 1.9 0 0 1-.77-1.53v-1.55a10.6 10.6 0 0 0-6.46 0v1.55c0 .6-.29 1.17-.77 1.53l-1.62 1.2c-.77.58-1.85.5-2.53-.18z"
@@ -73,3 +76,10 @@ export const HangupIcon = filled([
 export const PhoneFillIcon = filled([
   "M20.5 15.9l-3.3-.4a1.9 1.9 0 0 0-1.6.55l-2.1 2.1a15.4 15.4 0 0 1-6.6-6.6l2.1-2.1a1.9 1.9 0 0 0 .55-1.6L9.1 4.5A1.9 1.9 0 0 0 7.2 2.8H4.9c-1.1 0-2 .9-1.9 2A17.3 17.3 0 0 0 19.2 21c1.1.07 2-.82 2-1.9v-2.3a1.9 1.9 0 0 0-1.7-1.9z"
 ]);
+export const BulbIcon = stroke(["M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5", "M9 18h6", "M10 22h4"]);
+export const UsersIcon = stroke(["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"]);
+export const GlobeIcon = stroke(["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20", "M2 12h20"]);
+export const NotebookIcon = stroke(["M12 7v14", "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"]);
+export const TerminalIcon = stroke(["M4 17l6-6-6-6", "M12 19h8"]);
+export const PinIcon = stroke(["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"]);
+export const PinOffIcon = stroke(["M12 17v5", "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89", "M2 2l20 20", "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"]);

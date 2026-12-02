@@ -76,6 +76,7 @@ M1 is split so that Andrei has the app on his phone before the paid account is a
 | M1b | After the paid account: push entitlements, alert notifications with Yes / Answer actions, badge, APNs key on the server, Xcode Cloud workflow to TestFlight | Prepared 2026-12-01: app side (token registration, QUESTION and MESSAGE actions answered in the background, tap opens the chat) switched on 2026-12-01 (team `KMW2MBWU83` and push entitlements in `ios/project.yml`); server `crew devices`, `crew push-test`, `scripts/install-apple-key.ts`, `deploy/crew-apns.conf.example`, `scripts/asc.ts`. Switch-on steps below. Account active 2026-12-01, APNs key installed |
 | M2 | Calls with the app closed or the phone locked: PushKit + CallKit, native audio (voice processing, VAD, streamed playback), AirPods, screen off | After M1b |
 | M3 | Voices, polish from daily use, RVN without Telegram | After M2 |
+| — | Secret card (T3 `request_secret`, server since 2026-12-02): draw kind `secret` as a card with a secure field, send `secret.answer`, read `secret.result`; contract in `ARCHITECTURE.md` 13.2. Until then the app shows the card's `body.text` (where to enter it) and the push says which secret is needed | Not started |
 
 The slow part is the round trip through his phone: agents cannot see the iPhone screen. Every build he installs is a check of something we could not compile or run here.
 

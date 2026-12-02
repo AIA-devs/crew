@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { sendJson } from "./api.ts";
+import { FILE_MAX_BYTES, type Files, NATIVE_IMAGE_MIMES } from "./files.ts";
+import { INTAKE_ERRORS } from "./texts.ts";
 import type { WsServer } from "./ws.ts";
 
 const TYPES: Record<string, string> = {
@@ -36,18 +38,14 @@ export type HttpDeps = {
   log(kind: string, detail: unknown): void;
   voicePreview?(voiceId: string, language: string | null): Promise<Buffer | null>;
   allowedOrigins?: string[];
+  files?: Files;
+  agentIds?(): string[];
 };
 
-export const DEFAULT_ORIGINS = ["http://claude-box:4830", "https://claude-box.tail44dc01.ts.net:8443"];
+const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain"]);
+const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
 
-export function extraOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return (env.CREW_ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-}
-
-export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = [...DEFAULT_ORIGINS, ...extraOrigins()]): boolean {
+export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined || origin === "") return true;
   let parsed: URL;
   try {
@@ -182,6 +180,72 @@ async function servePreview(deps: HttpDeps, res: ServerResponse, voiceId: string
   res.end(head ? undefined : audio);
 }
 
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    req.on("data", (chunk: Buffer) => {
+      if (over) return;
+      size += chunk.length;
+      if (size > max) {
+        over = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(over ? null : Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
+    deps.log("upload-origin-rejected", { origin });
+    req.resume();
+    return sendJson(res, 403, { ok: false, error: "forbidden" });
+  }
+  const agentId = url.searchParams.get("agent") ?? "";
+  if (!deps.files || !(deps.agentIds?.() ?? []).includes(agentId)) {
+    req.resume();
+    return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.unknownAgent });
+  }
+  const declared = Number(req.headers["content-length"] ?? NaN);
+  if (Number.isFinite(declared) && declared > FILE_MAX_BYTES) {
+    req.resume();
+    return sendJson(res, 413, { ok: false, error: INTAKE_ERRORS.fileTooLarge });
+  }
+  const bytes = await readBytes(req, FILE_MAX_BYTES);
+  if (bytes === null) return sendJson(res, 413, { ok: false, error: INTAKE_ERRORS.fileTooLarge });
+  if (bytes.length === 0) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
+  const file = deps.files.save(agentId, url.searchParams.get("name") ?? "", header(req.headers["content-type"]) ?? null, bytes);
+  deps.log("file-uploaded", { agentId, id: file.id, mime: file.mime, size: file.size });
+  sendJson(res, 200, { ok: true, file });
+}
+
+function serveUpload(deps: HttpDeps, res: ServerResponse, id: string, head: boolean): void {
+  const row = deps.files?.get(id) ?? null;
+  const path = row ? deps.files!.pathOf(row) : null;
+  if (!row || !path || !isFile(path)) return sendJson(res, 404, { ok: false, error: "not found" });
+  const headers: Record<string, string | number> = {
+    "content-type": row.mime.startsWith("text/") ? `${row.mime}; charset=utf-8` : row.mime,
+    "content-length": statSync(path).size,
+    "content-disposition": `${INLINE_TYPES.has(row.mime) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+    "cache-control": "private, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  };
+  if (row.mime !== "application/pdf") headers["content-security-policy"] = FILE_SANDBOX;
+  res.writeHead(200, headers);
+  if (head) {
+    res.end();
+    return;
+  }
+  createReadStream(path).on("error", () => res.destroy()).pipe(res);
+}
+
 export function createHttpServer(deps: HttpDeps): Server {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://crew.local");
@@ -193,10 +257,13 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/push-test") return deps.api.pushTest(req, res);
       if (path === "/api/push-log") return deps.api.pushLog(req, res);
       if (path === "/api/diag") return deps.api.diag(req, res);
+      if (path === "/api/files") return uploadFile(deps, req, res, url);
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+      const upload = /^\/files\/(f[0-9a-f]{20})(?:\/[^/]*)?$/.exec(path);
+      if (upload) return serveUpload(deps, res, upload[1]!, req.method === "HEAD");
       const preview = /^\/voices\/([^/]+)\/preview\/?$/.exec(path);
       if (preview) return servePreview(deps, res, decodeSegment(preview[1]!), url.searchParams.get("lang"), req.method === "HEAD");
       serveStatic(deps.webDist, path, res, { ifNoneMatch: header(req.headers["if-none-match"]), acceptEncoding: header(req.headers["accept-encoding"]) });
@@ -214,8 +281,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       return;
     }
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    const allowed = deps.allowedOrigins ? [...DEFAULT_ORIGINS, ...deps.allowedOrigins] : undefined;
-    if (!originAllowed(origin, req.headers.host, allowed)) {
+    if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
       deps.log("ws-origin-rejected", { origin });
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;

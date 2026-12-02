@@ -11,7 +11,7 @@ final class CrewModel {
 
     private(set) var state: CrewState = CrewState()
     private(set) var outbox: [OutboxItem] = []
-    private(set) var serverURL: URL
+    private(set) var serverURL: URL?
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
@@ -29,21 +29,22 @@ final class CrewModel {
     private let snapshots: SnapshotStore?
 
     init() {
-        let stored: URL? = UserDefaults.standard.string(forKey: CrewModel.urlKey).flatMap { URL(string: $0) }
-        let url: URL = stored ?? URLSessionWebSocketTransport.defaultURL
-        serverURL = url
-        let connection = CrewConnection(url: url)
-        self.connection = connection
-        calls = CallController(connection: connection)
         let store: SnapshotStore? = SnapshotStore.applicationSupport()
         snapshots = store
-        if let cached = store?.load(server: url.absoluteString) {
+        let stored: String? = UserDefaults.standard.string(forKey: CrewModel.urlKey)
+        let url: URL? = ServerAddress.resolve(stored: stored, cachedServer: store?.lastServer())
+        if let url, ServerAddress.parse(stored ?? "") == nil {
+            UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
+        }
+        serverURL = url
+        let connection = CrewConnection(url: url ?? ServerAddress.unset)
+        self.connection = connection
+        calls = CallController(connection: connection)
+        if let url, let cached = store?.load(server: url.absoluteString) {
             state = cached
             cachedState = cached
         }
     }
-
-    var defaultURL: URL { URLSessionWebSocketTransport.defaultURL }
 
     func start(visible: Bool = true) {
         guard !started else { return }
@@ -59,13 +60,16 @@ final class CrewModel {
         }
         let registration = CrewModel.deviceRegistration()
         let cached: CrewState? = cachedState
+        let hasServer: Bool = serverURL != nil
         Task {
             if let cached {
                 await connection.restore(cached)
             }
             await connection.register(registration)
             await connection.setPresence(visible: foreground, agentId: nil)
-            await connection.start()
+            if hasServer {
+                await connection.start()
+            }
         }
     }
 
@@ -237,9 +241,8 @@ final class CrewModel {
     private func saveSnapshot() {
         saveTask?.cancel()
         saveTask = nil
-        guard let store = snapshots, state.ready else { return }
+        guard let store = snapshots, state.ready, let server = serverURL?.absoluteString else { return }
         let current: CrewState = state
-        let server: String = serverURL.absoluteString
         Task.detached(priority: .utility) {
             try? store.save(current, server: server)
         }
@@ -280,22 +283,24 @@ final class CrewModel {
     }
 
     func setServerURL(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "ws" || scheme == "wss", url.host != nil else {
+        guard let url = ServerAddress.parse(text) else {
             return false
         }
-        if url == defaultURL {
-            UserDefaults.standard.removeObject(forKey: CrewModel.urlKey)
-        } else {
-            UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
-        }
+        UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
+        guard url != serverURL else { return true }
         serverURL = url
         saveTask?.cancel()
         saveTask = nil
         cachedState = nil
         snapshots?.clear()
         let connection = self.connection
-        Task { await connection.setURL(url) }
+        let begin: Bool = started
+        Task {
+            await connection.setURL(url)
+            if begin {
+                await connection.start()
+            }
+        }
         return true
     }
 

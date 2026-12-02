@@ -79,6 +79,14 @@ public struct SnapshotStore: Sendable {
         return cache
     }
 
+    public func lastServer() -> String? {
+        struct Saved: Decodable {
+            var server: String?
+        }
+        guard let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
+        return saved.server
+    }
+
     public func load(server: String? = nil) -> CrewState? {
         guard let cache = loadCache() else { return nil }
         if let server, let saved = cache.server, saved != server { return nil }

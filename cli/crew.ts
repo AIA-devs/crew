@@ -2,13 +2,14 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { applyEnvFile, cleanOwnerName } from "../server/config.ts";
 
-const HELP = `crew: talk to Crew from a super agent thread
+const help = (owner: string) => `crew: talk to Crew from a super agent thread
 
-  crew say <text>|-                       post a message to Andrei right now (mid-turn)
+  crew say <text>|-                       post a message to ${owner} right now (mid-turn)
   crew ask                                post a question card (JSON on stdin), prints its id
-  crew close <qid> --answer <text>        close a card Andrei answered in conversation
-  crew call --reason <text>               ring Andrei (blocked or urgent only), prints the call id
+  crew close <qid> --answer <text>        close a card ${owner} answered in conversation
+  crew call --reason <text>               ring ${owner} (blocked or urgent only), prints the call id
   crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>]
                                           start a sub-agent (brief on stdin); prints <id> starting at once;
                                           the id works in every sub command, and a failed start comes back
@@ -25,10 +26,10 @@ const HELP = `crew: talk to Crew from a super agent thread
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
   crew agenda add [--task <slug>] <text>|-
-                                          put something ready on your list to discuss with Andrei; prints its id
+                                          put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
   crew agenda list                        your open list to discuss
-  crew sleep on|off                       Andrei's sleep mode: alerts arrive quietly, only a call rings
+  crew sleep on|off                       ${owner}'s sleep mode: alerts arrive quietly, only a call rings
   crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
   crew model opus|fable                   model for your future contexts
   crew reset --reason <text>              drop a context that has gone wrong, after this turn
@@ -139,7 +140,7 @@ async function post(path: string, body: Record<string, unknown>, extra: Record<s
 
 async function main(argv: string[]): Promise<string> {
   const [command, ...rest] = argv;
-  if (!command || command === "--help" || command === "-h" || command === "help") return HELP;
+  if (!command || command === "--help" || command === "-h" || command === "help") return help(cleanOwnerName(process.env.CREW_OWNER_NAME));
   switch (command) {
     case "say":
       return call("say", { text: await textArg(rest, "message") });
@@ -291,6 +292,8 @@ async function sub(args: string[]): Promise<string> {
       throw new CliError("usage: crew sub start|send|list|show|link|done|stop (crew --help)");
   }
 }
+
+applyEnvFile();
 
 main(process.argv.slice(2)).then(
   (out) => {

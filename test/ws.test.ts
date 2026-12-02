@@ -79,7 +79,7 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "status", "subagents", "unread", "voiceId"]);
     assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt], ["Alpha", "Alpha", null, null, null, [], null, null]);
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
@@ -135,12 +135,45 @@ describe("WebSocket protocol", () => {
     assert.equal(sentTo(app, alpha)[0], `[Andrei · answer · question ${question.body.questionId} · task «Цвет»]\nлучше зелёный`);
   });
 
-  test("read clears unread", async () => {
+  test("secret.answer reaches T3 once, its result goes back only to the socket that sent it, and neither the value nor a bad frame is logged", async () => {
+    const { alpha, client } = await connect();
+    const other = new Client((app.server.address() as { port: number }).port);
+    await other.open();
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nключ", "andrei-text");
+    const requestId = app.fake.requestSecret(alpha, { label: "APNs key", delivery: "file" });
+    await app.supervisor.poll();
+    const card = await client.find((f) => f.t === "message" && f.message.kind === "secret");
+    assert.equal(card.message.body.status, "pending");
+    const value = "test-secret-ws-9f8e7d";
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: "nope", answer: "save", secret: value, nonce: "n0" });
+    assert.deepEqual(await client.find((f) => f.t === "secret.result" && f.nonce === "n0"), { t: "secret.result", nonce: "n0", messageId: null, ok: false, error: "This secret request wasn’t found." });
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: card.message.id, answer: "save", secret: value, nonce: "n1" });
+    assert.deepEqual(await client.find((f) => f.t === "secret.result" && f.nonce === "n1"), { t: "secret.result", nonce: "n1", messageId: card.message.id, ok: true });
+    await other.find((f) => f.t === "message" && f.message.id === card.message.id && f.message.body.status === "saved");
+    await client.find((f) => f.t === "message" && f.message.id === card.message.id && f.message.body.status === "saved");
+    assert.deepEqual(app.fake.secretAnswers, [{ threadId: alpha, id: requestId, type: "save", secret: value }]);
+    client.send({ t: "secret.answer", agentId: "alpha", messageId: card.message.id, answer: "save", secret: value, nonce: "n2" });
+    assert.equal((await client.find((f) => f.t === "secret.result" && f.nonce === "n2")).error, "This secret request was already answered.");
+    assert.equal(app.fake.secretAnswers.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(other.frames.some((f) => f.t === "secret.result"), false);
+    other.close();
+    assert.ok(app.store.events("ws-rejected").some((e) => (e.detail as { frame?: string }).frame === "secret.answer"));
+    const db = app.store.db;
+    const all = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(({ name }) => JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all())).join("\n");
+    assert.equal(all.includes(value), false);
+  });
+
+  test("read clears unread and moves the read mark the page places its unread divider by", async () => {
     const { client } = await connect();
-    app.actions.say("alpha", "Новости");
-    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 1);
+    const before = app.supervisor.agentView("alpha").readMessageId;
+    const news = app.actions.say("alpha", "Новости");
+    const unread = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 1);
+    assert.equal(unread.agent.readMessageId, before);
+    assert.ok(before < news.id);
     client.send({ t: "read", agentId: "alpha" });
-    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 0);
+    const read = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.unread === 0);
+    assert.equal(read.agent.readMessageId, news.id);
   });
 
   test("a new connection learns the web build that is live", async () => {

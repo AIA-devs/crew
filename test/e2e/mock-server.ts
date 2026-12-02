@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, normalize, sep } from "node:path";
@@ -12,6 +13,7 @@ type AgentView = {
   name: string;
   status: string;
   unread: number;
+  readMessageId?: number;
   openQuestions: number;
   attention: number;
   contextTokens: number | null;
@@ -29,7 +31,7 @@ type AgentView = {
 };
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
-type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice"; body: any; createdAt: string; topic?: string | null };
+type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
 type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
 type Frame = Record<string, any>;
 
@@ -101,7 +103,7 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false };
+const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
 let ignored: Frame[] = [];
@@ -111,6 +113,10 @@ let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
 let previewLog: string[] = [];
 let speechRate = 1.5;
+type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number }; agentId: string; bytes: Buffer };
+let files = new Map<string, StoredFile>();
+let uploads: { agentId: string; name: string; mime: string; size: number }[] = [];
+let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
 const dead = new WeakSet<WebSocket>();
@@ -149,6 +155,9 @@ function reset(): void {
   stale = { ids: [], until: 0 };
   previewLog = [];
   speechRate = 1.5;
+  files = new Map();
+  uploads = [];
+  for (const release of heldUploads.splice(0)) release();
   sleep = null;
   agendaSeq = 0;
   messages = [];
@@ -288,6 +297,38 @@ function reset(): void {
   msg("life", "system", "notice", { text: "Refreshing memory, back in a minute" }, 2);
 
   for (const a of agents) a.lastMessageAt = lastMessageAt(a.id);
+  for (const a of agents) a.readMessageId = markFor(a.id, a.unread);
+}
+
+function countsUnread(m: Message): boolean {
+  return m.role === "agent" && !(m.kind === "text" && m.body?.via === "call");
+}
+
+function lastId(agentId: string): number {
+  return messages.filter((m) => m.agentId === agentId).reduce((n, m) => Math.max(n, m.id), 0);
+}
+
+function markFor(agentId: string, unread: number): number {
+  const counted = messages.filter((m) => m.agentId === agentId && countsUnread(m));
+  if (unread <= 0 || counted.length === 0) return lastId(agentId);
+  return counted[Math.max(0, counted.length - unread)].id - 1;
+}
+
+function pngSize(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 24 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.toString("latin1", 12, 16) !== "IHDR") return null;
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+function attachedFiles(agentId: string, raw: unknown): StoredFile["meta"][] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const out: StoredFile["meta"][] = [];
+  for (const id of raw) {
+    const file = files.get(String(id));
+    if (!file || file.agentId !== agentId) return null;
+    out.push(file.meta);
+  }
+  return out;
 }
 
 function lastMessageAt(agentId: string): string | null {
@@ -348,8 +389,9 @@ function refresh(agentId: string): void {
   const a = agentById(agentId);
   if (!a) return;
   const open = messages.filter((m) => m.agentId === agentId && m.kind === "question" && m.body?.status === "open").length;
+  const secrets = messages.filter((m) => m.agentId === agentId && m.kind === "secret" && m.body?.status === "pending").length;
   const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
-  const attention = open + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
+  const attention = open + secrets + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
   const status = attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
   if (a.openQuestions === open && a.attention === attention && a.status === status) return;
   updateAgent(agentId, { openQuestions: open, attention, status });
@@ -443,6 +485,39 @@ function answerQuestion(m: Message, answer: string): void {
   refresh(m.agentId);
 }
 
+const SECRET_TEXT: Record<string, string> = { saved: "saved securely", declined: "declined", cancelled: "request ended" };
+
+function secretText(label: string, status: string): string {
+  return status === "pending" ? `Needs a secret: ${label}. Enter it on Crew’s web page, or in T3.` : `Secret “${label}”: ${SECRET_TEXT[status] ?? SECRET_TEXT.cancelled}.`;
+}
+
+function setSecret(m: Message, status: string): void {
+  m.body = { ...m.body, status, answeredAt: new Date().toISOString(), text: secretText(m.body.label, status) };
+  broadcast({ t: "message", message: m });
+  refresh(m.agentId);
+}
+
+function answerSecret(frame: Frame, ws: WebSocket): void {
+  const nonce = String(frame.nonce ?? "");
+  const messageId = Number(frame.messageId);
+  const reply = (error: string | null) => {
+    if (config.secretSilent) return;
+    send(ws, error ? { t: "secret.result", nonce, messageId, ok: false, error } : { t: "secret.result", nonce, messageId, ok: true });
+  };
+  const m = messages.find((x) => x.id === messageId && x.agentId === String(frame.agentId ?? "") && x.kind === "secret");
+  const answer = frame.answer === "save" || frame.answer === "decline" ? frame.answer : null;
+  const secret = typeof frame.secret === "string" ? frame.secret : "";
+  later(config.secretReplyMs, () => {
+    if (!m || !answer) return reply("This secret request is no longer open.");
+    if (config.secretError) return reply(config.secretError);
+    if (m.body.status !== "pending") return reply("This secret request was already answered.");
+    if (answer === "save" && !secret.trim()) return reply("The secret is empty.");
+    reply(null);
+    if (config.secretSettleMs > 0) later(config.secretSettleMs, () => setSecret(m, answer === "save" ? "saved" : "declined"));
+    else setSecret(m, answer === "save" ? "saved" : "declined");
+  });
+}
+
 function findQuestion(agentId: string, questionId: unknown): Message | undefined {
   return messages.find((x) => x.agentId === agentId && x.kind === "question" && x.body?.questionId === questionId);
 }
@@ -464,12 +539,17 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
   switch (frame.t) {
     case "send": {
       const text = String(frame.text ?? "").trim();
-      if (!text || !agentById(agentId)) return;
-      post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined, replyTo: replyRef(agentId, frame.replyTo) });
+      const attached = attachedFiles(agentId, frame.attachments);
+      if (attached === null) {
+        if (clientId) send(ws, { t: "ack", clientId, error: "An attachment wasn’t found. Attach it again." });
+        return;
+      }
+      if ((!text && attached.length === 0) || !agentById(agentId)) return;
+      post(agentId, "andrei", "text", { text, via: "text", clientId: clientId || undefined, replyTo: replyRef(agentId, frame.replyTo), ...(attached.length > 0 ? { attachments: attached } : {}) });
       if (clientId) ack(ws, clientId);
-      updateAgent(agentId, { status: "working", unread: 0 });
+      updateAgent(agentId, { status: "working", unread: 0, readMessageId: lastId(agentId) });
       later(replyDelay, () => {
-        post(agentId, "agent", "text", { text: `Принял: «${text}». Сейчас посмотрю и вернусь с **планом**.`, via: "text" });
+        post(agentId, "agent", "text", { text: attached.length > 0 && !text ? `Вижу ${attached.length === 1 ? "файл" : "файлы"}: ${attached.map((a) => a.name).join(", ")}.` : `Принял: «${text}». Сейчас посмотрю и вернусь с **планом**.`, via: "text" });
         const a = agentById(agentId);
         updateAgent(agentId, { status: a && a.attention > 0 ? "waiting-for-you" : "idle", unread: (a?.unread ?? 0) + 1 });
       });
@@ -500,7 +580,8 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
           answerQuestion(q, text);
           return;
         }
-        post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined, replyTo: frame.questionId ? undefined : replyRef(agentId, frame.replyTo) });
+        const attached = frame.questionId ? [] : (attachedFiles(agentId, frame.attachments) ?? []);
+        post(agentId, "andrei", "text", { text, via: "voice", language: "ru", clientId: clientId || undefined, replyTo: frame.questionId ? undefined : replyRef(agentId, frame.replyTo), ...(attached.length > 0 ? { attachments: attached } : {}) });
       });
       return;
     }
@@ -559,10 +640,13 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
     case "read":
       if (!agentById(agentId)) return;
       missedUnseen.delete(agentId);
-      updateAgent(agentId, { unread: 0 });
+      updateAgent(agentId, { unread: 0, readMessageId: lastId(agentId) });
       refresh(agentId);
       return;
     case "pong":
+      return;
+    case "secret.answer":
+      answerSecret(frame, ws);
       return;
     case "call.start": {
       if (!agentById(agentId)) return;
@@ -681,6 +765,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
 
 async function control(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   if (path === "/__mock/frames") return json(res, 200, frames);
+  if (path === "/__mock/uploads") return json(res, 200, uploads);
   if (path === "/__mock/previews") return json(res, 200, previewLog);
   if (path === "/__mock/ignored") return json(res, 200, ignored);
   if (req.method !== "POST") return json(res, 405, { error: "POST only" });
@@ -749,6 +834,33 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       refresh(agentId);
       return json(res, 200, m);
     }
+    case "/__mock/secret": {
+      const agentId = String(body.agentId);
+      const label = String(body.label ?? "OpenAI API key");
+      const status = String(body.status ?? "pending");
+      const id = seq + 1;
+      const m = post(agentId, "agent", "secret", {
+        requestId: `turn-item:secret-request:${agentId}-main:req-${id}`,
+        threadId: `${agentId}-main`,
+        label,
+        reason: String(body.reason ?? "The reports sub-agent needs it to call the **OpenAI API** for the November summary."),
+        ...(body.url ? { url: String(body.url) } : {}),
+        ...(body.placeholder ? { placeholder: String(body.placeholder) } : {}),
+        delivery: body.delivery === "ref" ? "ref" : "file",
+        status,
+        ...(status !== "pending" ? { answeredAt: new Date().toISOString() } : {}),
+        from: body.from ?? { kind: "agent" },
+        link: `${T3}/${agentId}-main`,
+        text: secretText(label, status)
+      });
+      refresh(agentId);
+      return json(res, 200, m);
+    }
+    case "/__mock/secret-status": {
+      const m = messages.find((x) => x.id === Number(body.messageId) && x.kind === "secret");
+      if (m) setSecret(m, String(body.status ?? "cancelled"));
+      return json(res, 200, m ?? null);
+    }
     case "/__mock/restart": {
       const ids: string[] = [];
       for (const ws of clients) ws.terminate();
@@ -769,6 +881,16 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/agent":
       updateAgent(String(body.id), body);
       return json(res, 200, agentById(String(body.id)) ?? null);
+    case "/__mock/release-uploads":
+      config.uploadHold = false;
+      for (const release of heldUploads.splice(0)) release();
+      return json(res, 200, { ok: true });
+    case "/__mock/unread": {
+      const agentId = String(body.agentId);
+      const count = Number(body.count ?? 0);
+      updateAgent(agentId, { unread: count, readMessageId: markFor(agentId, count) });
+      return json(res, 200, agentById(agentId) ?? null);
+    }
     case "/__mock/agenda": {
       const a = agentById(String(body.agentId));
       if (!a) return json(res, 404, { error: "no agent" });
@@ -788,6 +910,28 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       return json(res, 200, { ok: true });
   }
   json(res, 404, { error: "unknown control" });
+}
+
+async function upload(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const bytes = Buffer.concat(chunks);
+  const agentId = url.searchParams.get("agent") ?? "";
+  const name = url.searchParams.get("name") || "file";
+  const mime = String(req.headers["content-type"] ?? "application/octet-stream").split(";")[0].trim().toLowerCase();
+  uploads.push({ agentId, name, mime, size: bytes.length });
+  if (config.uploadDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, config.uploadDelayMs));
+  if (config.uploadHold) await new Promise<void>((resolve) => heldUploads.push(resolve));
+  if (config.uploadFail > 0) {
+    config.uploadFail--;
+    return json(res, 500, { ok: false, error: "Disk is full" });
+  }
+  if (!agentById(agentId)) return json(res, 400, { ok: false, error: "No such agent." });
+  const id = `f${randomBytes(10).toString("hex")}`;
+  const size = pngSize(bytes);
+  const meta = { id, name, mime: size ? "image/png" : mime, size: bytes.length, ...(size ?? {}) };
+  files.set(id, { meta, agentId, bytes });
+  json(res, 200, { ok: true, file: meta });
 }
 
 async function serveStatic(res: ServerResponse, path: string): Promise<void> {
@@ -822,6 +966,18 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/healthz") return json(res, 200, { ok: true });
+  if (path === "/api/files") {
+    void upload(req, res, url);
+    return;
+  }
+  const stored = /^\/files\/([^/]+)$/.exec(path);
+  if (stored) {
+    const file = files.get(stored[1]);
+    if (!file) return json(res, 404, { ok: false, error: "not found" });
+    res.writeHead(200, { "content-type": file.meta.mime, "content-length": file.bytes.length, "cache-control": "no-store" });
+    res.end(file.bytes);
+    return;
+  }
   const voice = /^\/voices\/([^/]+)\/preview$/.exec(path);
   if (voice) {
     const known = VOICES.some((v) => v.id === voice[1]);
@@ -860,7 +1016,11 @@ server.on("upgrade", (req, socket, head) => {
     const ping = setInterval(() => send(ws, { t: "ping" }), pingMs);
     let pending: Frame | null = null;
     const take = (frame: Frame, bytes: Buffer | null): void => {
-      const record = bytes ? { ...frame, binarySize: bytes.length } : frame;
+      let record = bytes ? { ...frame, binarySize: bytes.length } : frame;
+      if (frame.t === "secret.answer") {
+        const { secret, ...rest } = frame;
+        record = typeof secret === "string" ? { ...rest, secretLength: secret.length } : rest;
+      }
       if (dead.has(ws)) {
         ignored.push(record);
         return;

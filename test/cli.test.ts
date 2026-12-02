@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
@@ -11,7 +13,7 @@ type Run = { code: number | null; stdout: string; stderr: string };
 
 function crew(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}): Promise<Run> {
   return new Promise((resolve) => {
-    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" };
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CREW_CONFIG_DIR: join(tmpdir(), `crew-cli-no-install-${process.pid}`) };
     for (const [key, value] of Object.entries(opts.env ?? {})) if (value !== undefined) env[key] = value;
     const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
@@ -45,6 +47,17 @@ describe("crew CLI", () => {
     for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-log [N]", "crew diag [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
+  });
+
+  test("crew.env in the install's folder gives the CLI its home, port and the owner's name", async () => {
+    const install = join(app.fx.dir, "install");
+    mkdirSync(install, { recursive: true });
+    writeFileSync(join(install, "crew.env"), `CREW_HOME=${app.fx.home}\nCREW_PORT=${env.CREW_PORT}\nCREW_OWNER_NAME=Vanya\n`);
+    const status = await crew(["status"], { env: { CREW_CONFIG_DIR: install, T3CODE_THREAD_ID: alpha } });
+    assert.equal(status.code, 0, status.stderr);
+    const help = await crew(["--help"], { env: { CREW_CONFIG_DIR: install } });
+    assert.ok(help.stdout.includes("post a message to Vanya right now"), help.stdout);
+    assert.ok((await crew(["--help"])).stdout.includes("post a message to Owner right now"));
   });
 
   test("without T3CODE_THREAD_ID it fails with a one-line error", async () => {

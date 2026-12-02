@@ -8,7 +8,8 @@ import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
-import { agendaLine, renderChatLine } from "./agents.ts";
+import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
+import { escapeRegExp, ownerName } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -44,7 +45,9 @@ const DIAG_DEFAULT = 40;
 const DIAG_MAX = 500;
 const DIAG_DETAIL = 300;
 
-const RESERVED = /^\s*\[?\s*(andrei|crew|sub-agent|watchdog|linked thread)\b/i;
+function reserved(): RegExp {
+  return new RegExp(`^\\s*\\[?\\s*(${escapeRegExp(ownerName())}|crew|sub-agent|watchdog|linked thread)(?![\\p{L}\\p{N}_])`, "iu");
+}
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -53,7 +56,7 @@ function label(value: string): string {
 function quoteReserved(text: string): string {
   return text
     .split("\n")
-    .map((line) => (/^\s*\[/.test(line) && RESERVED.test(line) ? `> ${line}` : line))
+    .map((line) => (/^\s*\[/.test(line) && reserved().test(line) ? `> ${line}` : line))
     .join("\n");
 }
 
@@ -179,7 +182,8 @@ export class Api {
           .map((m) => {
             if (m.kind !== "text") return renderChatLine(m, stamp);
             const who = m.role === "andrei" ? "Andrei" : m.role === "agent" ? "you" : null;
-            return who ? `${stamp(m.createdAt)} · ${who}${m.body.via === "voice" ? " (voice)" : m.body.via === "call" ? " (in a call)" : ""}: ${cutText(String(m.body.text ?? ""), 1500)}` : null;
+            const text = cutText(String(m.body.text ?? ""), 1500);
+            return who ? `${stamp(m.createdAt)} · ${who}${m.body.via === "voice" ? " (voice)" : m.body.via === "call" ? " (in a call)" : ""}:${text ? ` ${text}` : ""}${attachedSuffix(m.body, deps.agents.filesDir())}` : null;
           })
           .filter((line): line is string => line !== null);
         return { text: full.length > 0 ? full.join("\n") : `no chat messages filed under "${slug}"`, count: full.length };
@@ -319,7 +323,7 @@ export class Api {
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
       `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
-      `To discuss with Andrei: ${agenda.length}`,
+      `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
       `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
@@ -371,7 +375,7 @@ export class Api {
       if (!text) throw new UserError("text is required");
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
       const from = label(str(body.from)) || "external";
-      if (RESERVED.test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+      if (reserved().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
       const re = label(str(body.re));
       const header = `[${from}${re ? ` · re ${re}` : ""}]`;
       const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });
@@ -661,6 +665,28 @@ export class Api {
           break;
         case "request":
           result = { requestId: fake.addRequest(threadOf(), str(body.kind) || "user_input", body.payload ?? { questions: ["Тестовый вопрос T3"] }) };
+          break;
+        case "secret":
+          result = {
+            requestId: fake.requestSecret(threadOf(), {
+              label: str(body.label) || "Test API key",
+              reason: str(body.reason) || "For a test of the secret card.",
+              ...(body.url ? { url: str(body.url) } : {}),
+              ...(body.placeholder ? { placeholder: str(body.placeholder) } : {}),
+              ...(body.delivery === "file" ? { delivery: "file" as const } : {}),
+            }),
+          };
+          break;
+        case "prompt": {
+          const type = str(body.type);
+          if (type !== "approval_request" && type !== "user_input_request" && type !== "link_request") throw new UserError("type must be approval_request, user_input_request or link_request");
+          const payload = body.payload && typeof body.payload === "object" ? (body.payload as Record<string, unknown>) : {};
+          result = { itemId: fake.addPrompt(threadOf(), type, payload, { requestId: body.requestId ? str(body.requestId) : null }) };
+          break;
+        }
+        case "end-prompt":
+          fake.endPrompt(str(body.itemId), body.status === "saved" || body.status === "declined" ? body.status : "cancelled");
+          result = {};
           break;
         case "fail":
           if ("start" in body) fake.failNextStart = body.start ? str(body.start) : null;

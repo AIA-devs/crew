@@ -85,7 +85,7 @@ public actor CrewConnection {
     private var writeWaiters: [Int: WriteWaiter] = [:]
     private var nextWriteWaiter = 0
 
-    public init(url: URL = URLSessionWebSocketTransport.defaultURL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
+    public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
         self.settings = settings
         self.now = now

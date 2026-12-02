@@ -24,7 +24,7 @@ struct SettingsView: View {
                     SectionTitle(text: "Server")
                     SettingsGroup {
                         VStack(alignment: .leading, spacing: 10) {
-                            TextField("wss://host:port/ws", text: $urlText)
+                            TextField("wss://my-server.my-tailnet.ts.net:8443/ws", text: $urlText)
                                 .keyboardType(.URL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -35,25 +35,11 @@ struct SettingsView: View {
                                     .font(.footnote)
                                     .foregroundStyle(Palette.urgent)
                             }
-                            Rectangle()
-                                .fill(Palette.separator)
-                                .frame(height: 0.5)
-                            Button {
-                                urlText = model.defaultURL.absoluteString
-                                invalid = false
-                            } label: {
-                                Text("Use default")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Palette.accent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(DimOnPress())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                     }
-                    Text("Crew is reached over Tailscale. Keep Tailscale on.")
+                    Text("The address of your own Crew server, reached over Tailscale: wss://<server>.<tailnet>.ts.net:8443/ws. Keep Tailscale on.")
                         .font(.caption)
                         .foregroundStyle(Palette.text3)
                         .padding(.horizontal, 14)
@@ -94,7 +80,7 @@ struct SettingsView: View {
                 }
             }
             .onAppear {
-                urlText = model.serverURL.absoluteString
+                urlText = model.serverURL?.absoluteString ?? ""
             }
         }
         .tint(Palette.accent)

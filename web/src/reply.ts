@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Message, ReplyRef } from "./types.ts";
+import { attachmentLabel, attachmentsOf } from "./attachments.ts";
 import { plainText, truncate } from "./util.ts";
 
 const QUOTE_CHARS = 280;
@@ -17,7 +18,7 @@ function subscribe(fn: () => void): () => void {
 
 export function replyRefOf(message: Message): ReplyRef | null {
   if (message.kind !== "text" || (message.role !== "andrei" && message.role !== "agent")) return null;
-  const text = truncate(plainText(String(message.body?.text ?? "")), QUOTE_CHARS);
+  const text = truncate(plainText(String(message.body?.text ?? "")), QUOTE_CHARS) || attachmentLabel(attachmentsOf(message.body));
   if (!text) return null;
   return { id: message.id, role: message.role, text, ...(message.body?.via === "voice" ? { via: "voice" as const } : {}) };
 }
