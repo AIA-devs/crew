@@ -50,13 +50,8 @@ public struct CardQuestion: Codable, Hashable, Sendable {
 
     public var tag: String { urgent ? "Urgent" : "Question" }
 
-    public var visibleOptions: [String] {
-        Answers.visible(options, recommendation: recommendation).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-    }
-
-    public var recommendationLine: String? {
-        let text: String = recommendation.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : "Recommended: " + text
+    public var choices: [CardChoice] {
+        Answers.choices(options: options, recommendation: recommendation)
     }
 
     public var link: CardLink {
@@ -126,6 +121,87 @@ public struct CardDeck: Codable, Hashable, Sendable {
         next.questions.insert(question, at: index)
         next.total = max(total + 1, next.questions.count)
         return next
+    }
+}
+
+public enum CardCell: Hashable, Sendable {
+    case choice(CardChoice)
+    case chip(String)
+}
+
+public struct CardLayout: Hashable, Sendable {
+    public enum Style: Hashable, Sendable {
+        case row
+        case grid
+        case tight
+        case stack
+
+        public var isGrid: Bool { self == .grid || self == .tight }
+        public var labelLines: Int { self == .grid ? 2 : 1 }
+    }
+
+    public static let otherAnswer = "Other answer…"
+    public static let more = "More…"
+
+    public var style: Style
+    public var shown: Int
+    public var questionLines: Int
+    public var chip: Bool
+
+    public init(style: Style, shown: Int, questionLines: Int, chip: Bool = true) {
+        self.style = style
+        self.shown = shown
+        self.questionLines = questionLines
+        self.chip = chip
+    }
+
+    public static func candidates(for count: Int) -> [CardLayout] {
+        let total: Int = max(count, 1)
+        return stride(from: total, through: 1, by: -1).flatMap { (shown: Int) -> [CardLayout] in
+            let styled: [CardLayout] = [
+                CardLayout(style: .row, shown: shown, questionLines: 2),
+                CardLayout(style: .grid, shown: shown, questionLines: 2),
+                CardLayout(style: .grid, shown: shown, questionLines: 1),
+                CardLayout(style: .tight, shown: shown, questionLines: 2),
+                CardLayout(style: .tight, shown: shown, questionLines: 1),
+                CardLayout(style: .stack, shown: shown, questionLines: 2),
+                CardLayout(style: .stack, shown: shown, questionLines: 1),
+            ]
+            guard shown == total, total > 1 else { return styled }
+            return styled + [
+                CardLayout(style: .grid, shown: shown, questionLines: 1, chip: false),
+                CardLayout(style: .tight, shown: shown, questionLines: 1, chip: false),
+            ]
+        }
+    }
+
+    public static func pick(_ choices: [CardChoice], count: Int) -> [CardChoice] {
+        guard count > 0 else { return [] }
+        guard count < choices.count else { return choices }
+        var picked: [CardChoice] = Array(choices.prefix(count))
+        if !picked.contains(where: { $0.recommended }), let best = choices.first(where: { $0.recommended }) {
+            picked[count - 1] = best
+        }
+        return picked
+    }
+
+    public func rows(_ choices: [CardChoice]) -> [[CardCell]] {
+        let picked: [CardChoice] = CardLayout.pick(choices, count: shown)
+        let hidden: Bool = picked.count < choices.count
+        let chip: CardCell = .chip(hidden ? CardLayout.more : CardLayout.otherAnswer)
+        let chips: [CardCell] = self.chip || hidden ? [chip] : []
+        let cells: [CardCell] = picked.map { CardCell.choice($0) } + chips
+        switch style {
+        case .row:
+            return [cells]
+        case .grid, .tight:
+            return stride(from: 0, to: cells.count, by: 2).map { Array(cells[$0..<min($0 + 2, cells.count)]) }
+        case .stack:
+            var rows: [[CardCell]] = picked.map { [CardCell.choice($0)] }
+            guard !rows.isEmpty else { return [chips] }
+            rows[rows.count - 1].append(contentsOf: chips)
+            return rows
+        }
     }
 }
 

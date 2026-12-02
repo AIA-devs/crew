@@ -67,20 +67,8 @@ struct CardLockScreen: View {
             if let question = deck.current {
                 VStack(alignment: .leading, spacing: 0) {
                     CardHeader(question: question, counter: deck.counter)
-                    Text(verbatim: question.question)
-                        .font(.crew(.subheadline).weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(2)
+                    CardBody(question: question, height: CardMetrics.lockBody, button: CardMetrics.lockButton)
                         .padding(.top, 6)
-                    if let line = question.recommendationLine {
-                        Text(verbatim: line)
-                            .font(.crew(.footnote))
-                            .foregroundStyle(Palette.text2)
-                            .lineLimit(1)
-                            .padding(.top, Spacing.xxs)
-                    }
-                    CardButtons(question: question, height: 32)
-                        .padding(.top, Spacing.s)
                 }
             } else {
                 CardWaiting(deck: deck)
@@ -88,7 +76,7 @@ struct CardLockScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Spacing.gutter)
-        .padding(.vertical, 13)
+        .padding(.vertical, CardMetrics.lockPadding)
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
@@ -132,54 +120,166 @@ struct CardWaiting: View {
     }
 }
 
-struct CardButtons: View {
-    let question: CardQuestion
+enum CardMetrics {
+    static let lockPadding: CGFloat = 12
+    static let lockBody: CGFloat = 104
+    static let lockButton: CGFloat = 30
+    static let islandBody: CGFloat = 84
+    static let islandButton: CGFloat = 28
+    static let gap: CGFloat = 6
+    static let unfit: CGFloat = 10_000
+}
+
+struct CardFit: Layout {
     let height: CGFloat
 
-    var body: some View {
-        let options: [String] = question.visibleOptions
-        ViewThatFits(in: .horizontal) {
-            row(Array(options.prefix(2)), fitted: true)
-            row(Array(options.prefix(1)), fitted: true)
-            row(Array(options.prefix(1)), fitted: false)
-        }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        return content.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
     }
 
-    private func row(_ options: [String], fitted: Bool) -> some View {
-        HStack(spacing: Spacing.s) {
-            Button(intent: AnswerCardIntent(answer: question.answer(Answers.yes))) {
-                CardButtonLabel(text: "Yes", primary: true, fills: fitted, height: height)
-            }
-            .buttonStyle(.plain)
-            .fixedSize(horizontal: !fitted, vertical: false)
-            .accessibilityLabel(Text(verbatim: question.recommendation.isEmpty ? "Yes" : "Yes: " + question.recommendation))
-            ForEach(options, id: \.self) { (option: String) in
-                Button(intent: AnswerCardIntent(answer: question.answer(option))) {
-                    CardButtonLabel(text: option, primary: false, fills: !fitted, height: height)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: height))
+    }
+}
+
+struct CardBody: View {
+    let question: CardQuestion
+    let height: CGFloat
+    let button: CGFloat
+
+    var body: some View {
+        let choices: [CardChoice] = question.choices
+        CardFit(height: height) {
+            ViewThatFits(in: .vertical) {
+                ForEach(CardLayout.candidates(for: choices.count), id: \.self) { (layout: CardLayout) in
+                    CardArrangement(question: question, layout: layout, rows: layout.rows(choices), button: button)
                 }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: fitted, vertical: false)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct CardArrangement: View {
+    let question: CardQuestion
+    let layout: CardLayout
+    let rows: [[CardCell]]
+    let button: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text(verbatim: question.question)
+                .font(.crew(.subheadline).weight(.semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(layout.questionLines)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if layout.style == .row {
+                ViewThatFits(in: .horizontal) {
+                    CardRow(question: question, cells: rows.first ?? [], style: layout.style, button: button)
+                    Color.clear
+                        .frame(width: 0, height: CardMetrics.unfit)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: CardMetrics.gap) {
+                    ForEach(rows.indices, id: \.self) { (index: Int) in
+                        CardRow(question: question, cells: rows[index], style: layout.style, button: button)
+                    }
+                }
             }
         }
     }
 }
 
-struct CardButtonLabel: View {
+struct CardRow: View {
+    let question: CardQuestion
+    let cells: [CardCell]
+    let style: CardLayout.Style
+    let button: CGFloat
+
+    var body: some View {
+        HStack(spacing: style.isGrid ? CardMetrics.gap : Spacing.s) {
+            ForEach(cells.indices, id: \.self) { (index: Int) in
+                CardCellView(question: question, cell: cells[index], style: style, button: button)
+            }
+            if style.isGrid && cells.count == 1 {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: 1)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct CardCellView: View {
+    let question: CardQuestion
+    let cell: CardCell
+    let style: CardLayout.Style
+    let button: CGFloat
+
+    var body: some View {
+        switch cell {
+        case .choice(let choice):
+            Button(intent: AnswerCardIntent(answer: question.answer(choice.value))) {
+                CardCellLabel(text: choice.label, look: choice.recommended ? .primary : .muted, lines: style.labelLines, small: style.isGrid, height: button)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel(Text(verbatim: choice.recommended ? "Recommended: " + choice.label : choice.label))
+        case .chip(let text):
+            CardCellLabel(text: text, look: .chip, lines: 1, small: style.isGrid, height: button)
+                .frame(maxWidth: style.isGrid ? .infinity : nil, maxHeight: .infinity)
+                .fixedSize(horizontal: !style.isGrid, vertical: false)
+        }
+    }
+}
+
+struct CardCellLabel: View {
+    enum Look {
+        case primary
+        case muted
+        case chip
+    }
+
     let text: String
-    let primary: Bool
-    let fills: Bool
+    let look: Look
+    let lines: Int
+    let small: Bool
     let height: CGFloat
 
     var body: some View {
+        let shape: RoundedRectangle = RoundedRectangle(cornerRadius: height / 2, style: .continuous)
         Text(verbatim: text)
-            .font(.crew(.subheadline).weight(primary ? .semibold : .medium))
-            .foregroundStyle(primary ? Palette.onAccent : Palette.text)
-            .lineLimit(1)
+            .font(.crew(small ? .footnote : .subheadline).weight(look == .primary ? .semibold : .medium))
+            .foregroundStyle(ink)
+            .multilineTextAlignment(.center)
+            .lineLimit(lines)
             .truncationMode(.tail)
-            .padding(.horizontal, primary ? 18 : 14)
-            .frame(maxWidth: fills ? .infinity : nil)
-            .frame(height: height)
-            .background(primary ? Palette.accent : Palette.muted, in: Capsule())
+            .padding(.horizontal, 12)
+            .padding(.vertical, Spacing.xs)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: .infinity)
+            .background(fill, in: shape)
+            .overlay {
+                if look == .chip {
+                    shape.strokeBorder(Palette.separator, lineWidth: 1)
+                }
+            }
+    }
+
+    private var ink: Color {
+        switch look {
+        case .primary: return Palette.onAccent
+        case .muted: return Palette.text
+        case .chip: return Palette.text2
+        }
+    }
+
+    private var fill: Color {
+        switch look {
+        case .primary: return Palette.accent
+        case .muted: return Palette.muted
+        case .chip: return Color.clear
+        }
     }
 }
 
@@ -276,13 +376,7 @@ struct CardIslandBody: View {
     var body: some View {
         Group {
             if let question = deck.current {
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    Text(verbatim: question.question)
-                        .font(.crew(.subheadline).weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(2)
-                    CardButtons(question: question, height: 30)
-                }
+                CardBody(question: question, height: CardMetrics.islandBody, button: CardMetrics.islandButton)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

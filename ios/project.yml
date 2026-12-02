@@ -24,6 +24,7 @@ targets:
       - package: CrewKit
         product: CrewKit
       - target: CrewCards
+      - target: CrewNotification
     settings:
       base:
         PRODUCT_NAME: Crew
@@ -69,6 +70,31 @@ targets:
         DEVELOPMENT_TEAM: KMW2MBWU83
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Config/CrewCards-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Crew
+        SKIP_INSTALL: YES
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+  CrewNotification:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CrewNotification
+      - path: Shared
+    dependencies:
+      - package: CrewKit
+        product: CrewKit
+    settings:
+      base:
+        PRODUCT_NAME: CrewNotification
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREW_BUNDLE_ID).notification
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: KMW2MBWU83
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Config/CrewNotification-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Crew
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO

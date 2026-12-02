@@ -1,11 +1,11 @@
 import type { Message } from "../store.ts";
-import { plainText, preview } from "./policy.ts";
+import { OPTION_MAX, OPTIONS_MAX, plainText, preview, RECOMMENDATION_MAX } from "./policy.ts";
 
 export const CARD_ATTRIBUTES_TYPE = "CrewCardAttributes";
 export const CARD_ATTRIBUTES = { kind: "questions" } as const;
 export const CARD_SHOWN = 3;
-export const CARD_OPTIONS = 4;
-export const CARD_LIMITS = { agentName: 32, task: 60, question: 160, recommendation: 120, option: 48 } as const;
+export const CARD_OPTIONS = OPTIONS_MAX;
+export const CARD_LIMITS = { agentName: 32, task: 60, question: 160, recommendation: RECOMMENDATION_MAX, option: OPTION_MAX } as const;
 export const CARD_PAYLOAD_MAX = 3800;
 export const CARD_BURST_MS = 15_000;
 export const CARD_RESTART_MS = 7.5 * 60 * 60 * 1000;
@@ -64,7 +64,7 @@ export function cardQuestion(message: Message, agentName: string): CardQuestion 
     question: preview(plainText(String(body.question ?? "")), CARD_LIMITS.question),
     recommendation: preview(plainText(String(body.recommendation ?? "")), CARD_LIMITS.recommendation),
     options: options
-      .map((option) => preview(String(option), CARD_LIMITS.option))
+      .map((option) => preview(plainText(String(option)), CARD_LIMITS.option))
       .filter(Boolean)
       .slice(0, CARD_OPTIONS),
     urgent: body.urgent === true,
