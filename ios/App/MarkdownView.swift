@@ -4,19 +4,32 @@ import CrewKit
 
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    var trailer: Text? = nil
 
-    init(text: String) {
+    init(text: String, trailer: Text? = nil) {
         self.blocks = MarkdownParser.blocks(text)
+        self.trailer = trailer
     }
 
-    init(blocks: [MarkdownBlock]) {
+    init(blocks: [MarkdownBlock], trailer: Text? = nil) {
         self.blocks = blocks
+        self.trailer = trailer
+    }
+
+    static func takesTrailer(_ blocks: [MarkdownBlock]) -> Bool {
+        switch blocks.last {
+        case .some(.paragraph), .some(.heading):
+            return true
+        default:
+            return false
+        }
     }
 
     var body: some View {
+        let last: Int = blocks.count - 1
         VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { pair in
-                MarkdownBlockView(block: pair.element)
+                MarkdownBlockView(block: pair.element, trailer: pair.offset == last ? trailer : nil)
             }
         }
     }
@@ -24,14 +37,15 @@ struct MarkdownView: View {
 
 struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    var trailer: Text? = nil
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(RichText.inline(text))
+            MarkdownBlockView.line(RichText.inline(text), trailer: trailer)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
-            Text(RichText.inline(text))
+            MarkdownBlockView.line(RichText.inline(text), trailer: trailer)
                 .font((level <= 1 ? Font.title3 : Font.body).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
@@ -56,6 +70,11 @@ struct MarkdownBlockView: View {
         case .table(let head, let rows):
             MarkdownTableView(head: head, rows: rows)
         }
+    }
+
+    static func line(_ text: AttributedString, trailer: Text?) -> Text {
+        guard let trailer else { return Text(text) }
+        return Text("\(Text(text))\(trailer)")
     }
 }
 

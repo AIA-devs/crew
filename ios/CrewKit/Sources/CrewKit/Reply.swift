@@ -20,7 +20,8 @@ public struct ReplyRef: Codable, Hashable, Sendable {
 
     public static func of(_ message: Message) -> ReplyRef? {
         guard message.kind == .text, message.role == .andrei || message.role == .agent else { return nil }
-        let text = PlainText.truncate(PlainText.from(markdown: message.text ?? ""), to: quoteLimit)
+        var text = PlainText.truncate(PlainText.from(markdown: message.text ?? ""), to: quoteLimit)
+        if text.isEmpty { text = AttachmentText.quote(message.attachments) }
         guard !text.isEmpty else { return nil }
         return ReplyRef(id: message.id, role: message.role, text: text, via: message.via == "voice" ? "voice" : nil)
     }

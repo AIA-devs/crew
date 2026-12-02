@@ -1,0 +1,287 @@
+import Foundation
+import Observation
+
+public struct AttachmentDraft: Hashable, Sendable, Identifiable {
+    public enum State: String, Hashable, Sendable {
+        case preparing
+        case uploading
+        case ready
+        case failed
+    }
+
+    public var id: String
+    public var agentId: String
+    public var name: String
+    public var mime: String
+    public var size: Int
+    public var state: State
+    public var progress: Double
+    public var error: String?
+    public var file: Attachment?
+    public var preview: Data?
+
+    public init(id: String, agentId: String, name: String, mime: String, size: Int = 0, state: State = .preparing, progress: Double = 0, error: String? = nil, file: Attachment? = nil, preview: Data? = nil) {
+        self.id = id
+        self.agentId = agentId
+        self.name = name
+        self.mime = mime
+        self.size = size
+        self.state = state
+        self.progress = progress
+        self.error = error
+        self.file = file
+        self.preview = preview
+    }
+
+    public var isImage: Bool { mime.lowercased().hasPrefix("image/") }
+}
+
+public enum AttachmentReadiness: Hashable, Sendable {
+    case empty
+    case uploading
+    case failed
+    case ready([Attachment])
+}
+
+public struct AttachmentDrafts: Hashable, Sendable {
+    private var items: [AttachmentDraft] = []
+
+    public init() {}
+
+    public func list(for agentId: String) -> [AttachmentDraft] {
+        items.filter { $0.agentId == agentId }
+    }
+
+    public func draft(_ id: String) -> AttachmentDraft? {
+        items.first { $0.id == id }
+    }
+
+    public func room(for agentId: String) -> Int {
+        max(0, AttachmentLimits.maxPerMessage - list(for: agentId).count)
+    }
+
+    @discardableResult
+    public mutating func add(agentId: String, name: String, mime: String, size: Int = 0, preview: Data? = nil, id: String = ClientID.make()) -> AttachmentDraft? {
+        guard room(for: agentId) > 0, draft(id) == nil else { return nil }
+        let draft = AttachmentDraft(id: id, agentId: agentId, name: name, mime: mime, size: size, state: .preparing, progress: 0, preview: preview)
+        items.append(draft)
+        return draft
+    }
+
+    public mutating func setPreview(_ id: String, _ data: Data?) {
+        update(id) { $0.preview = data }
+    }
+
+    public mutating func prepared(_ id: String, name: String, mime: String, size: Int) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        items[index].name = name
+        items[index].mime = mime
+        items[index].size = size
+        if size <= 0 {
+            items[index].state = .failed
+            items[index].error = "The file is empty"
+            return false
+        }
+        if size > AttachmentLimits.maxFileBytes {
+            items[index].state = .failed
+            items[index].error = "Larger than 25 MB"
+            return false
+        }
+        items[index].state = .uploading
+        items[index].progress = 0
+        items[index].error = nil
+        return true
+    }
+
+    public mutating func progress(_ id: String, _ value: Double) {
+        update(id) { draft in
+            guard draft.state == .uploading else { return }
+            draft.progress = min(1, max(0, value.isFinite ? value : 0))
+        }
+    }
+
+    public mutating func uploaded(_ id: String, file: Attachment) {
+        update(id) { draft in
+            draft.state = .ready
+            draft.progress = 1
+            draft.error = nil
+            draft.file = file
+            draft.mime = file.mime
+            draft.size = file.size
+        }
+    }
+
+    public mutating func failed(_ id: String, error: String) {
+        update(id) { draft in
+            draft.state = .failed
+            draft.error = error
+        }
+    }
+
+    @discardableResult
+    public mutating func retry(_ id: String) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }), items[index].state == .failed else { return false }
+        items[index].state = .uploading
+        items[index].progress = 0
+        items[index].error = nil
+        return true
+    }
+
+    public mutating func remove(_ id: String) {
+        items.removeAll { $0.id == id }
+    }
+
+    public func readiness(for agentId: String) -> AttachmentReadiness {
+        let list = list(for: agentId)
+        if list.isEmpty { return .empty }
+        if list.contains(where: { $0.state == .failed }) { return .failed }
+        if list.contains(where: { $0.state == .preparing || $0.state == .uploading }) { return .uploading }
+        return .ready(list.compactMap(\.file))
+    }
+
+    public mutating func takeReady(agentId: String) -> [Attachment] {
+        let taken = items.filter { $0.agentId == agentId && $0.state == .ready }
+        guard !taken.isEmpty else { return [] }
+        let ids = Set(taken.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        return taken.compactMap(\.file)
+    }
+
+    private mutating func update(_ id: String, _ change: (inout AttachmentDraft) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        change(&items[index])
+    }
+}
+
+@MainActor
+@Observable
+public final class AttachmentUploads {
+    public private(set) var drafts = AttachmentDrafts()
+
+    @ObservationIgnored private let uploader: any FileUploading
+    @ObservationIgnored private let socketURL: @MainActor () -> URL?
+    @ObservationIgnored private var bytes: [String: Data] = [:]
+    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var generations: [String: Int] = [:]
+    @ObservationIgnored private var counter = 0
+
+    public init(uploader: any FileUploading, socketURL: @escaping @MainActor () -> URL?) {
+        self.uploader = uploader
+        self.socketURL = socketURL
+    }
+
+    public func list(for agentId: String) -> [AttachmentDraft] {
+        drafts.list(for: agentId)
+    }
+
+    public func room(for agentId: String) -> Int {
+        drafts.room(for: agentId)
+    }
+
+    public func readiness(for agentId: String) -> AttachmentReadiness {
+        drafts.readiness(for: agentId)
+    }
+
+    @discardableResult
+    public func begin(agentId: String, name: String, mime: String, preview: Data? = nil) -> String? {
+        drafts.add(agentId: agentId, name: name, mime: mime, preview: preview)?.id
+    }
+
+    public func setPreview(_ id: String, _ data: Data?) {
+        drafts.setPreview(id, data)
+    }
+
+    public func prepared(_ id: String, data: Data, name: String, mime: String) {
+        guard drafts.draft(id) != nil else { return }
+        if drafts.prepared(id, name: name, mime: mime, size: data.count) {
+            bytes[id] = data
+            start(id)
+        } else {
+            bytes[id] = nil
+        }
+    }
+
+    public func prepareFailed(_ id: String, error: String) {
+        stop(id)
+        bytes[id] = nil
+        drafts.failed(id, error: error)
+    }
+
+    public func retry(_ id: String) {
+        guard bytes[id] != nil, drafts.retry(id) else { return }
+        start(id)
+    }
+
+    public func remove(_ id: String) {
+        stop(id)
+        bytes[id] = nil
+        drafts.remove(id)
+    }
+
+    public func take(agentId: String) -> [Attachment] {
+        let ids = drafts.list(for: agentId).filter { $0.state == .ready }.map(\.id)
+        let files = drafts.takeReady(agentId: agentId)
+        for id in ids {
+            stop(id)
+            bytes[id] = nil
+        }
+        return files
+    }
+
+    private func stop(_ id: String) {
+        tasks.removeValue(forKey: id)?.cancel()
+        generations[id] = nil
+    }
+
+    private func start(_ id: String) {
+        stop(id)
+        guard let draft = drafts.draft(id), let data = bytes[id] else { return }
+        guard let socket = socketURL(), let url = FileEndpoint.upload(socket: socket, agentId: draft.agentId, name: draft.name) else {
+            drafts.failed(id, error: "No server")
+            return
+        }
+        counter += 1
+        let generation = counter
+        generations[id] = generation
+        let uploader = self.uploader
+        let mime = draft.mime
+        let report: @Sendable (Double) -> Void = { [weak self] value in
+            guard let self else { return }
+            Task { @MainActor in
+                self.progressed(id, generation: generation, value: value)
+            }
+        }
+        tasks[id] = Task { [weak self] in
+            let result: Result<Attachment, Error>
+            do {
+                let file = try await uploader.upload(data, to: url, mime: mime, progress: report)
+                result = .success(file)
+            } catch {
+                result = .failure(error)
+            }
+            self?.finished(id, generation: generation, result: result)
+        }
+    }
+
+    private func progressed(_ id: String, generation: Int, value: Double) {
+        guard generations[id] == generation else { return }
+        drafts.progress(id, value)
+    }
+
+    private func finished(_ id: String, generation: Int, result: Result<Attachment, Error>) {
+        guard generations[id] == generation else { return }
+        tasks[id] = nil
+        switch result {
+        case .success(let file):
+            bytes[id] = nil
+            drafts.uploaded(id, file: file)
+        case .failure(let error):
+            if let failure = error as? UploadFailure {
+                if failure == .cancelled { return }
+                drafts.failed(id, error: failure.message)
+            } else {
+                drafts.failed(id, error: "No connection")
+            }
+        }
+    }
+}

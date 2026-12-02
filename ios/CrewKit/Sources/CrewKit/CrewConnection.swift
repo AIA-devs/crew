@@ -220,8 +220,8 @@ public actor CrewConnection {
     }
 
     @discardableResult
-    public func sendText(agentId: String, text: String, replyTo: Int? = nil) -> String {
-        let item = outbox.addText(agentId: agentId, text: text, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, now: now())
+    public func sendText(agentId: String, text: String, replyTo: Int? = nil, attachments: [Attachment] = []) -> String {
+        let item = outbox.addText(agentId: agentId, text: text, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, attachments: attachments, now: now())
         transmit([item.clientId])
         publish()
         return item.clientId
@@ -236,8 +236,8 @@ public actor CrewConnection {
     }
 
     @discardableResult
-    public func sendVoice(agentId: String, mime: String, data: Data, questionId: String? = nil, replyTo: Int? = nil) -> String {
-        let item = outbox.addVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, now: now())
+    public func sendVoice(agentId: String, mime: String, data: Data, questionId: String? = nil, replyTo: Int? = nil, attachments: [Attachment] = []) -> String {
+        let item = outbox.addVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, attachments: attachments, now: now())
         transmit([item.clientId])
         publish()
         return item.clientId

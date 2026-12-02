@@ -1,0 +1,188 @@
+import Foundation
+
+public enum UnreadRule {
+    public static func counts(_ message: Message) -> Bool {
+        message.role == .agent && !message.isCallText
+    }
+
+    public static func firstUnread(_ messages: [Message], after readId: Int?) -> Int? {
+        guard let readId else { return nil }
+        return messages.first { $0.id > readId && counts($0) }?.id
+    }
+}
+
+public struct UnreadMark: Hashable, Sendable {
+    public var unread: Int
+    public var readMessageId: Int?
+
+    public init(unread: Int, readMessageId: Int?) {
+        self.unread = unread
+        self.readMessageId = readMessageId
+    }
+
+    public init(agent: AgentView?) {
+        self.init(unread: agent?.unread ?? 0, readMessageId: agent?.readMessageId)
+    }
+}
+
+public struct UnreadDivider: Hashable, Sendable {
+    public static let itemId: String = "unread"
+
+    public private(set) var messageId: Int?
+
+    public init() {
+        messageId = nil
+    }
+
+    public init(mark: UnreadMark, messages: [Message]) {
+        messageId = mark.unread > 0 ? UnreadRule.firstUnread(messages, after: mark.readMessageId) : nil
+    }
+
+    @discardableResult
+    public mutating func regained(agent: AgentView?, messages: [Message]) -> Bool {
+        guard let agent, agent.unread > 0, let id = UnreadRule.firstUnread(messages, after: agent.readMessageId), id != messageId else { return false }
+        messageId = id
+        return true
+    }
+
+    public func isBefore(_ message: Message) -> Bool {
+        guard let messageId else { return false }
+        return message.id == messageId
+    }
+}
+
+public enum BubbleSide: String, Hashable, Sendable {
+    case mine
+    case theirs
+}
+
+public struct BubbleLayout: Hashable, Sendable {
+    public var side: BubbleSide?
+    public var groupStart: Bool
+    public var tail: Bool
+
+    public init(side: BubbleSide?, groupStart: Bool, tail: Bool) {
+        self.side = side
+        self.groupStart = groupStart
+        self.tail = tail
+    }
+}
+
+extension TimelineItem {
+    public var bubbleSide: BubbleSide? {
+        switch self {
+        case .message(let message):
+            switch message.kind {
+            case .question, .call, .notice, .secret:
+                return nil
+            case .text where message.isCallText:
+                return nil
+            default:
+                if message.role == .andrei { return .mine }
+                if message.role == .agent { return .theirs }
+                return nil
+            }
+        case .pending:
+            return .mine
+        case .typing:
+            return .theirs
+        case .day:
+            return nil
+        }
+    }
+}
+
+public enum BubbleGrouping {
+    public static func layout(_ items: [TimelineItem], breaks: Set<String> = []) -> [String: BubbleLayout] {
+        let sides = items.map(\.bubbleSide)
+        var result: [String: BubbleLayout] = [:]
+        for (index, item) in items.enumerated() {
+            guard let side = sides[index] else {
+                result[item.id] = BubbleLayout(side: nil, groupStart: true, tail: false)
+                continue
+            }
+            let joinsPrevious = index > 0 && sides[index - 1] == side && !breaks.contains(item.id)
+            let joinsNext = index + 1 < items.count && sides[index + 1] == side && !breaks.contains(items[index + 1].id)
+            result[item.id] = BubbleLayout(side: side, groupStart: !joinsPrevious, tail: !joinsNext)
+        }
+        return result
+    }
+}
+
+public struct SecretCard: Hashable, Sendable {
+    public enum Status: String, Hashable, Sendable {
+        case pending
+        case saved
+        case declined
+        case cancelled
+    }
+
+    public var requestId: String
+    public var label: String
+    public var reason: String
+    public var url: String?
+    public var placeholder: String?
+    public var delivery: String
+    public var status: Status
+    public var answeredAt: String?
+    public var fromTitle: String?
+    public var link: String?
+    public var text: String
+
+    public var isPending: Bool { status == .pending }
+
+    public var deliveryText: String {
+        delivery == "file" ? "Kept out of chat, in a private file this agent’s commands can read for 24 hours" : "Stored securely, never shown to the agent"
+    }
+
+    public var statusText: String {
+        switch status {
+        case .pending: return "Waiting for the secret"
+        case .saved: return "Saved securely and kept private"
+        case .declined: return "Declined"
+        case .cancelled: return "Request ended"
+        }
+    }
+
+    static func webURL(_ text: String?) -> String? {
+        guard let text, let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        guard let host = url.host, !host.isEmpty else { return nil }
+        return text
+    }
+}
+
+extension Message {
+    public var secret: SecretCard? {
+        guard kind == .secret else { return nil }
+        let from = body["from"]
+        let fromKind = from?["kind"]?.stringValue ?? "agent"
+        let title = from?["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return SecretCard(
+            requestId: body["requestId"]?.stringValue ?? "",
+            label: body["label"]?.stringValue ?? "",
+            reason: body["reason"]?.stringValue ?? "",
+            url: SecretCard.webURL(body["url"]?.stringValue),
+            placeholder: body["placeholder"]?.stringValue,
+            delivery: body["delivery"]?.stringValue ?? "ref",
+            status: SecretCard.Status(rawValue: body["status"]?.stringValue ?? "") ?? .pending,
+            answeredAt: body["answeredAt"]?.stringValue,
+            fromTitle: fromKind != "agent" && !title.isEmpty ? title : nil,
+            link: body["link"]?.stringValue,
+            text: body["text"]?.stringValue ?? ""
+        )
+    }
+}
+
+extension CrewState {
+    public func backCount(excluding agentId: String) -> Int {
+        agents.reduce(0) { sum, agent in
+            guard agent.id != agentId else { return sum }
+            return sum + (agent.attention > 0 ? agent.attention : agent.unread)
+        }
+    }
+
+    public func typingLabel(agentId: String) -> String? {
+        guard let agent = agent(agentId), agent.status == .working, let activity = agent.activity else { return nil }
+        return activity.label
+    }
+}

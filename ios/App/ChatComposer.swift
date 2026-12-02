@@ -1,0 +1,443 @@
+import SwiftUI
+import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
+import CrewKit
+
+struct ChatComposer: View {
+    static let limitText: String = "At most 10 attachments per message"
+
+    let agentId: String
+    let agentName: String
+    let onSent: () -> Void
+    let onToast: (String) -> Void
+    @Environment(CrewModel.self) private var model
+    @State private var text: String = ""
+    @State private var loaded: Bool = false
+    @State private var voice: VoiceDraft = VoiceDraft()
+    @State private var showPhotos: Bool = false
+    @State private var showFiles: Bool = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var waiting: Bool = false
+    @FocusState private var focused: Bool
+
+    private var hasText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var inCall: Bool { model.calls.session != nil }
+
+    var body: some View {
+        let reply: ReplyRef? = model.replyTargets.reply(for: agentId)
+        let drafts: [AttachmentDraft] = model.uploads.list(for: agentId)
+        VStack(spacing: 6) {
+            if let reply {
+                ReplyBar(reply: reply, agentName: agentName) {
+                    model.clearReply(agentId: agentId)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if !drafts.isEmpty {
+                AttachmentTray(drafts: drafts, onRemove: { (id: String) in
+                    model.uploads.remove(id)
+                }, onRetry: { (id: String) in
+                    model.uploads.retry(id)
+                })
+                .transition(.opacity)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                if !voice.active {
+                    plusButton
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+                field(reply: reply, canSend: hasText || !drafts.isEmpty)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(alignment: .bottom) {
+            ComposerFade()
+        }
+        .animation(.easeOut(duration: 0.18), value: reply?.id)
+        .animation(.easeOut(duration: 0.2), value: drafts.count)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasText)
+        .animation(.easeOut(duration: 0.2), value: voice.active)
+        .voiceAlerts(voice)
+        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: max(1, model.uploads.room(for: agentId)), selectionBehavior: .ordered, matching: .images)
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { (result: Result<[URL], Error>) in
+            importFiles(result)
+        }
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            loadPhotos(items)
+            picked = []
+        }
+        .onChange(of: model.uploads.readiness(for: agentId)) { _, value in
+            if waiting {
+                resolveWaiting(value)
+            }
+        }
+        .onAppear {
+            if !loaded {
+                text = model.draft(for: agentId)
+                loaded = true
+            }
+        }
+        .onDisappear {
+            voice.cancel()
+        }
+        .onChange(of: inCall) { _, calling in
+            if calling { voice.cancel() }
+        }
+        .onChange(of: text) { _, newValue in
+            model.setDraft(newValue, for: agentId)
+        }
+        .onChange(of: reply?.id) { _, newValue in
+            if newValue != nil {
+                focused = true
+            }
+        }
+    }
+
+    private var plusButton: some View {
+        Menu {
+            Button {
+                openPicker { showPhotos = true }
+            } label: {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                openPicker { showFiles = true }
+            } label: {
+                Label("Files", systemImage: "folder")
+            }
+            Button {
+                pasteImages()
+            } label: {
+                Label("Paste Image", systemImage: "doc.on.clipboard")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(Palette.text)
+                .frame(width: Metrics.composerHeight, height: Metrics.composerHeight)
+                .glassSurface(Circle(), interactive: true)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Attach")
+    }
+
+    private func field(reply: ReplyRef?, canSend: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            if voice.active {
+                VoiceRecordingRow(draft: voice, onCancel: {
+                    voice.cancel()
+                }, onSend: {
+                    sendVoice(reply: reply)
+                })
+                .padding(.horizontal, 7)
+                .frame(minHeight: Metrics.composerHeight)
+                .transition(.opacity)
+            } else {
+                TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.leading, 17)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                trailing(canSend: canSend)
+                    .padding(.trailing, 6)
+                    .padding(.bottom, 6)
+            }
+        }
+        .frame(minHeight: Metrics.composerHeight)
+        .glassSurface(RoundedRectangle(cornerRadius: Metrics.composerHeight / 2, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func trailing(canSend: Bool) -> some View {
+        if canSend {
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Palette.onAccent)
+                    .symbolEffect(.pulse, options: .repeating, isActive: waiting)
+                    .frame(width: 34, height: 34)
+                    .background(Palette.accent, in: Circle())
+            }
+            .buttonStyle(PressScale(scale: 0.9))
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .accessibilityLabel(waiting ? "Sending when the attachments are uploaded" : "Send")
+        } else {
+            Button {
+                voice.begin(blocked: { [model] in model.calls.session != nil })
+            } label: {
+                Image(systemName: "mic")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Palette.text2)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressScale(scale: 0.9))
+            .disabled(inCall || voice.starting)
+            .opacity(inCall ? 0.45 : 1)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .accessibilityLabel("Record a voice message")
+        }
+    }
+
+    private func openPicker(_ open: () -> Void) {
+        if model.uploads.room(for: agentId) <= 0 {
+            onToast(ChatComposer.limitText)
+            return
+        }
+        open()
+    }
+
+    private func send() {
+        switch model.uploads.readiness(for: agentId) {
+        case .uploading:
+            waiting = true
+            return
+        case .failed:
+            waiting = false
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onToast("Some attachments didn’t upload. Retry or remove them.")
+            return
+        case .empty, .ready:
+            break
+        }
+        let files: [Attachment] = model.uploads.take(agentId: agentId)
+        waiting = false
+        guard hasText || !files.isEmpty else { return }
+        model.send(text: text, to: agentId, attachments: files)
+        text = ""
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onSent()
+    }
+
+    private func resolveWaiting(_ value: AttachmentReadiness) {
+        switch value {
+        case .uploading:
+            return
+        case .failed:
+            waiting = false
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onToast("Some attachments didn’t upload. Retry or remove them.")
+        case .ready, .empty:
+            send()
+        }
+    }
+
+    private func sendVoice(reply: ReplyRef?) {
+        guard let data = voice.finish() else { return }
+        let files: [Attachment] = model.uploads.take(agentId: agentId)
+        model.sendVoice(agentId: agentId, data: data, mime: VoiceRecorder.mime, replyTo: reply?.id, attachments: files)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onSent()
+    }
+
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
+        let uploads: AttachmentUploads = model.uploads
+        let stamp: String = ComposerNames.stamp(Date())
+        for (offset, item) in items.enumerated() {
+            let type: UTType? = item.supportedContentTypes.first
+            let mime: String = AttachmentPreparer.mime(for: type, name: "")
+            let ext: String = type?.preferredFilenameExtension ?? "jpg"
+            let name: String = ComposerNames.photo(stamp: stamp, index: offset + 1, count: items.count, ext: ext)
+            guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
+                onToast(ChatComposer.limitText)
+                return
+            }
+            Task { @MainActor in
+                let data: Data? = try? await item.loadTransferable(type: Data.self)
+                guard let data else {
+                    uploads.prepareFailed(id, error: "Couldn’t read the photo")
+                    return
+                }
+                await ComposerNames.finish(id: id, data: data, name: name, mime: mime, uploads: uploads)
+            }
+        }
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else {
+            onToast("Couldn’t open the file")
+            return
+        }
+        let uploads: AttachmentUploads = model.uploads
+        for url in urls {
+            let scoped: Bool = url.startAccessingSecurityScopedResource()
+            let values: URLResourceValues? = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+            let name: String = url.lastPathComponent
+            let mime: String = AttachmentPreparer.mime(for: values?.contentType, name: name)
+            let size: Int = values?.fileSize ?? 0
+            guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                onToast(ChatComposer.limitText)
+                return
+            }
+            if size > AttachmentLimits.maxFileBytes {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                uploads.prepareFailed(id, error: "Larger than 25 MB")
+                continue
+            }
+            Task { @MainActor in
+                let prepared: PreparedFile? = await Task.detached(priority: .userInitiated) { () -> PreparedFile? in
+                    defer {
+                        if scoped { url.stopAccessingSecurityScopedResource() }
+                    }
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return AttachmentPreparer.prepare(data: data, name: name, mime: mime)
+                }.value
+                guard let prepared else {
+                    uploads.prepareFailed(id, error: "Couldn’t read the file")
+                    return
+                }
+                if let preview = prepared.preview {
+                    uploads.setPreview(id, preview)
+                }
+                uploads.prepared(id, data: prepared.data, name: prepared.name, mime: prepared.mime)
+            }
+        }
+    }
+
+    private func pasteImages() {
+        if model.uploads.room(for: agentId) <= 0 {
+            onToast(ChatComposer.limitText)
+            return
+        }
+        let found: [PreparedFile] = ComposerNames.pasted(UIPasteboard.general)
+        guard !found.isEmpty else {
+            onToast("No image to paste")
+            return
+        }
+        let uploads: AttachmentUploads = model.uploads
+        for file in found {
+            guard let id = uploads.begin(agentId: agentId, name: file.name, mime: file.mime) else {
+                onToast(ChatComposer.limitText)
+                return
+            }
+            Task { @MainActor in
+                await ComposerNames.finish(id: id, data: file.data, name: file.name, mime: file.mime, uploads: uploads)
+            }
+        }
+    }
+}
+
+enum ComposerNames {
+    static func stamp(_ date: Date) -> String {
+        let parts: DateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let year: Int = parts.year ?? 0
+        let month: Int = parts.month ?? 0
+        let day: Int = parts.day ?? 0
+        let hour: Int = parts.hour ?? 0
+        let minute: Int = parts.minute ?? 0
+        let second: Int = parts.second ?? 0
+        return String(format: "%04d-%02d-%02d at %02d.%02d.%02d", year, month, day, hour, minute, second)
+    }
+
+    static func photo(stamp: String, index: Int, count: Int, ext: String) -> String {
+        let suffix: String = count > 1 ? " (\(index))" : ""
+        return "Photo \(stamp)\(suffix).\(ext.lowercased())"
+    }
+
+    static func pasted(_ board: UIPasteboard) -> [PreparedFile] {
+        if let png = board.data(forPasteboardType: UTType.png.identifier) {
+            return [PreparedFile(data: png, name: "Pasted image.png", mime: "image/png", preview: nil)]
+        }
+        if let jpeg = board.data(forPasteboardType: UTType.jpeg.identifier) {
+            return [PreparedFile(data: jpeg, name: "Pasted image.jpg", mime: "image/jpeg", preview: nil)]
+        }
+        let images: [UIImage] = board.images ?? []
+        var files: [PreparedFile] = []
+        for (offset, image) in images.enumerated() {
+            guard let data = image.pngData() else { continue }
+            let name: String = images.count > 1 ? "Pasted image \(offset + 1).png" : "Pasted image.png"
+            files.append(PreparedFile(data: data, name: name, mime: "image/png", preview: nil))
+        }
+        return files
+    }
+
+    @MainActor
+    static func finish(id: String, data: Data, name: String, mime: String, uploads: AttachmentUploads) async {
+        let prepared: PreparedFile = await Task.detached(priority: .userInitiated) {
+            AttachmentPreparer.prepare(data: data, name: name, mime: mime)
+        }.value
+        if let preview = prepared.preview {
+            uploads.setPreview(id, preview)
+        }
+        uploads.prepared(id, data: prepared.data, name: prepared.name, mime: prepared.mime)
+    }
+}
+
+struct ComposerFade: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Palette.canvas.opacity(0), location: 0),
+                .init(color: Palette.canvas.opacity(0.88), location: 0.45),
+                .init(color: Palette.canvas, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .padding(.top, -26)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+    }
+}
+
+struct ReplyBar: View {
+    let reply: ReplyRef
+    let agentName: String
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Palette.accent)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(reply.composerTitle(agentName: agentName))
+                    .font(.crew(.footnoteEmphasized))
+                    .foregroundStyle(Palette.accentText)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if reply.isVoice {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    Text(reply.text)
+                        .font(.crew(.footnote))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Palette.text2)
+            }
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(Palette.accent)
+                    .frame(width: 3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Palette.text2)
+                    .frame(width: 30, height: 30)
+                    .background(Palette.muted, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressScale(scale: 0.9))
+            .accessibilityLabel("Cancel reply")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .glassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}

@@ -1,0 +1,22 @@
+{
+  "t": "message",
+  "message": {
+    "id": 12,
+    "agentId": "rvn",
+    "role": "andrei",
+    "kind": "text",
+    "body": {
+      "text": "",
+      "via": "text",
+      "clientId": "fixture-send-files",
+      "attachments": [
+        { "id": "f0123456789abcdef0123", "name": "photo.jpg", "mime": "image/jpeg", "size": 482113, "width": 2000, "height": 1500 },
+        { "id": "f89abcdef0123456789ab", "name": "Отчёт за ноябрь.pdf", "mime": "application/pdf", "size": 1572864 },
+        { "id": "fbad", "name": "no-mime.bin" },
+        { "id": "f00000000000000000001", "name": "screen.png", "mime": "image/png", "width": 0, "height": -5 }
+      ]
+    },
+    "createdAt": "2026-12-02T09:15:00.000Z",
+    "topic": null
+  }
+}

@@ -35,6 +35,7 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
     public var frame: ClientFrame
     public var binary: Data?
     public var replyTo: ReplyRef? = nil
+    public var attachments: [Attachment] = []
 
     public var id: String { clientId }
 
@@ -65,7 +66,7 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func add(kind: OutboxItem.Kind, agentId: String, text: String, questionId: String?, frame: ClientFrame, binary: Data? = nil, replyTo: ReplyRef? = nil, clientId: String = ClientID.make(), now: Date) -> OutboxItem {
+    public mutating func add(kind: OutboxItem.Kind, agentId: String, text: String, questionId: String?, frame: ClientFrame, binary: Data? = nil, replyTo: ReplyRef? = nil, attachments: [Attachment] = [], clientId: String = ClientID.make(), now: Date) -> OutboxItem {
         let item = OutboxItem(
             clientId: clientId,
             kind: kind,
@@ -79,17 +80,18 @@ public struct Outbox: Hashable, Sendable {
             error: nil,
             frame: frame.with(clientId: clientId),
             binary: binary,
-            replyTo: replyTo
+            replyTo: replyTo,
+            attachments: attachments
         )
         items.append(item)
         return item
     }
 
     @discardableResult
-    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, now: Date) -> OutboxItem {
+    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], now: Date) -> OutboxItem {
         let clientId = ClientID.make()
         let target: Int? = replyTo?.id ?? replyToId
-        return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId, replyTo: target), replyTo: replyTo, clientId: clientId, now: now)
+        return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId, replyTo: target, attachments: attachments.map(\.id)), replyTo: replyTo, attachments: attachments, clientId: clientId, now: now)
     }
 
     @discardableResult
@@ -100,12 +102,13 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func addVoice(agentId: String, mime: String, data: Data, questionId: String?, replyTo: ReplyRef? = nil, replyToId: Int? = nil, now: Date) -> OutboxItem {
+    public mutating func addVoice(agentId: String, mime: String, data: Data, questionId: String?, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], now: Date) -> OutboxItem {
         if let questionId { dropFailedAnswers(questionId: questionId) }
         let clientId = ClientID.make()
         let ref: ReplyRef? = questionId == nil ? replyTo : nil
         let target: Int? = questionId == nil ? (replyTo?.id ?? replyToId) : nil
-        return add(kind: .voice, agentId: agentId, text: "", questionId: questionId, frame: .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: target), binary: data, replyTo: ref, clientId: clientId, now: now)
+        let files: [Attachment] = questionId == nil ? attachments : []
+        return add(kind: .voice, agentId: agentId, text: "", questionId: questionId, frame: .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: target, attachments: files.map(\.id)), binary: data, replyTo: ref, attachments: files, clientId: clientId, now: now)
     }
 
     public mutating func prepareResend(now: Date) -> [OutboxItem] {
@@ -165,7 +168,7 @@ public struct Outbox: Hashable, Sendable {
         }
         items.remove(at: index)
         let fresh = ClientID.make()
-        return add(kind: item.kind, agentId: item.agentId, text: item.text, questionId: item.questionId, frame: item.frame, binary: item.binary, replyTo: item.replyTo, clientId: fresh, now: now)
+        return add(kind: item.kind, agentId: item.agentId, text: item.text, questionId: item.questionId, frame: item.frame, binary: item.binary, replyTo: item.replyTo, attachments: item.attachments, clientId: fresh, now: now)
     }
 
     public mutating func remove(clientId: String) {
@@ -198,8 +201,9 @@ public struct Outbox: Hashable, Sendable {
         guard message.role == .andrei, message.kind == .text else { return false }
         if item.kind == .voice && item.questionId == nil { return message.via == "voice" }
         if item.kind == .text {
-            let text = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return message.via != "voice" && text == item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = (item.attachments.isEmpty ? message.text : (message.text ?? ""))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard message.via != "voice", text == item.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+            return item.attachments.isEmpty || message.attachments.map(\.id) == item.attachments.map(\.id)
         }
         return false
     }

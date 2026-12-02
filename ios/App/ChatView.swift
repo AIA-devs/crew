@@ -2,96 +2,210 @@ import SwiftUI
 import UIKit
 import CrewKit
 
+enum ChatRow: Identifiable {
+    case unread
+    case item(TimelineItem, BubbleLayout)
+
+    var id: String {
+        switch self {
+        case .unread: return UnreadDivider.itemId
+        case .item(let item, _): return item.id
+        }
+    }
+
+    static func build(_ items: [TimelineItem], divider: UnreadDivider) -> [ChatRow] {
+        var breaks: Set<String> = []
+        if let id = divider.messageId {
+            breaks.insert(ChatDay.messageId(id))
+        }
+        let layouts: [String: BubbleLayout] = BubbleGrouping.layout(items, breaks: breaks)
+        var rows: [ChatRow] = []
+        rows.reserveCapacity(items.count + 1)
+        for item in items {
+            if case .message(let message) = item, divider.isBefore(message) {
+                rows.append(.unread)
+            }
+            let layout: BubbleLayout = layouts[item.id] ?? BubbleLayout(side: nil, groupStart: true, tail: false)
+            rows.append(.item(item, layout))
+        }
+        return rows
+    }
+}
+
 struct ChatView: View {
     static let bottomId: String = "chat-bottom"
 
     let agentId: String
     @Environment(CrewModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var atBottom: Bool = true
-    @State private var unseen: Bool = false
+    @State private var unseen: Int = 0
     @State private var flashId: Int? = nil
     @State private var toast: String? = nil
     @State private var scrollRequest: Int = 0
+    @State private var divider: UnreadDivider? = nil
+    @State private var placed: Bool = false
+    @State private var regainedAt: Date? = nil
+    @State private var viewer: ImageViewerItem? = nil
 
     var body: some View {
         let agentName: String = model.agentName(agentId)
         let items: [TimelineItem] = model.state.timeline(agentId: agentId, outbox: model.outbox, now: Date(), calendar: Calendar.current)
+        let rows: [ChatRow] = ChatRow.build(items, divider: currentDivider)
         ScrollViewReader { (proxy: ScrollViewProxy) in
-            messageList(items: items, agentName: agentName, proxy: proxy)
+            messageList(rows: rows, empty: items.isEmpty, agentName: agentName, proxy: proxy)
         }
         .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ChatComposer(agentId: agentId, agentName: agentName) {
+            ChatComposer(agentId: agentId, agentName: agentName, onSent: {
                 scrollRequest += 1
-            }
+            }, onToast: { (text: String) in
+                show(toast: text)
+            })
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                ChatHeader(agentId: agentId)
-                CallBar()
-                ConnectionBanner()
-            }
+            ChatTopBar(agentId: agentId)
         }
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) {
             if let toast {
                 ToastLabel(text: toast)
-                    .padding(.bottom, 96)
+                    .padding(.bottom, 110)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .allowsHitTesting(false)
             }
         }
+        .fullScreenCover(item: $viewer) { (item: ImageViewerItem) in
+            ImageViewer(item: item)
+                .environment(model)
+        }
+        .onAppear {
+            if divider == nil {
+                divider = currentDivider
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                regainedAt = Date()
+                regain()
+            }
+        }
+        .onChange(of: model.state.agent(agentId)?.unread ?? 0) { _, unread in
+            guard unread > 0, scenePhase == .active else { return }
+            if let regainedAt, Date().timeIntervalSince(regainedAt) < 20 {
+                regain()
+            }
+            model.markRead(agentId)
+        }
     }
 
-    private func messageList(items: [TimelineItem], agentName: String, proxy: ScrollViewProxy) -> some View {
-        let lastKey: String = items.last?.id ?? ""
+    private var currentDivider: UnreadDivider {
+        if let divider { return divider }
+        return UnreadDivider(mark: UnreadMark(agent: model.state.agent(agentId)), messages: model.state.shownMessages(agentId: agentId))
+    }
+
+    private var actions: ChatActions {
+        ChatActions(agentId: agentId, agentName: model.agentName(agentId), onJump: { (id: Int) in
+            requestJump(id)
+        }, onOpenImages: { (images: [Attachment], index: Int) in
+            viewer = ImageViewerItem(images: images, index: index)
+        }, onToast: { (text: String) in
+            show(toast: text)
+        })
+    }
+
+    @State private var jumpRequest: JumpRequest? = nil
+
+    private struct JumpRequest: Equatable {
+        let id: Int
+        let serial: Int
+    }
+
+    private func requestJump(_ id: Int) {
+        jumpRequest = JumpRequest(id: id, serial: (jumpRequest?.serial ?? 0) + 1)
+    }
+
+    private func messageList(rows: [ChatRow], empty: Bool, agentName: String, proxy: ScrollViewProxy) -> some View {
+        let lastKey: String = ChatView.lastKey(rows)
+        let handlers: ChatActions = actions
         return ScrollView {
-            LazyVStack(spacing: 6) {
-                if items.isEmpty {
+            LazyVStack(spacing: 0) {
+                if empty {
                     ChatIntro(agentId: agentId, agentName: agentName)
                 }
-                ForEach(items) { (item: TimelineItem) in
-                    TimelineRowView(item: item, agentName: agentName, flashed: isFlashed(item)) { (id: Int) in
-                        jump(to: id, items: items, proxy: proxy)
-                    }
-                    .id(item.id)
+                ForEach(rows) { (row: ChatRow) in
+                    rowView(row, actions: handlers)
+                        .id(row.id)
                 }
                 Color.clear
-                    .frame(height: 1)
+                    .frame(height: 10)
                     .id(ChatView.bottomId)
                     .onAppear {
                         atBottom = true
-                        unseen = false
+                        unseen = 0
                     }
                     .onDisappear {
                         atBottom = false
                     }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 4)
         }
         .defaultScrollAnchor(.bottom)
+        .modifier(KeepsBottomOnResize())
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            placeInitially(proxy)
         }
         .onChange(of: lastKey) { _, _ in
-            arrived(items.last, proxy: proxy)
+            arrived(rows, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
-            withAnimation(.easeOut(duration: 0.24)) {
+            withAnimation(.smooth(duration: 0.28)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
         }
-        .overlay(alignment: .bottom) {
-            NewMessagesButton(visible: unseen) {
-                unseen = false
+        .onChange(of: jumpRequest) { _, request in
+            if let request {
+                jump(to: request.id, rows: rows, proxy: proxy)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            guard atBottom else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 withAnimation(.easeOut(duration: 0.25)) {
                     proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
                 }
             }
-            .padding(.bottom, 10)
         }
+        .overlay(alignment: .bottomTrailing) {
+            JumpDownButton(count: unseen, visible: !atBottom) {
+                unseen = 0
+                withAnimation(.smooth(duration: 0.3)) {
+                    proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+                }
+            }
+            .padding(.trailing, Spacing.gutter)
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: ChatRow, actions: ChatActions) -> some View {
+        switch row {
+        case .unread:
+            UnreadDividerRow()
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+        case .item(let item, let layout):
+            TimelineRowView(item: item, layout: layout, flashed: isFlashed(item), actions: actions)
+                .padding(.horizontal, TimelineRowView.sideInset(item))
+                .padding(.top, TimelineRowView.gap(item, layout: layout))
+        }
+    }
+
+    static func lastKey(_ rows: [ChatRow]) -> String {
+        guard let last = rows.last else { return "" }
+        return last.id
     }
 
     private func isFlashed(_ item: TimelineItem) -> Bool {
@@ -99,10 +213,34 @@ struct ChatView: View {
         return item.id == ChatDay.messageId(flashId)
     }
 
-    private func arrived(_ last: TimelineItem?, proxy: ScrollViewProxy) {
-        guard let last else { return }
+    private func placeInitially(_ proxy: ScrollViewProxy) {
+        guard !placed else { return }
+        placed = true
+        guard currentDivider.messageId != nil else {
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            return
+        }
+        proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+        DispatchQueue.main.async {
+            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+        }
+    }
+
+    private func regain() {
+        var next: UnreadDivider = currentDivider
+        let agent: AgentView? = model.state.agent(agentId)
+        if next.regained(agent: agent, messages: model.state.shownMessages(agentId: agentId)) {
+            divider = next
+        }
+    }
+
+    private func arrived(_ rows: [ChatRow], proxy: ScrollViewProxy) {
+        guard let last = rows.last, case .item(let item, _) = last else { return }
         let mine: Bool
-        switch last {
+        switch item {
         case .pending:
             mine = true
         case .message(let message):
@@ -111,19 +249,17 @@ struct ChatView: View {
             mine = false
         }
         if mine || atBottom {
-            withAnimation(.smooth(duration: 0.24)) {
+            withAnimation(.smooth(duration: 0.26)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
-        } else if case .message = last {
-            withAnimation(.easeOut(duration: 0.2)) {
-                unseen = true
-            }
+        } else if case .message(let message) = item, message.role == .agent {
+            unseen += 1
         }
     }
 
-    private func jump(to id: Int, items: [TimelineItem], proxy: ScrollViewProxy) {
+    private func jump(to id: Int, rows: [ChatRow], proxy: ScrollViewProxy) {
         let key: String = ChatDay.messageId(id)
-        guard items.contains(where: { $0.id == key }) else {
+        guard rows.contains(where: { $0.id == key }) else {
             show(toast: "The original message is no longer in this chat")
             return
         }
@@ -144,13 +280,56 @@ struct ChatView: View {
             toast = text
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
             if toast == text {
                 withAnimation(.easeOut(duration: 0.2)) {
                     toast = nil
                 }
             }
         }
+    }
+}
+
+struct KeepsBottomOnResize: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        } else {
+            content
+        }
+    }
+}
+
+struct ChatTopBar: View {
+    let agentId: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ChatHeader(agentId: agentId)
+            CallBar()
+            ConnectionBanner()
+        }
+        .background(alignment: .top) {
+            TopFade()
+        }
+    }
+}
+
+struct TopFade: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Palette.canvas, location: 0),
+                .init(color: Palette.canvas.opacity(0.86), location: 0.55),
+                .init(color: Palette.canvas.opacity(0), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .padding(.bottom, -30)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 }
 
@@ -161,87 +340,121 @@ struct ChatHeader: View {
 
     var body: some View {
         let agentName: String = model.agentName(agentId)
-        HStack(spacing: 4) {
-            BackButton(title: "Crew") {
-                dismiss()
-            }
-            .frame(minWidth: 88, alignment: .leading)
-            NavigationLink(value: CrewRoute.info(agentId)) {
-                ChatTitle(agentId: agentId)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(DimOnPress())
-            .accessibilityLabel(Text("\(agentName): details and sub-agents"))
-            HStack(spacing: 6) {
-                if model.state.connection != .open {
-                    ConnIndicator(status: model.state.connection)
+        ZStack {
+            HStack(spacing: 0) {
+                GlassBackButton(count: model.state.backCount(excluding: agentId)) {
+                    dismiss()
                 }
+                Spacer(minLength: 8)
                 CallButton(agentId: agentId)
-                NavigationLink(value: CrewRoute.info(agentId)) {
-                    AgentAvatar(agentId: agentId, name: agentName, size: AvatarSize.header)
-                }
-                .buttonStyle(PressScale(scale: 0.94))
-                .accessibilityLabel(Text("About \(agentName)"))
+                    .frame(width: Metrics.glassButton, height: Metrics.glassButton)
+                    .glassSurface(Circle(), interactive: true)
             }
-            .frame(minWidth: 88, alignment: .trailing)
+            NavigationLink(value: CrewRoute.info(agentId)) {
+                HeaderTitle(agentId: agentId)
+            }
+            .buttonStyle(PressScale(scale: 0.97))
+            .padding(.horizontal, 82)
+            .accessibilityLabel(Text("\(agentName): details and sub-agents"))
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 12)
-        .frame(height: 56)
-        .barBackground()
-        .hairline(.bottom)
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, 6)
     }
 }
 
-struct BackButton: View {
-    let title: String
+struct GlassBackButton: View {
+    let count: Int
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 0) {
+            HStack(spacing: 3) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                Text(title)
-                    .font(.body)
+                    .font(.system(size: 19, weight: .semibold))
+                if count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.crew(.headline))
+                        .monospacedDigit()
+                }
             }
-            .foregroundStyle(Palette.accent)
-            .frame(height: 44)
-            .contentShape(Rectangle())
+            .foregroundStyle(Palette.text)
+            .padding(.leading, count > 0 ? 12 : 0)
+            .padding(.trailing, count > 0 ? 14 : 0)
+            .frame(minWidth: Metrics.glassButton, minHeight: Metrics.glassButton)
+            .glassCapsule(interactive: true)
+            .contentShape(Capsule())
         }
-        .buttonStyle(DimOnPress())
-        .accessibilityLabel(title == "Crew" ? "Back to agents" : "Back to the chat")
+        .buttonStyle(PressScale(scale: 0.94))
+        .accessibilityLabel(count > 0 ? Text("Back to agents, \(count) unread") : Text("Back to agents"))
     }
 }
 
-struct NewMessagesButton: View {
+struct HeaderTitle: View {
+    let agentId: String
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        let agent: AgentView? = model.state.agent(agentId)
+        HStack(spacing: 9) {
+            AgentAvatar(agentId: agentId, name: model.agentName(agentId), size: AvatarSize.header, dot: agent.map { model.state.dot(for: $0) }, ring: Palette.canvas)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.agentName(agentId))
+                    .font(.crew(.navTitle))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                status
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 16)
+        .frame(minHeight: Metrics.glassButton)
+        .glassCapsule(interactive: true)
+        .contentShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if model.state.connection != .open {
+            ConnIndicator(status: model.state.connection)
+        } else if let line = model.state.statusLine(agentId: agentId) {
+            StatusLabel(line: HeaderTitle.withEllipsis(line), style: .tinted, role: .caption)
+        }
+    }
+
+    static func withEllipsis(_ line: AgentStatusLine) -> AgentStatusLine {
+        guard line.isActivity, !line.text.hasSuffix("…") else { return line }
+        var copy: AgentStatusLine = line
+        copy.text = line.text + "…"
+        return copy
+    }
+}
+
+struct JumpDownButton: View {
+    let count: Int
     let visible: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text("New messages")
-                    .font(.footnote.weight(.semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(Palette.accentText)
-            .padding(.leading, 14)
-            .padding(.trailing, 12)
-            .frame(height: 34)
-            .background(Palette.surface, in: Capsule())
-            .overlay(Capsule().stroke(Palette.separator, lineWidth: 1))
-            .shadow(color: Palette.glassShadow, radius: 20, x: 0, y: 12)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .frame(width: Metrics.glassButton, height: Metrics.glassButton)
+                .glassSurface(Circle(), interactive: true)
+                .overlay(alignment: .top) {
+                    if count > 0 {
+                        BadgeView(count: count, kind: .unread)
+                            .offset(y: -9)
+                    }
+                }
         }
-        .buttonStyle(PressScale())
+        .buttonStyle(PressScale(scale: 0.92))
         .opacity(visible ? 1 : 0)
-        .scaleEffect(visible ? 1 : 0.96)
-        .offset(y: visible ? 0 : 8)
+        .scaleEffect(visible ? 1 : 0.85)
         .allowsHitTesting(visible)
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: visible)
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: visible)
         .accessibilityHidden(!visible)
+        .accessibilityLabel(count > 0 ? Text("\(count) new messages, scroll down") : Text("Scroll to the latest message"))
     }
 }
 
@@ -269,11 +482,11 @@ struct ChatIntro: View {
         VStack(spacing: 6) {
             AgentAvatar(agentId: agentId, name: agentName, size: 72)
             Text(agentName)
-                .font(.body.weight(.semibold))
+                .font(.crew(.headline))
                 .foregroundStyle(Palette.text)
                 .padding(.top, 6)
             Text("Nothing here yet. Write, record a voice message or call.")
-                .font(.body)
+                .font(.crew(.subheadline))
                 .foregroundStyle(Palette.text2)
                 .multilineTextAlignment(.center)
         }
@@ -281,212 +494,5 @@ struct ChatIntro: View {
         .padding(24)
         .frame(maxWidth: .infinity)
         .padding(.top, 80)
-    }
-}
-
-struct ChatTitle: View {
-    let agentId: String
-    @Environment(CrewModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(model.agentName(agentId))
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
-            if let agent = model.state.agent(agentId) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Palette.dot(model.state.dot(for: agent)))
-                        .frame(width: 7, height: 7)
-                        .padding(.trailing, 3)
-                    if let session = model.calls.session, session.agentId == agentId {
-                        HStack(spacing: 4) {
-                            Image(systemName: "phone")
-                                .font(.system(size: 11, weight: .semibold))
-                            CallTimer(since: CallSince.of(session, state: model.state))
-                                .font(.footnote)
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Palette.work)
-                        Text("· " + AgentPanelModel.statusParts(agent).joined(separator: " · "))
-                            .font(.footnote)
-                            .foregroundStyle(Palette.text2)
-                            .lineLimit(1)
-                    } else {
-                        Text(AgentPanelModel.statusParts(agent).joined(separator: " · "))
-                            .font(.footnote)
-                            .foregroundStyle(Palette.text2)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        }
-        .contentShape(Rectangle())
-    }
-}
-
-struct ChatComposer: View {
-    let agentId: String
-    let agentName: String
-    let onSent: () -> Void
-    @Environment(CrewModel.self) private var model
-    @State private var text: String = ""
-    @State private var loaded: Bool = false
-    @State private var voice: VoiceDraft = VoiceDraft()
-    @FocusState private var focused: Bool
-
-    private var hasText: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var inCall: Bool { model.calls.session != nil }
-
-    var body: some View {
-        let reply: ReplyRef? = model.replyTargets.reply(for: agentId)
-        HStack(alignment: .bottom, spacing: 10) {
-            field(reply: reply)
-            if !voice.active {
-                swapButton(reply: reply)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .barBackground()
-        .hairline(.top)
-        .animation(.easeOut(duration: 0.18), value: reply?.id)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasText)
-        .animation(.easeOut(duration: 0.2), value: voice.active)
-        .voiceAlerts(voice)
-        .onAppear {
-            if !loaded {
-                text = model.draft(for: agentId)
-                loaded = true
-            }
-        }
-        .onDisappear {
-            voice.cancel()
-        }
-        .onChange(of: inCall) { _, calling in
-            if calling { voice.cancel() }
-        }
-        .onChange(of: text) { _, newValue in
-            model.setDraft(newValue, for: agentId)
-        }
-        .onChange(of: reply?.id) { _, newValue in
-            if newValue != nil {
-                focused = true
-            }
-        }
-    }
-
-    private func field(reply: ReplyRef?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let reply {
-                ReplyBar(reply: reply, agentName: agentName) {
-                    model.clearReply(agentId: agentId)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if voice.active {
-                VoiceRecordingRow(draft: voice, onCancel: {
-                    voice.cancel()
-                }, onSend: {
-                    sendVoice(reply: reply)
-                })
-                .padding(.horizontal, 3)
-                .frame(minHeight: 38)
-                .transition(.opacity)
-            } else {
-                TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
-                    .font(.body)
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1...8)
-                    .focused($focused)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .frame(minHeight: 38)
-            }
-        }
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Palette.separator, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder
-    private func swapButton(reply: ReplyRef?) -> some View {
-        if hasText {
-            RoundIconButton(systemImage: "arrow.up", size: 38, iconSize: 17, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send", action: send)
-        } else {
-            RoundIconButton(systemImage: "mic", size: 38, iconSize: 18, weight: .medium, foreground: Palette.accent, background: Palette.accentSoft, label: "Record a voice message") {
-                voice.begin(blocked: { [model] in model.calls.session != nil })
-            }
-            .disabled(inCall || voice.starting)
-            .opacity(inCall ? 0.45 : 1)
-        }
-    }
-
-    private func send() {
-        guard hasText else { return }
-        model.send(text: text, to: agentId)
-        text = ""
-        onSent()
-    }
-
-    private func sendVoice(reply: ReplyRef?) {
-        guard let data = voice.finish() else { return }
-        model.calls.sendVoiceMessage(agentId: agentId, mime: VoiceRecorder.mime, data: data, questionId: nil, replyTo: reply?.id)
-        onSent()
-    }
-}
-
-struct ReplyBar: View {
-    let reply: ReplyRef
-    let agentName: String
-    let onCancel: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Palette.accent)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(reply.composerTitle(agentName: agentName))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Palette.accentText)
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if reply.isVoice {
-                        Image(systemName: "mic")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    Text(reply.text)
-                        .font(.footnote)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(Palette.text2)
-            }
-            .padding(.leading, 10)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(Palette.accent)
-                    .frame(width: 3)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Palette.text2)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScale(scale: 0.92))
-            .accessibilityLabel("Cancel reply")
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.top, 6)
-        .frame(height: 46)
     }
 }

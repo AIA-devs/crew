@@ -2,113 +2,687 @@ import SwiftUI
 import UIKit
 import CrewKit
 
+struct ChatActions {
+    let agentId: String
+    let agentName: String
+    let onJump: (Int) -> Void
+    let onOpenImages: ([Attachment], Int) -> Void
+    let onToast: (String) -> Void
+}
+
 struct TimelineRowView: View {
     let item: TimelineItem
-    let agentName: String
+    let layout: BubbleLayout
     let flashed: Bool
-    let onJump: (Int) -> Void
+    let actions: ChatActions
 
     var body: some View {
         switch item {
         case .day(let pill):
-            DayPillView(label: pill.label)
+            DaySeparator(label: pill.label)
         case .message(let message):
-            ChatMessageRow(message: message, agentName: agentName, onJump: onJump)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Palette.accent.opacity(flashed ? 0.14 : 0))
-                        .padding(-4)
-                )
+            ChatMessageRow(message: message, layout: layout, actions: actions)
+                .background {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Palette.accent.opacity(flashed ? 0.16 : 0))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, -3)
+                }
                 .animation(flashed ? nil : .easeOut(duration: 0.6), value: flashed)
         case .pending(let pending):
-            PendingBubble(item: pending, agentName: agentName, onJump: onJump)
+            PendingBubble(item: pending, layout: layout, actions: actions)
         case .typing:
-            TypingIndicator(agentName: agentName)
+            TypingRow(agentId: actions.agentId, agentName: actions.agentName)
+        }
+    }
+
+    static func gap(_ item: TimelineItem, layout: BubbleLayout) -> CGFloat {
+        switch item {
+        case .day:
+            return 16
+        case .typing:
+            return Spacing.bubbleGroupGap
+        case .pending:
+            return layout.groupStart ? Spacing.bubbleGroupGap : Spacing.bubbleGap
+        case .message(let message):
+            if layout.side != nil {
+                return layout.groupStart ? Spacing.bubbleGroupGap : Spacing.bubbleGap
+            }
+            if message.kind == .notice || message.role == .system {
+                return 14
+            }
+            return Spacing.bubbleGroupGap
+        }
+    }
+
+    static func sideInset(_ item: TimelineItem) -> CGFloat {
+        switch item {
+        case .message(let message):
+            if message.kind == .question || message.kind == .secret {
+                return Metrics.cardSideInset
+            }
+            return Spacing.gutter
+        default:
+            return Spacing.gutter
         }
     }
 }
 
 struct ChatMessageRow: View {
     let message: Message
-    let agentName: String
-    let onJump: (Int) -> Void
+    let layout: BubbleLayout
+    let actions: ChatActions
 
     var body: some View {
         if message.kind == .notice || message.role == .system {
             ChatNotice(message: message)
         } else if message.kind == .question, let card = message.question {
-            ChatQuestionCard(message: message, card: card, agentName: agentName)
+            ChatQuestionCard(message: message, card: card, agentName: actions.agentName)
+        } else if message.kind == .secret, let secret = message.secret {
+            SecretCardView(message: message, secret: secret, agentName: actions.agentName)
         } else if message.kind == .call {
-            ChatCallRow(message: message, agentName: agentName)
+            ChatCallRow(message: message, agentName: actions.agentName)
         } else {
-            ChatTextBubble(message: message, agentName: agentName, onJump: onJump)
+            ChatTextBubble(message: message, layout: layout, actions: actions)
         }
     }
 }
 
-struct PillLabel<Content: View>: View {
-    var background: Color = Palette.muted
-    var foreground: Color = Palette.text2
-    var leading: CGFloat = 10
-    var trailing: CGFloat = 10
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(spacing: 6) {
-            content()
-        }
-        .font(.caption)
-        .foregroundStyle(foreground)
-        .padding(.leading, leading)
-        .padding(.trailing, trailing)
-        .padding(.vertical, 4)
-        .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-struct DayPillView: View {
+struct DaySeparator: View {
     let label: String
 
     var body: some View {
-        PillLabel {
-            Text(label)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
-        .accessibilityAddTraits(.isHeader)
+        Text(label)
+            .font(.crew(.caption).weight(.semibold))
+            .foregroundStyle(Palette.text2)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Palette.muted.opacity(0.7), in: Capsule())
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-enum BubbleShape {
-    static func of(mine: Bool) -> UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: 18,
-            bottomLeadingRadius: mine ? 18 : 6,
-            bottomTrailingRadius: mine ? 6 : 18,
-            topTrailingRadius: 18,
-            style: .continuous
+struct UnreadDividerRow: View {
+    var body: some View {
+        Text("Unread messages")
+            .font(.crew(.footnoteEmphasized))
+            .foregroundStyle(Palette.accentText)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(Palette.unreadDivider)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct BubbleShape: Shape {
+    var mine: Bool
+    var tail: Bool
+    var radius: CGFloat = Radius.bubble
+
+    func path(in rect: CGRect) -> Path {
+        let width: CGFloat = rect.width
+        let height: CGFloat = rect.height
+        let r: CGFloat = max(0, min(radius, height / 2, width / 2))
+        guard tail else {
+            return RoundedRectangle(cornerRadius: r, style: .continuous).path(in: rect)
+        }
+        var path = Path()
+        path.move(to: CGPoint(x: r, y: 0))
+        path.addLine(to: CGPoint(x: width - r, y: 0))
+        path.addArc(tangent1End: CGPoint(x: width, y: 0), tangent2End: CGPoint(x: width, y: r), radius: r)
+        path.addLine(to: CGPoint(x: width, y: max(r, height - 10)))
+        path.addQuadCurve(to: CGPoint(x: width + 7, y: height), control: CGPoint(x: width + 0.8, y: height - 1.2))
+        path.addLine(to: CGPoint(x: r, y: height))
+        path.addArc(tangent1End: CGPoint(x: 0, y: height), tangent2End: CGPoint(x: 0, y: height - r), radius: r)
+        path.addLine(to: CGPoint(x: 0, y: r))
+        path.addArc(tangent1End: CGPoint(x: 0, y: 0), tangent2End: CGPoint(x: r, y: 0), radius: r)
+        path.closeSubpath()
+        let transform: CGAffineTransform
+        if mine {
+            transform = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+        } else {
+            transform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.maxX, ty: rect.minY)
+        }
+        return path.applying(transform)
+    }
+}
+
+struct BubbleModel: Hashable {
+    var mine: Bool
+    var tail: Bool
+    var text: String
+    var markdown: Bool
+    var voice: Bool
+    var voiceStatus: String?
+    var reply: ReplyRef?
+    var attachments: [Attachment]
+    var time: String
+    var tick: TickState?
+    var seed: String
+
+    var images: [Attachment] { attachments.filter(\.isInlineImage) }
+    var files: [Attachment] { attachments.filter { !$0.isInlineImage } }
+    var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var fill: Color { mine ? Palette.me : Palette.agent }
+    var metaColor: Color { mine ? Palette.metaMe : Palette.text3 }
+}
+
+struct BubbleMeta: View {
+    let time: String
+    let tick: TickState?
+    var color: Color = Palette.text3
+    var tickTint: Color = Palette.tick
+    var readTint: Color = Palette.accent
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(time)
+                .font(.crew(.meta))
+                .monospacedDigit()
+                .foregroundStyle(color)
+            if let tick {
+                TickView(state: tick, tint: tickTint, readTint: readTint)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+
+    static func placeholder(time: String, tick: Bool) -> Text {
+        let pad: String = tick ? "\u{2007}\u{2007}\u{2007}\u{2007}" : ""
+        return Text(verbatim: " \u{2007}" + time + pad)
+            .font(.crew(.meta))
+            .foregroundStyle(Color.clear)
+    }
+}
+
+struct BubbleBody: View {
+    let model: BubbleModel
+    let agentName: String
+    let onJump: (Int) -> Void
+    let onOpenImages: ([Attachment], Int) -> Void
+
+    private var metaOnImage: Bool {
+        !model.images.isEmpty && !model.hasText && model.files.isEmpty && !model.voice
+    }
+
+    private var noMedia: Bool {
+        model.images.isEmpty && model.files.isEmpty && !model.voice
+    }
+
+    private var onlyText: Bool {
+        model.hasText && noMedia
+    }
+
+    private var plain: Bool {
+        model.reply == nil && noMedia
+    }
+
+    var body: some View {
+        let images: [Attachment] = model.images
+        BubbleStack(fill: fixedWidth != nil) {
+            if let reply = model.reply {
+                QuoteBlock(reply: reply, agentName: agentName) {
+                    onJump(reply.id)
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+                .padding(.bottom, onlyText ? 0 : 2)
+            }
+            if !images.isEmpty {
+                imageSection(images)
+            }
+            if model.voice {
+                VoiceHead(seed: model.seed, mine: model.mine)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 12)
+                    .padding(.top, 8)
+            }
+            if !model.files.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(model.files) { (file: Attachment) in
+                        FileAttachmentRow(file: file, mine: model.mine)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 6)
+            }
+            if !metaOnImage {
+                textSection
+            }
+        }
+        .frame(width: fixedWidth, alignment: .leading)
+        .background {
+            BubbleShape(mine: model.mine, tail: model.tail)
+                .fill(model.fill)
+        }
+    }
+
+    private var fixedWidth: CGFloat? {
+        if !model.images.isEmpty {
+            return BubbleImages.width(model.images) + 6
+        }
+        if model.voice {
+            return 262
+        }
+        return nil
+    }
+
+    private func imageSection(_ images: [Attachment]) -> some View {
+        BubbleImages(images: images, onOpen: { index in
+            onOpenImages(images, index)
+        })
+        .padding(3)
+        .overlay(alignment: .bottomTrailing) {
+            if metaOnImage {
+                BubbleMeta(time: model.time, tick: model.tick, color: Color.white, tickTint: Color.white, readTint: Color.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.38), in: Capsule())
+                    .padding(.trailing, 10)
+                    .padding(.bottom, 9)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var textSection: some View {
+        let trailer: Text = BubbleMeta.placeholder(time: model.time, tick: model.tick != nil)
+        Group {
+            if model.voice {
+                voiceText(trailer: trailer)
+            } else if !model.hasText {
+                Color.clear
+                    .frame(width: 44, height: 14)
+            } else if model.markdown {
+                markdownText(trailer: trailer)
+            } else {
+                Text("\(Text(RichText.linkified(model.text)))\(trailer)")
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, plain ? 7 : 5)
+        .padding(.bottom, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottomTrailing) {
+            BubbleMeta(time: model.time, tick: model.tick, color: model.metaColor)
+                .padding(.trailing, 11)
+                .padding(.bottom, 5)
+        }
+    }
+
+    @ViewBuilder
+    private func voiceText(trailer: Text) -> some View {
+        if model.hasText {
+            Text("\(Text(verbatim: "«" + model.text + "»"))\(trailer)")
+                .font(.crew(.subheadline))
+                .foregroundStyle(Palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 2)
+        } else {
+            Text("\(Text(verbatim: model.voiceStatus ?? "Voice message"))\(trailer)")
+                .font(.crew(.subheadline))
+                .foregroundStyle(Palette.text3)
+                .padding(.leading, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func markdownText(trailer: Text) -> some View {
+        let blocks: [MarkdownBlock] = MarkdownParser.blocks(model.text)
+        if MarkdownView.takesTrailer(blocks) {
+            MarkdownView(blocks: blocks, trailer: trailer)
+                .font(.crew(.body))
+                .foregroundStyle(Palette.text)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                MarkdownView(blocks: blocks)
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                Color.clear
+                    .frame(width: 44, height: 13)
+            }
+        }
+    }
+}
+
+struct BubbleStack: Layout {
+    var fill: Bool = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width: CGFloat = contentWidth(proposal: proposal, subviews: subviews)
+        var height: CGFloat = 0
+        for subview in subviews {
+            height += subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y: CGFloat = bounds.minY
+        for subview in subviews {
+            let height: CGFloat = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            subview.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height
+        }
+    }
+
+    private func contentWidth(proposal: ProposedViewSize, subviews: Subviews) -> CGFloat {
+        let limit: CGFloat = proposal.width ?? .infinity
+        if fill, limit.isFinite {
+            return limit
+        }
+        var widest: CGFloat = 0
+        for subview in subviews {
+            let ideal: CGFloat = subview.sizeThatFits(.unspecified).width
+            widest = max(widest, min(ideal, limit))
+        }
+        return min(limit, widest.rounded(.up))
+    }
+}
+
+struct BubbleSizeReader: View {
+    @Binding var size: CGSize
+
+    var body: some View {
+        GeometryReader { (proxy: GeometryProxy) in
+            Color.clear
+                .onAppear {
+                    size = proxy.size
+                }
+                .onChange(of: proxy.size) { _, newValue in
+                    size = newValue
+                }
+        }
+    }
+}
+
+struct ChatTextBubble: View {
+    let message: Message
+    let layout: BubbleLayout
+    let actions: ChatActions
+    @Environment(CrewModel.self) private var model
+    @State private var size: CGSize = .zero
+    @State private var selecting: Bool = false
+
+    private var mine: Bool { message.role == .andrei }
+    private var text: String { message.text ?? "" }
+
+    var body: some View {
+        let bubble: BubbleModel = bubbleModel
+        HStack(spacing: 0) {
+            if mine {
+                Spacer(minLength: Spacing.bubbleSideInset)
+            }
+            BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages)
+                .background(BubbleSizeReader(size: $size))
+                .contentShape(.contextMenuPreview, BubbleShape(mine: mine, tail: layout.tail))
+                .contextMenu {
+                    menuItems
+                } preview: {
+                    BubbleBody(model: bubble, agentName: actions.agentName, onJump: { _ in }, onOpenImages: { _, _ in })
+                        .frame(width: size.width > 0 ? size.width : nil)
+                        .padding(8)
+                        .background(Palette.canvas)
+                        .environment(model)
+                }
+            if !mine {
+                Spacer(minLength: Spacing.bubbleSideInset)
+            }
+        }
+        .modifier(SwipeToReply(enabled: message.canBeReplyTarget) {
+            model.setReply(message)
+        })
+        .sheet(isPresented: $selecting) {
+            SelectTextSheet(text: copyText)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Reply") {
+            model.setReply(message)
+        }
+    }
+
+    private var bubbleModel: BubbleModel {
+        BubbleModel(
+            mine: mine,
+            tail: layout.tail,
+            text: text,
+            markdown: !mine && !message.isVoice,
+            voice: message.isVoice,
+            voiceStatus: nil,
+            reply: message.replyTo,
+            attachments: message.attachments,
+            time: TimeText.clock(message.createdDate),
+            tick: mine ? model.state.tick(for: message) : nil,
+            seed: String(message.id)
         )
     }
-}
 
-struct BubbleBackground: ViewModifier {
-    let mine: Bool
+    private var copyText: String {
+        if !text.isEmpty { return text }
+        return AttachmentText.summary(message.attachments)
+    }
 
-    func body(content: Content) -> some View {
-        if mine {
-            content
-                .background(Palette.me, in: BubbleShape.of(mine: true))
-        } else {
-            content
-                .background(Palette.agent, in: BubbleShape.of(mine: false))
-                .cardShadow()
+    @ViewBuilder
+    private var menuItems: some View {
+        if message.canBeReplyTarget {
+            Button {
+                model.setReply(message)
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+        }
+        if !text.isEmpty {
+            Button {
+                UIPasteboard.general.string = text
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            Button {
+                selecting = true
+            } label: {
+                Label("Select Text", systemImage: "character.cursor.ibeam")
+            }
+        }
+        Divider()
+        ShareLink(item: copyText) {
+            Label("Share…", systemImage: "square.and.arrow.up")
         }
     }
 }
 
-extension View {
-    func bubble(mine: Bool) -> some View {
-        modifier(BubbleBackground(mine: mine))
+struct PendingBubble: View {
+    let item: OutboxItem
+    let layout: BubbleLayout
+    let actions: ChatActions
+    @Environment(CrewModel.self) private var model
+    @State private var size: CGSize = .zero
+    @State private var selecting: Bool = false
+
+    var body: some View {
+        let bubble: BubbleModel = bubbleModel
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 0) {
+                Spacer(minLength: Spacing.bubbleSideInset)
+                BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages)
+                    .background(BubbleSizeReader(size: $size))
+                    .opacity(item.failed ? 1 : 0.94)
+                    .contentShape(.contextMenuPreview, BubbleShape(mine: true, tail: layout.tail))
+                    .contextMenu {
+                        menuItems
+                    } preview: {
+                        BubbleBody(model: bubble, agentName: actions.agentName, onJump: { _ in }, onOpenImages: { _, _ in })
+                            .frame(width: size.width > 0 ? size.width : nil)
+                            .padding(8)
+                            .background(Palette.canvas)
+                            .environment(model)
+                    }
+            }
+            if item.failed {
+                failedLine
+            }
+        }
+        .sheet(isPresented: $selecting) {
+            SelectTextSheet(text: item.text)
+        }
+        .onChange(of: item.failed) { _, failed in
+            if failed {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
+        }
+    }
+
+    private var bubbleModel: BubbleModel {
+        let voice: Bool = item.kind == .voice
+        let online: Bool = model.state.connection == .open
+        let status: String? = voice ? PendingBubble.voiceStatus(item, online: online) : nil
+        return BubbleModel(
+            mine: true,
+            tail: layout.tail,
+            text: voice ? "" : item.text,
+            markdown: false,
+            voice: voice,
+            voiceStatus: status,
+            reply: item.replyTo,
+            attachments: item.attachments,
+            time: TimeText.clock(item.createdAt),
+            tick: item.tick,
+            seed: item.clientId
+        )
+    }
+
+    static func voiceStatus(_ item: OutboxItem, online: Bool) -> String {
+        if item.failed { return "Voice message" }
+        if item.ackedAt != nil { return "Recognizing…" }
+        if item.sentAt == nil && !online { return "Waiting for connection…" }
+        return "Sending…"
+    }
+
+    private var failedLine: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: PendingBubble.failedText(item) + " · ")
+                .foregroundStyle(Palette.urgent)
+            Button("Retry") {
+                model.retry(item.clientId)
+            }
+            .font(.crew(.caption).weight(.semibold))
+            .foregroundStyle(Palette.accentText)
+            Text(verbatim: " · ")
+                .foregroundStyle(Palette.urgent)
+            Button("Delete") {
+                model.discard(item.clientId)
+            }
+            .foregroundStyle(Palette.text2)
+        }
+        .font(.crew(.caption))
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+    }
+
+    static func failedText(_ item: OutboxItem) -> String {
+        if let error = item.error, !error.isEmpty { return "Not delivered: \(error)" }
+        return "Not delivered"
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if item.failed {
+            Button {
+                model.retry(item.clientId)
+            } label: {
+                Label("Retry", systemImage: "arrow.clockwise")
+            }
+        }
+        if !item.text.isEmpty {
+            Button {
+                UIPasteboard.general.string = item.text
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            Button {
+                selecting = true
+            } label: {
+                Label("Select Text", systemImage: "character.cursor.ibeam")
+            }
+        }
+        if item.failed {
+            Divider()
+            Button(role: .destructive) {
+                model.discard(item.clientId)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+}
+
+struct SwipeTrack: Equatable {
+    var horizontal: Bool? = nil
+    var offset: CGFloat = 0
+    var armed: Bool = false
+}
+
+struct SwipeToReply: ViewModifier {
+    static let threshold: CGFloat = 56
+    static let limit: CGFloat = 88
+    static let edgeGuard: CGFloat = 28
+
+    let enabled: Bool
+    let onReply: () -> Void
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.78))) private var track: SwipeTrack = SwipeTrack()
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: track.offset)
+            .overlay(alignment: track.offset < 0 ? .trailing : .leading) {
+                if track.offset != 0 {
+                    SwipeHint(progress: min(1, abs(track.offset) / SwipeToReply.threshold), armed: track.armed)
+                        .padding(.horizontal, 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .simultaneousGesture(drag, including: enabled ? .all : .subviews)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .updating($track) { value, state, _ in
+                if state.horizontal == nil {
+                    let dx: CGFloat = abs(value.translation.width)
+                    let dy: CGFloat = abs(value.translation.height)
+                    state.horizontal = value.startLocation.x > SwipeToReply.edgeGuard && dx > dy * 1.4
+                }
+                guard state.horizontal == true else { return }
+                let dx: CGFloat = value.translation.width
+                state.offset = SwipeToReply.resisted(dx)
+                let armed: Bool = abs(dx) >= SwipeToReply.threshold
+                if armed && !state.armed {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+                state.armed = armed
+            }
+            .onEnded { (value: DragGesture.Value) in
+                let dx: CGFloat = value.translation.width
+                let dy: CGFloat = value.translation.height
+                guard value.startLocation.x > SwipeToReply.edgeGuard, abs(dx) > abs(dy) * 1.4, abs(dx) >= SwipeToReply.threshold else { return }
+                onReply()
+            }
+    }
+
+    static func resisted(_ dx: CGFloat) -> CGFloat {
+        let sign: CGFloat = dx < 0 ? -1 : 1
+        let distance: CGFloat = abs(dx)
+        if distance <= threshold { return dx }
+        let extra: CGFloat = distance - threshold
+        let damping: CGFloat = 1 / (1 + extra / 60)
+        let room: CGFloat = limit - threshold
+        let eased: CGFloat = threshold + room * (1 - damping)
+        return sign * eased
     }
 }
 
@@ -117,119 +691,14 @@ struct SwipeHint: View {
     let armed: Bool
 
     var body: some View {
-        Image(systemName: "arrowshape.turn.up.left")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(armed ? Color.white : Palette.text2)
+        Image(systemName: "arrowshape.turn.up.left.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(armed ? Palette.onAccent : Palette.text2)
             .frame(width: 32, height: 32)
             .background(armed ? Palette.accent : Palette.muted, in: Circle())
+            .scaleEffect(0.6 + 0.4 * progress)
             .opacity(Double(progress))
             .animation(.easeOut(duration: 0.16), value: armed)
-    }
-}
-
-struct ChatTextBubble: View {
-    static let swipeThreshold: CGFloat = 56
-    static let swipeLimit: CGFloat = 80
-
-    let message: Message
-    let agentName: String
-    let onJump: (Int) -> Void
-    @Environment(CrewModel.self) private var model
-    @State private var dragX: CGFloat = 0
-
-    private var mine: Bool { message.role == .andrei }
-    private var text: String { message.text ?? "" }
-
-    var body: some View {
-        let voice: Bool = message.isVoice
-        HStack(spacing: 0) {
-            if mine {
-                Spacer(minLength: voice ? 44 : 64)
-            }
-            content(voice: voice)
-                .offset(x: dragX)
-            if !mine {
-                Spacer(minLength: voice ? 44 : 64)
-            }
-        }
-        .overlay(alignment: dragX < 0 ? .trailing : .leading) {
-            SwipeHint(progress: min(1, abs(dragX) / ChatTextBubble.swipeThreshold), armed: abs(dragX) >= ChatTextBubble.swipeThreshold)
-                .padding(.horizontal, 4)
-                .allowsHitTesting(false)
-        }
-        .contentShape(Rectangle())
-        .simultaneousGesture(swipe)
-    }
-
-    private func content(voice: Bool) -> some View {
-        VStack(alignment: .leading, spacing: voice ? 6 : 0) {
-            if let reply = message.replyTo {
-                QuoteBlock(reply: reply, agentName: agentName) {
-                    onJump(reply.id)
-                }
-                .padding(.bottom, voice ? 0 : 6)
-            }
-            if voice {
-                VoiceHead(seed: String(message.id), mine: mine)
-                Text("«\(text)»")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 46)
-            } else if mine {
-                Text(text)
-                    .font(.body)
-                    .foregroundStyle(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                MarkdownView(text: text)
-                    .font(.body)
-                    .foregroundStyle(Palette.text)
-            }
-        }
-        .padding(.leading, voice ? 10 : 13)
-        .padding(.trailing, voice ? 14 : 13)
-        .padding(.top, voice ? 10 : 8)
-        .padding(.bottom, voice ? 10 : 9)
-        .bubble(mine: mine)
-        .contentShape(.contextMenuPreview, BubbleShape.of(mine: mine))
-        .contextMenu {
-            Section(TimeText.clock(message.createdDate)) {
-                Button {
-                    UIPasteboard.general.string = text
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                if message.canBeReplyTarget {
-                    Button {
-                        model.setReply(message)
-                    } label: {
-                        Label("Reply", systemImage: "arrowshape.turn.up.left")
-                    }
-                }
-            }
-        }
-    }
-
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 18)
-            .onChanged { value in
-                let dx: CGFloat = value.translation.width
-                let dy: CGFloat = value.translation.height
-                guard message.canBeReplyTarget, abs(dx) > abs(dy) * 1.5 else { return }
-                dragX = max(-ChatTextBubble.swipeLimit, min(ChatTextBubble.swipeLimit, dx))
-            }
-            .onEnded { value in
-                let dx: CGFloat = value.translation.width
-                let dy: CGFloat = value.translation.height
-                if message.canBeReplyTarget, abs(dx) > abs(dy) * 1.5, abs(dx) >= ChatTextBubble.swipeThreshold {
-                    model.setReply(message)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                    dragX = 0
-                }
-            }
     }
 }
 
@@ -242,34 +711,36 @@ struct QuoteBlock: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(reply.author(agentName: agentName))
-                    .font(.footnote.weight(.semibold))
+                    .font(.crew(.footnoteEmphasized))
                     .foregroundStyle(Palette.accentText)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     if reply.isVoice {
-                        Image(systemName: "mic")
+                        Image(systemName: "mic.fill")
                             .font(.system(size: 11, weight: .medium))
                     }
                     Text(reply.text)
-                        .font(.footnote)
+                        .font(.crew(.subheadline))
                         .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 10)
-            .padding(.trailing, 10)
-            .padding(.top, 3)
-            .padding(.bottom, 4)
-            .background(Palette.accent.opacity(0.10), in: UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 8, topTrailingRadius: 8, style: .continuous))
+            .padding(.leading, 11)
+            .padding(.trailing, 9)
+            .padding(.top, 4)
+            .padding(.bottom, 5)
+            .background(Palette.quote, in: RoundedRectangle(cornerRadius: Radius.quote, style: .continuous))
             .overlay(alignment: .leading) {
-                UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 0, topTrailingRadius: 0, style: .continuous)
+                UnevenRoundedRectangle(topLeadingRadius: Radius.quote, bottomLeadingRadius: Radius.quote, bottomTrailingRadius: 0, topTrailingRadius: 0, style: .continuous)
                     .fill(Palette.accent)
                     .frame(width: 3)
             }
-            .padding(.top, 1)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.quote, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(DimOnPress())
+        .accessibilityLabel(Text("Quote from \(reply.author(agentName: agentName)): \(reply.text)"))
         .accessibilityHint("Shows the original message")
     }
 }
@@ -279,104 +750,26 @@ struct VoiceHead: View {
     var mine: Bool = true
 
     var body: some View {
-        let heights: [Int] = VoiceWave.heights(seed: seed, count: 28)
-        HStack(spacing: 10) {
-            Image(systemName: "mic")
+        let heights: [Int] = VoiceWave.heights(seed: seed, count: 30)
+        HStack(spacing: 9) {
+            Image(systemName: "mic.fill")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(Palette.onAccent)
                 .frame(width: 36, height: 36)
                 .background(Palette.accent, in: Circle())
             HStack(alignment: .center, spacing: 2) {
                 ForEach(Array(heights.enumerated()), id: \.offset) { bar in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(barColor(bar.offset))
-                        .frame(width: 3, height: CGFloat(bar.element))
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(mine ? Palette.wave : Palette.text3.opacity(0.6))
+                        .frame(width: 3, height: CGFloat(min(26, bar.element)))
                 }
             }
             .frame(height: 28)
-            .frame(minWidth: 0, maxWidth: 138, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
-            Text("Voice")
-                .font(.caption)
-                .foregroundStyle(Palette.text2)
-                .fixedSize()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Voice message")
-    }
-
-    private func barColor(_ index: Int) -> Color {
-        if !mine { return Palette.text3 }
-        return index < 11 ? Palette.accent : Palette.wave
-    }
-}
-
-struct PendingBubble: View {
-    let item: OutboxItem
-    let agentName: String
-    let onJump: (Int) -> Void
-    @Environment(CrewModel.self) private var model
-
-    var body: some View {
-        let voice: Bool = item.kind == .voice
-        HStack(spacing: 0) {
-            Spacer(minLength: voice ? 44 : 64)
-            VStack(alignment: .leading, spacing: voice ? 6 : 0) {
-                if let reply = item.replyTo {
-                    QuoteBlock(reply: reply, agentName: agentName) {
-                        onJump(reply.id)
-                    }
-                    .padding(.bottom, voice ? 0 : 6)
-                }
-                if voice {
-                    VoiceHead(seed: item.clientId, mine: true)
-                } else {
-                    Text(item.text)
-                        .font(.body)
-                        .foregroundStyle(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                status
-                    .padding(.top, voice ? 0 : 2)
-            }
-            .padding(.leading, voice ? 10 : 13)
-            .padding(.trailing, voice ? 14 : 13)
-            .padding(.top, voice ? 10 : 8)
-            .padding(.bottom, voice ? 10 : 9)
-            .bubble(mine: true)
-            .opacity(item.status == .notDelivered ? 1 : 0.92)
-        }
-    }
-
-    @ViewBuilder
-    private var status: some View {
-        let online: Bool = model.state.connection == .open
-        if item.status == .notDelivered {
-            HStack(spacing: 0) {
-                Text(item.chatStatus(online: online) + " · ")
-                    .foregroundStyle(Palette.urgent)
-                Button("Retry") {
-                    model.retry(item.clientId)
-                }
-                .font(.caption.weight(.semibold))
-                .underline()
-                .foregroundStyle(Palette.accentText)
-                Text(" · ")
-                    .foregroundStyle(Palette.urgent)
-                Button("Delete") {
-                    model.discard(item.clientId)
-                }
-                .font(.caption)
-                .foregroundStyle(Palette.text2)
-            }
-            .font(.caption)
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .contain)
-        } else {
-            Text(item.chatStatus(online: online))
-                .font(.caption)
-                .foregroundStyle(Palette.text3)
-        }
     }
 }
 
@@ -388,30 +781,64 @@ struct ChatNotice: View {
     private var link: URL? { AgentPanelModel.safeURL(request?.link) }
 
     var body: some View {
-        let isT3: Bool = request != nil
-        PillLabel(background: isT3 ? Palette.waitSoft : Palette.muted, foreground: isT3 ? Palette.wait : Palette.text2, leading: 10, trailing: link == nil ? 10 : 6) {
-            Image(systemName: isT3 ? "exclamationmark.triangle" : "sparkle")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isT3 ? Palette.wait : Palette.text3)
+        if request != nil {
+            t3Notice
+        } else {
+            plainNotice
+        }
+    }
+
+    private var plainNotice: some View {
+        ChatNotice.styled(message.text ?? "")
+            .font(.crew(.footnote))
+            .foregroundStyle(Palette.text2)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Palette.muted.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 32)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var t3Notice: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .semibold))
             Text(RichText.linkified(message.text ?? ""))
-                .multilineTextAlignment(.center)
+                .font(.crew(.footnote))
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let link {
                 Button {
                     openURL(link)
                 } label: {
                     Text("Open in T3")
-                        .font(.caption.weight(.semibold))
+                        .font(.crew(.footnoteEmphasized))
                         .foregroundStyle(Palette.text)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Palette.surface, in: Capsule())
                 }
                 .buttonStyle(PressScale())
             }
         }
-        .padding(.horizontal, 14)
+        .foregroundStyle(Palette.wait)
+        .padding(.leading, 12)
+        .padding(.trailing, link == nil ? 12 : 6)
+        .padding(.vertical, 6)
+        .background(Palette.waitSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
+    }
+
+    static func styled(_ text: String) -> Text {
+        guard let range = text.range(of: " · ") else {
+            return Text(RichText.linkified(text))
+        }
+        let head: String = String(text[text.startIndex..<range.lowerBound])
+        let tail: String = String(text[range.lowerBound...])
+        return Text("\(Text(verbatim: head).fontWeight(.semibold))\(Text(RichText.linkified(tail)))")
     }
 }
 
@@ -441,9 +868,9 @@ struct CallRowContent: View {
 
     private var icon: String {
         switch row.icon {
-        case .live: return "phone"
-        case .outgoing: return "phone.arrow.up.right"
-        case .incoming: return "phone.arrow.down.left"
+        case .live: return "phone.fill"
+        case .outgoing: return "phone.arrow.up.right.fill"
+        case .incoming: return "phone.arrow.down.left.fill"
         }
     }
 
@@ -463,7 +890,7 @@ struct CallRowContent: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 if row.expandable {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(.snappy(duration: 0.25)) {
                         expanded.toggle()
                     }
                 }
@@ -475,27 +902,26 @@ struct CallRowContent: View {
             .accessibilityAddTraits(row.expandable ? .isButton : [])
             if expanded {
                 transcript
-                    .transition(.opacity.combined(with: .offset(y: 8)))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(Palette.agent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Palette.separator, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(row.mine ? Palette.me : Palette.agent, in: RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous))
     }
 
     private var head: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 11) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(row.bad ? Palette.urgent : Palette.work)
                 .frame(width: 36, height: 36)
                 .background(row.bad ? Palette.urgentSoft : Palette.workSoft, in: Circle())
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title)
-                    .font(.footnote.weight(.semibold))
+                    .font(.crew(.subheadline).weight(.semibold))
                     .foregroundStyle(Palette.text)
                 Text(row.subtitle)
-                    .font(.caption)
+                    .font(.crew(.caption))
                     .monospacedDigit()
                     .foregroundStyle(row.live ? Palette.work : Palette.text2)
                     .lineLimit(1)
@@ -506,38 +932,37 @@ struct CallRowContent: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.text3)
                     .rotationEffect(.degrees(expanded ? 180 : 0))
-                    .padding(.leading, 4)
+                    .padding(.leading, 2)
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, 8)
         .padding(.trailing, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
     }
 
     private var transcript: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let reason = row.call.reason, !reason.isEmpty {
-                Text("\(Text("Reason:").font(.footnote.weight(.semibold))) \(reason)")
-                    .font(.footnote)
+                Text("\(Text("Reason:").fontWeight(.semibold)) \(Text(verbatim: reason))")
+                    .font(.crew(.footnote))
                     .foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(row.call.transcript.enumerated()), id: \.offset) { line in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(row.speaker(line.element, agentName: agentName).uppercased())
-                        .font(.caption2.weight(.semibold))
-                        .tracking(0.44)
+                    Text(row.speaker(line.element, agentName: agentName))
+                        .textRole(.tag)
                         .foregroundStyle(Palette.text3)
                     Text(line.element.text)
-                        .font(.footnote)
+                        .font(.crew(.footnote))
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 58)
+        .padding(.leading, 55)
         .padding(.trailing, 16)
         .padding(.top, 2)
         .padding(.bottom, 14)
@@ -545,49 +970,88 @@ struct CallRowContent: View {
     }
 }
 
-struct TypingIndicator: View {
+struct TypingRow: View {
+    let agentId: String
     let agentName: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(CrewModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 0) {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-                let t: Double = context.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 4) {
-                    ForEach(0..<3, id: \.self) { index in
-                        let phase: Double = TypingIndicator.phase(t, index: index)
-                        Circle()
-                            .fill(Palette.text3)
-                            .frame(width: 7, height: 7)
-                            .opacity(0.5 + 0.5 * phase)
-                            .offset(y: -4 * phase)
+        let label: String? = model.state.typingLabel(agentId: agentId)
+        HStack(spacing: 10) {
+            TypingDots(color: Palette.text3, size: 7, spacing: 4)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .background {
+                    BubbleShape(mine: false, tail: true)
+                        .fill(Palette.agent)
+                }
+            if let label {
+                Text(label)
+                    .font(.crew(.footnote))
+                    .foregroundStyle(Palette.text3)
+                    .lineLimit(1)
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.easeOut(duration: 0.2), value: label)
+        .transition(.scale(scale: 0.7, anchor: .bottomLeading).combined(with: .opacity))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(TypingRow.spoken(label: label, agentName: agentName)))
+    }
+}
+
+extension TypingRow {
+    static func spoken(label: String?, agentName: String) -> String {
+        guard let label else { return agentName + " is working on it" }
+        return agentName + ": " + label
+    }
+}
+
+struct SelectTextSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SelectableTextView(text: text)
+                .background(Palette.canvas.ignoresSafeArea())
+                .navigationTitle("Select Text")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            dismiss()
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .bubble(mine: false)
-            }
-            Spacer(minLength: 48)
         }
-        .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(agentName) is working on it")
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct SelectableTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = true
+        view.backgroundColor = .clear
+        view.adjustsFontForContentSizeCategory = true
+        view.font = UIFont.preferredFont(forTextStyle: .body)
+        view.textColor = UIColor.label
+        view.dataDetectorTypes = [.link]
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 24, right: 12)
+        view.text = text
+        return view
     }
 
-    static func phase(_ t: Double, index: Int) -> Double {
-        let cycle: Double = 1.2
-        let local: Double = (t - Double(index) * 0.15).truncatingRemainder(dividingBy: cycle) / cycle
-        let x: Double = local < 0 ? local + 1 : local
-        if x < 0.3 {
-            return x / 0.3
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text {
+            view.text = text
         }
-        if x < 0.6 {
-            return 1 - (x - 0.3) / 0.3
-        }
-        return 0
-    }
-
-    static func step(_ date: Date) -> Int {
-        Int(date.timeIntervalSinceReferenceDate / 0.35) % 3
     }
 }

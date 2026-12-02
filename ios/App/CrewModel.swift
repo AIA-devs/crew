@@ -18,6 +18,9 @@ final class CrewModel {
 
     let connection: CrewConnection
     let calls: CallController
+    let uploads: AttachmentUploads = AttachmentUploads(uploader: URLSessionFileUploader(), socketURL: {
+        ServerAddress.parse(UserDefaults.standard.string(forKey: CrewModel.urlKey) ?? "")
+    })
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var started: Bool = false
     @ObservationIgnored private var drafts: ComposerDrafts = ComposerDrafts()
@@ -180,14 +183,28 @@ final class CrewModel {
         Task { await connection.markRead(agentId: agentId) }
     }
 
-    func send(text: String, to agentId: String) {
+    func send(text: String, to agentId: String, attachments: [Attachment] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         let replyTo: Int? = replyTargets.reply(for: agentId)?.id
         clearReply(agentId: agentId)
         drafts.set("", for: agentId)
         let connection = self.connection
-        Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo) }
+        Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo, attachments: attachments) }
+    }
+
+    func sendVoice(agentId: String, data: Data, mime: String, questionId: String? = nil, replyTo: Int? = nil, attachments: [Attachment] = []) {
+        let connection = self.connection
+        Task { _ = await connection.sendVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyTo, attachments: attachments) }
+    }
+
+    func fileURL(_ fileId: String) -> URL? {
+        guard let serverURL else { return nil }
+        return FileEndpoint.download(socket: serverURL, fileId: fileId)
+    }
+
+    var webURL: URL? {
+        serverURL.flatMap { FileEndpoint.httpBase(socket: $0) }
     }
 
     func answer(agentId: String, questionId: String, value: String) {

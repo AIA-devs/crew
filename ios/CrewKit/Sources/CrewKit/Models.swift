@@ -34,6 +34,7 @@ public struct MessageKind: RawRepresentable, Codable, Hashable, Sendable {
     public static let question = MessageKind(rawValue: "question")
     public static let call = MessageKind(rawValue: "call")
     public static let notice = MessageKind(rawValue: "notice")
+    public static let secret = MessageKind(rawValue: "secret")
 }
 
 public struct CallStatus: RawRepresentable, Codable, Hashable, Sendable {
@@ -227,8 +228,9 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
     public var lastMessageAt: String?
     public var deliveredUpTo: Int?
     public var readUpTo: Int?
+    public var readMessageId: Int?
 
-    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil) {
+    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil, readMessageId: Int? = nil) {
         self.id = id
         self.name = name
         self.status = status
@@ -249,6 +251,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         self.lastMessageAt = lastMessageAt
         self.deliveredUpTo = deliveredUpTo
         self.readUpTo = readUpTo
+        self.readMessageId = readMessageId
     }
 
     public var isPinned: Bool { pinnedAt != nil }
@@ -258,7 +261,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, status, unread, openQuestions, attention, contextTokens, model, voiceId, link, subagents
-        case projectName, alias, persona, activity, agenda, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo
+        case projectName, alias, persona, activity, agenda, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo, readMessageId
     }
 
     public init(from decoder: Decoder) throws {
@@ -283,6 +286,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         lastMessageAt = c.lenient(String.self, .lastMessageAt)
         deliveredUpTo = c.lenient(Int.self, .deliveredUpTo)
         readUpTo = c.lenient(Int.self, .readUpTo)
+        readMessageId = c.lenient(Int.self, .readMessageId)
     }
 }
 
