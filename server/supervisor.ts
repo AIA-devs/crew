@@ -66,7 +66,7 @@ export function sortViews(views: AgentView[]): AgentView[] {
 export type CallHooks = {
   agentReply(callId: string, text: string, run?: RunTimes | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
-  agentInterim?(callId: string, text: string): void;
+  agentInterim?(callId: string, text: string, runId?: string | null): void;
   agentSays?(callId: string, text: string): void;
   quiet?(agentId: string): boolean;
 };
@@ -277,7 +277,7 @@ export class Supervisor {
       if (message.role !== "assistant" || message.streaming || spoken.has(message.id) || !message.text.trim()) continue;
       spoken.add(message.id);
       this.spokenEarly.set(latest.runId, spoken);
-      if (send.source === "andrei-call") calls.agentInterim(call.id, message.text);
+      if (send.source === "andrei-call") calls.agentInterim(call.id, message.text, latest.runId);
       else calls.agentSays?.(call.id, message.text);
     }
   }

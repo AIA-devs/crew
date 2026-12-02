@@ -24,6 +24,7 @@ Updated 2026-12-01 after the overnight build. "Decided" means Andrei said so or 
 | Effort (2026-12-01, after the lab) | Super agents on Opus 5.5 effort medium (twice as fast, about 45% cheaper per message in the lab); sub-agents stay on xhigh. A super agent's brief carries the goal, his words and decisions, constraints and "done", not its own design: the sub-agent works the approach out. |
 | Time zone | Tbilisi, UTC+4 (`CREW_TZ=Asia/Tbilisi`). |
 | Calls | No «Секунду, смотрю» filler. Sub-agent reports that arrive during a call reach the agent with his next words; it answers him first, then mentions in one sentence what is done. |
+| One answer per thought in calls (2026-12-02) | When he adds words before the agent said anything, only the answer to all of his words is spoken; an earlier answer it replaces stays in the chat. A phrase whose text comes after he started speaking again waits for him. The 0.6 s end-of-speech wait stays, so finished phrases are not slowed down. |
 | How agents write to him | All agents: the least that carries the meaning, outcome first, no ids, file, ticket or branch names he does not know; after his decision a one-line report. He asks or calls for more. |
 | HeartBit | May push to `main` without asking (HeartBit only). |
 | RVN | Telegram «Анатолий» is off; Andrei reads RVN in Crew. `rvn-tg` passes the orchestrator's questions and board waits to the RVN agent in Crew (`/api/notify`), which tells him; his answers go back to the orchestrator verbatim with `rvn-tg relay`. The mobile app will replace Telegram later. |

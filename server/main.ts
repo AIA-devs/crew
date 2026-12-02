@@ -256,7 +256,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sendToAgent: async (agentId, text, source, callId, opts) => {
       const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.steer ? { steer: true } : undefined });
       if (!result.ok) throw new Error(result.error);
-      return result.merged ? { merged: true } : undefined;
+      return { merged: result.merged === true, runId: result.runId };
     },
     saveCall: (call) => actions.saveCall(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
