@@ -99,8 +99,25 @@ describe("run handling", () => {
     assert.deepEqual(texts(app, "alpha").at(-1), "Хорошо.");
   });
 
+  test("words steered into a running call turn are not sent again, and the agent answers them once in that turn", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nОкей. Во-первых, баг"), "audio/wav");
+    const first = app.fake.activeRun(alpha)!.runId;
+    const result = await app.agents.sendToAgent("alpha", "[Andrei · call]\nты мне отвечаешь два раза", "andrei-call", { callId: call.id, payload: { steer: true } });
+    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true });
+    assert.equal(app.fake.runs(alpha).length, app.fake.runs(alpha).findIndex((run) => run.runId === first) + 1, "no new run for the steered words");
+    assert.equal(app.fake.sentTo(alpha).filter((text) => text.includes("два раза")).length, 1, "sent once");
+    assert.equal(app.store.events("steer-failed").length, 0);
+    app.fake.reply(alpha, "Записал.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Записал." }]);
+  });
+
   test("his words during a running call turn are steered into it; T3's placeholder run is closed quietly", async () => {
     app = makeApp();
+    app.fake.steerPlaceholder = true;
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");

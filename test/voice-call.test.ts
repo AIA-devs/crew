@@ -29,6 +29,7 @@ type Options = {
   voiceFor?: (agentId: string) => string | null;
   speechRate?: number | (() => number);
   prepareCall?: (agentId: string, callId: string) => Promise<unknown>;
+  merged?: (text: string) => boolean;
 };
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
@@ -143,6 +144,7 @@ function harness(options: Options = {}) {
     async sendToAgent(agentId, text, source, callId, opts) {
       log.push({ kind: "agent", agentId, text, source, callId, steer: opts?.steer === true });
       if (options.failSend) throw new Error("T3 is down");
+      if (options.merged?.(text)) return { merged: true };
     },
     saveCall(call) {
       log.push({ kind: "save", call });
@@ -504,6 +506,18 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(unfinished("Работу по--", 0.9), false, "Scribe says the turn is over");
     assert.equal(joinPieces("на ночь поставить, э-э-э...", "работу по улучшению."), "на ночь поставить, э-э-э работу по улучшению.");
     assert.equal(joinPieces("Работу пооо--", "кру."), "Работу пооо кру.");
+  });
+
+  test("words that went into the running turn wait for no answer of their own: after that turn's answer the call listens again", async () => {
+    const h = harness({ merged: (text) => text.includes("два раза") });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Окей, во-первых, баг."), "audio/wav");
+    await h.manager.utterance(call.id, speech("Ты мне отвечаешь два раза."), "audio/wav");
+    assert.equal(h.calls().length, 2);
+    await h.manager.agentReply(call.id, "Записал.");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), ["Записал."]);
+    assert.equal(h.phases().at(-1), "listening", "no turn is left waiting for an answer that never comes");
   });
 
   test("an unfinished phrase waits for its continuation and goes to the agent once, as one message", async () => {

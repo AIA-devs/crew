@@ -74,7 +74,7 @@ export type SendSource =
   | "call-control"
   | "other";
 
-export type SendResult = { ok: true; runId: string | null; queued: boolean } | { ok: false; error: string };
+export type SendResult = { ok: true; runId: string | null; queued: boolean; merged?: boolean } | { ok: false; error: string };
 
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
@@ -562,9 +562,9 @@ export class Agents {
     return found?.runId ?? null;
   }
 
-  private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string): void {
-    for (const item of unit.items) this.settle(item.id, { ok: true, runId, queued: false });
-    if (unit.source === "call-control" && isCallEnded(unit.text)) this.holdRun.set(agentId, { runId, threadId });
+  private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string | null, merged = false): void {
+    for (const item of unit.items) this.settle(item.id, { ok: true, runId, queued: false, ...(merged ? { merged: true } : {}) });
+    if (runId && unit.source === "call-control" && isCallEnded(unit.text)) this.holdRun.set(agentId, { runId, threadId });
   }
 
   private async deliverUnit(agentId: string, threadId: string, unit: Unit): Promise<ItemOutcome> {
@@ -596,7 +596,7 @@ export class Agents {
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
       });
-      this.afterDelivery(agentId, threadId, unit, result.runId!);
+      this.afterDelivery(agentId, threadId, unit, result.runId, result.merged === true);
       return "delivered";
     }
     for (const item of unit.items) store.markAttempt(item.id, threadId, attemptAt);
@@ -639,10 +639,10 @@ export class Agents {
     this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
     try {
       const result = await this.deps.t3.steer!(threadId, unit.text);
-      this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
+      if (result.runId) this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
       this.deps.store.addEvent("steer", agentId, { threadId, into: target, runId: result.runId });
       this.deps.onChange(agentId);
-      return { ok: true, runId: result.runId, queued: false };
+      return { ok: true, runId: result.runId, queued: false, merged: result.runId === null };
     } catch (error) {
       this.deps.store.addEvent("steer-failed", agentId, { threadId, target, error: errorText(error) });
       return null;

@@ -217,7 +217,9 @@ export class FakeT3 implements T3 {
 
   readonly steered: { threadId: string; message: string; into: string | null }[] = [];
 
-  async steer(threadId: string, message: string): Promise<{ runId: string }> {
+  steerPlaceholder = false;
+
+  async steer(threadId: string, message: string): Promise<{ runId: string | null }> {
     if (this.failNextSend) {
       const error = this.failNextSend;
       this.failNextSend = null;
@@ -227,6 +229,10 @@ export class FakeT3 implements T3 {
     this.calls.push({ kind: "send", threadId, message });
     this.steered.push({ threadId, message, into: active?.runId ?? null });
     if (!active) return { runId: this.enqueueRun(threadId, message) };
+    if (!this.steerPlaceholder) {
+      this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: active.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
+      return { runId: null };
+    }
     const runs = this.runList.get(threadId)!;
     const ordinal = runs.length + 1;
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
