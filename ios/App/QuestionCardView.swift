@@ -207,7 +207,7 @@ struct ChatQuestionCard: View {
     }
 
     private func answeredContent(_ state: QuestionCardModel) -> some View {
-        let tick: TickState? = model.state.tick(for: message)
+        let tick: TickState? = model.state.tick(for: message)?.shownInBubble
         let answeredAt: String = card.answeredAt.map { TimeText.clock(CrewDate.parse($0)) } ?? ""
         return VStack(alignment: .leading, spacing: 0) {
             Text(state.questionPlain)
@@ -297,8 +297,8 @@ struct QuestionStatusLines: View {
     var body: some View {
         if let sending = state.sendingText(slow: slow) {
             HStack(spacing: 6) {
-                if let pending = state.pending {
-                    TickView(state: pending.tick)
+                if let shown = state.pending?.tick.shownInBubble {
+                    TickView(state: shown)
                 }
                 Text(sending)
                     .font(.crew(.caption))
