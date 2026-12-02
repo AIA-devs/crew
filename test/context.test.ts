@@ -127,6 +127,8 @@ describe("protocol helpers", () => {
     assert.deepEqual(parseTopic("\n[[Template]]\n[[TOPIC:general]]\r\n[[note: x]]\n(silent)"), { topic: "general", text: "(silent)" });
     assert.deepEqual(parseTopic("Текст\n[[topic: x]]"), { topic: "x", text: "Текст" });
     assert.deepEqual(parseTopic("[[topic: a]]\nОдин\n[[topic: b]]\nДва"), { topic: "a", text: "Один\nДва" });
+    assert.deepEqual(parseTopic("[[ topic: a ]]\nОдин\n\n[[status: done]]\n\nДва\n[[ hangup ]]"), { topic: "a", text: "Один\n\nДва\n[[hangup]]" });
+    assert.deepEqual(parseTopic("[[topic: a]]\n> [[note: quoted]]"), { topic: "a", text: "> [[note: quoted]]" });
     assert.deepEqual(parseTopic("[[topic: t]]\nПока!\n[[hangup]]"), { topic: "t", text: "Пока!\n[[hangup]]" });
     assert.deepEqual(parseTopic("[[topic: t]]\nСсылка [[topic: x]] в строке и [[wiki]]."), { topic: "t", text: "Ссылка [[topic: x]] в строке и [[wiki]]." });
     assert.deepEqual(parseTopic("[[topic: t]]\nCargo.toml:\n[[bin]]\n[[Страница]]\n[[Big Page]]"), { topic: "t", text: "Cargo.toml:\n[[bin]]\n[[Страница]]\n[[Big Page]]" });

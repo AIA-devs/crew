@@ -116,13 +116,14 @@ export function stampHeader(text: string, stamp: string): string {
   return `[${inner} · ${stamp}]${rest}`;
 }
 
-const CONTROL_LINE = /^\s*\[\[([a-z][\w-]*)(?:\s*:([^\]\n]*))?\]\]\s*$/i;
+const CONTROL_LINE = /^\s*\[\[\s*([a-z][\w-]*)\s*(?::([^\]\n]*))?\]\]\s*$/i;
 const FENCE = /^\s*(```|~~~)/;
 
 export function parseTopic(text: string): { topic: string | null; text: string } {
   let topic: string | null = null;
   let fenced = false;
   let content = false;
+  let dropped = false;
   const kept: string[] = [];
   for (const line of text.split("\n")) {
     if (FENCE.test(line)) fenced = !fenced;
@@ -131,16 +132,19 @@ export function parseTopic(text: string): { topic: string | null; text: string }
       const name = control[1]!.toLowerCase();
       const value = control[2]?.trim();
       if (name === "hangup" && value === undefined) {
-        kept.push(line);
+        kept.push("[[hangup]]");
         continue;
       }
-      if (name === "topic" && value !== undefined) {
-        topic ??= value || null;
+      if (name === "topic" && value !== undefined) topic ??= value || null;
+      if (value !== undefined || !content) {
+        dropped = true;
         continue;
       }
-      if (value !== undefined || !content) continue;
     }
-    if (line.trim()) content = true;
+    const blank = !line.trim();
+    if (blank && dropped && !(kept.at(-1)?.trim() ?? "")) continue;
+    if (!blank) content = true;
+    dropped = false;
     kept.push(line);
   }
   return { topic, text: kept.join("\n").trim() };
