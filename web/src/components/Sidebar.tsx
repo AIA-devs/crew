@@ -104,7 +104,7 @@ function CallTimer({ since }: { since: number }) {
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 
-type RowMenuState = { agentId: string; x: number; y: number; row: HTMLElement; phone: boolean };
+type RowMenuState = { agentId: string; x: number; y: number; row: HTMLElement; phone: boolean; centered?: boolean };
 
 function AgentRow({
   agent,
@@ -155,7 +155,7 @@ function AgentRow({
         press.current = null;
         fired.current = true;
         navigator.vibrate?.(10);
-        onMenu({ agentId: agent.id, x, y, row, phone: true });
+        onMenu({ agentId: agent.id, x, y: row.getBoundingClientRect().bottom, row, phone: true, centered: true });
       }, LONG_PRESS_MS)
     };
   };
@@ -170,7 +170,7 @@ function AgentRow({
     if (p) {
       cancelPress();
       fired.current = true;
-      onMenu({ agentId: agent.id, x: p.x, y: p.y, row: e.currentTarget, phone: true });
+      onMenu({ agentId: agent.id, x: p.x, y: e.currentTarget.getBoundingClientRect().bottom, row: e.currentTarget, phone: true, centered: true });
       return;
     }
     const r = e.currentTarget.getBoundingClientRect();
@@ -270,9 +270,10 @@ function RowMenu({ menu, agent, onClose }: { menu: RowMenuState; agent: AgentVie
     if (!el) return;
     const r = el.getBoundingClientRect();
     const gap = 8;
-    const left = Math.max(gap, Math.min(menu.x + 2, window.innerWidth - r.width - gap));
-    const below = menu.y + 6;
-    const top = below + r.height + gap > window.innerHeight ? Math.max(gap, menu.y - r.height - 6) : below;
+    const left = Math.max(gap, Math.min(menu.centered ? menu.x - r.width / 2 : menu.x + 2, window.innerWidth - r.width - gap));
+    const below = menu.y + (menu.centered ? 4 : 6);
+    const above = menu.centered ? menu.row.getBoundingClientRect().top - r.height - 4 : menu.y - r.height - 6;
+    const top = below + r.height + gap > window.innerHeight ? Math.max(gap, above) : below;
     setStyle({ left, top });
     el.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
   }, [menu]);
@@ -303,13 +304,13 @@ function RowMenu({ menu, agent, onClose }: { menu: RowMenuState; agent: AgentVie
     };
   }, []);
 
-  const toggle = () => {
+  const toggle = (e: ReactMouseEvent<HTMLButtonElement>) => {
     if (!client.setPinned(agent.id, !pinned)) toast("No connection to the server");
-    onClose(true);
+    onClose(e.detail === 0);
   };
 
   return createPortal(
-    <div ref={ref} className={cls("settings-menu", "row-menu", menu.phone && "is-phone")} style={style} role="menu" aria-label={agent.name}>
+    <div ref={ref} className={cls("settings-menu", "row-menu", menu.phone && "is-phone", menu.centered && "is-centered")} style={style} role="menu" aria-label={agent.name}>
       <button type="button" role="menuitem" className="menu-item" onClick={toggle}>
         {pinned ? <PinOffIcon size={menu.phone ? 20 : 16} /> : <PinIcon size={menu.phone ? 20 : 16} />}
         <span>{pinned ? "Unpin" : "Pin to top"}</span>
@@ -319,26 +320,23 @@ function RowMenu({ menu, agent, onClose }: { menu: RowMenuState; agent: AgentVie
   );
 }
 
-function useFlip(list: RefObject<HTMLElement | null>, order: string) {
-  const tops = useRef<Map<string, number> | null>(null);
-  const lastOrder = useRef(order);
+function useFlip(list: RefObject<HTMLElement | null>, order: string, mode: string) {
+  const tops = useRef<{ mode: string; at: Map<string, number> } | null>(null);
   useLayoutEffect(() => {
     const nav = list.current;
     if (!nav) return;
     const rows = Array.from(nav.querySelectorAll<HTMLElement>(".contact[data-agent]"));
     const next = new Map(rows.map((el) => [el.dataset.agent ?? "", el.offsetTop]));
-    const prev = tops.current;
-    const changed = lastOrder.current !== order;
-    tops.current = next;
-    lastOrder.current = order;
-    if (!prev || !changed || prefersReducedMotion()) return;
+    const prev = tops.current?.mode === mode ? tops.current.at : null;
+    tops.current = { mode, at: next };
+    if (!prev || prefersReducedMotion()) return;
     for (const el of rows) {
       const before = prev.get(el.dataset.agent ?? "");
       const after = next.get(el.dataset.agent ?? "");
       if (before === undefined || after === undefined || before === after) continue;
       el.animate([{ transform: `translateY(${before - after}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(0.2, 0, 0, 1)" });
     }
-  });
+  }, [order, mode]);
 }
 
 function turnSleepOff(): void {
@@ -367,6 +365,7 @@ function SleepSwitch() {
   const on = !!sleep;
   const [pending, setPending] = useState<boolean | null>(null);
   const hint = useId();
+  const label = useId();
   useEffect(() => setPending(null), [on]);
   useEffect(() => {
     if (pending === null) return;
@@ -380,14 +379,14 @@ function SleepSwitch() {
     else toast("No connection to the server");
   };
   return (
-    <button type="button" role="switch" aria-checked={shown} aria-describedby={hint} className={cls("switch-row", shown && "is-on", pending !== null && "is-pending")} onClick={flip}>
-      <span className="switch-icon" aria-hidden="true">
-        <MoonIcon size={16} strokeWidth={2} />
-      </span>
+    <button type="button" role="switch" aria-checked={shown} aria-labelledby={label} aria-describedby={hint} className={cls("switch-row", shown && "is-on", pending !== null && "is-pending")} onClick={flip}>
       <span className="switch-text">
-        <span className="switch-label">Sleep mode</span>
+        <span className="switch-label" id={label}>
+          <MoonIcon size={14} strokeWidth={2.2} />
+          Sleep mode
+        </span>
         <span className="switch-hint" id={hint}>
-          {on && sleep ? `On since ${clock(sleep.since)} · only calls ring` : "Only calls ring"}
+          {on && sleep ? `Only calls ring · since ${clock(sleep.since)}` : "Only calls ring"}
         </span>
       </span>
       <span className="switch" aria-hidden="true">
@@ -591,7 +590,7 @@ export function Sidebar({
   const firstWaiting = agents.find((a) => attentionOf(a) > 0);
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const nav = useRef<HTMLElement>(null);
-  useFlip(nav, agents.map((a) => a.id).join(" "));
+  useFlip(nav, agents.map((a) => a.id).join(" "), phone ? "phone" : "desktop");
   const menuAgent = menu ? (agents.find((a) => a.id === menu.agentId) ?? null) : null;
   const closeMenu = (refocus: boolean) => {
     const row = menu?.row;

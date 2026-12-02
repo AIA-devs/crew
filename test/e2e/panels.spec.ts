@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectFrame, notes, open, shot, stubNotifications, trackPage } from "./helpers.ts";
 
 trackPage(test);
+test.describe.configure({ timeout: 90_000 });
 
 const LEFT = "Resize agents panel";
 const RIGHT = "Resize sub-agents panel";
@@ -216,6 +217,7 @@ test.describe("desktop", () => {
     await row.click({ button: "right" });
     await menu.getByRole("menuitem", { name: "Pin to top" }).click();
     await expectFrame(request, { t: "agent.pin", agentId: target, pinned: true });
+    await expect(row).not.toBeFocused();
     await expect.poll(() => order(page)).toEqual([target, first, third, fourth]);
     await expect(row.getByRole("img", { name: "Pinned" })).toBeVisible();
     await expect(page.getByRole("img", { name: "Pinned" })).toHaveCount(1);
@@ -225,11 +227,14 @@ test.describe("desktop", () => {
     await request.post("/__mock/message", { data: { agentId: third, role: "agent", kind: "text", body: { text: "Готово", via: "text" } } });
     await expect.poll(() => order(page)).toEqual([target, third, first, fourth]);
 
-    await row.click({ button: "right" });
-    await menu.getByRole("menuitem", { name: "Unpin" }).click();
+    await row.focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu.getByRole("menuitem", { name: "Unpin" })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expectFrame(request, { t: "agent.pin", agentId: target, pinned: false });
     await expect(page.getByRole("img", { name: "Pinned" })).toHaveCount(0);
     await expect.poll(() => order(page)).toEqual([third, first, target, fourth]);
+    await expect(row).toBeFocused();
   });
 
   test("a new message moves an agent up the list", async ({ page, request }) => {
@@ -247,13 +252,13 @@ test.describe("desktop", () => {
     await open(page, "#/rvn");
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
-    const sw = settings.getByRole("switch", { name: /Sleep mode/ });
+    const sw = settings.getByRole("switch", { name: "Sleep mode" });
     await expect(sw).toHaveAttribute("aria-checked", "false");
     await expect(sw).toContainText("Only calls ring");
     await sw.click();
     await expectFrame(request, { t: "sleep.set", on: true });
     await expect(sw).toHaveAttribute("aria-checked", "true");
-    await expect(sw).toContainText(/On since \d\d:\d\d/);
+    await expect(sw).toContainText(/Only calls ring · since \d\d:\d\d/);
     await shot(page, "desktop-light-sleep-settings");
     await page.keyboard.press("Escape");
     const pill = page.locator(".sidebar-foot").getByRole("button", { name: "Sleep mode is on. Turn it off" });

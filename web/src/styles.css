@@ -696,6 +696,8 @@ a {
 }
 .contact {
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .contact.is-menu {
   background: var(--hover);
@@ -970,22 +972,6 @@ a {
 .switch-row:hover {
   background: var(--hover);
 }
-.switch-icon {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--muted);
-  color: var(--text2);
-  transition: background-color var(--d-fade) var(--ease-standard), color var(--d-fade) var(--ease-standard);
-}
-.switch-row.is-on .switch-icon {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
 .switch-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -993,9 +979,20 @@ a {
   flex-direction: column;
 }
 .switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 14px;
   line-height: 19px;
   font-weight: 600;
+}
+.switch-label > svg {
+  flex: none;
+  color: var(--text2);
+  transition: color var(--d-fade) var(--ease-standard);
+}
+.switch-row.is-on .switch-label > svg {
+  color: var(--accent);
 }
 .switch-hint {
   font-size: 12px;
@@ -1100,6 +1097,9 @@ a {
 .menu-item:focus-visible {
   background: var(--hover);
   outline: none;
+}
+.row-menu.is-centered {
+  transform-origin: top center;
 }
 .row-menu.is-phone {
   min-width: 200px;

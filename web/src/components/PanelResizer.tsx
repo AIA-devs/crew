@@ -108,7 +108,6 @@ export function PanelResizer({ side }: { side: Side }) {
     const app = e.currentTarget.closest<HTMLElement>(".app");
     if (!app) return;
     e.preventDefault();
-    e.currentTarget.focus({ preventScroll: true });
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
