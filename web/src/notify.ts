@@ -67,10 +67,10 @@ export function chime(): void {
   }
 }
 
-export function notify(opts: { title: string; body: string; tag: string; onClick?: () => void; requireInteraction?: boolean }): void {
+export function notify(opts: { title: string; body: string; tag: string; onClick?: () => void; requireInteraction?: boolean; silent?: boolean }): void {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(opts.title, { body: opts.body, tag: opts.tag, requireInteraction: opts.requireInteraction });
+    const n = new Notification(opts.title, { body: opts.body, tag: opts.tag, requireInteraction: opts.requireInteraction, silent: opts.silent });
     shown.set(opts.tag, n);
     n.onclick = () => {
       window.focus();

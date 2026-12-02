@@ -8,7 +8,7 @@ import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util
 import { Avatar } from "./Avatar.tsx";
 import { CallBar, markCallOrigin } from "./CallStage.tsx";
 import { Composer } from "./Composer.tsx";
-import { ChevronLeftIcon, ExternalIcon, PanelLeftIcon, PanelRightIcon, PhoneIcon } from "./icons.tsx";
+import { ChevronLeftIcon, ExternalIcon, PanelRightIcon, PhoneIcon } from "./icons.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConnIndicator } from "./Sidebar.tsx";
 
@@ -44,14 +44,12 @@ export function ChatPane({
   minimized,
   liveCall,
   narrow,
-  leftHidden,
   rightOpen,
   conn,
   now,
   focusRequest,
   onBack,
   onInfo,
-  onShowLeft,
   onToggleRight,
   onSend,
   onVoice,
@@ -73,14 +71,12 @@ export function ChatPane({
   minimized: boolean;
   liveCall: CallView | null;
   narrow: boolean;
-  leftHidden: boolean;
   rightOpen: boolean;
   conn: ConnState;
   now: number;
   focusRequest: number;
   onBack: () => void;
   onInfo: () => void;
-  onShowLeft: () => void;
   onToggleRight: () => void;
   onSend: (text: string, replyTo: ReplyRef | null) => void;
   onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null) => void;
@@ -139,9 +135,6 @@ export function ChatPane({
         </header>
       ) : (
         <header className="chat-head">
-          <button type="button" className="icon-btn show-left" onClick={onShowLeft} aria-label="Show agents panel" title="Show agents panel" tabIndex={leftHidden ? 0 : -1} aria-hidden={!leftHidden}>
-            <PanelLeftIcon size={18} />
-          </button>
           <Avatar id={agent.id} name={agent.name} size={32} />
           <div className="chat-title">
             <h1 className="chat-name">{agent.name}</h1>

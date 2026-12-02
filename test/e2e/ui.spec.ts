@@ -71,38 +71,20 @@ test.describe("desktop", () => {
     await expect(page).toHaveTitle("(2) Crew");
   });
 
-  test("the panels are driven by their own buttons, a saved hidden left panel comes back from the chat header, and the choice survives a reload", async ({ page }) => {
-    test.setTimeout(90_000);
+  test("the panels have no collapse buttons, a saved hidden left panel opens, the sub-agents button shows and hides the right panel, and the choice survives a reload", async ({ page }) => {
     await open(page, "#/rvn");
     const app = page.locator(".app");
     await expect(app).toHaveAttribute("data-left", "open");
     await expect(app).toHaveAttribute("data-right", "open");
     await expect.poll(() => width(page, ".left")).toBe(320);
     await expect.poll(() => width(page, ".right")).toBe(320);
-
-    await page.getByRole("button", { name: "Collapse to avatars" }).click();
-    await expect(app).toHaveAttribute("data-left", "rail");
-    await expect.poll(() => width(page, ".left")).toBe(76);
-    await expect(page.locator('.contact[data-agent="rvn"]')).toHaveAttribute("aria-label", "RVN, waiting for you, 2 need you");
-    await expect(page.locator('.contact[data-agent="rvn"] .badge')).toBeVisible();
-    await shot(page, "desktop-light-rail");
-    await page.reload();
-    await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open");
-    await expect(app).toHaveAttribute("data-left", "rail");
-    await expect.poll(() => width(page, ".left")).toBe(76);
-    await page.locator('.contact[data-agent="heartbit"]').click();
-    await expect(page.locator(".chat-name")).toHaveText("HeartBit");
-    await page.getByRole("button", { name: "Expand agents panel" }).click();
-    await expect(app).toHaveAttribute("data-left", "open");
-    await expect.poll(() => width(page, ".left")).toBe(320);
+    await expect(page.getByRole("button", { name: "Collapse to avatars" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Expand agents panel" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show agents panel" })).toHaveCount(0);
 
     await page.evaluate(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "hidden", right: "open", theme: "system" })));
     await page.reload();
-    await expect(app).toHaveAttribute("data-left", "hidden");
-    await expect.poll(() => width(page, ".left")).toBe(0);
-    const show = page.getByRole("button", { name: "Show agents panel" });
-    await expect(show).toBeVisible();
-    await show.click();
+    await expect(page.locator(".conn")).toHaveAttribute("data-conn", "open");
     await expect(app).toHaveAttribute("data-left", "open");
     await expect.poll(() => width(page, ".left")).toBe(320);
 
@@ -112,13 +94,14 @@ test.describe("desktop", () => {
     await expect(app).toHaveAttribute("data-right", "hidden");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect.poll(() => width(page, ".right")).toBe(0);
+    await expect(page.getByRole("separator", { name: "Resize sub-agents panel" })).toHaveCount(0);
     await page.reload();
     await expect(app).toHaveAttribute("data-right", "hidden");
     await expect.poll(() => width(page, ".right")).toBe(0);
     await page.getByRole("button", { name: "Sub-agents panel" }).click();
     await expect(app).toHaveAttribute("data-right", "open");
     await expect.poll(() => width(page, ".right")).toBe(320);
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("crew.ui") ?? "{}"))).toEqual({ left: "open", right: "open", theme: "system" });
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("crew.ui") ?? "{}"))).toEqual({ left: "open", right: "open", theme: "system", leftWidth: 320, rightWidth: 320 });
   });
 
   test("from the rail the settings menu opens fully beside the rail and can be used", async ({ page }) => {
@@ -557,7 +540,8 @@ test.describe("reduced motion", () => {
 
   test("with reduced motion the call screen and the panels still work", async ({ page, request }) => {
     await open(page, "#/rvn");
-    await page.getByRole("button", { name: "Collapse to avatars" }).click();
+    await page.getByRole("separator", { name: "Resize agents panel" }).focus();
+    await page.keyboard.press("Home");
     await expect.poll(() => width(page, ".left")).toBe(76);
     await page.getByRole("button", { name: "Call RVN" }).click();
     const call = page.getByRole("dialog", { name: "Call with RVN" });
