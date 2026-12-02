@@ -1,167 +1,190 @@
 import CrewKit
 import SwiftUI
 
-struct VoiceMessageButton: View {
-    let agentId: String
-    let replyTo: Int?
-    let questionId: String?
-    let isRecording: Binding<Bool>?
+@Observable
+final class VoiceDraft {
+    static let historyLimit: Int = 120
 
-    @Environment(CrewModel.self) private var model
-    @State private var recorder: VoiceRecorder?
-    @State private var recording: Bool = false
-    @State private var starting: Bool = false
-    @State private var levels: [Double] = Array(repeating: 0, count: VoiceMessageButton.barCount)
-    @State private var elapsed: TimeInterval = 0
-    @State private var meterTask: Task<Void, Never>?
-    @State private var showDenied: Bool = false
-    @State private var showFailed: Bool = false
+    private(set) var recording: Bool = false
+    private(set) var starting: Bool = false
+    private(set) var levels: [Double] = []
+    private(set) var elapsed: TimeInterval = 0
+    var showDenied: Bool = false
+    var showFailed: Bool = false
 
-    static let barCount: Int = 24
+    @ObservationIgnored private var recorder: VoiceRecorder?
+    @ObservationIgnored private var meterTask: Task<Void, Never>?
 
-    init(agentId: String, replyTo: Int? = nil, questionId: String? = nil, isRecording: Binding<Bool>? = nil) {
-        self.agentId = agentId
-        self.replyTo = replyTo
-        self.questionId = questionId
-        self.isRecording = isRecording
-    }
+    var active: Bool { recording || starting }
 
-    private var inCall: Bool { model.calls.session != nil }
-
-    var body: some View {
-        Group {
-            if recording {
-                recordingBar
-            } else {
-                Button(action: begin) {
-                    Image(systemName: "mic")
-                        .font(.system(size: 20, weight: .regular))
-                        .frame(width: 36, height: 36)
-                }
-                .disabled(inCall || starting)
-                .accessibilityLabel("Record a voice message")
-            }
-        }
-        .onDisappear(perform: cancel)
-        .onChange(of: inCall) { _, calling in
-            if calling { cancel() }
-        }
-        .alert("No microphone access", isPresented: $showDenied) {
-            Button("Open Settings") { MicPermission.openSettings() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Turn it on in Settings → Crew → Microphone")
-        }
-        .alert("Couldn’t record", isPresented: $showFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("The microphone is unavailable right now.")
-        }
-    }
-
-    private var recordingBar: some View {
-        HStack(spacing: 10) {
-            Button(action: cancel) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-            }
-            .accessibilityLabel("Cancel voice message")
-            Circle()
-                .fill(Color.red)
-                .frame(width: 8, height: 8)
-            VoiceLevelBars(levels: levels)
-                .frame(height: 24)
-                .frame(maxWidth: .infinity)
-            Text(Self.clock(elapsed))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 32))
-            }
-            .accessibilityLabel("Send voice message")
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func begin() {
-        guard !recording, !starting, !inCall else { return }
+    @MainActor
+    func begin(blocked: @escaping @MainActor () -> Bool) {
+        guard !recording, !starting, !blocked() else { return }
         starting = true
         let recorder = VoiceRecorder()
         self.recorder = recorder
         Task { @MainActor in
             do {
                 try await recorder.start()
-                starting = false
-                guard self.recorder === recorder, !inCall else {
+                self.starting = false
+                guard self.recorder === recorder, !blocked() else {
                     recorder.cancel()
+                    if self.recorder === recorder { self.recorder = nil }
                     return
                 }
-                levels = Array(repeating: 0, count: Self.barCount)
-                elapsed = 0
-                setRecording(true)
-                meter(recorder)
+                self.levels = []
+                self.elapsed = 0
+                self.recording = true
+                self.meter(recorder)
             } catch VoiceRecorderError.denied {
-                starting = false
+                self.starting = false
                 self.recorder = nil
-                showDenied = true
+                self.showDenied = true
             } catch {
-                starting = false
+                self.starting = false
                 self.recorder = nil
-                showFailed = true
+                self.showFailed = true
             }
         }
     }
 
+    @MainActor
+    func finish() -> Data? {
+        guard let recorder else { return nil }
+        stopMeter()
+        let data: Data? = recorder.stop()
+        self.recorder = nil
+        recording = false
+        if data == nil {
+            showFailed = true
+        }
+        return data
+    }
+
+    @MainActor
+    func cancel() {
+        stopMeter()
+        recorder?.cancel()
+        recorder = nil
+        starting = false
+        recording = false
+    }
+
+    @MainActor
     private func meter(_ recorder: VoiceRecorder) {
         meterTask?.cancel()
         meterTask = Task { @MainActor in
             while !Task.isCancelled && recorder.isRecording {
-                levels.append(recorder.level())
-                if levels.count > Self.barCount { levels.removeFirst(levels.count - Self.barCount) }
-                elapsed = recorder.duration
+                var next: [Double] = self.levels
+                next.append(recorder.level())
+                if next.count > VoiceDraft.historyLimit {
+                    next.removeFirst(next.count - VoiceDraft.historyLimit)
+                }
+                self.levels = next
+                self.elapsed = recorder.duration
                 try? await Task.sleep(nanoseconds: 90_000_000)
             }
         }
     }
 
-    private func send() {
-        guard let recorder else { return }
-        stopMeter()
-        let data = recorder.stop()
-        self.recorder = nil
-        setRecording(false)
-        guard let data else {
-            showFailed = true
-            return
-        }
-        model.calls.sendVoiceMessage(agentId: agentId, mime: VoiceRecorder.mime, data: data, questionId: questionId, replyTo: replyTo)
-    }
-
-    private func cancel() {
-        stopMeter()
-        recorder?.cancel()
-        recorder = nil
-        starting = false
-        if recording { setRecording(false) }
-    }
-
+    @MainActor
     private func stopMeter() {
         meterTask?.cancel()
         meterTask = nil
     }
 
-    private func setRecording(_ value: Bool) {
-        recording = value
-        isRecording?.wrappedValue = value
-    }
-
     static func clock(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
+        let total: Int = max(0, Int(seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+struct VoiceAlerts: ViewModifier {
+    @Bindable var draft: VoiceDraft
+
+    func body(content: Content) -> some View {
+        content
+            .alert("No microphone access", isPresented: $draft.showDenied) {
+                Button("Open Settings") { MicPermission.openSettings() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Turn it on in Settings → Crew → Microphone")
+            }
+            .alert("Couldn’t record", isPresented: $draft.showFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The microphone is unavailable right now.")
+            }
+    }
+}
+
+extension View {
+    func voiceAlerts(_ draft: VoiceDraft) -> some View {
+        modifier(VoiceAlerts(draft: draft))
+    }
+}
+
+struct RoundIconButton: View {
+    let systemImage: String
+    var size: CGFloat = 38
+    var iconSize: CGFloat = 18
+    var weight: Font.Weight = .semibold
+    let foreground: Color
+    let background: Color
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: weight))
+                .foregroundStyle(foreground)
+                .frame(width: size, height: size)
+                .background(background, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScale(scale: 0.92))
+        .accessibilityLabel(label)
+    }
+}
+
+struct VoiceRecordingRow: View {
+    let draft: VoiceDraft
+    var barCountHint: Int = 60
+    let onCancel: () -> Void
+    let onSend: () -> Void
+    @State private var blink: Bool = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundIconButton(systemImage: "xmark", size: 32, iconSize: 14, foreground: Palette.text2, background: Palette.muted, label: "Cancel voice message", action: onCancel)
+            Circle()
+                .fill(Palette.urgent)
+                .frame(width: 8, height: 8)
+                .opacity(blink ? 0.3 : 1)
+            Text(VoiceDraft.clock(draft.elapsed))
+                .font(.crew(17, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Palette.text)
+            if draft.recording {
+                VoiceLevelBars(levels: draft.levels)
+                    .frame(height: 28)
+                    .frame(maxWidth: .infinity)
+            } else {
+                Text("Turning on the microphone…")
+                    .font(.crew(13))
+                    .foregroundStyle(Palette.text2)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            RoundIconButton(systemImage: "arrow.up", size: 32, iconSize: 15, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send voice message", action: onSend)
+                .disabled(!draft.recording)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
+                blink = true
+            }
+        }
     }
 }
 
@@ -170,18 +193,29 @@ struct VoiceLevelBars: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let count = max(1, levels.count)
-            let spacing: CGFloat = 2
-            let width = max(1, (geometry.size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
-            HStack(alignment: .center, spacing: spacing) {
-                ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: width, height: max(3, geometry.size.height * CGFloat(level)))
+            let count: Int = max(1, Int((geometry.size.width + 2) / 5))
+            let shown: [Double] = Array(levels.suffix(count))
+            let empty: Int = max(0, count - shown.count)
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<empty, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Palette.borderStrong)
+                        .frame(width: 3, height: 3)
+                }
+                ForEach(Array(shown.enumerated()), id: \.offset) { pair in
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Palette.accent)
+                        .frame(width: 3, height: VoiceLevelBars.height(pair.element))
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
             .animation(.linear(duration: 0.09), value: levels)
         }
+        .accessibilityHidden(true)
+    }
+
+    static func height(_ level: Double) -> CGFloat {
+        let value: Double = max(3, (3 + level * 21).rounded())
+        return CGFloat(value)
     }
 }

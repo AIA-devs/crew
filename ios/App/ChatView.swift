@@ -11,7 +11,6 @@ struct ChatView: View {
     @State private var unseen: Bool = false
     @State private var flashId: Int? = nil
     @State private var toast: String? = nil
-    @State private var showPanel: Bool = false
     @State private var scrollRequest: Int = 0
 
     var body: some View {
@@ -20,53 +19,34 @@ struct ChatView: View {
         ScrollViewReader { (proxy: ScrollViewProxy) in
             messageList(items: items, agentName: agentName, proxy: proxy)
         }
+        .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposer(agentId: agentId, agentName: agentName) {
                 scrollRequest += 1
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            ConnectionBanner()
-        }
-        .navigationTitle(agentName)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Button {
-                    showPanel = true
-                } label: {
-                    ChatTitle(agentId: agentId)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("\(agentName): details and sub-agents"))
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                CallButton(agentId: agentId)
-                Button {
-                    showPanel = true
-                } label: {
-                    AvatarView(initials: Initials.of(agentName), dot: nil, size: 34, agentId: agentId)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("About \(agentName)"))
+            VStack(spacing: 0) {
+                ChatHeader(agentId: agentId)
+                CallBar()
+                ConnectionBanner()
             }
         }
-        .sheet(isPresented: $showPanel) {
-            AgentPanelView(agentId: agentId)
-                .environment(model)
-        }
-        .onAppear {
-            model.openChat(agentId)
-        }
-        .onDisappear {
-            model.closeChat(agentId)
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .bottom) {
+            if let toast {
+                ToastLabel(text: toast)
+                    .padding(.bottom, 96)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .allowsHitTesting(false)
+            }
         }
     }
 
     private func messageList(items: [TimelineItem], agentName: String, proxy: ScrollViewProxy) -> some View {
         let lastKey: String = items.last?.id ?? ""
         return ScrollView {
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 6) {
                 if items.isEmpty {
                     ChatIntro(agentId: agentId, agentName: agentName)
                 }
@@ -87,12 +67,11 @@ struct ChatView: View {
                         atBottom = false
                     }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
-        .background(Palette.canvas)
         .onAppear {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
         }
@@ -100,26 +79,18 @@ struct ChatView: View {
             arrived(items.last, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
-            withAnimation(.easeOut(duration: 0.2)) {
+            withAnimation(.easeOut(duration: 0.24)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if unseen {
-                NewMessagesButton {
-                    unseen = false
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-                    }
+        .overlay(alignment: .bottom) {
+            NewMessagesButton(visible: unseen) {
+                unseen = false
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
                 }
-                .transition(.opacity)
             }
-        }
-        .overlay(alignment: .top) {
-            if let toast {
-                ToastLabel(text: toast)
-                    .transition(.opacity)
-            }
+            .padding(.bottom, 10)
         }
     }
 
@@ -140,7 +111,7 @@ struct ChatView: View {
             mine = false
         }
         if mine || atBottom {
-            withAnimation(.easeOut(duration: 0.2)) {
+            withAnimation(.smooth(duration: 0.24)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
         } else if case .message = last {
@@ -183,21 +154,94 @@ struct ChatView: View {
     }
 }
 
-struct NewMessagesButton: View {
+struct ChatHeader: View {
+    let agentId: String
+    @Environment(CrewModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let agentName: String = model.agentName(agentId)
+        HStack(spacing: 4) {
+            BackButton(title: "Crew") {
+                dismiss()
+            }
+            .frame(minWidth: 88, alignment: .leading)
+            NavigationLink(value: CrewRoute.info(agentId)) {
+                ChatTitle(agentId: agentId)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DimOnPress())
+            .accessibilityLabel(Text("\(agentName): details and sub-agents"))
+            HStack(spacing: 6) {
+                if model.state.connection != .open {
+                    ConnIndicator(status: model.state.connection)
+                }
+                CallButton(agentId: agentId)
+                NavigationLink(value: CrewRoute.info(agentId)) {
+                    AvatarView(initials: Initials.of(agentName), dot: nil, size: 36, agentId: agentId)
+                }
+                .buttonStyle(PressScale(scale: 0.94))
+                .accessibilityLabel(Text("About \(agentName)"))
+            }
+            .frame(minWidth: 88, alignment: .trailing)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .frame(height: 56)
+        .barBackground()
+        .hairline(.bottom)
+    }
+}
+
+struct BackButton: View {
+    let title: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label("New messages", systemImage: "chevron.down")
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Palette.elevated, in: Capsule())
-                .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
+            HStack(spacing: 0) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 22, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                Text(title)
+                    .font(.crew(17))
+            }
+            .foregroundStyle(Palette.accent)
+            .frame(height: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Palette.accent)
-        .padding(12)
+        .buttonStyle(DimOnPress())
+        .accessibilityLabel(title == "Crew" ? "Back to agents" : "Back to the chat")
+    }
+}
+
+struct NewMessagesButton: View {
+    let visible: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text("New messages")
+                    .font(.crew(13, .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(Palette.accentText)
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
+            .frame(height: 34)
+            .background(Palette.elevated, in: Capsule())
+            .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
+            .shadow(color: Palette.popShadow, radius: 20, x: 0, y: 12)
+        }
+        .buttonStyle(PressScale())
+        .opacity(visible ? 1 : 0)
+        .scaleEffect(visible ? 1 : 0.96)
+        .offset(y: visible ? 0 : 8)
+        .allowsHitTesting(visible)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: visible)
+        .accessibilityHidden(!visible)
     }
 }
 
@@ -206,13 +250,14 @@ struct ToastLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(Palette.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Palette.elevated, in: Capsule())
-            .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
-            .padding(.top, 8)
+            .font(.crew(13))
+            .foregroundStyle(Color.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.hex(0x1C1C21), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 12)
+            .padding(.horizontal, 16)
     }
 }
 
@@ -221,15 +266,19 @@ struct ChatIntro: View {
     let agentName: String
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             AvatarView(initials: Initials.of(agentName), dot: nil, size: 72, agentId: agentId)
             Text(agentName)
-                .font(.headline)
+                .font(.crew(17, .semibold))
+                .foregroundStyle(Palette.text)
+                .padding(.top, 6)
             Text("Nothing here yet. Write, record a voice message or call.")
-                .font(.subheadline)
+                .font(.crew(17))
                 .foregroundStyle(Palette.text2)
                 .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: 360)
+        .padding(24)
         .frame(maxWidth: .infinity)
         .padding(.top, 80)
     }
@@ -240,23 +289,40 @@ struct ChatTitle: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 0) {
             Text(model.agentName(agentId))
-                .font(.headline)
+                .font(.crew(17, .semibold))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
             if let agent = model.state.agent(agentId) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Circle()
                         .fill(Palette.dot(model.state.dot(for: agent)))
-                        .frame(width: 6, height: 6)
-                    Text(AgentPanelModel.statusParts(agent).joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(Palette.text2)
-                        .lineLimit(1)
+                        .frame(width: 7, height: 7)
+                        .padding(.trailing, 3)
+                    if let session = model.calls.session, session.agentId == agentId {
+                        HStack(spacing: 4) {
+                            Image(systemName: "phone")
+                                .font(.system(size: 11, weight: .semibold))
+                            CallTimer(since: CallSince.of(session, state: model.state))
+                                .font(.crew(13))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Palette.work)
+                        Text("· " + AgentPanelModel.statusParts(agent).joined(separator: " · "))
+                            .font(.crew(13))
+                            .foregroundStyle(Palette.text2)
+                            .lineLimit(1)
+                    } else {
+                        Text(AgentPanelModel.statusParts(agent).joined(separator: " · "))
+                            .font(.crew(13))
+                            .foregroundStyle(Palette.text2)
+                            .lineLimit(1)
+                    }
                 }
             }
         }
+        .contentShape(Rectangle())
     }
 }
 
@@ -267,54 +333,43 @@ struct ChatComposer: View {
     @Environment(CrewModel.self) private var model
     @State private var text: String = ""
     @State private var loaded: Bool = false
-    @State private var recording: Bool = false
+    @State private var voice: VoiceDraft = VoiceDraft()
     @FocusState private var focused: Bool
 
     private var hasText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var inCall: Bool { model.calls.session != nil }
+
     var body: some View {
         let reply: ReplyRef? = model.replyTargets.reply(for: agentId)
-        VStack(spacing: 0) {
-            if let reply {
-                ReplyBar(reply: reply, agentName: agentName) {
-                    model.clearReply(agentId: agentId)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        HStack(alignment: .bottom, spacing: 10) {
+            field(reply: reply)
+            if !voice.active {
+                swapButton(reply: reply)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                if !recording {
-                    TextField("Message", text: $text, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                }
-                if hasText && !recording {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(Palette.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Send")
-                } else {
-                    VoiceMessageButton(agentId: agentId, replyTo: reply?.id, questionId: nil, isRecording: $recording)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
         }
-        .background(.bar)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .barBackground()
+        .hairline(.top)
         .animation(.easeOut(duration: 0.18), value: reply?.id)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasText)
+        .animation(.easeOut(duration: 0.2), value: voice.active)
+        .voiceAlerts(voice)
         .onAppear {
             if !loaded {
                 text = model.draft(for: agentId)
                 loaded = true
             }
+        }
+        .onDisappear {
+            voice.cancel()
+        }
+        .onChange(of: inCall) { _, calling in
+            if calling { voice.cancel() }
         }
         .onChange(of: text) { _, newValue in
             model.setDraft(newValue, for: agentId)
@@ -326,10 +381,62 @@ struct ChatComposer: View {
         }
     }
 
+    private func field(reply: ReplyRef?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let reply {
+                ReplyBar(reply: reply, agentName: agentName) {
+                    model.clearReply(agentId: agentId)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if voice.active {
+                VoiceRecordingRow(draft: voice, onCancel: {
+                    voice.cancel()
+                }, onSend: {
+                    sendVoice(reply: reply)
+                })
+                .padding(.horizontal, 3)
+                .frame(minHeight: 38)
+                .transition(.opacity)
+            } else {
+                TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
+                    .font(.crew(17))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1...8)
+                    .focused($focused)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 38)
+            }
+        }
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Palette.borderStrong, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func swapButton(reply: ReplyRef?) -> some View {
+        if hasText {
+            RoundIconButton(systemImage: "arrow.up", size: 38, iconSize: 17, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send", action: send)
+        } else {
+            RoundIconButton(systemImage: "mic", size: 38, iconSize: 18, weight: .medium, foreground: Palette.accent, background: Palette.accentSoft, label: "Record a voice message") {
+                voice.begin(blocked: { [model] in model.calls.session != nil })
+            }
+            .disabled(inCall || voice.starting)
+            .opacity(inCall ? 0.45 : 1)
+        }
+    }
+
     private func send() {
         guard hasText else { return }
         model.send(text: text, to: agentId)
         text = ""
+        onSent()
+    }
+
+    private func sendVoice(reply: ReplyRef?) {
+        guard let data = voice.finish() else { return }
+        model.calls.sendVoiceMessage(agentId: agentId, mime: VoiceRecorder.mime, data: data, questionId: nil, replyTo: reply?.id)
         onSent()
     }
 }
@@ -341,42 +448,45 @@ struct ReplyBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.system(size: 16, weight: .semibold))
+            Image(systemName: "arrowshape.turn.up.left")
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Palette.accent)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(reply.composerTitle(agentName: agentName))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
+                    .font(.crew(13, .semibold))
+                    .foregroundStyle(Palette.accentText)
+                    .lineLimit(1)
                 HStack(spacing: 4) {
                     if reply.isVoice {
-                        Image(systemName: "mic.fill")
-                            .font(.caption2)
+                        Image(systemName: "mic")
+                            .font(.system(size: 11, weight: .medium))
                     }
                     Text(reply.text)
-                        .font(.footnote)
+                        .font(.crew(13))
                         .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text2)
             }
-            .padding(.leading, 9)
+            .padding(.leading, 10)
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                Rectangle()
                     .fill(Palette.accent)
                     .frame(width: 3)
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: onCancel) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.text2)
-                    .frame(width: 30, height: 30)
-                    .background(Palette.muted, in: Circle())
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale(scale: 0.92))
             .accessibilityLabel("Cancel reply")
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.top, 6)
+        .frame(height: 46)
     }
 }

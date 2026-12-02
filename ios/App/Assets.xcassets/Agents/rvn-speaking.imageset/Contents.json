@@ -1,0 +1,18 @@
+{
+  "images": [
+    {
+      "filename": "rvn-speaking@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "rvn-speaking@3x.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

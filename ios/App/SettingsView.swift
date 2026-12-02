@@ -5,40 +5,75 @@ import CrewKit
 struct SettingsView: View {
     @Environment(CrewModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(CrewTheme.key) private var theme: String = CrewTheme.system.rawValue
     @State private var urlText: String = ""
     @State private var invalid: Bool = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("wss://host:port/ws", text: $urlText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.callout.monospaced())
-                    if invalid {
-                        Text("Enter a ws:// or wss:// address.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.red)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SectionTitle(text: "Theme")
+                    ThemePicker(selection: $theme)
+                    SectionTitle(text: "Calls")
+                    SettingsGroup {
+                        SpeechSpeedControl()
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
                     }
-                    Button("Use default") {
-                        urlText = model.defaultURL.absoluteString
-                        invalid = false
+                    SectionTitle(text: "Server")
+                    SettingsGroup {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("wss://host:port/ws", text: $urlText)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 15, design: .monospaced))
+                                .foregroundStyle(Palette.text)
+                            if invalid {
+                                Text("Enter a ws:// or wss:// address.")
+                                    .font(.crew(13))
+                                    .foregroundStyle(Palette.urgent)
+                            }
+                            Rectangle()
+                                .fill(Palette.borderStrong)
+                                .frame(height: 0.5)
+                            Button {
+                                urlText = model.defaultURL.absoluteString
+                                invalid = false
+                            } label: {
+                                Text("Use default")
+                                    .font(.crew(15, .medium))
+                                    .foregroundStyle(Palette.accent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DimOnPress())
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
-                } header: {
-                    Text("Server")
-                } footer: {
                     Text("Crew is reached over Tailscale. Keep Tailscale on.")
+                        .font(.crew(12))
+                        .foregroundStyle(Palette.text3)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 7)
+                    SectionTitle(text: "Status")
+                    SettingsGroup {
+                        VStack(spacing: 0) {
+                            SettingsRow(title: "Connection", value: statusText)
+                            Rectangle()
+                                .fill(Palette.borderStrong)
+                                .frame(height: 0.5)
+                                .padding(.leading, 16)
+                            SettingsRow(title: "Version", value: versionText)
+                        }
+                    }
                 }
-                Section("Calls") {
-                    SpeechSpeedControl()
-                }
-                Section("Status") {
-                    LabeledContent("Connection", value: statusText)
-                    LabeledContent("Version", value: versionText)
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 32)
             }
+            .background(Palette.canvas.ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -55,12 +90,15 @@ struct SettingsView: View {
                             invalid = true
                         }
                     }
+                    .fontWeight(.semibold)
                 }
             }
             .onAppear {
                 urlText = model.serverURL.absoluteString
             }
         }
+        .tint(Palette.accent)
+        .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
     }
 
     private var statusText: String {
@@ -78,6 +116,75 @@ struct SettingsView: View {
     }
 }
 
+struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+struct SettingsRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.crew(15))
+                .foregroundStyle(Palette.text)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.crew(15))
+                .foregroundStyle(Palette.text2)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct ThemePicker: View {
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(CrewTheme.allCases) { option in
+                let on: Bool = selection == option.rawValue
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        selection = option.rawValue
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: option.icon)
+                            .font(.system(size: 14, weight: .medium))
+                        Text(option.label)
+                            .font(.crew(15, on ? .semibold : .regular))
+                    }
+                    .foregroundStyle(on ? Palette.text : Palette.text2)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Palette.surface)
+                                .shadow(color: Color.black.opacity(0.08), radius: 2, x: 0, y: 1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 struct SpeechSpeedControl: View {
     @Environment(CrewModel.self) private var model
     @State private var draft: Double?
@@ -92,19 +199,23 @@ struct SpeechSpeedControl: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Speech speed")
+                    .font(.crew(15))
+                    .foregroundStyle(Palette.text)
                 Spacer()
                 Text(label)
+                    .font(.crew(15, .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.text)
                     .accessibilityHidden(true)
             }
             Slider(value: binding, in: SpeechRate.min...SpeechRate.max, step: SpeechRate.step)
+                .tint(Palette.accent)
                 .accessibilityLabel("Speech speed")
                 .accessibilityValue(label)
             if failed {
                 Text("No connection to the server")
-                    .font(.footnote)
-                    .foregroundStyle(Color.red)
+                    .font(.crew(13))
+                    .foregroundStyle(Palette.urgent)
             }
         }
         .onChange(of: stored) { _, value in

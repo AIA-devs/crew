@@ -3,17 +3,22 @@ import SwiftUI
 import UIKit
 
 enum CallStyle {
-    static let listening: Color = Color(red: 0.30, green: 0.82, blue: 0.60)
-    static let speaking: Color = Color(red: 0.62, green: 0.56, blue: 1.0)
-    static let alert: Color = Color(red: 1.0, green: 0.42, blue: 0.45)
+    static let base: Color = Color.hex(0x0B0B0E)
+    static let listening: Color = Color.hex(0x3DD68C)
+    static let thinking: Color = Color.hex(0xF5C451)
+    static let speaking: Color = Color.hex(0xA9A9FF)
+    static let alert: Color = Color.hex(0xFF6369)
+    static let alertText: Color = Color.hex(0xFF8A8E)
+    static let quietGlyph: Color = Color.hex(0xA1A1AA)
     static let neutral: Color = Color.white
-    static let green: Color = Color(red: 0.19, green: 0.66, blue: 0.43)
-    static let red: Color = Color(red: 0.91, green: 0.29, blue: 0.33)
+    static let green: Color = Color.hex(0x30A46C)
+    static let red: Color = Color.hex(0xE5484D)
     static let glass: Color = Color.white.opacity(0.14)
 
     static func tint(_ phase: CallStagePhase) -> Color {
         switch phase {
         case .listening: return listening
+        case .thinking: return thinking
         case .speaking: return speaking
         case .noMicrophone: return alert
         default: return neutral
@@ -21,11 +26,36 @@ enum CallStyle {
     }
 
     static var background: some View {
-        LinearGradient(
-            colors: [Color(red: 0.19, green: 0.18, blue: 0.40), Color(red: 0.07, green: 0.07, blue: 0.10), Color(red: 0.05, green: 0.05, blue: 0.07)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        CallBackground()
+    }
+
+    static func artState(_ phase: CallStagePhase) -> String {
+        switch phase {
+        case .listening: return "listening"
+        case .thinking: return "thinking"
+        case .speaking: return "speaking"
+        default: return "idle"
+        }
+    }
+}
+
+struct CallBackground: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let width: CGFloat = geometry.size.width
+            let height: CGFloat = geometry.size.height
+            ZStack {
+                CallStyle.base
+                EllipticalGradient(colors: [Color.hex(0x5B5BD6, 0.55), Color.hex(0x5B5BD6, 0)], center: .center)
+                    .frame(width: width * 2.6, height: height * 1.2)
+                    .position(x: width / 2, y: 0)
+                EllipticalGradient(colors: [Color.hex(0x7B7BEF, 0.18), Color.hex(0x7B7BEF, 0)], center: .center)
+                    .frame(width: width * 1.6, height: height * 0.8)
+                    .position(x: width / 2, y: height)
+            }
+            .frame(width: width, height: height)
+            .clipped()
+        }
         .ignoresSafeArea()
     }
 }
@@ -47,25 +77,28 @@ struct CallAvatar: View {
     let agentId: String
     let name: String
     let size: CGFloat
+    var state: String = "idle"
 
     var body: some View {
-        if let image = UIImage(named: "\(agentId)-avatar") {
+        if let image = AgentArt.figure(agentId, state: state) {
             Image(uiImage: image)
                 .resizable()
-                .scaledToFill()
+                .interpolation(.high)
+                .scaledToFit()
                 .frame(width: size, height: size)
-                .clipShape(Circle())
         } else {
+            let text: String = Initials.of(name)
             ZStack {
                 Circle()
-                    .fill(LinearGradient(colors: [Color(white: 0.78), Color(white: 0.56)], startPoint: .top, endPoint: .bottom))
-                Text(Initials.of(name))
-                    .font(.system(size: size * 0.3, weight: .bold))
+                    .fill(LinearGradient(colors: [Palette.placeholderTop, Palette.placeholderBottom], startPoint: .top, endPoint: .bottom))
+                Text(text)
+                    .font(.crewFixed((size * (text.count > 2 ? 0.31 : 0.36)).rounded(), .semibold))
                     .foregroundStyle(.white)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
-                    .padding(size * 0.12)
+                    .padding(size * 0.1)
             }
+            .frame(width: size * 0.72, height: size * 0.72)
             .frame(width: size, height: size)
         }
     }
@@ -75,7 +108,8 @@ struct CallFigure: View {
     let agentId: String
     let name: String
     let phase: CallStagePhase
-    let size: CGFloat
+    var size: CGFloat = 216
+    var ringing: Bool = false
     var level: () -> Double = { 0 }
 
     @State private var smoother = CallLevelSmoother()
@@ -83,51 +117,129 @@ struct CallFigure: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let ring = rings(at: context.date)
+            let ring: RingLook = look(at: context.date)
             ZStack {
                 Circle()
-                    .fill(ring.tint.opacity(ring.outerOpacity))
-                    .frame(width: ring.outer, height: ring.outer)
+                    .fill(ring.outerColor)
+                    .frame(width: size, height: size)
+                    .scaleEffect(ring.outerScale)
+                    .opacity(ring.outerOpacity)
                 Circle()
-                    .fill(ring.tint.opacity(ring.innerOpacity))
-                    .frame(width: ring.inner, height: ring.inner)
-                CallAvatar(agentId: agentId, name: name, size: size)
-                    .scaleEffect(ring.scale)
+                    .fill(ring.innerColor)
+                    .frame(width: size - ring.inset * 2, height: size - ring.inset * 2)
+                    .scaleEffect(ring.innerScale)
+                    .opacity(ring.dim)
+                if phase == .thinking && !ringing {
+                    ThinkingArc(angle: ring.arcAngle)
+                        .frame(width: 140, height: 140)
+                }
+                CallAvatar(agentId: agentId, name: name, size: 156, state: ringing ? "idle" : CallStyle.artState(phase))
+                    .scaleEffect(ring.figureScale)
+                    .rotationEffect(.degrees(ring.figureTilt))
             }
-            .frame(width: size * 2.2, height: size * 2.2)
+            .frame(width: size, height: size)
         }
+        .animation(.easeInOut(duration: 0.3), value: phase)
         .accessibilityHidden(true)
     }
 
-    private struct Rings {
-        let tint: Color
-        let outer: CGFloat
-        let inner: CGFloat
-        let outerOpacity: Double
-        let innerOpacity: Double
-        let scale: CGFloat
+    private struct RingLook {
+        var outerColor: Color
+        var innerColor: Color
+        var outerScale: CGFloat
+        var innerScale: CGFloat
+        var outerOpacity: Double
+        var dim: Double
+        var inset: CGFloat
+        var figureScale: CGFloat
+        var figureTilt: Double
+        var arcAngle: Double
     }
 
-    private func rings(at date: Date) -> Rings {
-        let target: Double = live ? level() : 0
+    private func look(at date: Date) -> RingLook {
+        let t: Double = date.timeIntervalSinceReferenceDate
+        let live: Bool = phase == .listening || phase == .speaking
+        let target: Double = live && !ringing ? level() : 0
         let amp: Double = reduceMotion ? 0 : smoother.next(target, at: date)
-        let wave: Double = sin(date.timeIntervalSinceReferenceDate * 2.4)
-        let pulse: Double = breathing && !reduceMotion ? (wave + 1) / 2 : 0
-        let outerScale: Double = 1.95 + 0.22 * amp + 0.05 * pulse
-        let innerScale: Double = 1.45 + 0.14 * amp + 0.04 * pulse
-        return Rings(
-            tint: CallStyle.tint(phase),
-            outer: size * CGFloat(outerScale),
-            inner: size * CGFloat(innerScale),
-            outerOpacity: 0.10 + 0.08 * amp,
-            innerOpacity: 0.16 + 0.12 * amp,
-            scale: CGFloat(1 + 0.04 * amp)
+        let inset: CGFloat = ringing ? 30 : 28
+        var result = RingLook(
+            outerColor: Color.white.opacity(0.04),
+            innerColor: Color.white.opacity(0.07),
+            outerScale: 1,
+            innerScale: 1,
+            outerOpacity: 1,
+            dim: 1,
+            inset: inset,
+            figureScale: 1,
+            figureTilt: 0,
+            arcAngle: reduceMotion ? 0 : (t.truncatingRemainder(dividingBy: 1)) * 360
         )
+        if ringing {
+            result.outerColor = Color.white.opacity(0.06)
+            result.innerColor = Color.white.opacity(0.10)
+            applyPing(&result, t: t)
+            return result
+        }
+        switch phase {
+        case .listening:
+            result.outerColor = CallStyle.listening.opacity(0.08)
+            result.innerColor = CallStyle.listening.opacity(0.16)
+            result.outerScale = CGFloat(0.92 + amp * 0.17)
+            result.innerScale = CGFloat(0.95 + amp * 0.12)
+        case .speaking:
+            result.outerColor = CallStyle.speaking.opacity(0.10)
+            result.innerColor = CallStyle.speaking.opacity(0.18)
+            if amp > 0.02 || reduceMotion {
+                result.outerScale = CGFloat(0.94 + amp * 0.14)
+                result.innerScale = CGFloat(0.96 + amp * 0.10)
+            } else {
+                let wave: Double = (sin(t * Double.pi / 0.9) + 1) / 2
+                let lagged: Double = (sin((t - 0.15) * Double.pi / 0.9) + 1) / 2
+                result.outerScale = CGFloat(0.93 + 0.13 * wave)
+                result.innerScale = CGFloat(0.93 + 0.13 * lagged)
+            }
+            result.figureScale = CGFloat(1 + amp * 0.05)
+        case .thinking:
+            result.outerColor = CallStyle.thinking.opacity(0.05)
+            result.innerColor = CallStyle.thinking.opacity(0.08)
+            result.figureTilt = reduceMotion ? 0 : -2 * cos(t * 2 * Double.pi / 2.6)
+        case .muted:
+            result.outerColor = Color.white.opacity(0.06)
+            result.innerColor = Color.white.opacity(0.06)
+            result.outerOpacity = 0.35
+            result.dim = 0.35
+        case .noMicrophone:
+            result.outerColor = CallStyle.alert.opacity(0.05)
+            result.innerColor = CallStyle.alert.opacity(0.08)
+        case .connecting, .offline:
+            applyPing(&result, t: t)
+        }
+        return result
     }
 
-    private var live: Bool { phase == .listening || phase == .speaking }
+    private func applyPing(_ result: inout RingLook, t: Double) {
+        guard !reduceMotion else { return }
+        let x: Double = t.truncatingRemainder(dividingBy: 1.4) / 1.4
+        let eased: Double = 1 - pow(1 - x, 3)
+        result.outerScale = CGFloat(0.72 + 0.36 * eased)
+        result.outerOpacity = 1 - eased
+    }
+}
 
-    private var breathing: Bool { phase == .thinking || phase == .connecting }
+struct ThinkingArc: View {
+    let angle: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(CallStyle.thinking.opacity(0.18), lineWidth: 3)
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(CallStyle.thinking, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(angle - 90))
+        }
+        .padding(1.5)
+    }
 }
 
 struct CallPhasePill: View {
@@ -137,13 +249,16 @@ struct CallPhasePill: View {
         HStack(spacing: 8) {
             CallPhaseGlyph(phase: phase)
             Text(phase.label)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(phase == .noMicrophone ? CallStyle.alert : Color.white)
+                .font(.crew(15, .medium))
+                .foregroundStyle(phase == .noMicrophone ? CallStyle.alertText : Color.white.opacity(0.92))
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 12)
+        .padding(.trailing, 14)
         .padding(.vertical, 7)
-        .background(CallStyle.glass, in: Capsule())
-        .animation(.easeInOut(duration: 0.18), value: phase)
+        .background(Color.white.opacity(0.1), in: Capsule())
+        .id(phase)
+        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity.combined(with: .offset(y: -6))))
+        .animation(.smooth(duration: 0.24), value: phase)
         .accessibilityElement(children: .combine)
     }
 }
@@ -153,48 +268,51 @@ struct CallPhaseGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        switch phase {
-        case .thinking, .connecting, .offline:
-            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 3) {
-                    ForEach(0..<3, id: \.self) { index in
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 4, height: 4)
-                            .opacity(dotOpacity(t, index))
+        Group {
+            switch phase {
+            case .thinking, .connecting, .offline:
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                    let t: Double = context.date.timeIntervalSinceReferenceDate
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { index in
+                            let lift: Double = reduceMotion ? 0 : TypingIndicator.phase(t, index: index)
+                            Circle()
+                                .fill(phase == .thinking ? CallStyle.thinking : CallStyle.quietGlyph)
+                                .frame(width: 5, height: 5)
+                                .opacity(0.5 + 0.5 * lift)
+                                .offset(y: -3 * lift)
+                        }
                     }
                 }
-            }
-        case .listening, .speaking:
-            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(alignment: .center, spacing: 2) {
-                    ForEach(0..<5, id: \.self) { index in
-                        Capsule()
-                            .fill(CallStyle.tint(phase))
-                            .frame(width: 2.5, height: barHeight(t, index))
+            case .listening, .speaking:
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                    let t: Double = context.date.timeIntervalSinceReferenceDate
+                    HStack(alignment: .center, spacing: 2) {
+                        ForEach(0..<5, id: \.self) { index in
+                            Capsule()
+                                .fill(phase == .listening ? CallStyle.listening : CallStyle.speaking)
+                                .frame(width: 2.5, height: barHeight(t, index))
+                        }
                     }
                 }
-                .frame(height: 14)
+            default:
+                Capsule()
+                    .fill(phase == .noMicrophone ? CallStyle.alert : CallStyle.quietGlyph)
+                    .frame(width: 12, height: 2.5)
             }
-        default:
-            Capsule()
-                .fill(phase == .noMicrophone ? CallStyle.alert : Color.white.opacity(0.7))
-                .frame(width: 12, height: 2.5)
         }
-    }
-
-    private func dotOpacity(_ t: Double, _ index: Int) -> Double {
-        if reduceMotion { return 0.8 }
-        let wave: Double = sin(t * 5 - Double(index) * 0.9)
-        return 0.35 + 0.65 * (wave + 1) / 2
+        .frame(width: 22, height: 16)
     }
 
     private func barHeight(_ t: Double, _ index: Int) -> CGFloat {
-        if reduceMotion { return 8 }
-        let wave: Double = sin(t * 7 + Double(index) * 1.3)
-        return CGFloat(5 + 9 * (wave + 1) / 2)
+        let bases: [Double] = [6, 12, 16, 10, 6]
+        let delays: [Double] = [-0.2, -0.5, 0, -0.35, -0.65]
+        let base: Double = bases[index]
+        if reduceMotion { return CGFloat(base) }
+        let x: Double = ((t - delays[index]).truncatingRemainder(dividingBy: 1.8)) / 1.8
+        let tri: Double = x < 0.5 ? x * 2 : (1 - x) * 2
+        let eased: Double = (1 - cos(tri * Double.pi)) / 2
+        return CGFloat(base * (1 - 0.55 * eased))
     }
 }
 
@@ -225,23 +343,28 @@ struct CallRoundButton: View {
     let label: String
     var on: Bool = false
     var disabled: Bool = false
+    var size: CGFloat = 72
+    var iconSize: CGFloat = 26
+    var labelSize: CGFloat = 13
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(on ? Color.black : Color.white)
-                    .frame(width: 72, height: 72)
+                    .font(.system(size: iconSize, weight: .regular))
+                    .foregroundStyle(on ? Color.hex(0x18181B) : Color.white)
+                    .frame(width: size, height: size)
                     .background(on ? Color.white : CallStyle.glass, in: Circle())
+                    .animation(.easeOut(duration: 0.16), value: on)
                 Text(label)
-                    .font(.footnote)
-                    .foregroundStyle(Color.white.opacity(0.85))
+                    .font(.crew(labelSize))
+                    .foregroundStyle(Color.white.opacity(0.75))
             }
-            .opacity(disabled ? 0.45 : 1)
+            .frame(minWidth: 76)
+            .opacity(disabled ? 0.4 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale(scale: 0.94))
         .disabled(disabled)
         .accessibilityLabel(label)
     }
@@ -250,24 +373,25 @@ struct CallRoundButton: View {
 struct CallEndButton: View {
     var size: CGFloat = 72
     var label: String? = nil
+    var labelSize: CGFloat = 13
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
                 Image(systemName: "phone.down.fill")
-                    .font(.system(size: size * 0.36, weight: .semibold))
+                    .font(.system(size: size * 0.38, weight: .regular))
                     .foregroundStyle(.white)
                     .frame(width: size, height: size)
                     .background(CallStyle.red, in: Circle())
                 if let label {
                     Text(label)
-                        .font(.footnote)
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .font(.crew(labelSize))
+                        .foregroundStyle(Color.white.opacity(0.75))
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale(scale: 0.94))
         .accessibilityLabel(label ?? "End call")
     }
 }

@@ -1,9 +1,14 @@
 import SwiftUI
+import UIKit
 import CrewKit
 
 @main
 struct CrewApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    init() {
+        CrewFonts.register()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -17,15 +22,17 @@ struct RootView: View {
     let push: PushCenter
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(CrewTheme.key) private var theme: String = CrewTheme.system.rawValue
 
     var body: some View {
         AgentListView()
-            .safeAreaInset(edge: .top, spacing: 0) {
-                CallBar()
-            }
+            .font(.crew(17))
+            .foregroundStyle(Palette.text)
+            .tint(Palette.accent)
             .overlay {
                 CallOverlay()
             }
+            .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
             .task {
                 model.start()
             }
@@ -37,5 +44,39 @@ struct RootView: View {
                     push.connected()
                 }
             }
+    }
+}
+
+struct SwipeBackEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> SwipeBackController {
+        SwipeBackController()
+    }
+
+    func updateUIViewController(_ controller: SwipeBackController, context: Context) {
+        controller.attach()
+    }
+}
+
+final class SwipeBackController: UIViewController, UIGestureRecognizerDelegate {
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        attach()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        attach()
+    }
+
+    func attach() {
+        guard let pop = navigationController?.interactivePopGestureRecognizer else { return }
+        if pop.delegate !== self {
+            pop.delegate = self
+        }
+        pop.isEnabled = true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        (navigationController?.viewControllers.count ?? 0) > 1
     }
 }

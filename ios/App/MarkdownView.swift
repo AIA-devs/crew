@@ -14,7 +14,7 @@ struct MarkdownView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { pair in
                 MarkdownBlockView(block: pair.element)
             }
@@ -32,26 +32,25 @@ struct MarkdownBlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
             Text(RichText.inline(text))
-                .font(level <= 2 ? Font.headline : Font.subheadline.weight(.semibold))
+                .font(.crew(level <= 1 ? 19 : 17, .semibold))
                 .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
-            Text(text)
-                .font(.system(.footnote, design: .monospaced))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(8)
-                .background(Palette.muted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            CodeBlockView(text: text)
         case .quote(let text):
             Text(RichText.inline(text))
                 .foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 11)
+                .padding(.leading, 13)
                 .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.text3)
+                    Rectangle()
+                        .fill(Palette.borderStrong)
                         .frame(width: 3)
                 }
         case .rule:
-            Divider()
+            Rectangle()
+                .fill(Palette.border)
+                .frame(height: 1)
+                .padding(.vertical, 2)
         case .list(let list):
             MarkdownListView(list: list)
         case .table(let head, let rows):
@@ -60,17 +59,43 @@ struct MarkdownBlockView: View {
     }
 }
 
+struct CodeBlockView: View {
+    let text: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            code
+            ScrollView(.horizontal, showsIndicators: false) {
+                code
+            }
+        }
+        .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var code: some View {
+        Text(text)
+            .font(.crewMono(13))
+            .lineSpacing(4)
+            .foregroundStyle(Palette.text)
+            .fixedSize(horizontal: true, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+    }
+}
+
 struct MarkdownListView: View {
     let list: MarkdownList
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(list.items.enumerated()), id: \.offset) { pair in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(list.marker(at: pair.offset))
                         .monospacedDigit()
-                        .foregroundStyle(Palette.text2)
-                    VStack(alignment: .leading, spacing: 4) {
+                        .foregroundStyle(Palette.text)
+                        .frame(minWidth: 16, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(RichText.inline(pair.element.text))
                             .fixedSize(horizontal: false, vertical: true)
                         ForEach(Array(pair.element.children.enumerated()), id: \.offset) { child in
@@ -80,6 +105,7 @@ struct MarkdownListView: View {
                 }
             }
         }
+        .padding(.top, 2)
     }
 }
 
@@ -89,24 +115,37 @@ struct MarkdownTableView: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(head.enumerated()), id: \.offset) { cell in
-                        Text(RichText.inline(cell.element))
-                            .font(.footnote.weight(.semibold))
+                        MarkdownCell(text: cell.element, bold: true)
                     }
                 }
-                Divider()
                 ForEach(Array(rows.enumerated()), id: \.offset) { row in
                     GridRow {
                         ForEach(0..<head.count, id: \.self) { column in
-                            Text(RichText.inline(column < row.element.count ? row.element[column] : ""))
-                                .font(.footnote)
+                            MarkdownCell(text: column < row.element.count ? row.element[column] : "", bold: false)
                         }
                     }
                 }
             }
+            .overlay(Rectangle().stroke(Palette.border, lineWidth: 1))
             .padding(.vertical, 2)
         }
+    }
+}
+
+struct MarkdownCell: View {
+    let text: String
+    let bold: Bool
+
+    var body: some View {
+        Text(RichText.inline(text))
+            .font(.crew(13.5, bold ? .semibold : .regular))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(Rectangle().stroke(Palette.border, lineWidth: 0.5))
     }
 }

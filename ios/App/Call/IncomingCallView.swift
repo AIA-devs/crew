@@ -1,5 +1,6 @@
 import CrewKit
 import SwiftUI
+import UIKit
 
 struct IncomingCallView: View {
     let call: CallView
@@ -18,35 +19,37 @@ struct IncomingCallView: View {
             CallStyle.background
             VStack(spacing: 0) {
                 Text("Crew call")
-                    .font(.subheadline)
+                    .font(.crew(15))
                     .foregroundStyle(Color.white.opacity(0.6))
-                    .padding(.top, 40)
+                    .padding(.top, 56)
                 Text(name)
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.crew(38, .semibold))
+                    .tracking(-0.76)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 24)
                     .padding(.top, 6)
                 Text(reason)
-                    .font(.body)
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .font(.crew(16))
+                    .foregroundStyle(Color.white.opacity(0.72))
                     .multilineTextAlignment(.center)
                     .lineLimit(4)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 6)
-                CallFigure(agentId: call.agentId, name: name, phase: .connecting, size: 112)
-                    .padding(.top, 24)
+                    .padding(.horizontal, 40)
+                    .padding(.top, 8)
+                CallFigure(agentId: call.agentId, name: name, phase: .connecting, size: 220, ringing: true)
+                    .padding(.top, 40)
                 Spacer(minLength: 16)
                 HStack {
                     Spacer()
-                    CallRoundButton(systemImage: "message", label: "Message") {
+                    CallRoundButton(systemImage: "bubble.left", label: "Message", size: 50, iconSize: 20) {
                         replying = true
                     }
-                    .padding(.trailing, 24)
                 }
-                .padding(.bottom, 28)
+                .padding(.trailing, 46)
+                .padding(.bottom, 30)
                 HStack {
-                    CallEndButton(size: 76, label: "Decline") {
+                    CallEndButton(size: 76, label: "Decline", labelSize: 15) {
                         model.calls.decline(call)
                     }
                     Spacer()
@@ -55,21 +58,25 @@ struct IncomingCallView: View {
                     } label: {
                         VStack(spacing: 8) {
                             Image(systemName: "phone.fill")
-                                .font(.system(size: 28, weight: .semibold))
+                                .font(.system(size: 28, weight: .regular))
                                 .foregroundStyle(.white)
                                 .frame(width: 76, height: 76)
                                 .background(CallStyle.green, in: Circle())
                             Text("Accept")
-                                .font(.footnote)
-                                .foregroundStyle(Color.white.opacity(0.85))
+                                .font(.crew(15))
+                                .foregroundStyle(Color.white.opacity(0.75))
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScale(scale: 0.94))
                     .accessibilityLabel("Accept call")
                 }
-                .padding(.horizontal, 44)
-                .padding(.bottom, 36)
+                .padding(.horizontal, 46)
+                .padding(.bottom, 40)
             }
+        }
+        .ignoresSafeArea(.keyboard)
+        .onAppear {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -95,32 +102,43 @@ struct CallQuickReplySheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(presets, id: \.self) { preset in
-                    Button(preset) {
+                    Button {
                         onSend(preset)
+                    } label: {
+                        Text(preset)
+                            .font(.crew(15))
+                            .foregroundStyle(Palette.text)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PressScale(scale: 0.98))
                 }
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message to \(name)", text: $text, axis: .vertical)
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField("Message to \(name)", text: $text, prompt: Text("Message to \(name)").foregroundStyle(Palette.text3), axis: .vertical)
+                        .font(.crew(17))
+                        .foregroundStyle(Palette.text)
                         .lineLimit(1...4)
                         .focused($focused)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    Button {
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 38)
+                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                    RoundIconButton(systemImage: "arrow.up", size: 38, iconSize: 17, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send and decline") {
                         onSend(text)
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
                     }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Send and decline")
+                    .opacity(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
+                .padding(.top, 6)
                 Spacer()
             }
             .padding(16)
+            .background(Palette.canvas.ignoresSafeArea())
             .navigationTitle("Reply with a message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -129,5 +147,6 @@ struct CallQuickReplySheet: View {
                 }
             }
         }
+        .tint(Palette.accent)
     }
 }

@@ -14,13 +14,12 @@ struct TimelineRowView: View {
             DayPillView(label: pill.label)
         case .message(let message):
             ChatMessageRow(message: message, agentName: agentName, onJump: onJump)
-                .padding(4)
                 .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Palette.accent.opacity(flashed ? 0.16 : 0))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Palette.accent.opacity(flashed ? 0.14 : 0))
+                        .padding(-4)
                 )
-                .padding(-4)
-                .animation(.easeOut(duration: 0.35), value: flashed)
+                .animation(flashed ? nil : .easeOut(duration: 0.6), value: flashed)
         case .pending(let pending):
             PendingBubble(item: pending, agentName: agentName, onJump: onJump)
         case .typing:
@@ -47,18 +46,84 @@ struct ChatMessageRow: View {
     }
 }
 
+struct PillLabel<Content: View>: View {
+    var background: Color = Palette.muted
+    var foreground: Color = Palette.text2
+    var leading: CGFloat = 10
+    var trailing: CGFloat = 10
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 6) {
+            content()
+        }
+        .font(.crew(12))
+        .foregroundStyle(foreground)
+        .padding(.leading, leading)
+        .padding(.trailing, trailing)
+        .padding(.vertical, 4)
+        .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
 struct DayPillView: View {
     let label: String
 
     var body: some View {
-        Text(label)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Palette.text2)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Palette.muted, in: Capsule())
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+        PillLabel {
+            Text(label)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+enum BubbleShape {
+    static func of(mine: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 18,
+            bottomLeadingRadius: mine ? 18 : 6,
+            bottomTrailingRadius: mine ? 6 : 18,
+            topTrailingRadius: 18,
+            style: .continuous
+        )
+    }
+}
+
+struct BubbleBackground: ViewModifier {
+    let mine: Bool
+
+    func body(content: Content) -> some View {
+        if mine {
+            content
+                .background(Palette.me, in: BubbleShape.of(mine: true))
+        } else {
+            content
+                .background(Palette.agent, in: BubbleShape.of(mine: false))
+                .cardShadow()
+        }
+    }
+}
+
+extension View {
+    func bubble(mine: Bool) -> some View {
+        modifier(BubbleBackground(mine: mine))
+    }
+}
+
+struct SwipeHint: View {
+    let progress: CGFloat
+    let armed: Bool
+
+    var body: some View {
+        Image(systemName: "arrowshape.turn.up.left")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(armed ? Color.white : Palette.text2)
+            .frame(width: 32, height: 32)
+            .background(armed ? Palette.accent : Palette.muted, in: Circle())
+            .opacity(Double(progress))
+            .animation(.easeOut(duration: 0.16), value: armed)
     }
 }
 
@@ -76,24 +141,19 @@ struct ChatTextBubble: View {
     private var text: String { message.text ?? "" }
 
     var body: some View {
+        let voice: Bool = message.isVoice
         HStack(spacing: 0) {
             if mine {
-                Spacer(minLength: 48)
+                Spacer(minLength: voice ? 44 : 64)
             }
-            bubble
+            content(voice: voice)
                 .offset(x: dragX)
             if !mine {
-                Spacer(minLength: 48)
+                Spacer(minLength: voice ? 44 : 64)
             }
         }
         .overlay(alignment: dragX < 0 ? .trailing : .leading) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.accent)
-                .frame(width: 30, height: 30)
-                .background(Palette.elevated, in: Circle())
-                .opacity(Double(min(1, abs(dragX) / ChatTextBubble.swipeThreshold)))
-                .scaleEffect(abs(dragX) >= ChatTextBubble.swipeThreshold ? 1.1 : 0.9)
+            SwipeHint(progress: min(1, abs(dragX) / ChatTextBubble.swipeThreshold), armed: abs(dragX) >= ChatTextBubble.swipeThreshold)
                 .padding(.horizontal, 4)
                 .allowsHitTesting(false)
         }
@@ -101,45 +161,51 @@ struct ChatTextBubble: View {
         .simultaneousGesture(swipe)
     }
 
-    private var bubble: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let reply = message.replyTo {
-                    QuoteBlock(reply: reply, agentName: agentName) {
-                        onJump(reply.id)
-                    }
+    private func content(voice: Bool) -> some View {
+        VStack(alignment: .leading, spacing: voice ? 6 : 0) {
+            if let reply = message.replyTo {
+                QuoteBlock(reply: reply, agentName: agentName) {
+                    onJump(reply.id)
                 }
-                if message.isVoice {
-                    VoiceHead(seed: String(message.id))
-                }
-                if mine {
-                    Text(message.isVoice ? "«\(text)»" : text)
-                        .foregroundStyle(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    MarkdownView(text: text)
-                        .foregroundStyle(Palette.text)
-                }
+                .padding(.bottom, voice ? 0 : 6)
             }
-            Text(TimeText.clock(message.createdDate))
-                .font(.caption2)
-                .foregroundStyle(Palette.text3)
+            if voice {
+                VoiceHead(seed: String(message.id), mine: mine)
+                Text("«\(text)»")
+                    .font(.crew(13))
+                    .foregroundStyle(Palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 46)
+            } else if mine {
+                Text(text)
+                    .font(.crew(17))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                MarkdownView(text: text)
+                    .font(.crew(17))
+                    .foregroundStyle(Palette.text)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(mine ? Palette.andreiBubble : Palette.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.leading, voice ? 10 : 13)
+        .padding(.trailing, voice ? 14 : 13)
+        .padding(.top, voice ? 10 : 8)
+        .padding(.bottom, voice ? 10 : 9)
+        .bubble(mine: mine)
+        .contentShape(.contextMenuPreview, BubbleShape.of(mine: mine))
         .contextMenu {
-            Button {
-                UIPasteboard.general.string = text
-            } label: {
-                Label("Copy", systemImage: "doc.on.doc")
-            }
-            if message.canBeReplyTarget {
+            Section(TimeText.clock(message.createdDate)) {
                 Button {
-                    model.setReply(message)
+                    UIPasteboard.general.string = text
                 } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                if message.canBeReplyTarget {
+                    Button {
+                        model.setReply(message)
+                    } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    }
                 }
             }
         }
@@ -174,61 +240,74 @@ struct QuoteBlock: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(reply.author(agentName: agentName))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
+                    .font(.crew(13, .semibold))
+                    .foregroundStyle(Palette.accentText)
+                    .lineLimit(1)
                 HStack(spacing: 4) {
                     if reply.isVoice {
-                        Image(systemName: "mic.fill")
-                            .font(.caption2)
+                        Image(systemName: "mic")
+                            .font(.system(size: 11, weight: .medium))
                     }
                     Text(reply.text)
-                        .font(.caption)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                        .font(.crew(13))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text2)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 10)
-            .padding(.trailing, 8)
-            .padding(.vertical, 5)
+            .padding(.trailing, 10)
+            .padding(.top, 3)
+            .padding(.bottom, 4)
+            .background(Palette.accent.opacity(0.10), in: UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 8, topTrailingRadius: 8, style: .continuous))
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 0, topTrailingRadius: 0, style: .continuous)
                     .fill(Palette.accent)
                     .frame(width: 3)
             }
-            .background(Palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.top, 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DimOnPress())
         .accessibilityHint("Shows the original message")
     }
 }
 
 struct VoiceHead: View {
     let seed: String
+    var mine: Bool = true
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "mic.fill")
-                .font(.system(size: 13, weight: .semibold))
+        let heights: [Int] = VoiceWave.heights(seed: seed, count: 28)
+        HStack(spacing: 10) {
+            Image(systemName: "mic")
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.white)
-                .frame(width: 30, height: 30)
+                .frame(width: 36, height: 36)
                 .background(Palette.accent, in: Circle())
             HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(VoiceWave.heights(seed: seed, count: 24).enumerated()), id: \.offset) { bar in
-                    Capsule()
-                        .fill(Palette.accent.opacity(0.55))
-                        .frame(width: 2.5, height: CGFloat(bar.element) * 0.75)
+                ForEach(Array(heights.enumerated()), id: \.offset) { bar in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(barColor(bar.offset))
+                        .frame(width: 3, height: CGFloat(bar.element))
                 }
             }
-            .frame(height: 22)
+            .frame(height: 28)
+            .frame(minWidth: 0, maxWidth: 138, alignment: .leading)
+            .clipped()
             Text("Voice")
-                .font(.caption.weight(.semibold))
+                .font(.crew(12))
                 .foregroundStyle(Palette.text2)
+                .fixedSize()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Voice message")
+    }
+
+    private func barColor(_ index: Int) -> Color {
+        if !mine { return Palette.text3 }
+        return index < 11 ? Palette.accent : Palette.meWave
     }
 }
 
@@ -239,29 +318,33 @@ struct PendingBubble: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
+        let voice: Bool = item.kind == .voice
         HStack(spacing: 0) {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 4) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let reply = item.replyTo {
-                        QuoteBlock(reply: reply, agentName: agentName) {
-                            onJump(reply.id)
-                        }
+            Spacer(minLength: voice ? 44 : 64)
+            VStack(alignment: .leading, spacing: voice ? 6 : 0) {
+                if let reply = item.replyTo {
+                    QuoteBlock(reply: reply, agentName: agentName) {
+                        onJump(reply.id)
                     }
-                    if item.kind == .voice {
-                        VoiceHead(seed: item.clientId)
-                    } else {
-                        Text(item.text)
-                            .foregroundStyle(Palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    .padding(.bottom, voice ? 0 : 6)
+                }
+                if voice {
+                    VoiceHead(seed: item.clientId, mine: true)
+                } else {
+                    Text(item.text)
+                        .font(.crew(17))
+                        .foregroundStyle(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 status
+                    .padding(.top, voice ? 0 : 2)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Palette.andreiBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .opacity(item.status == .notDelivered ? 1 : 0.8)
+            .padding(.leading, voice ? 10 : 13)
+            .padding(.trailing, voice ? 14 : 13)
+            .padding(.top, voice ? 10 : 8)
+            .padding(.bottom, voice ? 10 : 9)
+            .bubble(mine: true)
+            .opacity(item.status == .notDelivered ? 1 : 0.92)
         }
     }
 
@@ -269,23 +352,29 @@ struct PendingBubble: View {
     private var status: some View {
         let online: Bool = model.state.connection == .open
         if item.status == .notDelivered {
-            HStack(spacing: 8) {
-                Text(item.chatStatus(online: online))
-                    .font(.caption2.weight(.semibold))
+            HStack(spacing: 0) {
+                Text(item.chatStatus(online: online) + " · ")
                     .foregroundStyle(Palette.urgent)
                 Button("Retry") {
                     model.retry(item.clientId)
                 }
-                .font(.caption2.weight(.semibold))
-                Button("Delete", role: .destructive) {
+                .font(.crew(12, .semibold))
+                .underline()
+                .foregroundStyle(Palette.accentText)
+                Text(" · ")
+                    .foregroundStyle(Palette.urgent)
+                Button("Delete") {
                     model.discard(item.clientId)
                 }
-                .font(.caption2)
+                .font(.crew(12))
+                .foregroundStyle(Palette.text2)
             }
-            .buttonStyle(.borderless)
+            .font(.crew(12))
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .contain)
         } else {
             Text(item.chatStatus(online: online))
-                .font(.caption2)
+                .font(.crew(12))
                 .foregroundStyle(Palette.text3)
         }
     }
@@ -300,30 +389,28 @@ struct ChatNotice: View {
 
     var body: some View {
         let isT3: Bool = request != nil
-        HStack(spacing: 6) {
-            Image(systemName: isT3 ? "exclamationmark.triangle.fill" : "sparkles")
-                .font(.caption2)
+        PillLabel(background: isT3 ? Palette.waitSoft : Palette.muted, foreground: isT3 ? Palette.wait : Palette.text2, leading: 10, trailing: link == nil ? 10 : 6) {
+            Image(systemName: isT3 ? "exclamationmark.triangle" : "sparkle")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isT3 ? Palette.wait : Palette.text3)
             Text(RichText.linkified(message.text ?? ""))
-                .font(.footnote)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if let link {
                 Button {
                     openURL(link)
                 } label: {
                     Text("Open in T3")
-                        .font(.footnote.weight(.semibold))
+                        .font(.crew(12, .semibold))
+                        .foregroundStyle(Palette.text)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Palette.attention.opacity(0.18), in: Capsule())
+                        .padding(.vertical, 2)
+                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScale())
             }
         }
-        .foregroundStyle(isT3 ? Palette.attention : Palette.text2)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(isT3 ? Palette.attention.opacity(0.12) : Palette.muted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity)
     }
 }
@@ -352,15 +439,9 @@ struct CallRowContent: View {
     let agentName: String
     @Binding var expanded: Bool
 
-    private var tint: Color {
-        if row.bad { return Palette.urgent }
-        if row.live { return Palette.work }
-        return Palette.green
-    }
-
     private var icon: String {
         switch row.icon {
-        case .live: return "phone.fill"
+        case .live: return "phone"
         case .outgoing: return "phone.arrow.up.right"
         case .incoming: return "phone.arrow.down.left"
         }
@@ -369,99 +450,141 @@ struct CallRowContent: View {
     var body: some View {
         HStack(spacing: 0) {
             if row.mine {
-                Spacer(minLength: 48)
+                Spacer(minLength: 40)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    if row.expandable {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            expanded.toggle()
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: icon)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(tint)
-                            .frame(width: 34, height: 34)
-                            .background(tint.opacity(0.14), in: Circle())
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(row.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Palette.text)
-                            Text(row.subtitle)
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(Palette.text2)
-                                .lineLimit(2)
-                        }
-                        if row.expandable {
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Palette.text3)
-                                .rotationEffect(.degrees(expanded ? 180 : 0))
-                                .padding(.leading, 4)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(row.expandable)
-                if expanded {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let reason = row.call.reason, !reason.isEmpty {
-                            (Text("Reason: ").fontWeight(.semibold) + Text(reason))
-                                .font(.footnote)
-                                .foregroundStyle(Palette.text2)
-                        }
-                        ForEach(Array(row.call.transcript.enumerated()), id: \.offset) { line in
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(row.speaker(line.element, agentName: agentName))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(line.element.who == "andrei" ? Palette.accent : Palette.text2)
-                                Text(line.element.text)
-                                    .font(.footnote)
-                                    .foregroundStyle(Palette.text)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .textSelection(.enabled)
-                    .transition(.opacity)
-                }
-            }
-            .padding(10)
-            .background(Palette.agentBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Palette.border, lineWidth: 0.5))
+            card
             if !row.mine {
-                Spacer(minLength: 48)
+                Spacer(minLength: 40)
             }
         }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if row.expandable {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        expanded.toggle()
+                    }
+                }
+            } label: {
+                head
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(row.expandable)
+            .accessibilityAddTraits(row.expandable ? .isButton : [])
+            if expanded {
+                transcript
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+        }
+        .background(Palette.agent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var head: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(row.bad ? Palette.urgent : Palette.work)
+                .frame(width: 36, height: 36)
+                .background(row.bad ? Palette.urgentSoft : Palette.workSoft, in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title)
+                    .font(.crew(13, .semibold))
+                    .foregroundStyle(Palette.text)
+                Text(row.subtitle)
+                    .font(.crew(12))
+                    .monospacedDigit()
+                    .foregroundStyle(row.live ? Palette.work : Palette.text2)
+                    .lineLimit(1)
+                    .frame(maxWidth: 220, alignment: .leading)
+            }
+            if row.expandable {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text3)
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+                    .padding(.leading, 4)
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let reason = row.call.reason, !reason.isEmpty {
+                Text("\(Text("Reason:").font(.crew(13, .semibold))) \(reason)")
+                    .font(.crew(13))
+                    .foregroundStyle(Palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(row.call.transcript.enumerated()), id: \.offset) { line in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.speaker(line.element, agentName: agentName).uppercased())
+                        .font(.crew(11, .semibold))
+                        .tracking(0.44)
+                        .foregroundStyle(Palette.text3)
+                    Text(line.element.text)
+                        .font(.crew(13))
+                        .foregroundStyle(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 58)
+        .padding(.trailing, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 14)
+        .textSelection(.enabled)
     }
 }
 
 struct TypingIndicator: View {
     let agentName: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
-            TimelineView(.periodic(from: Date(), by: 0.35)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                let t: Double = context.date.timeIntervalSinceReferenceDate
                 HStack(spacing: 4) {
                     ForEach(0..<3, id: \.self) { index in
+                        let phase: Double = TypingIndicator.phase(t, index: index)
                         Circle()
                             .fill(Palette.text3)
                             .frame(width: 7, height: 7)
-                            .opacity(index == TypingIndicator.step(context.date) ? 1 : 0.35)
+                            .opacity(0.5 + 0.5 * phase)
+                            .offset(y: -4 * phase)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(Palette.agentBubble, in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .bubble(mine: false)
             }
             Spacer(minLength: 48)
         }
+        .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(agentName) is working on it")
+    }
+
+    static func phase(_ t: Double, index: Int) -> Double {
+        let cycle: Double = 1.2
+        let local: Double = (t - Double(index) * 0.15).truncatingRemainder(dividingBy: cycle) / cycle
+        let x: Double = local < 0 ? local + 1 : local
+        if x < 0.3 {
+            return x / 0.3
+        }
+        if x < 0.6 {
+            return 1 - (x - 0.3) / 0.3
+        }
+        return 0
     }
 
     static func step(_ date: Date) -> Int {
