@@ -35,6 +35,7 @@ public enum ServerFrame: Hashable, Sendable {
     case callMoved(callId: String)
     case banner(level: BannerLevel, text: String)
     case ack(clientId: String, callId: String?, error: String?)
+    case secretResult(nonce: String, messageId: Int?, ok: Bool, error: String?)
     case ping
     case version(web: String)
     case unknown(type: String)
@@ -54,6 +55,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .callMoved: return "call.moved"
         case .banner: return "banner"
         case .ack: return "ack"
+        case .secretResult: return "secret.result"
         case .ping: return "ping"
         case .version: return "version"
         case .unknown(let type): return type
@@ -74,7 +76,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +129,10 @@ private struct RawFrame: Decodable {
             guard let clientId = c.lenient(String.self, .clientId) else { return nil }
             let error = c.lenient(String.self, .error)
             return .ack(clientId: clientId, callId: c.lenient(String.self, .callId), error: (error?.isEmpty ?? true) ? nil : error)
+        case "secret.result":
+            guard let nonce = c.lenient(String.self, .nonce), !nonce.isEmpty else { return nil }
+            let error = c.lenient(String.self, .error)
+            return .secretResult(nonce: nonce, messageId: c.lenient(Int.self, .messageId), ok: c.lenient(Bool.self, .ok) ?? false, error: (error?.isEmpty ?? true) ? nil : error)
         case "ping":
             return .ping
         case "version":
@@ -157,6 +163,30 @@ public struct DeviceRegistration: Hashable, Sendable {
     }
 }
 
+public struct SecretValue: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var description: String { "<hidden>" }
+    public var debugDescription: String { "<hidden>" }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
+public enum SecretAnswer: Hashable, Sendable {
+    case save(SecretValue)
+    case decline
+
+    public var wire: String {
+        switch self {
+        case .save: return "save"
+        case .decline: return "decline"
+        }
+    }
+}
+
 public enum ClientFrame: Hashable, Sendable {
     case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil, attachments: [String] = [])
     case answer(agentId: String, questionId: String, value: String, clientId: String)
@@ -180,6 +210,7 @@ public enum ClientFrame: Hashable, Sendable {
     case agendaDone(agentId: String, itemId: String)
     case agentPin(agentId: String, pinned: Bool)
     case sleepSet(on: Bool)
+    case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
 
     public var clientId: String? {
         switch self {
@@ -282,6 +313,10 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "agent.pin", "agentId": .string(agentId), "pinned": .bool(pinned)]
         case .sleepSet(let on):
             return ["t": "sleep.set", "on": .bool(on)]
+        case .secretAnswer(let agentId, let messageId, let answer, let nonce):
+            var object: [String: JSONValue] = ["t": "secret.answer", "agentId": .string(agentId), "messageId": .number(Double(messageId)), "answer": .string(answer.wire), "nonce": .string(nonce)]
+            if case .save(let secret) = answer { object["secret"] = .string(secret.text) }
+            return .object(object)
         }
     }
 

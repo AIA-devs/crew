@@ -125,11 +125,44 @@ public struct SecretCard: Hashable, Sendable {
     public var delivery: String
     public var status: Status
     public var answeredAt: String?
+    public var fromKind: String
     public var fromTitle: String?
     public var link: String?
     public var text: String
 
     public var isPending: Bool { status == .pending }
+
+    public var title: String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Secret" : trimmed
+    }
+
+    public var fromLine: String? {
+        guard fromKind != "agent" else { return nil }
+        let who = fromKind == "linked" ? "Linked thread" : "Sub-agent"
+        guard let fromTitle else { return who }
+        return who + " · " + fromTitle
+    }
+
+    public var placeholderText: String {
+        let trimmed = (placeholder ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Paste the secret" : trimmed
+    }
+
+    public var host: String? {
+        guard let url, let host = URL(string: url)?.host, !host.isEmpty else { return nil }
+        return host
+    }
+
+    public var summary: String {
+        guard isPending else { return title + " · " + statusText }
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Needs a secret" : "Needs a secret: " + trimmed
+    }
+
+    public static func canSave(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     public var deliveryText: String {
         delivery == "file" ? "Kept out of chat, in a private file this agent’s commands can read for 24 hours" : "Stored securely, never shown to the agent"
@@ -166,6 +199,7 @@ extension Message {
             delivery: body["delivery"]?.stringValue ?? "ref",
             status: SecretCard.Status(rawValue: body["status"]?.stringValue ?? "") ?? .pending,
             answeredAt: body["answeredAt"]?.stringValue,
+            fromKind: fromKind,
             fromTitle: fromKind != "agent" && !title.isEmpty ? title : nil,
             link: body["link"]?.stringValue,
             text: body["text"]?.stringValue ?? ""

@@ -77,7 +77,7 @@ extension CrewState {
     public func agentRows() -> [AgentRow] {
         agents.map { agent in
             let list = messages(for: agent.id)
-            let openQuestion = list.last { $0.kind == .question && $0.question?.isOpen == true }
+            let openQuestion = list.last { ($0.kind == .question && $0.question?.isOpen == true) || $0.secret?.isPending == true }
             let last = list.last { !$0.isCallText }
             let shown = openQuestion ?? last
             let call = activeCall(agentId: agent.id)
@@ -113,6 +113,8 @@ extension CrewState {
             return PlainText.from(markdown: message.question?.question ?? "")
         case .call:
             return callTitle(message.call)
+        case .secret:
+            return message.secret?.summary ?? ""
         case .notice:
             return message.text ?? ""
         default:

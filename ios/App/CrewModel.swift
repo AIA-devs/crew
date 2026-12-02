@@ -214,6 +214,10 @@ final class CrewModel {
         Task { _ = await connection.answer(agentId: agentId, questionId: questionId, value: trimmed) }
     }
 
+    func answerSecret(agentId: String, messageId: Int, save: Bool, secret: String) async -> SecretResult {
+        await connection.answerSecret(agentId: agentId, messageId: messageId, save: save, secret: secret)
+    }
+
     func setReply(_ message: Message) {
         var next = replyTargets
         guard next.set(message), next != replyTargets else { return }

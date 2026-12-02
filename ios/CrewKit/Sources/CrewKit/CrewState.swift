@@ -99,7 +99,7 @@ public struct CrewState: Hashable, Sendable {
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callStopAudio, .callMoved, .ack, .ping, .unknown:
+        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .ping, .unknown:
             break
         }
     }

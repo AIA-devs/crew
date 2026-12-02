@@ -25,6 +25,33 @@ public enum AckResult: Hashable, Sendable {
     case timedOut
 }
 
+public enum SecretResult: Hashable, Sendable {
+    case ok
+    case rejected(String)
+    case offline
+    case dropped
+    case timedOut
+
+    public static let notSaved = "Not saved. Try again."
+
+    public var isOK: Bool { self == .ok }
+
+    public var error: String? {
+        switch self {
+        case .ok: return nil
+        case .rejected(let text): return text
+        case .offline: return "No connection to Crew. Try again when it is back."
+        case .dropped: return "The connection dropped. Check the card or T3."
+        case .timedOut: return "No answer from Crew. Check the card or T3."
+        }
+    }
+}
+
+private struct SecretWaiter {
+    let continuation: CheckedContinuation<SecretResult, Never>
+    let timer: Task<Void, Never>
+}
+
 private struct AckWaiter {
     let clientId: String
     let continuation: CheckedContinuation<AckResult, Never>
@@ -48,6 +75,7 @@ public struct ConnectionSettings: Hashable, Sendable {
     public var silenceLimit: TimeInterval = 60
     public var ackTimeout: TimeInterval = 45
     public var connectTimeout: TimeInterval = 15
+    public var secretTimeout: TimeInterval = 20
 
     public init() {}
 }
@@ -84,6 +112,7 @@ public actor CrewConnection {
     private var nextWaiter = 0
     private var writeWaiters: [Int: WriteWaiter] = [:]
     private var nextWriteWaiter = 0
+    private var secretWaiters: [String: SecretWaiter] = [:]
 
     public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -358,6 +387,30 @@ public actor CrewConnection {
         }
     }
 
+    public func answerSecret(agentId: String, messageId: Int, save: Bool, secret: String = "") async -> SecretResult {
+        guard isOpen, writer != nil else { return .offline }
+        let nonce = ClientID.make()
+        let timeout = settings.secretTimeout
+        return await withCheckedContinuation { (continuation: CheckedContinuation<SecretResult, Never>) in
+            let timer = Task.detached { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.finishSecret(nonce, with: .timedOut)
+            }
+            secretWaiters[nonce] = SecretWaiter(continuation: continuation, timer: timer)
+            let answer: SecretAnswer = save ? .save(SecretValue(secret)) : .decline
+            if !rawSend(.secretAnswer(agentId: agentId, messageId: messageId, answer: answer, nonce: nonce)) {
+                finishSecret(nonce, with: .offline)
+            }
+        }
+    }
+
+    private func finishSecret(_ nonce: String, with result: SecretResult) {
+        guard let waiter = secretWaiters.removeValue(forKey: nonce) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: result)
+    }
+
     public func setPresence(visible: Bool, agentId: String?) {
         presence = (visible, agentId)
         _ = rawSend(.presence(visible: visible, agentId: agentId))
@@ -468,6 +521,9 @@ public actor CrewConnection {
         for id in Array(writeWaiters.keys) {
             finishWrite(id, written: false)
         }
+        for nonce in Array(secretWaiters.keys) {
+            finishSecret(nonce, with: .dropped)
+        }
     }
 
     private func rawSend(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
@@ -518,6 +574,9 @@ public actor CrewConnection {
             outbox.ack(clientId: clientId, error: error, answered: answered, now: now())
             continuation.yield(.frame(frame))
             publish()
+            return
+        case .secretResult(let nonce, _, let ok, let error):
+            finishSecret(nonce, with: ok ? .ok : .rejected(error ?? SecretResult.notSaved))
             return
         case .unknown:
             return
