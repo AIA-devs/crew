@@ -69,7 +69,7 @@ describe("topics", () => {
     assert.equal(said.body.text, "Смотрю логи");
   });
 
-  test("in a call the topic line is removed before text-to-speech", async () => {
+  test("in a call control lines are removed before text-to-speech and from the transcript the call screens caption", async () => {
     const spoken: string[] = [];
     app = makeApp({
       overrides: {
@@ -108,9 +108,13 @@ describe("topics", () => {
     await (app.calls as unknown as CallManager).settled(call.id);
     assert.ok(spoken.includes("Сейчас гляну."), "a sentence spoken while the text is still written");
     assert.equal(spoken.some((text) => text.includes("[[")), false);
-    const transcript = (app.calls as unknown as CallManager).get(call.id)!.transcript.map((line) => line.text);
-    assert.equal(transcript.some((text) => text.includes("[[")), false);
+    const agentLines = (transcript: { who: string; text: string }[]) => transcript.filter((line) => line.who === "agent").map((line) => line.text);
+    const live = agentLines((app.calls as unknown as CallManager).get(call.id)!.transcript);
+    assert.ok(live.some((text) => text.startsWith("Всё хорошо.")) && live.some((text) => text.startsWith("Сейчас гляну.")), JSON.stringify(live));
+    assert.equal(live.some((text) => text.includes("[[")), false, JSON.stringify(live));
     app.calls.end(call.id);
+    const stored = app.store.findCall(call.id)!.body.transcript as { who: string; text: string }[];
+    assert.equal(agentLines(stored).some((text) => text.includes("[[")), false, "the call row in the chat keeps the same clean transcript");
   });
 
   test("recall prints the last messages of a topic, oldest first, cut at 1500 characters", async () => {
