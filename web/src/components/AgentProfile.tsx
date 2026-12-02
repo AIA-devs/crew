@@ -182,7 +182,7 @@ export function PinTile({ agent }: { agent: AgentView }) {
     setPending(!pinned);
   };
   return (
-    <button type="button" className={cls("info-tile", "pin-tile", shown && "is-on", pending !== null && "is-pending")} onClick={toggle} data-pinned={pinned ? "1" : "0"} aria-busy={pending !== null || undefined}>
+    <button type="button" className={cls("info-tile", "pin-tile", pending !== null && "is-pending")} onClick={toggle} data-pinned={pinned ? "1" : "0"} aria-busy={pending !== null || undefined}>
       {shown ? <PinOffIcon size={22} strokeWidth={2} /> : <PinIcon size={22} strokeWidth={2} />}
       <span>{shown ? "Unpin" : "Pin"}</span>
     </button>

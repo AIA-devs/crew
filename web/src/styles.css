@@ -3194,9 +3194,6 @@ button.chat-sub-agenda:hover {
     height: 30px;
     border-radius: 15px;
   }
-  .agenda.is-phone.is-flash .info-group {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
-  }
   .profile-card.is-phone {
     position: relative;
     display: flex;

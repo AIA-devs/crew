@@ -122,7 +122,7 @@ export function Agenda({ agent, now, phone, flash = 0 }: { agent: AgentView; now
   );
   if (phone) {
     return (
-      <section className={cls("agenda", "is-phone", flashing && "is-flash")} aria-label="To discuss">
+      <section className="agenda is-phone" aria-label="To discuss">
         <h2 className="info-section">{title}</h2>
         <div className="info-group">{list}</div>
       </section>
