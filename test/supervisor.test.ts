@@ -621,3 +621,90 @@ describe("sleep mode", () => {
     assert.deepEqual(how(), ["text", "voice", "answer", "call", "direct"]);
   });
 });
+
+describe("delivery ticks from the run poll", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const ticks = (view: AgentView) => [view.deliveredUpTo, view.readUpTo];
+
+  test("a message queued behind a running turn is delivered at once and read when its own turn starts; each move goes out as an agent frame", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const frames: { t: string; agent?: AgentView }[] = [];
+    const broadcast = app.hub.broadcast.bind(app.hub);
+    app.hub.broadcast = (msg: object) => {
+      frames.push(msg as (typeof frames)[number]);
+      broadcast(msg);
+    };
+    const first = (await app.actions.andreiText("alpha", "первое")).message;
+    await app.supervisor.poll();
+    const second = (await app.actions.andreiText("alpha", "второе")).message;
+    assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
+    assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [second.id, first.id]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [second.id, first.id], "still waiting behind the running turn");
+    app.fake.reply(alpha, "ответ на первое");
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [second.id, second.id]);
+    const moves = frames.filter((f) => f.t === "agent" && f.agent!.id === "alpha").map((f) => ticks(f.agent!));
+    const distinct = moves.filter((move, index) => index === 0 || JSON.stringify(move) !== JSON.stringify(moves[index - 1]));
+    assert.deepEqual(distinct, [[null, null], [first.id, null], [first.id, first.id], [second.id, first.id], [second.id, second.id]]);
+  });
+
+  test("the watermarks survive a restart, and a turn that started while Crew was down marks its message read", async () => {
+    const clock = new Clock();
+    const fake = new FakeT3({ now: clock.now });
+    const fx = fixture();
+    const first = makeApp({ fx, clock, fake });
+    const { alpha } = await boot(first);
+    const one = (await first.actions.andreiText("alpha", "первое")).message;
+    await first.supervisor.poll();
+    const two = (await first.actions.andreiText("alpha", "второе")).message;
+    await first.stop();
+    fake.reply(alpha, "ответ на первое");
+    clock.advance(5_000);
+    app = makeApp({ fx, clock, fake });
+    assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [two.id, one.id]);
+    assert.deepEqual([app.store.agent("alpha")!.delivered_up_to, app.store.agent("alpha")!.read_up_to], [two.id, one.id]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(app.supervisor.agentView("alpha")), [two.id, two.id]);
+    assert.deepEqual(ticks(app.supervisor.agentView("beta")), [null, null]);
+  });
+
+  test("a message he types straight into the agent's T3 thread gets ticks too, unless one of his Crew messages still waits", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const view = () => ticks(app.supervisor.agentView("alpha"));
+    const typed = () => app.store.recentMessages("alpha", 50).filter((m) => m.body.direct === true).at(-1)!;
+    app.clock.advance(5 * 60_000);
+    await app.fake.send(alpha, "Набрал прямо в T3");
+    await app.supervisor.poll();
+    const first = typed();
+    assert.deepEqual(view(), [first.id, first.id]);
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    const crew = (await app.actions.andreiText("alpha", "из Crew")).message;
+    await app.fake.send(alpha, "и снова в T3");
+    await app.supervisor.poll();
+    const second = typed();
+    assert.equal(second.body.text, "и снова в T3");
+    assert.deepEqual(view(), [second.id, crew.id], "queued in T3 behind his Crew message");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(view(), [second.id, second.id]);
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    app.fake.setTokens(alpha, 300_000);
+    app.clock.advance(3 * 60_000);
+    await app.supervisor.poll();
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Crew · prepare for context refresh\]/);
+    await app.actions.andreiText("alpha", "ждёт новый контекст");
+    await app.fake.send(alpha, "в T3, пока Crew держит сообщение");
+    await app.supervisor.poll();
+    assert.equal(typed().body.text, "в T3, пока Crew держит сообщение");
+    assert.deepEqual(view(), [second.id, second.id], "a held message of his is older, so the watermark stays");
+  });
+});

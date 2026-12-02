@@ -31,6 +31,8 @@ export type AgentRow = {
   alias: string | null;
   persona: string | null;
   pinned_at: string | null;
+  delivered_up_to: number | null;
+  read_up_to: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -165,6 +167,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "alias", "ALTER TABLE agents ADD COLUMN alias TEXT"],
   ["agents", "persona", "ALTER TABLE agents ADD COLUMN persona TEXT"],
   ["agents", "pinned_at", "ALTER TABLE agents ADD COLUMN pinned_at TEXT"],
+  ["agents", "delivered_up_to", "ALTER TABLE agents ADD COLUMN delivered_up_to INTEGER"],
+  ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
 ];
 
 function parse(json: unknown): any {
@@ -233,6 +237,17 @@ export class Store {
     const sets = keys.map((key) => `${key} = ?`).join(", ");
     const values = keys.map((key) => (fields as Record<string, string | number | null>)[key] ?? null);
     this.db.prepare(`UPDATE agents SET ${sets}, updated_at = ? WHERE id = ?`).run(...values, this.now(), id);
+  }
+
+  advanceTicks(id: string, delivered: number | null, read: number | null): boolean {
+    const row = this.agent(id);
+    if (!row) return false;
+    const readUpTo = read !== null && read > (row.read_up_to ?? 0) ? read : row.read_up_to;
+    const floor = Math.max(delivered ?? 0, readUpTo ?? 0);
+    const deliveredUpTo = floor > (row.delivered_up_to ?? 0) ? floor : row.delivered_up_to;
+    if (deliveredUpTo === row.delivered_up_to && readUpTo === row.read_up_to) return false;
+    this.updateAgent(id, { delivered_up_to: deliveredUpTo, read_up_to: readUpTo });
+    return true;
   }
 
   addAgentThread(threadId: string, agentId: string, reason: string): void {

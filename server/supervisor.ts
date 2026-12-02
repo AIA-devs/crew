@@ -16,6 +16,10 @@ const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
 const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 
+function runStarted(status: string): boolean {
+  return status === "running" || status === "waiting" || isTerminal(status);
+}
+
 export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean; waiting?: WaitingKind };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
@@ -39,6 +43,8 @@ export type AgentView = {
   agenda: AgendaItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
+  deliveredUpTo: number | null;
+  readUpTo: number | null;
 };
 
 export function sortViews(views: AgentView[]): AgentView[] {
@@ -252,7 +258,7 @@ export class Supervisor {
     const threadId = this.deps.store.agent(agentId)?.current_thread_id ?? null;
     if (!threadId) return;
     this.noticeDirect(agentId, threadId);
-    await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+    await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true, (runs) => this.noteRead(agentId, runs));
     this.speakEarly(agentId, threadId);
     this.deps.agents.syncWarm(agentId);
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
@@ -354,10 +360,11 @@ export class Supervisor {
     return run.status === "interrupted" && (this.deps.t3.interruptReason(run.runId) ?? "").startsWith("Skipped compaction");
   }
 
-  private async processRuns(threadId: string, handler: (run: T3Run) => Promise<void>, deferUnknown: boolean): Promise<void> {
+  private async processRuns(threadId: string, handler: (run: T3Run) => Promise<void>, deferUnknown: boolean, seen?: (runs: T3Run[]) => void): Promise<void> {
     const store = this.deps.store;
     const after = this.lastOrdinal.get(threadId) ?? 0;
     const runs = this.deps.t3.runs(threadId, after);
+    seen?.(runs);
     let contiguous = true;
     for (const run of runs) {
       if (!isTerminal(run.status)) {
@@ -390,7 +397,7 @@ export class Supervisor {
     const threadId = row?.current_thread_id ?? null;
     if (threadId) {
       this.noticeDirect(agentId, threadId);
-      await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true);
+      await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true, (runs) => this.noteRead(agentId, runs));
       this.speakEarly(agentId, threadId);
       const latest = this.deps.t3.latestRun(threadId);
       this.agentActive.set(agentId, (latest !== null && !isTerminal(latest.status)) || this.deps.agents.inflightFor(threadId) > 0);
@@ -424,8 +431,24 @@ export class Supervisor {
       const message = this.deps.chat.post(agentId, "andrei", "text", { text, via: "text", direct: true });
       this.direct.set(run.runId, message.id);
       this.deps.agents.noteAndrei(agentId);
+      if (!this.deps.agents.andreiWaiting(agentId)) this.deps.agents.advanceTicks(agentId, message.id, runStarted(run.status) ? message.id : null);
       store.addEvent("andrei-direct", agentId, { threadId, runId: run.runId, messageId: message.id });
     }
+  }
+
+  private noteRead(agentId: string, runs: T3Run[]): void {
+    const row = this.deps.store.agent(agentId);
+    const delivered = row?.delivered_up_to ?? null;
+    if (delivered === null || delivered <= (row?.read_up_to ?? 0)) return;
+    let upTo: number | null = null;
+    for (const run of runs) {
+      if (!runStarted(run.status)) continue;
+      const send = this.deps.store.send(run.runId);
+      const direct = this.direct.get(run.runId);
+      const tick = send ? this.deps.agents.tick(agentId, [send]) : direct !== undefined && direct <= delivered ? direct : null;
+      if (tick !== null && (upTo === null || tick > upTo)) upTo = tick;
+    }
+    if (upTo !== null) this.deps.agents.advanceTicks(agentId, null, upTo);
   }
 
   private recordStart(agentId: string, threadId: string): void {
@@ -809,6 +832,8 @@ export class Supervisor {
       agenda: store.agenda(agentId).map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt, updatedAt: item.updatedAt })),
       pinnedAt: row.pinned_at ?? null,
       lastMessageAt: store.lastMessageAt(agentId),
+      deliveredUpTo: row.delivered_up_to ?? null,
+      readUpTo: row.read_up_to ?? null,
     };
   }
 

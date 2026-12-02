@@ -91,6 +91,17 @@ const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice"
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
 type ItemOutcome = "delivered" | "retry";
+type Carried = { source: string; payload: Record<string, unknown> };
+
+export function tickOf(items: Carried[], cardId: (questionId: string) => number | null): number | null {
+  let top: number | null = null;
+  for (const item of items) {
+    if (!ANDREI_INPUT.has(item.source)) continue;
+    const id = item.source === "answer" ? cardId(String(item.payload.questionId ?? "")) : Number(item.payload.messageId);
+    if (id !== null && Number.isSafeInteger(id) && id > 0 && (top === null || id > top)) top = id;
+  }
+  return top;
+}
 
 export function budgetIndex(text: string): string {
   const lines = text.split("\n");
@@ -361,6 +372,18 @@ export class Agents {
 
   deliveryPending(threadId: string): boolean {
     return this.inflightFor(threadId) > 0 || this.deps.store.outboxAttempted(threadId);
+  }
+
+  tick(agentId: string, items: Carried[]): number | null {
+    return tickOf(items, (questionId) => this.deps.store.findQuestion(agentId, questionId)?.id ?? null);
+  }
+
+  advanceTicks(agentId: string, delivered: number | null, read: number | null): void {
+    if (this.deps.store.advanceTicks(agentId, delivered, read)) this.deps.onChange(agentId);
+  }
+
+  andreiWaiting(agentId: string): boolean {
+    return this.deps.store.outbox(agentId).some((item) => ANDREI_INPUT.has(item.source));
   }
 
   noteAndrei(agentId: string): void {
@@ -635,9 +658,11 @@ export class Agents {
     return found?.runId ?? null;
   }
 
-  private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string | null, merged = false): void {
+  private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string | null, merged = false, steered = false): void {
     for (const item of unit.items) this.settle(item.id, { ok: true, runId, queued: false, ...(merged ? { merged: true } : {}) });
     if (runId && unit.source === "call-control" && isCallEnded(unit.text)) this.holdRun.set(agentId, { runId, threadId });
+    const tick = this.tick(agentId, unit.items);
+    if (tick !== null) this.advanceTicks(agentId, tick, steered ? tick : null);
   }
 
   private async deliverUnit(agentId: string, threadId: string, unit: Unit): Promise<ItemOutcome> {
@@ -669,7 +694,7 @@ export class Agents {
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
       });
-      this.afterDelivery(agentId, threadId, unit, result.runId, result.merged === true);
+      this.afterDelivery(agentId, threadId, unit, result.runId, result.merged === true, steered !== null);
       return "delivered";
     }
     for (const item of unit.items) store.markAttempt(item.id, threadId, attemptAt);

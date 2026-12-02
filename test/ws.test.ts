@@ -79,8 +79,8 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "status", "subagents", "unread", "voiceId"]);
-    assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt], ["Alpha", "Alpha", null, null, null, [], null, null]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "readUpTo", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt, view.deliveredUpTo, view.readUpTo], ["Alpha", "Alpha", null, null, null, [], null, null, null, null]);
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
     const notice = snapshot.messages.alpha[0];
@@ -429,6 +429,30 @@ describe("WebSocket delivery guarantees", () => {
     await pause(100);
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").length, 1);
     assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nТолько один раз"]);
+  });
+
+  test("delivery ticks: the agent frame carries deliveredUpTo once T3 takes his message and readUpTo once its turn starts; a new connection gets both in the snapshot", async () => {
+    const { alpha, port } = await start();
+    const client = await connect(port);
+    client.send({ t: "send", agentId: "alpha", text: "первое", clientId: "tick-1" });
+    const first = (await client.find((f) => f.t === "message" && f.message.body.text === "первое")).message.id;
+    const delivered = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.deliveredUpTo === first);
+    assert.equal(delivered.agent.readUpTo, null);
+    await app.supervisor.poll();
+    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.readUpTo === first);
+    client.send({ t: "send", agentId: "alpha", text: "второе", clientId: "tick-2" });
+    const second = (await client.find((f) => f.t === "message" && f.message.body.text === "второе")).message.id;
+    const queued = await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.deliveredUpTo === second);
+    assert.equal(queued.agent.readUpTo, first, "it waits in T3 behind the running turn");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").readUpTo, first);
+    app.fake.reply(alpha, "ответ на первое");
+    await app.supervisor.poll();
+    await client.find((f) => f.t === "agent" && f.agent.id === "alpha" && f.agent.readUpTo === second);
+    const later = await connect(port);
+    const snapshot = later.frames.find((f) => f.t === "snapshot")!;
+    const views = snapshot.agents.map((view: { id: string; deliveredUpTo: number | null; readUpTo: number | null }) => [view.id, view.deliveredUpTo, view.readUpTo]);
+    assert.deepEqual(views, [["alpha", second, second], ["beta", null, null]]);
   });
 
   test("answer and voice.message are acked; a second answer to the same card is acked and ignored", async () => {

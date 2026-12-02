@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import { renderChatLine } from "../server/agents.ts";
+import { renderChatLine, tickOf } from "../server/agents.ts";
 import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, fakeVoice, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
@@ -276,5 +276,131 @@ describe("crew close and stale calls", () => {
     assert.match(told[0]!, /^\[Andrei · missed the call\]\nCall reason: Нужен логин/);
     assert.match(told[1]!, /^\[Andrei · call ended\]/);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "call-control");
+  });
+});
+
+describe("delivery ticks: deliveredUpTo and readUpTo", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const ticks = (agentId = "alpha") => {
+    const view = app.supervisor.agentView(agentId);
+    return [view.deliveredUpTo, view.readUpTo];
+  };
+
+  test("a send carries the newest of his messages in it: texts, voice messages and card answers; events and call words carry none", () => {
+    const card = (questionId: string) => (questionId === "q7" ? 7 : null);
+    const batch = [
+      { source: "andrei-text", payload: { messageId: 5 } },
+      { source: "subagent-event", payload: { messageId: 50 } },
+      { source: "answer", payload: { questionId: "q7" } },
+      { source: "andrei-voice", payload: { messageId: 9 } },
+      { source: "andrei-call", payload: { messageId: 99 } },
+    ];
+    assert.equal(tickOf(batch, card), 9);
+    assert.equal(tickOf(batch.slice(0, 3), card), 7);
+    assert.equal(tickOf([{ source: "answer", payload: { questionId: "q404" } }], card), null);
+    assert.equal(tickOf([{ source: "watchdog", payload: {} }, { source: "andrei-call", payload: { text: "x" } }], card), null);
+  });
+
+  test("a text is delivered once T3 accepts the send and read once its run starts; a voice message the same", async () => {
+    app = makeApp();
+    await boot(app);
+    assert.deepEqual(ticks(), [null, null], "no message from him yet");
+    const { message } = await app.actions.andreiText("alpha", "Привет");
+    assert.deepEqual(ticks(), [message.id, null]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [message.id, message.id]);
+    assert.deepEqual(ticks("beta"), [null, null]);
+    app.fake.reply(app.store.agent("alpha")!.current_thread_id!, "Привет!");
+    await app.supervisor.poll();
+    const voice = (await app.actions.andreiVoice("alpha", Buffer.from("FAKE:и голосом"), "audio/webm"))!;
+    assert.deepEqual(ticks(), [voice.id, message.id]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [voice.id, voice.id]);
+  });
+
+  test("messages T3 refused stay sent; when T3 takes them, the waiting ones move together", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.failNextSend = "t3 thread send failed (exit 1): connection refused";
+    const first = (await app.actions.andreiText("alpha", "первое")).message;
+    const second = (await app.actions.andreiText("alpha", "второе")).message;
+    assert.equal(app.store.outbox("alpha").length, 2);
+    assert.deepEqual(ticks(), [null, null]);
+    app.clock.advance(31_000);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha).slice(-2), ["[Andrei · text]\nпервое", "[Andrei · text]\nвторое"]);
+    assert.deepEqual(ticks(), [second.id, null]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [second.id, first.id], "the second waits in T3 behind the first");
+    app.fake.reply(alpha, "ответ");
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [second.id, second.id]);
+  });
+
+  test("a card answer moves the watermarks to the card; an answer to an older card never moves them back", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const older = app.actions.ask("alpha", { task: "Старое", context: "", question: "Ну?", recommendation: "Да", ifNoAnswer: "" });
+    const card = app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Шлём?", recommendation: "Да, в пятницу", ifNoAnswer: "" });
+    await app.actions.answer("alpha", card.body.questionId, "yes");
+    assert.deepEqual(ticks(), [card.id, null]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [card.id, card.id]);
+    app.fake.reply(alpha, "ок");
+    await app.supervisor.poll();
+    const { message } = await app.actions.andreiText("alpha", "и ещё");
+    await app.actions.answer("alpha", older.body.questionId, "Нет");
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · answer · question ${older.body.questionId} · task «Старое»]\nНет`);
+    assert.deepEqual(ticks(), [message.id, card.id]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [message.id, message.id]);
+    app.fake.reply(alpha, "понял");
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [message.id, message.id]);
+  });
+
+  test("a message sent while the context is being replaced stays sent until the new context carries it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.setTokens(alpha, 300_000);
+    await app.supervisor.poll();
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Crew · prepare for context refresh\]/);
+    const { message } = await app.actions.andreiText("alpha", "пока ты записываешь");
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [null, null]);
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
+    assert.match(userMessages(app, fresh)[0]!, /\[Andrei · text\]\nпока ты записываешь$/);
+    assert.deepEqual(ticks(), [message.id, null]);
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [message.id, message.id]);
+  });
+
+  test("a message steered into the running turn is delivered and read at once; words said in a call move nothing", async () => {
+    app = makeApp();
+    await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
+    await app.supervisor.poll();
+    assert.deepEqual(ticks(), [null, null], "call words get no ticks");
+    const merged = app.chat.post("alpha", "andrei", "text", { text: "ссылку кидаю текстом", via: "text" });
+    const result = await app.agents.sendToAgent("alpha", "[Andrei · text]\nссылку кидаю текстом", "andrei-text", { callId: call.id, payload: { messageId: merged.id, steer: true } });
+    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true });
+    assert.deepEqual(ticks(), [merged.id, merged.id]);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", null, { steer: true });
+    assert.equal(app.fake.steered.length, 2);
+    assert.deepEqual(ticks(), [merged.id, merged.id]);
+    app.fake.steerPlaceholder = true;
+    const placeholder = app.chat.post("alpha", "andrei", "text", { text: "и ещё одно", via: "text" });
+    const second = await app.agents.sendToAgent("alpha", "[Andrei · text]\nи ещё одно", "andrei-text", { callId: call.id, payload: { messageId: placeholder.id, steer: true } });
+    assert.ok(second.ok && second.runId, "T3 recorded a placeholder run");
+    assert.equal(app.fake.steered.length, 3);
+    assert.deepEqual(ticks(), [placeholder.id, placeholder.id]);
   });
 });

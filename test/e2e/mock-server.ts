@@ -28,6 +28,8 @@ type AgentView = {
   agenda: AgendaItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
+  deliveredUpTo: number | null;
+  readUpTo: number | null;
 };
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
@@ -337,8 +339,8 @@ function lastMessageAt(agentId: string): string | null {
   return at;
 }
 
-function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "pinnedAt" | "lastMessageAt"> {
-  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], pinnedAt: null, lastMessageAt: null, ...extra };
+function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
+  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
 }
 
 function sortedAgents(): AgentView[] {
