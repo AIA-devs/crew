@@ -75,6 +75,7 @@ public enum CallEffect: Hashable, Sendable {
     case play(CallAudioHeader, Data, greeting: Bool)
     case toast(String)
     case endTone
+    case playCue(ThinkingCue)
 }
 
 public enum CallStagePhase: String, Hashable, Sendable {
@@ -160,6 +161,8 @@ public struct CallMachine: Sendable {
     private var buffered: [Phrase] = []
     private var stream: String?
     private var streamSamples: [Float] = []
+    private var cues = ThinkingCues()
+    private var cuePhase: CallPhase?
     private var effects: [CallEffect] = []
 
     public init() {}
@@ -321,7 +324,7 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func utterance(_ wav: Data) -> [CallEffect] {
+    public mutating func utterance(_ wav: Data, now: Date = Date()) -> [CallEffect] {
         run {
             $0.bargedIn = false
             $0.flushStream()
@@ -331,12 +334,13 @@ public struct CallMachine: Sendable {
             $0.greetingOpen = false
             $0.buffered.append(Phrase(wav: wav, stream: stream))
             if $0.buffered.count > CallMachine.maxQueued { $0.buffered.removeFirst() }
-            $0.flushUtterances()
+            $0.flushUtterances(now: now)
         }
     }
 
-    public mutating func speechMaybe(playing: Bool) -> [CallEffect] {
+    public mutating func speechMaybe(playing: Bool, now: Date = Date()) -> [CallEffect] {
         run {
+            $0.cues.quiet(now: now.timeIntervalSince1970)
             guard let session = $0.session, session.callId != nil, !session.muted else { return }
             if playing { $0.effects.append(.duck(true)) }
         }
@@ -349,8 +353,9 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func speechStarted(playing: Bool) -> [CallEffect] {
+    public mutating func speechStarted(playing: Bool, now: Date = Date()) -> [CallEffect] {
         run {
+            $0.cues.quiet(now: now.timeIntervalSince1970)
             $0.bargedIn = false
             guard let session = $0.session, let callId = session.callId, !session.muted else { return }
             $0.greetingOpen = false
@@ -366,10 +371,11 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func audio(_ header: CallAudioHeader, _ data: Data, userSpeaking: Bool = false) -> [CallEffect] {
+    public mutating func audio(_ header: CallAudioHeader, _ data: Data, userSpeaking: Bool = false, now: Date = Date()) -> [CallEffect] {
         run {
             guard let session = $0.session, session.callId == header.callId else { return }
             if session.ringing { $0.pickUp() }
+            $0.cues.quiet(now: now.timeIntervalSince1970)
             if userSpeaking && !session.muted {
                 guard !$0.bargedIn else { return }
                 $0.effects.append(.stopPlayback)
@@ -420,9 +426,13 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func tick(now: Date) -> [CallEffect] {
+    public mutating func tick(now: Date, playing: Bool = false, userSpeaking: Bool = false) -> [CallEffect] {
         run {
             if let deadline = $0.ringbackDeadline, now >= deadline { $0.pickUp() }
+            if let session = $0.session, session.callId != nil {
+                let busy: Bool = session.ringing || playing || userSpeaking
+                for cue in $0.cues.poll(now: now.timeIntervalSince1970, busy: busy) { $0.cue(cue) }
+            }
             guard let deadline = $0.connectDeadline, now >= deadline else { return }
             $0.connectDeadline = nil
             guard let session = $0.session, session.callId == nil else { return }
@@ -456,7 +466,7 @@ public struct CallMachine: Sendable {
             case .callPhase(let callId, let phase):
                 $0.phases[callId] = phase
             case .ack(let clientId, let callId, let error):
-                $0.onAck(clientId: clientId, callId: callId, error: error)
+                $0.onAck(clientId: clientId, callId: callId, error: error, now: now)
             case .callStopAudio(let callId):
                 $0.effects.append(contentsOf: $0.stopAudio(callId: callId))
             case .callMoved(let callId):
@@ -470,6 +480,7 @@ public struct CallMachine: Sendable {
             if $0.session?.ringing == true, let callId = $0.session?.callId, $0.phases[callId] == .speaking || $0.calls[callId]?.direction == .outgoing {
                 $0.pickUp()
             }
+            $0.trackPhase(now: now)
         }
     }
 
@@ -498,6 +509,8 @@ public struct CallMachine: Sendable {
         greetingPlayed = false
         seenLines = callId.flatMap { calls[$0]?.transcript.count } ?? 0
         spokenAudio = 0
+        cues.reset()
+        cuePhase = nil
         session = CallSession(agentId: agentId, callId: callId, since: now)
         openMic()
     }
@@ -537,15 +550,15 @@ public struct CallMachine: Sendable {
         if let startClientId { abandonedStarts.insert(startClientId) }
     }
 
-    private mutating func link(_ callId: String) {
+    private mutating func link(_ callId: String, now: Date) {
         connectDeadline = nil
         startClientId = nil
         if let session, session.callId != callId { self.session?.callId = callId }
         if let call = calls[callId] { trackTranscript(call) }
-        flushUtterances()
+        flushUtterances(now: now)
     }
 
-    private mutating func onAck(clientId: String, callId: String?, error: String?) {
+    private mutating func onAck(clientId: String, callId: String?, error: String?, now: Date) {
         if abandonedStarts.remove(clientId) != nil {
             if let callId, error == nil { sendEnd(callId) }
             return
@@ -558,14 +571,15 @@ public struct CallMachine: Sendable {
             teardown()
             return
         }
-        link(callId)
+        link(callId, now: now)
     }
 
-    private mutating func flushUtterances() {
+    private mutating func flushUtterances(now: Date) {
         if let callId = session?.callId {
             while let first = buffered.first, connected {
                 send(.callUtterance(callId: callId, mime: Wav.mime, stream: first.stream), first.wav)
                 buffered.removeFirst()
+                cues.utteranceSent(now: now.timeIntervalSince1970)
             }
         }
         if let session, session.queued != buffered.count { self.session?.queued = buffered.count }
@@ -590,7 +604,7 @@ public struct CallMachine: Sendable {
 
     private mutating func onCall(_ call: CallView, now: Date) {
         if let session, session.callId == nil, call.agentId == session.agentId, call.direction == .incoming, call.status == .active {
-            link(call.id)
+            link(call.id, now: now)
             return
         }
         if let session, session.callId == call.id {
@@ -621,7 +635,7 @@ public struct CallMachine: Sendable {
         reconnectedAt = now
         dropped = false
         send(.callAccept(callId: callId))
-        flushUtterances()
+        flushUtterances(now: now)
     }
 
     private mutating func finishRemote(lost: Bool) {
@@ -636,6 +650,18 @@ public struct CallMachine: Sendable {
             return
         }
         effects.append(.toast(lost ? "The call dropped" : "Call ended"))
+    }
+
+    private mutating func trackPhase(now: Date) {
+        let current = phase
+        guard current != cuePhase else { return }
+        cuePhase = current
+        for cue in cues.phaseChanged(current, now: now.timeIntervalSince1970) { self.cue(cue) }
+    }
+
+    private mutating func cue(_ cue: ThinkingCue) {
+        guard let session, session.callId != nil, !session.ringing else { return }
+        effects.append(.playCue(cue))
     }
 
     private mutating func trackTranscript(_ call: CallView) {
@@ -665,6 +691,8 @@ public struct CallMachine: Sendable {
         greetingOpen = false
         greetingPlayed = false
         bargedIn = false
+        cues.reset()
+        cuePhase = nil
         session = nil
     }
 }

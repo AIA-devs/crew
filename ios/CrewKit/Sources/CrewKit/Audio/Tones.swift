@@ -100,6 +100,27 @@ public enum Tones {
         return out
     }
 
+    public static func cue(_ cue: ThinkingCue, sampleRate: Int = 24000) -> [Float] {
+        let rate = Double(sampleRate)
+        let attack = 0.008
+        var out = [Float](repeating: 0, count: Int((cue.seconds * rate).rounded()))
+        for note in cue.notes {
+            let first = Int((note.at * rate).rounded())
+            let count = Int((note.seconds * rate).rounded())
+            for offset in 0..<count where first + offset < out.count {
+                let t = Double(offset) / rate
+                let envelope: Double
+                if t < attack {
+                    envelope = exponential(from: 0.0001, to: note.level, progress: t / attack)
+                } else {
+                    envelope = exponential(from: note.level, to: 0.0001, progress: (t - attack) / (note.seconds - attack))
+                }
+                out[first + offset] += Float(sin(2 * Double.pi * note.hz * t) * envelope)
+            }
+        }
+        return out
+    }
+
     private static func exponential(from start: Double, to end: Double, progress: Double) -> Double {
         start * pow(end / start, min(1, max(0, progress)))
     }

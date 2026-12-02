@@ -237,6 +237,8 @@ final class CallController {
                 show(text)
             case .endTone:
                 TonePlayer.shared.playEndTone()
+            case .playCue(let cue):
+                engine.playCue(cue)
             }
         }
         sync()
@@ -387,7 +389,7 @@ final class CallController {
     }
 
     private func tick() {
-        apply(machine.tick(now: Date()))
+        apply(machine.tick(now: Date(), playing: engine.isPlaying, userSpeaking: capture?.pipeline.inSpeech ?? false))
         engine.watch()
         guard let capture, !engine.suspended else { return }
         let token = machine.micToken

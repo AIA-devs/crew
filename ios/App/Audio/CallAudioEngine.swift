@@ -68,6 +68,8 @@ final class CallAudioEngine {
     private var soundLostAt: TimeInterval?
     private lazy var ringbackBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.ringbackCycle(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
     private lazy var clickBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.pickUpClick(sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
+    private lazy var acceptBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.cue(.accept, sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
+    private lazy var tickBuffer: AVAudioPCMBuffer? = AudioDecoding.make(Tones.cue(.tick, sampleRate: Int(AudioDecoding.playbackFormat.sampleRate)))
     private static let fadeSteps: Int = 4
     private var captureTask: Task<Void, Never>?
     private var blockSink: AsyncStream<CaptureBlock>.Continuation?
@@ -197,6 +199,24 @@ final class CallAudioEngine {
             signal()
         }
         if !deferred.isEmpty { waitForHold() }
+    }
+
+    func playCue(_ cue: ThinkingCue) {
+        guard ready, !ringing, !tonesSounding, let tones else { return }
+        let buffer: AVAudioPCMBuffer? = cue == .accept ? acceptBuffer : tickBuffer
+        guard let buffer else { return }
+        tonesTask?.cancel()
+        tones.volume = 1
+        tones.scheduleBuffer(buffer, completionHandler: nil)
+        if !tones.isPlaying { tones.play() }
+        tonesSounding = true
+        signal()
+        let seconds: TimeInterval = Double(buffer.frameLength) / buffer.format.sampleRate
+        tonesTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.tonesEnded()
+        }
     }
 
     func resetSpeaker() {

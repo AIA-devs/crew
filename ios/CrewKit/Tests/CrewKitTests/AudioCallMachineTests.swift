@@ -523,6 +523,87 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertEqual(machine.liveCall(agentId: "hb")?.id, "c9")
     }
 
+    func cues(_ effects: [CallEffect]) -> [ThinkingCue] {
+        effects.compactMap { effect in
+            if case .playCue(let cue) = effect { return cue }
+            return nil
+        }
+    }
+
+    func testHisPhraseTakenAndTheCallTurningToThinkingPlaysTheAcceptCueOnce() {
+        var machine = linked()
+        _ = machine.receive(.callPhase(callId: "c7", phase: .listening), now: at(200))
+        let wav = Wav.encode([0.1, 0.2])
+        XCTAssertEqual(calls(machine.utterance(wav, now: at(201))), [.callUtterance(callId: "c7", mime: "audio/wav")])
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(201.4)), [.playCue(.accept)])
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(201.5)), [])
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .speaking), now: at(204)), [])
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(206)), [])
+        _ = machine.receive(.callPhase(callId: "c7", phase: .listening), now: at(207))
+        _ = machine.utterance(wav, now: at(208))
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(208 + ThinkingCues.acceptWindow + 0.5)), [])
+    }
+
+    func testAPhraseSentAtTheAckCountsForTheAcceptCue() {
+        var machine = online()
+        _ = machine.start(agentId: "rvn", clientId: "k1", now: t0)
+        _ = machine.utterance(Wav.encode([0.1]), now: at(0.5))
+        _ = machine.receive(.ack(clientId: "k1", callId: "c7", error: nil), now: at(1))
+        _ = machine.receive(.call(call()), now: at(1))
+        _ = machine.tick(now: at(Ringback.maxSeconds))
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(Ringback.maxSeconds + 1)), [])
+        var quick = online()
+        _ = quick.start(agentId: "rvn", clientId: "k1", now: t0)
+        _ = quick.utterance(Wav.encode([0.1]), now: at(0.5))
+        _ = quick.receive(.ack(clientId: "k1", callId: "c7", error: nil), now: at(1))
+        _ = quick.receive(.call(call()), now: at(1))
+        _ = quick.audio(reply(0), Data([1]), now: at(1.5))
+        XCTAssertEqual(quick.session?.ringing, false)
+        XCTAssertEqual(quick.receive(.callPhase(callId: "c7", phase: .thinking), now: at(3)), [.playCue(.accept)])
+    }
+
+    func testAQuietTickEvery2sFrom3sWhileTheAgentKeepsThinking() {
+        var machine = linked()
+        _ = machine.utterance(Wav.encode([0.1]), now: at(200))
+        XCTAssertEqual(cues(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(200.5))), [.accept])
+        XCTAssertEqual(machine.tick(now: at(203.4)), [])
+        XCTAssertEqual(machine.tick(now: at(203.6)), [.playCue(.tick)])
+        XCTAssertEqual(machine.tick(now: at(205.5)), [])
+        XCTAssertEqual(machine.tick(now: at(205.7)), [.playCue(.tick)])
+        _ = machine.receive(.callPhase(callId: "c7", phase: .speaking), now: at(206))
+        XCTAssertEqual(machine.tick(now: at(230)), [])
+        _ = machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(231))
+        XCTAssertEqual(machine.tick(now: at(234.1)), [.playCue(.tick)])
+        _ = machine.hangUp(now: at(235))
+        XCTAssertEqual(machine.tick(now: at(240)), [])
+    }
+
+    func testNoCueOverTheAgentsVoiceHisSpeechOrTheRingback() {
+        var machine = linked(ringing: true)
+        XCTAssertEqual(machine.session?.ringing, true)
+        _ = machine.utterance(Wav.encode([0.1]), now: at(1))
+        XCTAssertEqual(machine.receive(.callPhase(callId: "c7", phase: .thinking), now: at(1.3)), [])
+        XCTAssertEqual(cues(machine.tick(now: at(5))), [])
+        XCTAssertEqual(cues(machine.tick(now: at(9))), [])
+        XCTAssertEqual(cues(machine.audio(reply(0), Data([1]), now: at(10))), [])
+        XCTAssertEqual(machine.session?.ringing, false)
+        XCTAssertEqual(machine.tick(now: at(12.9)), [])
+        XCTAssertEqual(machine.tick(now: at(13.1)), [.playCue(.tick)])
+        XCTAssertEqual(machine.tick(now: at(16), playing: true), [])
+        XCTAssertEqual(machine.tick(now: at(18.9)), [])
+        XCTAssertEqual(machine.tick(now: at(19.1)), [.playCue(.tick)])
+        XCTAssertEqual(machine.tick(now: at(22), userSpeaking: true), [])
+        XCTAssertEqual(machine.tick(now: at(24.9)), [])
+        XCTAssertEqual(machine.tick(now: at(25.1)), [.playCue(.tick)])
+        _ = machine.speechMaybe(playing: false, now: at(26))
+        XCTAssertEqual(machine.tick(now: at(28.9)), [])
+        _ = machine.speechStarted(playing: false, now: at(28.9))
+        XCTAssertEqual(machine.tick(now: at(31.8)), [])
+        XCTAssertEqual(machine.tick(now: at(32)), [.playCue(.tick)])
+        _ = machine.audio(reply(1), Data([1]), now: at(33))
+        XCTAssertEqual(cues(machine.tick(now: at(35.9))), [])
+    }
+
     func testTheCallDiagFrame() throws {
         let frame = ClientFrame.callDiag(agentId: "rvn", callId: "c7", event: "first-frame", detail: "ms=120")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.encoded().utf8)) as? [String: String])
