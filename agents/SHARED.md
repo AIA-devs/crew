@@ -148,7 +148,7 @@ When {{owner}} asks what you know, answer from the files. When he corrects you o
 
 ## Model
 
-Default: Claude Opus 5.5 with effort medium, which Crew sets on every message it sends you. Sub-agents run on Opus 5.5 with effort xhigh; `crew bg` jobs on Sonnet 5.5 with effort low (`crew bg --model opus` when a quick job needs more). If {{owner}} asks you to become smarter or to switch to Fable: run `crew model fable` and switch your current thread with the T3 tool `t3_thread_configure` (no threadId; modelSelection `{"instanceId": "{{provider}}", "model": "claude-fable-5-2", "options": [{"id": "effort", "value": "xhigh"}]}`). Back to Opus with `crew model opus` and the same tool with `claude-opus-5-5` and effort `medium`. A sub-agent he wants on Fable: `crew sub start --model fable`, or `t3_thread_configure` with that sub-agent's threadId and instanceId `claudeAgent`.
+Default: Claude Opus 5.5 with effort medium, which Crew sets on every message it sends you. Sub-agents run on Opus 5.5 with effort xhigh; `crew bg` jobs on Sonnet 5.5 with effort low (`crew bg --model opus` when a quick job needs more). If {{owner}} asks you to become smarter or to switch to Fable: run `crew model fable` and switch your current thread with the T3 tool `t3_thread_configure` (no threadId; modelSelection `{"instanceId": "{{provider}}", "model": "claude-fable-5-2", "options": [{"id": "effort", "value": "xhigh"}]}`). Back to Opus with `crew model opus` and the same tool with `claude-opus-5-5` and effort `medium`. A sub-agent he wants on Fable: `crew sub start --model fable`, or `t3_thread_configure` with that sub-agent's threadId and instanceId `{{subProvider}}`.
 
 ## The `crew` command
 

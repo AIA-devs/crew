@@ -32,10 +32,10 @@ describe("config", () => {
     assert.equal(cfg.speechRate, 1.5);
     assert.equal(cfg.pollMs, 1500);
     assert.equal(cfg.callPollMs, 250);
-    assert.equal(cfg.callFreshTokens, 80000);
     assert.equal(cfg.capTokens, 300000);
     assert.equal(cfg.idleDropTokens, 200000);
     assert.equal(cfg.keepWarmMs, 10800000);
+    assert.equal(cfg.turnHoldMs, 600000);
     assert.equal(cfg.keepAliveEveryMs, 3000000);
     assert.equal(cfg.tailMessages, 6);
     assert.equal(cfg.timezone, "UTC");
@@ -45,6 +45,7 @@ describe("config", () => {
     assert.equal(cfg.rulesDir, join(repoRoot, "agents"));
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
     assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
+    assert.deepEqual([cfg.provider, cfg.subProvider], ["", ""]);
     assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
     assert.deepEqual(cfg.allowedOrigins, []);
     assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");
@@ -99,6 +100,8 @@ describe("config", () => {
     assert.deepEqual(["1.25", "1", "2", "0.5", "3", "fast", ""].map((value) => loadConfig({ CREW_SPEECH_RATE: value }).speechRate), [1.25, 1, 2, 1, 2, 1.5, 1.5]);
     const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
     assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
+    assert.equal(loadConfig({ CREW_SUB_PROVIDER: " claudeSub " }).subProvider, "claudeSub");
+    assert.equal(loadConfig({ CREW_TURN_HOLD_MS: "0" }).turnHoldMs, 0);
   });
 
   test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {

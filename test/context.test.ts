@@ -350,6 +350,20 @@ describe("new contexts", () => {
     assert.equal(sub.provider, undefined);
   });
 
+  test("CREW_SUB_PROVIDER starts sub-agents and background jobs on that T3 provider instance and names it in the rules; super agents keep CREW_PROVIDER", async () => {
+    const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub" });
+    writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nYours: {{provider}}. Sub-agents: {{subProvider}}.\n");
+    app = makeApp({ fx });
+    await app.actions.andreiText("alpha", "привет");
+    const starts = () => app!.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
+    assert.equal(starts()[0]!.provider, "claudeCrew");
+    assert.ok(starts()[0]!.message.includes("Yours: claudeCrew. Sub-agents: claudeSub."));
+    await (await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." })).started;
+    await (await app.subs.background("alpha", "Посчитай строки в server/")).started;
+    assert.deepEqual(starts().slice(1).map((input) => [input.title, input.provider]), [["Рассылка", "claudeSub"], ["Посчитай строки в server/", "claudeSub"]]);
+    assert.deepEqual(app.store.events("subagent-start").map((event) => (event.detail as { provider: string }).provider), ["claudeSub", "claudeSub"]);
+  });
+
   test("CREW_OWNER_NAME names the owner in the rules, the header lines and the new context's sections", async () => {
     const fx = fixture({ CREW_OWNER_NAME: "Vanya" });
     writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}, one of {{owner}}'s super agents\n");

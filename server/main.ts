@@ -246,6 +246,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     onChange: pushAgent,
     clock,
     bg: { model: cfg.bgModel, effort: cfg.bgEffort },
+    provider: cfg.subProvider,
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;
@@ -288,7 +289,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
-  const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null });
+  const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs });
   const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
   supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;

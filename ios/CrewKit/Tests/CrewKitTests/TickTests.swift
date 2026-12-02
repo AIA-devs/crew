@@ -91,12 +91,4 @@ final class TickTests: XCTestCase {
         let orphan = Message(id: 3, agentId: "ghost", role: .andrei, kind: .text, body: ["text": "x"], createdAt: "")
         XCTAssertEqual(state.tick(for: orphan), .sent)
     }
-
-    func testBubblesShowOnlyTheWaitingClockAndTheFailureNoTicks() {
-        XCTAssertEqual(TickState.pending.shownInBubble, .pending)
-        XCTAssertEqual(TickState.notDelivered.shownInBubble, .notDelivered)
-        XCTAssertNil(TickState.sent.shownInBubble)
-        XCTAssertNil(TickState.delivered.shownInBubble)
-        XCTAssertNil(TickState.read.shownInBubble)
-    }
 }

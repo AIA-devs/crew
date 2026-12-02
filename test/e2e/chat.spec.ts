@@ -583,6 +583,46 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
 });
 
+test("his messages and answered cards carry ticks: ✓ once Crew has them, ✓✓ grey once in the agent's thread, ✓✓ accent once the agent started on them", async ({ page, request }) => {
+  await open(page, "#/heartbit");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Покажи экраны онбординга");
+  await input.press("Enter");
+  const mine = page.locator(".row-me[data-message]").filter({ hasText: "Покажи экраны онбординга" });
+  const older = page.locator(".row-me[data-message]").filter({ hasText: "Как дела с онбордингом?" });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "sent");
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "sent");
+  await expect(page.locator(".row-agent .tick")).toHaveCount(0);
+  expect(await mine.locator(".bubble").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(45);
+  const id = Number(await mine.getAttribute("data-message"));
+  const olderId = Number(await older.getAttribute("data-message"));
+
+  await request.post("/__mock/agent", { data: { id: "heartbit", deliveredUpTo: id } });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await request.post("/__mock/agent", { data: { id: "heartbit", readUpTo: olderId } });
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "read");
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await request.post("/__mock/agent", { data: { id: "heartbit", readUpTo: id } });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "read");
+  await expect(mine.locator(".tick")).toHaveAccessibleName("Read");
+  await shot(page, "desktop-light-ticks");
+
+  await open(page, "#/rvn");
+  const card = page.locator('[data-question="q2"]');
+  await card.getByRole("button", { name: /^Yes — / }).click();
+  await expect(card.locator(".qcard-answer")).toContainText("You answered Yes");
+  await expect(card.locator(".qcard-answer .tick")).toHaveAttribute("data-tick", "sent");
+  const cardId = Number(await page.locator(".row-card[data-message]").filter({ has: card }).getAttribute("data-message"));
+  await request.post("/__mock/agent", { data: { id: "rvn", deliveredUpTo: cardId, readUpTo: cardId } });
+  await expect(card.locator(".qcard-answer .tick")).toHaveAttribute("data-tick", "read");
+  await request.post("/__mock/message", {
+    data: { agentId: "rvn", kind: "question", body: { questionId: "q-chat", task: "Отчёты", context: "", question: "Закрыть задачу?", recommendation: "Да", ifNoAnswer: "", status: "answered", answer: "Закрыто в чате", answeredAt: new Date().toISOString(), closedBy: "chat" } }
+  });
+  await expect(page.locator('[data-question="q-chat"] .qcard-answer')).toBeVisible();
+  await expect(page.locator('[data-question="q-chat"] .tick')).toHaveCount(0);
+});
+
 test.describe("on a touch phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -604,6 +644,7 @@ test.describe("on a touch phone", () => {
     const image = page.locator(".row-me .bubble").last().locator(".att-img");
     await expect(image).toBeVisible();
     await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1200);
+    await expect(page.locator(".row-me .bubble").last().locator(".tick.is-over")).toHaveAttribute("data-tick", "sent");
     await shot(page, "phone-dark-attachments-sent");
   });
 
