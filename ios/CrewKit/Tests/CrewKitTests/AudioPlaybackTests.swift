@@ -17,6 +17,12 @@ final class AudioWavTests: XCTestCase {
         XCTAssertEqual(UInt32(header[28]) | UInt32(header[29]) << 8 | UInt32(header[30]) << 16, 32000)
     }
 
+    func testStreamedAudioIsBare16BitLittleEndianPcm() {
+        XCTAssertEqual([UInt8](Wav.pcm16([0, 1, -1, 0.5, 2, -2])), [0, 0, 0xff, 0x7f, 0x00, 0x80, 0xff, 0x3f, 0xff, 0x7f, 0x00, 0x80])
+        XCTAssertEqual(Wav.encode([0.25, -0.25]).suffix(4), Wav.pcm16([0.25, -0.25]))
+        XCTAssertEqual(Wav.pcm16([]), Data())
+    }
+
     func testDecodesAServerChunkOf24kHzPcm() throws {
         let samples: [Float] = (0..<2400).map { Float(sin(Double($0) * 0.1) * 0.5) }
         let audio = try XCTUnwrap(Wav.decode(Wav.encode(samples, sampleRate: 24000)))
@@ -136,9 +142,9 @@ final class AudioPlaybackQueueTests: XCTestCase {
         XCTAssertEqual(queue.decoded(token: c, duration: 1, now: 10).first?.duration ?? 0, 0.5, accuracy: 1e-9)
     }
 
-    func testTheIntroHoldsTheGreetingUntilItsEnd() throws {
+    func testAHoldKeepsTheGreetingBackUntilItsEnd() throws {
         var queue = PlaybackQueue()
-        queue.hold(until: 5 + Tones.introSeconds)
+        queue.hold(until: 5 + 1.35)
         XCTAssertTrue(queue.isHeld(now: 5.5))
         let greeting = try XCTUnwrap(queue.enqueue(seq: 0, greeting: true))
         let start = try XCTUnwrap(queue.decoded(token: greeting, duration: 1, now: 5.1).first)
@@ -171,6 +177,66 @@ final class AudioPlaybackQueueTests: XCTestCase {
         XCTAssertEqual(queue.gain, 1)
     }
 
+    func testAnEngineRestartKeepsEveryClipNotHeardYetAndResumesTheCutOneWhereItWas() throws {
+        var queue = PlaybackQueue()
+        let a = try XCTUnwrap(queue.enqueue(seq: 1, greeting: false))
+        let b = try XCTUnwrap(queue.enqueue(seq: 2, greeting: false))
+        let c = try XCTUnwrap(queue.enqueue(seq: 3, greeting: false))
+        let late = try XCTUnwrap(queue.enqueue(seq: 5, greeting: false))
+        XCTAssertEqual(queue.decoded(token: a, duration: 1, now: 10).count, 1)
+        XCTAssertEqual(queue.decoded(token: b, duration: 1, now: 10).count, 1)
+        XCTAssertEqual(queue.decoded(token: c, duration: 2, now: 10).count, 1)
+        queue.scheduled(token: a, now: 10)
+        queue.scheduled(token: b, now: 10.1)
+        let resumes = queue.rearm(now: 11.75)
+        XCTAssertEqual(resumes.map(\.from), [b, c])
+        XCTAssertEqual(resumes.map(\.skip), [0.5, 0])
+        XCTAssertEqual(Set(resumes.map(\.token)).intersection([a, b, c, late]), [])
+        XCTAssertEqual(queue.playingTokens, resumes.map(\.token))
+        XCTAssertTrue(queue.busy)
+        XCTAssertTrue(queue.loud)
+        XCTAssertEqual(queue.waiting, 1)
+        queue.ended(token: b)
+        XCTAssertEqual(queue.playingTokens, resumes.map(\.token))
+        for resume in resumes {
+            queue.scheduled(token: resume.token, now: 20)
+        }
+        let again = queue.rearm(now: 20.25 + 0.25)
+        XCTAssertEqual(again.map(\.from), resumes.map(\.token))
+        XCTAssertEqual(again.map(\.skip), [0.5, 0])
+    }
+
+    func testAClipThatWasHeardToItsEndIsNotPlayedAgainAndTheHoldSurvivesARestart() throws {
+        var queue = PlaybackQueue()
+        queue.rate = 2
+        queue.hold(until: 30)
+        let a = try XCTUnwrap(queue.enqueue(seq: 1, greeting: true))
+        _ = queue.decoded(token: a, duration: 1, now: 10)
+        queue.scheduled(token: a, now: 10)
+        XCTAssertEqual(queue.rearm(now: 10.75), [])
+        XCTAssertFalse(queue.busy)
+        XCTAssertTrue(queue.isHeld(now: 29))
+        let b = try XCTUnwrap(queue.enqueue(seq: 2, greeting: false))
+        _ = queue.decoded(token: b, duration: 1, now: 11)
+        let unscheduled = queue.rearm(now: 50)
+        XCTAssertEqual(unscheduled.map(\.from), [b])
+        XCTAssertEqual(unscheduled.map(\.skip), [0])
+    }
+
+    func testAResumedClipStartsWithAShortFadeIn() {
+        let samples = [Float](repeating: 0.5, count: 2400)
+        let whole = PlaybackQueue.Resume(token: 2, from: 1, skip: 0)
+        XCTAssertEqual(whole.remainder(of: samples, sampleRate: 24000), samples)
+        let half = PlaybackQueue.Resume(token: 2, from: 1, skip: 0.5)
+        let rest = half.remainder(of: samples, sampleRate: 24000)
+        XCTAssertEqual(rest.count, 1200)
+        XCTAssertEqual(rest[0], 0)
+        XCTAssertEqual(rest[120], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(rest[240], 0.5)
+        XCTAssertEqual(rest.last, 0.5)
+        XCTAssertEqual(PlaybackQueue.Resume(token: 2, from: 1, skip: 1).remainder(of: samples, sampleRate: 24000), [])
+    }
+
     func testANewCallStartsItsSeqAgain() throws {
         var queue = PlaybackQueue()
         let a = try XCTUnwrap(queue.enqueue(seq: 40, greeting: false))
@@ -192,13 +258,13 @@ final class AudioToneTests: XCTestCase {
         XCTAssertGreaterThan(AudioLevel.rms(Array(samples[Int(0.56 * 24000)..<Int(0.6 * 24000)])), 0.01)
     }
 
-    func testTheCallIntroIsASecondOfRingbackThenAPickUpClickBeforeTheGreeting() {
+    func testTheRingbackIsASecondOf425HzThenTwoSecondsOfSilence() {
         let rate = 24000
-        let samples = Tones.callIntro(sampleRate: rate)
-        XCTAssertEqual(samples.count, Int(1.15 * 24000) + 1440)
-        XCTAssertLessThan(Double(samples.count) / Double(rate), Tones.introSeconds)
-        XCTAssertEqual(Tones.introSeconds, 1.35)
+        let samples = Tones.ringbackCycle(sampleRate: rate)
+        XCTAssertEqual(samples.count, 3 * 24000)
+        XCTAssertEqual(Double(samples.count) / Double(rate), Ringback.cycleSeconds, accuracy: 1e-9)
         XCTAssertLessThanOrEqual(samples.map { abs($0) }.max() ?? 1, 0.5)
+        XCTAssertLessThan(abs(samples[0]), 0.001)
         let tone = Array(samples[Int(0.1 * 24000)..<Int(0.9 * 24000)])
         XCTAssertEqual(AudioLevel.rms(tone), 0.12 / 2.0.squareRoot(), accuracy: 0.005)
         var crossings = 0
@@ -206,9 +272,18 @@ final class AudioToneTests: XCTestCase {
             crossings += 1
         }
         XCTAssertEqual(Double(crossings) / 0.8 / 2, 425, accuracy: 5)
-        XCTAssertEqual(AudioLevel.rms(Array(samples[Int(1.01 * 24000)..<Int(1.15 * 24000)])), 0, accuracy: 1e-9)
-        XCTAssertGreaterThan(AudioLevel.rms(Array(samples[Int(1.15 * 24000)..<Int(1.17 * 24000)])), 0.05)
-        XCTAssertEqual(Tones.callIntro(sampleRate: rate), samples)
+        XCTAssertLessThan(AudioLevel.rms(Array(samples[Int(0.99 * 24000)..<Int(1.0 * 24000)])), 0.01)
+        XCTAssertEqual(AudioLevel.rms(Array(samples[Int(1.0 * 24000)..<samples.count])), 0, accuracy: 1e-9)
+        XCTAssertEqual(Tones.ringbackCycle(sampleRate: rate), samples)
+    }
+
+    func testThePickUpClickIsA60msNoiseAndPing() {
+        let samples = Tones.pickUpClick(sampleRate: 24000)
+        XCTAssertEqual(samples.count, 1440)
+        XCTAssertLessThanOrEqual(samples.map { abs($0) }.max() ?? 1, 0.5)
+        XCTAssertGreaterThan(AudioLevel.rms(Array(samples[0..<480])), 0.05)
+        XCTAssertLessThan(AudioLevel.rms(Array(samples[1200..<1440])), 0.01)
+        XCTAssertEqual(Tones.pickUpClick(sampleRate: 24000), samples)
     }
 
     func testTheEndToneFallsThroughThreeNotes() {
@@ -257,6 +332,14 @@ final class AudioCaptureTests: XCTestCase {
         XCTAssertEqual(wavs.count, 1)
         let audio = try XCTUnwrap(Wav.decode(wavs[0]))
         XCTAssertEqual(audio.sampleRate, 16000)
+        let streamed = events.compactMap { event -> (samples: [Float], first: Bool)? in
+            if case .speechFrames(let samples, let first) = event { return (samples, first) }
+            return nil
+        }
+        XCTAssertEqual(streamed.first?.first, true)
+        XCTAssertEqual(streamed.filter { $0.first }.count, 1)
+        XCTAssertEqual(streamed.reduce(0) { $0 + $1.samples.count } + SpeechAudio.frameSamples, audio.samples.count)
+        XCTAssertLessThan(events.firstIndex(of: .speechStart) ?? 99, events.firstIndex { if case .speechFrames = $0 { return true }; return false } ?? 0)
         XCTAssertGreaterThan(audio.duration, 1.5)
         XCTAssertLessThan(audio.duration, 3.5)
         let diags = events.compactMap { event -> String? in

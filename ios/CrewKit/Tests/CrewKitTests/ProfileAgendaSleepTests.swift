@@ -257,26 +257,6 @@ final class AgentOrderTests: XCTestCase {
         XCTAssertEqual(state.agents.map(\.id), ["c", "b", "a"])
     }
 
-    func testListSectionsPutAtMostThreePinsOnTop() {
-        let list = [
-            agent("p1", pinnedAt: "2026-12-02T04:00:00.000Z"),
-            agent("p2", pinnedAt: "2026-12-02T03:00:00.000Z"),
-            agent("p3", pinnedAt: "2026-12-02T02:00:00.000Z"),
-            agent("p4", pinnedAt: "2026-12-02T01:00:00.000Z"),
-            agent("r1", lastMessageAt: "2026-12-02T05:00:00.000Z"),
-            agent("r2"),
-        ]
-        let sections = AgentListSections.of(list.reversed())
-        XCTAssertEqual(sections.pinned.map(\.id), ["p1", "p2", "p3"])
-        XCTAssertEqual(sections.rows.map(\.id), ["p4", "r1", "r2"])
-        let none = AgentListSections.of([agent("a"), agent("b")])
-        XCTAssertEqual(none.pinned, [])
-        XCTAssertEqual(none.rows.map(\.id), ["a", "b"])
-        let one = AgentListSections.of(list, maxPinned: 1)
-        XCTAssertEqual(one.pinned.map(\.id), ["p1"])
-        XCTAssertEqual(one.rows.count, 5)
-    }
-
     func testRowsCarryPinStatusAndAgenda() throws {
         var state = CrewState()
         state.apply(try Fixture.frame("snapshot-v17.json"))
@@ -319,19 +299,20 @@ final class StatusLineTests: XCTestCase {
         XCTAssertNil(AgentStatusLine.of(busy, call: call).activityTone)
     }
 
-    func testListCaptionsCarryTheActivityTone() throws {
+    func testListRowsCarryTheActivityTone() throws {
         var state = CrewState()
         state.agents = [
             AgentView(id: "tools", name: "Tools", status: .working, activity: AgentActivity(kind: .tools, at: ""), pinnedAt: "2026-12-02T09:00:00.000Z"),
             AgentView(id: "agents", name: "Agents", status: .working, activity: AgentActivity(kind: .agents, at: "")),
             AgentView(id: "bare", name: "Bare", status: .working),
         ]
-        let page = state.chatList(now: Date(), calendar: Calendar(identifier: .gregorian))
-        let pinned = try XCTUnwrap(page.pinned.first)
-        XCTAssertEqual(pinned.caption, "Running a command")
-        XCTAssertEqual(pinned.captionActivity, .grey)
-        XCTAssertEqual(page.rows.first { $0.id == "agents" }?.captionActivity, .green)
-        XCTAssertNil(page.rows.first { $0.id == "bare" }?.captionActivity)
+        let page = state.chatList()
+        let pinned = try XCTUnwrap(page.rows.first)
+        XCTAssertEqual(pinned.id, "tools")
+        XCTAssertEqual(pinned.row.status.text, "Running a command")
+        XCTAssertEqual(pinned.row.status.activityTone, .grey)
+        XCTAssertEqual(page.rows.first { $0.id == "agents" }?.row.status.activityTone, .green)
+        XCTAssertNil(page.rows.first { $0.id == "bare" }?.row.status.activityTone)
     }
 
     func testStatusLines() {

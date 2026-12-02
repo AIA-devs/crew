@@ -212,4 +212,228 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(longResult, .delivered)
         await connection.stop()
     }
+
+    func cardQuestion(_ agentId: String, _ questionId: String, messageId: Int, urgent: Bool = false) -> CardQuestion {
+        CardQuestion(agentId: agentId, agentName: agentId.uppercased(), questionId: questionId, messageId: messageId, task: "Task", question: "Question \(questionId)?", recommendation: "Do it", urgent: urgent, askedAt: 1_764_673_000 + messageId)
+    }
+
+    func testCardStartPayloadCarriesTheDeck() throws {
+        let payload = jsonObject(try Fixture.text("card-start.json"))
+        let aps = try XCTUnwrap(payload["aps"] as? [String: Any])
+        XCTAssertEqual(aps["attributes-type"] as? String, "CrewCardAttributes")
+        XCTAssertEqual((aps["attributes"] as? [String: Any])?["kind"] as? String, "questions")
+        let state = try JSONSerialization.data(withJSONObject: try XCTUnwrap(aps["content-state"]))
+        let deck = try JSONDecoder().decode(CardDeck.self, from: state)
+        let expected = CardDeck(total: 2, questions: [
+            CardQuestion(agentId: "rvn", agentName: "RVN", questionId: "q12", messageId: 345, task: "Аудит прав доступа", question: "Отозвать доступ прямо сейчас?", recommendation: "Отозвать сейчас", options: ["Отложить на неделю", "Оставить"], urgent: false, askedAt: 1_764_673_224, test: true),
+        ])
+        XCTAssertEqual(deck, expected)
+        XCTAssertTrue(deck.current?.isTest ?? false)
+        XCTAssertEqual(deck.counter, "1 / 2")
+    }
+
+    func testCardDeckKeepsTheContractKeys() throws {
+        let plain = #"{"total":1,"questions":[{"agentId":"neo","agentName":"Neo","questionId":"q3","messageId":7,"task":"Release","question":"Ship?","recommendation":"Ship now","options":[],"urgent":true,"askedAt":1764673300}]}"#
+        let deck = try JSONDecoder().decode(CardDeck.self, from: Data(plain.utf8))
+        let question = try XCTUnwrap(deck.current)
+        XCTAssertNil(question.test)
+        XCTAssertFalse(question.isTest)
+        XCTAssertTrue(question.urgent)
+        XCTAssertEqual(question.tag, "Urgent")
+        XCTAssertNil(deck.counter)
+
+        let encoded = jsonObject(String(decoding: try JSONEncoder().encode(deck), as: UTF8.self))
+        XCTAssertEqual(Set(encoded.keys), ["total", "questions"])
+        let first = try XCTUnwrap((encoded["questions"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(first.keys), ["agentId", "agentName", "questionId", "messageId", "task", "question", "recommendation", "options", "urgent", "askedAt"])
+        XCTAssertEqual(first["askedAt"] as? Int, 1_764_673_300)
+
+        let test = CardDeck(total: 1, questions: [CardQuestion(agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, question: "Works?", recommendation: "Looks good", options: ["Not now"], test: true)])
+        let again = try JSONDecoder().decode(CardDeck.self, from: JSONEncoder().encode(test))
+        XCTAssertEqual(again, test)
+        XCTAssertEqual(CardDeck.empty, try JSONDecoder().decode(CardDeck.self, from: Data(#"{"total":0,"questions":[]}"#.utf8)))
+    }
+
+    func testCardShowsOptionsThatAreNotYes() {
+        var question = cardQuestion("rvn", "q12", messageId: 345)
+        question.recommendation = "Отозвать сейчас"
+        question.options = ["Отложить на неделю", "  Оставить ", "Да", "Отозвать сейчас.", "", "yes"]
+        XCTAssertEqual(question.visibleOptions, ["Отложить на неделю", "Оставить"])
+        XCTAssertEqual(question.recommendationLine, "Recommended: Отозвать сейчас")
+        XCTAssertEqual(question.tag, "Question")
+        question.recommendation = " "
+        XCTAssertNil(question.recommendationLine)
+        XCTAssertEqual(question.answer(" Оставить "), CardAnswer(agentId: "rvn", questionId: "q12", value: "Оставить", test: false))
+        question.test = true
+        XCTAssertEqual(question.answer("yes"), CardAnswer(agentId: "rvn", questionId: "q12", value: "yes", test: true))
+    }
+
+    func testCardCounter() {
+        let one = cardQuestion("rvn", "q1", messageId: 1)
+        XCTAssertEqual(CardDeck(total: 2, questions: [one, cardQuestion("rvn", "q2", messageId: 2)]).counter, "1 / 2")
+        XCTAssertEqual(CardDeck(total: 5, questions: [one]).counter, "1 / 5")
+        XCTAssertNil(CardDeck(total: 1, questions: [one]).counter)
+        XCTAssertNil(CardDeck.empty.counter)
+    }
+
+    func testCardAnsweredLocallyShowsTheNextOne() {
+        let rvn = cardQuestion("rvn", "q12", messageId: 345)
+        let neo = cardQuestion("neo", "q12", messageId: 350)
+        let deck = CardDeck(total: 3, questions: [rvn, neo])
+
+        let next = deck.answering(agentId: "rvn", questionId: "q12")
+        XCTAssertEqual(next, CardDeck(total: 2, questions: [neo]))
+        XCTAssertEqual(next.current, neo)
+        XCTAssertEqual(next.counter, "1 / 2")
+        XCTAssertFalse(next.isOver)
+        XCTAssertEqual(deck.answering(agentId: "rvn", questionId: "q99"), deck)
+
+        let waiting = next.answering(agentId: "neo", questionId: "q12")
+        XCTAssertEqual(waiting, CardDeck(total: 1, questions: []))
+        XCTAssertFalse(waiting.isOver)
+        XCTAssertEqual(waiting.waitingText, "1 question waits for you")
+        XCTAssertEqual(CardDeck(total: 3, questions: []).waitingText, "3 questions wait for you")
+
+        let last = CardDeck(total: 1, questions: [rvn]).answering(agentId: "rvn", questionId: "q12")
+        XCTAssertTrue(last.isOver)
+        XCTAssertEqual(last.waitingText, "All answered")
+    }
+
+    func testCardPutsAQuestionBackInItsPlace() {
+        let old = cardQuestion("rvn", "q1", messageId: 10)
+        let newer = cardQuestion("neo", "q2", messageId: 20)
+        let urgent = cardQuestion("neo", "q3", messageId: 30, urgent: true)
+        let deck = CardDeck(total: 2, questions: [urgent, newer])
+
+        XCTAssertEqual(deck.restoring(old), CardDeck(total: 3, questions: [urgent, old, newer]))
+        XCTAssertEqual(CardDeck(total: 1, questions: [newer]).restoring(urgent), CardDeck(total: 2, questions: [urgent, newer]))
+        XCTAssertEqual(CardDeck.empty.restoring(old), CardDeck(total: 1, questions: [old]))
+        XCTAssertEqual(deck.restoring(newer), deck)
+        XCTAssertEqual(deck.answering(agentId: "neo", questionId: "q2").restoring(newer), deck)
+    }
+
+    func testCardDeepLinkRoundTrip() throws {
+        let link = CardLink(agentId: "rvn", questionId: "q12")
+        let url = try XCTUnwrap(link.url)
+        XCTAssertEqual(url.absoluteString, "crew://question?agent=rvn&id=q12")
+        XCTAssertEqual(CardLink(url: url), link)
+        XCTAssertEqual(cardQuestion("rvn", "q12", messageId: 1).link, link)
+
+        let odd = CardLink(agentId: "claude-workers", questionId: "q 1&2")
+        XCTAssertEqual(odd.url.flatMap { CardLink(url: $0) }, odd)
+
+        XCTAssertEqual(CardLink(url: try XCTUnwrap(URL(string: "CREW://question?id=q4&agent=neo"))), CardLink(agentId: "neo", questionId: "q4"))
+        for text in ["https://question?agent=rvn&id=q1", "crew://chat?agent=rvn&id=q1", "crew://question?agent=rvn", "crew://question?agent=&id=q1", "crew://question"] {
+            XCTAssertNil(CardLink(url: try XCTUnwrap(URL(string: text))), text)
+        }
+    }
+
+    func testCardAnswerRestoresOnlyWhenTheServerNeverGotIt() {
+        XCTAssertTrue(AckResult.delivered.reachedServer)
+        XCTAssertTrue(AckResult.rejected("no question q12").reachedServer)
+        XCTAssertFalse(AckResult.timedOut.reachedServer)
+        XCTAssertFalse(AckResult.notDelivered.reachedServer)
+    }
+
+    func testCardsEndOnlyAfterAFreshSnapshotWithoutOpenQuestions() throws {
+        let snapshot = try Fixture.frame("snapshot-empty.json")
+        let open = try Fixture.message("message-question-open.json")
+        let answered = try Fixture.message("message-question-answered.json")
+        var state = CrewState()
+        state.ready = true
+        var sweep = CardSweep()
+
+        XCTAssertFalse(sweep.shouldEnd(state))
+        state.connection = .open
+        XCTAssertFalse(sweep.shouldEnd(state))
+        sweep.note(snapshot)
+        XCTAssertTrue(sweep.shouldEnd(state))
+        XCTAssertFalse(sweep.shouldEnd(state))
+
+        state.messages["rvn"] = [open]
+        XCTAssertTrue(state.hasOpenQuestions)
+        XCTAssertFalse(sweep.shouldEnd(state))
+        state.messages["rvn"] = [answered]
+        state.agents = [AgentView(id: "rvn", name: "RVN", openQuestions: 1)]
+        XCTAssertTrue(state.hasOpenQuestions)
+        XCTAssertFalse(sweep.shouldEnd(state))
+        state.agents = [AgentView(id: "rvn", name: "RVN")]
+        XCTAssertFalse(state.hasOpenQuestions)
+        XCTAssertTrue(sweep.shouldEnd(state))
+
+        state.connection = .offline
+        XCTAssertFalse(sweep.shouldEnd(state))
+        state.connection = .open
+        XCTAssertFalse(sweep.shouldEnd(state))
+        sweep.note(.ping)
+        XCTAssertFalse(sweep.shouldEnd(state))
+        sweep.note(snapshot)
+        XCTAssertTrue(sweep.shouldEnd(state))
+    }
+
+    func testOpenQuestionForTheAnswerSheet() throws {
+        let open = try Fixture.message("message-question-open.json")
+        var state = CrewState()
+        state.messages["rvn"] = [open]
+        XCTAssertEqual(state.openQuestion(agentId: "rvn", questionId: "q4")?.id, open.id)
+        XCTAssertNil(state.openQuestion(agentId: "rvn", questionId: "q5"))
+        XCTAssertNil(state.openQuestion(agentId: "neo", questionId: "q4"))
+        state.messages["rvn"] = [try Fixture.message("message-question-answered.json")]
+        XCTAssertNil(state.openQuestion(agentId: "rvn", questionId: "q4"))
+    }
+
+    func testLiveActivityTokenAndSwitchRegisterNowAndOnEveryReconnect() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })
+        await connection.register(DeviceRegistration(deviceId: "d1", env: "sandbox", bundleId: "dev.aiadevs.crew"))
+        await connection.start()
+        let first = await eventually { self.registrations(pool.transports.first).count == 1 }
+        XCTAssertTrue(first)
+        XCTAssertNil(registrations(pool.transports.first).first?["liveActivityToken"])
+        XCTAssertNil(registrations(pool.transports.first).first?["liveActivities"])
+
+        await connection.setLiveActivities(true)
+        let enabled = await eventually { self.registrations(pool.transports.first).count == 2 }
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(registrations(pool.transports.first).last?["liveActivities"] as? Bool, true)
+
+        await connection.setLiveActivityToken("80FF00AA")
+        let tokened = await eventually { self.registrations(pool.transports.first).count == 3 }
+        XCTAssertTrue(tokened)
+        let frame = try XCTUnwrap(registrations(pool.transports.first).last)
+        XCTAssertEqual(frame["liveActivityToken"] as? String, "80ff00aa")
+        XCTAssertEqual(frame["liveActivities"] as? Bool, true)
+        XCTAssertEqual(frame["deviceId"] as? String, "d1")
+
+        await connection.setLiveActivityToken("80ff00aa")
+        await connection.setLiveActivities(true)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(registrations(pool.transports.first).count, 3)
+
+        await connection.setLiveActivities(false)
+        let disabled = await eventually { self.registrations(pool.transports.first).count == 4 }
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(registrations(pool.transports.first).last?["liveActivities"] as? Bool, false)
+
+        pool.transports.first?.close()
+        let replayed = await eventually { pool.transports.count >= 2 && self.registrations(pool.transports.last).count == 1 }
+        XCTAssertTrue(replayed)
+        XCTAssertEqual(registrations(pool.transports.last).first?["liveActivityToken"] as? String, "80ff00aa")
+        XCTAssertEqual(registrations(pool.transports.last).first?["liveActivities"] as? Bool, false)
+        await connection.stop()
+    }
+
+    func testLiveActivityStateBeforeRegistrationIsSentWithIt() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })
+        await connection.setLiveActivities(true)
+        await connection.setLiveActivityToken("0a0b")
+        await connection.register(DeviceRegistration(deviceId: "d1", env: "production", bundleId: "dev.aiadevs.crew"))
+        await connection.start()
+        let sent = await eventually { self.registrations(pool.transports.first).count == 1 }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(registrations(pool.transports.first).first?["liveActivityToken"] as? String, "0a0b")
+        XCTAssertEqual(registrations(pool.transports.first).first?["liveActivities"] as? Bool, true)
+        await connection.stop()
+    }
 }

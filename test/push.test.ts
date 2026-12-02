@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/push/apns.ts";
+import { CARD_BURST_MS, CARD_PAYLOAD_MAX, CARD_RESTART_MS, type CardQuestion, cardDeck, endPayload, nextTimestamp, planCard, startPayload, updatePayload } from "../server/push/cards.ts";
 import {
   agentBadge,
   badgeTotal,
@@ -31,12 +32,22 @@ import { boot, Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from ".
 
 type Seen = { path: string; headers: Record<string, string>; body: any };
 
+type Answer = { status: number; reason?: string; channelId?: string };
+
 class FakeApns {
   readonly seen: Seen[] = [];
   readonly server: Http2Server;
   readonly sessions = new Set<ServerHttp2Session>();
-  respond: (seen: Seen) => { status: number; reason?: string } = () => ({ status: 200 });
+  respond: (seen: Seen) => Answer = (seen) => this.standard(seen);
+  channels = 0;
   port = 0;
+
+  standard(seen: Seen): Answer {
+    if (!seen.path.endsWith("/channels")) return { status: 200 };
+    if (seen.headers[":method"] === "DELETE") return { status: 204 };
+    this.channels += 1;
+    return { status: 201, channelId: `chan${String(this.channels).padStart(6, "0")}` };
+  }
 
   constructor() {
     this.server = createServer();
@@ -53,8 +64,9 @@ class FakeApns {
         const seen: Seen = { path: String(headers[":path"]), headers: flat, body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") };
         this.seen.push(seen);
         const answer = this.respond(seen);
-        stream.respond({ ":status": answer.status, "apns-id": `id-${this.seen.length}` });
-        stream.end(answer.reason ? JSON.stringify({ reason: answer.reason }) : "");
+        const empty = answer.status === 204;
+        stream.respond({ ":status": answer.status, "apns-id": `id-${this.seen.length}`, ...(answer.channelId ? { "apns-channel-id": answer.channelId } : {}) }, { endStream: empty });
+        if (!empty) stream.end(answer.reason ? JSON.stringify({ reason: answer.reason }) : "");
       });
     });
   }
@@ -118,6 +130,25 @@ const APNS = "ab12".repeat(16);
 const VOIP = "cd34".repeat(16);
 const OTHER = "ef56".repeat(16);
 const BUNDLE = "dev.aiadevs.crew";
+const LIVE = "9a8b".repeat(16);
+const LIVE2 = "7c6d".repeat(16);
+const DEAD = "5e4f".repeat(16);
+
+const isChannel = (seen: Seen) => seen.path.endsWith("/channels");
+const isBroadcast = (seen: Seen) => seen.path.startsWith("/4/broadcasts/");
+const isStart = (seen: Seen) => seen.path.startsWith("/3/device/") && seen.headers["apns-push-type"] === "liveactivity";
+const isAlert = (seen: Seen) => seen.headers["apns-push-type"] === "alert" && Boolean(seen.body?.aps?.alert);
+
+function step(seen: Seen): string {
+  if (isChannel(seen)) return seen.headers[":method"] === "DELETE" ? `delete ${seen.headers["apns-channel-id"]}` : "create";
+  if (isBroadcast(seen)) return `${seen.body.aps.event} ${seen.headers["apns-channel-id"]}${seen.body.aps.alert ? " alert" : ""}`;
+  if (isStart(seen)) return `start …${seen.path.slice(-6)}`;
+  return `${isAlert(seen) ? "alert" : "badge"} …${seen.path.slice(-6)}`;
+}
+
+function question(id: number, fields: Record<string, unknown> = {}, extra: Partial<Message> = {}): Message {
+  return msg({ id, kind: "question", createdAt: `2026-12-01T10:00:${String(id).padStart(2, "0")}.000Z`, body: { questionId: `q${id}`, task: "T", question: `Q${id}?`, recommendation: "R", options: [], status: "open", ...fields }, ...extra });
+}
 
 describe("push policy (pure)", () => {
   test("plain text drops Markdown markers and the preview is cut at 180 characters with an ellipsis", () => {
@@ -262,6 +293,75 @@ describe("push policy (pure)", () => {
   });
 });
 
+describe("question cards (pure)", () => {
+  test("the card lists open agent questions urgent first, then oldest, at most 3 with the total of all open ones", () => {
+    const deck = cardDeck(
+      [question(21), question(22, { urgent: true }), question(23, { status: "answered" }), question(24, {}, { agentId: "beta" }), question(25, { urgent: true }), question(26, {}, { role: "andrei" })],
+      (agentId) => (agentId === "alpha" ? "Alpha" : "Beta"),
+    );
+    assert.equal(deck.total, 4);
+    assert.deepEqual(deck.questions.map((q) => q.messageId), [22, 25, 21]);
+    assert.deepEqual(deck.questions[2], { agentId: "alpha", agentName: "Alpha", questionId: "q21", messageId: 21, task: "T", question: "Q21?", recommendation: "R", options: [], urgent: false, askedAt: Date.parse("2026-12-01T10:00:21.000Z") / 1000 });
+    assert.deepEqual(cardDeck([question(30, { status: "answered" })], () => "Alpha"), { total: 0, questions: [] });
+  });
+
+  test("card texts are plain and cut with an ellipsis: name 32, task 60, question 160, recommendation 120, at most 4 options of 48", () => {
+    const [card] = cardDeck(
+      [question(31, { task: "**Аудит** прав ".repeat(10), question: "Отозвать `доступ` сейчас? ".repeat(10), recommendation: "_Отозвать_ сейчас ".repeat(10), options: ["a".repeat(60), "b", "c", "d", "e"] })],
+      () => "Очень длинное имя агента для карточки",
+    ).questions;
+    assert.ok(card);
+    assert.deepEqual([card.agentName.length, card.task.length, card.question.length, card.recommendation.length], [32, 60, 160, 120]);
+    for (const text of [card.agentName, card.task, card.question, card.recommendation]) assert.ok(text.endsWith("…"), text);
+    assert.doesNotMatch(`${card.task}${card.question}${card.recommendation}`, /[*`_]/);
+    assert.deepEqual(card.options, [`${"a".repeat(47)}…`, "b", "c", "d"]);
+    assert.equal("test" in card, false);
+  });
+
+  test("a card payload over 3800 bytes drops questions from the end until it fits and keeps the total; update and end payloads", () => {
+    const big = (id: number) => question(id, { task: "Ж".repeat(80), question: "Щ".repeat(200), recommendation: "Ю".repeat(150), options: ["Э".repeat(60), "Я".repeat(60), "Ё".repeat(60), "Ы".repeat(60)] });
+    const deck = cardDeck([big(1), big(2), big(3), big(4)], () => "Ф".repeat(40));
+    assert.equal(deck.questions.length, 3);
+    const start = startPayload(deck, { title: "A", body: "B", sound: "default" }, "chan", 1);
+    assert.ok(Buffer.byteLength(JSON.stringify(start)) <= CARD_PAYLOAD_MAX);
+    assert.equal(Buffer.byteLength(JSON.stringify({ aps: { ...start.aps, "content-state": deck } })) > CARD_PAYLOAD_MAX, true);
+    assert.equal(start.aps["content-state"].total, 4);
+    assert.deepEqual(start.aps["content-state"].questions.map((q) => q.messageId), [1, 2]);
+    const small = cardDeck([question(5)], () => "A");
+    assert.deepEqual(updatePayload(small, 7, null), { aps: { timestamp: 7, event: "update", "content-state": small } });
+    assert.deepEqual(updatePayload(small, 7, { title: "A", body: "Q5?" }), { aps: { timestamp: 7, event: "update", "content-state": small, alert: { title: "A", body: "Q5?" } } });
+    assert.deepEqual(endPayload(9, 8_500), { aps: { timestamp: 9, event: "end", "content-state": { total: 0, questions: [] }, "dismissal-date": 8 } });
+  });
+
+  test("card plan: start; within 15 s of the last start a question updates with an alert, later it restarts; other changes update only on a difference; an empty queue ends it; at 7.5 h it restarts", () => {
+    const deck = { total: 1, questions: [] as CardQuestion[] };
+    const empty = { total: 0, questions: [] as CardQuestion[] };
+    const now = 1_000_000_000;
+    assert.equal(CARD_BURST_MS, 15_000);
+    assert.equal(CARD_RESTART_MS, 7.5 * 60 * 60 * 1000);
+    assert.deepEqual(planCard({ active: null, deck, now, trigger: "question" }), { kind: "start", restart: false });
+    assert.deepEqual(planCard({ active: { lastStartAt: now - CARD_BURST_MS + 1, content: empty }, deck, now, trigger: "question" }), { kind: "update", alert: true });
+    assert.deepEqual(planCard({ active: { lastStartAt: now - CARD_BURST_MS, content: empty }, deck, now, trigger: "question" }), { kind: "start", restart: true });
+    assert.deepEqual(planCard({ active: null, deck: empty, now, trigger: "question" }), { kind: "none" });
+    assert.deepEqual(planCard({ active: null, deck, now, trigger: "change" }), { kind: "none" });
+    assert.deepEqual(planCard({ active: { lastStartAt: now, content: { ...deck } }, deck, now, trigger: "change" }), { kind: "none" });
+    assert.deepEqual(planCard({ active: { lastStartAt: now, content: { total: 2, questions: [] } }, deck, now, trigger: "change" }), { kind: "update", alert: false });
+    assert.deepEqual(planCard({ active: { lastStartAt: now, content: deck }, deck: empty, now, trigger: "change" }), { kind: "end" });
+    assert.deepEqual(planCard({ active: { lastStartAt: now - CARD_RESTART_MS + 1, content: deck }, deck, now, trigger: "age" }), { kind: "none" });
+    assert.deepEqual(planCard({ active: { lastStartAt: now - CARD_RESTART_MS, content: deck }, deck, now, trigger: "age" }), { kind: "start", restart: true });
+    assert.deepEqual(planCard({ active: { lastStartAt: now - CARD_RESTART_MS, content: deck }, deck: empty, now, trigger: "age" }), { kind: "end" });
+    assert.deepEqual([nextTimestamp(5_000, 0), nextTimestamp(5_999, 5), nextTimestamp(9_000, 3)], [5, 6, 9]);
+  });
+
+  test("device.register carries the Live Activity start token (hex, stored lower case) and whether Live Activities are on", () => {
+    const good = { t: "device.register", deviceId: "d1", platform: "ios", env: "production", bundleId: BUNDLE };
+    assert.deepEqual(parseDeviceFrame({ ...good, liveActivityToken: LIVE.toUpperCase(), liveActivities: false }), { deviceId: "d1", platform: "ios", env: "production", bundleId: BUNDLE, liveActivityToken: LIVE, liveActivities: false });
+    assert.deepEqual(parseDeviceFrame({ ...good, liveActivityToken: null, liveActivities: true }), { deviceId: "d1", platform: "ios", env: "production", bundleId: BUNDLE, liveActivities: true });
+    assert.equal(parseDeviceFrame({ ...good, liveActivityToken: "not-hex" }), null);
+    assert.equal(parseDeviceFrame({ ...good, liveActivities: "yes" }), null);
+  });
+});
+
 describe("APNs client", () => {
   let apns: FakeApns | null = null;
   afterEach(async () => {
@@ -275,6 +375,32 @@ describe("APNs client", () => {
     assert.equal(client.origin("production"), "https://api.push.apple.com");
     assert.deepEqual(APNS_HOSTS, { sandbox: "https://api.sandbox.push.apple.com", production: "https://api.push.apple.com" });
     assert.equal(new ApnsClient({ keyFile: "/x", keyId: "K", teamId: "T", host: "http://127.0.0.1:1" }).origin("production"), "http://127.0.0.1:1");
+  });
+
+  test("Live Activity channels are made and deleted on the broadcast management hosts, broadcasts go to the push host, all with the JWT; the host override serves every request", async () => {
+    const remote = new ApnsClient({ keyFile: "/nonexistent", keyId: "K", teamId: "T", host: null });
+    assert.equal(remote.manageOrigin("production"), "https://api-manage-broadcast.push.apple.com:2196");
+    assert.equal(remote.manageOrigin("sandbox"), "https://api-manage-broadcast.sandbox.push.apple.com:2195");
+    apns = new FakeApns();
+    const host = await apns.start();
+    const { file, publicKey } = keyPair();
+    const client = new ApnsClient({ keyFile: file, keyId: "K", teamId: "T", host });
+    assert.equal(client.manageOrigin("production"), host);
+    assert.deepEqual(await client.createChannel("production", BUNDLE), { status: 201, reason: null, apnsId: "id-1", channelId: "chan000001" });
+    assert.deepEqual(await client.broadcast({ env: "production", bundleId: BUNDLE, channelId: "chan000001", priority: 10, expiration: 77, payload: { aps: { event: "update" } } }), { status: 200, reason: null, apnsId: "id-2" });
+    assert.deepEqual(await client.deleteChannel("production", BUNDLE, "chan000001"), { status: 204, reason: null, apnsId: "id-3" });
+    const [create, broadcast, remove] = apns.seen;
+    assert.ok(create && broadcast && remove);
+    assert.deepEqual([create.headers[":method"], create.path, create.headers["content-type"]], ["POST", `/1/apps/${BUNDLE}/channels`, "application/json"]);
+    assert.deepEqual(create.body, { "message-storage-policy": 1, "push-type": "LiveActivity" });
+    assert.deepEqual(
+      [broadcast.headers[":method"], broadcast.path, broadcast.headers["apns-push-type"], broadcast.headers["apns-channel-id"], broadcast.headers["apns-priority"], broadcast.headers["apns-expiration"], broadcast.headers["apns-topic"]],
+      ["POST", `/4/broadcasts/apps/${BUNDLE}`, "liveactivity", "chan000001", "10", "77", undefined],
+    );
+    assert.deepEqual(broadcast.body, { aps: { event: "update" } });
+    assert.deepEqual([remove.headers[":method"], remove.path, remove.headers["apns-channel-id"], remove.body], ["DELETE", `/1/apps/${BUNDLE}/channels`, "chan000001", null]);
+    for (const seen of apns.seen) assert.deepEqual(decodeJwt(bearer(seen), publicKey).header, { alg: "ES256", kid: "K" });
+    client.close();
   });
 
   test("one JWT is reused until 40 minutes pass, over one HTTP/2 session; dead token reasons are recognised", async () => {
@@ -335,12 +461,12 @@ describe("push to the iPhone app", () => {
     apns = null;
   });
 
-  async function start(opts: { env?: Record<string, string>; badgeDelayMs?: number } = {}): Promise<{ app: TestApp; apns: FakeApns; publicKey: KeyObject }> {
+  async function start(opts: { env?: Record<string, string>; badgeDelayMs?: number; testCardMs?: number } = {}): Promise<{ app: TestApp; apns: FakeApns; publicKey: KeyObject }> {
     apns = new FakeApns();
     const host = await apns.start();
     const { file, publicKey } = keyPair();
     const env = { CREW_APNS_KEY_FILE: file, CREW_APNS_KEY_ID: "KEY1234567", CREW_APNS_TEAM_ID: "TEAM123456", CREW_APNS_HOST: host, ...opts.env };
-    app = makeApp({ fx: fixture(env), clock: new Clock(), overrides: { push: { badgeDelayMs: opts.badgeDelayMs ?? 150 } } });
+    app = makeApp({ fx: fixture(env), clock: new Clock(), overrides: { push: { badgeDelayMs: opts.badgeDelayMs ?? 150, testCardMs: opts.testCardMs } } });
     return { app, apns, publicKey };
   }
 
@@ -424,8 +550,8 @@ describe("push to the iPhone app", () => {
       run.stdout,
       [
         "push on (bundle dev.aiadevs.crew)",
-        `1A2B3C4D · sandbox · dev.aiadevs.crew · app 0.1 · apns …${APNS.slice(-6)} · voip …${VOIP.slice(-6)} · updated Tue 2026-12-01 10:00 (just now)`,
-        "free-bui · sandbox · com.example.crew · app - · apns none · voip none · updated Tue 2026-12-01 10:00 (just now) · no pushes: bundle id com.example.crew is not dev.aiadevs.crew",
+        `1A2B3C4D · sandbox · dev.aiadevs.crew · app 0.1 · apns …${APNS.slice(-6)} · voip …${VOIP.slice(-6)} · card none · updated Tue 2026-12-01 10:00 (just now)`,
+        "free-bui · sandbox · com.example.crew · app - · apns none · voip none · card none · updated Tue 2026-12-01 10:00 (just now) · no pushes: bundle id com.example.crew is not dev.aiadevs.crew",
         "no clients connected",
         "",
       ].join("\n"),
@@ -762,6 +888,329 @@ describe("push to the iPhone app", () => {
     await waitFor(() => apns.seen.length === 5);
     assert.equal(apns.seen[4]!.body.aps.sound, "default");
     assert.equal(apns.seen[4]!.body.aps["interruption-level"], undefined);
+  });
+
+  const events = (target: TestApp): Record<string, unknown>[] => target.store.events("push").reverse().map((event) => ({ agentId: event.agentId, ...(event.detail as Record<string, unknown>) }));
+
+  test("a question reaches a phone that can show the card as one Live Activity started through a new broadcast channel instead of the notification; a phone without a start token still gets the notification", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE, liveActivities: true });
+    register(app, PAD, { apnsToken: OTHER });
+    const card = app.actions.ask("alpha", { task: "Аудит прав доступа", question: "Отозвать доступ прямо сейчас?", recommendation: "Отозвать сейчас", options: ["Отложить на неделю", "Оставить"] });
+    await waitFor(() => apns.seen.some(isStart) && apns.seen.some(isAlert));
+    await app.push.idle();
+    const now = Math.floor(app.clock.ms / 1000);
+    assert.deepEqual(apns.seen.map(step).sort(), [`alert …${OTHER.slice(-6)}`, "create", `start …${LIVE.slice(-6)}`].sort());
+    const create = apns.seen.find(isChannel)!;
+    assert.deepEqual([create.headers[":method"], create.path, create.body], ["POST", `/1/apps/${BUNDLE}/channels`, { "message-storage-policy": 1, "push-type": "LiveActivity" }]);
+    const started = apns.seen.find(isStart)!;
+    assert.equal(started.path, `/3/device/${LIVE}`);
+    assert.equal(started.headers["apns-topic"], `${BUNDLE}.push-type.liveactivity`);
+    assert.equal(started.headers["apns-push-type"], "liveactivity");
+    assert.equal(started.headers["apns-priority"], "10");
+    assert.equal(started.headers["apns-expiration"], String(now + 3600));
+    assert.deepEqual(started.body, {
+      aps: {
+        timestamp: now,
+        event: "start",
+        "content-state": {
+          total: 1,
+          questions: [
+            { agentId: "alpha", agentName: "Alpha", questionId: card.body.questionId, messageId: card.id, task: "Аудит прав доступа", question: "Отозвать доступ прямо сейчас?", recommendation: "Отозвать сейчас", options: ["Отложить на неделю", "Оставить"], urgent: false, askedAt: now },
+          ],
+        },
+        "attributes-type": "CrewCardAttributes",
+        attributes: { kind: "questions" },
+        alert: { title: "Alpha", body: "Отозвать доступ прямо сейчас?", sound: "default" },
+        "input-push-channel": "chan000001",
+      },
+    });
+    const notification = apns.seen.find(isAlert)!;
+    assert.equal(notification.path, `/3/device/${OTHER}`);
+    assert.equal(notification.body.aps.category, "QUESTION");
+    assert.equal(apns.seen.some((seen) => seen.path.endsWith(APNS)), false);
+    const logged = events(app);
+    assert.deepEqual(logged.find((event) => event.purpose === "card-channel"), { agentId: null, purpose: "card-channel", action: "create", env: "sandbox", channel: "…000001", status: 201, reason: null });
+    assert.deepEqual(logged.find((event) => event.purpose === "card-start"), {
+      agentId: "alpha",
+      purpose: "card-start",
+      channel: "…000001",
+      total: 1,
+      messageId: card.id,
+      pushType: "liveactivity",
+      device: PHONE,
+      env: "sandbox",
+      token: `…${LIVE.slice(-6)}`,
+      status: 200,
+      reason: null,
+    });
+    assert.equal(JSON.stringify(app.store.events()).includes(LIVE), false);
+    const saved = app.store.liveCard("sandbox")!;
+    assert.deepEqual([saved.channelId, saved.devices, saved.endedAt, saved.lastTimestamp, saved.content], ["chan000001", [PHONE], null, now, started.body.aps["content-state"]]);
+    const log = await crewCli(["push-log", "3"], await cliEnv(app));
+    assert.ok(log.stdout.includes(` · push · alpha · card-start · 200 OK · ${PHONE.slice(0, 8)} sandbox · channel …000001\n`), log.stdout);
+  });
+
+  test("a question within 15 s of the start updates the card with an alert; a later one restarts it on a new channel; answers and closes update it quietly; the last one ends it and deletes the channel; timestamps only grow", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    await boot(app);
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    const first = app.actions.ask("alpha", { task: "Release", question: "Ship it on Friday?", recommendation: "Yes", options: ["Monday"] });
+    await waitFor(() => apns.seen.some(isStart));
+    await app.push.idle();
+    app.clock.advance(5_000);
+    const second = app.actions.ask("beta", { task: "Prod", question: "Roll back now?", recommendation: "Roll back", urgent: true });
+    await waitFor(() => apns.seen.some(isBroadcast));
+    await app.push.idle();
+    const burst = apns.seen.find(isBroadcast)!;
+    assert.deepEqual(
+      [burst.path, burst.headers["apns-push-type"], burst.headers["apns-channel-id"], burst.headers["apns-priority"], burst.headers["apns-expiration"], burst.headers["apns-topic"]],
+      [`/4/broadcasts/apps/${BUNDLE}`, "liveactivity", "chan000001", "10", String(Math.floor(app.clock.ms / 1000) + 8 * 3600), undefined],
+    );
+    assert.deepEqual(Object.keys(burst.body.aps).sort(), ["alert", "content-state", "event", "timestamp"]);
+    assert.equal(burst.body.aps.event, "update");
+    assert.deepEqual(burst.body.aps.alert, { title: "Beta", body: "Roll back now?", sound: "default" });
+    assert.equal(burst.body.aps["content-state"].total, 2);
+    assert.deepEqual(burst.body.aps["content-state"].questions.map((q: CardQuestion) => q.questionId), [second.body.questionId, first.body.questionId]);
+    assert.deepEqual(apns.seen.map(step), ["create", `start …${LIVE.slice(-6)}`, "update chan000001 alert"]);
+    app.clock.advance(CARD_BURST_MS);
+    const third = app.actions.ask("alpha", { task: "Docs", question: "Publish the guide?", recommendation: "Publish" });
+    await waitFor(() => apns.seen.filter(isStart).length === 2);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(3).map(step), ["end chan000001", "delete chan000001", "create", `start …${LIVE.slice(-6)}`]);
+    const restarted = apns.seen.at(-1)!;
+    assert.equal(restarted.body.aps["input-push-channel"], "chan000002");
+    assert.equal(restarted.body.aps["content-state"].total, 3);
+    assert.deepEqual(restarted.body.aps.alert, { title: "Alpha", body: "Publish the guide?", sound: "default" });
+    await app.actions.answer("beta", second.body.questionId, "yes");
+    await waitFor(() => apns.seen.length === 8);
+    await app.push.idle();
+    const answered = apns.seen[7]!;
+    assert.equal(step(answered), "update chan000002");
+    assert.deepEqual([answered.body.aps["content-state"].total, answered.body.aps["content-state"].questions.map((q: CardQuestion) => q.questionId)], [2, [first.body.questionId, third.body.questionId]]);
+    app.actions.closeQuestion("alpha", first.body.questionId, "done in chat");
+    await waitFor(() => apns.seen.length === 9);
+    await app.push.idle();
+    app.actions.closeQuestion("alpha", third.body.questionId, "done");
+    await waitFor(() => apns.seen.length === 11);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(8).map(step), ["update chan000002", "end chan000002", "delete chan000002"]);
+    const end = apns.seen[9]!;
+    assert.deepEqual(end.body, { aps: { timestamp: end.body.aps.timestamp, event: "end", "content-state": { total: 0, questions: [] }, "dismissal-date": Math.floor(app.clock.ms / 1000) } });
+    const stamps = apns.seen.filter((seen) => seen.body?.aps?.timestamp).map((seen) => Number(seen.body.aps.timestamp));
+    assert.equal(stamps.length, 7);
+    assert.ok(stamps.every((stamp, index) => index === 0 || stamp > stamps[index - 1]!), stamps.join(","));
+    assert.equal(apns.seen.some(isAlert), false);
+    assert.ok(app.store.liveCard("sandbox")!.endedAt);
+  });
+
+  test("when the channel cannot be made the card phone gets the question notification; a phone whose start push fails gets it too and a dead start token is cleared; a failed update falls back for every card phone", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    apns.respond = (seen) => (isChannel(seen) ? { status: 403, reason: "Forbidden" } : apns.standard(seen));
+    const first = app.actions.ask("alpha", { task: "Release", question: "Ship it?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.some(isAlert));
+    await app.push.idle();
+    assert.deepEqual(apns.seen.map(step), ["create", `alert …${APNS.slice(-6)}`]);
+    assert.deepEqual([apns.seen[1]!.body.aps.category, apns.seen[1]!.body.questionId], ["QUESTION", first.body.questionId]);
+    assert.deepEqual(events(app)[0], { agentId: null, purpose: "card-channel", action: "create", env: "sandbox", channel: null, status: 403, reason: "Forbidden" });
+    assert.equal(app.store.liveCard("sandbox"), null);
+    app.actions.closeQuestion("alpha", first.body.questionId, "done");
+    register(app, PAD, { apnsToken: OTHER, liveActivityToken: LIVE2 });
+    register(app, "old", { apnsToken: "9876".repeat(16), liveActivityToken: DEAD });
+    apns.respond = (seen) => {
+      if (seen.path.endsWith(LIVE)) return { status: 429, reason: "TooManyRequests" };
+      if (seen.path.endsWith(DEAD)) return { status: 410, reason: "Unregistered" };
+      return apns.standard(seen);
+    };
+    apns.seen.splice(0);
+    app.clock.advance(60_000);
+    app.actions.ask("alpha", { task: "Release", question: "Ship it now?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.filter(isAlert).length === 2);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.map(step).sort(), ["create", `start …${LIVE.slice(-6)}`, `start …${LIVE2.slice(-6)}`, `start …${DEAD.slice(-6)}`, `alert …${APNS.slice(-6)}`, `alert …${"9876".repeat(16).slice(-6)}`].sort());
+    assert.equal(app.store.device("old")!.liveActivityToken, null);
+    assert.equal(app.store.device(PHONE)!.liveActivityToken, LIVE);
+    assert.deepEqual(app.store.liveCard("sandbox")!.devices, [PAD]);
+    assert.equal(events(app).find((event) => event.device === "old" && event.purpose === "card-start")!.tokenCleared, true);
+    apns.seen.splice(0);
+    app.clock.advance(1_000);
+    app.actions.ask("beta", { task: "Prod", question: "Roll back?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.filter(isAlert).length === 2 && apns.seen.some(isBroadcast));
+    await app.push.idle();
+    assert.deepEqual(apns.seen.map(step).sort(), [`alert …${APNS.slice(-6)}`, `alert …${"9876".repeat(16).slice(-6)}`, "update chan000001 alert"].sort());
+    apns.seen.splice(0);
+    apns.respond = (seen) => (isBroadcast(seen) ? { status: 500, reason: "InternalServerError" } : apns.standard(seen));
+    app.clock.advance(1_000);
+    app.actions.ask("beta", { task: "Prod", question: "Scale up?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.filter(isAlert).length === 3);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.map(step).sort(), [`alert …${APNS.slice(-6)}`, `alert …${OTHER.slice(-6)}`, `alert …${"9876".repeat(16).slice(-6)}`, "update chan000001 alert"].sort());
+  });
+
+  test("while Andrei looks a question starts no card; an active card takes a looked-at question as an update without an alert", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    const ws = await socket(app);
+    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
+    await waitFor(() => app.hub.presences().some((p) => p.visible));
+    app.actions.ask("alpha", { task: "Release", question: "Ship it?", recommendation: "Yes" });
+    await waitFor(() => app.store.events("push-suppressed").length === 1);
+    await app.push.idle();
+    assert.equal(apns.seen.length, 0);
+    ws.send(JSON.stringify({ t: "presence", visible: false, agentId: "alpha" }));
+    await waitFor(() => app.hub.presences().every((p) => !p.visible));
+    app.actions.ask("beta", { task: "Prod", question: "Roll back?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.some(isStart));
+    await app.push.idle();
+    assert.equal(apns.seen.find(isStart)!.body.aps["content-state"].total, 2);
+    ws.send(JSON.stringify({ t: "presence", visible: true, agentId: null }));
+    await waitFor(() => app.hub.presences().some((p) => p.visible));
+    app.actions.ask("alpha", { task: "Docs", question: "Publish?", recommendation: "Yes" });
+    await waitFor(() => app.store.events("push-suppressed").length === 2 && apns.seen.some(isBroadcast));
+    await app.push.idle();
+    const update = apns.seen.find(isBroadcast)!;
+    assert.deepEqual([update.body.aps.event, update.body.aps.alert, update.body.aps["content-state"].total], ["update", undefined, 3]);
+    assert.deepEqual(apns.seen.map(step), ["create", `start …${LIVE.slice(-6)}`, "update chan000001"]);
+  });
+
+  test("in sleep mode the card starts and burst updates come without sound and the start is logged quiet", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    app.agents.setProfile("alpha", "Кеша", null);
+    app.sleep.set(true, "alpha", "agent");
+    app.actions.ask("alpha", { task: "Release", question: "Ship?", recommendation: "Ship" });
+    await waitFor(() => apns.seen.some(isStart));
+    await app.push.idle();
+    assert.deepEqual(apns.seen.find(isStart)!.body.aps.alert, { title: "Кеша", body: "Ship?" });
+    assert.equal(apns.seen.find(isStart)!.body.aps["content-state"].questions[0].agentName, "Кеша");
+    assert.equal(events(app).find((event) => event.purpose === "card-start")!.quiet, true);
+    app.clock.advance(2_000);
+    app.actions.ask("beta", { task: "Prod", question: "Roll back?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.some(isBroadcast));
+    await app.push.idle();
+    assert.deepEqual(apns.seen.find(isBroadcast)!.body.aps.alert, { title: "Beta", body: "Roll back?" });
+    assert.equal(apns.seen.some(isAlert), false);
+  });
+
+  test("CREW_LIVE_CARDS=off: a phone with a start token gets the question notification as before, no card request is made, and crew devices says cards off", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000, env: { CREW_LIVE_CARDS: "off" } });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE, liveActivities: true });
+    const card = app.actions.ask("alpha", { task: "Release", question: "Ship?", recommendation: "Ship" });
+    await waitFor(() => apns.seen.length === 1);
+    app.actions.closeQuestion("alpha", card.body.questionId, "done");
+    await pause(300);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.map(step), [`alert …${APNS.slice(-6)}`]);
+    assert.equal(apns.seen[0]!.body.aps.category, "QUESTION");
+    const env = await cliEnv(app);
+    const devices = await crewCli(["devices"], env);
+    assert.equal(devices.stdout.split("\n")[1]!.split(" · ")[6], "cards off");
+    const test = await crewCli(["push-test", "--card"], env);
+    assert.deepEqual([test.code, test.stderr], [1, "crew: no device can show a card: 1A2B3C4D cards off (CREW_LIVE_CARDS=off)\n"]);
+    assert.equal(apns.seen.length, 1);
+  });
+
+  test("after a restart the persisted card goes on: a queue changed while Crew was down updates it, an emptied queue ends it", async () => {
+    const { app: first, apns } = await start({ badgeDelayMs: 60_000 });
+    register(first, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    const one = first.actions.ask("alpha", { task: "Release", question: "Ship?", recommendation: "Ship" });
+    await waitFor(() => apns.seen.some(isStart));
+    first.clock.advance(1_000);
+    const two = first.actions.ask("beta", { task: "Prod", question: "Roll back?", recommendation: "Yes" });
+    await waitFor(() => apns.seen.some(isBroadcast));
+    await first.push.idle();
+    const before = Number(apns.seen.at(-1)!.body.aps.timestamp);
+    await first.stop();
+    app = makeApp({ fx: first.fx, clock: first.clock, fake: first.fake, overrides: { push: { badgeDelayMs: 60_000 } } });
+    apns.seen.splice(0);
+    app.store.updateMessage(one.id, { ...one.body, status: "answered", answer: "yes" });
+    app.push.start();
+    await waitFor(() => apns.seen.length === 1);
+    await app.push.idle();
+    assert.equal(step(apns.seen[0]!), "update chan000001");
+    assert.deepEqual(apns.seen[0]!.body.aps["content-state"].questions.map((q: CardQuestion) => q.questionId), [two.body.questionId]);
+    assert.ok(Number(apns.seen[0]!.body.aps.timestamp) > before);
+    app.push.start();
+    await app.push.idle();
+    assert.equal(apns.seen.length, 1);
+    app.store.updateMessage(two.id, { ...two.body, status: "answered", answer: "yes" });
+    app.push.start();
+    await waitFor(() => apns.seen.length === 3);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(1).map(step), ["end chan000001", "delete chan000001"]);
+    assert.ok(app.store.liveCard("sandbox")!.endedAt);
+  });
+
+  test("a card 7.5 h old restarts silently on a new channel; one whose questions were all answered meanwhile ends", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE });
+    const card = app.actions.ask("alpha", { task: "Release", question: "Ship it?", recommendation: "Ship" });
+    await waitFor(() => apns.seen.some(isStart));
+    await app.push.idle();
+    app.clock.advance(CARD_RESTART_MS - 1_000);
+    app.push.ageCards();
+    await app.push.idle();
+    assert.equal(apns.seen.length, 2);
+    app.clock.advance(1_000);
+    app.push.ageCards();
+    await waitFor(() => apns.seen.filter(isStart).length === 2);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(2).map(step), ["end chan000001", "delete chan000001", "create", `start …${LIVE.slice(-6)}`]);
+    const restarted = apns.seen.at(-1)!;
+    assert.deepEqual([restarted.body.aps.alert, restarted.body.aps["input-push-channel"], restarted.body.aps["content-state"].total], [{ title: "Alpha", body: "Ship it?" }, "chan000002", 1]);
+    const silent = events(app).filter((event) => event.purpose === "card-start").at(-1)!;
+    assert.deepEqual([silent.agentId, silent.silent], [null, true]);
+    app.store.updateMessage(card.id, { ...card.body, status: "answered", answer: "yes" });
+    app.clock.advance(CARD_RESTART_MS);
+    app.push.ageCards();
+    await waitFor(() => apns.seen.length === 8);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(6).map(step), ["end chan000002", "delete chan000002"]);
+  });
+
+  test("crew push-test --card starts a test card on every phone that can show one through its own channel and ends it after the wait; crew devices and crew push-log show the cards", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000, testCardMs: 300 });
+    register(app, PHONE, { apnsToken: APNS, liveActivityToken: LIVE, appVersion: "0.2" });
+    register(app, PAD, { apnsToken: OTHER });
+    register(app, "off-phone", { apnsToken: "9876".repeat(16), liveActivityToken: LIVE2, liveActivities: false });
+    const env = await cliEnv(app);
+    const run = await crewCli(["push-test", "--card", "Ship", "it?"], env);
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(run.stdout.trimEnd().split("\n").sort(), [
+      `1A2B3C4D · sandbox · card …${LIVE.slice(-6)} · 200 OK`,
+      "5E6F7A8B · sandbox · card none · skipped: no Live Activity token",
+      `off-phon · sandbox · card …${LIVE2.slice(-6)} · skipped: Live Activities are off on the iPhone`,
+    ].sort());
+    const now = Math.floor(app.clock.ms / 1000);
+    assert.deepEqual(apns.seen.slice(0, 2).map(step), ["create", `start …${LIVE.slice(-6)}`]);
+    assert.deepEqual(apns.seen[1]!.body, {
+      aps: {
+        timestamp: now,
+        event: "start",
+        "content-state": { total: 1, questions: [{ agentId: "crew", agentName: "Crew", questionId: "test", messageId: 0, task: "Test", question: "Ship it?", recommendation: "Looks good", options: ["Not now"], urgent: false, askedAt: now, test: true }] },
+        "attributes-type": "CrewCardAttributes",
+        attributes: { kind: "questions" },
+        alert: { title: "Crew", body: "Ship it?", sound: "default" },
+        "input-push-channel": "chan000001",
+      },
+    });
+    await waitFor(() => apns.seen.length === 4);
+    await app.push.idle();
+    assert.deepEqual(apns.seen.slice(2).map(step), ["end chan000001", "delete chan000001"]);
+    assert.equal(app.store.liveCard("sandbox"), null);
+    const devices = await crewCli(["devices"], env);
+    assert.deepEqual(devices.stdout.split("\n").slice(1, 4).map((line) => line.split(" · ")[6]), [`card …${LIVE.slice(-6)}`, "card none", "cards off"]);
+    const log = await crewCli(["push-log", "4"], env);
+    assert.deepEqual(log.stdout.trimEnd().split("\n").map((line) => line.split(" · ").slice(1).join(" · ")), [
+      "push · - · card-channel create · 201 OK · sandbox · channel …000001",
+      `push · - · card-test · 200 OK · ${PHONE.slice(0, 8)} sandbox · channel …000001`,
+      "push · - · card-end · 200 OK · sandbox · channel …000001",
+      "push · - · card-channel delete · 204 OK · sandbox · channel …000001",
+    ]);
+    register(app, PHONE, { liveActivities: false });
+    const none = await crewCli(["push-test", "--card"], env);
+    assert.deepEqual([none.code, none.stderr], [1, "crew: no device can show a card: 1A2B3C4D Live Activities are off on the iPhone; 5E6F7A8B no Live Activity token; off-phon Live Activities are off on the iPhone\n"]);
   });
 
   test("410 and dead-token reasons clear that token from the device; other errors keep it", async () => {

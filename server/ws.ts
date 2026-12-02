@@ -350,7 +350,7 @@ export class WsServer {
           return;
         }
         const device = this.deps.store.registerDevice(input);
-        this.deps.log("device-registered", null, { device: device.deviceId, env: device.env, bundleId: device.bundleId, appVersion: device.appVersion, apns: device.apnsToken !== null, voip: device.voipToken !== null });
+        this.deps.log("device-registered", null, { device: device.deviceId, env: device.env, bundleId: device.bundleId, appVersion: device.appVersion, apns: device.apnsToken !== null, voip: device.voipToken !== null, liveActivity: device.liveActivityToken !== null, liveActivities: device.liveActivities });
         this.deps.deviceRegistered?.(device);
         return;
       }

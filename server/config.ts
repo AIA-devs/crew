@@ -62,6 +62,7 @@ export type Config = {
   apnsTeamId: string | null;
   apnsHost: string | null;
   iosBundleId: string;
+  liveCards: boolean;
 };
 
 export function expandHome(path: string): string {
@@ -213,6 +214,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apnsTeamId: env.CREW_APNS_TEAM_ID?.trim() || null,
     apnsHost: env.CREW_APNS_HOST?.trim().replace(/\/+$/, "") || null,
     iosBundleId: env.CREW_IOS_BUNDLE_ID?.trim() || "dev.aiadevs.crew",
+    liveCards: (env.CREW_LIVE_CARDS ?? "").trim().toLowerCase() !== "off",
   };
 }
 

@@ -16,6 +16,7 @@ final class CrewModel {
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
+    var questionRequest: CardLink?
     private(set) var sharedFiles: [SharedFile] = []
 
     let connection: CrewConnection
@@ -31,6 +32,8 @@ final class CrewModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycle: SocketLifecycle = SocketLifecycle()
     @ObservationIgnored private var parkTask: Task<Void, Never>?
+    @ObservationIgnored private var cardSweep: CardSweep = CardSweep()
+    @ObservationIgnored var onCardsIdle: (() -> Void)?
     private let snapshots: SnapshotStore?
 
     init() {
@@ -90,7 +93,11 @@ final class CrewModel {
             outbox = snapshot.outbox
             noteOutbox(snapshot.outbox)
             scheduleSave()
+            if cardSweep.shouldEnd(snapshot.state) {
+                onCardsIdle?()
+            }
         case .frame(let frame):
+            cardSweep.note(frame)
             if case .message(let message) = frame, message.agentId == openAgentId, isForeground, message.role != .andrei {
                 markRead(message.agentId)
             }

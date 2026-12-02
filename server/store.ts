@@ -123,7 +123,7 @@ export type ClientFrameRow = { clientId: string; kind: string; agentId: string |
 
 export type DeviceEnv = "sandbox" | "production";
 
-export type DeviceInput = { deviceId: string; platform: "ios"; env: DeviceEnv; bundleId: string; apnsToken?: string; voipToken?: string; appVersion?: string };
+export type DeviceInput = { deviceId: string; platform: "ios"; env: DeviceEnv; bundleId: string; apnsToken?: string; voipToken?: string; liveActivityToken?: string; liveActivities?: boolean; appVersion?: string };
 
 export type DeviceRow = {
   deviceId: string;
@@ -132,11 +132,15 @@ export type DeviceRow = {
   bundleId: string;
   apnsToken: string | null;
   voipToken: string | null;
+  liveActivityToken: string | null;
+  liveActivities: boolean | null;
   appVersion: string | null;
   lastBadge: number | null;
   createdAt: string;
   updatedAt: string;
 };
+
+export type LiveCardRow = { env: DeviceEnv; channelId: string | null; startedAt: string | null; lastStartAt: string | null; lastTimestamp: number; content: unknown; devices: string[]; endedAt: string | null };
 
 export type TranscriptState = "pending" | "done" | "failed" | "skipped";
 export type TranscriptInfo = { state: TranscriptState; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
@@ -182,6 +186,7 @@ CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, 
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
 CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS live_cards(env TEXT PRIMARY KEY, channel_id TEXT, started_at TEXT, last_start_at TEXT, last_timestamp INTEGER, content_json TEXT, devices_json TEXT, ended_at TEXT);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, mime TEXT, size INTEGER, width INTEGER, height INTEGER, message_id INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
@@ -218,6 +223,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "pinned_at", "ALTER TABLE agents ADD COLUMN pinned_at TEXT"],
   ["agents", "delivered_up_to", "ALTER TABLE agents ADD COLUMN delivered_up_to INTEGER"],
   ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
+  ["devices", "live_activity_token", "ALTER TABLE devices ADD COLUMN live_activity_token TEXT"],
+  ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
   ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
   ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
 ];
@@ -730,15 +737,18 @@ export class Store {
     return this.tx(() => {
       if (input.apnsToken) this.db.prepare("UPDATE devices SET apns_token = NULL, last_badge = NULL, updated_at = ? WHERE apns_token = ? AND device_id <> ?").run(now, input.apnsToken, input.deviceId);
       if (input.voipToken) this.db.prepare("UPDATE devices SET voip_token = NULL, updated_at = ? WHERE voip_token = ? AND device_id <> ?").run(now, input.voipToken, input.deviceId);
+      if (input.liveActivityToken) this.db.prepare("UPDATE devices SET live_activity_token = NULL, updated_at = ? WHERE live_activity_token = ? AND device_id <> ?").run(now, input.liveActivityToken, input.deviceId);
+      const liveActivities = input.liveActivities === undefined ? null : input.liveActivities ? 1 : 0;
       this.db
         .prepare(
-          `INSERT INTO devices(device_id, platform, env, bundle_id, apns_token, voip_token, app_version, last_badge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          `INSERT INTO devices(device_id, platform, env, bundle_id, apns_token, voip_token, live_activity_token, live_activities, app_version, last_badge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
            ON CONFLICT(device_id) DO UPDATE SET platform = excluded.platform, env = excluded.env, bundle_id = excluded.bundle_id,
              last_badge = CASE WHEN excluded.apns_token IS NOT NULL AND excluded.apns_token IS NOT apns_token THEN NULL WHEN excluded.env IS NOT env OR excluded.bundle_id IS NOT bundle_id THEN NULL ELSE last_badge END,
              apns_token = COALESCE(excluded.apns_token, apns_token), voip_token = COALESCE(excluded.voip_token, voip_token),
+             live_activity_token = COALESCE(excluded.live_activity_token, live_activity_token), live_activities = COALESCE(excluded.live_activities, live_activities),
              app_version = COALESCE(excluded.app_version, app_version), updated_at = excluded.updated_at`,
         )
-        .run(input.deviceId, input.platform, input.env, input.bundleId, input.apnsToken ?? null, input.voipToken ?? null, input.appVersion ?? null, now, now);
+        .run(input.deviceId, input.platform, input.env, input.bundleId, input.apnsToken ?? null, input.voipToken ?? null, input.liveActivityToken ?? null, liveActivities, input.appVersion ?? null, now, now);
       return this.device(input.deviceId)!;
     });
   }
@@ -751,6 +761,8 @@ export class Store {
       bundleId: String(row.bundle_id ?? ""),
       apnsToken: row.apns_token == null ? null : String(row.apns_token),
       voipToken: row.voip_token == null ? null : String(row.voip_token),
+      liveActivityToken: row.live_activity_token == null ? null : String(row.live_activity_token),
+      liveActivities: row.live_activities == null ? null : Number(row.live_activities) === 1,
       appVersion: row.app_version == null ? null : String(row.app_version),
       lastBadge: row.last_badge == null ? null : Number(row.last_badge),
       createdAt: String(row.created_at),
@@ -770,14 +782,43 @@ export class Store {
       .map((row) => this.toDevice(row));
   }
 
-  clearDeviceToken(deviceId: string, kind: "apns" | "voip", token: string): boolean {
-    const column = kind === "apns" ? "apns_token" : "voip_token";
+  clearDeviceToken(deviceId: string, kind: "apns" | "voip" | "liveactivity", token: string): boolean {
+    const column = kind === "apns" ? "apns_token" : kind === "voip" ? "voip_token" : "live_activity_token";
     const result = this.db.prepare(`UPDATE devices SET ${column} = NULL, updated_at = ? WHERE device_id = ? AND ${column} = ?`).run(this.now(), deviceId, token);
     return Number(result.changes) > 0;
   }
 
   setDeviceBadge(deviceId: string, badge: number | null): void {
     this.db.prepare("UPDATE devices SET last_badge = ? WHERE device_id = ?").run(badge, deviceId);
+  }
+
+  private toLiveCard(row: Record<string, unknown>): LiveCardRow {
+    const devices = parse(row.devices_json);
+    return {
+      env: row.env === "production" ? "production" : "sandbox",
+      channelId: row.channel_id == null ? null : String(row.channel_id),
+      startedAt: row.started_at == null ? null : String(row.started_at),
+      lastStartAt: row.last_start_at == null ? null : String(row.last_start_at),
+      lastTimestamp: Number(row.last_timestamp ?? 0),
+      content: parse(row.content_json),
+      devices: Array.isArray(devices) ? devices.map(String) : [],
+      endedAt: row.ended_at == null ? null : String(row.ended_at),
+    };
+  }
+
+  liveCard(env: DeviceEnv): LiveCardRow | null {
+    const row = this.db.prepare("SELECT * FROM live_cards WHERE env = ?").get(env);
+    return row ? this.toLiveCard(row) : null;
+  }
+
+  saveLiveCard(card: LiveCardRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO live_cards(env, channel_id, started_at, last_start_at, last_timestamp, content_json, devices_json, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(env) DO UPDATE SET channel_id = excluded.channel_id, started_at = excluded.started_at, last_start_at = excluded.last_start_at, last_timestamp = excluded.last_timestamp,
+           content_json = excluded.content_json, devices_json = excluded.devices_json, ended_at = excluded.ended_at`,
+      )
+      .run(card.env, card.channelId, card.startedAt, card.lastStartAt, card.lastTimestamp, JSON.stringify(card.content ?? null), JSON.stringify(card.devices), card.endedAt);
   }
 
   badgeOverlap(agentId: string, afterId: number): number {

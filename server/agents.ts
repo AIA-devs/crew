@@ -953,7 +953,7 @@ export class Agents {
       let done = true;
       try {
         const run = this.deps.t3.latestRun(fresh);
-        done = run !== null && isTerminal(run.status);
+        done = run !== null && (isTerminal(run.status) || (this.deps.store.send(run.runId)?.source ?? "call-control") !== "call-control");
       } catch {
         done = false;
       }

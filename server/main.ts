@@ -48,7 +48,7 @@ export type AppOverrides = {
   agents?: AgentConfig[];
   voices?: Voice[];
   random?: () => number;
-  push?: { badgeDelayMs?: number; sender?: PushSender };
+  push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
 };
@@ -283,7 +283,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sendToAgent: async (agentId, text, source, callId, opts) => {
       const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.steer ? { steer: true } : undefined });
       if (!result.ok) throw new Error(result.error);
-      return result.merged ? { merged: true } : undefined;
+      return { merged: result.merged === true, runId: result.runId };
     },
     saveCall: (call) => actions.saveCall(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
@@ -323,6 +323,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     now: clock,
     badgeDelayMs: overrides.push?.badgeDelayMs,
+    testCardMs: overrides.push?.testCardMs,
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
@@ -425,6 +426,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       supervisor!.start();
       watchdog.start();
       schedules!.start();
+      push!.start();
       prune();
       transcripts.resume();
       pruner = setInterval(prune, 60 * 60 * 1000);
@@ -445,7 +447,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
-      t3.close();
+      await Promise.resolve()
+        .then(() => t3.close())
+        .catch((error) => console.error(`crew: T3 session not revoked: ${errorText(error)}`));
       store.close();
     },
   };
@@ -484,7 +488,7 @@ if (isMain()) {
     if (stopping) return;
     stopping = true;
     console.log(`crew: ${signal}, stopping`);
-    const force = setTimeout(() => process.exit(0), 5000);
+    const force = setTimeout(() => process.exit(0), 20_000);
     force.unref();
     app.stop().finally(() => process.exit(0));
   };

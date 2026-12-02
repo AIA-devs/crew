@@ -11,6 +11,7 @@ struct CallToast: Identifiable, Equatable {
 struct ChatRequest: Identifiable, Equatable {
     let id: UUID = UUID()
     let agentId: String
+    var questionId: String? = nil
 }
 
 private struct OutgoingCallFrame: Sendable {
@@ -80,7 +81,7 @@ final class CallController {
         }
     }
 
-    var playbackLevel: Double { engine.playbackMeter.value }
+    var playbackLevel: Double { engine.playbackLevel }
 
     var incoming: CallView? {
         guard session == nil else { return nil }
@@ -117,7 +118,7 @@ final class CallController {
                 break
             }
         case .audio(let header, let data):
-            apply(machine.audio(header, data))
+            apply(machine.audio(header, data, userSpeaking: capture?.pipeline.inSpeech ?? false))
         case .stopAudio(let callId):
             apply(machine.stopAudio(callId: callId))
         case .moved(let callId):
@@ -225,14 +226,20 @@ final class CallController {
                 engine.stopPlayback()
             case .duck(let on):
                 engine.duck(on)
-            case .playIntro:
-                engine.playIntro()
+            case .startRingback:
+                engine.startRingback()
+            case .pickUp:
+                engine.pickUp()
+            case .stopRingback:
+                engine.stopRingback()
             case .play(let header, let data, let greeting):
                 engine.play(data, header: header, greeting: greeting)
             case .toast(let text):
                 show(text)
             case .endTone:
                 TonePlayer.shared.playEndTone()
+            case .playCue(let cue):
+                engine.playCue(cue)
             }
         }
         sync()
@@ -337,6 +344,8 @@ final class CallController {
                 apply(machine.speechGone())
             case .speechStart:
                 apply(machine.speechStarted(playing: engine.isPlaying))
+            case .speechFrames(let samples, let first):
+                apply(machine.speechFrames(samples, first: first))
             case .utterance(let wav):
                 apply(machine.utterance(wav))
             case .diag(let name, let detail):
@@ -381,7 +390,7 @@ final class CallController {
     }
 
     private func tick() {
-        apply(machine.tick(now: Date()))
+        apply(machine.tick(now: Date(), playing: engine.isPlaying, userSpeaking: capture?.pipeline.inSpeech ?? false))
         engine.watch()
         guard let capture, !engine.suspended else { return }
         let token = machine.micToken

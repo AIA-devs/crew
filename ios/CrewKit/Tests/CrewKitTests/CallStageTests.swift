@@ -52,29 +52,31 @@ final class CallStageTests: XCTestCase {
         XCTAssertEqual(all.map(\.levelSource), [.silent, .silent, .microphone, .silent, .playback, .silent, .silent])
     }
 
-    func testTheFigureFollowsThePhaseAndFallsBackToTheIdleArt() {
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", phase: .listening), ["rvn-listening", "rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "RVN", phase: .thinking), ["rvn-thinking", "rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "claude-workers", phase: .speaking), ["claude-workers-speaking", "claude-workers", "claude-workers-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", phase: .muted), ["rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", phase: .noMicrophone), ["rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", phase: .connecting), ["rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", phase: nil), ["rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: "rvn", state: "idle"), ["rvn", "rvn-avatar"])
-        XCTAssertEqual(CallArt.figureNames(agentId: " ", phase: .listening), [])
-        XCTAssertEqual(all.map(\.artState), [nil, nil, "listening", "thinking", "speaking", nil, nil])
+    func testTheFigurePageGetsTheWebPhaseNames() {
+        XCTAssertEqual(all.map(\.figureName), ["offline", "connecting", "listening", "thinking", "speaking", "muted", "nomic"])
     }
 
-    func testTheTintIsTheBirdsBodyColourOrTheAccent() {
-        XCTAssertEqual(CallArt.tint(agentId: "rvn"), 0x3B82F6)
-        XCTAssertEqual(CallArt.tint(agentId: "RVN"), 0x3B82F6)
-        XCTAssertEqual(CallArt.tint(agentId: "claude-workers"), 0x8B5CF6)
-        XCTAssertEqual(CallArt.tint(agentId: "heartbit"), 0xFF5C7A)
-        XCTAssertEqual(CallArt.tint(agentId: "recapp"), 0x14B8A6)
-        XCTAssertEqual(CallArt.tint(agentId: "chats"), 0xFF9F1C)
-        XCTAssertEqual(CallArt.tint(agentId: "yourproblemsuka"), 0x2FBF71)
-        XCTAssertEqual(CallArt.tint(agentId: "someone-new"), CallArt.defaultTint)
-        XCTAssertEqual(CallArt.defaultTint, 0x5B5BD6)
+    func testTheFigureStateIsSentAsJSON() {
+        let state = CallFigureState(agentId: "rvn", name: "RVN", phase: .noMicrophone, variant: .phone)
+        XCTAssertEqual(state.script, #"window.crewStage && window.crewStage.set({"agentId":"rvn","initials":"RVN","phase":"nomic","variant":"phone"})"#)
+        let odd = CallFigureState(agentId: "a/b", name: #"Он "сказал" </script>"#, phase: .connecting, variant: .ring)
+        XCTAssertEqual(odd.initials, Initials.of(#"Он "сказал" </script>"#))
+        XCTAssertEqual(odd.script, #"window.crewStage && window.crewStage.set({"agentId":"a/b","initials":"О\"","phase":"connecting","variant":"ring"})"#)
+        XCTAssertEqual(CallFigureState(agentId: "someone-new", name: "", phase: .speaking, variant: .phone).initials, Initials.of("someone-new"))
+    }
+
+    func testLevelsAreSentOnlyWhenTheyChange() {
+        var levels = CallFigureLevels()
+        XCTAssertNil(levels.next(mic: 0, playback: 0))
+        XCTAssertEqual(levels.next(mic: 0.25, playback: 0), "window.crewStage && window.crewStage.levels(0.250, 0.000)")
+        XCTAssertNil(levels.next(mic: 0.2502, playback: 0))
+        XCTAssertEqual(levels.next(mic: 3, playback: -1), "window.crewStage && window.crewStage.levels(1.000, 0.000)")
+        XCTAssertEqual(levels.next(mic: .nan, playback: 0.5), "window.crewStage && window.crewStage.levels(0.000, 0.500)")
+        XCTAssertEqual(levels.next(mic: 0, playback: 0), "window.crewStage && window.crewStage.levels(0.000, 0.000)")
+        XCTAssertNil(levels.next(mic: 0, playback: 0))
+        _ = levels.next(mic: 0.5, playback: 0.5)
+        levels.reset()
+        XCTAssertNil(levels.next(mic: 0, playback: 0))
     }
 
     func testCaptionsShowTheLatestLineAndTheOtherSidesLastLine() {

@@ -27,6 +27,25 @@ test("speech becomes utterance frames and speaking over the agent barges in", as
   await expectFrame(request, { t: "call.end", callId: utter.callId as string });
 });
 
+test("the agent's voice that arrives while he is already talking is stopped at once and the server is told", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await request.post("/__mock/config", { data: { callReplies: false } });
+  await open(page, "#/rvn");
+  await page.getByRole("button", { name: "Call RVN" }).click();
+  const call = page.getByRole("dialog", { name: "Call with RVN" });
+  await expect(call.locator(".call-phase-label")).toHaveText("listening");
+  const hearing = await expectFrame(request, { t: "call.hearing" }, 45_000);
+  await request.post("/__mock/clear-frames");
+  await request.post("/__mock/speak", { data: { callId: hearing.callId } });
+  await expectFrame(request, { t: "call.bargein", callId: hearing.callId as string }, 3_000);
+  const sent = await frames(request);
+  const bargein = sent.findIndex((f) => f.t === "call.bargein");
+  const utterance = sent.findIndex((f) => f.t === "call.utterance");
+  expect(utterance === -1 || bargein < utterance, "stopped in the middle of his phrase, not at his next one").toBe(true);
+  expect(sent.filter((f) => f.t === "call.bargein")).toHaveLength(1);
+  await call.getByRole("button", { name: "End call" }).click();
+});
+
 test("utterances spoken while the connection is down are queued and sent once it returns", async ({ page, request }) => {
   test.setTimeout(150_000);
   await request.post("/__mock/config", { data: { callReplies: false } });

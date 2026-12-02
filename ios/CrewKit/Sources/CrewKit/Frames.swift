@@ -151,8 +151,10 @@ public struct DeviceRegistration: Hashable, Sendable {
     public var apnsToken: String?
     public var voipToken: String?
     public var appVersion: String?
+    public var liveActivityToken: String?
+    public var liveActivities: Bool?
 
-    public init(deviceId: String, env: String, bundleId: String, apnsToken: String? = nil, voipToken: String? = nil, appVersion: String? = nil, platform: String = "ios") {
+    public init(deviceId: String, env: String, bundleId: String, apnsToken: String? = nil, voipToken: String? = nil, appVersion: String? = nil, liveActivityToken: String? = nil, liveActivities: Bool? = nil, platform: String = "ios") {
         self.deviceId = deviceId
         self.platform = platform
         self.env = env
@@ -160,6 +162,8 @@ public struct DeviceRegistration: Hashable, Sendable {
         self.apnsToken = apnsToken
         self.voipToken = voipToken
         self.appVersion = appVersion
+        self.liveActivityToken = liveActivityToken
+        self.liveActivities = liveActivities
     }
 }
 
@@ -195,7 +199,8 @@ public enum ClientFrame: Hashable, Sendable {
     case callAccept(callId: String)
     case callDecline(callId: String)
     case callEnd(callId: String)
-    case callUtterance(callId: String, mime: String)
+    case callUtterance(callId: String, mime: String, stream: String? = nil)
+    case callStream(callId: String, stream: String)
     case callBargeIn(callId: String)
     case callHearing(callId: String)
     case callDiag(agentId: String, callId: String, event: String, detail: String)
@@ -274,8 +279,12 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "call.decline", "callId": .string(callId)]
         case .callEnd(let callId):
             return ["t": "call.end", "callId": .string(callId)]
-        case .callUtterance(let callId, let mime):
-            return ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
+        case .callUtterance(let callId, let mime, let stream):
+            var object: [String: JSONValue] = ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
+            if let stream { object["stream"] = .string(stream) }
+            return .object(object)
+        case .callStream(let callId, let stream):
+            return ["t": "call.stream", "callId": .string(callId), "stream": .string(stream)]
         case .callBargeIn(let callId):
             return ["t": "call.bargein", "callId": .string(callId)]
         case .callHearing(let callId):
@@ -299,6 +308,8 @@ public enum ClientFrame: Hashable, Sendable {
             if let token = device.apnsToken { object["apnsToken"] = .string(token) }
             if let token = device.voipToken { object["voipToken"] = .string(token) }
             if let version = device.appVersion { object["appVersion"] = .string(version) }
+            if let token = device.liveActivityToken { object["liveActivityToken"] = .string(token) }
+            if let enabled = device.liveActivities { object["liveActivities"] = .bool(enabled) }
             return .object(object)
         case .presence(let visible, let agentId):
             return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]

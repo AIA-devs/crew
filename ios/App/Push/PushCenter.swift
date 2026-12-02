@@ -94,22 +94,24 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func deliver(_ submit: (CrewConnection) async -> String) async {
+    @discardableResult
+    func deliver(_ submit: (CrewConnection) async -> String) async -> AckResult {
         let assertion = BackgroundAssertion(name: "crew-push-action")
         model.start(visible: UIApplication.shared.applicationState == .active)
         await model.beginNotificationWork()
         let connection = model.connection
         await connection.reconnectNow()
         let clientId: String = await submit(connection)
-        let first: AckResult = await connection.waitForAck(clientId: clientId, timeout: 10)
-        if first == .timedOut {
+        var result: AckResult = await connection.waitForAck(clientId: clientId, timeout: 10)
+        if result == .timedOut {
             if await connection.state.connection == .open {
                 await connection.forceReconnect()
             }
-            _ = await connection.waitForAck(clientId: clientId, timeout: 15)
+            result = await connection.waitForAck(clientId: clientId, timeout: 15)
         }
         model.endNotificationWork(inBackground: UIApplication.shared.applicationState == .background)
         assertion.end()
+        return result
     }
 
     static func categories() -> Set<UNNotificationCategory> {

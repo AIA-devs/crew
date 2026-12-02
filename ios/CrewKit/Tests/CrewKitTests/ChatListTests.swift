@@ -9,8 +9,6 @@ final class ChatListTests: XCTestCase {
         return calendar
     }
 
-    var now: Date { CrewDate.parse("2026-12-02T10:00:00.000Z")! }
-
     func v17() throws -> CrewState {
         var state = CrewState()
         state.apply(try Fixture.frame("snapshot-v17.json"))
@@ -20,7 +18,7 @@ final class ChatListTests: XCTestCase {
     func testSummaryFromTheSnapshot() throws {
         let state = try v17()
         XCTAssertEqual(ChatListText.summary(state.agents), "2 questions wait for you · 2 agents at work")
-        XCTAssertEqual(state.chatList(now: now, calendar: utc).summary, "2 questions wait for you · 2 agents at work")
+        XCTAssertEqual(state.chatList().summary, "2 questions wait for you · 2 agents at work")
     }
 
     func testSummaryWords() {
@@ -40,93 +38,69 @@ final class ChatListTests: XCTestCase {
         ]), "1 agent needs you · 3 agents at work")
     }
 
-    func testPinnedAvatarsAndRows() throws {
-        let page = try v17().chatList(now: now, calendar: utc)
+    func testPinnedChatsAreOrdinaryRowsOnTop() throws {
+        let page = try v17().chatList()
         XCTAssertFalse(page.searching)
-        XCTAssertEqual(page.pinned.map(\.id), ["claude-workers", "rvn"])
-        XCTAssertEqual(page.rows.map(\.id), ["recapp", "heartbit", "yourproblemsuka"])
+        XCTAssertEqual(page.rows.map(\.id), ["claude-workers", "rvn", "recapp", "heartbit", "yourproblemsuka"])
+        XCTAssertEqual(page.rows.map(\.row.pinned), [true, true, false, false, false])
 
-        let kesha = page.pinned[0]
+        let kesha = page.rows[0]
         XCTAssertEqual(kesha.row.name, "Кеша")
         XCTAssertEqual(kesha.projectName, "Claude Workers")
-        XCTAssertEqual(kesha.caption, "Searching the web")
-        XCTAssertEqual(kesha.captionTone, .work)
+        XCTAssertEqual(kesha.row.status.text, "Searching the web")
         XCTAssertTrue(kesha.typing)
         XCTAssertEqual(kesha.unread, 1)
         XCTAssertTrue(kesha.canMarkRead)
 
-        let rvn = page.pinned[1]
-        XCTAssertEqual(rvn.caption, "2 questions")
-        XCTAssertEqual(rvn.captionTone, .wait)
+        let rvn = page.rows[1]
         XCTAssertFalse(rvn.typing)
         XCTAssertFalse(rvn.canMarkRead)
 
-        let recapp = page.rows[0]
+        let recapp = page.rows[2]
         XCTAssertTrue(recapp.typing)
         XCTAssertEqual(recapp.row.status.text, "Running a command")
 
-        let heartbit = page.rows[1]
+        let heartbit = page.rows[3]
         XCTAssertEqual(heartbit.unread, 3)
-        XCTAssertEqual(heartbit.captionTone, .quiet)
-        XCTAssertEqual(heartbit.caption, "")
+        XCTAssertFalse(heartbit.typing)
     }
 
-    func testPinCaptions() {
-        let idle = AgentView(id: "a", name: "A")
-        XCTAssertEqual(ChatListText.pinCaption(agent: idle, status: AgentStatusLine.of(idle), inCall: false, time: "9:30").text, "9:30")
-        let working = AgentView(id: "a", name: "A", status: .working, subagents: [SubView(id: "s", title: "S", state: .active)])
-        XCTAssertEqual(ChatListText.pinCaption(agent: working, status: AgentStatusLine.of(working), inCall: false, time: "9:30").text, "Working")
-        let waiting = AgentView(id: "a", name: "A", status: .waitingForYou, attention: 1)
-        XCTAssertEqual(ChatListText.pinCaption(agent: waiting, status: AgentStatusLine.of(waiting), inCall: false, time: "").text, "Needs you")
-        let one = AgentView(id: "a", name: "A", status: .waitingForYou, openQuestions: 1, attention: 1)
-        XCTAssertEqual(ChatListText.pinCaption(agent: one, status: AgentStatusLine.of(one), inCall: false, time: "").text, "1 question")
-        let refreshing = AgentView(id: "a", name: "A", status: .refreshing)
-        XCTAssertEqual(ChatListText.pinCaption(agent: refreshing, status: AgentStatusLine.of(refreshing), inCall: false, time: "").tone, .refresh)
-        let call = CallView(id: "c1", agentId: "a", direction: .outgoing, status: .active, startedAt: "2026-12-02T09:59:00.000Z")
-        let caption = ChatListText.pinCaption(agent: waiting, status: AgentStatusLine.of(waiting, call: call), inCall: true, time: "")
-        XCTAssertEqual(caption.text, "In a call")
-        XCTAssertEqual(caption.tone, .work)
-    }
-
-    func testFourthPinIsARowWithItsPin() {
+    func testEveryPinnedChatStaysOnTopWhateverItsLastMessage() {
         var state = CrewState()
         state.apply(.snapshot(agents: [
-            AgentView(id: "a", name: "A", pinnedAt: "2026-12-02T08:00:00.000Z"),
+            AgentView(id: "a", name: "A", pinnedAt: "2026-12-02T08:00:00.000Z", lastMessageAt: "2026-11-01T08:00:00.000Z"),
             AgentView(id: "b", name: "B", pinnedAt: "2026-12-02T08:01:00.000Z"),
             AgentView(id: "c", name: "C", pinnedAt: "2026-12-02T08:02:00.000Z"),
             AgentView(id: "d", name: "D", pinnedAt: "2026-12-02T08:03:00.000Z"),
-            AgentView(id: "e", name: "E"),
+            AgentView(id: "e", name: "E", lastMessageAt: "2026-12-02T09:59:00.000Z"),
         ], messages: [:]))
-        let page = state.chatList(now: now, calendar: utc)
-        XCTAssertEqual(page.pinned.map(\.id), ["d", "c", "b"])
-        XCTAssertEqual(page.rows.map(\.id), ["a", "e"])
-        XCTAssertTrue(page.rows[0].row.pinned)
-        XCTAssertFalse(page.rows[1].row.pinned)
+        let page = state.chatList()
+        XCTAssertEqual(page.rows.map(\.id), ["d", "c", "b", "a", "e"])
+        XCTAssertEqual(page.rows.map(\.row.pinned), [true, true, true, true, false])
     }
 
     func testSearchByNameProjectAndPreview() throws {
         let state = try v17()
-        let byAlias = state.chatList(query: "  кеш ", now: now, calendar: utc)
+        let byAlias = state.chatList(query: "  кеш ")
         XCTAssertTrue(byAlias.searching)
         XCTAssertEqual(byAlias.query, "кеш")
-        XCTAssertEqual(byAlias.pinned, [])
         XCTAssertEqual(byAlias.rows.map(\.id), ["claude-workers"])
 
-        XCTAssertEqual(state.chatList(query: "CLAUDE", now: now, calendar: utc).rows.map(\.id), ["claude-workers"])
-        XCTAssertEqual(state.chatList(query: "heart", now: now, calendar: utc).rows.map(\.id), ["heartbit"])
+        XCTAssertEqual(state.chatList(query: "CLAUDE").rows.map(\.id), ["claude-workers"])
+        XCTAssertEqual(state.chatList(query: "heart").rows.map(\.id), ["heartbit"])
 
-        let rvn = try XCTUnwrap(state.chatList(now: now, calendar: utc).pinned.first { $0.id == "rvn" })
+        let rvn = try XCTUnwrap(state.chatList().rows.first { $0.id == "rvn" })
         let word = try XCTUnwrap(rvn.row.preview.split(separator: " ").last.map(String.init))
-        XCTAssertTrue(state.chatList(query: word.uppercased(), now: now, calendar: utc).rows.map(\.id).contains("rvn"))
+        XCTAssertTrue(state.chatList(query: word.uppercased()).rows.map(\.id).contains("rvn"))
 
-        let none = state.chatList(query: "zzz", now: now, calendar: utc)
+        let none = state.chatList(query: "zzz")
         XCTAssertTrue(none.noResults)
-        XCTAssertEqual(state.chatList(query: "   ", now: now, calendar: utc).pinned.count, 2)
+        XCTAssertEqual(state.chatList(query: "   ").rows.count, 5)
     }
 
     func testSearchFoldsCaseAndDiacritics() {
         let row = AgentRow(id: "a", name: "Café Bot", initials: "CB", dot: .quiet, preview: "Готово к выкатке", time: nil, counter: 0, counterIsAttention: false)
-        let item = ChatListItem(row: row, projectName: "Kitchen", unread: 0, caption: "", captionTone: .quiet, typing: false)
+        let item = ChatListItem(row: row, projectName: "Kitchen", unread: 0, typing: false)
         XCTAssertTrue(ChatListText.matches(item, query: "cafe"))
         XCTAssertTrue(ChatListText.matches(item, query: "КАТКЕ"))
         XCTAssertTrue(ChatListText.matches(item, query: "kitch"))
@@ -138,7 +112,7 @@ final class ChatListTests: XCTestCase {
         var row = AgentRow(id: "a", name: "RVN", initials: "RV", dot: .wait, preview: "Отозвать доступ?", time: nil, counter: 2, counterIsAttention: true)
         row.pinned = true
         row.status = AgentStatusLine(tone: .wait, text: "Needs you · 2 questions")
-        let item = ChatListItem(row: row, projectName: "RVN", unread: 0, caption: "2 questions", captionTone: .wait, typing: false)
+        let item = ChatListItem(row: row, projectName: "RVN", unread: 0, typing: false)
         XCTAssertEqual(ChatListText.accessibility(item, time: "09:38"), "RVN, pinned, Needs you · 2 questions, 2 need you, Отозвать доступ?, 09:38")
         row.counter = 1
         row.counterIsAttention = false
@@ -146,7 +120,7 @@ final class ChatListTests: XCTestCase {
         row.preview = ""
         row.status = AgentStatusLine(tone: .quiet, text: "Idle")
         XCTAssertEqual(ChatListText.badge(row), "1 unread")
-        let quiet = ChatListItem(row: row, projectName: "RVN", unread: 1, caption: "", captionTone: .quiet, typing: false)
+        let quiet = ChatListItem(row: row, projectName: "RVN", unread: 1, typing: false)
         XCTAssertEqual(ChatListText.accessibility(quiet, time: ""), "RVN, Idle, 1 unread, No messages yet")
         row.counter = 0
         XCTAssertEqual(ChatListText.badge(row), "")

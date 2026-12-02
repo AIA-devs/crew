@@ -315,21 +315,34 @@ describe("supervisor", () => {
     assert.ok(fresh && fresh !== alpha && app.fake.threads.has(fresh));
   });
 
-  test("agent status: waiting-for-you with open questions, working during a run, idle otherwise", async () => {
+  test("agent status: working while its own thread runs even with an open card, waiting-for-you with open questions otherwise, idle without either", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     assert.equal(app.supervisor.agentView("alpha").status, "idle");
     await app.actions.andreiText("alpha", "работай");
     assert.equal(app.supervisor.agentView("alpha").status, "working");
     app.actions.ask("alpha", { task: "Рассылка", context: "", question: "Слать?", recommendation: "Да", ifNoAnswer: "Жду" });
-    assert.equal(app.supervisor.agentView("alpha").status, "waiting-for-you");
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
     assert.equal(app.supervisor.agentView("alpha").openQuestions, 1);
+    assert.equal(app.supervisor.agentView("alpha").attention, 1);
     app.fake.reply(alpha, "ok");
     await app.supervisor.poll();
     const view = app.supervisor.agentView("alpha");
+    assert.equal(view.status, "waiting-for-you");
     assert.equal(view.unread, 2);
     assert.equal(view.link, app.fake.link(alpha));
     assert.equal(view.model, "claude-opus-5-5");
+    await app.actions.andreiText("alpha", "а пока глянь логи");
+    const busy = app.supervisor.agentView("alpha");
+    assert.equal(busy.status, "working");
+    assert.equal(busy.activity?.kind, "thinking");
+    assert.equal(busy.openQuestions, 1);
+    const request = app.fake.addRequest(alpha, "command", { command: "rm -rf build" });
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").status, "waiting-for-you", "blocked in T3 is waiting, not working");
+    app.fake.resolveRequest(request);
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
   });
 });
 

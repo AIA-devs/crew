@@ -24,6 +24,7 @@ const SESSION_LABEL = "Crew";
 const SEND_TIMEOUT_MS = 3_000;
 const SECRET_TIMEOUT_MS = 15_000;
 const IMAGE_SEND_TIMEOUT_MS = 20_000;
+export const REVOKE_TIMEOUT_MS = 15_000;
 const PERSIST_TAG = "assets.persistChatAttachments";
 const COMMAND_TAG = "orchestration.dispatchCommand";
 const SECRET_TAG = "secrets.answerRequest";
@@ -65,6 +66,17 @@ export class T3Organizer {
 
   failedWithin(ms: number): boolean {
     return this.lastError !== null && this.now() - this.lastErrorAt < ms;
+  }
+
+  async close(limitMs = REVOKE_TIMEOUT_MS): Promise<void> {
+    const started = this.now();
+    const left = () => Math.max(1, limitMs - (this.now() - started));
+    const issuing = this.issuing;
+    if (issuing) await withLimit(issuing, left(), () => new T3OrganizeError("issuing")).catch(() => {});
+    const session = this.session;
+    this.session = null;
+    if (!session) return;
+    await withLimit(this.cli.revokeSession(session.id), left(), () => new T3OrganizeError(`revoking T3 session ${session.id} took more than ${(limitMs / 1000).toFixed(0)} s`));
   }
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {

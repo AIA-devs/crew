@@ -26,28 +26,6 @@ public enum AgentOrder {
     }
 }
 
-public struct AgentListSections: Hashable, Sendable {
-    public static let maxPinnedAvatars = 3
-
-    public var pinned: [AgentView]
-    public var rows: [AgentView]
-
-    public init(pinned: [AgentView], rows: [AgentView]) {
-        self.pinned = pinned
-        self.rows = rows
-    }
-
-    public static func of(_ agents: [AgentView], maxPinned: Int = AgentListSections.maxPinnedAvatars) -> AgentListSections {
-        let ordered = AgentOrder.sorted(agents)
-        let pinnedIds = ordered.filter(\.isPinned).prefix(max(0, maxPinned)).map(\.id)
-        let top = Set(pinnedIds)
-        return AgentListSections(
-            pinned: ordered.filter { top.contains($0.id) },
-            rows: ordered.filter { !top.contains($0.id) }
-        )
-    }
-}
-
 public struct AgentStatusLine: Hashable, Sendable {
     public enum Tone: String, Hashable, Sendable {
         case wait
@@ -130,10 +108,6 @@ public enum AgentProfileText {
 }
 
 extension CrewState {
-    public var listSections: AgentListSections {
-        AgentListSections.of(agents)
-    }
-
     public func statusLine(agentId: String) -> AgentStatusLine? {
         guard let agent = agent(agentId) else { return nil }
         return AgentStatusLine.of(agent, call: activeCall(agentId: agentId))

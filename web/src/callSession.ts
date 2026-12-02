@@ -7,7 +7,7 @@ import { keepScreenOn } from "./wakeLock.ts";
 import { joinWavs } from "./wavJoin.ts";
 
 type Player = { enqueue(mp3: ArrayBuffer, opts?: { greeting?: boolean }): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
-type Capture = { stop(): void; setMuted(muted: boolean): void };
+type Capture = { stop(): void; setMuted(muted: boolean): void; inSpeech(): boolean };
 
 export type Session = {
   agentId: string;
@@ -43,6 +43,7 @@ const PREWARM_DELAY = 1500;
 const RINGBACK_HOLD_SECONDS = 3600;
 const RINGBACK_MAX_MS = 150_000;
 const STREAM_CHUNK_SAMPLES = 1600;
+const CUE_POLL_MS = 200;
 
 const STALL_NOTES: Record<Exclude<audio.Stall, "no-audio">, string> = {
   permission: "Waiting for microphone permission: answer the browser’s prompt.",
@@ -97,6 +98,10 @@ class CallSessions {
   private dropped = false;
   private seenLines = 0;
   private spokenAudio = 0;
+  private bargedIn = false;
+  private cues = new audio.ThinkingCues();
+  private cuePhase: string | null = null;
+  private cueTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     client.on("call", (c) => this.onCall(c));
@@ -109,6 +114,8 @@ class CallSessions {
     client.on("audio", (h, data) => {
       if (this.session?.callId !== h.callId) return;
       this.pickUp();
+      this.cues.quiet(performance.now());
+      if (this.talkingOver(h.callId)) return;
       if (h.kind ? h.kind !== "filler" : client.phase(h.callId) === "speaking") this.spokenAudio++;
       const greeting = h.kind ? h.kind === "greeting" : this.greetingOpen;
       if (greeting) this.greetingPlayed = true;
@@ -130,6 +137,11 @@ class CallSessions {
       if (state.conn !== "open") this.dropped = true;
       const c = s.callId ? state.calls[s.callId] : undefined;
       if (c && c.transcript.length !== this.seenLines) this.trackTranscript(c);
+      const phase = s.callId ? (client.phase(s.callId) ?? null) : null;
+      if (phase !== this.cuePhase) {
+        this.cuePhase = phase;
+        for (const cue of this.cues.phaseChanged(phase, performance.now())) this.cue(cue);
+      }
     });
     setTimeout(() => whenIdle(() => void audio.prewarmCallAudio()), PREWARM_DELAY);
     window.addEventListener("pagehide", () => {
@@ -211,6 +223,10 @@ class CallSessions {
     this.seenLines = callId ? (client.getState().calls[callId]?.transcript.length ?? 0) : 0;
     this.spokenAudio = 0;
     this.set({ agentId, callId, muted: false, mic: "starting", micError: null, micNote: null, since: Date.now(), queued: 0, unspoken: [] });
+    this.cues.reset();
+    this.cuePhase = null;
+    if (this.cueTimer) clearInterval(this.cueTimer);
+    this.cueTimer = setInterval(() => this.pollCues(), CUE_POLL_MS);
     this.openMic();
   }
 
@@ -356,7 +372,10 @@ class CallSessions {
         onUtterance: (wav) => this.onUtterance(wav),
         onSpeechStart: () => this.onSpeechStart(),
         onSpeechMaybe: () => this.onSpeechMaybe(),
-        onSpeechGone: () => this.player?.duck(false),
+        onSpeechGone: () => {
+          this.bargedIn = false;
+          this.player?.duck(false);
+        },
         onSpeechFrames: (frames, first) => this.onSpeechFrames(frames, first),
         onLevel: (level) => this.onLevel(level),
         onDiag: (event, detail) => this.diag(event, detail),
@@ -430,8 +449,21 @@ class CallSessions {
     if (!client.callFrame({ t: "call.stream", callId, stream: this.streamId }, audio.encodePcm16(samples))) this.streamId = null;
   }
 
+  private talkingOver(callId: string): boolean {
+    const s = this.session;
+    if (!s || s.muted || !this.capture?.inSpeech()) return false;
+    this.player?.stopAll();
+    if (s.speaking) this.patch({ speaking: false });
+    if (!this.bargedIn) {
+      this.bargedIn = true;
+      client.callFrame({ t: "call.bargein", callId });
+    }
+    return true;
+  }
+
   private onUtterance(wav: ArrayBuffer): void {
     const s = this.session;
+    this.bargedIn = false;
     this.flushStream();
     const stream = this.streamId;
     this.streamId = null;
@@ -451,6 +483,7 @@ class CallSessions {
         const stream = this.streams.get(wav);
         if (!client.callFrame({ t: "call.utterance", callId, mime: "audio/wav", ...(stream ? { stream } : {}) }, wav)) break;
         this.buffered.shift();
+        this.cues.utteranceSent(performance.now());
       }
     }
     if (this.session && this.session.queued !== this.buffered.length) this.patch({ queued: this.buffered.length });
@@ -466,13 +499,31 @@ class CallSessions {
     if (this.session?.ringing) this.patch({ ringing: false });
   }
 
+  private pollCues(): void {
+    const s = this.session;
+    if (!s?.callId) return;
+    const busy = this.ringback !== null || (this.player?.isPlaying() ?? false) || (this.capture?.inSpeech() ?? false);
+    for (const cue of this.cues.poll(performance.now(), busy)) this.cue(cue);
+  }
+
+  private cue(cue: audio.Cue): void {
+    if (!this.session?.callId || this.ringback) return;
+    try {
+      audio.playCue(cue);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
   private onSpeechMaybe(): void {
+    this.cues.quiet(performance.now());
     const s = this.session;
     if (!s?.callId || s.muted) return;
     if (this.player?.isPlaying()) this.player.duck(true);
   }
 
   private onSpeechStart(): void {
+    this.cues.quiet(performance.now());
     const s = this.session;
     if (!s?.callId || s.muted) return;
     const playing = this.player?.isPlaying() ?? false;
@@ -480,9 +531,11 @@ class CallSessions {
     if (playing || client.phase(s.callId) === "speaking") {
       this.player?.stopAll();
       if (s.speaking) this.patch({ speaking: false });
+      this.bargedIn = true;
       client.callFrame({ t: "call.bargein", callId: s.callId });
     } else {
       this.player?.duck(false);
+      this.bargedIn = false;
       client.callFrame({ t: "call.hearing", callId: s.callId });
     }
   }
@@ -571,6 +624,10 @@ class CallSessions {
     this.buffered = [];
     this.greetingOpen = false;
     this.greetingPlayed = false;
+    if (this.cueTimer) clearInterval(this.cueTimer);
+    this.cueTimer = null;
+    this.cues.reset();
+    this.cuePhase = null;
     this.set(null);
   }
 }
