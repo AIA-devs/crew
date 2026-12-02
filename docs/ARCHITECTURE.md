@@ -1041,7 +1041,7 @@ type MemoryItem = {
   task?: string;          // tasks only: the slug before the first " · "
   title?: string;         // tasks only: the part after it
   state?: string;         // tasks only: the rest, " · "-joined
-  date?: string;          // decisions only: the leading "yyyy-MM-dd" or "yyyy-MM-dd HH:mm"
+  date?: string;          // decisions only: the leading "yyyy-MM-dd" or "yyyy-MM-dd HH:mm", which is then left out of `text`
   pending?: { action: "forget" | "correct"; text: string | null; at: string }; // Andrei asked to change it and the line is still there
 };
 type MemorySection = { key: "rules" | "tasks" | "now" | "other" | "decisions"; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] };
@@ -1051,7 +1051,7 @@ type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: strin
 - `index.md` is split at `## ` headings. "Standing rules" → `rules`, "Open tasks" → `tasks`, "Now" → `now` (matched case-insensitively); "Where the rest is" is left out; any other heading (an agent's "Facts") → `other` with its own title. The `# Index` title and text before the first `## ` are left out.
 - Items: a line starting with `- `, `* `, `+ ` or `1. ` starts one; indented lines after it continue it; a plain paragraph (a run of non-empty lines without a marker) is one item too. A line that is only `(none)`, `(empty)` or `-` is skipped. Inline Markdown is kept as text.
 - Tasks: when the text has a " · " and the part before it is a slug (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`), `task`, `title` and `state` are filled; otherwise only `text`.
-- `decisions.md`: its list items, the newest 10, newest first (the file is appended in time order), with `date` when the text starts with one; section key `decisions`, title "Recent decisions".
+- `decisions.md`: its list items, the newest 10, newest first (the file is appended in time order), with `date` when the text starts with one (then `text` is the rest of the line; the message to the agent quotes the whole line); section key `decisions`, title "Recent decisions".
 - Section order: rules, tasks, the `other` sections in file order, now, decisions. Titles: "Standing rules", "Open tasks", the heading as written, "Now", "Recent decisions". Empty sections are sent with no items (clients show "Nothing here").
 - Identical lines in one section get `-2`, `-3` appended to the id.
 
