@@ -191,7 +191,7 @@ test("a dictation app's paste lands in the field with the focus even when the br
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Начало. Продиктованный текст два\nстроки");
 
-  await page.locator(".messages").click({ position: { x: 5, y: 5 } });
+  await page.locator(".messages").click({ position: { x: 40, y: 5 } });
   await expect(input).not.toBeFocused();
   await droppedPaste(page, " и ещё", "body");
   await expect(input).toBeFocused();
