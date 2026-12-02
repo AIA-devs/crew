@@ -20,6 +20,21 @@ export type AgentActivity = { kind: ActivityKind; at: string };
 
 export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
 
+export type ScheduleItem = {
+  id: string;
+  kind: "reminder" | "watch";
+  text: string;
+  task: string | null;
+  createdAt: string;
+  nextAt: string | null;
+  repeat: string | null;
+  every: number | null;
+  until: string | null;
+  check: string | null;
+  lastCheckAt: string | null;
+  failing: boolean;
+};
+
 export type AgentView = {
   id: string;
   name: string;
@@ -38,8 +53,11 @@ export type AgentView = {
   persona?: string | null;
   activity?: AgentActivity | null;
   agenda?: AgendaItem[];
+  schedules?: ScheduleItem[];
   pinnedAt?: string | null;
   lastMessageAt?: string | null;
+  deliveredUpTo?: number | null;
+  readUpTo?: number | null;
 };
 
 export type SleepState = { since: string; by: string | null } | null;
@@ -69,7 +87,8 @@ export type CallView = {
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
 
-export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number };
+export type TranscriptInfo = { state: "pending" | "done" | "failed" | "skipped"; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: TranscriptInfo };
 
 export type TextBody = { text: string; via?: "text" | "voice" | "call" | "event"; language?: string; clientId?: string; replyTo?: ReplyRef; attachments?: Attachment[] };
 
@@ -168,6 +187,7 @@ export type ClientFrame =
   | { t: "secret.answer"; agentId: string; messageId: number; answer: "save" | "decline"; secret?: string; nonce: string }
   | { t: "agent.profile"; agentId: string; alias: string | null; persona: string | null }
   | { t: "agenda.done"; agentId: string; itemId: string }
+  | { t: "schedule.cancel"; agentId: string; itemId: string }
   | { t: "agent.pin"; agentId: string; pinned: boolean }
   | { t: "sleep.set"; on: boolean }
   | { t: "pong" };

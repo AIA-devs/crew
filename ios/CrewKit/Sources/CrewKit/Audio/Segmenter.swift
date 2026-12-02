@@ -94,6 +94,13 @@ public final class Segmenter {
         return events
     }
 
+    public var heldCount: Int { buffer.count }
+
+    public func heldFrames(from index: Int) -> [[Float]] {
+        guard index < buffer.count else { return [] }
+        return buffer[max(0, index)...].map { $0.frame }
+    }
+
     public func drain() -> [HeldFrame] {
         let held = buffer.map { HeldFrame(frame: $0.frame, probability: $0.probability) }
         reset()

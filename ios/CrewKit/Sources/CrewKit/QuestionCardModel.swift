@@ -28,8 +28,49 @@ public enum Answers {
         return o == "да" || o == "yes" || (!recommendation.isEmpty && o == norm(recommendation))
     }
 
+    public static func visible(_ options: [String], recommendation: String) -> [String] {
+        options.filter { option in
+            let t = option.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return false }
+            return recommendation.isEmpty || !duplicatesYes(t, recommendation: recommendation)
+        }
+    }
+
+    public static func choices(options: [String], recommendation: String) -> [CardChoice] {
+        let advice: String = recommendation.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen: Set<String> = []
+        var found: Bool = false
+        var result: [CardChoice] = []
+        for option in options {
+            let text: String = option.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seen.insert(norm(text)).inserted else { continue }
+            let agrees: Bool = !found && !advice.isEmpty && duplicatesYes(text, recommendation: advice)
+            found = found || agrees
+            result.append(CardChoice(label: text, value: text, recommended: agrees))
+        }
+        if !found && !advice.isEmpty {
+            result.insert(CardChoice(label: advice, value: yes, recommended: true), at: 0)
+        }
+        if result.isEmpty {
+            return [CardChoice(label: "Yes", value: yes, recommended: true)]
+        }
+        return result
+    }
+
     private static func matches(_ text: String, _ pattern: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+public struct CardChoice: Hashable, Sendable {
+    public var label: String
+    public var value: String
+    public var recommended: Bool
+
+    public init(label: String, value: String, recommended: Bool = false) {
+        self.label = label
+        self.value = value
+        self.recommended = recommended
     }
 }
 
@@ -58,11 +99,7 @@ public struct QuestionCardModel: Hashable, Sendable {
     public var showsRecommendation: Bool { !card.recommendation.isEmpty }
 
     public var options: [String] {
-        card.options.filter { option in
-            let t = option.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { return false }
-            return card.recommendation.isEmpty || !Answers.duplicatesYes(t, recommendation: card.recommendation)
-        }
+        Answers.visible(card.options, recommendation: card.recommendation)
     }
 
     public func picked(choice: String?) -> String? {

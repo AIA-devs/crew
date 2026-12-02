@@ -39,6 +39,34 @@ export type AgentRow = {
 
 export type AgendaRow = { id: number; agentId: string; text: string; task: string | null; createdAt: string; updatedAt: string; doneAt: string | null; doneBy: string | null };
 
+export type ScheduleKind = "reminder" | "watch";
+
+export type ScheduleRow = {
+  id: number;
+  agentId: string;
+  kind: ScheduleKind;
+  text: string;
+  task: string | null;
+  rule: Record<string, unknown> | null;
+  check: string | null;
+  everyMs: number | null;
+  untilAt: string | null;
+  nextAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastAt: string | null;
+  runs: number;
+  lastExit: number | null;
+  lastOutput: string | null;
+  failStreak: number;
+  doneAt: string | null;
+  doneBy: string | null;
+};
+
+export type ScheduleInput = { agentId: string; kind: ScheduleKind; text: string; task: string | null; rule: Record<string, unknown> | null; check: string | null; everyMs: number | null; untilAt: string | null; nextAt: string };
+
+export type ScheduleUpdate = Partial<{ nextAt: string | null; lastAt: string | null; runs: number; lastExit: number | null; lastOutput: string | null; failStreak: number; doneAt: string | null; doneBy: string | null }>;
+
 export type SubState = "active" | "queued" | "done" | "stopped";
 
 export type SubRow = {
@@ -62,6 +90,8 @@ export type SubRow = {
   alias: string | null;
   bg: number;
   linked: number;
+  base: string | null;
+  worktree_removed_at: string | null;
 };
 
 export type QueueRow = { id: number; agent_id: string; thread_id: string | null; kind: "start" | "send"; payload: Record<string, unknown>; created_at: string };
@@ -93,7 +123,7 @@ export type ClientFrameRow = { clientId: string; kind: string; agentId: string |
 
 export type DeviceEnv = "sandbox" | "production";
 
-export type DeviceInput = { deviceId: string; platform: "ios"; env: DeviceEnv; bundleId: string; apnsToken?: string; voipToken?: string; appVersion?: string };
+export type DeviceInput = { deviceId: string; platform: "ios"; env: DeviceEnv; bundleId: string; apnsToken?: string; voipToken?: string; liveActivityToken?: string; liveActivities?: boolean; appVersion?: string };
 
 export type DeviceRow = {
   deviceId: string;
@@ -102,13 +132,31 @@ export type DeviceRow = {
   bundleId: string;
   apnsToken: string | null;
   voipToken: string | null;
+  liveActivityToken: string | null;
+  liveActivities: boolean | null;
   appVersion: string | null;
   lastBadge: number | null;
   createdAt: string;
   updatedAt: string;
 };
 
-export type FileRow = { id: string; agentId: string; name: string; mime: string; size: number; width: number | null; height: number | null; messageId: number | null; createdAt: string };
+export type LiveCardRow = { env: DeviceEnv; channelId: string | null; startedAt: string | null; lastStartAt: string | null; lastTimestamp: number; content: unknown; devices: string[]; endedAt: string | null };
+
+export type TranscriptState = "pending" | "done" | "failed" | "skipped";
+export type TranscriptInfo = { state: TranscriptState; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
+export type FileRow = {
+  id: string;
+  agentId: string;
+  name: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  transcript: TranscriptInfo | null;
+  messageId: number | null;
+  createdAt: string;
+};
 
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
@@ -138,10 +186,14 @@ CREATE INDEX IF NOT EXISTS subagent_queue_agent_idx ON subagent_queue(agent_id, 
 CREATE INDEX IF NOT EXISTS events_agent_kind_idx ON events(agent_id, kind, at);
 CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, env TEXT, bundle_id TEXT, apns_token TEXT, voip_token TEXT, app_version TEXT, last_badge INTEGER, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS live_cards(env TEXT PRIMARY KEY, channel_id TEXT, started_at TEXT, last_start_at TEXT, last_timestamp INTEGER, content_json TEXT, devices_json TEXT, ended_at TEXT);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, mime TEXT, size INTEGER, width INTEGER, height INTEGER, message_id INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS agenda_agent_idx ON agenda(agent_id, done_at, id);
+CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
+CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
+CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(done_at, next_at);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -159,6 +211,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["subagents", "alias", "ALTER TABLE subagents ADD COLUMN alias TEXT"],
   ["subagents", "bg", "ALTER TABLE subagents ADD COLUMN bg INTEGER NOT NULL DEFAULT 0"],
   ["subagents", "linked", "ALTER TABLE subagents ADD COLUMN linked INTEGER NOT NULL DEFAULT 0"],
+  ["subagents", "base", "ALTER TABLE subagents ADD COLUMN base TEXT"],
+  ["subagents", "worktree_removed_at", "ALTER TABLE subagents ADD COLUMN worktree_removed_at TEXT"],
   ["agents", "stale", "ALTER TABLE agents ADD COLUMN stale INTEGER NOT NULL DEFAULT 0"],
   ["agents", "last_real_turn_at", "ALTER TABLE agents ADD COLUMN last_real_turn_at TEXT"],
   ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
@@ -169,6 +223,10 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "pinned_at", "ALTER TABLE agents ADD COLUMN pinned_at TEXT"],
   ["agents", "delivered_up_to", "ALTER TABLE agents ADD COLUMN delivered_up_to INTEGER"],
   ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
+  ["devices", "live_activity_token", "ALTER TABLE devices ADD COLUMN live_activity_token TEXT"],
+  ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
+  ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
+  ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
 ];
 
 function parse(json: unknown): any {
@@ -464,6 +522,17 @@ export class Store {
     this.db.prepare("UPDATE outbox SET thread_id = ?, first_attempt_at = COALESCE(first_attempt_at, ?), attempts = attempts + 1 WHERE id = ?").run(threadId, firstAttemptAt, id);
   }
 
+  updateOutbox(id: number, text: string, payload: Record<string, unknown>): void {
+    this.db.prepare("UPDATE outbox SET text = ?, payload_json = ? WHERE id = ?").run(text, JSON.stringify(payload), id);
+  }
+
+  heldOutbox(): OutboxRow[] {
+    return this.db
+      .prepare("SELECT * FROM outbox WHERE json_array_length(payload_json, '$.transcribing') > 0 ORDER BY id")
+      .all()
+      .map((row) => this.toOutbox(row));
+  }
+
   dequeue(id: number): void {
     this.db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
   }
@@ -486,11 +555,11 @@ export class Store {
     this.db.prepare("DELETE FROM client_frames WHERE created_at < ?").run(before);
   }
 
-  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg" | "linked"> & Partial<SubRow>): SubRow {
+  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg" | "linked" | "base" | "worktree_removed_at"> & Partial<SubRow>): SubRow {
     const now = this.now();
     this.db
       .prepare(
-        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg, linked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg, linked, base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         row.thread_id,
@@ -513,6 +582,7 @@ export class Store {
         row.alias ?? null,
         row.bg ?? 0,
         row.linked ?? 0,
+        row.base ?? null,
       );
     return this.sub(row.thread_id)!;
   }
@@ -667,15 +737,18 @@ export class Store {
     return this.tx(() => {
       if (input.apnsToken) this.db.prepare("UPDATE devices SET apns_token = NULL, last_badge = NULL, updated_at = ? WHERE apns_token = ? AND device_id <> ?").run(now, input.apnsToken, input.deviceId);
       if (input.voipToken) this.db.prepare("UPDATE devices SET voip_token = NULL, updated_at = ? WHERE voip_token = ? AND device_id <> ?").run(now, input.voipToken, input.deviceId);
+      if (input.liveActivityToken) this.db.prepare("UPDATE devices SET live_activity_token = NULL, updated_at = ? WHERE live_activity_token = ? AND device_id <> ?").run(now, input.liveActivityToken, input.deviceId);
+      const liveActivities = input.liveActivities === undefined ? null : input.liveActivities ? 1 : 0;
       this.db
         .prepare(
-          `INSERT INTO devices(device_id, platform, env, bundle_id, apns_token, voip_token, app_version, last_badge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          `INSERT INTO devices(device_id, platform, env, bundle_id, apns_token, voip_token, live_activity_token, live_activities, app_version, last_badge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
            ON CONFLICT(device_id) DO UPDATE SET platform = excluded.platform, env = excluded.env, bundle_id = excluded.bundle_id,
              last_badge = CASE WHEN excluded.apns_token IS NOT NULL AND excluded.apns_token IS NOT apns_token THEN NULL WHEN excluded.env IS NOT env OR excluded.bundle_id IS NOT bundle_id THEN NULL ELSE last_badge END,
              apns_token = COALESCE(excluded.apns_token, apns_token), voip_token = COALESCE(excluded.voip_token, voip_token),
+             live_activity_token = COALESCE(excluded.live_activity_token, live_activity_token), live_activities = COALESCE(excluded.live_activities, live_activities),
              app_version = COALESCE(excluded.app_version, app_version), updated_at = excluded.updated_at`,
         )
-        .run(input.deviceId, input.platform, input.env, input.bundleId, input.apnsToken ?? null, input.voipToken ?? null, input.appVersion ?? null, now, now);
+        .run(input.deviceId, input.platform, input.env, input.bundleId, input.apnsToken ?? null, input.voipToken ?? null, input.liveActivityToken ?? null, liveActivities, input.appVersion ?? null, now, now);
       return this.device(input.deviceId)!;
     });
   }
@@ -688,6 +761,8 @@ export class Store {
       bundleId: String(row.bundle_id ?? ""),
       apnsToken: row.apns_token == null ? null : String(row.apns_token),
       voipToken: row.voip_token == null ? null : String(row.voip_token),
+      liveActivityToken: row.live_activity_token == null ? null : String(row.live_activity_token),
+      liveActivities: row.live_activities == null ? null : Number(row.live_activities) === 1,
       appVersion: row.app_version == null ? null : String(row.app_version),
       lastBadge: row.last_badge == null ? null : Number(row.last_badge),
       createdAt: String(row.created_at),
@@ -707,14 +782,43 @@ export class Store {
       .map((row) => this.toDevice(row));
   }
 
-  clearDeviceToken(deviceId: string, kind: "apns" | "voip", token: string): boolean {
-    const column = kind === "apns" ? "apns_token" : "voip_token";
+  clearDeviceToken(deviceId: string, kind: "apns" | "voip" | "liveactivity", token: string): boolean {
+    const column = kind === "apns" ? "apns_token" : kind === "voip" ? "voip_token" : "live_activity_token";
     const result = this.db.prepare(`UPDATE devices SET ${column} = NULL, updated_at = ? WHERE device_id = ? AND ${column} = ?`).run(this.now(), deviceId, token);
     return Number(result.changes) > 0;
   }
 
   setDeviceBadge(deviceId: string, badge: number | null): void {
     this.db.prepare("UPDATE devices SET last_badge = ? WHERE device_id = ?").run(badge, deviceId);
+  }
+
+  private toLiveCard(row: Record<string, unknown>): LiveCardRow {
+    const devices = parse(row.devices_json);
+    return {
+      env: row.env === "production" ? "production" : "sandbox",
+      channelId: row.channel_id == null ? null : String(row.channel_id),
+      startedAt: row.started_at == null ? null : String(row.started_at),
+      lastStartAt: row.last_start_at == null ? null : String(row.last_start_at),
+      lastTimestamp: Number(row.last_timestamp ?? 0),
+      content: parse(row.content_json),
+      devices: Array.isArray(devices) ? devices.map(String) : [],
+      endedAt: row.ended_at == null ? null : String(row.ended_at),
+    };
+  }
+
+  liveCard(env: DeviceEnv): LiveCardRow | null {
+    const row = this.db.prepare("SELECT * FROM live_cards WHERE env = ?").get(env);
+    return row ? this.toLiveCard(row) : null;
+  }
+
+  saveLiveCard(card: LiveCardRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO live_cards(env, channel_id, started_at, last_start_at, last_timestamp, content_json, devices_json, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(env) DO UPDATE SET channel_id = excluded.channel_id, started_at = excluded.started_at, last_start_at = excluded.last_start_at, last_timestamp = excluded.last_timestamp,
+           content_json = excluded.content_json, devices_json = excluded.devices_json, ended_at = excluded.ended_at`,
+      )
+      .run(card.env, card.channelId, card.startedAt, card.lastStartAt, card.lastTimestamp, JSON.stringify(card.content ?? null), JSON.stringify(card.devices), card.endedAt);
   }
 
   badgeOverlap(agentId: string, afterId: number): number {
@@ -746,11 +850,24 @@ export class Store {
       .run(key, JSON.stringify(value ?? null), this.now());
   }
 
-  addFile(row: Omit<FileRow, "messageId" | "createdAt">): FileRow {
+  addFile(row: Omit<FileRow, "messageId" | "createdAt" | "duration" | "transcript"> & { duration?: number | null; messageId?: number | null }): FileRow {
     this.db
-      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)")
-      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, this.now());
+      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, duration, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, row.duration ?? null, row.messageId ?? null, this.now());
     return this.file(row.id)!;
+  }
+
+  setFileTranscript(id: string, transcript: TranscriptInfo | null, duration?: number | null): FileRow | null {
+    if (duration !== undefined) this.db.prepare("UPDATE files SET duration = ? WHERE id = ?").run(duration, id);
+    this.db.prepare("UPDATE files SET transcript_json = ? WHERE id = ?").run(transcript ? JSON.stringify(transcript) : null, id);
+    return this.file(id);
+  }
+
+  pendingTranscripts(): FileRow[] {
+    return this.db
+      .prepare("SELECT * FROM files WHERE json_extract(transcript_json, '$.state') = 'pending' ORDER BY created_at")
+      .all()
+      .map((row) => this.toFile(row));
   }
 
   private toFile(row: Record<string, unknown>): FileRow {
@@ -762,6 +879,8 @@ export class Store {
       size: Number(row.size),
       width: row.width == null ? null : Number(row.width),
       height: row.height == null ? null : Number(row.height),
+      duration: row.duration == null ? null : Number(row.duration),
+      transcript: row.transcript_json == null ? null : ((parse(row.transcript_json) as TranscriptInfo | null) ?? null),
       messageId: row.message_id == null ? null : Number(row.message_id),
       createdAt: String(row.created_at),
     };
@@ -832,6 +951,73 @@ export class Store {
     if (item.doneAt) return "already";
     this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
     return "done";
+  }
+
+  private toSchedule(row: Record<string, unknown>): ScheduleRow {
+    const text = (value: unknown) => (value == null ? null : String(value));
+    const num = (value: unknown) => (value == null ? null : Number(value));
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      kind: row.kind === "watch" ? "watch" : "reminder",
+      text: String(row.text ?? ""),
+      task: text(row.task),
+      rule: parse(row.rule_json),
+      check: text(row.check_cmd),
+      everyMs: num(row.every_ms),
+      untilAt: text(row.until_at),
+      nextAt: text(row.next_at),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      lastAt: text(row.last_at),
+      runs: Number(row.runs ?? 0),
+      lastExit: num(row.last_exit),
+      lastOutput: text(row.last_output),
+      failStreak: Number(row.fail_streak ?? 0),
+      doneAt: text(row.done_at),
+      doneBy: text(row.done_by),
+    };
+  }
+
+  schedules(agentId: string): ScheduleRow[] {
+    return this.db
+      .prepare("SELECT * FROM schedules WHERE agent_id = ? AND done_at IS NULL ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toSchedule(row));
+  }
+
+  schedule(id: number): ScheduleRow | null {
+    const row = this.db.prepare("SELECT * FROM schedules WHERE id = ?").get(id);
+    return row ? this.toSchedule(row) : null;
+  }
+
+  dueSchedules(at: string): ScheduleRow[] {
+    return this.db
+      .prepare("SELECT * FROM schedules WHERE done_at IS NULL AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at, id")
+      .all(at)
+      .map((row) => this.toSchedule(row));
+  }
+
+  addSchedule(input: ScheduleInput): ScheduleRow {
+    const now = this.now();
+    const result = this.db
+      .prepare("INSERT INTO schedules(agent_id, kind, text, task, rule_json, check_cmd, every_ms, until_at, next_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(input.agentId, input.kind, input.text, input.task, input.rule ? JSON.stringify(input.rule) : null, input.check, input.everyMs, input.untilAt, input.nextAt, now, now);
+    return this.schedule(Number(result.lastInsertRowid))!;
+  }
+
+  updateSchedule(id: number, fields: ScheduleUpdate): void {
+    const columns: Record<string, string> = { nextAt: "next_at", lastAt: "last_at", runs: "runs", lastExit: "last_exit", lastOutput: "last_output", failStreak: "fail_streak", doneAt: "done_at", doneBy: "done_by" };
+    const keys = Object.keys(fields).filter((key) => key in columns);
+    if (keys.length === 0) return;
+    const sets = keys.map((key) => `${columns[key]} = ?`).join(", ");
+    const values = keys.map((key) => (fields as Record<string, string | number | null>)[key] ?? null);
+    this.db.prepare(`UPDATE schedules SET ${sets}, updated_at = ? WHERE id = ?`).run(...values, this.now(), id);
+  }
+
+  closeSchedule(id: number, by: string, at: string = this.now()): boolean {
+    const result = this.db.prepare("UPDATE schedules SET done_at = ?, done_by = ?, next_at = NULL, updated_at = ? WHERE id = ? AND done_at IS NULL").run(at, by, at, id);
+    return Number(result.changes) > 0;
   }
 
   dropOutbox(agentId: string, source: string): number {

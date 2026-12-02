@@ -166,52 +166,74 @@ struct BubbleImages: View {
 }
 
 struct FileAttachmentRow: View {
+    static let iconSide: CGFloat = 40
+    static let iconGap: CGFloat = 10
+    static let inset: CGFloat = 6
+
     let file: Attachment
     let mine: Bool
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var loading: Bool = false
+    @State private var loadingTranscript: Bool = false
     @State private var previewURL: URL? = nil
 
+    private var audio: Bool { file.isAudio }
+
     var body: some View {
-        Button {
-            open()
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(mine ? Palette.surface.opacity(0.7) : Palette.accentSoft)
-                    if loading {
-                        ProgressView()
-                            .tint(Palette.accent)
-                    } else {
-                        Image(systemName: FileAttachmentRow.icon(file))
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(Palette.accent)
-                    }
-                }
-                .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(file.name)
-                        .font(.crew(.subheadline).weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(AttachmentText.size(file.size))
-                        .font(.crew(.caption))
-                        .foregroundStyle(Palette.text2)
-                }
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                open()
+            } label: {
+                fileLine
             }
-            .padding(6)
-            .frame(minWidth: 190, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(PressScale(scale: 0.98))
+            .disabled(loading)
+            .accessibilityLabel(Text(AttachmentText.spoken(file)))
+            .accessibilityHint(audio ? "Opens the recording" : "Opens the file")
+            if audio, let transcript = file.transcript {
+                TranscriptChip(transcript: transcript, loading: loadingTranscript, onOpen: openTranscript)
+                    .padding(.leading, FileAttachmentRow.inset + FileAttachmentRow.iconSide + FileAttachmentRow.iconGap)
+                    .padding(.trailing, FileAttachmentRow.inset)
+                    .padding(.bottom, FileAttachmentRow.inset)
+                    .padding(.top, -2)
+            }
         }
-        .buttonStyle(PressScale(scale: 0.98))
-        .disabled(loading)
+        .frame(minWidth: 190, alignment: .leading)
         .quickLookPreview($previewURL)
-        .accessibilityLabel(Text("\(file.name), \(AttachmentText.size(file.size))"))
-        .accessibilityHint("Opens the file")
+    }
+
+    private var fileLine: some View {
+        HStack(spacing: FileAttachmentRow.iconGap) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(mine ? Palette.surface.opacity(0.7) : Palette.accentSoft)
+                if loading {
+                    ProgressView()
+                        .tint(Palette.accent)
+                } else {
+                    Image(systemName: FileAttachmentRow.icon(file))
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(Palette.accent)
+                }
+            }
+            .frame(width: FileAttachmentRow.iconSide, height: FileAttachmentRow.iconSide)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(file.name)
+                    .font(.crew(.subheadline).weight(.semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(audio ? AttachmentText.audioDetail(file) : AttachmentText.size(file.size))
+                    .font(.crew(.caption))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.text2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(FileAttachmentRow.inset)
+        .frame(minWidth: 190, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     static func icon(_ file: Attachment) -> String {
@@ -223,7 +245,7 @@ struct FileAttachmentRow: View {
         if mime.hasPrefix("image/") { return "photo" }
         if mime == "application/pdf" { return "doc.richtext" }
         if mime.hasPrefix("text/") { return "doc.plaintext" }
-        if mime.hasPrefix("audio/") { return "waveform" }
+        if file.isAudio { return "waveform" }
         if mime.hasPrefix("video/") { return "film" }
         if mime.contains("zip") || mime.contains("compressed") { return "doc.zipper" }
         return "doc"
@@ -237,6 +259,21 @@ struct FileAttachmentRow: View {
         Task { @MainActor in
             let local: URL? = await FileAttachmentRow.download(remote, id: id, name: name)
             loading = false
+            if let local {
+                previewURL = local
+            } else {
+                openURL(remote)
+            }
+        }
+    }
+
+    private func openTranscript() {
+        guard let fileId = file.transcript?.fileId, let remote = model.fileURL(fileId) else { return }
+        loadingTranscript = true
+        let name: String = AttachmentText.transcriptName(for: file.name)
+        Task { @MainActor in
+            let local: URL? = await FileAttachmentRow.download(remote, id: fileId, name: name)
+            loadingTranscript = false
             if let local {
                 previewURL = local
             } else {
@@ -269,6 +306,100 @@ enum DownloadedFiles {
         } catch {
             return nil
         }
+    }
+}
+
+struct TranscriptChip: View {
+    let transcript: AttachmentTranscript
+    let loading: Bool
+    let onOpen: () -> Void
+
+    var body: some View {
+        switch transcript.state {
+        case .pending:
+            HStack(spacing: 6) {
+                SmallSpinner(tint: Palette.text2)
+                Text(AttachmentText.transcript(transcript))
+                    .font(.crew(.caption))
+                    .foregroundStyle(Palette.text2)
+            }
+            .padding(.vertical, 3)
+            .accessibilityElement(children: .combine)
+        case .done:
+            Button(action: onOpen) {
+                HStack(spacing: 5) {
+                    if loading {
+                        SmallSpinner(tint: Palette.accentText)
+                    } else {
+                        Image(systemName: "text.alignleft")
+                            .font(.crew(.caption).weight(.semibold))
+                            .foregroundStyle(Palette.accentText)
+                    }
+                    Text(AttachmentText.transcript(transcript))
+                        .font(.crew(.caption).weight(.semibold))
+                        .foregroundStyle(Palette.accentText)
+                    if let detail = AttachmentText.transcriptDetail(transcript) {
+                        Text("· \(detail)")
+                            .font(.crew(.caption))
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.text2)
+                    }
+                }
+                .lineLimit(1)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScale(scale: 0.96))
+            .disabled(loading || transcript.fileId == nil)
+            .accessibilityLabel(Text(spoken))
+            .accessibilityHint("Opens the transcript")
+        case .failed:
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.crew(.caption).weight(.semibold))
+                Text(AttachmentText.transcript(transcript))
+                    .font(.crew(.caption).weight(.semibold))
+            }
+            .foregroundStyle(Palette.urgent)
+            .padding(.vertical, 3)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(spoken))
+        case .skipped:
+            VStack(alignment: .leading, spacing: 1) {
+                Text(AttachmentText.transcript(transcript))
+                    .font(.crew(.caption).weight(.semibold))
+                    .foregroundStyle(Palette.text2)
+                if let detail = AttachmentText.transcriptDetail(transcript) {
+                    Text(detail)
+                        .font(.crew(.caption))
+                        .foregroundStyle(Palette.text3)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.vertical, 3)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(spoken))
+        }
+    }
+
+    private var spoken: String {
+        let title: String = AttachmentText.transcript(transcript)
+        guard let detail = AttachmentText.transcriptDetail(transcript) else { return title }
+        return "\(title), \(detail)"
+    }
+}
+
+struct SmallSpinner: View {
+    var tint: Color = Palette.text2
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .tint(tint)
+            .scaleEffect(0.7)
+            .frame(width: 12, height: 12)
     }
 }
 
@@ -472,6 +603,9 @@ enum AttachmentPreparer {
         if !ext.isEmpty, let guessed = UTType(filenameExtension: ext)?.preferredMIMEType {
             return guessed.lowercased()
         }
+        if let audio = AudioFiles.mime(forName: name) {
+            return audio
+        }
         return "application/octet-stream"
     }
 
@@ -621,7 +755,7 @@ struct AttachmentTile: View {
                 .scaledToFill()
         } else {
             VStack(spacing: 4) {
-                Image(systemName: draft.isImage ? "photo" : "doc")
+                Image(systemName: draft.isImage ? "photo" : (draft.isAudio ? "waveform" : "doc"))
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Palette.accent)
                 Text(AttachmentTile.ext(draft.name))

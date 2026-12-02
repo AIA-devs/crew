@@ -157,6 +157,29 @@ describe("T3Organizer settles a thread through T3's own command API", () => {
     assert.equal(seen[1]!.bearer, "tok2");
   });
 
+  test("closing revokes the session it holds, waits for one still being issued, and does nothing without one", async () => {
+    const idle = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await idle.close();
+    assert.deepEqual(cliCalls(), [], "no session, no CLI call");
+    const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    await organizer.settle("a", "r");
+    await organizer.close();
+    await organizer.close();
+    assert.deepEqual(cliCalls().map((args) => args.slice(0, 4)), [
+      ["auth", "session", "issue", "--ttl=1d"],
+      ["auth", "session", "revoke", "s1"],
+    ]);
+    rmSync(log, { force: true });
+    const warming = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
+    const answering = warming.answerSecret("mcp:abc", "turn-item:secret-request:mcp%3Aabc:x", { type: "decline" }).catch(() => {});
+    await warming.close();
+    await answering;
+    assert.deepEqual(cliCalls().map((args) => args.slice(0, 4)), [
+      ["auth", "session", "issue", "--ttl=1d"],
+      ["auth", "session", "revoke", "s1"],
+    ], "a session issued while closing is revoked too");
+  });
+
   test("it sends a message with a dispatch mode, steers into a running turn, restarts one, stops a thread and archives it, as T3's own app does", async () => {
     const organizer = new T3Organizer({ cli: new T3Cli(bin), runtimeFile });
     await organizer.sendMessage({ threadId: "crew:t1", messageId: "crew:m1", text: "привет", mode: { type: "queue_after_active" } });

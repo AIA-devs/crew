@@ -34,6 +34,8 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
     }
 
     public var isImage: Bool { mime.lowercased().hasPrefix("image/") }
+
+    public var isAudio: Bool { AudioFiles.isAudio(mime: mime, name: name) }
 }
 
 public enum AttachmentReadiness: Hashable, Sendable {
@@ -77,14 +79,9 @@ public struct AttachmentDrafts: Hashable, Sendable {
         items[index].name = name
         items[index].mime = mime
         items[index].size = size
-        if size <= 0 {
+        if let problem = AttachmentLimits.problem(size: size, mime: mime, name: name) {
             items[index].state = .failed
-            items[index].error = "The file is empty"
-            return false
-        }
-        if size > AttachmentLimits.maxFileBytes {
-            items[index].state = .failed
-            items[index].error = "Larger than 25 MB"
+            items[index].error = problem
             return false
         }
         items[index].state = .uploading
@@ -153,6 +150,11 @@ public struct AttachmentDrafts: Hashable, Sendable {
     }
 }
 
+enum UploadSource: Sendable {
+    case data(Data)
+    case file(URL)
+}
+
 @MainActor
 @Observable
 public final class AttachmentUploads {
@@ -160,7 +162,7 @@ public final class AttachmentUploads {
 
     @ObservationIgnored private let uploader: any FileUploading
     @ObservationIgnored private let socketURL: @MainActor () -> URL?
-    @ObservationIgnored private var bytes: [String: Data] = [:]
+    @ObservationIgnored private var sources: [String: UploadSource] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var generations: [String: Int] = [:]
     @ObservationIgnored private var counter = 0
@@ -193,28 +195,42 @@ public final class AttachmentUploads {
 
     public func prepared(_ id: String, data: Data, name: String, mime: String) {
         guard drafts.draft(id) != nil else { return }
+        drop(id)
         if drafts.prepared(id, name: name, mime: mime, size: data.count) {
-            bytes[id] = data
+            sources[id] = .data(data)
+            start(id)
+        }
+    }
+
+    public func prepared(_ id: String, file: URL, name: String, mime: String) {
+        guard drafts.draft(id) != nil else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        drop(id)
+        let size: Int = AttachmentUploads.fileSize(file)
+        if drafts.prepared(id, name: name, mime: mime, size: size) {
+            sources[id] = .file(file)
             start(id)
         } else {
-            bytes[id] = nil
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
     public func prepareFailed(_ id: String, error: String) {
         stop(id)
-        bytes[id] = nil
+        drop(id)
         drafts.failed(id, error: error)
     }
 
     public func retry(_ id: String) {
-        guard bytes[id] != nil, drafts.retry(id) else { return }
+        guard sources[id] != nil, drafts.retry(id) else { return }
         start(id)
     }
 
     public func remove(_ id: String) {
         stop(id)
-        bytes[id] = nil
+        drop(id)
         drafts.remove(id)
     }
 
@@ -223,9 +239,21 @@ public final class AttachmentUploads {
         let files = drafts.takeReady(agentId: agentId)
         for id in ids {
             stop(id)
-            bytes[id] = nil
+            drop(id)
         }
         return files
+    }
+
+    public nonisolated static func fileSize(_ file: URL) -> Int {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { return 0 }
+        return (attributes[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    private func drop(_ id: String) {
+        guard let source = sources.removeValue(forKey: id) else { return }
+        if case .file(let url) = source {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private func stop(_ id: String) {
@@ -235,7 +263,7 @@ public final class AttachmentUploads {
 
     private func start(_ id: String) {
         stop(id)
-        guard let draft = drafts.draft(id), let data = bytes[id] else { return }
+        guard let draft = drafts.draft(id), let source = sources[id] else { return }
         guard let socket = socketURL(), let url = FileEndpoint.upload(socket: socket, agentId: draft.agentId, name: draft.name) else {
             drafts.failed(id, error: "No server")
             return
@@ -254,7 +282,13 @@ public final class AttachmentUploads {
         tasks[id] = Task { [weak self] in
             let result: Result<Attachment, Error>
             do {
-                let file = try await uploader.upload(data, to: url, mime: mime, progress: report)
+                let file: Attachment
+                switch source {
+                case .data(let data):
+                    file = try await uploader.upload(data, to: url, mime: mime, progress: report)
+                case .file(let path):
+                    file = try await uploader.upload(file: path, to: url, mime: mime, progress: report)
+                }
                 result = .success(file)
             } catch {
                 result = .failure(error)
@@ -273,7 +307,7 @@ public final class AttachmentUploads {
         tasks[id] = nil
         switch result {
         case .success(let file):
-            bytes[id] = nil
+            drop(id)
             drafts.uploaded(id, file: file)
         case .failure(let error):
             if let failure = error as? UploadFailure {

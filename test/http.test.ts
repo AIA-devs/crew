@@ -8,7 +8,7 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "
 import WebSocket from "ws";
 import { acceptedEncodings, originAllowed } from "../server/http.ts";
 import { RealT3 } from "../server/t3/real.ts";
-import { boot, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, m4a, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 async function get(port: number, path: string, init?: RequestInit): Promise<{ status: number; type: string; text: string }> {
   const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
@@ -287,6 +287,31 @@ describe("HTTP server", () => {
     assert.deepEqual(await big.json(), { ok: false, error: "The file is larger than 25 MB." });
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha`)).status, 405);
     assert.equal(app.store.events("upload-origin-rejected").length, 1);
+  });
+
+  test("POST /api/files takes a recording up to 500 MB, streams it to disk and reads its length; a larger one is refused before its bytes are read", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const memo = Buffer.concat([m4a(3012.5, "", { moovLast: true }), Buffer.alloc(26 * 1024 * 1024)]);
+    const ok = await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha&name=${encodeURIComponent("Новая запись 12.m4a")}`, { method: "POST", body: new Uint8Array(memo), headers: { "content-type": "audio/x-m4a" } });
+    assert.equal(ok.status, 200);
+    const { file } = (await ok.json()) as { file: { id: string } };
+    assert.deepEqual({ ...file, id: "" }, { id: "", name: "Новая запись 12.m4a", mime: "audio/x-m4a", size: memo.length, duration: 3012.5 });
+    assert.equal(statSync(app.files.pathOf(app.files.get(file.id)!)).size, memo.length);
+    assert.deepEqual(readdirSync(join(app.fx.home, "files", file.id)), ["Новая запись 12.m4a"]);
+    const byName = await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha&name=memo.m4a`, { method: "POST", body: new Uint8Array(m4a(61)) });
+    assert.equal(((await byName.json()) as { file: { duration: number } }).file.duration, 61, "a recording without a type is known by its extension");
+    const refused = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, method: "POST", path: "/api/files?agent=alpha&name=long.m4a", headers: { "content-type": "audio/mp4", "content-length": String(500 * 1024 * 1024 + 1) } }, (res) => {
+        let body = "";
+        res.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on("error", reject);
+      req.write(Buffer.alloc(1024));
+    });
+    assert.equal(refused.status, 413);
+    assert.deepEqual(JSON.parse(refused.body), { ok: false, error: "The recording is larger than 500 MB." });
   });
 
   test("GET /files/<id> serves pictures, PDFs and text inline and anything else as a download, never sniffed or scripted", async () => {

@@ -4,32 +4,25 @@ public struct ChatListItem: Hashable, Sendable, Identifiable {
     public var row: AgentRow
     public var projectName: String
     public var unread: Int
-    public var caption: String
-    public var captionTone: AgentStatusLine.Tone
     public var typing: Bool
 
-    public init(row: AgentRow, projectName: String, unread: Int, caption: String, captionTone: AgentStatusLine.Tone, typing: Bool) {
+    public init(row: AgentRow, projectName: String, unread: Int, typing: Bool) {
         self.row = row
         self.projectName = projectName
         self.unread = unread
-        self.caption = caption
-        self.captionTone = captionTone
         self.typing = typing
     }
 
     public var id: String { row.id }
     public var canMarkRead: Bool { unread > 0 }
-    public var captionActivity: ActivityTone? { row.status.activityTone }
 }
 
 public struct ChatListPage: Hashable, Sendable {
-    public var pinned: [ChatListItem]
     public var rows: [ChatListItem]
     public var summary: String
     public var query: String
 
-    public init(pinned: [ChatListItem], rows: [ChatListItem], summary: String, query: String) {
-        self.pinned = pinned
+    public init(rows: [ChatListItem], summary: String, query: String) {
         self.rows = rows
         self.summary = summary
         self.query = query
@@ -57,22 +50,6 @@ public enum ChatListText {
             return agents.isEmpty ? "" : "All quiet"
         }
         return parts.joined(separator: " · ")
-    }
-
-    public static func pinCaption(agent: AgentView, status: AgentStatusLine, inCall: Bool, time: String) -> (text: String, tone: AgentStatusLine.Tone) {
-        if inCall { return (status.text, status.tone) }
-        switch status.tone {
-        case .wait:
-            return (agent.openQuestions > 0 ? AgentStatusLine.questions(agent.openQuestions) : "Needs you", .wait)
-        case .work:
-            return (status.isActivity ? status.text : "Working", .work)
-        case .refresh:
-            return ("Refreshing", .refresh)
-        case .error:
-            return ("Error", .error)
-        case .quiet:
-            return (time, .quiet)
-        }
     }
 
     public static func query(_ text: String) -> String {
@@ -118,32 +95,13 @@ public enum ChatListText {
 }
 
 extension CrewState {
-    public func chatList(query: String = "", now: Date, calendar: Calendar) -> ChatListPage {
+    public func chatList(query: String = "") -> ChatListPage {
         let needle = ChatListText.query(query)
         let items: [ChatListItem] = agentRows().compactMap { row in
             guard let agent = agent(row.id) else { return nil }
-            let time = ChatDay.listTime(row.time, now: now, calendar: calendar)
-            let inCall = activeCall(agentId: row.id) != nil
-            let caption = ChatListText.pinCaption(agent: agent, status: row.status, inCall: inCall, time: time)
-            return ChatListItem(
-                row: row,
-                projectName: agent.projectName,
-                unread: agent.unread,
-                caption: caption.text,
-                captionTone: caption.tone,
-                typing: row.status.isActivity
-            )
+            return ChatListItem(row: row, projectName: agent.projectName, unread: agent.unread, typing: row.status.isActivity)
         }
-        let summary = ChatListText.summary(agents)
-        if !needle.isEmpty {
-            return ChatListPage(pinned: [], rows: items.filter { ChatListText.matches($0, query: needle) }, summary: summary, query: needle)
-        }
-        let top = Set(listSections.pinned.map(\.id))
-        return ChatListPage(
-            pinned: items.filter { top.contains($0.id) },
-            rows: items.filter { !top.contains($0.id) },
-            summary: summary,
-            query: ""
-        )
+        let rows = needle.isEmpty ? items : items.filter { ChatListText.matches($0, query: needle) }
+        return ChatListPage(rows: rows, summary: ChatListText.summary(agents), query: needle)
     }
 }

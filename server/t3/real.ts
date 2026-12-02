@@ -354,9 +354,13 @@ export class RealT3 implements T3 {
     return { dbOk, dbError: dbOk ? null : this.reader.lastError, cliOk: this.cli.lastError === null, cliError: this.cli.lastError, cliErrorAt: this.cli.lastErrorAt };
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.cli.dropWarm();
-    this.reader.close();
+    try {
+      await this.organizer.close();
+    } finally {
+      this.reader.close();
+    }
   }
 }
 

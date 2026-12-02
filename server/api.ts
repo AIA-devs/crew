@@ -4,7 +4,8 @@ import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type ClientState, fresh, type Looker } from "./push/policy.ts";
-import { type Push, pushOffText, tail, TEST_TEXT, type TestPushResult } from "./push/push.ts";
+import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
+import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
@@ -29,6 +30,7 @@ export type ApiDeps = {
   push: Push;
   clients(): ClientState[];
   sleep?: Sleep;
+  schedules?: Scheduler;
 };
 
 type Body = Record<string, unknown>;
@@ -135,7 +137,7 @@ function seconds(ms: number): string {
 
 function outcome(status: number | null, reason: string | null): string {
   if (status === null) return `no response${reason ? ` (${reason})` : ""}`;
-  return `${status}${reason ? ` ${reason}` : status === 200 ? " OK" : ""}`;
+  return `${status}${reason ? ` ${reason}` : status >= 200 && status < 300 ? " OK" : ""}`;
 }
 
 function screen(agentId: string | null): string {
@@ -230,6 +232,32 @@ export class Api {
         const lines = items.map((item) => `a${item.id} · ${item.task ?? "-"} · ${item.text} · since ${deps.agents.stamp(new Date(item.createdAt))}`);
         return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items: items.map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt })) };
       },
+      "later/add": (agentId, body) => {
+        const result = this.scheduler().addReminder(agentId, { at: body.at ? str(body.at) : null, every: body.every ? str(body.every) : null, until: body.until ? str(body.until) : null, task: body.task ? str(body.task) : null, text: str(body.text) });
+        return { text: result.text, id: `r${result.row.id}`, existed: result.existed, nextAt: result.row.nextAt };
+      },
+      "watch/add": (agentId, body) => {
+        const result = this.scheduler().addWatch(agentId, { check: str(body.check), every: body.every ? str(body.every) : null, for: body.for ? str(body.for) : null, task: body.task ? str(body.task) : null, text: str(body.text) });
+        return { text: result.text, id: `w${result.row.id}`, existed: result.existed, until: result.row.untilAt };
+      },
+      "later/list": (agentId) => this.scheduleList(agentId, "reminder"),
+      "watch/list": (agentId) => this.scheduleList(agentId, "watch"),
+      "schedule/cancel": (agentId, body) => {
+        const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((id) => str(id).trim()).filter(Boolean);
+        if (ids.length === 0) throw new UserError("usage: crew later cancel <id> [<id>…] (r12 for a reminder, w3 for a watcher)");
+        const lines: string[] = [];
+        let known = 0;
+        for (const id of ids) {
+          const outcome = this.scheduler().cancel(agentId, id, "agent");
+          if (outcome === "unknown") lines.push(`no reminder or watcher ${id} on your list (crew later list, crew watch list)`);
+          else {
+            known += 1;
+            lines.push(outcome === "done" ? `${id} cancelled` : `${id} was already closed`);
+          }
+        }
+        if (known === 0) throw new UserError(lines.join("\n"), 404);
+        return { text: lines.join("\n") };
+      },
       sleep: (agentId, body) => {
         if (!deps.sleep) throw new UserError("sleep mode is not available", 503);
         if (typeof body.on !== "boolean") throw new UserError("usage: crew sleep on|off");
@@ -237,7 +265,7 @@ export class Api {
         return { text: sleep ? `sleep on since ${deps.agents.stamp(new Date(sleep.since))}` : "sleep off", sleep };
       },
       "sub/send": async (agentId, body) => {
-        const sent = await deps.subs.send(agentId, str(body.id), str(body.text));
+        const sent = await deps.subs.send(agentId, str(body.id), str(body.text), body.force === true);
         return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
       },
       "sub/list": (agentId) => {
@@ -252,13 +280,15 @@ export class Api {
         const shown = deps.subs.show(agentId, str(body.id), Number(body.messages ?? 6));
         return { text: shown.text, id: shown.sub.thread_id };
       },
-      "sub/done": (agentId, body) => {
+      "sub/done": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "done");
-        return { text: `${row.thread_id} marked done${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
+        const worktree = await deps.subs.closeWorktree(row);
+        return { text: [`${row.thread_id} marked done${row.linked ? " (Crew no longer follows it)" : ""}`, ...(worktree ? [worktree] : [])].join("\n"), id: row.thread_id };
       },
-      "sub/stop": (agentId, body) => {
+      "sub/stop": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "stopped");
-        return { text: `${row.thread_id} marked stopped${row.linked ? " (Crew no longer follows it)" : ""}`, id: row.thread_id };
+        const worktree = await deps.subs.closeWorktree(row);
+        return { text: [`${row.thread_id} marked stopped${row.linked ? " (Crew no longer follows it)" : ""}`, ...(worktree ? [worktree] : [])].join("\n"), id: row.thread_id };
       },
       model: (agentId, body) => {
         const slug = deps.agents.setModel(agentId, str(body.model));
@@ -272,6 +302,18 @@ export class Api {
       },
       status: (agentId) => this.status(agentId),
     };
+  }
+
+  private scheduler(): Scheduler {
+    if (!this.deps.schedules) throw new UserError("reminders are not available", 503);
+    return this.deps.schedules;
+  }
+
+  private scheduleList(agentId: string, kind: "reminder" | "watch"): Result {
+    const scheduler = this.scheduler();
+    const rows = orderSchedules(this.deps.store.schedules(agentId)).filter((row) => row.kind === kind);
+    const lines = rows.map((row) => (row.check ? `${scheduler.line(row)}\n    check: ${row.check}` : scheduler.line(row)));
+    return { text: lines.length > 0 ? lines.join("\n") : "(none)", items: rows.map((row) => itemId(row)) };
   }
 
   private startReply(started: StartResult): Result {
@@ -313,6 +355,7 @@ export class Api {
           ? `checkpoint in progress (${row.reset_reason ?? "context size"})`
           : "none pending";
     const agenda = deps.store.agenda(agentId);
+    const schedules = deps.schedules?.lines(agentId) ?? [];
     const sleep = deps.sleep?.state() ?? null;
     const lines = [
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
@@ -325,10 +368,12 @@ export class Api {
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
       `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
+      `Reminders and watchers: ${schedules.length}`,
+      ...schedules.map((line) => `  ${line}`),
       `sleep: ${sleep ? `on since ${deps.agents.stamp(new Date(sleep.since))}` : "off"}`,
       `Context refresh: ${refresh}`,
     ];
-    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), sleep };
+    return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), schedules: orderSchedules(deps.store.schedules(agentId)).map((row) => itemId(row)), sleep };
   }
 
   async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
@@ -400,10 +445,16 @@ export class Api {
       `app ${device.appVersion ?? "-"}`,
       `apns ${device.apnsToken ? tail(device.apnsToken) : "none"}`,
       `voip ${device.voipToken ? tail(device.voipToken) : "none"}`,
+      this.cardText(device),
       `updated ${this.deps.agents.stamp(new Date(device.updatedAt))} (${ago(device.updatedAt, this.deps.clock())})`,
     ];
     if (skipped) parts.push(`no pushes: ${skipped}`);
     return parts.join(" · ");
+  }
+
+  private cardText(device: DeviceRow): string {
+    if (!this.deps.push.liveCards || device.liveActivities === false) return "cards off";
+    return `card ${device.liveActivityToken ? tail(device.liveActivityToken) : "none"}`;
   }
 
   private clientLine(client: ClientState, now: number): string {
@@ -437,8 +488,11 @@ export class Api {
           appVersion: device.appVersion,
           apnsToken: device.apnsToken ? tail(device.apnsToken) : null,
           voipToken: device.voipToken ? tail(device.voipToken) : null,
+          liveActivityToken: device.liveActivityToken ? tail(device.liveActivityToken) : null,
+          liveActivities: device.liveActivities,
           updatedAt: device.updatedAt,
           pushes: this.deps.push.skipReason(device) === null,
+          cards: this.deps.push.cardsOn && this.deps.push.cardSkipReason(device) === null,
         })),
         clients: clients.map((client) => ({
           kind: client.kind,
@@ -457,14 +511,35 @@ export class Api {
     return `${head} · ${outcome(result.status, result.reason)}${result.tokenCleared ? " · token cleared" : ""}`;
   }
 
+  private testCardLine(result: TestCardResult): string {
+    const head = `${shortId(result.deviceId)} · ${result.env} · card ${result.token ? tail(result.token) : "none"}`;
+    if (result.skipped) return `${head} · skipped: ${result.skipped}`;
+    if (result.noChannel) return `${head} · no card channel: ${outcome(result.status, result.reason)}`;
+    return `${head} · ${outcome(result.status, result.reason)}${result.tokenCleared ? " · token cleared" : ""}`;
+  }
+
+  private async pushTestCard(text: string): Promise<Result> {
+    const results = await this.deps.push.sendTestCard(text);
+    if (!results.some((result) => !result.skipped)) {
+      const why = results.length === 0 ? "no devices registered yet: open Crew on the iPhone" : `no device can show a card: ${results.map((result) => `${shortId(result.deviceId)} ${result.skipped}`).join("; ")}`;
+      throw new UserError(why, 409);
+    }
+    return {
+      text: results.map((result) => this.testCardLine(result)).join("\n"),
+      results: results.map((result) => ({ ...result, token: result.token ? tail(result.token) : null })),
+    };
+  }
+
   pushTest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return this.tokenOnly(req, res, async (body) => {
       const push = this.deps.push;
       if (!push.enabled) throw new UserError(pushOffText(push.status), 409);
       const problem = push.keyProblem();
       if (problem) throw new UserError(`push is on, but ${problem}`, 409);
-      const text = str(body.text).trim() || TEST_TEXT;
+      const card = body.card === true;
+      const text = str(body.text).trim() || (card ? TEST_CARD_TEXT : TEST_TEXT);
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
+      if (card) return this.pushTestCard(text);
       const results = await push.sendTest(text);
       if (!results.some((result) => !result.skipped)) {
         const why = results.length === 0 ? "no devices registered yet: open Crew on the iPhone" : `no device can get a push: ${results.map((result) => `${shortId(result.deviceId)} ${result.skipped}`).join("; ")}`;
@@ -485,7 +560,10 @@ export class Api {
       case "push": {
         const status = typeof detail.status === "number" ? detail.status : null;
         const reason = typeof detail.reason === "string" ? detail.reason : null;
-        return `${head} · ${agent} · ${str(detail.purpose) || "-"} · ${outcome(status, reason)} · ${shortId(str(detail.device))} ${str(detail.env)}${detail.tokenCleared ? " · token cleared" : ""}`;
+        const what = [str(detail.purpose) || "-", str(detail.action)].filter(Boolean).join(" ");
+        const where = detail.device ? `${shortId(str(detail.device))} ${str(detail.env)}` : str(detail.env);
+        const extra = [detail.channel ? `channel ${str(detail.channel)}` : "", detail.alert === true ? "with alert" : "", detail.tokenCleared ? "token cleared" : ""].filter(Boolean);
+        return [`${head} · ${agent} · ${what} · ${outcome(status, reason)} · ${where}`, ...extra].join(" · ");
       }
       case "push-suppressed": {
         const by = Array.isArray(detail.by) ? (detail.by as Looker[]) : [];

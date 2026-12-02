@@ -10,6 +10,7 @@ import { activityLine } from "./supervisor.ts";
 import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
 import { isTerminal, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
+import type { CloseWorktree } from "./worktrees.ts";
 
 const CYRILLIC: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
@@ -111,6 +112,8 @@ export type SubsDeps = {
   clock?(): Date;
   bg?: { model: string; effort: string };
   provider?: string;
+  sendMaxTokens?: number;
+  closeWorktree?: CloseWorktree;
 };
 
 function cut(text: string, max: number): string {
@@ -216,6 +219,7 @@ export class Subagents {
         state: "queued",
         task: prepared.task,
         bg: prepared.background ? 1 : 0,
+        base: prepared.base,
       });
       this.deps.store.enqueueSub(agentId, placeholder, "start", prepared as unknown as Record<string, unknown>);
     });
@@ -330,11 +334,13 @@ export class Subagents {
     throw new UserError(`no sub-agent ${key} (see crew sub list)`, 404);
   }
 
-  async send(agentId: string, id: string, text: string): Promise<SendOutcome> {
+  async send(agentId: string, id: string, text: string, force = false): Promise<SendOutcome> {
     const sub = this.resolve(agentId, id);
     if (sub.linked) throw new UserError(`${sub.thread_id} is a linked thread: Crew only follows it and never writes to it. Reach it through whoever started it.`, 409);
     const message = (text ?? "").trim();
     if (!message) throw new UserError("the message is empty");
+    if (sub.worktree_removed_at) throw new UserError(`${sub.thread_id} «${sub.title}» is closed and its worktree was removed, so it cannot work again. Start a fresh sub-agent with crew sub start. Nothing was sent.`, 409);
+    if (!force && sub.state !== "queued") this.refuseHuge(agentId, sub);
     if (sub.state === "queued") {
       this.deps.store.enqueueSub(agentId, sub.thread_id, "send", { text: message });
       this.deps.store.addEvent("subagent-send-queued", agentId, { threadId: sub.thread_id });
@@ -343,6 +349,62 @@ export class Subagents {
     }
     const runId = await this.deliverNow(agentId, sub, message);
     return { threadId: sub.thread_id, runId, delivery: "delivered" };
+  }
+
+  private refuseHuge(agentId: string, sub: SubRow): void {
+    const max = this.deps.sendMaxTokens ?? 0;
+    if (max <= 0) return;
+    let used: number | null = null;
+    try {
+      used = this.deps.t3.contextTokens(sub.thread_id)?.used ?? null;
+    } catch {
+      return;
+    }
+    if (used === null || used <= max) return;
+    this.deps.store.addEvent("subagent-send-refused", agentId, { threadId: sub.thread_id, tokens: used, max });
+    const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+    throw new UserError(
+      [
+        `Not sent: ${sub.thread_id} «${sub.title}» holds ${k(used)} tokens of context (over ${k(max)}). Every request there re-reads all of it, so new work in it is slow and costly.`,
+        `For a new task start a fresh sub-agent: crew sub start --title "<title>" --task ${sub.task ?? "<slug>"} with a brief that carries what it needs (the task file and crew sub show ${sub.thread_id} have the history).`,
+        `If this message continues its current work (an answer it waits for, a correction), send it again with --force: crew sub send --force ${sub.thread_id} …`,
+      ].join("\n"),
+      409,
+    );
+  }
+
+  async closeWorktree(sub: SubRow): Promise<string | null> {
+    const closer = this.deps.closeWorktree;
+    if (!closer || sub.linked || sub.worktree_removed_at || (sub.state !== "done" && sub.state !== "stopped")) return null;
+    let path: string | null = null;
+    let running = false;
+    try {
+      path = this.deps.t3.thread(sub.thread_id)?.worktreePath ?? null;
+      const latest = path ? this.deps.t3.latestRun(sub.thread_id) : null;
+      running = latest !== null && !isTerminal(latest.status);
+    } catch (error) {
+      return `worktree kept: T3 could not be read (${errorText(error)}); run crew sub ${sub.state === "done" ? "done" : "stop"} ${sub.thread_id} again later to remove it`;
+    }
+    if (!path) return null;
+    const agentId = sub.agent_id;
+    const again = `crew sub ${sub.state === "done" ? "done" : "stop"} ${sub.thread_id}`;
+    if (running) {
+      this.deps.store.addEvent("worktree-kept", agentId, { threadId: sub.thread_id, path, reason: "still running" });
+      return `worktree kept: ${path}: its thread is still running in T3. Run ${again} again once it has stopped.`;
+    }
+    const bases: string[] = [];
+    if (sub.base) bases.push(sub.base);
+    try {
+      bases.push(await this.deps.gitHead(sub.project_root));
+    } catch {}
+    const outcome = await closer({ projectRoot: sub.project_root, path, bases }).catch((error: unknown): { removed: false; reason: string } => ({ removed: false, reason: errorText(error) }));
+    if (outcome.removed) {
+      this.deps.store.updateSub(sub.thread_id, { worktree_removed_at: new Date(this.now()).toISOString() });
+      this.deps.store.addEvent("worktree-removed", agentId, { threadId: sub.thread_id, path, branch: sub.branch });
+      return `worktree removed: ${path}${sub.branch ? ` (branch ${sub.branch} kept)` : ""}`;
+    }
+    this.deps.store.addEvent("worktree-kept", agentId, { threadId: sub.thread_id, path, reason: outcome.reason });
+    return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge or drop that work first if it is not needed, then run ${again} again to remove it.`;
   }
 
   private async deliverNow(agentId: string, sub: SubRow, message: string): Promise<string> {

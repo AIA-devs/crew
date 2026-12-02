@@ -280,9 +280,25 @@ struct ChatComposer: View {
                 onToast(ChatComposer.limitText)
                 return
             }
-            if size > AttachmentLimits.maxFileBytes {
+            if size > AttachmentLimits.maxBytes(mime: mime, name: name) {
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                uploads.prepareFailed(id, error: "Larger than 25 MB")
+                uploads.prepareFailed(id, error: AttachmentLimits.tooLargeText(mime: mime, name: name))
+                continue
+            }
+            if AttachmentLimits.uploadsFromDisk(mime: mime, name: name, size: size) {
+                Task { @MainActor in
+                    let staged: URL? = await Task.detached(priority: .userInitiated) { () -> URL? in
+                        defer {
+                            if scoped { url.stopAccessingSecurityScopedResource() }
+                        }
+                        return AttachmentStaging.copy(url, name: name)
+                    }.value
+                    guard let staged else {
+                        uploads.prepareFailed(id, error: "Couldn’t read the file")
+                        return
+                    }
+                    uploads.prepared(id, file: staged, name: name, mime: mime)
+                }
                 continue
             }
             Task { @MainActor in

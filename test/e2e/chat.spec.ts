@@ -583,8 +583,105 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
 });
 
+test("his messages and answered cards carry ticks: ✓ once Crew has them, ✓✓ grey once in the agent's thread, ✓✓ accent once the agent started on them", async ({ page, request }) => {
+  await open(page, "#/heartbit");
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Покажи экраны онбординга");
+  await input.press("Enter");
+  const mine = page.locator(".row-me[data-message]").filter({ hasText: "Покажи экраны онбординга" });
+  const older = page.locator(".row-me[data-message]").filter({ hasText: "Как дела с онбордингом?" });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "sent");
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "sent");
+  await expect(page.locator(".row-agent .tick")).toHaveCount(0);
+  expect(await mine.locator(".bubble").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(45);
+  const id = Number(await mine.getAttribute("data-message"));
+  const olderId = Number(await older.getAttribute("data-message"));
+
+  await request.post("/__mock/agent", { data: { id: "heartbit", deliveredUpTo: id } });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await request.post("/__mock/agent", { data: { id: "heartbit", readUpTo: olderId } });
+  await expect(older.locator(".tick")).toHaveAttribute("data-tick", "read");
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "delivered");
+  await request.post("/__mock/agent", { data: { id: "heartbit", readUpTo: id } });
+  await expect(mine.locator(".tick")).toHaveAttribute("data-tick", "read");
+  await expect(mine.locator(".tick")).toHaveAccessibleName("Read");
+  await shot(page, "desktop-light-ticks");
+
+  await open(page, "#/rvn");
+  const card = page.locator('[data-question="q2"]');
+  await card.getByRole("button", { name: /^Yes — / }).click();
+  await expect(card.locator(".qcard-answer")).toContainText("You answered Yes");
+  await expect(card.locator(".qcard-answer .tick")).toHaveAttribute("data-tick", "sent");
+  const cardId = Number(await page.locator(".row-card[data-message]").filter({ has: card }).getAttribute("data-message"));
+  await request.post("/__mock/agent", { data: { id: "rvn", deliveredUpTo: cardId, readUpTo: cardId } });
+  await expect(card.locator(".qcard-answer .tick")).toHaveAttribute("data-tick", "read");
+  await request.post("/__mock/message", {
+    data: { agentId: "rvn", kind: "question", body: { questionId: "q-chat", task: "Отчёты", context: "", question: "Закрыть задачу?", recommendation: "Да", ifNoAnswer: "", status: "answered", answer: "Закрыто в чате", answeredAt: new Date().toISOString(), closedBy: "chat" } }
+  });
+  await expect(page.locator('[data-question="q-chat"] .qcard-answer')).toBeVisible();
+  await expect(page.locator('[data-question="q-chat"] .tick')).toHaveCount(0);
+});
+
+test("a recording over 25 MB attaches and goes with the message; its chip shows the length, «Transcribing…», then a link to the transcript, or why there is none", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await open(page, "#/heartbit");
+  const memo = Buffer.alloc(26 * 1024 * 1024, 1);
+  await pick(page, [{ name: "Новая запись 12.m4a", mimeType: "audio/x-m4a", buffer: memo }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1, { timeout: 30_000 });
+  expect((await uploads(request)).map(({ name, mime, size }) => [name, mime, size])).toEqual([["Новая запись 12.m4a", "audio/x-m4a", memo.length]]);
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill("Разбери запись");
+  await input.press("Enter");
+  const frame = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Разбери запись" });
+  expect((frame.attachments as string[]).length).toBe(1);
+  const sentChip = page.locator(".row-me .bubble").last().locator(".att-audio");
+  await expect(sentChip).toHaveAttribute("data-transcript", "pending");
+  const chip = page.locator(`.att-audio[data-attachment="${await sentChip.getAttribute("data-attachment")}"]`);
+  await expect(chip.locator(".att-file-size")).toHaveText("47 min · 26 MB");
+  await expect(chip.locator(".att-transcript")).toHaveText("Transcribing…");
+  await expect(chip.locator(".att-file-name")).toHaveAttribute("href", /^\/files\/f[0-9a-f]{20}$/);
+  await shot(page, "desktop-light-recording-transcribing");
+  await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "done", words: 8912, text: "# Transcript of Новая запись 12.m4a\n\n[00:00] Speaker 1: Привет, это планёрка.\n" } });
+  const link = chip.locator(".att-transcript.is-done");
+  await expect(link).toHaveText("Transcript · 8,912 words");
+  const href = (await link.getAttribute("href"))!;
+  expect(href).toMatch(/^\/files\/f[0-9a-f]{20}$/);
+  expect(await (await request.get(href)).text()).toContain("[00:00] Speaker 1: Привет, это планёрка.");
+  await expect(chip).toHaveAttribute("data-transcript", "done");
+  await shot(page, "desktop-light-recording-transcript");
+
+  await pick(page, [{ name: "broken.m4a", mimeType: "audio/mp4", buffer: Buffer.from("not audio") }]);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+  await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "failed", error: "ElevenLabs refused the key, or its credits ran out." } });
+  const failed = page.locator(".row-me .bubble").last().locator(".att-audio");
+  await expect(failed).toHaveAttribute("data-transcript", "failed");
+  await expect(failed.locator(".att-transcript")).toHaveText("ElevenLabs refused the key, or its credits ran out.");
+  await expect(chip.locator(".att-transcript.is-done")).toBeVisible();
+});
+
 test.describe("on a touch phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("in the dark, a recording shows its length and then its transcript link", async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page);
+    await page.locator('[data-agent="heartbit"]').click();
+    await pick(page, [{ name: "Планёрка в понедельник с командой.m4a", mimeType: "audio/x-m4a", buffer: Buffer.alloc(2048, 1) }]);
+    await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expectFrame(request, { t: "send", agentId: "heartbit", text: "" });
+    const chip = page.locator(".row-me .bubble").last().locator(".att-audio");
+    await expect(chip.locator(".att-transcript")).toHaveText("Transcribing…");
+    await shot(page, "phone-dark-recording-transcribing");
+    await request.post("/__mock/transcript", { data: { agentId: "heartbit", state: "done", words: 1204 } });
+    await expect(chip.locator(".att-transcript")).toHaveText("Transcript · 1,204 words");
+    const box = (await chip.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await shot(page, "phone-dark-recording-transcript");
+  });
 
   test("in the dark, a chat opens at its unread line and a picture attaches and shows in the chat", async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: "dark" });
@@ -604,6 +701,7 @@ test.describe("on a touch phone", () => {
     const image = page.locator(".row-me .bubble").last().locator(".att-img");
     await expect(image).toBeVisible();
     await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1200);
+    await expect(page.locator(".row-me .bubble").last().locator(".tick.is-over")).toHaveAttribute("data-tick", "sent");
     await shot(page, "phone-dark-attachments-sent");
   });
 

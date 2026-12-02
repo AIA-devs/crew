@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
+import { CUE_ACCEPT_WINDOW_MS, CUE_NOTES, CUE_TICK_AFTER_MS, CUE_TICK_EVERY_MS, ThinkingCues } from "../web/src/audio/cues.ts";
 import { Downsampler } from "../web/src/audio/downsampler.ts";
 import { EnergyDetector, frameDb } from "../web/src/audio/energy.ts";
 import { FramePace, NORMAL, PACE_WINDOW, SpeechPipeline, WHILE_PLAYING, type SpeechScore, type SpeechStream } from "../web/src/audio/pipeline.ts";
@@ -297,6 +298,22 @@ describe("call audio pipeline", () => {
     assert.deepEqual([seen.maybe, seen.starts, seen.gone, seen.utterances.length], [2, 1, 1, 1]);
   });
 
+  test("the pipeline tells whether he is in the middle of confirmed speech, from the speech start until the utterance or a misfire", async () => {
+    const { pipeline, feed } = setup();
+    await feed(20, "quiet");
+    await feed(3, "speech");
+    assert.equal(pipeline.inSpeech, false, "not before the speech is confirmed");
+    await feed(20, "speech");
+    assert.equal(pipeline.inSpeech, true);
+    await feed(10, "quiet");
+    assert.equal(pipeline.inSpeech, true, "a short pause inside his phrase still counts as speaking");
+    await feed(40, "quiet");
+    assert.equal(pipeline.inSpeech, false, "over once the utterance is cut");
+    await feed(20, "speech");
+    pipeline.reset();
+    assert.equal(pipeline.inSpeech, false, "a reset (mute) ends it too");
+  });
+
   test("while he speaks the frames of the utterance stream out once, in order, from the speech start; together they are the utterance", async () => {
     const { seen, feed } = setup();
     await feed(20, "quiet");
@@ -530,5 +547,49 @@ describe("call audio speech rate", () => {
     const left = voiced(1, 44_100);
     const [a, b] = stretchChannels([left, left.slice()], 44_100, 1.5);
     assert.deepEqual(a, b);
+  });
+});
+
+describe("call thinking cues", () => {
+  test("a soft cue says his phrase was taken when the call turns to thinking right after it was sent, and only then", () => {
+    const cues = new ThinkingCues();
+    assert.deepEqual(cues.phaseChanged("listening", 0), []);
+    cues.utteranceSent(1000);
+    assert.deepEqual(cues.phaseChanged("thinking", 1300), ["accept"]);
+    assert.deepEqual(cues.phaseChanged("thinking", 1400), [], "no second cue while it stays thinking");
+    assert.deepEqual(cues.phaseChanged("speaking", 4000), []);
+    assert.deepEqual(cues.phaseChanged("thinking", 6000), [], "thinking again after the agent spoke is not a new phrase of his");
+    cues.utteranceSent(10_000);
+    assert.deepEqual(cues.phaseChanged("listening", 10_100), []);
+    assert.deepEqual(cues.phaseChanged("thinking", 10_000 + CUE_ACCEPT_WINDOW_MS + 1), [], "too long after it was sent to belong to it");
+  });
+
+  test("while the agent thinks for long a quiet tick comes every 2 s from 3 s on, and stops when anything is heard or the phase changes", () => {
+    const cues = new ThinkingCues();
+    cues.utteranceSent(0);
+    cues.phaseChanged("thinking", 100);
+    assert.deepEqual(cues.poll(100 + CUE_TICK_AFTER_MS - 1, false), []);
+    assert.deepEqual(cues.poll(100 + CUE_TICK_AFTER_MS, false), ["tick"]);
+    assert.deepEqual(cues.poll(100 + CUE_TICK_AFTER_MS + CUE_TICK_EVERY_MS - 1, false), []);
+    assert.deepEqual(cues.poll(100 + CUE_TICK_AFTER_MS + CUE_TICK_EVERY_MS, false), ["tick"]);
+    assert.deepEqual(cues.poll(10_000, true), [], "nothing over the agent's voice or his speech");
+    assert.deepEqual(cues.poll(10_000 + CUE_TICK_AFTER_MS - 1, false), [], "and the wait starts again after it");
+    assert.deepEqual(cues.poll(10_000 + CUE_TICK_AFTER_MS, false), ["tick"]);
+    cues.quiet(20_000);
+    assert.deepEqual(cues.poll(20_000 + CUE_TICK_AFTER_MS - 1, false), []);
+    cues.phaseChanged("speaking", 21_000);
+    assert.deepEqual(cues.poll(60_000, false), [], "no tick once the agent speaks");
+    cues.phaseChanged("thinking", 61_000);
+    cues.reset();
+    assert.deepEqual(cues.poll(90_000, false), [], "nothing after the call");
+  });
+
+  test("the cues are short and quiet next to the agent's voice", () => {
+    for (const notes of Object.values(CUE_NOTES)) {
+      for (const note of notes) {
+        assert.ok(note.level <= 0.06, `${note.hz} Hz at ${note.level}`);
+        assert.ok(note.at + note.seconds <= 0.25);
+      }
+    }
   });
 });

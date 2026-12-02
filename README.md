@@ -12,7 +12,7 @@ The technical contract is `docs/ARCHITECTURE.md`; the product intent is `SPEC.md
 - Node.js 22.18 or newer (`node --version`), git.
 - T3 Code installed for that user and running as its background service (`t3 up`), with Claude signed in. Crew reads T3's database (`~/.t3/userdata/statev2.sqlite`, read-only) and drives T3 through its `t3` command.
 - Tailscale on the server and on every device you use Crew from, with MagicDNS and HTTPS certificates turned on for the tailnet (Tailscale admin console → DNS). Crew has no login of its own: Tailscale is the lock.
-- For voice messages and calls: an ElevenLabs API key with text-to-speech and speech-to-text. Text chat works without it.
+- For voice messages, calls and recordings you send into a chat: an ElevenLabs API key with text-to-speech and speech-to-text. Text chat works without it. A recording you attach (an audio file up to 500 MB, such as an iPhone Voice Memo) is transcribed for the agent; that costs about 2 200 ElevenLabs credits per hour of audio.
 - For the iPhone app: an invitation to the TestFlight build (or your own Apple developer account to build it yourself, see "iPhone app").
 
 ## 1. Get the code and build the web app
@@ -45,7 +45,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_HOME` | Crew's data: the chat database, the agents' memory, the CLI token, the audio cache. Back it up. | `~/crew` |
 | `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
-| `CREW_FILE_ROOTS` | Comma-separated folders inside which a file path in an agent's message opens in the apps. Keys, tokens, `.env` files, `~/.ssh` and other hidden folders never open (`docs/ARCHITECTURE.md`, section 13.4). `off` turns it off. | your home folder, `/tmp`, `CREW_HOME` and every agent's project folder |
+| `CREW_FILE_ROOTS` | Comma-separated folders inside which a file path in an agent's message opens in the apps. Keys, tokens, `.env` files, `~/.ssh` and other hidden folders never open (`docs/ARCHITECTURE.md`, section 13.5). `off` turns it off. | your home folder, `/tmp`, `CREW_HOME` and every agent's project folder |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
@@ -77,7 +77,7 @@ One entry per super agent:
 - `name`: shown in the apps.
 - `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
 - `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew.
-- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder.
+- `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder. When a sub-agent is closed (`crew sub done` or `stop`), Crew removes its worktree if it is clean and merged into its base branch, and keeps it otherwise.
 - Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder) and `linkLaunched` (follow threads other threads launch in that project). See `docs/ARCHITECTURE.md`, section 3.
 
 Crew reads the file only at start: restart Crew after a change. Without the file Crew refuses to start and says where it looked.
@@ -92,7 +92,7 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
 
 - T3 runs as the same user, as its background service (`t3 up`, `t3 status`).
 - Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). After `t3 update`, restart Crew so it uses the new version.
-- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. In T3's `~/.t3/userdata/settings.json` it looks like this:
+- Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. The same settings turn off Claude Code's own auto memory for super agents: they keep their memory in Crew's folder only. In T3's `~/.t3/userdata/settings.json` it looks like this:
 
   ```json
   "providerInstances": { "claudeCrew": { "driver": "claudeAgent", "displayName": "Claude · Crew", "config": { "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } } }
@@ -164,7 +164,7 @@ crew devices
 The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aiadevs.crew` (Crew's default `CREW_IOS_BUNDLE_ID`). Apple delivers pushes for an app only with a key of the team that signs it. So there are two ways to run it:
 
 - **Without push.** Leave the `CREW_APNS_*` settings empty. The app works while it is open: chats, voice messages, calls you start. No notifications, no badge, and an agent's call does not ring while the app is closed.
-- **With push.** The publisher of the TestFlight build creates an APNs key for you in their Apple developer account (Certificates, IDs & Profiles → Keys → +, Apple Push Notifications service) and gives you the `AuthKey_<KeyID>.p8` file, the Key ID and the Team ID; they can revoke that key at any time. Then, on the server:
+- **With push.** The publisher of the TestFlight build creates an APNs key for you in their Apple developer account (Certificates, IDs & Profiles → Keys → +, Apple Push Notifications service) and gives you the `AuthKey_<KeyID>.p8` file, the Key ID and the Team ID; they can revoke that key at any time. A Topic Specific key for the bundle id, Production environment, is enough for a TestFlight build. Andrei's side of inviting a tester and handing over such a key (Russian): `docs/IPHONE-GUIDE-RU.md`, section 4. Then, on the server:
 
   ```sh
   node --no-warnings scripts/install-apple-key.ts apns <KeyID> <path to the .p8 file>
@@ -178,7 +178,7 @@ The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aia
   CREW_APNS_TEAM_ID=<TeamID>
   ```
 
-  Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer.
+  Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer. Open questions then also show on the locked iPhone as one card with answer buttons (a Live Activity); that needs Broadcast turned on for Push Notifications on the App ID that signs the app (Certificates, IDs & Profiles → Identifiers), and until it is, questions arrive as ordinary notifications. `CREW_LIVE_CARDS=off` keeps them notifications.
 
 Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
 

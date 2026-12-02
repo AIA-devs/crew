@@ -3,11 +3,13 @@ import { calls } from "../callSession.ts";
 import type { Outgoing } from "../client.ts";
 import { Markdown } from "../markdown.tsx";
 import { clock } from "../time.ts";
+import { outgoingTick, type Tick as TickState } from "../ticks.ts";
 import type { Message, QuestionBody } from "../types.ts";
 import { cls, isYesAnswer, plainText, prefersReducedMotion, truncate } from "../util.ts";
 import { recorder, useRecorder } from "../voiceRecorder.ts";
 import { LevelBars, RecTimer } from "./Composer.tsx";
 import { ArrowUpIcon, CheckIcon, ClockIcon, CloseIcon, MicIcon } from "./icons.tsx";
+import { Tick } from "./Tick.tsx";
 
 function chosen(value: string): string {
   return value.trim().toLowerCase() === "yes" ? "Yes" : value.trim();
@@ -35,6 +37,7 @@ export function QuestionCard({
   message,
   agentName,
   pending,
+  tick,
   online,
   onAnswer,
   onVoice,
@@ -43,6 +46,7 @@ export function QuestionCard({
   message: Message;
   agentName: string;
   pending: Outgoing | undefined;
+  tick: TickState | null;
   online: boolean;
   onAnswer: (value: string) => void;
   onVoice: (data: ArrayBuffer, mime: string) => void;
@@ -62,7 +66,7 @@ export function QuestionCard({
   const busy = !!pending && !pending.failed && !answered;
   const [choice, setChoice] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
-  const lastSending = useRef<string | null>(null);
+  const lastSending = useRef<{ text: string; tick: TickState } | null>(null);
   const options = (b.options ?? []).filter((o) => typeof o === "string" && o.trim() && !(b.recommendation && duplicatesYes(o, b.recommendation)));
   const questionText = truncate(plainText(b.question ?? ""), 120);
   const [view, setView] = useState<View>(answered ? "answered" : "open");
@@ -151,7 +155,7 @@ export function QuestionCard({
   const note = yesAnswer && b.recommendation ? plainText(b.recommendation) : "";
   const hasText = text.trim().length > 0;
   const locked = busy || !!mine || view !== "open" || answered;
-  const sendingNow = busy && pending && (pending.kind === "voice" || !online || slow) ? pendingText(pending, online) : null;
+  const sendingNow = busy && pending && (pending.kind === "voice" || !online || slow) ? { text: pendingText(pending, online), tick: outgoingTick(pending) } : null;
   if (sendingNow) lastSending.current = sendingNow;
   else if (!answered) lastSending.current = null;
   const sending = sendingNow ?? (answered && view !== "answered" ? lastSending.current : null);
@@ -243,7 +247,12 @@ export function QuestionCard({
                 </span>
               </form>
             )}
-            {sending && <p className="qcard-sending">{sending}</p>}
+            {sending && (
+              <p className="qcard-sending">
+                <Tick state={sending.tick} />
+                {sending.text}
+              </p>
+            )}
             {failed && pending && (
               <p className="qcard-failed" role="alert">
                 {pending.kind === "voice" ? "The voice answer wasn’t delivered" : `Answer “${truncate(chosen(pending.text), 60)}” wasn’t delivered`}
@@ -279,6 +288,7 @@ export function QuestionCard({
                   {clock(b.answeredAt)}
                 </time>
               )}
+              {tick && <Tick state={tick} />}
             </div>
             {note && <p className="qans-note">{note}</p>}
           </div>

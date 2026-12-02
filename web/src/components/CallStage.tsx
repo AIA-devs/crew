@@ -4,6 +4,7 @@ import { calls, type Session } from "../callSession.ts";
 import { duration, parseTime } from "../time.ts";
 import type { ActivityKind, CallView, Phase } from "../types.ts";
 import { useNow } from "../useNow.ts";
+import { runFigureMotion } from "../figureMotion.ts";
 import { cls, prefersReducedMotion } from "../util.ts";
 import { ACTIVITY_LABEL, ActivityIcon, useSwap } from "./Activity.tsx";
 import { Avatar, type AvatarState } from "./Avatar.tsx";
@@ -142,43 +143,24 @@ function useLevels(root: RefObject<HTMLElement | null>, active: boolean, speakin
       return;
     }
     let mic = 0;
-    let micShown = 0;
-    let amp = 0;
-    let heard = false;
-    let last = performance.now();
-    let raf = 0;
     const off = calls.subscribeLevel((level) => {
-      mic = Math.max(0, Math.min(1, level));
+      mic = level;
     });
-    const tick = (t: number) => {
-      const dt = Math.min(64, t - last);
-      last = t;
-      micShown += (mic - micShown) * (1 - Math.exp(-dt / 80));
-      let target = 0;
-      if (speakingRef.current) {
+    const stop = runFigureMotion(el, () => {
+      const speaking = speakingRef.current;
+      let playback = 0;
+      if (speaking) {
         try {
-          target = playbackLevel();
+          playback = playbackLevel();
         } catch {
-          target = 0;
+          playback = 0;
         }
-        if (target > 0.02) heard = true;
-      } else heard = false;
-      amp += (target - amp) * (1 - Math.exp(-dt / (target > amp ? 32 : 105)));
-      el.style.setProperty("--level", micShown.toFixed(3));
-      el.style.setProperty("--amp", amp.toFixed(3));
-      const live = speakingRef.current && heard;
-      if ((el.dataset.amp === "live") !== live) el.dataset.amp = live ? "live" : "";
-      const figure = el.querySelector(".call-avatar > svg");
-      if (figure && figure.hasAttribute("data-live") !== live) {
-        if (live) figure.setAttribute("data-live", "");
-        else figure.removeAttribute("data-live");
       }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+      return { mic, playback, speaking };
+    });
     return () => {
       off();
-      cancelAnimationFrame(raf);
+      stop();
     };
   }, [active, root]);
 }

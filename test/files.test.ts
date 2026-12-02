@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { attachmentLabel, nativeImages, normalizeMime, safeName, sniffImage } from "../server/files.ts";
-import { makeApp, png, type TestApp } from "./helpers.ts";
+import { attachmentLabel, audioDuration, isAudio, nativeImages, normalizeMime, safeName, sniffImage } from "../server/files.ts";
+import { m4a, makeApp, png, type TestApp } from "./helpers.ts";
+
+function wav(seconds: number): Buffer {
+  const rate = 16_000;
+  const data = Buffer.alloc(seconds * rate * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0, "latin1");
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write("WAVEfmt ", 8, "latin1");
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36, "latin1");
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
 
 function jpeg(width: number, height: number, orientation: number | null): Buffer {
   const parts: Buffer[] = [Buffer.from([0xff, 0xd8])];
@@ -68,6 +88,31 @@ describe("file helpers", () => {
     assert.equal(normalizeMime(null, "blob"), "application/octet-stream");
   });
 
+  test("recordings are known by their type or extension; their length comes from the M4A or WAV header wherever the index sits", () => {
+    assert.equal(isAudio("audio/x-m4a", "x"), true);
+    assert.equal(isAudio("", "Новая запись.M4A"), true);
+    assert.equal(isAudio("application/octet-stream", "talk.mp3"), true);
+    assert.equal(isAudio("video/mp4", "clip.mp4"), false);
+    assert.equal(isAudio(null, "notes.txt"), false);
+    assert.equal(normalizeMime("", "memo.m4a"), "audio/mp4");
+    const dir = mkdtempSync(join(tmpdir(), "crew-audio-"));
+    try {
+      const write = (name: string, bytes: Buffer) => {
+        const path = join(dir, name);
+        writeFileSync(path, bytes);
+        return path;
+      };
+      assert.equal(audioDuration(write("a.m4a", m4a(2832.25))), 2832.25);
+      assert.equal(audioDuration(write("b.m4a", m4a(61, "речь", { moovLast: true }))), 61);
+      assert.equal(audioDuration(write("c.wav", wav(2))), 2);
+      assert.equal(audioDuration(write("d.mp3", Buffer.from("ID3 not parsed"))), null);
+      assert.equal(audioDuration(write("e.m4a", m4a(10).subarray(0, 30))), null);
+      assert.equal(audioDuration(join(dir, "missing.m4a")), null);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("labels and the images T3 can take directly", () => {
     assert.equal(attachmentLabel([{ name: "a.png", mime: "image/png" }]), "Image");
     assert.equal(attachmentLabel([{ name: "a.png", mime: "image/png" }, { name: "b.jpg", mime: "image/jpeg" }]), "2 images");
@@ -112,6 +157,20 @@ describe("file store", () => {
     assert.equal(app.files.get(shot.id), null);
     assert.equal(app.files.get(used.id)?.messageId, 1);
     assert.equal(app.files.get("../etc"), null);
+    const partial = (id: string, ageMs: number) => {
+      mkdirSync(join(app.fx.home, "files", id), { recursive: true });
+      const part = join(app.fx.home, "files", id, ".upload");
+      writeFileSync(part, "half a recording");
+      const at = new Date(app.clock.now().getTime() - ageMs);
+      utimesSync(part, at, at);
+      return join(app.fx.home, "files", id);
+    };
+    const cut = partial("f00000000000000000001", 2 * 24 * 3600_000);
+    const running = partial("f00000000000000000002", 60_000);
+    assert.equal(app.files.prune(), 1, "an upload cut off by a restart is removed after a day");
+    assert.equal(existsSync(cut), false);
+    assert.equal(existsSync(running), true);
+    assert.equal(existsSync(app.files.pathOf(used)), true);
   });
 
   test("claim takes the agent's own uploads only, at most ten", () => {

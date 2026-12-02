@@ -248,6 +248,30 @@ describe("run handling", () => {
     assert.equal(app.store.events("checkpoint").length, 0);
   });
 
+  test("a call stops waiting for the new context once it turns to his words, so the greeting never comes after its answer", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.agents.dropContext("alpha", "already dropped before the call");
+    const call = app.stub.start("alpha");
+    let settled = false;
+    const prepared = app.agents.prepareCall("alpha", call.id, 5_000).then((result) => {
+      settled = true;
+      return result;
+    });
+    for (let waited = 0; app.store.agent("alpha")!.current_thread_id === alpha && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
+    const words = app.agents.sendToAgent("alpha", "[Andrei · call]\nАлло", "andrei-call", { callId: call.id });
+    app.fake.reply(fresh, "(silent)");
+    await app.supervisor.poll();
+    await words;
+    for (let waited = 0; !settled && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(settled, true, "the call no longer waits once the context answers his words");
+    assert.equal(await prepared, "fresh");
+    assert.equal(app.fake.latestRun(fresh)!.status, "running", "his words are still being answered");
+    assert.match(app.fake.userMessages(fresh).at(-1)!, /Алло/);
+  });
+
   test("a poll lets waiting requests in between agents instead of holding the server for the whole pass", async () => {
     app = makeApp();
     await boot(app);

@@ -63,7 +63,7 @@ export class SpeechPipeline {
   private silero: SpeechStream | null = null;
   private offered: SpeechStream | null = null;
   private pace = new FramePace();
-  private inSpeech = false;
+  private speaking = false;
   private streamed = 0;
   private generation = 0;
   private queue: Entry[] = [];
@@ -83,6 +83,10 @@ export class SpeechPipeline {
 
   get backlog(): number {
     return this.queue.length;
+  }
+
+  get inSpeech(): boolean {
+    return this.speaking;
   }
 
   useSilero(stream: SpeechStream): void {
@@ -108,7 +112,7 @@ export class SpeechPipeline {
     this.generation += 1;
     this.queue = [];
     this.segmenter.reset();
-    this.inSpeech = false;
+    this.speaking = false;
     this.streamed = 0;
   }
 
@@ -201,7 +205,7 @@ export class SpeechPipeline {
       this.segmentStep(entry.frame, probability);
     }
     if (!this.segmenter.speaking) {
-      this.inSpeech = false;
+      this.speaking = false;
       this.streamed = 0;
     }
     if (this.silero === stream) this.hooks.diag("detector", `silero replayed=${replayed}/${held.length} wasSpeaking=${wasSpeaking} speaking=${this.segmenter.speaking}`);
@@ -216,7 +220,7 @@ export class SpeechPipeline {
 
   private segmentStep(frame: Float32Array, probability: number): void {
     this.handle(this.segmenter.push(frame, probability));
-    if (!this.inSpeech || !this.hooks.onSpeechFrames) return;
+    if (!this.speaking || !this.hooks.onSpeechFrames) return;
     const frames = this.segmenter.segment();
     if (frames.length <= this.streamed) return;
     const first = this.streamed === 0;
@@ -230,19 +234,19 @@ export class SpeechPipeline {
       if (event.type === "start") {
         this.hooks.onSpeechMaybe?.();
       } else if (event.type === "real-start") {
-        if (this.inSpeech) continue;
-        this.inSpeech = true;
+        if (this.speaking) continue;
+        this.speaking = true;
         this.speechStarts += 1;
         if (this.speechStarts <= 3) this.hooks.diag("speech-start", `n=${this.speechStarts} detector=${this.detector} guarded=${this.guarded}`);
         this.hooks.onSpeechStart();
       } else if (event.type === "end") {
-        this.inSpeech = false;
+        this.speaking = false;
         this.streamed = 0;
         this.utterances += 1;
         if (this.utterances <= 3) this.hooks.diag("utterance", `n=${this.utterances} seconds=${(event.audio.length / SAMPLE_RATE).toFixed(1)} detector=${this.detector} guarded=${this.guarded}`);
         this.hooks.onUtterance(event.audio);
       } else if (event.type === "misfire") {
-        this.inSpeech = false;
+        this.speaking = false;
         this.streamed = 0;
         this.misfires += 1;
         this.hooks.onSpeechGone?.();

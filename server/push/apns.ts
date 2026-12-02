@@ -8,6 +8,11 @@ export const APNS_HOSTS: Record<DeviceEnv, string> = {
   production: "https://api.push.apple.com",
 };
 
+export const APNS_MANAGE_HOSTS: Record<DeviceEnv, string> = {
+  sandbox: "https://api-manage-broadcast.sandbox.push.apple.com:2195",
+  production: "https://api-manage-broadcast.push.apple.com:2196",
+};
+
 export const JWT_REFRESH_MS = 40 * 60 * 1000;
 
 export const DEAD_TOKEN_REASONS = new Set(["BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"]);
@@ -18,14 +23,20 @@ export type ApnsRequest = {
   token: string;
   env: DeviceEnv;
   topic: string;
-  pushType: "alert" | "voip";
+  pushType: "alert" | "voip" | "liveactivity";
   priority: 5 | 10;
   expiration: number;
   collapseId?: string | null;
   payload: object;
 };
 
+export type BroadcastRequest = { env: DeviceEnv; bundleId: string; channelId: string; priority: 5 | 10; expiration: number; payload: object };
+
 export type ApnsResult = { status: number | null; reason: string | null; apnsId: string | null };
+
+export type ChannelResult = ApnsResult & { channelId: string | null };
+
+export const CHANNEL_BODY = { "message-storage-policy": 1, "push-type": "LiveActivity" };
 
 export function deadToken(result: ApnsResult): boolean {
   return result.status === 410 || (result.reason !== null && DEAD_TOKEN_REASONS.has(result.reason));
@@ -64,6 +75,10 @@ export class ApnsClient {
     return this.settings.host ?? APNS_HOSTS[env];
   }
 
+  manageOrigin(env: DeviceEnv): string {
+    return this.settings.host ?? APNS_MANAGE_HOSTS[env];
+  }
+
   token(): string {
     const now = this.now();
     if (this.jwt && now - this.jwt.at < JWT_REFRESH_MS && now >= this.jwt.at) return this.jwt.token;
@@ -92,18 +107,58 @@ export class ApnsClient {
     return session;
   }
 
-  send(request: ApnsRequest): Promise<ApnsResult> {
-    if (this.closed) return Promise.resolve({ status: null, reason: "closed", apnsId: null });
+  async send(request: ApnsRequest): Promise<ApnsResult> {
+    const headers: Record<string, string> = {
+      ":method": "POST",
+      ":path": `/3/device/${request.token}`,
+      "apns-topic": request.topic,
+      "apns-push-type": request.pushType,
+      "apns-priority": String(request.priority),
+      "apns-expiration": String(request.expiration),
+      "content-type": "application/json",
+    };
+    if (request.collapseId) headers["apns-collapse-id"] = request.collapseId;
+    const { status, reason, apnsId } = await this.exchange(this.origin(request.env), headers, request.payload);
+    return { status, reason, apnsId };
+  }
+
+  async broadcast(request: BroadcastRequest): Promise<ApnsResult> {
+    const { status, reason, apnsId } = await this.exchange(
+      this.origin(request.env),
+      {
+        ":method": "POST",
+        ":path": `/4/broadcasts/apps/${request.bundleId}`,
+        "apns-push-type": "liveactivity",
+        "apns-channel-id": request.channelId,
+        "apns-priority": String(request.priority),
+        "apns-expiration": String(request.expiration),
+        "content-type": "application/json",
+      },
+      request.payload,
+    );
+    return { status, reason, apnsId };
+  }
+
+  createChannel(env: DeviceEnv, bundleId: string): Promise<ChannelResult> {
+    return this.exchange(this.manageOrigin(env), { ":method": "POST", ":path": `/1/apps/${bundleId}/channels`, "content-type": "application/json" }, CHANNEL_BODY);
+  }
+
+  async deleteChannel(env: DeviceEnv, bundleId: string, channelId: string): Promise<ApnsResult> {
+    const { status, reason, apnsId } = await this.exchange(this.manageOrigin(env), { ":method": "DELETE", ":path": `/1/apps/${bundleId}/channels`, "apns-channel-id": channelId }, null);
+    return { status, reason, apnsId };
+  }
+
+  private exchange(origin: string, headers: Record<string, string>, payload: object | null): Promise<ChannelResult> {
+    if (this.closed) return Promise.resolve({ status: null, reason: "closed", apnsId: null, channelId: null });
     let authorization: string;
     try {
       authorization = `bearer ${this.token()}`;
     } catch {
-      return Promise.resolve({ status: null, reason: "key unreadable", apnsId: null });
+      return Promise.resolve({ status: null, reason: "key unreadable", apnsId: null, channelId: null });
     }
-    const origin = this.origin(request.env);
     return new Promise((resolve) => {
       let done = false;
-      const finish = (result: ApnsResult) => {
+      const finish = (result: ChannelResult) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
@@ -111,7 +166,7 @@ export class ApnsClient {
         resolve(result);
       };
       const timer = setTimeout(() => {
-        finish({ status: null, reason: "timeout", apnsId: null });
+        finish({ status: null, reason: "timeout", apnsId: null, channelId: null });
         try {
           stream?.close(constants.NGHTTP2_CANCEL);
         } catch {}
@@ -120,25 +175,17 @@ export class ApnsClient {
       let stream: ReturnType<ClientHttp2Session["request"]> | null = null;
       try {
         const session = this.session(origin);
-        const headers: Record<string, string> = {
-          ":method": "POST",
-          ":path": `/3/device/${request.token}`,
-          authorization,
-          "apns-topic": request.topic,
-          "apns-push-type": request.pushType,
-          "apns-priority": String(request.priority),
-          "apns-expiration": String(request.expiration),
-          "content-type": "application/json",
-        };
-        if (request.collapseId) headers["apns-collapse-id"] = request.collapseId;
-        stream = session.request(headers);
+        stream = session.request({ ...headers, authorization }, { endStream: payload === null });
         let status: number | null = null;
         let apnsId: string | null = null;
+        let channelId: string | null = null;
         const chunks: Buffer[] = [];
         stream.on("response", (responseHeaders) => {
           status = Number(responseHeaders[":status"] ?? 0) || null;
-          const id = responseHeaders["apns-id"];
+          const id = responseHeaders["apns-id"] ?? responseHeaders["apns-request-id"];
           apnsId = typeof id === "string" ? id : null;
+          const channel = responseHeaders["apns-channel-id"];
+          channelId = typeof channel === "string" && channel ? channel : null;
         });
         stream.on("data", (chunk: Buffer) => chunks.push(chunk));
         stream.on("end", () => {
@@ -152,13 +199,13 @@ export class ApnsClient {
               reason = text.slice(0, 100);
             }
           }
-          finish({ status, reason, apnsId });
+          finish({ status, reason, apnsId, channelId });
         });
-        stream.on("error", (error: Error) => finish({ status: null, reason: error.message.slice(0, 200), apnsId: null }));
-        stream.on("close", () => finish({ status, reason: status === null ? "stream closed" : null, apnsId }));
-        stream.end(JSON.stringify(request.payload));
+        stream.on("error", (error: Error) => finish({ status: null, reason: error.message.slice(0, 200), apnsId: null, channelId: null }));
+        stream.on("close", () => finish({ status, reason: status === null ? "stream closed" : null, apnsId, channelId }));
+        if (payload !== null) stream.end(JSON.stringify(payload));
       } catch (error) {
-        finish({ status: null, reason: (error as Error).message.slice(0, 200), apnsId: null });
+        finish({ status: null, reason: (error as Error).message.slice(0, 200), apnsId: null, channelId: null });
       }
     });
   }

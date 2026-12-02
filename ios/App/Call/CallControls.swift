@@ -2,6 +2,37 @@ import CrewKit
 import SwiftUI
 import UIKit
 
+enum CallStyle {
+    static let onFill: Color = Palette.text
+    static let onIcon: Color = Color.crew(light: 0xFFFFFF, dark: 0x111114)
+    static let end: Color = Palette.callEnd
+    static let answer: Color = Palette.callAnswer
+    static let card: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C22, lightAlpha: 0.92, darkAlpha: 0.92)
+
+    static func color(_ tone: CallStageTone) -> Color {
+        switch tone {
+        case .live: return Palette.work
+        case .agent: return Palette.accent
+        case .quiet: return Palette.text3
+        case .warn: return Palette.wait
+        case .alert: return Palette.urgent
+        }
+    }
+}
+
+final class CallLevelSmoother {
+    private var value: Double = 0
+    private var last: Date?
+
+    func next(_ target: Double, at now: Date) -> Double {
+        let dt = min(0.064, max(0, now.timeIntervalSince(last ?? now)))
+        last = now
+        let tau = target > value ? 0.032 : 0.105
+        value += (target - value) * (1 - exp(-dt / tau))
+        return value
+    }
+}
+
 @MainActor
 enum CallHaptics {
     static func accept() {
@@ -168,7 +199,7 @@ struct CallLevelBars: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
             let amp: Double = reduceMotion ? 0.6 : smoother.next(min(1, max(0, level())), at: context.date)
             let t: Double = context.date.timeIntervalSinceReferenceDate
             HStack(alignment: .center, spacing: 2.5 * scale) {

@@ -67,6 +67,8 @@ struct AgentPageList: View {
     @Environment(\.openURL) private var openURL
     @State private var showDone: Bool = false
     @State private var removals: AgendaRemovals = AgendaRemovals()
+    @State private var scheduleRemovals: ScheduleRemovals = ScheduleRemovals()
+    @State private var toast: String? = nil
 
     private var agent: AgentView { panel.agent }
 
@@ -76,6 +78,9 @@ struct AgentPageList: View {
             if !agent.agenda.isEmpty {
                 agendaSection
             }
+            if !agent.schedules.isEmpty {
+                schedulesSection
+            }
             subAgentsSection
             profileSection
             voiceSection
@@ -84,8 +89,12 @@ struct AgentPageList: View {
         .scrollContentBackground(.hidden)
         .background(Palette.canvas.ignoresSafeArea())
         .animation(.snappy, value: agent.agenda)
+        .animation(.snappy, value: agent.schedules)
         .onChange(of: agent.agenda) { _, items in
             removals.confirm(items)
+        }
+        .onChange(of: agent.schedules) { _, items in
+            scheduleRemovals.confirm(items)
         }
         .task(id: removals.deadline) {
             guard let deadline = removals.deadline else { return }
@@ -96,6 +105,42 @@ struct AgentPageList: View {
                 return
             }
             removals.expire(now: max(Date(), deadline))
+        }
+        .task(id: scheduleRemovals.deadline) {
+            guard let deadline = scheduleRemovals.deadline else { return }
+            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
+            do {
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            } catch {
+                return
+            }
+            let late: [String] = scheduleRemovals.expire(now: max(Date(), deadline))
+            if !late.isEmpty {
+                CrewHaptics.warning()
+                show(toast: ScheduleText.removeFailed)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                ToastLabel(text: toast)
+                    .padding(.bottom, 24)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func show(toast text: String) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            toast = text
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if toast == text {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    toast = nil
+                }
+            }
         }
     }
 
@@ -200,6 +245,44 @@ struct AgentPageList: View {
         guard removals.begin(item.id, at: Date()) else { return }
         CrewHaptics.light()
         model.removeAgendaItem(agentId: agent.id, itemId: item.id)
+    }
+
+    private var schedulesSection: some View {
+        Section {
+            ForEach(agent.schedules) { item in
+                scheduleRow(item)
+            }
+        } header: {
+            CrewSectionHeader(title: ScheduleText.sectionTitle, detail: "\(agent.schedules.count)")
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private func scheduleRow(_ item: ScheduleItem) -> some View {
+        let busy: Bool = scheduleRemovals.isPending(item.id)
+        return ScheduleRow(item: item, line: ScheduleText.line(item, now: now, calendar: Calendar.current), busy: busy)
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button {
+                    cancel(item)
+                } label: {
+                    Label("Remove", systemImage: "trash")
+                }
+                .tint(Palette.urgent)
+            }
+            .contextMenu {
+                Button(role: .destructive) {
+                    cancel(item)
+                } label: {
+                    Label("Remove", systemImage: "trash")
+                }
+                .disabled(busy)
+            }
+    }
+
+    private func cancel(_ item: ScheduleItem) {
+        guard scheduleRemovals.begin(item.id, at: Date()) else { return }
+        CrewHaptics.light()
+        model.cancelSchedule(agentId: agent.id, itemId: item.id)
     }
 
     private var subAgentsSection: some View {
@@ -457,6 +540,63 @@ struct AgendaRow: View {
         }
         .opacity(busy ? 0.5 : 1)
         .animation(.easeOut(duration: 0.2), value: busy)
+    }
+}
+
+struct ScheduleRow: View {
+    let item: ScheduleItem
+    let line: ScheduleLine
+    let busy: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: ScheduleRow.symbol(item.icon))
+                .font(.crew(.subheadline))
+                .fontWeight(.semibold)
+                .foregroundStyle(failing ? Palette.wait : Palette.text2)
+                .frame(width: Metrics.subStateIcon, height: Metrics.subStateIcon)
+                .background(failing ? Palette.waitSoft : Palette.muted, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text)
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !line.text.isEmpty || line.failing {
+                    detail
+                        .font(.crew(.footnote))
+                        .foregroundStyle(Palette.text2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .opacity(busy ? 0.5 : 1)
+        .animation(.easeOut(duration: 0.2), value: busy)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ScheduleText.kindLabel(item.icon) + ": " + item.text)
+        .accessibilityValue(line.spoken)
+    }
+
+    private var failing: Bool {
+        item.isWatch && line.failing
+    }
+
+    private var detail: Text {
+        let when: Text = Text(verbatim: line.text)
+        guard line.failing else { return when }
+        let warning: Text = Text(verbatim: ScheduleText.failing).foregroundStyle(Palette.wait).fontWeight(.medium)
+        if line.text.isEmpty { return warning }
+        let separator: Text = Text(verbatim: " · ")
+        return Text("\(when)\(separator)\(warning)")
+    }
+
+    static func symbol(_ icon: ScheduleIcon) -> String {
+        switch icon {
+        case .once: return "bell"
+        case .repeating: return "repeat"
+        case .watch: return "eye"
+        }
     }
 }
 

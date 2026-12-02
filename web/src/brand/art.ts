@@ -1,3 +1,5 @@
+import { prepareSvg } from "./svg.ts";
+
 const svgFiles = import.meta.glob("./art/*.svg", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const imageFiles = import.meta.glob("./art/*.{png,webp,jpg,jpeg,gif,avif}", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 
@@ -20,24 +22,9 @@ function baseName(path: string): string {
 }
 
 function prepare(key: string, raw: string): Svg {
-  let body = raw
-    .replace(/<\?xml[^>]*\?>/g, "")
-    .replace(/<!DOCTYPE[^>]*>/gi, "")
-    .trim();
-  body = body.replace(/<style[^>]*>(?:\s*<!\[CDATA\[)?([\s\S]*?)(?:\]\]>\s*)?<\/style>/g, (_all, css: string) => {
-    styles.add(css.replace(/\[data-agent\b/g, "[data-figure"));
-    return "";
-  });
-  body = body.replace(/\sdata-agent=/g, " data-figure=");
-  const open = /^<svg\b[^>]*>/.exec(body)?.[0] ?? "";
-  const viewBox = /viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"/.exec(open);
-  const ratio = viewBox ? Number(viewBox[1]) / Number(viewBox[2]) : 1;
-  const cleaned = open
-    .replace(/\s(?:role|aria-label|width|height)="[^"]*"/g, "")
-    .replace(/^<svg/, '<svg width="100%" height="100%" aria-hidden="true" focusable="false"');
-  body = cleaned + body.slice(open.length);
-  const ids = [...body.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
-  return { kind: "svg", key, body, ids, ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 1 };
+  const { body, ids, ratio, css } = prepareSvg(key, raw);
+  for (const style of css) styles.add(style);
+  return { kind: "svg", key, body, ids, ratio };
 }
 
 for (const [path, url] of Object.entries(imageFiles)) {

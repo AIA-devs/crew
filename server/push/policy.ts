@@ -3,6 +3,9 @@ import { TEXT } from "../texts.ts";
 import type { CallView } from "../voice/call.ts";
 
 export const PREVIEW_MAX = 180;
+export const OPTIONS_MAX = 6;
+export const OPTION_MAX = 64;
+export const RECOMMENDATION_MAX = 120;
 export const QUESTION_CATEGORY = "QUESTION";
 export const MESSAGE_CATEGORY = "MESSAGE";
 
@@ -21,6 +24,8 @@ export type AlertPayload = {
   agentId: string;
   messageId: number | null;
   questionId?: string;
+  options?: string[];
+  recommendation?: string;
   callId?: string;
 };
 
@@ -76,13 +81,19 @@ export function messageAlert(message: Message, agentName: string): PushPlan | nu
     const task = preview(String(message.body?.task ?? ""), 60);
     const tag = message.body?.urgent === true ? "Urgent" : "Question";
     const subtitle = task ? `${tag} · ${task}` : tag;
+    const raw: unknown[] = Array.isArray(message.body?.options) ? message.body.options : [];
+    const options = raw
+      .map((option) => preview(plainText(String(option)), OPTION_MAX))
+      .filter(Boolean)
+      .slice(0, OPTIONS_MAX);
+    const recommendation = preview(plainText(String(message.body?.recommendation ?? "")), RECOMMENDATION_MAX);
     return {
       type: "alert",
       purpose: "question",
       agentId: message.agentId,
       collapseId: null,
       suppressible: true,
-      payload: { aps: { alert: { title: agentName, subtitle, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId },
+      payload: { aps: { alert: { title: agentName, subtitle, body: question }, ...base, category: QUESTION_CATEGORY }, agentId: message.agentId, messageId: message.id, questionId, options, recommendation },
     };
   }
   if (message.kind === "secret") {
@@ -199,11 +210,15 @@ export function parseDeviceFrame(frame: Record<string, unknown>): DeviceInput | 
   if (frame.env !== "sandbox" && frame.env !== "production") return null;
   const env: DeviceEnv = frame.env;
   const input: DeviceInput = { deviceId, platform: "ios", env, bundleId };
-  for (const key of ["apnsToken", "voipToken"] as const) {
+  for (const key of ["apnsToken", "voipToken", "liveActivityToken"] as const) {
     const value = frame[key];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string" || !HEX.test(value)) return null;
     input[key] = value.toLowerCase();
+  }
+  if (frame.liveActivities !== undefined && frame.liveActivities !== null) {
+    if (typeof frame.liveActivities !== "boolean") return null;
+    input.liveActivities = frame.liveActivities;
   }
   if (frame.appVersion !== undefined && frame.appVersion !== null) {
     const appVersion = shortString(frame.appVersion, 64);

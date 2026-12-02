@@ -28,18 +28,31 @@ struct RootView: View {
             .overlay {
                 CallOverlay()
             }
-            .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
+            .preferredColorScheme(scheme)
             .task {
                 model.start()
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.scenePhaseChanged(phase)
             }
+            .onOpenURL { (url: URL) in
+                if let link = CardLink(url: url) {
+                    guard model.state.agent(link.agentId) != nil else { return }
+                    model.calls.chatRequest = ChatRequest(agentId: link.agentId, questionId: link.questionId)
+                    return
+                }
+                model.receiveShared(url)
+            }
             .onChange(of: model.state.connection, initial: true) { _, status in
                 if status == .open {
                     push.connected()
                 }
             }
+    }
+
+    private var scheme: ColorScheme? {
+        if model.calls.coversScreen { return .dark }
+        return (CrewTheme(rawValue: theme) ?? .system).scheme
     }
 }
 

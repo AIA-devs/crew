@@ -93,6 +93,48 @@ final class QuestionCardTests: XCTestCase {
         XCTAssertEqual(QuestionCardModel(card: card, pending: nil, online: true).tag, "Urgent")
     }
 
+    func testChoicesHighlightTheRecommendedOption() {
+        XCTAssertEqual(Answers.choices(options: [" Отложить на неделю ", "Отозвать сейчас.", "Оставить"], recommendation: "Отозвать сейчас"), [
+            CardChoice(label: "Отложить на неделю", value: "Отложить на неделю"),
+            CardChoice(label: "Отозвать сейчас.", value: "Отозвать сейчас.", recommended: true),
+            CardChoice(label: "Оставить", value: "Оставить"),
+        ])
+        XCTAssertEqual(Answers.choices(options: ["Looks good", "Not now", "looks good!"], recommendation: "Looks good"), [
+            CardChoice(label: "Looks good", value: "Looks good", recommended: true),
+            CardChoice(label: "Not now", value: "Not now"),
+        ])
+    }
+
+    func testChoicesPrependTheRecommendationAsYes() {
+        XCTAssertEqual(Answers.choices(options: ["Отложить на неделю", "Оставить"], recommendation: " Отозвать сейчас "), [
+            CardChoice(label: "Отозвать сейчас", value: "yes", recommended: true),
+            CardChoice(label: "Отложить на неделю", value: "Отложить на неделю"),
+            CardChoice(label: "Оставить", value: "Оставить"),
+        ])
+        XCTAssertEqual(Answers.choices(options: [], recommendation: "Ship now"), [CardChoice(label: "Ship now", value: "yes", recommended: true)])
+    }
+
+    func testChoicesWithoutOptionsOrRecommendation() {
+        let yes = [CardChoice(label: "Yes", value: "yes", recommended: true)]
+        XCTAssertEqual(Answers.choices(options: [], recommendation: ""), yes)
+        XCTAssertEqual(Answers.choices(options: ["", "  "], recommendation: " "), yes)
+        XCTAssertEqual(Answers.choices(options: ["Merge", "Wait"], recommendation: ""), [
+            CardChoice(label: "Merge", value: "Merge"),
+            CardChoice(label: "Wait", value: "Wait"),
+        ])
+    }
+
+    func testChoicesTakeYesOptionsAsTheRecommendationAndDropDuplicates() {
+        XCTAssertEqual(Answers.choices(options: ["Подождать", "Да", "да.", "Подождать!", "Yes"], recommendation: "Выкатить в 19:00"), [
+            CardChoice(label: "Подождать", value: "Подождать"),
+            CardChoice(label: "Да", value: "Да", recommended: true),
+            CardChoice(label: "Yes", value: "Yes"),
+        ])
+        XCTAssertEqual(Answers.choices(options: ["Yes.", "Выкатить в 19:00"], recommendation: "Выкатить в 19:00").filter(\.recommended), [
+            CardChoice(label: "Yes.", value: "Yes.", recommended: true),
+        ])
+    }
+
     func testYesRecognition() {
         XCTAssertTrue(Answers.isYes("yes"))
         XCTAssertTrue(Answers.isYes(" YES "))

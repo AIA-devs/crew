@@ -40,9 +40,11 @@ export type Config = {
   startWarnTokens: number;
   provider: string;
   subProvider: string;
+  subSendMaxTokens: number;
   bgModel: string;
   bgEffort: string;
   keepWarmMs: number;
+  turnHoldMs: number;
   keepAliveEveryMs: number;
   tailMessages: number;
   timezone: string;
@@ -61,6 +63,7 @@ export type Config = {
   apnsTeamId: string | null;
   apnsHost: string | null;
   iosBundleId: string;
+  liveCards: boolean;
 };
 
 export function expandHome(path: string): string {
@@ -200,9 +203,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
     subProvider: (env.CREW_SUB_PROVIDER ?? "").trim(),
+    subSendMaxTokens: int(env.CREW_SUB_SEND_MAX_TOKENS, 400000),
     bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
+    turnHoldMs: int(env.CREW_TURN_HOLD_MS, 600000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
     tailMessages: int(env.CREW_TAIL, 6),
     timezone: validTimeZone(env.CREW_TZ) ?? "UTC",
@@ -221,6 +226,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apnsTeamId: env.CREW_APNS_TEAM_ID?.trim() || null,
     apnsHost: env.CREW_APNS_HOST?.trim().replace(/\/+$/, "") || null,
     iosBundleId: env.CREW_IOS_BUNDLE_ID?.trim() || "dev.aiadevs.crew",
+    liveCards: (env.CREW_LIVE_CARDS ?? "").trim().toLowerCase() !== "off",
   };
 }
 

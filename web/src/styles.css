@@ -33,6 +33,7 @@
   --accent-soft: #ececfc;
   --accent-text: #4747c2;
   --me: #e4e4fa;
+  --tick: #9a9ab0;
   --agent: #ffffff;
   --wait: #d98200;
   --wait-soft: #fdf2df;
@@ -80,6 +81,7 @@
   --accent-soft: #26264d;
   --accent-text: #a9a9ff;
   --me: #30305e;
+  --tick: #8888a6;
   --agent: #1f1f24;
   --wait: #f5a524;
   --wait-soft: #3a2a0e;
@@ -1543,6 +1545,51 @@ a {
 .meta-failed {
   color: var(--urgent) !important;
 }
+.tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 12px;
+  color: var(--tick);
+  transition: color 200ms var(--ease-standard);
+}
+.tick-read {
+  color: var(--accent);
+}
+.has-tick,
+.bubble .meta.has-tick {
+  display: flow-root;
+}
+.has-tick > .tick {
+  float: right;
+  margin: 5px -5px 0 6px;
+}
+.voice-text.has-tick > .tick {
+  margin-top: 3px;
+}
+.meta.has-tick > .tick {
+  margin-top: 2px;
+}
+.bubble > .tick.is-own-line {
+  display: flex;
+  margin: 4px -5px 0 auto;
+}
+.bubble.is-media {
+  position: relative;
+}
+.bubble > .tick.is-over {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  height: auto;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.38);
+  color: #fff;
+}
 .link-btn {
   color: var(--accent-text);
   font-weight: 600;
@@ -2023,6 +2070,11 @@ a {
   line-height: 16px;
   color: var(--text2);
 }
+.qcard-sending {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .qcard-failed {
   color: var(--urgent);
 }
@@ -2079,6 +2131,9 @@ a {
   flex: none;
   font-size: 12px;
   color: var(--text3);
+}
+.qcard-answer .tick {
+  margin-left: -5px;
 }
 .qans-note {
   margin: -6px 0 0;
@@ -3306,6 +3361,159 @@ button.chat-sub-agenda:hover {
 @keyframes agenda-pop {
   from {
     transform: scale(0.5);
+  }
+}
+
+.schedules.panel-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 4px 0 10px;
+  padding: 12px 12px 4px 16px;
+}
+.agenda.panel-card + .schedules.panel-card {
+  margin-top: 0;
+}
+.sched-head {
+  margin: 0;
+}
+.sched-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sched-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+.sched-item + .sched-item {
+  border-top: 1px solid var(--border);
+}
+.sched-item.is-leaving {
+  animation: agenda-out 220ms var(--ease-exit) both;
+}
+.sched-ind {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--muted);
+  color: var(--text2);
+  transition: opacity var(--d-fade), background-color 300ms var(--ease-standard), color 300ms var(--ease-standard);
+}
+.sched-item.is-failing .sched-ind {
+  background: var(--wait-soft);
+  color: var(--wait);
+}
+.sched-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 3px;
+  transition: opacity var(--d-fade);
+}
+.sched-item.is-pending .sched-main,
+.sched-item.is-pending .sched-ind {
+  opacity: 0.5;
+}
+.sched-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sched-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.sched-part {
+  white-space: nowrap;
+}
+.sched-fail {
+  color: var(--wait);
+  font-weight: 500;
+}
+.sched-cancel {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--d-fade), border-color var(--d-fade), color var(--d-fade), transform var(--d-press) var(--ease-standard);
+}
+.sched-cancel:hover:not(:disabled) {
+  border-color: var(--urgent);
+  color: var(--urgent);
+}
+.sched-cancel:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.sched-item.is-pending .sched-cancel {
+  background: var(--text3);
+  border-color: var(--text3);
+  color: var(--surface);
+}
+.sched-item.is-pending .sched-cancel svg {
+  animation: agenda-pop 260ms var(--ease-pop) both;
+}
+
+@media (max-width: 760px) {
+  .schedules.is-phone .sched-item {
+    gap: 12px;
+    padding: 12px 10px 12px 14px;
+  }
+  .schedules.is-phone .sched-item + .sched-item {
+    border-top: 0.5px solid var(--border-strong);
+  }
+  .schedules.is-phone .sched-ind {
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+  }
+  .schedules.is-phone .sched-ind svg {
+    width: 16px;
+    height: 16px;
+  }
+  .schedules.is-phone .sched-main {
+    padding-top: 5px;
+  }
+  .schedules.is-phone .sched-text {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .schedules.is-phone .sched-meta {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .schedules.is-phone .sched-cancel {
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-item.is-leaving {
+    transform: none !important;
   }
 }
 
@@ -4872,6 +5080,52 @@ button.chat-sub-agenda:hover {
   font-size: 12px;
   line-height: 16px;
   color: var(--text2);
+}
+.att-audio {
+  align-items: flex-start;
+}
+.att-audio:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.att-audio .att-file-name {
+  color: inherit;
+  text-decoration: none;
+}
+.att-audio .att-file-name:hover {
+  text-decoration: underline;
+}
+.att-transcript {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text2);
+  text-decoration: none;
+}
+.att-transcript.is-done {
+  color: var(--accent);
+  font-weight: 600;
+}
+.att-transcript.is-done:hover {
+  text-decoration: underline;
+}
+.att-transcript.is-failed {
+  color: var(--red);
+}
+.att-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--text2) 35%, transparent);
+  border-top-color: var(--text2);
+  animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .att-spinner {
+    animation: none;
+  }
 }
 
 .drop-zone {

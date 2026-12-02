@@ -42,6 +42,7 @@ public enum PipelineEvent: Hashable, Sendable {
     case speechMaybe
     case speechGone
     case speechStart
+    case speechFrames([[Float]], first: Bool)
     case utterance([Float])
     case diag(event: String, detail: String)
 }
@@ -54,8 +55,9 @@ public final class SpeechPipeline {
     public private(set) var misfires: Int = 0
     public private(set) var maxSpeech: Double = 0
     public private(set) var guarded: Bool = false
+    public private(set) var inSpeech: Bool = false
     private let segmenter = Segmenter(.normal)
-    private var inSpeech: Bool = false
+    private var streamed: Int = 0
 
     public init() {}
 
@@ -64,6 +66,7 @@ public final class SpeechPipeline {
     public func reset() {
         segmenter.reset()
         inSpeech = false
+        streamed = 0
     }
 
     public func feed(_ frame: [Float], guard echo: EchoGuard) -> [PipelineEvent] {
@@ -73,7 +76,15 @@ public final class SpeechPipeline {
             segmenter.setOptions(guarded ? .whilePlaying : .normal)
         }
         if probability > maxSpeech { maxSpeech = probability }
-        return handle(segmenter.push(frame, probability: probability))
+        var out = handle(segmenter.push(frame, probability: probability))
+        if inSpeech {
+            let held = segmenter.heldCount
+            if held > streamed {
+                out.append(.speechFrames(segmenter.heldFrames(from: streamed), first: streamed == 0))
+                streamed = held
+            }
+        }
+        return out
     }
 
     private func handle(_ events: [SegmentEvent]) -> [PipelineEvent] {
@@ -90,6 +101,7 @@ public final class SpeechPipeline {
                 out.append(.speechStart)
             case .end(let audio):
                 inSpeech = false
+                streamed = 0
                 utterances += 1
                 if utterances <= 3 {
                     let seconds = String(format: "%.1f", Double(audio.count) / Double(SpeechAudio.sampleRate))
@@ -98,6 +110,7 @@ public final class SpeechPipeline {
                 out.append(.utterance(audio))
             case .misfire:
                 inSpeech = false
+                streamed = 0
                 misfires += 1
                 out.append(.speechGone)
                 if misfires <= 3 {

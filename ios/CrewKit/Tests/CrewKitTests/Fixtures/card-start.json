@@ -1,0 +1,34 @@
+{
+  "aps": {
+    "timestamp": 1764673230,
+    "event": "start",
+    "content-state": {
+      "total": 2,
+      "questions": [
+        {
+          "agentId": "rvn",
+          "agentName": "RVN",
+          "questionId": "q12",
+          "messageId": 345,
+          "task": "Аудит прав доступа",
+          "question": "Отозвать доступ прямо сейчас?",
+          "recommendation": "Отозвать сейчас",
+          "options": ["Отложить на неделю", "Оставить"],
+          "urgent": false,
+          "askedAt": 1764673224,
+          "test": true
+        }
+      ]
+    },
+    "attributes-type": "CrewCardAttributes",
+    "attributes": {
+      "kind": "questions"
+    },
+    "alert": {
+      "title": "RVN",
+      "body": "Отозвать доступ прямо сейчас?",
+      "sound": "default"
+    },
+    "input-push-channel": "dHN0LWNoYW5uZWwtMDAx"
+  }
+}

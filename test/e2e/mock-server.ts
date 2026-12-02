@@ -11,6 +11,7 @@ import { filePolicy, handleServerFile } from "../../server/serverFiles.ts";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
 type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
+type ScheduleItem = { id: string; kind: "reminder" | "watch"; text: string; task: string | null; createdAt: string; nextAt: string | null; repeat: string | null; every: number | null; until: string | null; check: string | null; lastCheckAt: string | null; failing: boolean };
 type AgentActivity = { kind: "thinking" | "agents" | "web" | "memory" | "tools"; at: string };
 type AgentView = {
   id: string;
@@ -30,6 +31,7 @@ type AgentView = {
   persona: string | null;
   activity: AgentActivity | null;
   agenda: AgendaItem[];
+  schedules: ScheduleItem[];
   pinnedAt: string | null;
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
@@ -208,12 +210,15 @@ let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
 let previewLog: string[] = [];
 let speechRate = 1.5;
-type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number }; agentId: string; bytes: Buffer };
+type Transcript = { state: string; id?: string; name?: string; words?: number; language?: string; speakers?: number; error?: string };
+type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: Transcript }; agentId: string; bytes: Buffer };
 let files = new Map<string, StoredFile>();
 let uploads: { agentId: string; name: string; mime: string; size: number }[] = [];
 let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
+let reminderSeq = 0;
+let watchSeq = 0;
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -255,6 +260,8 @@ function reset(): void {
   for (const release of heldUploads.splice(0)) release();
   sleep = null;
   agendaSeq = 0;
+  reminderSeq = 0;
+  watchSeq = 0;
   messages = [];
   calls = new Map();
   frames = [];
@@ -421,7 +428,8 @@ function attachedFiles(agentId: string, raw: unknown): StoredFile["meta"][] | nu
   for (const id of raw) {
     const file = files.get(String(id));
     if (!file || file.agentId !== agentId) return null;
-    out.push(file.meta);
+    if (file.meta.duration !== undefined && !file.meta.transcript) file.meta.transcript = { state: "pending" };
+    out.push({ ...file.meta });
   }
   return out;
 }
@@ -432,8 +440,8 @@ function lastMessageAt(agentId: string): string | null {
   return at;
 }
 
-function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
-  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
+function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "schedules" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
+  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], schedules: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
 }
 
 function sortedAgents(): AgentView[] {
@@ -487,7 +495,8 @@ function refresh(agentId: string): void {
   const secrets = messages.filter((m) => m.agentId === agentId && m.kind === "secret" && m.body?.status === "pending").length;
   const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
   const attention = open + secrets + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
-  const status = attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
+  const busy = a.status === "working" && secrets === 0 && !(t3Pending.get(agentId) ?? 0);
+  const status = ringing > 0 ? "waiting-for-you" : busy ? "working" : attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
   if (a.openQuestions === open && a.attention === attention && a.status === status) return;
   updateAgent(agentId, { openQuestions: open, attention, status });
 }
@@ -712,6 +721,12 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       updateAgent(agentId, { agenda: agent.agenda.filter((i) => i.id !== frame.itemId) });
       return;
     }
+    case "schedule.cancel": {
+      const agent = agentById(agentId);
+      if (!agent || !agent.schedules.some((i) => i.id === frame.itemId)) return;
+      updateAgent(agentId, { schedules: agent.schedules.filter((i) => i.id !== frame.itemId) });
+      return;
+    }
     case "agent.pin": {
       const agent = agentById(agentId);
       if (!agent || typeof frame.pinned !== "boolean") return;
@@ -918,6 +933,28 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       refresh(m.agentId);
       return json(res, 200, m);
     }
+    case "/__mock/transcript": {
+      const agentId = String(body.agentId);
+      const message = [...messages].reverse().find((m) => m.agentId === agentId && Array.isArray(m.body?.attachments) && m.body.attachments.some((a: StoredFile["meta"]) => a.transcript));
+      if (!message) return json(res, 404, { error: "no recording" });
+      const attachments = message.body.attachments.map((a: StoredFile["meta"]) => {
+        if (!a.transcript) return a;
+        let transcript: Transcript = { state: String(body.state), ...(body.error ? { error: String(body.error) } : {}) };
+        if (body.state === "done") {
+          const id = `f${randomBytes(10).toString("hex")}`;
+          const name = a.name.replace(/\.[^.]+$/, "") + ".transcript.md";
+          const text = String(body.text ?? "# Transcript\n\n[00:00] Speaker 1: Привет.\n");
+          files.set(id, { meta: { id, name, mime: "text/plain", size: Buffer.byteLength(text) }, agentId, bytes: Buffer.from(text) });
+          transcript = { state: "done", id, name, words: Number(body.words ?? 8912), language: "ru", speakers: 2 };
+        }
+        const file = files.get(a.id);
+        if (file) file.meta.transcript = transcript;
+        return { ...a, transcript };
+      });
+      message.body = { ...message.body, attachments };
+      broadcast({ t: "message", message });
+      return json(res, 200, message);
+    }
     case "/__mock/t3": {
       const agentId = String(body.agentId);
       const name = agentById(agentId)?.name ?? agentId;
@@ -994,9 +1031,42 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       updateAgent(a.id, { agenda: [...a.agenda, item] });
       return json(res, 200, item);
     }
+    case "/__mock/schedule": {
+      const a = agentById(String(body.agentId));
+      if (!a) return json(res, 404, { error: "no agent" });
+      const watch = body.kind === "watch";
+      const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+      const item: ScheduleItem = {
+        id: watch ? `w${++watchSeq}` : `r${++reminderSeq}`,
+        kind: watch ? "watch" : "reminder",
+        text: String(body.text ?? ""),
+        task: str(body.task),
+        createdAt: new Date().toISOString(),
+        nextAt: str(body.nextAt),
+        repeat: watch ? null : str(body.repeat),
+        every: watch && typeof body.every === "number" ? body.every : null,
+        until: str(body.until),
+        check: watch ? str(body.check) : null,
+        lastCheckAt: watch ? str(body.lastCheckAt) : null,
+        failing: watch && body.failing === true
+      };
+      const num = (s: ScheduleItem) => Number(s.id.slice(1));
+      const schedules = [...a.schedules, item].sort((x, y) => {
+        if (x.kind !== y.kind) return x.kind === "reminder" ? -1 : 1;
+        if (x.kind === "reminder") return (x.nextAt ?? "").localeCompare(y.nextAt ?? "") || num(x) - num(y);
+        return num(x) - num(y);
+      });
+      updateAgent(a.id, { schedules });
+      return json(res, 200, item);
+    }
     case "/__mock/sleep":
       setSleep(body.on ? { since: body.since ?? new Date().toISOString(), by: body.by ?? null } : null, "mock");
       return json(res, 200, { sleep });
+    case "/__mock/speak": {
+      const c = calls.get(String(body.callId ?? ""));
+      if (c && c.status === "active") speak(c, String(body.text ?? "Говорю поверх."));
+      return json(res, 200, { ok: !!c });
+    }
     case "/__mock/broadcast":
       broadcast(body);
       return json(res, 200, { ok: true });
@@ -1024,7 +1094,8 @@ async function upload(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   if (!agentById(agentId)) return json(res, 400, { ok: false, error: "No such agent." });
   const id = `f${randomBytes(10).toString("hex")}`;
   const size = pngSize(bytes);
-  const meta = { id, name, mime: size ? "image/png" : mime, size: bytes.length, ...(size ?? {}) };
+  const audio = mime.startsWith("audio/") || /\.m4a$/i.test(name);
+  const meta = { id, name, mime: size ? "image/png" : mime, size: bytes.length, ...(size ?? {}), ...(audio ? { duration: 2832 } : {}) };
   files.set(id, { meta, agentId, bytes });
   json(res, 200, { ok: true, file: meta });
 }
@@ -1076,7 +1147,7 @@ const server = createServer((req, res) => {
   if (stored) {
     const file = files.get(stored[1]);
     if (!file) return json(res, 404, { ok: false, error: "not found" });
-    res.writeHead(200, { "content-type": file.meta.mime, "content-length": file.bytes.length, "cache-control": "no-store" });
+    res.writeHead(200, { "content-type": file.meta.mime.startsWith("text/") ? `${file.meta.mime}; charset=utf-8` : file.meta.mime, "content-length": file.bytes.length, "cache-control": "no-store" });
     res.end(file.bytes);
     return;
   }

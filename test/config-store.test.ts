@@ -35,6 +35,7 @@ describe("config", () => {
     assert.equal(cfg.capTokens, 300000);
     assert.equal(cfg.idleDropTokens, 200000);
     assert.equal(cfg.keepWarmMs, 10800000);
+    assert.equal(cfg.turnHoldMs, 600000);
     assert.equal(cfg.keepAliveEveryMs, 3000000);
     assert.equal(cfg.tailMessages, 6);
     assert.equal(cfg.timezone, "UTC");
@@ -45,9 +46,14 @@ describe("config", () => {
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
     assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
     assert.deepEqual([cfg.provider, cfg.subProvider], ["", ""]);
+    assert.equal(cfg.subSendMaxTokens, 400000);
     assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
     assert.deepEqual(cfg.allowedOrigins, []);
     assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");
+  });
+
+  test("CREW_LIVE_CARDS=off turns the lock screen question cards off; unset or any other value leaves them on", () => {
+    assert.deepEqual(["off", " OFF ", "", "on", "1", undefined].map((value) => loadConfig(value === undefined ? {} : { CREW_LIVE_CARDS: value }).liveCards), [false, false, true, true, true, true]);
   });
 
   test("the install's folder holds the agents and the voice key; T3 paths follow T3_HOME; origins are a clean list", () => {
@@ -100,6 +106,7 @@ describe("config", () => {
     const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
     assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
     assert.equal(loadConfig({ CREW_SUB_PROVIDER: " claudeSub " }).subProvider, "claudeSub");
+    assert.equal(loadConfig({ CREW_TURN_HOLD_MS: "0" }).turnHoldMs, 0);
   });
 
   test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {
@@ -195,6 +202,30 @@ describe("store", () => {
     reopened.close();
   });
 
+  test("an older devices table gets the Live Activity columns on open; the card state is kept per APNs env across a reopen", () => {
+    const clock = new Clock();
+    const path = join(dir, "cards.sqlite");
+    const old = new Store(path, clock.now);
+    old.registerDevice({ deviceId: "phone", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew", apnsToken: "ab".repeat(32) });
+    old.db.exec("ALTER TABLE devices DROP COLUMN live_activity_token; ALTER TABLE devices DROP COLUMN live_activities; DROP TABLE live_cards;");
+    old.close();
+    const store = new Store(path, clock.now);
+    assert.deepEqual([store.device("phone")!.liveActivityToken, store.device("phone")!.liveActivities, store.device("phone")!.apnsToken], [null, null, "ab".repeat(32)]);
+    store.registerDevice({ deviceId: "phone", platform: "ios", env: "production", bundleId: "dev.aiadevs.crew", liveActivityToken: "cd".repeat(32), liveActivities: true });
+    assert.deepEqual([store.device("phone")!.liveActivityToken, store.device("phone")!.liveActivities], ["cd".repeat(32), true]);
+    assert.equal(store.clearDeviceToken("phone", "liveactivity", "cd".repeat(32)), true);
+    assert.equal(store.device("phone")!.liveActivityToken, null);
+    assert.equal(store.liveCard("production"), null);
+    const card = { env: "production" as const, channelId: "chan1", startedAt: "2026-12-01T10:00:00.000Z", lastStartAt: "2026-12-01T10:00:20.000Z", lastTimestamp: 1764583220, content: { total: 1, questions: [] }, devices: ["phone"], endedAt: null };
+    store.saveLiveCard(card);
+    store.saveLiveCard({ ...card, env: "sandbox", channelId: null, devices: [], endedAt: "2026-12-01T09:00:00.000Z" });
+    store.close();
+    const reopened = new Store(path, clock.now);
+    assert.deepEqual(reopened.liveCard("production"), card);
+    assert.equal(reopened.liveCard("sandbox")!.endedAt, "2026-12-01T09:00:00.000Z");
+    reopened.close();
+  });
+
   test("agenda: one open item per task, removal by agent or Andrei, ids scoped to the agent; profile and pin columns; last message time", () => {
     const clock = new Clock();
     const store = new Store(join(dir, "agenda.sqlite"), clock.now);
@@ -241,6 +272,11 @@ describe("fake T3 auto reply", () => {
     assert.match(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /^\[\[topic: general\]\]\nПонял: «привет»/);
     for (const control of ["[Crew · prepare for context refresh]", "[Crew · checkpoint]", "[Crew · keepalive]", "[Andrei · call ended · Tue 2026-12-01 10:00]"]) assert.equal(fakeReply(`${control}\n...`), "[[topic: general]]\n(silent)");
     assert.match(fakeReply("[Andrei · text · Tue 2026-12-01 10:00]\nпривет")!, /«привет».*\(получено: \[Andrei · text\]\)$/s);
+    assert.equal(fakeReply("[Crew · reminder r1 · task «pay» · Tue 2026-12-01 10:00]\nОплата\n(…)"), "[[topic: general]]\nНапоминаю: Оплата");
+    assert.equal(fakeReply("[Crew · watch w2 · condition met · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nДождался: Сборка");
+    assert.equal(fakeReply("[Crew · watch w2 · expired · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nНе дождался: Сборка");
+    assert.equal(fakeReply("[Crew · watch w2 · check failing · Tue 2026-12-01 10:00]\nСборка\n(…)"), "[[topic: general]]\nПроверка сломана, чиню: Сборка");
+    assert.equal(fakeReply("[Crew · reminder r1 · removed by Andrei · Tue 2026-12-01 10:00]\nОплата\n(…)"), "[[topic: general]]\n(silent)");
     assert.match(fakeReply("[Andrei · answer · question q3 · task «X»]\nДа")!, /\(получено: \[Andrei · answer · question q3 · task «X»\]\)$/);
     assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);

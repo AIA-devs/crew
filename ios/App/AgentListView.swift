@@ -26,6 +26,7 @@ enum CrewRoute: Hashable {
 struct AgentListView: View {
     @Environment(CrewModel.self) private var model
     @State private var showSettings: Bool = false
+    @State private var showSendTo: Bool = false
     @State private var path: [CrewRoute] = []
 
     var body: some View {
@@ -41,6 +42,7 @@ struct AgentListView: View {
         .onChange(of: model.calls.chatRequest, initial: true) { _, request in
             if let request {
                 path = [.chat(request.agentId)]
+                model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
                 model.calls.chatRequest = nil
             }
         }
@@ -60,6 +62,50 @@ struct AgentListView: View {
             SettingsView()
                 .environment(model)
         }
+        .sheet(isPresented: $showSendTo, onDismiss: {
+            model.cancelShared()
+        }) {
+            SendToSheet(files: model.sharedFiles, onPick: { (agentId: String) in
+                sendShared(to: agentId)
+            }, onCancel: {
+                showSendTo = false
+                model.cancelShared()
+            })
+            .environment(model)
+        }
+        .onChange(of: model.sharedFiles.isEmpty, initial: true) { _, empty in
+            if empty {
+                showSendTo = false
+            } else {
+                presentSendTo()
+            }
+        }
+    }
+
+    private func presentSendTo() {
+        if model.serverURL == nil {
+            model.cancelShared()
+            showSettings = true
+            return
+        }
+        guard !showSendTo else { return }
+        showSettings = false
+        if ScreenPresentations.dismissAll() {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if !model.sharedFiles.isEmpty {
+                    showSendTo = true
+                }
+            }
+            return
+        }
+        showSendTo = true
+    }
+
+    private func sendShared(to agentId: String) {
+        model.sendShared(to: agentId)
+        showSendTo = false
+        path = [.chat(agentId)]
     }
 
     @ViewBuilder
@@ -107,7 +153,7 @@ struct ChatListScreen: View {
     @State private var headerVisible: Bool = true
 
     var body: some View {
-        let page: ChatListPage = model.state.chatList(query: query, now: Date(), calendar: Calendar.current)
+        let page: ChatListPage = model.state.chatList(query: query)
         list(page)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -119,7 +165,6 @@ struct ChatListScreen: View {
                 }
             }
             .animation(.snappy, value: page.rows.map(\.id))
-            .animation(.snappy, value: page.pinned.map(\.id))
             .searchable(text: $query, prompt: Text("Search"))
             .navigationTitle("Crew")
             .navigationBarTitleDisplayMode(.inline)
@@ -143,9 +188,6 @@ struct ChatListScreen: View {
         List {
             if !page.searching {
                 header(page)
-                if !page.pinned.isEmpty {
-                    pins(page.pinned)
-                }
             }
             rows(page.rows)
             footer
@@ -174,33 +216,6 @@ struct ChatListScreen: View {
         guard let sleep = model.state.sleep else { return nil }
         let agentName: String? = sleep.by.flatMap { model.state.agent($0)?.name }
         return ChatListText.sleep(sleep, agentName: agentName, calendar: Calendar.current)
-    }
-
-    private func pins(_ items: [ChatListItem]) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(items) { item in
-                pin(item)
-            }
-        }
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-    }
-
-    private func pin(_ item: ChatListItem) -> some View {
-        Button {
-            open(item.id)
-        } label: {
-            PinnedAgentView(item: item)
-        }
-        .buttonStyle(PressScale(scale: 0.95))
-        .frame(maxWidth: .infinity)
-        .contextMenu {
-            menu(item)
-        }
-        .accessibilityLabel(ChatListText.accessibility(item, time: ""))
     }
 
     private func rows(_ items: [ChatListItem]) -> some View {
@@ -429,70 +444,6 @@ struct CrewLogoView: View {
             .scaledToFit()
             .frame(height: height)
             .accessibilityLabel("Crew")
-    }
-}
-
-struct PinnedAgentView: View {
-    let item: ChatListItem
-
-    var body: some View {
-        VStack(spacing: 0) {
-            avatar
-            Text(item.row.name)
-                .font(.crew(.footnote))
-                .fontWeight(.medium)
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
-                .padding(.top, 7)
-            Text(item.caption.isEmpty ? " " : item.caption)
-                .font(.crew(.caption))
-                .foregroundStyle(captionColor)
-                .lineLimit(1)
-                .monospacedDigit()
-                .padding(.top, 1)
-        }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: Metrics.pinWidth)
-        .contentShape(Rectangle())
-    }
-
-    private var captionColor: Color {
-        if let tone = item.captionActivity {
-            return Palette.activity(tone)
-        }
-        return Palette.statusText(item.captionTone)
-    }
-
-    private var avatar: some View {
-        AgentAvatar(agentId: item.id, name: item.row.name, size: AvatarSize.pin, dot: item.row.dot, ring: Palette.canvas)
-            .overlay(alignment: .topTrailing) {
-                badge
-            }
-            .overlay(alignment: .topLeading) {
-                bubble
-            }
-    }
-
-    @ViewBuilder
-    private var badge: some View {
-        if item.row.counter > 0 {
-            BadgeView(count: item.row.counter, kind: BadgeView.kind(for: item.row), large: true, ring: Palette.canvas)
-                .offset(x: 8, y: -4)
-                .transition(.scale.combined(with: .opacity))
-        }
-    }
-
-    @ViewBuilder
-    private var bubble: some View {
-        if item.typing {
-            TypingDots(color: Palette.text3, size: 6)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .background(Palette.agent, in: Capsule())
-                .shadow(color: Palette.glassShadow, radius: 4, x: 0, y: 2)
-                .offset(x: -14, y: -16)
-                .transition(.opacity)
-        }
     }
 }
 
