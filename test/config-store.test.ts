@@ -183,5 +183,6 @@ describe("fake T3 auto reply", () => {
     assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
     assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
+    assert.equal(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\nа что дальше?"), "[[topic: general]]\nПонял: а что дальше?. Сейчас всё идёт по плану.");
   });
 });

@@ -64,12 +64,9 @@ export type ActionsDeps = {
   wake?(how: string): void;
 };
 
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
-
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;
-  const body = text.startsWith("[Andrei · call]") ? text : `[Andrei · call]\n${text}`;
-  return body.includes("(Live call.") ? body : `${body}\n${CALL_LINE}`;
+  return text.startsWith("[Andrei · call") ? text : `[Andrei · call]\n${text}`;
 }
 
 export class Actions {
