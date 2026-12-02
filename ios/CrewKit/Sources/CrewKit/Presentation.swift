@@ -21,6 +21,9 @@ public struct AgentRow: Hashable, Sendable, Identifiable {
     public var ringing: Bool = false
     public var callStartedAt: Date? = nil
     public var previewIsVoice: Bool = false
+    public var pinned: Bool = false
+    public var status: AgentStatusLine = AgentStatusLine(tone: .quiet, text: "Idle")
+    public var agendaCount: Int = 0
 }
 
 public enum ChatItem: Hashable, Sendable, Identifiable {
@@ -90,7 +93,10 @@ extension CrewState {
                 counterIsAttention: agent.attention > 0,
                 ringing: call?.status == .ringing,
                 callStartedAt: call?.status == .active ? CrewDate.parse(call?.startedAt ?? "") : nil,
-                previewIsVoice: call == nil && shown?.role == .andrei && shown?.isVoice == true
+                previewIsVoice: call == nil && shown?.role == .andrei && shown?.isVoice == true,
+                pinned: agent.isPinned,
+                status: AgentStatusLine.of(agent, call: call),
+                agendaCount: agent.agenda.count
             )
         }
     }

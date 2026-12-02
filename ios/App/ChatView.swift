@@ -178,7 +178,7 @@ struct ChatHeader: View {
                 }
                 CallButton(agentId: agentId)
                 NavigationLink(value: CrewRoute.info(agentId)) {
-                    AvatarView(initials: Initials.of(agentName), dot: nil, size: 36, agentId: agentId)
+                    AgentAvatar(agentId: agentId, name: agentName, size: AvatarSize.header)
                 }
                 .buttonStyle(PressScale(scale: 0.94))
                 .accessibilityLabel(Text("About \(agentName)"))
@@ -204,7 +204,7 @@ struct BackButton: View {
                     .font(.system(size: 22, weight: .semibold))
                     .frame(width: 28, height: 28)
                 Text(title)
-                    .font(.crew(17))
+                    .font(.body)
             }
             .foregroundStyle(Palette.accent)
             .frame(height: 44)
@@ -223,7 +223,7 @@ struct NewMessagesButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text("New messages")
-                    .font(.crew(13, .semibold))
+                    .font(.footnote.weight(.semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -231,9 +231,9 @@ struct NewMessagesButton: View {
             .padding(.leading, 14)
             .padding(.trailing, 12)
             .frame(height: 34)
-            .background(Palette.elevated, in: Capsule())
-            .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
-            .shadow(color: Palette.popShadow, radius: 20, x: 0, y: 12)
+            .background(Palette.surface, in: Capsule())
+            .overlay(Capsule().stroke(Palette.separator, lineWidth: 1))
+            .shadow(color: Palette.glassShadow, radius: 20, x: 0, y: 12)
         }
         .buttonStyle(PressScale())
         .opacity(visible ? 1 : 0)
@@ -250,7 +250,7 @@ struct ToastLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.crew(13))
+            .font(.footnote)
             .foregroundStyle(Color.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
@@ -267,13 +267,13 @@ struct ChatIntro: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            AvatarView(initials: Initials.of(agentName), dot: nil, size: 72, agentId: agentId)
+            AgentAvatar(agentId: agentId, name: agentName, size: 72)
             Text(agentName)
-                .font(.crew(17, .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(Palette.text)
                 .padding(.top, 6)
             Text("Nothing here yet. Write, record a voice message or call.")
-                .font(.crew(17))
+                .font(.body)
                 .foregroundStyle(Palette.text2)
                 .multilineTextAlignment(.center)
         }
@@ -291,7 +291,7 @@ struct ChatTitle: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(model.agentName(agentId))
-                .font(.crew(17, .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
             if let agent = model.state.agent(agentId) {
@@ -305,17 +305,17 @@ struct ChatTitle: View {
                             Image(systemName: "phone")
                                 .font(.system(size: 11, weight: .semibold))
                             CallTimer(since: CallSince.of(session, state: model.state))
-                                .font(.crew(13))
+                                .font(.footnote)
                                 .monospacedDigit()
                         }
                         .foregroundStyle(Palette.work)
                         Text("· " + AgentPanelModel.statusParts(agent).joined(separator: " · "))
-                            .font(.crew(13))
+                            .font(.footnote)
                             .foregroundStyle(Palette.text2)
                             .lineLimit(1)
                     } else {
                         Text(AgentPanelModel.statusParts(agent).joined(separator: " · "))
-                            .font(.crew(13))
+                            .font(.footnote)
                             .foregroundStyle(Palette.text2)
                             .lineLimit(1)
                     }
@@ -400,7 +400,7 @@ struct ChatComposer: View {
                 .transition(.opacity)
             } else {
                 TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
-                    .font(.crew(17))
+                    .font(.body)
                     .foregroundStyle(Palette.text)
                     .lineLimit(1...8)
                     .focused($focused)
@@ -410,7 +410,7 @@ struct ChatComposer: View {
             }
         }
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Palette.borderStrong, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Palette.separator, lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 
@@ -453,7 +453,7 @@ struct ReplyBar: View {
                 .foregroundStyle(Palette.accent)
             VStack(alignment: .leading, spacing: 0) {
                 Text(reply.composerTitle(agentName: agentName))
-                    .font(.crew(13, .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(Palette.accentText)
                     .lineLimit(1)
                 HStack(spacing: 4) {
@@ -462,7 +462,7 @@ struct ReplyBar: View {
                             .font(.system(size: 11, weight: .medium))
                     }
                     Text(reply.text)
-                        .font(.crew(13))
+                        .font(.footnote)
                         .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text2)

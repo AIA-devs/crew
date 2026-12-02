@@ -32,18 +32,18 @@ struct SettingsView: View {
                                 .foregroundStyle(Palette.text)
                             if invalid {
                                 Text("Enter a ws:// or wss:// address.")
-                                    .font(.crew(13))
+                                    .font(.footnote)
                                     .foregroundStyle(Palette.urgent)
                             }
                             Rectangle()
-                                .fill(Palette.borderStrong)
+                                .fill(Palette.separator)
                                 .frame(height: 0.5)
                             Button {
                                 urlText = model.defaultURL.absoluteString
                                 invalid = false
                             } label: {
                                 Text("Use default")
-                                    .font(.crew(15, .medium))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(Palette.accent)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
@@ -54,7 +54,7 @@ struct SettingsView: View {
                         .padding(.vertical, 12)
                     }
                     Text("Crew is reached over Tailscale. Keep Tailscale on.")
-                        .font(.crew(12))
+                        .font(.caption)
                         .foregroundStyle(Palette.text3)
                         .padding(.horizontal, 14)
                         .padding(.top, 7)
@@ -63,7 +63,7 @@ struct SettingsView: View {
                         VStack(spacing: 0) {
                             SettingsRow(title: "Connection", value: statusText)
                             Rectangle()
-                                .fill(Palette.borderStrong)
+                                .fill(Palette.separator)
                                 .frame(height: 0.5)
                                 .padding(.leading, 16)
                             SettingsRow(title: "Version", value: versionText)
@@ -133,11 +133,11 @@ struct SettingsRow: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.crew(15))
+                .font(.subheadline)
                 .foregroundStyle(Palette.text)
             Spacer(minLength: 8)
             Text(value)
-                .font(.crew(15))
+                .font(.subheadline)
                 .foregroundStyle(Palette.text2)
         }
         .padding(.horizontal, 16)
@@ -162,7 +162,7 @@ struct ThemePicker: View {
                         Image(systemName: option.icon)
                             .font(.system(size: 14, weight: .medium))
                         Text(option.label)
-                            .font(.crew(15, on ? .semibold : .regular))
+                            .font(.subheadline.weight(on ? .semibold : .regular))
                     }
                     .foregroundStyle(on ? Palette.text : Palette.text2)
                     .frame(maxWidth: .infinity)
@@ -199,11 +199,11 @@ struct SpeechSpeedControl: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Speech speed")
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .foregroundStyle(Palette.text)
                 Spacer()
                 Text(label)
-                    .font(.crew(15, .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(Palette.text)
                     .accessibilityHidden(true)
@@ -214,7 +214,7 @@ struct SpeechSpeedControl: View {
                 .accessibilityValue(label)
             if failed {
                 Text("No connection to the server")
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.urgent)
             }
         }

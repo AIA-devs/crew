@@ -19,11 +19,11 @@ struct IncomingCallView: View {
             CallStyle.background
             VStack(spacing: 0) {
                 Text("Crew call")
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .foregroundStyle(Color.white.opacity(0.6))
                     .padding(.top, 56)
                 Text(name)
-                    .font(.crew(38, .semibold))
+                    .font(.largeTitle.weight(.semibold))
                     .tracking(-0.76)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -31,7 +31,7 @@ struct IncomingCallView: View {
                     .padding(.horizontal, 24)
                     .padding(.top, 6)
                 Text(reason)
-                    .font(.crew(16))
+                    .font(.callout)
                     .foregroundStyle(Color.white.opacity(0.72))
                     .multilineTextAlignment(.center)
                     .lineLimit(4)
@@ -49,7 +49,7 @@ struct IncomingCallView: View {
                 .padding(.trailing, 46)
                 .padding(.bottom, 30)
                 HStack {
-                    CallEndButton(size: 76, label: "Decline", labelSize: 15) {
+                    CallEndButton(size: 76, label: "Decline", labelFont: .subheadline) {
                         model.calls.decline(call)
                     }
                     Spacer()
@@ -63,7 +63,7 @@ struct IncomingCallView: View {
                                 .frame(width: 76, height: 76)
                                 .background(CallStyle.green, in: Circle())
                             Text("Accept")
-                                .font(.crew(15))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.white.opacity(0.75))
                         }
                     }
@@ -108,7 +108,7 @@ struct CallQuickReplySheet: View {
                         onSend(preset)
                     } label: {
                         Text(preset)
-                            .font(.crew(15))
+                            .font(.subheadline)
                             .foregroundStyle(Palette.text)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -119,7 +119,7 @@ struct CallQuickReplySheet: View {
                 }
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("Message to \(name)", text: $text, prompt: Text("Message to \(name)").foregroundStyle(Palette.text3), axis: .vertical)
-                        .font(.crew(17))
+                        .font(.body)
                         .foregroundStyle(Palette.text)
                         .lineLimit(1...4)
                         .focused($focused)
@@ -127,7 +127,7 @@ struct CallQuickReplySheet: View {
                         .padding(.vertical, 7)
                         .frame(minHeight: 38)
                         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Palette.separator, lineWidth: 1))
                     RoundIconButton(systemImage: "arrow.up", size: 38, iconSize: 17, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send and decline") {
                         onSend(text)
                     }

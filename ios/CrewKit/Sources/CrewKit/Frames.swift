@@ -22,7 +22,8 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil)
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil)
+    case sleep(SleepState?)
     case voices([VoiceView])
     case settings(speechRate: Double)
     case agent(AgentView)
@@ -41,6 +42,7 @@ public enum ServerFrame: Hashable, Sendable {
     public var type: String {
         switch self {
         case .snapshot: return "snapshot"
+        case .sleep: return "sleep"
         case .voices: return "voices"
         case .settings: return "settings"
         case .agent: return "agent"
@@ -72,7 +74,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep
     }
 
     init(from decoder: Decoder) throws {
@@ -90,7 +92,9 @@ private struct RawFrame: Decodable {
             for (agentId, list) in lists {
                 messages[agentId] = list.compactMap(\.value)
             }
-            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)))
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep))
+        case "sleep":
+            return .sleep(c.lenient(SleepState.self, .sleep))
         case "voices":
             return .voices((c.lenient([Lossy<VoiceView>].self, .voices) ?? []).compactMap(\.value))
         case "settings":
@@ -172,6 +176,10 @@ public enum ClientFrame: Hashable, Sendable {
     case presence(visible: Bool, agentId: String?)
     case diag(agentId: String?, event: String, detail: String)
     case settingsSpeechRate(rate: Double)
+    case agentProfile(agentId: String, alias: String?, persona: String?)
+    case agendaDone(agentId: String, itemId: String)
+    case agentPin(agentId: String, pinned: Bool)
+    case sleepSet(on: Bool)
 
     public var clientId: String? {
         switch self {
@@ -256,6 +264,14 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "diag", "agentId": JSONValue(agentId), "event": .string(event), "detail": .string(detail)]
         case .settingsSpeechRate(let rate):
             return ["t": "settings.speechRate", "rate": .number(rate)]
+        case .agentProfile(let agentId, let alias, let persona):
+            return ["t": "agent.profile", "agentId": .string(agentId), "alias": JSONValue(alias), "persona": JSONValue(persona)]
+        case .agendaDone(let agentId, let itemId):
+            return ["t": "agenda.done", "agentId": .string(agentId), "itemId": .string(itemId)]
+        case .agentPin(let agentId, let pinned):
+            return ["t": "agent.pin", "agentId": .string(agentId), "pinned": .bool(pinned)]
+        case .sleepSet(let on):
+            return ["t": "sleep.set", "on": .bool(on)]
         }
     }
 

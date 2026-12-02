@@ -108,6 +108,104 @@ public struct SubView: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public struct ActivityKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let thinking = ActivityKind(rawValue: "thinking")
+    public static let agents = ActivityKind(rawValue: "agents")
+    public static let web = ActivityKind(rawValue: "web")
+    public static let memory = ActivityKind(rawValue: "memory")
+    public static let tools = ActivityKind(rawValue: "tools")
+
+    public var label: String {
+        switch self {
+        case .agents: return "Messaging sub-agents"
+        case .web: return "Searching the web"
+        case .memory: return "Checking notes"
+        case .tools: return "Running a command"
+        default: return "Thinking"
+        }
+    }
+}
+
+public struct AgentActivity: Codable, Hashable, Sendable {
+    public var kind: ActivityKind
+    public var at: String
+
+    public init(kind: ActivityKind, at: String) {
+        self.kind = kind
+        self.at = at
+    }
+
+    public var label: String { kind.label }
+    public var date: Date? { CrewDate.parse(at) }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.lenient(ActivityKind.self, .kind) ?? .thinking
+        at = c.lenient(String.self, .at) ?? ""
+    }
+}
+
+public struct AgendaItem: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    public var task: String?
+    public var createdAt: String
+    public var updatedAt: String
+
+    public init(id: String, text: String, task: String? = nil, createdAt: String = "", updatedAt: String = "") {
+        self.id = id
+        self.text = text
+        self.task = task
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public var createdDate: Date? { CrewDate.parse(createdAt) }
+    public var updatedDate: Date? { CrewDate.parse(updatedAt) }
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, task, createdAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = c.lenient(String.self, .text) ?? ""
+        task = c.lenient(String.self, .task)
+        createdAt = c.lenient(String.self, .createdAt) ?? ""
+        updatedAt = c.lenient(String.self, .updatedAt) ?? createdAt
+    }
+}
+
+public struct SleepState: Codable, Hashable, Sendable {
+    public var since: String
+    public var by: String?
+
+    public init(since: String, by: String? = nil) {
+        self.since = since
+        self.by = by
+    }
+
+    public var sinceDate: Date? { CrewDate.parse(since) }
+    public var byAndrei: Bool { by == nil }
+
+    enum CodingKeys: String, CodingKey {
+        case since, by
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        since = try c.decode(String.self, forKey: .since)
+        by = c.lenient(String.self, .by)
+    }
+}
+
 public struct AgentView: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
@@ -120,8 +218,17 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
     public var voiceId: String?
     public var link: String?
     public var subagents: [SubView]
+    public var projectName: String
+    public var alias: String?
+    public var persona: String?
+    public var activity: AgentActivity?
+    public var agenda: [AgendaItem]
+    public var pinnedAt: String?
+    public var lastMessageAt: String?
+    public var deliveredUpTo: Int?
+    public var readUpTo: Int?
 
-    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = []) {
+    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil) {
         self.id = id
         self.name = name
         self.status = status
@@ -133,10 +240,25 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         self.voiceId = voiceId
         self.link = link
         self.subagents = subagents
+        self.projectName = projectName ?? name
+        self.alias = alias
+        self.persona = persona
+        self.activity = activity
+        self.agenda = agenda
+        self.pinnedAt = pinnedAt
+        self.lastMessageAt = lastMessageAt
+        self.deliveredUpTo = deliveredUpTo
+        self.readUpTo = readUpTo
     }
+
+    public var isPinned: Bool { pinnedAt != nil }
+    public var pinnedDate: Date? { pinnedAt.flatMap(CrewDate.parse) }
+    public var lastMessageDate: Date? { lastMessageAt.flatMap(CrewDate.parse) }
+    public var hasAlias: Bool { !(alias ?? "").isEmpty }
 
     enum CodingKeys: String, CodingKey {
         case id, name, status, unread, openQuestions, attention, contextTokens, model, voiceId, link, subagents
+        case projectName, alias, persona, activity, agenda, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo
     }
 
     public init(from decoder: Decoder) throws {
@@ -152,6 +274,15 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         voiceId = c.lenient(String.self, .voiceId)
         link = c.lenient(String.self, .link)
         subagents = (c.lenient([Lossy<SubView>].self, .subagents) ?? []).compactMap(\.value)
+        projectName = c.lenient(String.self, .projectName) ?? name
+        alias = c.lenient(String.self, .alias)
+        persona = c.lenient(String.self, .persona)
+        activity = c.lenient(AgentActivity.self, .activity)
+        agenda = (c.lenient([Lossy<AgendaItem>].self, .agenda) ?? []).compactMap(\.value)
+        pinnedAt = c.lenient(String.self, .pinnedAt)
+        lastMessageAt = c.lenient(String.self, .lastMessageAt)
+        deliveredUpTo = c.lenient(Int.self, .deliveredUpTo)
+        readUpTo = c.lenient(Int.self, .readUpTo)
     }
 }
 

@@ -6,10 +6,6 @@ import CrewKit
 struct CrewApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
-    init() {
-        CrewFonts.register()
-    }
-
     var body: some Scene {
         WindowGroup {
             RootView(push: delegate.push)
@@ -26,7 +22,7 @@ struct RootView: View {
 
     var body: some View {
         AgentListView()
-            .font(.crew(17))
+            .font(.body)
             .foregroundStyle(Palette.text)
             .tint(Palette.accent)
             .overlay {

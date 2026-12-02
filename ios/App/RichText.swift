@@ -1,0 +1,52 @@
+import SwiftUI
+import CrewKit
+
+enum TimeText {
+    static func short(_ date: Date?) -> String {
+        ChatDay.listTime(date, now: Date(), calendar: Calendar.current)
+    }
+
+    static func clock(_ date: Date?) -> String {
+        ChatDay.clock(date, calendar: Calendar.current)
+    }
+
+    static func duration(from start: String, to end: String?) -> String? {
+        guard let startDate = CrewDate.parse(start), let end, let endDate = CrewDate.parse(end) else { return nil }
+        return ChatDay.duration(endDate.timeIntervalSince(startDate))
+    }
+}
+
+enum RichText {
+    static func attributed(_ spans: [InlineSpan]) -> AttributedString {
+        var result: AttributedString = AttributedString()
+        for span in spans {
+            var part: AttributedString = AttributedString(span.text)
+            var intent: InlinePresentationIntent = []
+            if span.bold { intent.insert(.stronglyEmphasized) }
+            if span.italic { intent.insert(.emphasized) }
+            if span.code { intent.insert(.code) }
+            if span.strike { intent.insert(.strikethrough) }
+            if !intent.isEmpty {
+                part.inlinePresentationIntent = intent
+            }
+            if span.code {
+                part.backgroundColor = Palette.muted
+            }
+            if let link = span.link {
+                part.link = link
+                part.foregroundColor = Palette.accentText
+                part.underlineStyle = Text.LineStyle.single
+            }
+            result.append(part)
+        }
+        return result
+    }
+
+    static func inline(_ text: String) -> AttributedString {
+        attributed(MarkdownParser.inline(text))
+    }
+
+    static func linkified(_ text: String) -> AttributedString {
+        attributed(MarkdownParser.linkify(text))
+    }
+}

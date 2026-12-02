@@ -279,6 +279,26 @@ public actor CrewConnection {
         rawSend(.settingsSpeechRate(rate: SpeechRate.clamp(rate)))
     }
 
+    @discardableResult
+    public func setProfile(agentId: String, alias: String?, persona: String?) -> Bool {
+        rawSend(.agentProfile(agentId: agentId, alias: AgentProfileText.cleanAlias(alias), persona: AgentProfileText.clean(persona)))
+    }
+
+    @discardableResult
+    public func removeAgendaItem(agentId: String, itemId: String) -> Bool {
+        rawSend(.agendaDone(agentId: agentId, itemId: itemId))
+    }
+
+    @discardableResult
+    public func setPinned(agentId: String, pinned: Bool) -> Bool {
+        rawSend(.agentPin(agentId: agentId, pinned: pinned))
+    }
+
+    @discardableResult
+    public func setSleep(_ on: Bool) -> Bool {
+        rawSend(.sleepSet(on: on))
+    }
+
     public func sendCallFrame(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
         rawSend(frame, binary: binary)
     }
@@ -506,7 +526,7 @@ public actor CrewConnection {
         }
         state.apply(frame)
         switch frame {
-        case .snapshot(_, let lists, _):
+        case .snapshot(_, let lists, _, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
             outbox.settle(with: all)
         case .message(let message):

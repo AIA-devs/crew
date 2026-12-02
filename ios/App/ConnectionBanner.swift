@@ -30,7 +30,7 @@ struct ConnIndicator: View {
                 .frame(width: 7, height: 7)
                 .opacity(status == .connecting && blink ? 0.3 : 1)
             Text(label)
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(status == .offline ? Palette.urgent : Palette.text2)
                 .lineLimit(1)
         }
@@ -54,7 +54,7 @@ struct ServerBanner: View {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 14, weight: .medium))
                 Text(banner.text)
-                    .font(.crew(13))
+                    .font(.footnote)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     hidden = banner.text

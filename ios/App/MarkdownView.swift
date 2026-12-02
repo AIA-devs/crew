@@ -32,7 +32,7 @@ struct MarkdownBlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
             Text(RichText.inline(text))
-                .font(.crew(level <= 1 ? 19 : 17, .semibold))
+                .font((level <= 1 ? Font.title3 : Font.body).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
             CodeBlockView(text: text)
@@ -43,12 +43,12 @@ struct MarkdownBlockView: View {
                 .padding(.leading, 13)
                 .overlay(alignment: .leading) {
                     Rectangle()
-                        .fill(Palette.borderStrong)
+                        .fill(Palette.separator)
                         .frame(width: 3)
                 }
         case .rule:
             Rectangle()
-                .fill(Palette.border)
+                .fill(Palette.separator)
                 .frame(height: 1)
                 .padding(.vertical, 2)
         case .list(let list):
@@ -69,13 +69,13 @@ struct CodeBlockView: View {
                 code
             }
         }
-        .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var code: some View {
         Text(text)
-            .font(.crewMono(13))
+            .font(.crew(.mono))
             .lineSpacing(4)
             .foregroundStyle(Palette.text)
             .fixedSize(horizontal: true, vertical: true)
@@ -129,7 +129,7 @@ struct MarkdownTableView: View {
                     }
                 }
             }
-            .overlay(Rectangle().stroke(Palette.border, lineWidth: 1))
+            .overlay(Rectangle().stroke(Palette.separator, lineWidth: 1))
             .padding(.vertical, 2)
         }
     }
@@ -141,11 +141,11 @@ struct MarkdownCell: View {
 
     var body: some View {
         Text(RichText.inline(text))
-            .font(.crew(13.5, bold ? .semibold : .regular))
+            .font(.footnote.weight(bold ? .semibold : .regular))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(Rectangle().stroke(Palette.border, lineWidth: 0.5))
+            .overlay(Rectangle().stroke(Palette.separator, lineWidth: 0.5))
     }
 }

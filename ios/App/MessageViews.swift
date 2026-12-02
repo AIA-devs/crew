@@ -57,7 +57,7 @@ struct PillLabel<Content: View>: View {
         HStack(spacing: 6) {
             content()
         }
-        .font(.crew(12))
+        .font(.caption)
         .foregroundStyle(foreground)
         .padding(.leading, leading)
         .padding(.trailing, trailing)
@@ -172,18 +172,18 @@ struct ChatTextBubble: View {
             if voice {
                 VoiceHead(seed: String(message.id), mine: mine)
                 Text("«\(text)»")
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 46)
             } else if mine {
                 Text(text)
-                    .font(.crew(17))
+                    .font(.body)
                     .foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 MarkdownView(text: text)
-                    .font(.crew(17))
+                    .font(.body)
                     .foregroundStyle(Palette.text)
             }
         }
@@ -242,7 +242,7 @@ struct QuoteBlock: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(reply.author(agentName: agentName))
-                    .font(.crew(13, .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(Palette.accentText)
                     .lineLimit(1)
                 HStack(spacing: 4) {
@@ -251,7 +251,7 @@ struct QuoteBlock: View {
                             .font(.system(size: 11, weight: .medium))
                     }
                     Text(reply.text)
-                        .font(.crew(13))
+                        .font(.footnote)
                         .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text2)
@@ -297,7 +297,7 @@ struct VoiceHead: View {
             .frame(minWidth: 0, maxWidth: 138, alignment: .leading)
             .clipped()
             Text("Voice")
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text2)
                 .fixedSize()
         }
@@ -307,7 +307,7 @@ struct VoiceHead: View {
 
     private func barColor(_ index: Int) -> Color {
         if !mine { return Palette.text3 }
-        return index < 11 ? Palette.accent : Palette.meWave
+        return index < 11 ? Palette.accent : Palette.wave
     }
 }
 
@@ -332,7 +332,7 @@ struct PendingBubble: View {
                     VoiceHead(seed: item.clientId, mine: true)
                 } else {
                     Text(item.text)
-                        .font(.crew(17))
+                        .font(.body)
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -358,7 +358,7 @@ struct PendingBubble: View {
                 Button("Retry") {
                     model.retry(item.clientId)
                 }
-                .font(.crew(12, .semibold))
+                .font(.caption.weight(.semibold))
                 .underline()
                 .foregroundStyle(Palette.accentText)
                 Text(" · ")
@@ -366,15 +366,15 @@ struct PendingBubble: View {
                 Button("Delete") {
                     model.discard(item.clientId)
                 }
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text2)
             }
-            .font(.crew(12))
+            .font(.caption)
             .buttonStyle(.plain)
             .accessibilityElement(children: .contain)
         } else {
             Text(item.chatStatus(online: online))
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text3)
         }
     }
@@ -401,7 +401,7 @@ struct ChatNotice: View {
                     openURL(link)
                 } label: {
                     Text("Open in T3")
-                        .font(.crew(12, .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.text)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
@@ -479,7 +479,7 @@ struct CallRowContent: View {
             }
         }
         .background(Palette.agent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Palette.separator, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -492,10 +492,10 @@ struct CallRowContent: View {
                 .background(row.bad ? Palette.urgentSoft : Palette.workSoft, in: Circle())
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title)
-                    .font(.crew(13, .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(Palette.text)
                 Text(row.subtitle)
-                    .font(.crew(12))
+                    .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(row.live ? Palette.work : Palette.text2)
                     .lineLimit(1)
@@ -518,19 +518,19 @@ struct CallRowContent: View {
     private var transcript: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let reason = row.call.reason, !reason.isEmpty {
-                Text("\(Text("Reason:").font(.crew(13, .semibold))) \(reason)")
-                    .font(.crew(13))
+                Text("\(Text("Reason:").font(.footnote.weight(.semibold))) \(reason)")
+                    .font(.footnote)
                     .foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(row.call.transcript.enumerated()), id: \.offset) { line in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.speaker(line.element, agentName: agentName).uppercased())
-                        .font(.crew(11, .semibold))
+                        .font(.caption2.weight(.semibold))
                         .tracking(0.44)
                         .foregroundStyle(Palette.text3)
                     Text(line.element.text)
-                        .font(.crew(13))
+                        .font(.footnote)
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }

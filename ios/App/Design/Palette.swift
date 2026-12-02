@@ -1,0 +1,135 @@
+import SwiftUI
+import UIKit
+import CrewKit
+
+extension UIColor {
+    convenience init(crewHex hex: UInt32, alpha: CGFloat = 1) {
+        let red: CGFloat = CGFloat((hex >> 16) & 0xFF) / 255
+        let green: CGFloat = CGFloat((hex >> 8) & 0xFF) / 255
+        let blue: CGFloat = CGFloat(hex & 0xFF) / 255
+        self.init(red: red, green: green, blue: blue, alpha: alpha)
+    }
+
+    static func crew(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> UIColor {
+        UIColor { (traits: UITraitCollection) -> UIColor in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(crewHex: dark, alpha: darkAlpha)
+            }
+            return UIColor(crewHex: light, alpha: lightAlpha)
+        }
+    }
+}
+
+extension Color {
+    static func crew(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor.crew(light: light, dark: dark))
+    }
+
+    static func crew(light: UInt32, dark: UInt32, lightAlpha: CGFloat, darkAlpha: CGFloat) -> Color {
+        Color(uiColor: UIColor.crew(light: light, dark: dark, lightAlpha: lightAlpha, darkAlpha: darkAlpha))
+    }
+
+    static func hex(_ value: UInt32, _ alpha: Double = 1) -> Color {
+        Color(uiColor: UIColor(crewHex: value, alpha: CGFloat(alpha)))
+    }
+}
+
+enum Palette {
+    static let canvas: Color = Color.crew(light: 0xF2F2EF, dark: 0x0E0E10)
+    static let surface: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
+    static let cell: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
+    static let muted: Color = Color.crew(light: 0xE9E9E5, dark: 0x2A2A2F)
+    static let separator: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
+    static let pressed: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.06)
+
+    static let text: Color = Color.crew(light: 0x18181B, dark: 0xEDEDEF)
+    static let text2: Color = Color.crew(light: 0x6C6C74, dark: 0xA1A1AA)
+    static let text3: Color = Color.crew(light: 0x9E9EA6, dark: 0x6E6E77)
+
+    static let accent: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF)
+    static let accentSoft: Color = Color.crew(light: 0xECECFC, dark: 0x26264D)
+    static let accentText: Color = Color.crew(light: 0x4747C2, dark: 0xA9A9FF)
+    static let onAccent: Color = Color.white
+
+    static let me: Color = Color.crew(light: 0xE4E4FA, dark: 0x30305E)
+    static let agent: Color = Color.crew(light: 0xFFFFFF, dark: 0x1F1F24)
+    static let metaMe: Color = Color.crew(light: 0x7A7A9A, dark: 0x9D9DCA)
+    static let tick: Color = Color.crew(light: 0x9A9AB0, dark: 0x8888A6)
+    static let wave: Color = Color.crew(light: 0xB4B4EA, dark: 0x5A5AA0)
+    static let quote: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.10, darkAlpha: 0.10)
+    static let unreadDivider: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.08, darkAlpha: 0.13)
+
+    static let wait: Color = Color.crew(light: 0xD98200, dark: 0xF5A524)
+    static let waitSoft: Color = Color.crew(light: 0xFDF2DF, dark: 0x3A2A0E)
+    static let work: Color = Color.crew(light: 0x1E9E57, dark: 0x3DD68C)
+    static let workSoft: Color = Color.crew(light: 0xE2F4E9, dark: 0x113021)
+    static let quiet: Color = Color.crew(light: 0xA3A3AB, dark: 0x63636B)
+    static let refresh: Color = Color.crew(light: 0x8B8BF0, dark: 0xA9A9FF)
+    static let urgent: Color = Color.crew(light: 0xE5484D, dark: 0xFF6369)
+    static let urgentSoft: Color = Color.crew(light: 0xFDECEC, dark: 0x3C1719)
+
+    static let glass: Color = Color.crew(light: 0xFFFFFF, dark: 0x2E2E34, lightAlpha: 0.6, darkAlpha: 0.55)
+    static let glassSolid: Color = Color.crew(light: 0xFAFAF8, dark: 0x2A2A2F)
+    static let glassHighlight: Color = Color.crew(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.14)
+    static let glassEdge: Color = Color.crew(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.08)
+    static let glassShadow: Color = Color.crew(light: 0x000000, dark: 0x000000, lightAlpha: 0.08, darkAlpha: 0.45)
+    static let sheet: Color = Color.crew(light: 0xFAFAF8, dark: 0x1C1C20, lightAlpha: 0.9, darkAlpha: 0.9)
+    static let sheetCell: Color = Color.crew(light: 0xFFFFFF, dark: 0x2C2C32)
+    static let menu: Color = Color.crew(light: 0xFCFCFA, dark: 0x2C2C32, lightAlpha: 0.78, darkAlpha: 0.74)
+    static let scrim: Color = Color.crew(light: 0x14141E, dark: 0x000000, lightAlpha: 0.14, darkAlpha: 0.4)
+    static let cardShadow: Color = Color.crew(light: 0x000000, dark: 0x000000, lightAlpha: 0.04, darkAlpha: 0)
+    static let switchOff: Color = Color.crew(light: 0xE2E2DE, dark: 0x3A3A40)
+
+    static let callAnswer: Color = Color.hex(0x34C759)
+    static let callEnd: Color = Color.hex(0xFF3B30)
+    static let placeholderTop: Color = Color.hex(0xA9AEB9)
+    static let placeholderBottom: Color = Color.hex(0x858A95)
+
+    static func dot(_ dot: StatusDot) -> Color {
+        switch dot {
+        case .wait: return wait
+        case .work, .call: return work
+        case .quiet: return quiet
+        case .refresh: return refresh
+        case .error: return urgent
+        }
+    }
+
+    static func status(_ tone: AgentStatusLine.Tone) -> Color {
+        switch tone {
+        case .wait: return wait
+        case .work: return work
+        case .quiet: return quiet
+        case .refresh: return refresh
+        case .error: return urgent
+        }
+    }
+
+    static func statusText(_ tone: AgentStatusLine.Tone) -> Color {
+        switch tone {
+        case .wait: return wait
+        case .work: return work
+        case .quiet: return text2
+        case .refresh: return accentText
+        case .error: return urgent
+        }
+    }
+
+    static func tone(_ tone: SubTone) -> Color {
+        switch tone {
+        case .wait: return wait
+        case .run: return work
+        case .fail, .warn: return urgent
+        case .done, .idle, .stopped, .queued: return quiet
+        }
+    }
+
+    static func toneSoft(_ tone: SubTone) -> Color {
+        switch tone {
+        case .wait: return waitSoft
+        case .run: return workSoft
+        case .fail, .warn: return urgentSoft
+        case .done, .idle, .stopped, .queued: return muted
+        }
+    }
+}

@@ -45,13 +45,13 @@ struct CallScreen: View {
                 .frame(height: 52)
                 VStack(spacing: 2) {
                     Text(name)
-                        .font(.crew(34, .semibold))
+                        .font(.largeTitle.weight(.semibold))
                         .tracking(-0.5)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                     CallTimer(since: since)
-                        .font(.crew(16))
+                        .font(.callout)
                         .monospacedDigit()
                         .foregroundStyle(Color.white.opacity(0.6))
                 }
@@ -62,7 +62,7 @@ struct CallScreen: View {
                     .padding(.top, 14)
                 let subtitle: String = CallStagePhase.subtitle(session)
                 Text(subtitle.isEmpty ? " " : subtitle)
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Color.white.opacity(0.55))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
@@ -139,7 +139,7 @@ struct CallTranscriptView: View {
         VStack(alignment: .leading, spacing: 14) {
             if lines.isEmpty {
                 Text(linked ? "Speak any time. You can interrupt." : "You can start talking, \(agentName) will catch up")
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Color.white.opacity(0.45))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .multilineTextAlignment(.center)
@@ -149,11 +149,11 @@ struct CallTranscriptView: View {
                     let latest = index == lines.count - 1
                     VStack(alignment: .leading, spacing: 3) {
                         Text(line.who == "andrei" ? "YOU" : agentName.uppercased())
-                            .font(.crew(11, .semibold))
+                            .font(.caption2.weight(.semibold))
                             .tracking(0.44)
                             .foregroundStyle(Color.white.opacity(latest ? 0.5 : 0.32))
                         Text(unspoken.contains(index) ? "\(line.text) (not heard)" : line.text)
-                            .font(.crew(16))
+                            .font(.callout)
                             .foregroundStyle(Color.white.opacity(latest ? 0.93 : 0.5))
                             .lineLimit(latest ? 6 : 2)
                     }
@@ -182,11 +182,11 @@ struct CallMicProblemCard: View {
                 .background(CallStyle.alert.opacity(0.16), in: Circle())
                 .padding(.bottom, 6)
             Text(problem.title)
-                .font(.crew(17, .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
             Text(problem.body(agentName: agentName))
-                .font(.crew(15))
+                .font(.subheadline)
                 .foregroundStyle(Color.white.opacity(0.6))
                 .multilineTextAlignment(.center)
             HStack(spacing: 10) {
@@ -228,7 +228,7 @@ struct CallPillButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.crew(13, .semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(filled ? Color.hex(0x18181B) : Color.white)
             .padding(.horizontal, 16)
             .frame(height: 36)
@@ -247,7 +247,7 @@ struct CallOfflineBanner: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Color.hex(0xF5A524))
             Text(queued > 0 ? "Connection lost, reconnecting. What you say will be sent when it’s back (phrases: \(queued))." : "Connection lost, reconnecting.")
-                .font(.crew(13))
+                .font(.footnote)
                 .foregroundStyle(CallStyle.thinking)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -267,14 +267,14 @@ struct CallOtherRingBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                AvatarView(initials: Initials.of(name), dot: nil, size: 36, agentId: call.agentId)
+                AgentAvatar(agentId: call.agentId, name: name, size: AvatarSize.header)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(name) is calling")
-                        .font(.crew(15, .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                     if let reason = call.reason, !reason.isEmpty {
                         Text(reason)
-                            .font(.crew(13))
+                            .font(.footnote)
                             .foregroundStyle(Color.white.opacity(0.6))
                             .lineLimit(2)
                     }

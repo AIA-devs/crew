@@ -27,7 +27,7 @@ struct AgentPanelView: View {
                         .padding(.bottom, 24)
                 } else {
                     Text("No such agent")
-                        .font(.crew(15))
+                        .font(.subheadline)
                         .foregroundStyle(Palette.text2)
                         .padding(.top, 80)
                         .frame(maxWidth: .infinity)
@@ -48,17 +48,17 @@ struct AgentPanelView: View {
             SectionTitle(text: "Voice")
             voiceCard(panel)
             Text("Change the voice in Crew on the Mac for now.")
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text3)
                 .padding(.horizontal, 14)
                 .padding(.top, 7)
             SectionTitle(text: "Model")
             VStack(alignment: .leading, spacing: 2) {
                 Text(panel.modelLabel.isEmpty ? "Unknown" : panel.modelLabel)
-                    .font(.crew(15, .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.text)
                 Text(panel.contextLabel)
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.text3)
             }
             .padding(.horizontal, 16)
@@ -70,9 +70,9 @@ struct AgentPanelView: View {
 
     private func hero(_ panel: AgentPanelModel) -> some View {
         VStack(spacing: 4) {
-            AvatarView(initials: Initials.of(panel.agent.name), dot: nil, size: 96, agentId: panel.agent.id)
+            AgentAvatar(agentId: panel.agent.id, name: panel.agent.name, size: AvatarSize.profile)
             Text(panel.agent.name)
-                .font(.crew(22, .semibold))
+                .font(.title2.weight(.semibold))
                 .foregroundStyle(Palette.text)
                 .padding(.top, 8)
             HStack(spacing: 6) {
@@ -80,7 +80,7 @@ struct AgentPanelView: View {
                     .fill(Palette.dot(model.state.dot(for: panel.agent)))
                     .frame(width: 7, height: 7)
                 Text(panel.status.joined(separator: " · "))
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .foregroundStyle(Palette.text2)
             }
         }
@@ -114,7 +114,7 @@ struct AgentPanelView: View {
         VStack(spacing: 0) {
             if panel.active.isEmpty {
                 Text("No sub-agents at work")
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.text3)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -134,7 +134,7 @@ struct AgentPanelView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("Completed · \(panel.finished.count)")
-                            .font(.crew(15))
+                            .font(.subheadline)
                             .foregroundStyle(Palette.text2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: "chevron.down")
@@ -172,10 +172,10 @@ struct AgentPanelView: View {
             if let voice = panel.voice {
                 HStack(spacing: 6) {
                     Text(voice.name)
-                        .font(.crew(15, .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Palette.text)
                     Text(voice.gender.capitalized)
-                        .font(.crew(11, .medium))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(Palette.text2)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
@@ -183,13 +183,13 @@ struct AgentPanelView: View {
                 }
                 if !voice.description.isEmpty {
                     Text(voice.description)
-                        .font(.crew(13))
+                        .font(.footnote)
                         .foregroundStyle(Palette.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text("No voice chosen")
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .foregroundStyle(Palette.text2)
             }
         }
@@ -205,7 +205,7 @@ struct SectionTitle: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.crew(13))
+            .font(.footnote)
             .tracking(0.26)
             .foregroundStyle(Palette.text2)
             .padding(.horizontal, 14)
@@ -224,7 +224,7 @@ struct InfoTile: View {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .regular))
             Text(title)
-                .font(.crew(12, .medium))
+                .font(.caption.weight(.medium))
         }
         .foregroundStyle(Palette.accent)
         .frame(maxWidth: .infinity)
@@ -245,16 +245,16 @@ struct SubAgentRow: View {
                 indicator
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.title)
-                        .font(.crew(15, .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(row.tone == .done || row.tone == .stopped ? Palette.text2 : Palette.text)
                         .lineLimit(1)
                     Text(row.activity)
-                        .font(.crew(13))
+                        .font(.footnote)
                         .foregroundStyle(Palette.text2)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(row.meta)
-                        .font(.crew(12))
+                        .font(.caption)
                         .foregroundStyle(metaColor)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,7 +274,7 @@ struct SubAgentRow: View {
         .overlay(alignment: .top) {
             if separator {
                 Rectangle()
-                    .fill(Palette.borderStrong)
+                    .fill(Palette.separator)
                     .frame(height: 0.5)
             }
         }

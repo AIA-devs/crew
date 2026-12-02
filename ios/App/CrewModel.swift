@@ -259,6 +259,26 @@ final class CrewModel {
         await connection.setSpeechRate(rate)
     }
 
+    func setPinned(_ pinned: Bool, agentId: String) {
+        let connection = self.connection
+        Task { await connection.setPinned(agentId: agentId, pinned: pinned) }
+    }
+
+    func setProfile(agentId: String, alias: String?, persona: String?) {
+        let connection = self.connection
+        Task { await connection.setProfile(agentId: agentId, alias: alias, persona: persona) }
+    }
+
+    func removeAgendaItem(agentId: String, itemId: String) {
+        let connection = self.connection
+        Task { await connection.removeAgendaItem(agentId: agentId, itemId: itemId) }
+    }
+
+    func setSleep(_ on: Bool) {
+        let connection = self.connection
+        Task { await connection.setSleep(on) }
+    }
+
     func setServerURL(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "ws" || scheme == "wss", url.host != nil else {

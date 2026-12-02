@@ -92,7 +92,7 @@ struct CallAvatar: View {
                 Circle()
                     .fill(LinearGradient(colors: [Palette.placeholderTop, Palette.placeholderBottom], startPoint: .top, endPoint: .bottom))
                 Text(text)
-                    .font(.crewFixed((size * (text.count > 2 ? 0.31 : 0.36)).rounded(), .semibold))
+                    .font(.system(size: (size * (text.count > 2 ? 0.31 : 0.36)).rounded(), weight: .semibold))
                     .foregroundStyle(.white)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
@@ -249,7 +249,7 @@ struct CallPhasePill: View {
         HStack(spacing: 8) {
             CallPhaseGlyph(phase: phase)
             Text(phase.label)
-                .font(.crew(15, .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(phase == .noMicrophone ? CallStyle.alertText : Color.white.opacity(0.92))
         }
         .padding(.leading, 12)
@@ -345,7 +345,7 @@ struct CallRoundButton: View {
     var disabled: Bool = false
     var size: CGFloat = 72
     var iconSize: CGFloat = 26
-    var labelSize: CGFloat = 13
+    var labelFont: Font = .footnote
     let action: () -> Void
 
     var body: some View {
@@ -358,7 +358,7 @@ struct CallRoundButton: View {
                     .background(on ? Color.white : CallStyle.glass, in: Circle())
                     .animation(.easeOut(duration: 0.16), value: on)
                 Text(label)
-                    .font(.crew(labelSize))
+                    .font(labelFont)
                     .foregroundStyle(Color.white.opacity(0.75))
             }
             .frame(minWidth: 76)
@@ -373,7 +373,7 @@ struct CallRoundButton: View {
 struct CallEndButton: View {
     var size: CGFloat = 72
     var label: String? = nil
-    var labelSize: CGFloat = 13
+    var labelFont: Font = .footnote
     let action: () -> Void
 
     var body: some View {
@@ -386,7 +386,7 @@ struct CallEndButton: View {
                     .background(CallStyle.red, in: Circle())
                 if let label {
                     Text(label)
-                        .font(.crew(labelSize))
+                        .font(labelFont)
                         .foregroundStyle(Color.white.opacity(0.75))
                 }
             }

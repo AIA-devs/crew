@@ -163,7 +163,7 @@ struct VoiceRecordingRow: View {
                 .frame(width: 8, height: 8)
                 .opacity(blink ? 0.3 : 1)
             Text(VoiceDraft.clock(draft.elapsed))
-                .font(.crew(17, .semibold))
+                .font(.body.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(Palette.text)
             if draft.recording {
@@ -172,7 +172,7 @@ struct VoiceRecordingRow: View {
                     .frame(maxWidth: .infinity)
             } else {
                 Text("Turning on the microphone…")
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.text2)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -199,7 +199,7 @@ struct VoiceLevelBars: View {
             HStack(alignment: .center, spacing: 2) {
                 ForEach(0..<empty, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.borderStrong)
+                        .fill(Palette.separator)
                         .frame(width: 3, height: 3)
                 }
                 ForEach(Array(shown.enumerated()), id: \.offset) { pair in

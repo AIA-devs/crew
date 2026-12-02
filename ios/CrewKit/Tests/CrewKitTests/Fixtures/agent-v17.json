@@ -1,0 +1,29 @@
+{
+  "t": "agent",
+  "agent": {
+    "id": "heartbit",
+    "name": "Бит",
+    "status": "working",
+    "unread": 0,
+    "openQuestions": 0,
+    "attention": 0,
+    "contextTokens": 91000,
+    "model": "claude-opus-5-5",
+    "voiceId": "EDpEYNf6XIeKYRzYcx4I",
+    "link": null,
+    "subagents": [
+      { "id": "s1", "title": "Сборка игры", "state": "active", "runStatus": "running", "activity": "Собираю билд", "activityAt": "2026-12-02T09:40:00.000Z", "link": "https://app.t3.codes/threads/fake-env/s1", "branch": null }
+    ],
+    "projectName": "HeartBit",
+    "alias": "Бит",
+    "persona": "Весёлый, любит игры.",
+    "activity": { "kind": "agents", "at": "2026-12-02T09:40:05.000Z" },
+    "agenda": [
+      { "id": "a9", "text": "Билд готов, посмотреть вечером", "task": "build", "createdAt": "2026-12-02T09:41:00.000Z", "updatedAt": "2026-12-02T09:41:00.000Z" }
+    ],
+    "pinnedAt": "2026-12-02T09:42:00.000Z",
+    "lastMessageAt": "2026-12-02T09:41:30.000Z",
+    "deliveredUpTo": 40,
+    "readUpTo": 38
+  }
+}

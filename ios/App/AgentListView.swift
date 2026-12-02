@@ -122,13 +122,13 @@ struct AgentListView: View {
         }
         if !model.state.ready {
             Text("Loading…")
-                .font(.crew(13))
+                .font(.footnote)
                 .foregroundStyle(Palette.text3)
                 .padding(.horizontal, 26)
                 .padding(.vertical, 12)
         } else if model.state.agents.isEmpty {
             Text("No agents yet")
-                .font(.crew(13))
+                .font(.footnote)
                 .foregroundStyle(Palette.text3)
                 .padding(.horizontal, 26)
                 .padding(.vertical, 12)
@@ -149,7 +149,7 @@ struct AgentListView: View {
 struct RowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Palette.hover : Color.clear)
+            .background(configuration.isPressed ? Palette.pressed : Color.clear)
     }
 }
 
@@ -165,7 +165,7 @@ struct CrewLogoView: View {
                 .accessibilityLabel("Crew")
         } else {
             Text("Crew")
-                .font(.crew(22, .semibold))
+                .font(.title2.weight(.semibold))
         }
     }
 }
@@ -181,7 +181,7 @@ struct WaitingRow: View {
                     .fill(Palette.wait)
                     .frame(width: 8, height: 8)
                 Text(count == 1 ? "1 open question" : "\(count) open questions")
-                    .font(.crew(15, .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .semibold))
@@ -204,86 +204,22 @@ struct AttentionRow: View {
     }
 }
 
-struct AgentArt {
-    static func avatar(_ agentId: String?) -> UIImage? {
-        guard let agentId, !agentId.isEmpty else { return nil }
-        return UIImage(named: "\(agentId.lowercased())-avatar")
-    }
-
-    static func figure(_ agentId: String, state: String?) -> UIImage? {
-        let id: String = agentId.lowercased()
-        if let state, !state.isEmpty, state != "idle", let image = UIImage(named: "\(id)-\(state)") {
-            return image
-        }
-        return UIImage(named: id) ?? UIImage(named: "\(id)-avatar")
-    }
-}
-
-struct AvatarView: View {
-    let initials: String
-    let dot: StatusDot?
-    var size: CGFloat = 52
-    var agentId: String? = nil
-    var ring: Color = Palette.canvas
-
-    var body: some View {
-        face
-            .frame(width: size, height: size)
-            .overlay(alignment: .bottomTrailing) {
-                if let dot {
-                    let dotSize: CGFloat = size >= 50 ? 19 : 17
-                    Circle()
-                        .fill(Palette.dot(dot))
-                        .frame(width: dotSize - 5, height: dotSize - 5)
-                        .padding(2.5)
-                        .background(ring, in: Circle())
-                        .offset(x: 3, y: 3)
-                        .animation(.easeInOut(duration: 0.3), value: dot)
-                }
-            }
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var face: some View {
-        if let art = AgentArt.avatar(agentId) {
-            Image(uiImage: art)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-        } else {
-            let text: String = initials
-            LinearGradient(colors: [Palette.placeholderTop, Palette.placeholderBottom], startPoint: .top, endPoint: .bottom)
-                .clipShape(Circle())
-                .overlay {
-                    Text(text)
-                        .font(.crewFixed((size * (text.count > 2 ? 0.31 : 0.36)).rounded(), .semibold))
-                        .tracking(-0.02 * size * 0.36)
-                        .foregroundStyle(Color.white)
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .padding(size * 0.06)
-                }
-        }
-    }
-}
-
 struct AgentRowView: View {
     let row: AgentRow
     var last: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(initials: row.initials, dot: row.dot, size: 52, agentId: row.id)
+            AgentAvatar(agentId: row.id, name: row.name, size: 52, dot: row.dot)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(row.name)
-                        .font(.crew(17, .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Text(TimeText.short(row.time))
-                        .font(.crew(15))
+                        .font(.subheadline)
                         .foregroundStyle(Palette.text3)
                 }
                 HStack(alignment: .center, spacing: 8) {
@@ -291,7 +227,7 @@ struct AgentRowView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if row.counter > 0 {
                         Text("\(row.counter)")
-                            .font(.crewFixed(13, .semibold))
+                            .font(.footnote.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 7)
@@ -307,7 +243,7 @@ struct AgentRowView: View {
             .overlay(alignment: .bottom) {
                 if !last {
                     Rectangle()
-                        .fill(Palette.borderStrong)
+                        .fill(Palette.separator)
                         .frame(height: 0.5)
                 }
             }
@@ -326,7 +262,7 @@ struct AgentRowView: View {
                     Image(systemName: "phone")
                         .font(.system(size: 13, weight: .semibold))
                     Text(ChatDay.duration(context.date.timeIntervalSince(since)))
-                        .font(.crew(15))
+                        .font(.subheadline)
                         .monospacedDigit()
                 }
                 .foregroundStyle(Palette.work)
@@ -337,7 +273,7 @@ struct AgentRowView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.work)
                 Text(row.preview)
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .foregroundStyle(Palette.text2)
                     .lineLimit(1)
             }
@@ -346,13 +282,13 @@ struct AgentRowView: View {
                 Image(systemName: "mic")
                     .font(.system(size: 13, weight: .medium))
                 Text(row.preview)
-                    .font(.crew(15))
+                    .font(.subheadline)
                     .lineLimit(1)
             }
             .foregroundStyle(Palette.text2)
         } else {
             Text(row.preview.isEmpty ? "No messages yet" : row.preview)
-                .font(.crew(15))
+                .font(.subheadline)
                 .foregroundStyle(Palette.text2)
                 .lineLimit(1)
         }

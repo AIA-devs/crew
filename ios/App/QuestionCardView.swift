@@ -96,7 +96,7 @@ struct ChatQuestionCard: View {
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(urgent ? Palette.urgent : Palette.border, lineWidth: urgent ? 1.5 : 1)
+                .strokeBorder(urgent ? Palette.urgent : Palette.separator, lineWidth: urgent ? 1.5 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .cardShadow()
@@ -144,19 +144,19 @@ struct ChatQuestionCard: View {
         let tagBack: Color = state.answered ? Palette.muted : (card.urgent ? Palette.urgentSoft : Palette.accentSoft)
         return HStack(alignment: .center, spacing: 8) {
             Text(state.tag.uppercased())
-                .font(.crew(11, .semibold))
+                .font(.caption2.weight(.semibold))
                 .tracking(0.44)
                 .foregroundStyle(tagFore)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(tagBack, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             Text(card.task)
-                .font(.crew(13, .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(Palette.text2)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(TimeText.clock(message.createdDate))
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text3)
         }
         .padding(.horizontal, 16)
@@ -169,11 +169,11 @@ struct ChatQuestionCard: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 MarkdownView(text: card.question)
-                    .font(.crew(17, .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(Palette.text)
                 if !card.context.isEmpty {
                     MarkdownView(text: card.context)
-                        .font(.crew(15))
+                        .font(.subheadline)
                         .foregroundStyle(Palette.text2)
                 }
             }
@@ -190,7 +190,7 @@ struct ChatQuestionCard: View {
                 .padding(.horizontal, 6)
                 .frame(height: 44)
                 .background(Palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
+                .overlay(Capsule().strokeBorder(Palette.separator, lineWidth: 1))
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
                 .transition(.opacity.combined(with: .offset(y: 6)))
@@ -211,11 +211,11 @@ struct ChatQuestionCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("RECOMMENDED")
-                        .font(.crew(11, .semibold))
+                        .font(.caption2.weight(.semibold))
                         .tracking(0.44)
                         .foregroundStyle(Palette.accentText)
                     MarkdownView(text: card.recommendation)
-                        .font(.crew(15))
+                        .font(.subheadline)
                         .foregroundStyle(Palette.text)
                 }
                 .padding(.horizontal, 4)
@@ -224,7 +224,7 @@ struct ChatQuestionCard: View {
                 } label: {
                     ZStack {
                         Text("Yes")
-                            .font(.crew(17, .semibold))
+                            .font(.body.weight(.semibold))
                             .opacity(done ? 0 : 1)
                             .scaleEffect(done ? 0.8 : 1)
                         Image(systemName: "checkmark")
@@ -235,7 +235,7 @@ struct ChatQuestionCard: View {
                     .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(done ? Palette.green : Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(done ? Palette.work : Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .animation(.snappy, value: done)
                 }
                 .buttonStyle(PressScale())
@@ -295,7 +295,7 @@ struct ChatQuestionCard: View {
         let hasText: Bool = !answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(spacing: 8) {
             TextField("Reply in your own words", text: $answerText, prompt: Text("Reply in your own words").foregroundStyle(Palette.text3))
-                .font(.crew(16))
+                .font(.callout)
                 .foregroundStyle(Palette.text)
                 .focused($fieldFocused)
                 .submitLabel(.send)
@@ -326,7 +326,7 @@ struct ChatQuestionCard: View {
     private func statusLines(_ state: QuestionCardModel) -> some View {
         if let sending = state.sendingText(slow: slow) {
             Text(sending)
-                .font(.crew(12))
+                .font(.caption)
                 .foregroundStyle(Palette.text2)
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
@@ -338,12 +338,12 @@ struct ChatQuestionCard: View {
                 Button("Retry") {
                     model.retry(pending.clientId)
                 }
-                .font(.crew(12, .semibold))
+                .font(.caption.weight(.semibold))
                 .underline()
                 .foregroundStyle(Palette.accentText)
                 .buttonStyle(.plain)
             }
-            .font(.crew(12))
+            .font(.caption)
             .padding(.horizontal, 12)
             .padding(.top, 10)
         }
@@ -351,8 +351,8 @@ struct ChatQuestionCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "clock")
                     .font(.system(size: 11, weight: .medium))
-                Text("\(Text("If no answer:").font(.crew(12, .semibold))) \(card.ifNoAnswer)")
-                    .font(.crew(12))
+                Text("\(Text("If no answer:").font(.caption.weight(.semibold))) \(card.ifNoAnswer)")
+                    .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Palette.text3)
@@ -368,7 +368,7 @@ struct ChatQuestionCard: View {
     private func answeredContent(_ state: QuestionCardModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(state.questionPlain)
-                .font(.crew(17, .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .center, spacing: 8) {
@@ -377,19 +377,19 @@ struct ChatQuestionCard: View {
                     .foregroundStyle(Palette.work)
                     .frame(width: 20, height: 20)
                     .background(Palette.workSoft, in: Circle())
-                Text("You answered \(Text(state.answerLabel).font(.crew(13, .semibold)))")
-                    .font(.crew(13))
+                Text("You answered \(Text(state.answerLabel).font(.footnote.weight(.semibold)))")
+                    .font(.footnote)
                     .foregroundStyle(Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let at = card.answeredAt {
                     Text(TimeText.clock(CrewDate.parse(at)))
-                        .font(.crew(12))
+                        .font(.caption)
                         .foregroundStyle(Palette.text3)
                 }
             }
             if !state.note.isEmpty {
                 Text(state.note)
-                    .font(.crew(13))
+                    .font(.footnote)
                     .foregroundStyle(Palette.text2)
                     .padding(.leading, 28)
                     .padding(.top, -6)
@@ -429,13 +429,13 @@ struct OptionLabel: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         Text(title)
-            .font(.crew(13))
+            .font(.footnote)
             .multilineTextAlignment(.leading)
             .foregroundStyle(chosen ? Palette.accentText : Palette.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(chosen ? Palette.accentSoft : Color.clear, in: shape)
-            .overlay(shape.strokeBorder(chosen ? Palette.accent : Palette.borderStrong, lineWidth: 1))
+            .overlay(shape.strokeBorder(chosen ? Palette.accent : Palette.separator, lineWidth: 1))
             .contentShape(shape)
     }
 }
@@ -452,7 +452,7 @@ struct ChipLabel: View {
                     .font(.system(size: 13, weight: .medium))
             }
             Text(title)
-                .font(.crew(13))
+                .font(.footnote)
         }
         .foregroundStyle(on ? Palette.accentText : Palette.text)
         .padding(.horizontal, 12)
