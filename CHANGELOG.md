@@ -17,6 +17,7 @@ How to keep it:
 ### Web and iPhone
 
 - "Waiting for you" also lists your open pull requests across all your projects, with their review and checks state and a button to open them on GitHub.
+- Notifications sound like a little bird: a short soft «ти-ву» instead of the standard sound, on the iPhone and in the web page (still silent in sleep mode and when a push comes quietly).
 
 ### Server and agents
 

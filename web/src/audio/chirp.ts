@@ -16,10 +16,8 @@ export const CHIRP_SAMPLE_RATE = 44100;
 export const CHIRP_PEAK = 0.8;
 
 export const CHIRP_NOTES: ChirpNote[] = [
-  { at: 0, seconds: 0.055, from: 1600, to: 2350, level: 0.8, bend: -0.2 },
-  { at: 0.09, seconds: 0.036, from: 2450, to: 1850, level: 0.6 },
-  { at: 0.14, seconds: 0.036, from: 2450, to: 1850, level: 0.65 },
-  { at: 0.195, seconds: 0.12, from: 1550, to: 2150, level: 0.9, bend: 0.25, vibrato: { hz: 36, depth: 60 } },
+  { at: 0, seconds: 0.1, path: [1724, 1976, 1892], level: 0.8 },
+  { at: 0.15, seconds: 0.14, path: [1345, 1514, 1446, 1379], level: 0.85, vibrato: { hz: 22, depth: 17 } },
 ];
 
 const TAIL_SECONDS = 0.06;
