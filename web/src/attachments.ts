@@ -4,6 +4,8 @@ import type { Attachment } from "./types.ts";
 
 export const ATTACH_MAX = 10;
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
+const AUDIO_EXTENSIONS = new Set(["m4a", "mp3", "wav", "aac", "caf", "ogg", "oga", "opus", "flac", "amr", "aif", "aiff", "weba"]);
 export const IMAGE_MAX_SIDE = 2000;
 const IMAGE_SOFT_MAX_BYTES = 3.5 * 1024 * 1024;
 export const INLINE_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -48,6 +50,21 @@ export function fileUrl(id: string): string {
 
 export function isInlineImage(a: { mime: string; width?: number; height?: number }): boolean {
   return INLINE_IMAGE_TYPES.has(a.mime) && !!a.width && !!a.height;
+}
+
+export function isAudio(a: { mime: string; name: string }): boolean {
+  if ((a.mime || "").toLowerCase().startsWith("audio/")) return true;
+  const dot = a.name.lastIndexOf(".");
+  return dot > 0 && AUDIO_EXTENSIONS.has(a.name.slice(dot + 1).toLowerCase());
+}
+
+export function durationLabel(seconds: number): string {
+  if (seconds < 59.5) return `${Math.max(1, Math.round(seconds))} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m > 0 ? `${h} h ${m} min` : `${h} h`;
 }
 
 export function sizeLabel(bytes: number): string {
@@ -147,8 +164,9 @@ export async function prepareImage(file: File): Promise<Prepared> {
 function upload(agentId: string, key: string): void {
   const prepared = blobs.get(key);
   if (!prepared) return;
-  if (prepared.blob.size > FILE_MAX_BYTES) {
-    patch(agentId, key, { state: "failed", error: "Larger than 25 MB" });
+  const audio = isAudio({ mime: prepared.mime, name: prepared.name });
+  if (prepared.blob.size > (audio ? AUDIO_MAX_BYTES : FILE_MAX_BYTES)) {
+    patch(agentId, key, { state: "failed", error: audio ? "Larger than 500 MB" : "Larger than 25 MB" });
     return;
   }
   if (prepared.blob.size === 0) {

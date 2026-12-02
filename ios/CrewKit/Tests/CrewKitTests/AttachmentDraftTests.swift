@@ -264,6 +264,77 @@ final class AttachmentDraftTests: XCTestCase {
         XCTAssertEqual(fake.count, 1)
     }
 
+    func tempFile(_ bytes: Data, ext: String = "m4a") throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("crewkit-test-\(UUID().uuidString).\(ext)")
+        try bytes.write(to: url)
+        return url
+    }
+
+    @MainActor
+    func testAudioUploadsFromDiskAndRemovesTheFileWhenDone() async throws {
+        let fake = FakeUploader()
+        let uploads = AttachmentUploads(uploader: fake, socketURL: { URL(string: "ws://127.0.0.1:4810/ws") })
+        let recording = Attachment(id: "fa1", name: "Meeting.m4a", mime: "audio/mp4", size: 4096)
+        let bytes = Data(repeating: 7, count: 4096)
+        let path = try tempFile(bytes)
+        let id = try XCTUnwrap(uploads.begin(agentId: "rvn", name: "Meeting.m4a", mime: "audio/mp4"))
+        uploads.prepared(id, file: path, name: "Meeting.m4a", mime: "audio/mp4")
+        XCTAssertEqual(uploads.list(for: "rvn").first?.state, .uploading)
+        XCTAssertEqual(uploads.list(for: "rvn").first?.size, 4096)
+        let first = await eventually { fake.count == 1 }
+        XCTAssertTrue(first)
+        XCTAssertEqual(fake.call(0).data, bytes)
+        XCTAssertEqual(fake.call(0).mime, "audio/mp4")
+        XCTAssertEqual(fake.call(0).url.absoluteString, "http://127.0.0.1:4810/api/files?agent=rvn&name=Meeting.m4a")
+
+        fake.fail(0, UploadFailure.noConnection)
+        let failed = await eventually { @MainActor in uploads.list(for: "rvn").first?.state == .failed }
+        XCTAssertTrue(failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+        uploads.retry(id)
+        let second = await eventually { fake.count == 2 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(fake.call(1).data, bytes)
+        fake.succeed(1, recording)
+        let ready = await eventually { @MainActor in uploads.readiness(for: "rvn") == .ready([recording]) }
+        XCTAssertTrue(ready)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+        XCTAssertEqual(uploads.take(agentId: "rvn"), [recording])
+    }
+
+    @MainActor
+    func testRemovedOrRefusedFilesAreDeleted() async throws {
+        let fake = FakeUploader()
+        let uploads = AttachmentUploads(uploader: fake, socketURL: { URL(string: "ws://127.0.0.1:4810/ws") })
+        let kept = try tempFile(Data(repeating: 1, count: 10))
+        let id = try XCTUnwrap(uploads.begin(agentId: "rvn", name: "a.m4a", mime: "audio/mp4"))
+        uploads.prepared(id, file: kept, name: "a.m4a", mime: "audio/mp4")
+        let started = await eventually { fake.count == 1 }
+        XCTAssertTrue(started)
+        uploads.remove(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+        let cancelled = await eventually { fake.wasCancelled(0) }
+        XCTAssertTrue(cancelled)
+        fake.succeed(0, Attachment(id: "fa9", name: "a.m4a", mime: "audio/mp4", size: 10))
+
+        let empty = try tempFile(Data())
+        let emptyId = try XCTUnwrap(uploads.begin(agentId: "rvn", name: "b.m4a", mime: "audio/mp4"))
+        uploads.prepared(emptyId, file: empty, name: "b.m4a", mime: "audio/mp4")
+        XCTAssertEqual(uploads.list(for: "rvn").first?.error, "The file is empty")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: empty.path))
+
+        let late = try tempFile(Data([1, 2, 3]))
+        uploads.prepared("gone", file: late, name: "c.m4a", mime: "audio/mp4")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: late.path))
+
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("crewkit-missing-\(UUID().uuidString).m4a")
+        let missingId = try XCTUnwrap(uploads.begin(agentId: "heartbit", name: "d.m4a", mime: "audio/mp4"))
+        uploads.prepared(missingId, file: missing, name: "d.m4a", mime: "audio/mp4")
+        XCTAssertEqual(uploads.list(for: "heartbit").first?.error, "The file is empty")
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(fake.count, 1)
+    }
+
     @MainActor
     func testNoServerAndBadFilesNeverUpload() async throws {
         let fake = FakeUploader()

@@ -6,6 +6,7 @@ import { type App, type AppOverrides, type CallLike, createApp } from "../server
 import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import type { CallDeps, CallView } from "../server/voice/call.ts";
+import { fakeTranscribeFile } from "../server/voice/longform.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
 
 export function tempDir(prefix = "crew-test-"): string {
@@ -209,7 +210,28 @@ export const fakeVoice: VoiceProvider = {
   async speak() {
     return Buffer.from("mp3");
   },
+  transcribeFile(path: string, _mime: string, signal?: AbortSignal) {
+    return fakeTranscribeFile(path, signal);
+  },
 };
+
+function box(type: string, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(8 + body.length, 0);
+  head.write(type, 4, "latin1");
+  return Buffer.concat([head, body]);
+}
+
+export function m4a(seconds: number, speech = "", opts: { moovLast?: boolean } = {}): Buffer {
+  const ftyp = box("ftyp", Buffer.from("M4A \0\0\0\0M4A isom", "latin1"));
+  const mvhd = Buffer.alloc(100);
+  mvhd.writeUInt32BE(600, 12);
+  mvhd.writeUInt32BE(Math.round(seconds * 600), 16);
+  const moov = box("moov", box("mvhd", mvhd), box("trak", Buffer.alloc(24)));
+  const mdat = box("mdat", Buffer.from(speech ? `FAKE:${speech}` : "audio", "utf8"));
+  return Buffer.concat(opts.moovLast ? [ftyp, mdat, moov] : [ftyp, moov, mdat]);
+}
 
 export type TestApp = App & { fake: FakeT3; stub: StubCalls; clock: Clock; fx: Fixture; cleanup(): Promise<void> };
 

@@ -6,6 +6,7 @@ import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAtta
 import { isOwnerHeader, ownerHeader } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
+import { transcriptLine, type Transcripts } from "./transcripts.ts";
 import type { CallView } from "./voice/call.ts";
 import type { VoiceProvider } from "./voice/provider.ts";
 
@@ -55,6 +56,7 @@ export function quoteText(text: string): string {
 }
 
 export type ActionsDeps = {
+  transcripts?: Transcripts;
   store: Store;
   files: Files;
   chat: Chat;
@@ -168,8 +170,21 @@ export class Actions {
   }
 
   private agentText(header: string, reply: ReplyRef | null, files: AttachedFile[], text: string): string {
-    const lines = [this.replyLine(reply), attachmentLines(files).trimEnd(), text].filter(Boolean);
+    const lines = [this.replyLine(reply), this.fileLines(files), text].filter(Boolean);
     return `${header}\n${lines.join("\n")}`;
+  }
+
+  private fileLines(files: AttachedFile[]): string {
+    return files
+      .flatMap((file) => {
+        const line = transcriptLine(file, this.deps.files.dir);
+        return line ? [attachmentLines([file]).trimEnd(), line] : [attachmentLines([file]).trimEnd()];
+      })
+      .join("\n");
+  }
+
+  private prepareFiles(files: AttachedFile[]): { files: AttachedFile[]; pending: string[] } {
+    return this.deps.transcripts ? this.deps.transcripts.prepare(files) : { files, pending: [] };
   }
 
   private postWithFiles(agentId: string, body: Record<string, unknown>, files: AttachedFile[]): Message {
@@ -177,6 +192,10 @@ export class Actions {
     const message = this.deps.chat.post(agentId, "andrei", "text", attachments.length > 0 ? { ...body, attachments } : body);
     this.deps.files.attach(files, message.id);
     return message;
+  }
+
+  private held(pending: string[]): Record<string, unknown> {
+    return pending.length > 0 ? { transcribing: pending } : {};
   }
 
   private payloadFor(message: Message, files: AttachedFile[], extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -188,10 +207,13 @@ export class Actions {
     const clean = (text ?? "").trim();
     if (!clean && files.length === 0) throw new UserError("empty message");
     this.wake("text");
-    const message = this.postWithFiles(agentId, { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) }, files);
+    const prepared = this.prepareFiles(files);
+    const message = this.postWithFiles(agentId, { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) }, prepared.files);
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
-    const result = await this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("text"), replyTo, files, clean), "andrei-text", { payload: this.payloadFor(message, files) });
+    const sending = this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("text"), replyTo, prepared.files, clean), "andrei-text", { payload: this.payloadFor(message, prepared.files, this.held(prepared.pending)) });
+    this.deps.transcripts?.start(prepared.pending);
+    const result = await sending;
     return { message, result };
   }
 
@@ -225,9 +247,12 @@ export class Actions {
     const body: Record<string, unknown> = { text, via: "voice", ...tag };
     if (heard.language) body.language = heard.language;
     if (replyTo) body.replyTo = replyTo;
-    const message = this.postWithFiles(agentId, body, files);
+    const prepared = this.prepareFiles(files);
+    const message = this.postWithFiles(agentId, body, prepared.files);
     this.markRead(agentId);
-    await this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("voice message"), replyTo, files, text), "andrei-voice", { payload: this.payloadFor(message, files, { language: heard.language }) });
+    const sending = this.deps.agents.sendToAgent(agentId, this.agentText(ownerHeader("voice message"), replyTo, prepared.files, text), "andrei-voice", { payload: this.payloadFor(message, prepared.files, { language: heard.language, ...this.held(prepared.pending) }) });
+    this.deps.transcripts?.start(prepared.pending);
+    await sending;
     return message;
   }
 

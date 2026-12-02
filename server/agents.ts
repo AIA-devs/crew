@@ -14,6 +14,7 @@ import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts"
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
 import { isTerminal, T3ReadError, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
+import { heldIds, transcriptPath } from "./transcripts.ts";
 import { pickVoice, type Voice } from "./voice/voices.ts";
 
 export { ANDREI_QUIET_MS } from "./context.ts";
@@ -103,6 +104,12 @@ export function tickOf(items: Carried[], cardId: (questionId: string) => number 
   return top;
 }
 
+export function deliverable(items: OutboxRow[]): OutboxRow[] {
+  const held = items.findIndex((item) => heldIds(item).length > 0);
+  if (held < 0) return items;
+  return items.filter((item, index) => index < held || (heldIds(item).length === 0 && !ANDREI_INPUT.has(item.source)));
+}
+
 export function budgetIndex(text: string): string {
   const lines = text.split("\n");
   if (lines.length <= INDEX_MAX_LINES && text.length <= INDEX_MAX_CHARS) return text;
@@ -162,7 +169,12 @@ export function isCallEnded(text: string): boolean {
 
 export function attachedSuffix(body: { attachments?: unknown }, filesDir: string | null): string {
   if (!filesDir || !isAttachmentList(body.attachments)) return "";
-  return ` (attached: ${body.attachments.map((file) => join(filesDir, file.id, file.name)).join(", ")})`;
+  return ` (attached: ${body.attachments
+    .map((file) => {
+      const transcript = file.transcript ? transcriptPath(filesDir, file.transcript) : null;
+      return `${join(filesDir, file.id, file.name)}${transcript ? ` with its transcript ${transcript}` : ""}`;
+    })
+    .join(", ")})`;
 }
 
 export function renderChatLine(message: Message, stamp: (iso: string) => string, pendingAnswers: ReadonlySet<string> = new Set(), filesDir: string | null = null): string | null {
@@ -552,7 +564,7 @@ export class Agents {
       if (this.refreshing.has(agentId)) return;
       const row = this.row(agentId);
       if (row.prepare_run_id) return;
-      const items = this.deps.store.outbox(agentId);
+      const items = deliverable(this.deps.store.outbox(agentId));
       if (items.length === 0) {
         this.outboxRetryAt.delete(agentId);
         return;

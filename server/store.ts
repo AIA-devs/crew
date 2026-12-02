@@ -114,7 +114,21 @@ export type DeviceRow = {
 
 export type LiveCardRow = { env: DeviceEnv; channelId: string | null; startedAt: string | null; lastStartAt: string | null; lastTimestamp: number; content: unknown; devices: string[]; endedAt: string | null };
 
-export type FileRow = { id: string; agentId: string; name: string; mime: string; size: number; width: number | null; height: number | null; messageId: number | null; createdAt: string };
+export type TranscriptState = "pending" | "done" | "failed" | "skipped";
+export type TranscriptInfo = { state: TranscriptState; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
+export type FileRow = {
+  id: string;
+  agentId: string;
+  name: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  transcript: TranscriptInfo | null;
+  messageId: number | null;
+  createdAt: string;
+};
 
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
@@ -180,6 +194,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
   ["devices", "live_activity_token", "ALTER TABLE devices ADD COLUMN live_activity_token TEXT"],
   ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
+  ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
+  ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
 ];
 
 function parse(json: unknown): any {
@@ -473,6 +489,17 @@ export class Store {
 
   markAttempt(id: number, threadId: string, firstAttemptAt: string): void {
     this.db.prepare("UPDATE outbox SET thread_id = ?, first_attempt_at = COALESCE(first_attempt_at, ?), attempts = attempts + 1 WHERE id = ?").run(threadId, firstAttemptAt, id);
+  }
+
+  updateOutbox(id: number, text: string, payload: Record<string, unknown>): void {
+    this.db.prepare("UPDATE outbox SET text = ?, payload_json = ? WHERE id = ?").run(text, JSON.stringify(payload), id);
+  }
+
+  heldOutbox(): OutboxRow[] {
+    return this.db
+      .prepare("SELECT * FROM outbox WHERE json_array_length(payload_json, '$.transcribing') > 0 ORDER BY id")
+      .all()
+      .map((row) => this.toOutbox(row));
   }
 
   dequeue(id: number): void {
@@ -792,11 +819,24 @@ export class Store {
       .run(key, JSON.stringify(value ?? null), this.now());
   }
 
-  addFile(row: Omit<FileRow, "messageId" | "createdAt">): FileRow {
+  addFile(row: Omit<FileRow, "messageId" | "createdAt" | "duration" | "transcript"> & { duration?: number | null; messageId?: number | null }): FileRow {
     this.db
-      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)")
-      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, this.now());
+      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, duration, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, row.duration ?? null, row.messageId ?? null, this.now());
     return this.file(row.id)!;
+  }
+
+  setFileTranscript(id: string, transcript: TranscriptInfo | null, duration?: number | null): FileRow | null {
+    if (duration !== undefined) this.db.prepare("UPDATE files SET duration = ? WHERE id = ?").run(duration, id);
+    this.db.prepare("UPDATE files SET transcript_json = ? WHERE id = ?").run(transcript ? JSON.stringify(transcript) : null, id);
+    return this.file(id);
+  }
+
+  pendingTranscripts(): FileRow[] {
+    return this.db
+      .prepare("SELECT * FROM files WHERE json_extract(transcript_json, '$.state') = 'pending' ORDER BY created_at")
+      .all()
+      .map((row) => this.toFile(row));
   }
 
   private toFile(row: Record<string, unknown>): FileRow {
@@ -808,6 +848,8 @@ export class Store {
       size: Number(row.size),
       width: row.width == null ? null : Number(row.width),
       height: row.height == null ? null : Number(row.height),
+      duration: row.duration == null ? null : Number(row.duration),
+      transcript: row.transcript_json == null ? null : ((parse(row.transcript_json) as TranscriptInfo | null) ?? null),
       messageId: row.message_id == null ? null : Number(row.message_id),
       createdAt: String(row.created_at),
     };

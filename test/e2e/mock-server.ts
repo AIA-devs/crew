@@ -115,7 +115,8 @@ let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
 let previewLog: string[] = [];
 let speechRate = 1.5;
-type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number }; agentId: string; bytes: Buffer };
+type Transcript = { state: string; id?: string; name?: string; words?: number; language?: string; speakers?: number; error?: string };
+type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: Transcript }; agentId: string; bytes: Buffer };
 let files = new Map<string, StoredFile>();
 let uploads: { agentId: string; name: string; mime: string; size: number }[] = [];
 let heldUploads: (() => void)[] = [];
@@ -328,7 +329,8 @@ function attachedFiles(agentId: string, raw: unknown): StoredFile["meta"][] | nu
   for (const id of raw) {
     const file = files.get(String(id));
     if (!file || file.agentId !== agentId) return null;
-    out.push(file.meta);
+    if (file.meta.duration !== undefined && !file.meta.transcript) file.meta.transcript = { state: "pending" };
+    out.push({ ...file.meta });
   }
   return out;
 }
@@ -825,6 +827,28 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       refresh(m.agentId);
       return json(res, 200, m);
     }
+    case "/__mock/transcript": {
+      const agentId = String(body.agentId);
+      const message = [...messages].reverse().find((m) => m.agentId === agentId && Array.isArray(m.body?.attachments) && m.body.attachments.some((a: StoredFile["meta"]) => a.transcript));
+      if (!message) return json(res, 404, { error: "no recording" });
+      const attachments = message.body.attachments.map((a: StoredFile["meta"]) => {
+        if (!a.transcript) return a;
+        let transcript: Transcript = { state: String(body.state), ...(body.error ? { error: String(body.error) } : {}) };
+        if (body.state === "done") {
+          const id = `f${randomBytes(10).toString("hex")}`;
+          const name = a.name.replace(/\.[^.]+$/, "") + ".transcript.md";
+          const text = String(body.text ?? "# Transcript\n\n[00:00] Speaker 1: Привет.\n");
+          files.set(id, { meta: { id, name, mime: "text/plain", size: Buffer.byteLength(text) }, agentId, bytes: Buffer.from(text) });
+          transcript = { state: "done", id, name, words: Number(body.words ?? 8912), language: "ru", speakers: 2 };
+        }
+        const file = files.get(a.id);
+        if (file) file.meta.transcript = transcript;
+        return { ...a, transcript };
+      });
+      message.body = { ...message.body, attachments };
+      broadcast({ t: "message", message });
+      return json(res, 200, message);
+    }
     case "/__mock/t3": {
       const agentId = String(body.agentId);
       const name = agentById(agentId)?.name ?? agentId;
@@ -931,7 +955,8 @@ async function upload(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   if (!agentById(agentId)) return json(res, 400, { ok: false, error: "No such agent." });
   const id = `f${randomBytes(10).toString("hex")}`;
   const size = pngSize(bytes);
-  const meta = { id, name, mime: size ? "image/png" : mime, size: bytes.length, ...(size ?? {}) };
+  const audio = mime.startsWith("audio/") || /\.m4a$/i.test(name);
+  const meta = { id, name, mime: size ? "image/png" : mime, size: bytes.length, ...(size ?? {}), ...(audio ? { duration: 2832 } : {}) };
   files.set(id, { meta, agentId, bytes });
   json(res, 200, { ok: true, file: meta });
 }
@@ -976,7 +1001,7 @@ const server = createServer((req, res) => {
   if (stored) {
     const file = files.get(stored[1]);
     if (!file) return json(res, 404, { ok: false, error: "not found" });
-    res.writeHead(200, { "content-type": file.meta.mime, "content-length": file.bytes.length, "cache-control": "no-store" });
+    res.writeHead(200, { "content-type": file.meta.mime.startsWith("text/") ? `${file.meta.mime}; charset=utf-8` : file.meta.mime, "content-length": file.bytes.length, "cache-control": "no-store" });
     res.end(file.bytes);
     return;
   }

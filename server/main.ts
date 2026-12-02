@@ -12,6 +12,7 @@ import { Chat } from "./chat.ts";
 import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
+import { Transcripts } from "./transcripts.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { Prompts } from "./prompts.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
@@ -57,6 +58,7 @@ export type App = {
   hub: Hub;
   chat: Chat;
   files: Files;
+  transcripts: Transcripts;
   agents: Agents;
   subs: Subagents;
   actions: Actions;
@@ -254,7 +256,15 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       voice = unavailableVoice(errorText(error));
     }
   }
-  const actions = new Actions({ store, files, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how) });
+  const transcripts = new Transcripts({
+    store,
+    files,
+    chat,
+    voice: () => voice,
+    kick: (agentId) => void agents.kick(agentId).catch((error) => store.addEvent("transcript-kick-failed", agentId, { error: errorText(error) })),
+    log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
+  });
+  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -373,6 +383,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     hub,
     chat,
     files,
+    transcripts,
     agents,
     subs,
     actions,
@@ -402,6 +413,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       watchdog.start();
       push!.start();
       prune();
+      transcripts.resume();
       pruner = setInterval(prune, 60 * 60 * 1000);
       pruner.unref?.();
     },
@@ -409,6 +421,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       if (pruner) clearInterval(pruner);
       supervisor!.stop();
       watchdog.stop();
+      await transcripts.stop();
       await supervisor!.idle();
       push!.stop();
       ws.close();
