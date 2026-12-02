@@ -794,20 +794,25 @@ export class Supervisor {
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
     let activity: AgentActivity | null = null;
+    let ownBusy = false;
     if (row.current_thread_id) {
       try {
         const latest = this.deps.t3.latestRun(row.current_thread_id);
         const running = latest !== null && !isTerminal(latest.status);
-        agentWorking = running || this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        const inflight = this.deps.agents.inflightFor(row.current_thread_id) > 0;
+        agentWorking = running || inflight;
         if (running) {
           const item = this.deps.t3.latestTurnItem(latest.runId);
           activity = item && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status) ? null : { kind: classifyActivity(item, this.deps.agents.memoryPaths(agentId)), at: item?.at ?? latest.requestedAt };
         }
+        ownBusy = (running ? activity !== null : inflight) && this.blockedRequests(agentId) === 0;
       } catch {}
     }
     let status: AgentStatus;
     const ringing = call?.status === "ringing" ? 1 : 0;
-    if (openQuestions > 0 || ringing > 0 || missedUnseen > 0 || blocked > 0) status = "waiting-for-you";
+    if (ringing > 0) status = "waiting-for-you";
+    else if (ownBusy) status = "working";
+    else if (openQuestions > 0 || missedUnseen > 0 || blocked > 0) status = "waiting-for-you";
     else if (agentWorking || subWorking) status = "working";
     else if (this.deps.agents.refreshing.has(agentId)) status = "refreshing";
     else if (!row.current_thread_id && this.deps.agents.refreshFailing(agentId)) status = "error";

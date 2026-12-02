@@ -396,7 +396,8 @@ function refresh(agentId: string): void {
   const secrets = messages.filter((m) => m.agentId === agentId && m.kind === "secret" && m.body?.status === "pending").length;
   const ringing = [...calls.values()].some((c) => c.agentId === agentId && c.status === "ringing") ? 1 : 0;
   const attention = open + secrets + ringing + (missedUnseen.get(agentId) ?? 0) + (t3Pending.get(agentId) ?? 0);
-  const status = attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
+  const busy = a.status === "working" && secrets === 0 && !(t3Pending.get(agentId) ?? 0);
+  const status = ringing > 0 ? "waiting-for-you" : busy ? "working" : attention > 0 ? "waiting-for-you" : a.status === "waiting-for-you" ? "idle" : a.status;
   if (a.openQuestions === open && a.attention === attention && a.status === status) return;
   updateAgent(agentId, { openQuestions: open, attention, status });
 }
