@@ -235,6 +235,7 @@ export class Agents {
   private readonly retryAt = new Map<string, number>();
   private readonly failures = new Map<string, number>();
   private readonly inflight = new Map<string, number>();
+  private readonly inflightAt = new Map<string, string>();
   private readonly lastAndrei = new Map<string, number>();
   private readonly checking = new Set<string>();
   private readonly outboxRetryAt = new Map<string, number>();
@@ -385,6 +386,26 @@ export class Agents {
 
   inflightFor(threadId: string): number {
     return this.inflight.get(threadId) ?? 0;
+  }
+
+  inflightSince(threadId: string): string | null {
+    return this.inflightAt.get(threadId) ?? null;
+  }
+
+  private beginSend(threadId: string): void {
+    const count = this.inflight.get(threadId) ?? 0;
+    if (count === 0) this.inflightAt.set(threadId, this.deps.clock().toISOString());
+    this.inflight.set(threadId, count + 1);
+  }
+
+  private endSend(threadId: string): void {
+    const left = (this.inflight.get(threadId) ?? 1) - 1;
+    if (left > 0) {
+      this.inflight.set(threadId, left);
+      return;
+    }
+    this.inflight.delete(threadId);
+    this.inflightAt.delete(threadId);
   }
 
   deliveryPending(threadId: string): boolean {
@@ -720,7 +741,7 @@ export class Agents {
   }
 
   private async rawSteer(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
-    this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
+    this.beginSend(threadId);
     try {
       const result = await this.deps.t3.steer!(threadId, unit.text);
       if (result.runId) this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
@@ -731,9 +752,7 @@ export class Agents {
       this.deps.store.addEvent("steer-failed", agentId, { threadId, target, error: errorText(error) });
       return null;
     } finally {
-      const left = (this.inflight.get(threadId) ?? 1) - 1;
-      if (left <= 0) this.inflight.delete(threadId);
-      else this.inflight.set(threadId, left);
+      this.endSend(threadId);
     }
   }
 
@@ -744,7 +763,7 @@ export class Agents {
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
-    this.inflight.set(threadId, (this.inflight.get(threadId) ?? 0) + 1);
+    this.beginSend(threadId);
     try {
       const modelSelection = this.selectionFor(agentId);
       const images = nativeImages(payload.attachments);
@@ -763,9 +782,7 @@ export class Agents {
       this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
       return { ok: false, error: message };
     } finally {
-      const left = (this.inflight.get(threadId) ?? 1) - 1;
-      if (left <= 0) this.inflight.delete(threadId);
-      else this.inflight.set(threadId, left);
+      this.endSend(threadId);
     }
   }
 

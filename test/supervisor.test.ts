@@ -502,8 +502,22 @@ describe("agent view: names, activity, the list to discuss, pins and the order o
     await app.supervisor.poll();
     app.fake.reply(alpha, "(silent)");
     await app.supervisor.poll();
-    await app.actions.andreiText("alpha", "Что там?");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const send = app.fake.send.bind(app.fake);
+    app.fake.send = async (...args: Parameters<typeof send>) => {
+      await gate;
+      return send(...args);
+    };
+    const sending = app.actions.andreiText("alpha", "Что там?");
+    for (let i = 0; i < 1000 && app.agents.inflightFor(alpha) === 0; i++) await new Promise((resolve) => setImmediate(resolve));
     const requested = app.clock.now().toISOString();
+    assert.equal(app.agents.inflightFor(alpha), 1);
+    assert.deepEqual(app.supervisor.agentView("alpha").activity, { kind: "thinking", at: requested }, "his message is still on its way to T3");
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
+    release();
+    await sending;
+    app.fake.send = send;
     assert.deepEqual(app.supervisor.agentView("alpha").activity, { kind: "thinking", at: requested });
     app.clock.advance(5_000);
     app.fake.work(alpha, { type: "command_execution", command: `cat ${app.agents.memoryDir("alpha")}/tasks/pay.md` });

@@ -413,7 +413,7 @@ function firstUnread(shown: Message[], readId: number | undefined): number | nul
 }
 
 function wantsTyping(agent: AgentView, shown: Message[], pending: Outgoing[], inCall: boolean, now: number): boolean {
-  if ((agent.status !== "working" && agent.status !== "refreshing") || inCall) return false;
+  if ((!agent.activity && agent.status !== "refreshing") || inCall) return false;
   if (pending.some((p) => !p.failed)) return pending.some((p) => p.ackedAt !== null && p.kind === "text");
   let last: Message | undefined;
   for (let i = shown.length - 1; i >= 0; i--) {
