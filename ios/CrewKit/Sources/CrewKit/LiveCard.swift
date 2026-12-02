@@ -50,13 +50,8 @@ public struct CardQuestion: Codable, Hashable, Sendable {
 
     public var tag: String { urgent ? "Urgent" : "Question" }
 
-    public var visibleOptions: [String] {
-        Answers.visible(options, recommendation: recommendation).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-    }
-
-    public var recommendationLine: String? {
-        let text: String = recommendation.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : "Recommended: " + text
+    public var choices: [CardChoice] {
+        Answers.choices(options: options, recommendation: recommendation)
     }
 
     public var link: CardLink {
@@ -126,6 +121,71 @@ public struct CardDeck: Codable, Hashable, Sendable {
         next.questions.insert(question, at: index)
         next.total = max(total + 1, next.questions.count)
         return next
+    }
+}
+
+public enum CardCell: Hashable, Sendable {
+    case choice(CardChoice)
+    case chip(String)
+}
+
+public struct CardLayout: Hashable, Sendable {
+    public enum Style: Hashable, Sendable {
+        case row
+        case grid
+        case stack
+    }
+
+    public static let otherAnswer = "Other answer…"
+    public static let more = "More…"
+
+    public var style: Style
+    public var shown: Int
+    public var questionLines: Int
+
+    public init(style: Style, shown: Int, questionLines: Int) {
+        self.style = style
+        self.shown = shown
+        self.questionLines = questionLines
+    }
+
+    public static func candidates(for count: Int) -> [CardLayout] {
+        stride(from: max(count, 1), through: 1, by: -1).flatMap { (shown: Int) -> [CardLayout] in
+            [
+                CardLayout(style: .row, shown: shown, questionLines: 2),
+                CardLayout(style: .grid, shown: shown, questionLines: 2),
+                CardLayout(style: .grid, shown: shown, questionLines: 1),
+                CardLayout(style: .stack, shown: shown, questionLines: 2),
+                CardLayout(style: .stack, shown: shown, questionLines: 1),
+            ]
+        }
+    }
+
+    public static func pick(_ choices: [CardChoice], count: Int) -> [CardChoice] {
+        guard count > 0 else { return [] }
+        guard count < choices.count else { return choices }
+        var picked: [CardChoice] = Array(choices.prefix(count))
+        if !picked.contains(where: { $0.recommended }), let best = choices.first(where: { $0.recommended }) {
+            picked[count - 1] = best
+        }
+        return picked
+    }
+
+    public func rows(_ choices: [CardChoice]) -> [[CardCell]] {
+        let picked: [CardChoice] = CardLayout.pick(choices, count: shown)
+        let chip: CardCell = .chip(picked.count < choices.count ? CardLayout.more : CardLayout.otherAnswer)
+        let cells: [CardCell] = picked.map { CardCell.choice($0) } + [chip]
+        switch style {
+        case .row:
+            return [cells]
+        case .grid:
+            return stride(from: 0, to: cells.count, by: 2).map { Array(cells[$0..<min($0 + 2, cells.count)]) }
+        case .stack:
+            var rows: [[CardCell]] = picked.map { [CardCell.choice($0)] }
+            guard !rows.isEmpty else { return [[chip]] }
+            rows[rows.count - 1].append(chip)
+            return rows
+        }
     }
 }
 
