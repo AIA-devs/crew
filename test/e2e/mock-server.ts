@@ -589,7 +589,7 @@ function samplePrs(): OpenPr[] {
     author
   });
   return [
-    { agentId: "rvn", pr: pr("acme/reports-api", 42, "Move the November export to the new reports API", 50, "approved", "passing", false, "pipeline-bot") },
+    { agentId: "rvn", pr: pr("acme/reports-api", 42, "Move the November export to the new reports API", 50, "approved", "passing", false) },
     { agentId: "heartbit", pr: pr("acme/heartbit-ios", 118, "Goal picker onboarding screen with the empty and error states", 5, "changes_requested", "failing", true) },
     { agentId: null, pr: pr("acme/infra", 7, "Run CI on Node 22", 26, "review_required", "running", false) }
   ];

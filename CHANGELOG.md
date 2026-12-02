@@ -17,7 +17,7 @@ How to keep it:
 ### Web and iPhone
 
 - Fixed: the "Waiting for you" row now stays at the top of the chats list on the iPhone and on a phone-sized web page also when nothing waits, so it is always easy to find.
-- "Waiting for you" also lists the open pull requests that wait for you: yours, the ones your pipelines' bots opened in your agents' repositories, and the ones that ask for your review, with their review and checks state and a button to open them on GitHub.
+- "Waiting for you" also lists your own open pull requests (also those your agents opened for you), with their review and checks state and a button to open them on GitHub; review bots' and other people's pull requests are not listed.
 - Notifications sound like a little bird: a short soft «ти-ву» instead of the standard sound, on the iPhone and in the web page (still silent in sleep mode and when a push comes quietly).
 
 ### Server and agents

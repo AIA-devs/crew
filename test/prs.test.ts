@@ -16,12 +16,13 @@ function node(number: number, repo: string, createdAt: string, extra: Record<str
     mergeable: "MERGEABLE",
     repository: { nameWithOwner: repo },
     commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+    author: { login: "owner-login", __typename: "User" },
     ...extra,
   };
 }
 
 function answer(nodes: unknown[]): string {
-  return JSON.stringify({ data: { search: { nodes } } });
+  return JSON.stringify({ data: { viewer: { login: "owner-login" }, search: { nodes } } });
 }
 
 describe("pull requests: parsing", () => {
@@ -49,35 +50,30 @@ describe("pull requests: parsing", () => {
     assert.throws(() => parsePullRequests({ errors: [{ message: "bad" }] }), /unexpected GitHub answer/);
   });
 
-  test("in the agents' repositories only his own and bots' pull requests count, not colleagues' or dependabot's; his own and review requests count anywhere; the author shows when it is not him", () => {
+  test("only his own pull requests count: a review bot's (Plankton), another bot's or a colleague's never do, whatever the search returned; one search is sent", () => {
     const by = (login: string, type = "User") => ({ author: { login, __typename: type } });
     const prs = parsePullRequests({
       data: {
         viewer: { login: "owner-login" },
-        mine: { nodes: [node(1, "Else/where", "2026-12-01T01:00:00Z", by("owner-login"))] },
-        review: { nodes: [node(2, "Else/team", "2026-12-01T02:00:00Z", by("colleague"))] },
-        repo0: {
+        mine: {
           nodes: [
-            node(3, "Org/app", "2026-12-01T03:00:00Z", by("pipeline-bot", "Bot")),
-            node(4, "Org/app", "2026-12-01T04:00:00Z", by("colleague")),
-            node(5, "Org/app", "2026-12-01T05:00:00Z", by("dependabot", "Bot")),
-            node(6, "Org/app", "2026-12-01T06:00:00Z", by("owner-login")),
-            node(1, "Else/where", "2026-12-01T01:00:00Z", by("owner-login")),
+            node(1, "Org/app", "2026-12-01T01:00:00Z", by("owner-login")),
+            node(2, "Org/app", "2026-12-01T02:00:00Z", by("boats-plankton", "Bot")),
+            node(3, "Org/app", "2026-12-01T03:00:00Z", by("colleague")),
+            node(4, "Else/where", "2026-12-01T04:00:00Z", by("Owner-Login")),
+            node(5, "Org/app", "2026-12-01T05:00:00Z", { author: null }),
+            node(1, "Org/app", "2026-12-01T01:00:00Z", by("owner-login")),
           ],
         },
       },
     });
     assert.deepEqual(prs.map((pr) => [pr.repo, pr.number, pr.author]), [
-      ["Else/where", 1, null],
-      ["Else/team", 2, "colleague"],
-      ["Org/app", 3, "pipeline-bot"],
-      ["Org/app", 6, null],
+      ["Org/app", 1, null],
+      ["Else/where", 4, null],
     ]);
-    const searches = prSearches("is:pr is:open author:@me", ["org/app", "org/web"]);
-    assert.deepEqual(searches.map((s) => s.alias), ["mine", "review", "repo0", "repo1"]);
-    assert.equal(searches[2]!.query, "is:pr is:open draft:false archived:false repo:org/app");
-    assert.match(prGraphql(searches), /^query \{ viewer \{ login \} mine: search\(query: "is:pr is:open author:@me", type: ISSUE, first: 50\) \{ nodes \{ \.\.\.P \} \} review: search\(query: "is:pr is:open draft:false archived:false review-requested:@me"/);
-    assert.deepEqual(prSearches(null, ["org/app"]), []);
+    assert.deepEqual(prSearches("is:pr is:open author:@me"), [{ alias: "mine", query: "is:pr is:open author:@me" }]);
+    assert.equal(prGraphql(prSearches("is:pr is:open author:@me")), 'query { viewer { login } mine: search(query: "is:pr is:open author:@me", type: ISSUE, first: 50) { nodes { ...P } } } fragment P on PullRequest { number title url isDraft createdAt updatedAt reviewDecision mergeable author { login __typename } repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }');
+    assert.deepEqual(prSearches(null), []);
   });
 
   test("GitHub remotes in every form give owner/name; other hosts give nothing", () => {
@@ -143,8 +139,7 @@ describe("pull requests: checks", () => {
     const gh = state.calls.find((call) => call.cmd === "gh")!;
     assert.deepEqual(gh.args.slice(0, 3), ["api", "graphql", "-f"]);
     assert.ok(gh.args[3]!.includes('mine: search(query: "is:pr is:open author:@me"'));
-    assert.ok(gh.args[3]!.includes('repo0: search(query: "is:pr is:open draft:false archived:false repo:org/a"'));
-    assert.ok(gh.args[3]!.includes('repo1: search(query: "is:pr is:open draft:false archived:false repo:other/x"'));
+    assert.ok(!gh.args[3]!.includes("repo:"));
     await prs.check();
     assert.equal(changes.length, 1, "an unchanged list is not reported again");
     state.gh = () => {

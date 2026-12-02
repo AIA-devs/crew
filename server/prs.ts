@@ -19,11 +19,7 @@ export type PullRequest = {
 export type OwnedPullRequest = { agentId: string | null; pr: PullRequest };
 
 export const DEFAULT_PR_QUERY = "is:pr is:open draft:false archived:false author:@me";
-export const REVIEW_PR_QUERY = "is:pr is:open draft:false archived:false review-requested:@me";
-export const REPO_PR_QUERY = "is:pr is:open draft:false archived:false";
-export const DEFAULT_PR_SKIP = ["dependabot", "renovate", "github-actions"];
 export const PR_LIMIT = 50;
-export const PR_REPOS_MAX = 40;
 export const PR_ITEMS_MAX = 100;
 export const PR_TIMEOUT_MS = 20_000;
 export const PR_REFRESH_MIN_MS = 30_000;
@@ -33,11 +29,8 @@ const FIELDS = "number title url isDraft createdAt updatedAt reviewDecision merg
 
 export type PrSearch = { alias: string; query: string };
 
-export function prSearches(query: string | null, repos: readonly string[]): PrSearch[] {
-  if (!query) return [];
-  const out: PrSearch[] = [{ alias: "mine", query }, { alias: "review", query: REVIEW_PR_QUERY }];
-  repos.slice(0, PR_REPOS_MAX).forEach((repo, i) => out.push({ alias: `repo${i}`, query: `${REPO_PR_QUERY} repo:${repo}` }));
-  return out;
+export function prSearches(query: string | null): PrSearch[] {
+  return query ? [{ alias: "mine", query }] : [];
 }
 
 export function prGraphql(searches: readonly PrSearch[]): string {
@@ -52,20 +45,18 @@ function botless(login: string): string {
 const REVIEW: Record<string, PullRequest["review"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
 const CHECKS: Record<string, PullRequest["checks"]> = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "running", EXPECTED: "running" };
 
-export function parsePullRequests(json: unknown, skip: readonly string[] = DEFAULT_PR_SKIP): PullRequest[] {
+export function parsePullRequests(json: unknown): PullRequest[] {
   const data = (json as { data?: Record<string, any> })?.data;
   const searches = data ? Object.entries(data).filter(([key, value]) => key !== "viewer" && Array.isArray(value?.nodes)) : [];
   if (!data || searches.length === 0) throw new Error("unexpected GitHub answer");
   const viewer = typeof data.viewer?.login === "string" ? botless(data.viewer.login) : null;
-  const skipped = new Set(skip.map(botless));
   const seen = new Set<string>();
   const out: PullRequest[] = [];
-  for (const [key, node] of searches.flatMap(([key, value]) => (value.nodes as Record<string, any>[]).map((node) => [key, node] as const))) {
+  for (const node of searches.flatMap(([, value]) => value.nodes as Record<string, any>[])) {
     if (!node || typeof node.number !== "number" || typeof node.url !== "string" || node.isDraft === true || seen.has(node.url)) continue;
     const login = typeof node.author?.login === "string" ? node.author.login : null;
-    if (login && skipped.has(botless(login))) continue;
-    const ours = login !== null && (botless(login) === viewer || node.author?.__typename === "Bot");
-    if (key.startsWith("repo") && !ours) continue;
+    if (login === null || node.author?.__typename === "Bot") continue;
+    if (viewer !== null && botless(login) !== viewer) continue;
     seen.add(node.url);
     const repo = typeof node.repository?.nameWithOwner === "string" ? node.repository.nameWithOwner : "";
     if (!repo) continue;
@@ -121,7 +112,6 @@ export async function subdirectories(root: string): Promise<string[]> {
 
 export type PullRequestsDeps = {
   query: string | null;
-  skipAuthors?: readonly string[];
   pollMs: number;
   agents(): { id: string; projectRoot: string }[];
   onChange(): void;
@@ -216,8 +206,8 @@ export class PullRequests {
     const owners = await this.owners();
     let prs: PullRequest[];
     try {
-      const out = await run("gh", ["api", "graphql", "-f", `query=${prGraphql(prSearches(this.deps.query, [...owners.keys()]))}`], { timeoutMs: PR_TIMEOUT_MS });
-      prs = parsePullRequests(JSON.parse(out), this.deps.skipAuthors ?? DEFAULT_PR_SKIP);
+      const out = await run("gh", ["api", "graphql", "-f", `query=${prGraphql(prSearches(this.deps.query))}`], { timeoutMs: PR_TIMEOUT_MS });
+      prs = parsePullRequests(JSON.parse(out));
     } catch (error) {
       const message = errorText(error).slice(0, 300);
       if (message !== this.lastError) this.deps.log("prs-error", { error: message });
