@@ -9,6 +9,7 @@ let server: Server;
 let wss: WebSocketServer;
 let url = "";
 let seen: { headers: Record<string, unknown>; query: Record<string, string>; chunks: { message_type: string; audio_base_64: string; commit: boolean; sample_rate: number }[] }[] = [];
+let partial: object | null = null;
 let reply: (commit: boolean) => object | null = () => ({ message_type: "committed_transcript_with_timestamps", text: "Привет , как дела ?", language_code: "rus", words: [] });
 
 before(async () => {
@@ -29,6 +30,7 @@ before(async () => {
         (entry.chunks as unknown[]).push(chunk);
         if (!chunk.commit) return;
         const answer = reply(true);
+        if (partial) ws.send(JSON.stringify(partial));
         if (answer) {
           ws.send(JSON.stringify({ message_type: "committed_transcript", text: "x" }));
           ws.send(JSON.stringify(answer));
@@ -47,6 +49,7 @@ after(async () => {
 
 beforeEach(() => {
   seen = [];
+  partial = null;
   reply = () => ({ message_type: "committed_transcript_with_timestamps", text: "Привет , как дела ?", language_code: "rus", words: [] });
 });
 
@@ -84,6 +87,12 @@ describe("live transcription", () => {
     await assert.rejects(openLiveTranscription({ key: async () => "wrong", model: "m", url }).commit(2000), /refused \(HTTP 401\)|closed/);
     reply = () => ({ message_type: "quota_exceeded", error: "out of credits" });
     await assert.rejects(openLiveTranscription({ key: async () => "key-1", model: "m", url }).commit(2000), /quota_exceeded: out of credits/);
+  });
+
+  test("the turn probability of the last partial comes with the committed text", async () => {
+    partial = { message_type: "partial_transcript", text: "Работу по", turn_probability: 0.02 };
+    const heard = await openLiveTranscription({ key: async () => "key-1", model: "scribe_v3_live", url }).commit(2000);
+    assert.equal(heard.turnProbability, 0.02);
   });
 
   test("spaces before punctuation are removed", () => {

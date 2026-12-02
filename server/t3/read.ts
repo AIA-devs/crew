@@ -241,6 +241,11 @@ export class T3Reader {
     return row ? Number(row.n ?? 0) : 0;
   }
 
+  messageRun(threadId: string, messageId: string): { runId: string | null } | null {
+    const row = this.query((sql) => sql("SELECT run_id FROM orchestration_v2_projection_messages WHERE thread_id = ? AND message_id = ? LIMIT 1").get(threadId, messageId));
+    return row ? { runId: row.run_id === null ? null : String(row.run_id) } : null;
+  }
+
   runForMessage(threadId: string, messageId: string): { runId: string; status: string } | null {
     const row = this.query((sql) => sql("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_extract(payload_json, '$.userMessageId') = ? LIMIT 1").get(threadId, messageId));
     return row ? { runId: String(row.run_id), status: String(row.status) } : null;
