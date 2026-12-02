@@ -110,6 +110,7 @@ public actor CrewConnection {
     private var apnsToken: String?
     private var liveActivityToken: String?
     private var liveActivities: Bool?
+    public private(set) var memoryWatch: String?
     private var ackWaiters: [Int: AckWaiter] = [:]
     private var nextWaiter = 0
     private var writeWaiters: [Int: WriteWaiter] = [:]
@@ -272,6 +273,30 @@ public actor CrewConnection {
         transmit([item.clientId])
         publish()
         return item.clientId
+    }
+
+    @discardableResult
+    public func fixMemory(agentId: String, itemId: String, action: MemoryFixAction, text: String? = nil) -> String {
+        let item = outbox.addMemoryFix(agentId: agentId, itemId: itemId, action: action, text: text, now: now())
+        transmit([item.clientId])
+        publish()
+        return item.clientId
+    }
+
+    @discardableResult
+    public func watchMemory(agentId: String?) -> Bool {
+        if let previous = memoryWatch, previous != agentId {
+            outbox.dropRejectedMemoryFixes(agentId: previous)
+            publish()
+        }
+        memoryWatch = agentId
+        return rawSend(.memoryGet(agentId: agentId))
+    }
+
+    @discardableResult
+    public func refreshMemory() -> Bool {
+        guard let agentId = memoryWatch else { return false }
+        return rawSend(.memoryGet(agentId: agentId))
     }
 
     private func replyRef(agentId: String, id: Int?) -> ReplyRef? {
@@ -528,6 +553,7 @@ public actor CrewConnection {
         state.connection = .open
         if let registration { _ = rawSend(.deviceRegister(registration)) }
         if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId)) }
+        if let memoryWatch { _ = rawSend(.memoryGet(agentId: memoryWatch)) }
         let resend = outbox.prepareResend(now: now())
         transmit(resend.map(\.clientId))
         publish()
@@ -608,9 +634,11 @@ public actor CrewConnection {
         }
         state.apply(frame)
         switch frame {
-        case .snapshot(_, let lists, _, _):
+        case .snapshot(_, let lists, _, _, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
             outbox.settle(with: all)
+        case .memory(_, let view):
+            if let view { outbox.settleMemory(view) }
         case .message(let message):
             outbox.settle(with: [message])
         default:

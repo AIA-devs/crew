@@ -22,8 +22,10 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil)
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil)
     case sleep(SleepState?)
+    case inbox([InboxItem])
+    case memory(agentId: String, view: MemoryView?)
     case voices([VoiceView])
     case settings(speechRate: Double)
     case agent(AgentView)
@@ -44,6 +46,8 @@ public enum ServerFrame: Hashable, Sendable {
         switch self {
         case .snapshot: return "snapshot"
         case .sleep: return "sleep"
+        case .inbox: return "inbox"
+        case .memory: return "memory"
         case .voices: return "voices"
         case .settings: return "settings"
         case .agent: return "agent"
@@ -76,7 +80,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId
     }
 
     init(from decoder: Decoder) throws {
@@ -94,9 +98,19 @@ private struct RawFrame: Decodable {
             for (agentId, list) in lists {
                 messages[agentId] = list.compactMap(\.value)
             }
-            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep))
+            let inbox = c.lenient([Lossy<InboxItem>].self, .inbox).map { $0.compactMap(\.value) }
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox)
         case "sleep":
             return .sleep(c.lenient(SleepState.self, .sleep))
+        case "inbox":
+            return c.lenient([Lossy<InboxItem>].self, .items).map { .inbox($0.compactMap(\.value)) }
+        case "memory":
+            var view = c.lenient(MemoryView.self, .memory)
+            let named = c.lenient(String.self, .agentId) ?? ""
+            let agentId = named.isEmpty ? (view?.agentId ?? "") : named
+            guard !agentId.isEmpty else { return nil }
+            if view?.agentId.isEmpty == true { view?.agentId = agentId }
+            return .memory(agentId: agentId, view: view)
         case "voices":
             return .voices((c.lenient([Lossy<VoiceView>].self, .voices) ?? []).compactMap(\.value))
         case "settings":
@@ -216,6 +230,8 @@ public enum ClientFrame: Hashable, Sendable {
     case agentPin(agentId: String, pinned: Bool)
     case sleepSet(on: Bool)
     case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
+    case memoryGet(agentId: String?)
+    case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
 
     public var clientId: String? {
         switch self {
@@ -223,6 +239,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .answer(_, _, _, let clientId): return clientId
         case .voiceMessage(_, _, let clientId, _, _, _): return clientId
         case .callStart(_, let clientId): return clientId
+        case .memoryFix(_, _, _, _, let clientId): return clientId
         default: return nil
         }
     }
@@ -249,6 +266,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
         case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo, let attachments): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo, attachments: attachments)
         case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
+        case .memoryFix(let agentId, let itemId, let action, let text, _): return .memoryFix(agentId: agentId, itemId: itemId, action: action, text: text, clientId: clientId)
         default: return self
         }
     }
@@ -327,6 +345,12 @@ public enum ClientFrame: Hashable, Sendable {
         case .secretAnswer(let agentId, let messageId, let answer, let nonce):
             var object: [String: JSONValue] = ["t": "secret.answer", "agentId": .string(agentId), "messageId": .number(Double(messageId)), "answer": .string(answer.wire), "nonce": .string(nonce)]
             if case .save(let secret) = answer { object["secret"] = .string(secret.text) }
+            return .object(object)
+        case .memoryGet(let agentId):
+            return ["t": "memory.get", "agentId": JSONValue(agentId)]
+        case .memoryFix(let agentId, let itemId, let action, let text, let clientId):
+            var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
+            if action == .correct, let text { object["text"] = .string(text) }
             return .object(object)
         }
     }

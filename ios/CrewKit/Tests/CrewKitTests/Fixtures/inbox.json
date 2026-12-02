@@ -1,0 +1,61 @@
+{
+  "t": "inbox",
+  "items": [
+    {
+      "id": "q17",
+      "agentId": "rvn",
+      "kind": "question",
+      "urgent": true,
+      "at": "2026-12-02T09:31:00.000Z",
+      "message": { "id": 17, "agentId": "rvn", "role": "agent", "kind": "question", "body": { "questionId": "q8", "task": "Аудит прав доступа", "question": "Отозвать доступ прямо сейчас?", "context": "У бывшего подрядчика остался доступ на чтение к продовой базе.", "options": ["Отозвать завтра утром", "Сначала спросить подрядчика"], "recommendation": "Отозвать сейчас", "ifNoAnswer": "отзову сам и напишу, что сделал", "urgent": true, "status": "open" }, "createdAt": "2026-12-02T09:31:00.000Z", "topic": null }
+    },
+    {
+      "id": "s20",
+      "agentId": "rvn",
+      "kind": "secret",
+      "urgent": false,
+      "at": "2026-12-02T09:20:00.000Z",
+      "message": { "id": 20, "agentId": "rvn", "role": "agent", "kind": "secret", "body": { "requestId": "req-1", "threadId": "thread-sub-1", "label": "GitHub token", "reason": "To open the pull request", "url": "https://github.com/settings/tokens", "placeholder": "ghp_…", "delivery": "file", "status": "pending", "from": { "kind": "sub-agent", "title": "vw-311 · Fix the login form" }, "link": "https://t3.example/threads/thread-sub-1", "text": "Needs a secret: GitHub token. Enter it on Crew’s web page, or in T3." }, "createdAt": "2026-12-02T09:20:00.000Z", "topic": null }
+    },
+    {
+      "id": "pturn-item:approval:thread-sub-2:7",
+      "agentId": "claude-workers",
+      "kind": "prompt",
+      "urgent": false,
+      "at": "2026-12-02T09:25:00.000Z",
+      "prompt": { "text": "Sub-agent “vw-311 · Fix the login form” is waiting in T3: a command to approve: npm publish", "kind": "command", "link": "https://app.t3.codes/threads/fake-env/thread-sub-2" }
+    },
+    {
+      "id": "q4",
+      "agentId": "heartbit",
+      "kind": "question",
+      "urgent": false,
+      "at": "2026-12-01T17:55:00.052Z",
+      "message": { "id": 4, "agentId": "heartbit", "role": "agent", "kind": "question", "body": { "questionId": "q4", "task": "Миграция отчётов", "context": "Саб-агент закончил первую часть работы и ждёт решения.", "question": "Выкатывать сегодня вечером?", "options": ["Подождать сверки", "Только для меня"], "recommendation": "Выкатить в 19:00", "ifNoAnswer": "Выкачу завтра в 10:00", "urgent": false, "status": "open" }, "createdAt": "2026-12-01T17:55:00.052Z", "topic": null }
+    },
+    {
+      "id": "c30",
+      "agentId": "recapp",
+      "kind": "missed-call",
+      "urgent": false,
+      "at": "2026-12-02T08:40:00.000Z",
+      "message": { "id": 30, "agentId": "recapp", "role": "agent", "kind": "call", "body": { "callId": "c30", "direction": "out", "status": "missed", "reason": "Сборка упала на шаге тестов", "startedAt": "2026-12-02T08:40:00.000Z", "endedAt": "2026-12-02T08:40:30.000Z", "transcript": [] }, "createdAt": "2026-12-02T08:40:00.000Z", "topic": null }
+    },
+    {
+      "id": "a3",
+      "agentId": "claude-workers",
+      "kind": "agenda",
+      "urgent": false,
+      "at": "2026-12-02T07:05:00.000Z",
+      "agenda": { "id": "a3", "text": "Новая выгрузка готова к выкатке", "task": "export", "createdAt": "2026-12-02T07:05:00.000Z", "updatedAt": "2026-12-02T07:40:00.000Z" }
+    },
+    {
+      "id": "a5",
+      "agentId": "claude-workers",
+      "kind": "agenda",
+      "urgent": false,
+      "at": "2026-12-02T08:20:00.000Z",
+      "agenda": { "id": "a5", "text": "Показать направление дизайна для iPhone", "task": null, "createdAt": "2026-12-02T08:20:00.000Z", "updatedAt": "2026-12-02T08:20:00.000Z" }
+    }
+  ]
+}
