@@ -376,6 +376,7 @@ export function Sidebar({
   const rail = mode === "rail";
   const waiting = agents.reduce((n, a) => n + attentionOf(a), 0);
   const firstWaiting = agents.find((a) => attentionOf(a) > 0);
+  const onlyQuestions = agents.every((a) => attentionOf(a) === (a.openQuestions || 0));
   const list = (
     <nav className="contacts" aria-label="Agents">
       {agents.map((a) => (
@@ -411,7 +412,7 @@ export function Sidebar({
         {waiting > 0 && firstWaiting && (
           <button type="button" className="waiting-row" onClick={() => onSelect(firstWaiting.id)}>
             <span className="waiting-dot" aria-hidden="true" />
-            <span className="waiting-text">{count(waiting, "open question")}</span>
+            <span className="waiting-text">{onlyQuestions ? count(waiting, "open question") : `${waiting} waiting for you`}</span>
             <ChevronRightIcon size={18} strokeWidth={2.2} />
           </button>
         )}

@@ -638,6 +638,8 @@ type SecretBody = {
 
 **Status.** `attention` also counts pending secret cards and waiting prompts in sub-agent, linked and child threads, so the agent shows `waiting-for-you` and the typing indicator gives way. `SubView.waiting?: "secret" | "approval" | "question" | "link"` names the first thing a sub-agent (or its child threads) waits for in T3.
 
+**Without Claude.** With `CREW_T3=fake`, `POST /api/dev/secret` `{ agentId | threadId, label?, reason?, url?, placeholder?, delivery? }` makes a secret request on that thread (the agent's current one by default; it needs a running turn for an answer to be taken), `POST /api/dev/prompt` `{ threadId, type: "approval_request" | "user_input_request" | "link_request", payload, requestId? }` another prompt, and `POST /api/dev/end-prompt` `{ itemId, status? }` ends one as T3 would.
+
 **For the iPhone app.** To draw the same card: render kind `secret` with `status: "pending"` as a card with the label, the reason, an "Open <host>" link for `url`, a secure text field (no autocorrect or suggestions, not saved by the keyboard), "Save securely" and "Decline", and the `delivery` sentence; send `secret.answer` with a fresh `nonce` and wait for `secret.result` with the same `nonce`; show `error` when `ok` is false, and clear the field when it is true. Other statuses are one line: `<label> · Saved securely and kept private` / `Declined` / `Request ended`. Until then `body.text` tells him where to enter it.
 
 ## 14. Web app (`web/`)

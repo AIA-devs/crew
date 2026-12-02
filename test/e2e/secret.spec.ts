@@ -262,6 +262,10 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("the secret card fits the phone screen", async ({ page, request }) => {
       await open(page);
+      await expect(page.getByRole("button", { name: "2 open questions" })).toBeVisible();
+      const waiting = await ask(request, "life", { label: "Bank token" });
+      await expect(page.getByRole("button", { name: "3 waiting for you" })).toBeVisible();
+      expect(waiting).toBeGreaterThan(0);
       await page.locator('[data-agent="recapp"]').click();
       await expect(page.locator(".chat-name")).toHaveText("RECAPP");
       const id = await ask(request, "recapp", { url: "https://platform.openai.com/api-keys", from: { kind: "sub-agent", title: "Reports migration" } });
