@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
+import { CREW_MESSAGES } from "../server/protocol.ts";
 import { RESUME_TEXT } from "../server/supervisor.ts";
 import { T3ReadError } from "../server/t3/types.ts";
 import { TEXT } from "../server/texts.ts";
@@ -201,9 +202,18 @@ describe("run handling", () => {
     app.fake.setTokens(alpha, 50_000);
     assert.equal(await app.agents.prepareCall("alpha", "call-1"), "kept");
     assert.equal(app.store.agent("alpha")!.current_thread_id, alpha);
+    await app.actions.andreiText("alpha", "собери сборку");
+    app.fake.reply(alpha, "[[topic: general]]\nсобираю");
+    await app.supervisor.poll();
+    app.clock.advance(60_000);
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Сборка» · turn ended · completed]\nсборка уже в TestFlight", "subagent-event", { summary: "sub-agent s1 «Сборка» ended a turn: сборка уже в TestFlight" });
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    app.clock.advance(60_000);
     app.fake.setTokens(alpha, 120_000);
+    const call = app.stub.start("alpha");
     let settled = false;
-    const prepared = app.agents.prepareCall("alpha", "call-1", 5_000).then((result) => {
+    const prepared = app.agents.prepareCall("alpha", call.id, 5_000).then((result) => {
       settled = true;
       return result;
     });
@@ -213,14 +223,35 @@ describe("run handling", () => {
     const first = app.fake.userMessages(fresh)[0]!;
     assert.match(first, /^\[Crew · new context/);
     assert.match(first, /Now handle this message in this same turn:\n\n\[Crew · call starting\]/);
+    assert.match(first, /## What reached you since Andrei's last message\n\S+ \S+ 10:01 · sub-agent s1 «Сборка» ended a turn: сборка уже в TestFlight\n## /, "a report that came before the call reaches the new context");
+    assert.deepEqual(app.fake.sentTo(alpha).at(-1), CREW_MESSAGES.callCheckpoint, "the old context, still warm, writes down what it knows");
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(settled, false, "the call waits while the new context loads");
     app.fake.reply(fresh, "(silent)");
-    assert.equal(await prepared, "fresh");
+    assert.equal(await prepared, "fresh", "the call does not wait for the old context's checkpoint");
+    assert.equal(app.fake.latestRun(alpha)!.status, "running");
     assert.equal(app.store.events("call-fresh-context").length, 1);
+    assert.deepEqual(app.store.events("checkpoint").map((event) => event.detail), [{ runId: app.fake.latestRun(alpha)!.runId, reason: "call start", threadId: alpha }]);
+    app.fake.reply(alpha, "(silent)");
     await app.supervisor.poll();
     await app.actions.andreiText("alpha", "занят?");
     assert.equal(await app.agents.prepareCall("alpha", "call-2"), "busy", "an agent in the middle of a turn is not interrupted");
+  });
+
+  test("a call to an agent whose large context is already cold starts a fresh one without a checkpoint", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.setTokens(alpha, 120_000);
+    app.fake.setCacheExpiry(alpha, new Date(app.clock.now().getTime() + 30_000).toISOString());
+    const sent = app.fake.sentTo(alpha).length;
+    const call = app.stub.start("alpha");
+    const prepared = app.agents.prepareCall("alpha", call.id, 5_000);
+    for (let waited = 0; app.store.agent("alpha")!.current_thread_id === alpha && waited < 2000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    app.fake.reply(app.store.agent("alpha")!.current_thread_id!, "(silent)");
+    assert.equal(await prepared, "fresh");
+    assert.equal(app.fake.sentTo(alpha).length, sent, "nothing is sent to a cold context");
+    assert.equal(app.store.events("checkpoint").length, 0);
+    assert.equal((app.store.events("context-dropped")[0]!.detail as { checkpoint: boolean }).checkpoint, false);
   });
 
   test("a poll lets waiting requests in between agents instead of holding the server for the whole pass", async () => {

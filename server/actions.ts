@@ -337,7 +337,7 @@ export class Actions {
       const message = this.deps.chat.post(call.agentId, call.direction === "in" ? "andrei" : "agent", "call", body);
       this.callMessages.set(call.id, message.id);
     }
-    if (call.direction === "in" && call.status === "active") this.deps.agents.noteAndrei(call.agentId);
+    if (call.direction === "in" && call.status === "active") this.deps.agents.noteAndrei(call.agentId, false);
     this.deps.broadcast({ t: "call", call });
     this.deps.onChange(call.agentId);
   }

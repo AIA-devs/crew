@@ -29,6 +29,7 @@ export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
 export const CALL_PREP_MAX_MS = 120_000;
 export const CALL_PREP_POLL_MS = 250;
+export const CALL_CHECKPOINT_MIN_MS = 60_000;
 export const CHAT_EFFORT = "medium";
 export const EFFORT_RETRY_MS = 30_000;
 export const EFFORT_ATTEMPTS = 3;
@@ -386,10 +387,10 @@ export class Agents {
     return this.deps.store.outbox(agentId).some((item) => ANDREI_INPUT.has(item.source));
   }
 
-  noteAndrei(agentId: string): void {
+  noteAndrei(agentId: string, words = true): void {
     const now = this.deps.clock();
     this.lastAndrei.set(agentId, now.getTime());
-    if (this.has(agentId)) this.deps.store.updateAgent(agentId, { last_andrei_at: now.toISOString() });
+    if (words && this.has(agentId)) this.deps.store.updateAgent(agentId, { last_andrei_at: now.toISOString() });
   }
 
   lastAndreiAt(agentId: string): number | null {
@@ -950,16 +951,20 @@ export class Agents {
     const usable = threadId !== null && row.stale === 0 && !this.gone.has(agentId);
     let used = 0;
     if (usable) {
+      let warm = false;
       try {
         if (this.threadBusy(threadId)) return "busy";
         used = this.deps.t3.contextTokens(threadId)?.used ?? 0;
+        const expires = this.deps.t3.cacheExpiresAt(threadId);
+        warm = expires !== null && Date.parse(expires) - this.deps.clock().getTime() >= CALL_CHECKPOINT_MIN_MS;
       } catch {
         return "kept";
       }
       if (used <= this.deps.cfg.callFreshTokens) return "kept";
       this.deps.store.updateAgent(agentId, { stale: 1, prepare_run_id: null, reset_requested_at: null, reset_reason: `call start at ${used} tokens` });
-      this.deps.store.addEvent("context-dropped", agentId, { reason: "call start", tokens: used, threadId });
+      this.deps.store.addEvent("context-dropped", agentId, { reason: "call start", tokens: used, threadId, checkpoint: warm });
       this.holdRun.delete(agentId);
+      if (warm) void this.callCheckpoint(agentId, threadId);
     }
     this.queue(agentId, CREW_MESSAGES.callStarting, "call-control", { callId, payload: { callStart: true } });
     await this.kick(agentId);
@@ -978,6 +983,12 @@ export class Agents {
       if (done || Date.now() >= until) return "fresh";
       await new Promise((resolve) => setTimeout(resolve, CALL_PREP_POLL_MS));
     }
+  }
+
+  private async callCheckpoint(agentId: string, threadId: string): Promise<void> {
+    const text = CREW_MESSAGES.callCheckpoint;
+    const result = await this.rawSend(agentId, threadId, text, "checkpoint", null, { text, reason: "call start" });
+    if (result.ok) this.deps.store.addEvent("checkpoint", agentId, { runId: result.runId, reason: "call start", threadId });
   }
 
   dropContext(agentId: string, reason: string): void {

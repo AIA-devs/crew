@@ -43,6 +43,13 @@ export const CREW_MESSAGES = {
     "The conversation has paused and this context is about to be dropped. Bring the task files and index.md up to date with anything that is not in them yet, then reply (silent).",
     ARCHIVE_LINE,
   ].join("\n"),
+  get callCheckpoint() {
+    return [
+      "[Crew · checkpoint]",
+      `${owner} is calling you, and a new context takes the call: it starts from your memory files now and may write them at the same time. Add to the task files and index.md only what is not in them yet, each addition a small Edit; never rewrite a memory file whole. Do not message or call ${owner} and start nothing new; then reply (silent).`,
+      ARCHIVE_LINE,
+    ].join("\n");
+  },
   prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
   get callStarting() {
     return ["[Crew · call starting]", `${owner} is calling you; Crew rings while this context starts and greets him when you are ready. Reply (silent) and do nothing else; his words come next.`].join("\n");
