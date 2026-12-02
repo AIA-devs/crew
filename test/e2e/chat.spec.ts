@@ -534,19 +534,20 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await input.press("Enter");
   await expectFrame(request, { t: "send", agentId: "heartbit", text: "С логом" });
 
-  await request.post("/__mock/config", { data: { uploadDelayMs: 6000 } });
+  await request.post("/__mock/config", { data: { uploadHold: true } });
   await pick(page, [{ name: "slow.log", mimeType: "text/plain", buffer: Buffer.from("slow") }]);
   await expect(page.locator('.att-draft[data-draft="uploading"]')).toHaveCount(1);
   await input.fill("Пока грузится");
   await input.press("Enter");
   await expect(page.locator(".send-btn.is-waiting")).toBeVisible();
+  await page.waitForTimeout(300);
   expect((await frames(request)).some((f) => f.t === "send" && f.text === "Пока грузится")).toBe(false);
+  await request.post("/__mock/release-uploads");
   const slow = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Пока грузится" });
   expect((slow.attachments as string[]).length).toBe(1);
   await expect(input).toHaveValue("");
-  await request.post("/__mock/config", { data: { uploadDelayMs: 0 } });
 
-  await request.post("/__mock/config", { data: { uploadDelayMs: 2500 } });
+  await request.post("/__mock/config", { data: { uploadHold: true } });
   await pick(page, [{ name: "screen.png", mimeType: "image/png", buffer: pngBytes(64, 48) }]);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   await shot(page, "desktop-light-attachments-mic-and-send");
@@ -558,6 +559,7 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await expect(page.locator(".send-btn.is-waiting")).toBeVisible();
   await expect(page.getByRole("button", { name: "Record a voice message" })).toBeDisabled();
   await input.press("Enter");
+  await request.post("/__mock/release-uploads");
   const voice = await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
   expect((voice.attachments as string[]).length).toBe(1);
   expect((await frames(request)).filter((f) => f.t === "voice.message" || (f.t === "send" && f.text === "")).length).toBe(1);
@@ -565,7 +567,7 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await expect(page.locator(".row-me .bubble-voice").last().locator(".att-img")).toBeVisible();
 
   await request.post("/__mock/clear-frames");
-  await request.post("/__mock/config", { data: { uploadDelayMs: 4000 } });
+  await request.post("/__mock/config", { data: { uploadHold: true } });
   await pick(page, [{ name: "later.log", mimeType: "text/plain", buffer: Buffer.from("later") }]);
   await page.getByRole("button", { name: "Record a voice message" }).click();
   await expect(page.locator(".composer .recording")).toBeVisible();
@@ -576,9 +578,9 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   const left = await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
   expect(left.attachments).toBeUndefined();
   await expect(page.getByText("The voice message went without the files still uploading")).toBeVisible();
+  await request.post("/__mock/release-uploads");
   await page.locator('[data-agent="heartbit"]').click();
   await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(1);
-  await request.post("/__mock/config", { data: { uploadDelayMs: 0 } });
 });
 
 test.describe("on a touch phone", () => {

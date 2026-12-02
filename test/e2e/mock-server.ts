@@ -103,7 +103,7 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, uploadFail: 0, uploadDelayMs: 0 };
+const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
 let ignored: Frame[] = [];
@@ -116,6 +116,7 @@ let speechRate = 1.5;
 type StoredFile = { meta: { id: string; name: string; mime: string; size: number; width?: number; height?: number }; agentId: string; bytes: Buffer };
 let files = new Map<string, StoredFile>();
 let uploads: { agentId: string; name: string; mime: string; size: number }[] = [];
+let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
 const dead = new WeakSet<WebSocket>();
@@ -156,6 +157,7 @@ function reset(): void {
   speechRate = 1.5;
   files = new Map();
   uploads = [];
+  for (const release of heldUploads.splice(0)) release();
   sleep = null;
   agendaSeq = 0;
   messages = [];
@@ -815,6 +817,10 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/agent":
       updateAgent(String(body.id), body);
       return json(res, 200, agentById(String(body.id)) ?? null);
+    case "/__mock/release-uploads":
+      config.uploadHold = false;
+      for (const release of heldUploads.splice(0)) release();
+      return json(res, 200, { ok: true });
     case "/__mock/unread": {
       const agentId = String(body.agentId);
       const count = Number(body.count ?? 0);
@@ -851,6 +857,7 @@ async function upload(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   const mime = String(req.headers["content-type"] ?? "application/octet-stream").split(";")[0].trim().toLowerCase();
   uploads.push({ agentId, name, mime, size: bytes.length });
   if (config.uploadDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, config.uploadDelayMs));
+  if (config.uploadHold) await new Promise<void>((resolve) => heldUploads.push(resolve));
   if (config.uploadFail > 0) {
     config.uploadFail--;
     return json(res, 500, { ok: false, error: "Disk is full" });
