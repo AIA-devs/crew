@@ -130,13 +130,16 @@ function insertAfter(text: string, anchor: string, line: string): string {
   return lines.join("\n");
 }
 
-function reason(error: unknown): string {
+function reason(error: unknown, timedOut: boolean): string {
   const status = (error as { status?: unknown } | null)?.status;
-  const name = (error as { name?: unknown } | null)?.name;
+  if (timedOut) return TRANSCRIPT_ERRORS.timeout;
   if (status === 401 || status === 403) return TRANSCRIPT_ERRORS.refused;
   if (status === 400 || status === 413 || status === 422) return TRANSCRIPT_ERRORS.unreadable;
-  if (name === "TimeoutError") return TRANSCRIPT_ERRORS.timeout;
   return TRANSCRIPT_ERRORS.failed;
+}
+
+export function transcribeTimeoutMs(seconds: number | null, base: number = TRANSCRIBE_TIMEOUT_MS): number {
+  return Math.max(base, Math.round((seconds ?? 0) * 500));
 }
 
 export type TranscriptsDeps = {
@@ -214,7 +217,15 @@ export class Transcripts {
       try {
         await this.run(id);
       } catch (error) {
-        this.deps.log("transcribe-file-error", null, { fileId: id, error: error instanceof Error ? error.message : String(error) });
+        const detail = error instanceof Error ? error.message : String(error);
+        this.deps.log("transcribe-file-error", null, { fileId: id, error: detail });
+        try {
+          const row = this.deps.store.file(id);
+          if (row?.transcript?.state === "pending") this.fail(row, TRANSCRIPT_ERRORS.failed, detail);
+          else this.release(id, row);
+        } catch (again) {
+          this.deps.log("transcribe-file-error", null, { fileId: id, error: again instanceof Error ? again.message : String(again) });
+        }
       }
     }
   }
@@ -228,14 +239,15 @@ export class Transcripts {
     const voice = this.deps.voice();
     if (!voice.transcribeFile) return this.fail(row, TRANSCRIPT_ERRORS.noVoice, "voice provider cannot transcribe files");
     this.controller = new AbortController();
-    const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.deps.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS)]);
+    const timeout = AbortSignal.timeout(transcribeTimeoutMs(row.duration, this.deps.timeoutMs));
+    const signal = AbortSignal.any([this.controller.signal, timeout]);
     const started = Date.now();
     let result: LongTranscript;
     try {
       result = await voice.transcribeFile(this.deps.files.pathOf(row), row.mime, signal);
     } catch (error) {
       if (this.stopped) return;
-      return this.fail(row, reason(error), error instanceof Error ? error.message : String(error));
+      return this.fail(row, reason(error, timeout.aborted), error instanceof Error ? error.message : String(error));
     } finally {
       this.controller = null;
     }

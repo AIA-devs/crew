@@ -163,6 +163,18 @@ describe("intake: acks and duplicate frames", () => {
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.role === "andrei").at(-1)!.body.attachments[0].transcript.state, "failed");
     assert.equal(app.store.events("transcribe-file-failed").length, 1);
 
+    const saveText = app.files.saveText.bind(app.files);
+    app.files.saveText = () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    const unsaved = await upload("full-disk.m4a", m4a(60, "слова есть, места нет"));
+    await app.actions.intake({ t: "send", agentId: "alpha", text: "", clientId: "a-3b", attachments: [unsaved.id] }).run();
+    await app.transcripts.idle();
+    await app.agents.kick("alpha");
+    app.files.saveText = saveText;
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(unsaved)})\n(no transcript of full-disk.m4a: Transcription failed.)`, "an error after the transcriber answered still lets the message go");
+    assert.equal(app.files.get(unsaved.id)!.transcript?.state, "failed");
+
     const marathon = await upload("conference.m4a", m4a(5 * 3600, "не должно расшифроваться"));
     await app.actions.intake({ t: "send", agentId: "alpha", text: "это просто сохрани", clientId: "a-4", attachments: [marathon.id] }).run();
     assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\n(attached: ${app.files.pathOf(marathon)})\n(no transcript of conference.m4a: Longer than 4 hours: not transcribed.)\nэто просто сохрани`);

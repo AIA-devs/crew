@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { durationLabel, formatTranscript, timestamp, transcriptLine, transcriptName } from "../server/transcripts.ts";
+import { AUDIO_MAX_BYTES } from "../server/files.ts";
+import { durationLabel, formatTranscript, timestamp, transcribeTimeoutMs, transcriptLine, Transcripts, transcriptName } from "../server/transcripts.ts";
 import type { LongWord } from "../server/voice/longform.ts";
+import { fakeVoice, m4a, makeApp } from "./helpers.ts";
 
 function spoken(lines: [speaker: string, start: number, text: string][]): LongWord[] {
   const words: LongWord[] = [];
@@ -70,6 +72,26 @@ describe("transcripts", () => {
     assert.equal(one.speakers, 1);
     const plain = formatTranscript("memo.m4a", { text: "Просто текст без слов", language: null, duration: null, words: [] });
     assert.equal(plain.text, "# Transcript of memo.m4a\n\n- Words: 4\n\nПросто текст без слов\n");
+  });
+
+  test("the transcriber gets 30 minutes, or half the recording's length when that is longer, and a job cut off by the limit says so", async () => {
+    assert.equal(transcribeTimeoutMs(null), 30 * 60_000);
+    assert.equal(transcribeTimeoutMs(3600), 30 * 60_000);
+    assert.equal(transcribeTimeoutMs(4 * 3600), 2 * 3600_000);
+    const app = makeApp();
+    try {
+      const transcripts = new Transcripts({ store: app.store, files: app.files, chat: app.chat, voice: () => fakeVoice, kick: () => {}, log: (kind, agentId, detail) => app.store.addEvent(kind, agentId, detail), timeoutMs: 50 });
+      const saved = await app.files.saveStream("alpha", "slow.m4a", "audio/mp4", (async function* () {
+        yield m4a(0.05, "[wait 5000] не успеет");
+      })(), AUDIO_MAX_BYTES);
+      assert.ok(typeof saved === "object");
+      const { pending } = transcripts.prepare([{ ...saved, path: app.files.pathOf(saved) }]);
+      transcripts.start(pending);
+      await transcripts.idle();
+      assert.deepEqual(app.files.get(saved.id)!.transcript, { state: "failed", error: "The transcriber didn’t answer in time." });
+    } finally {
+      await app.cleanup();
+    }
   });
 
   test("the line the agent reads names the transcript path and what is known about it, or why there is none", () => {

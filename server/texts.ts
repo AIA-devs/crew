@@ -64,7 +64,7 @@ export const TRANSCRIPT_ERRORS = {
   failed: "Transcription failed.",
   refused: "ElevenLabs refused the key, or its credits ran out.",
   unreadable: "ElevenLabs couldn’t read this recording.",
-  timeout: "The transcriber didn’t answer in 30 minutes.",
+  timeout: "The transcriber didn’t answer in time.",
   silent: "No speech in the recording.",
   tooLong: "Longer than 4 hours: not transcribed.",
   noVoice: "Speech-to-text isn’t set up on the server.",

@@ -635,8 +635,9 @@ test("a recording over 25 MB attaches and goes with the message; its chip shows 
   await input.press("Enter");
   const frame = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Разбери запись" });
   expect((frame.attachments as string[]).length).toBe(1);
-  const chip = page.locator(".row-me .bubble").last().locator(".att-audio");
-  await expect(chip).toHaveAttribute("data-transcript", "pending");
+  const sentChip = page.locator(".row-me .bubble").last().locator(".att-audio");
+  await expect(sentChip).toHaveAttribute("data-transcript", "pending");
+  const chip = page.locator(`.att-audio[data-attachment="${await sentChip.getAttribute("data-attachment")}"]`);
   await expect(chip.locator(".att-file-size")).toHaveText("47 min · 26 MB");
   await expect(chip.locator(".att-transcript")).toHaveText("Transcribing…");
   await expect(chip.locator(".att-file-name")).toHaveAttribute("href", /^\/files\/f[0-9a-f]{20}$/);

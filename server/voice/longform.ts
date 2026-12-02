@@ -60,6 +60,7 @@ function post(url: URL, headers: Record<string, string | number>, head: Buffer, 
     req.on("error", reject);
     req.write(head);
     const file = createReadStream(path);
+    req.on("close", () => file.destroy());
     file.on("error", (error) => req.destroy(error));
     file.on("end", () => req.end(tail));
     file.pipe(req, { end: false });
@@ -117,14 +118,16 @@ export async function elevenLabsTranscribeFile(opts: FileTranscription): Promise
       opts.signal,
     );
   let answer: Answer;
+  let retried = false;
   try {
     answer = await attempt();
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     await pause(opts.retryPauseMs ?? RETRY_PAUSE_MS, opts.signal);
+    retried = true;
     answer = await attempt();
   }
-  if (answer.status === 429 || answer.status >= 500) {
+  if (!retried && (answer.status === 429 || answer.status >= 500)) {
     await pause(opts.retryPauseMs ?? RETRY_PAUSE_MS, opts.signal);
     answer = await attempt();
   }

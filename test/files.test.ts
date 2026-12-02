@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -157,6 +157,20 @@ describe("file store", () => {
     assert.equal(app.files.get(shot.id), null);
     assert.equal(app.files.get(used.id)?.messageId, 1);
     assert.equal(app.files.get("../etc"), null);
+    const partial = (id: string, ageMs: number) => {
+      mkdirSync(join(app.fx.home, "files", id), { recursive: true });
+      const part = join(app.fx.home, "files", id, ".upload");
+      writeFileSync(part, "half a recording");
+      const at = new Date(app.clock.now().getTime() - ageMs);
+      utimesSync(part, at, at);
+      return join(app.fx.home, "files", id);
+    };
+    const cut = partial("f00000000000000000001", 2 * 24 * 3600_000);
+    const running = partial("f00000000000000000002", 60_000);
+    assert.equal(app.files.prune(), 1, "an upload cut off by a restart is removed after a day");
+    assert.equal(existsSync(cut), false);
+    assert.equal(existsSync(running), true);
+    assert.equal(existsSync(app.files.pathOf(used)), true);
   });
 
   test("claim takes the agent's own uploads only, at most ten", () => {

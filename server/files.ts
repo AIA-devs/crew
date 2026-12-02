@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { FileRow, Store, TranscriptInfo } from "./store.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 
@@ -8,6 +10,8 @@ export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
 export const ATTACH_MAX = 10;
 export const UNUSED_FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PARTIAL_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+const PARTIAL_UPLOAD = ".upload";
 export const NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export const NATIVE_IMAGE_MAX_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
 export const NATIVE_IMAGE_MAX_SIDE = 2000;
@@ -324,26 +328,25 @@ export class Files {
     const id = `f${randomBytes(10).toString("hex")}`;
     const folder = join(this.dir, id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const part = join(folder, ".upload");
-    const out = createWriteStream(part, { mode: 0o600 });
+    const part = join(folder, PARTIAL_UPLOAD);
     let size = 0;
-    let outcome: "ok" | "too-large" = "ok";
-    try {
-      for await (const chunk of body) {
+    let tooLarge = false;
+    const limit = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
         size += chunk.length;
-        if (size > max) outcome = "too-large";
-        if (outcome !== "ok") continue;
-        if (!out.write(chunk)) await new Promise<void>((resolve) => out.once("drain", () => resolve()));
-      }
-      await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())));
+        if (size > max) tooLarge = true;
+        done(null, tooLarge ? undefined : chunk);
+      },
+    });
+    try {
+      await pipeline(body, limit, createWriteStream(part, { mode: 0o600 }));
     } catch (error) {
-      out.destroy();
       rmSync(folder, { recursive: true, force: true });
       throw error;
     }
-    if (outcome !== "ok" || size === 0) {
+    if (tooLarge || size === 0) {
       rmSync(folder, { recursive: true, force: true });
-      return outcome === "ok" ? "empty" : outcome;
+      return tooLarge ? "too-large" : "empty";
     }
     const path = join(folder, name);
     renameSync(part, path);
@@ -384,11 +387,19 @@ export class Files {
   }
 
   prune(): number {
-    const before = new Date(this.clock().getTime() - UNUSED_FILE_TTL_MS).toISOString();
+    const now = this.clock().getTime();
+    const before = new Date(now - UNUSED_FILE_TTL_MS).toISOString();
     let removed = 0;
     for (const row of this.store.unusedFiles(before)) {
       rmSync(join(this.dir, row.id), { recursive: true, force: true });
       this.store.deleteFile(row.id);
+      removed += 1;
+    }
+    const folders = existsSync(this.dir) ? readdirSync(this.dir) : [];
+    for (const id of folders) {
+      const part = join(this.dir, id, PARTIAL_UPLOAD);
+      if (!existsSync(part) || this.store.file(id) || statSync(part).mtimeMs > now - PARTIAL_UPLOAD_TTL_MS) continue;
+      rmSync(join(this.dir, id), { recursive: true, force: true });
       removed += 1;
     }
     return removed;
