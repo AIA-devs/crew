@@ -1,0 +1,202 @@
+import Foundation
+
+public enum CallStageTone: String, Hashable, Sendable {
+    case live
+    case agent
+    case quiet
+    case warn
+    case alert
+}
+
+public enum CallStageGlyph: String, Hashable, Sendable {
+    case microphone
+    case dots
+    case speaker
+    case muted
+    case noMicrophone
+    case offline
+    case connecting
+}
+
+public enum CallLevelSource: String, Hashable, Sendable {
+    case microphone
+    case playback
+    case silent
+}
+
+extension CallStagePhase {
+    public var title: String {
+        switch self {
+        case .offline: return "Offline"
+        case .connecting: return "Connecting…"
+        case .listening: return "Listening"
+        case .thinking: return "Thinking"
+        case .speaking: return "Speaking"
+        case .muted: return "Muted"
+        case .noMicrophone: return "No microphone"
+        }
+    }
+
+    public func pillText(activity: AgentActivity?) -> String {
+        guard self == .thinking, let label = CallStagePhase.doing(activity) else { return title }
+        return "\(title) · \(label)"
+    }
+
+    public func accessibility(agentName: String, activity: AgentActivity?) -> String {
+        switch self {
+        case .offline: return "Connection lost, reconnecting"
+        case .connecting: return "Connecting to \(agentName)"
+        case .listening: return "\(agentName) is listening"
+        case .thinking:
+            guard let label = CallStagePhase.doing(activity) else { return "\(agentName) is thinking" }
+            return "\(agentName) is thinking: \(label)"
+        case .speaking: return "\(agentName) is speaking"
+        case .muted: return "Your microphone is muted"
+        case .noMicrophone: return "No microphone, \(agentName) can’t hear you"
+        }
+    }
+
+    static func doing(_ activity: AgentActivity?) -> String? {
+        guard let activity, activity.label != ActivityKind.thinking.label else { return nil }
+        return activity.label
+    }
+
+    public var tone: CallStageTone {
+        switch self {
+        case .listening: return .live
+        case .thinking, .speaking: return .agent
+        case .muted, .connecting: return .quiet
+        case .offline: return .warn
+        case .noMicrophone: return .alert
+        }
+    }
+
+    public var glyph: CallStageGlyph {
+        switch self {
+        case .listening: return .microphone
+        case .thinking: return .dots
+        case .speaking: return .speaker
+        case .muted: return .muted
+        case .noMicrophone: return .noMicrophone
+        case .offline: return .offline
+        case .connecting: return .connecting
+        }
+    }
+
+    public var levelSource: CallLevelSource {
+        switch self {
+        case .listening: return .microphone
+        case .speaking: return .playback
+        default: return .silent
+        }
+    }
+
+    public var artState: String? {
+        switch self {
+        case .listening: return "listening"
+        case .thinking: return "thinking"
+        case .speaking: return "speaking"
+        default: return nil
+        }
+    }
+}
+
+public enum CallArt {
+    public static let defaultTint: UInt32 = 0x5B5BD6
+
+    static let tints: [String: UInt32] = [
+        "chats": 0xFF9F1C,
+        "claude-workers": 0x8B5CF6,
+        "heartbit": 0xFF5C7A,
+        "recapp": 0x14B8A6,
+        "rvn": 0x3B82F6,
+        "yourproblemsuka": 0x2FBF71,
+    ]
+
+    public static func figureNames(agentId: String, state: String?) -> [String] {
+        let id = agentId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !id.isEmpty else { return [] }
+        var names: [String] = []
+        if let state, !state.isEmpty, state != "idle" {
+            names.append("\(id)-\(state)")
+        }
+        names.append(id)
+        names.append("\(id)-avatar")
+        return names
+    }
+
+    public static func figureNames(agentId: String, phase: CallStagePhase?) -> [String] {
+        figureNames(agentId: agentId, state: phase?.artState)
+    }
+
+    public static func tint(agentId: String) -> UInt32 {
+        tints[agentId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? defaultTint
+    }
+}
+
+public struct CallCaption: Hashable, Sendable {
+    public var who: String
+    public var text: String
+    public var mine: Bool
+    public var heard: Bool
+
+    public init(who: String, text: String, mine: Bool, heard: Bool) {
+        self.who = who
+        self.text = text
+        self.mine = mine
+        self.heard = heard
+    }
+}
+
+public struct CallCaptions: Hashable, Sendable {
+    public var latest: CallCaption?
+    public var previous: CallCaption?
+    public var hint: String?
+    public var count: Int
+
+    public init(transcript: [TranscriptLine], unspoken: [Int], agentName: String, linked: Bool) {
+        count = transcript.count
+        let lines: [(index: Int, line: TranscriptLine)] = transcript.enumerated()
+            .map { (index: $0.offset, line: $0.element) }
+            .filter { !$0.line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard let last = lines.last else {
+            latest = nil
+            previous = nil
+            hint = linked ? "Speak any time. You can interrupt." : "You can start talking, \(agentName) will catch up"
+            return
+        }
+        hint = nil
+        latest = CallCaptions.caption(last.line, index: last.index, unspoken: unspoken, agentName: agentName)
+        let mine = CallCaptions.isMine(last.line)
+        if let other = lines.last(where: { CallCaptions.isMine($0.line) != mine }) {
+            previous = CallCaptions.caption(other.line, index: other.index, unspoken: unspoken, agentName: agentName)
+        } else {
+            previous = nil
+        }
+    }
+
+    public var accessibility: String {
+        guard let latest else { return hint ?? "" }
+        let line = "\(latest.who): \(latest.text)"
+        guard let previous else { return line }
+        return "\(previous.who): \(previous.text). \(line)"
+    }
+
+    static func isMine(_ line: TranscriptLine) -> Bool {
+        line.who == "andrei"
+    }
+
+    static func caption(_ line: TranscriptLine, index: Int, unspoken: [Int], agentName: String) -> CallCaption {
+        let mine = isMine(line)
+        let heard = !unspoken.contains(index)
+        let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CallCaption(who: mine ? "You" : agentName, text: heard ? text : "\(text) (not heard)", mine: mine, heard: heard)
+    }
+}
+
+public enum CallReason {
+    public static func of(_ call: CallView) -> String {
+        let text = (call.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "Wants to talk" : text
+    }
+}

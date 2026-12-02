@@ -20,6 +20,7 @@ enum CallAction {
         if let session, session.agentId == agentId {
             calls.maximize()
         } else if let live, live.status == .ringing, live.direction == .outgoing {
+            CallHaptics.accept()
             calls.accept(live)
         } else if let live, live.status == .active {
             calls.rejoin(live)
@@ -27,6 +28,11 @@ enum CallAction {
             calls.start(agentId: agentId)
         }
     }
+}
+
+private struct CallHapticState: Equatable {
+    var active: Bool
+    var linked: Bool
 }
 
 struct CallOverlay: View {
@@ -37,7 +43,7 @@ struct CallOverlay: View {
         ZStack {
             if let session = calls.session, !calls.minimized {
                 CallScreen(session: session)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(2)
             } else if let call = calls.incoming {
                 IncomingCallView(call: call)
@@ -48,8 +54,8 @@ struct CallOverlay: View {
             if let toast = calls.toast {
                 VStack {
                     Spacer()
-                    ToastLabel(text: toast.text)
-                        .padding(.bottom, 96)
+                    CallToastLabel(text: toast.text)
+                        .padding(.bottom, 120)
                         .onTapGesture { calls.dismissToast() }
                 }
                 .transition(.opacity.combined(with: .offset(y: 10)))
@@ -58,9 +64,37 @@ struct CallOverlay: View {
             }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.9), value: calls.session?.agentId)
-        .animation(.spring(response: 0.3, dampingFraction: 0.9), value: calls.minimized)
+        .animation(.spring(response: 0.36, dampingFraction: 0.9), value: calls.minimized)
         .animation(.easeOut(duration: 0.26), value: calls.incoming?.id)
         .animation(.spring(response: 0.38, dampingFraction: 0.75), value: calls.toast)
+        .onChange(of: hapticState) { old, new in
+            if old.active && !new.active {
+                CallHaptics.end()
+            } else if old.active && !old.linked && new.active && new.linked {
+                CallHaptics.connect()
+            }
+        }
+    }
+
+    private var hapticState: CallHapticState {
+        let session = model.calls.session
+        return CallHapticState(active: session != nil, linked: session?.callId != nil)
+    }
+}
+
+struct CallToastLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Palette.text)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 16)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
 
@@ -70,68 +104,105 @@ struct CallBar: View {
     var body: some View {
         let calls = model.calls
         if let session = calls.session, calls.minimized {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Palette.work)
-                    .frame(width: 8, height: 8)
-                Text("Call with \(model.agentName(session.agentId))")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Palette.work)
-                    .lineLimit(1)
-                CallTimer(since: CallSince.of(session, state: model.state))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.text2)
-                Spacer(minLength: 4)
-                Button {
-                    calls.toggleMute()
-                } label: {
-                    Image(systemName: session.muted ? "mic.slash" : "mic")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(session.muted ? Palette.surface : Palette.text)
-                        .frame(width: 32, height: 32)
-                        .background(session.muted ? Palette.text : Palette.surface, in: Circle())
-                        .overlay(Circle().strokeBorder(Palette.separator, lineWidth: 1))
-                }
-                .buttonStyle(PressScale(scale: 0.92))
-                .disabled(session.mic == .error)
-                .accessibilityLabel(session.muted ? "Unmute microphone" : "Mute microphone")
-                Button {
-                    calls.end()
-                } label: {
-                    Image(systemName: "phone.down.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Palette.callEnd, in: Circle())
-                }
-                .buttonStyle(PressScale(scale: 0.92))
-                .accessibilityLabel("End call")
-                Button {
-                    calls.maximize()
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Palette.text2)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(PressScale(scale: 0.92))
-                .accessibilityLabel("Open call screen")
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, 10)
-            .frame(height: 48)
-            .frame(maxWidth: .infinity)
-            .background(Palette.workSoft)
-            .hairline(.bottom, color: Palette.separator)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                calls.maximize()
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Call with \(model.agentName(session.agentId))")
-            .transition(.move(edge: .top).combined(with: .opacity))
+            CallMiniPill(session: session, phase: calls.stagePhase ?? .connecting)
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+}
+
+struct CallMiniPill: View {
+    let session: CallSession
+    let phase: CallStagePhase
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        let name: String = model.agentName(session.agentId)
+        HStack(spacing: 8) {
+            Button {
+                model.calls.maximize()
+            } label: {
+                summary(name: name)
+            }
+            .buttonStyle(DimOnPress())
+            .accessibilityLabel(accessibility(name: name))
+            .accessibilityHint("Opens the call screen")
+            Button {
+                model.calls.end()
+            } label: {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(CallStyle.end, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressScale(scale: 0.92))
+            .accessibilityLabel("End call")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 5)
+        .padding(.vertical, 4)
+        .frame(minHeight: Metrics.glassButton)
+        .glassSurface(Capsule(), interactive: true)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func summary(name: String) -> some View {
+        HStack(spacing: 8) {
+            CallPhaseDot(phase: phase)
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            CallTimer(since: since)
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(Palette.text2)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 4)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var since: Date? {
+        guard session.callId != nil else { return nil }
+        return CallSince.of(session, state: model.state)
+    }
+
+    private func accessibility(name: String) -> String {
+        let activity: AgentActivity? = model.state.agent(session.agentId)?.activity
+        return "Call with \(name). \(phase.accessibility(agentName: name, activity: activity))"
+    }
+}
+
+struct CallPhaseDot: View {
+    let phase: CallStagePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let color: Color = CallStyle.color(phase.tone)
+        let live: Bool = phase.levelSource != .silent || phase == .thinking
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || !live)) { context in
+            let pulse: Double = live && !reduceMotion ? (sin(context.date.timeIntervalSinceReferenceDate * Double.pi / 0.8) + 1) / 2 : 0
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.25))
+                    .frame(width: 16, height: 16)
+                    .scaleEffect(CGFloat(0.6 + 0.4 * pulse))
+                    .opacity(live ? 1 : 0)
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+            }
+            .frame(width: 16, height: 16)
+        }
+        .animation(.easeInOut(duration: 0.3), value: phase)
+        .accessibilityHidden(true)
     }
 }
 

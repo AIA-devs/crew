@@ -5,6 +5,7 @@ import UIKit
 struct CallScreen: View {
     let session: CallSession
     @Environment(CrewModel.self) private var model
+    @ScaledMetric(relativeTo: .body) private var captionHeight: CGFloat = 124
 
     private var calls: CallController { model.calls }
 
@@ -18,6 +19,10 @@ struct CallScreen: View {
         calls.stagePhase ?? .connecting
     }
 
+    private var activity: AgentActivity? {
+        model.state.agent(session.agentId)?.activity
+    }
+
     private var since: Date? {
         guard session.callId != nil else { return nil }
         return CallSince.of(session, state: model.state)
@@ -25,275 +30,327 @@ struct CallScreen: View {
 
     var body: some View {
         ZStack {
-            CallStyle.background
+            CallBackground(tint: CallStyle.tint(session.agentId))
             VStack(spacing: 0) {
-                HStack {
-                    Button {
-                        calls.minimize()
-                    } label: {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.85))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressScale(scale: 0.94))
-                    .accessibilityLabel("Minimize call")
-                    Spacer()
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 52)
-                VStack(spacing: 2) {
-                    Text(name)
-                        .font(.largeTitle.weight(.semibold))
-                        .tracking(-0.5)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    CallTimer(since: since)
-                        .font(.callout)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(0.6))
-                }
-                .padding(.horizontal, 24)
-                CallFigure(agentId: session.agentId, name: name, phase: phase, size: 216, level: levelSource)
-                    .padding(.top, 18)
-                CallPhasePill(phase: phase)
-                    .padding(.top, 14)
-                let subtitle: String = CallStagePhase.subtitle(session)
-                Text(subtitle.isEmpty ? " " : subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .multilineTextAlignment(.center)
+                topBar
+                header
+                CallFigure(agentId: session.agentId, name: name, phase: phase, tint: CallStyle.tint(session.agentId), level: level)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.vertical, 6)
+                CallPhasePill(phase: phase, agentName: name, activity: activity, level: level)
                     .padding(.horizontal, 24)
-                    .padding(.top, 10)
-                    .opacity(subtitle.isEmpty ? 0 : 1)
-                VStack(spacing: 16) {
-                    Spacer(minLength: 0)
-                    if let other = calls.otherRing {
-                        CallOtherRingBanner(call: other, name: model.agentName(other.agentId))
-                    }
-                    if calls.connection != .open {
-                        CallOfflineBanner(queued: session.queued)
-                    }
-                    if let problem = session.micProblem {
-                        CallMicProblemCard(problem: problem, agentName: name)
-                            .transition(.scale(scale: 0.96).combined(with: .opacity))
-                    } else {
-                        CallTranscriptView(lines: call?.transcript ?? [], agentName: name, unspoken: session.unspoken, linked: session.callId != nil)
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-                .frame(maxHeight: .infinity)
-                .animation(.easeOut(duration: 0.28), value: session.micProblem)
-                VStack(spacing: 22) {
-                    HStack(spacing: 20) {
-                        CallRoundButton(systemImage: session.muted ? "mic.slash" : "mic", label: session.muted ? "Unmute" : "Mute", on: session.muted, disabled: session.mic == .error) {
-                            calls.toggleMute()
-                        }
-                        CallRoundButton(systemImage: calls.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", label: "Speaker", on: calls.speaker) {
-                            calls.toggleSpeaker()
-                        }
-                        CallRoundButton(systemImage: "bubble.left", label: "Chat") {
-                            calls.typeInChat()
-                        }
-                    }
-                    CallEndButton(label: session.callId == nil ? "Cancel" : nil) {
-                        calls.end()
-                    }
-                }
-                .padding(.bottom, 36)
+                notices
+                middle
+                    .padding(.horizontal, 28)
+                    .padding(.top, 18)
+                controls
+                    .padding(.top, 20)
+                    .padding(.bottom, 16)
             }
         }
         .ignoresSafeArea(.keyboard)
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Call with \(name)")
-    }
-
-    private var levelSource: () -> Double {
-        let calls = self.calls
-        let phase = self.phase
-        return {
-            switch phase {
-            case .speaking: return calls.playbackLevel
-            case .listening: return calls.micLevel
-            default: return 0
-            }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) {
+            calls.minimize()
         }
     }
-}
 
-struct CallTranscriptView: View {
-    let lines: [TranscriptLine]
-    let agentName: String
-    let unspoken: [Int]
-    let linked: Bool
+    private var topBar: some View {
+        HStack {
+            CallGlassIconButton(systemImage: "chevron.down", label: "Minimise call") {
+                calls.minimize()
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
 
-    var body: some View {
-        let start = max(0, lines.count - 3)
-        VStack(alignment: .leading, spacing: 14) {
-            if lines.isEmpty {
-                Text(linked ? "Speak any time. You can interrupt." : "You can start talking, \(agentName) will catch up")
-                    .font(.footnote)
-                    .foregroundStyle(Color.white.opacity(0.45))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .multilineTextAlignment(.center)
-            } else {
-                ForEach(start..<lines.count, id: \.self) { index in
-                    let line = lines[index]
-                    let latest = index == lines.count - 1
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(line.who == "andrei" ? "YOU" : agentName.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .tracking(0.44)
-                            .foregroundStyle(Color.white.opacity(latest ? 0.5 : 0.32))
-                        Text(unspoken.contains(index) ? "\(line.text) (not heard)" : line.text)
-                            .font(.callout)
-                            .foregroundStyle(Color.white.opacity(latest ? 0.93 : 0.5))
-                            .lineLimit(latest ? 6 : 2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
+    private var header: some View {
+        VStack(spacing: 2) {
+            Text(name)
+                .font(.largeTitle.weight(.semibold))
+                .tracking(-0.5)
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            CallTimer(since: since)
+                .font(.body)
+                .monospacedDigit()
+                .foregroundStyle(Palette.text2)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        let other: CallView? = calls.otherRing
+        let offline: Bool = calls.connection != .open
+        if other != nil || offline {
+            VStack(spacing: 10) {
+                if let other {
+                    CallOtherRingCard(call: other, name: model.agentName(other.agentId))
+                }
+                if offline {
+                    CallOfflineNotice(queued: session.queued)
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
-        .animation(.smooth(duration: 0.26), value: lines.count)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Transcript")
+    }
+
+    @ViewBuilder
+    private var middle: some View {
+        if let problem = session.micProblem {
+            CallProblemCard(problem: problem, agentName: name)
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
+        } else {
+            CallCaptionsView(captions: captions, status: status)
+                .frame(maxWidth: .infinity)
+                .frame(height: captionHeight, alignment: .top)
+        }
+    }
+
+    private var captions: CallCaptions {
+        CallCaptions(transcript: call?.transcript ?? [], unspoken: session.unspoken, agentName: name, linked: session.callId != nil)
+    }
+
+    private var status: String? {
+        guard phase != .muted else { return nil }
+        let text: String = CallStagePhase.subtitle(session)
+        return text.isEmpty ? nil : text
+    }
+
+    private var controls: some View {
+        HStack(alignment: .top, spacing: 0) {
+            CallRoundButton(systemImage: calls.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", label: "Speaker", on: calls.speaker) {
+                CallHaptics.toggle()
+                calls.toggleSpeaker()
+            }
+            Spacer(minLength: 4)
+            CallRoundButton(systemImage: "mic.slash", label: "Mute", on: session.muted, disabled: session.mic == .error) {
+                CallHaptics.toggle()
+                calls.toggleMute()
+            }
+            Spacer(minLength: 4)
+            CallRoundButton(systemImage: "text.bubble", label: "Message", hint: "Opens the chat, the call goes on") {
+                calls.typeInChat()
+            }
+            Spacer(minLength: 4)
+            CallSolidButton(systemImage: "phone.down.fill", label: session.callId == nil ? "Cancel" : "End", fill: CallStyle.end, spoken: "End call") {
+                calls.end()
+            }
+        }
+        .frame(maxWidth: 400)
+        .padding(.horizontal, 12)
+        .animation(.easeOut(duration: 0.16), value: session.muted)
+        .animation(.easeOut(duration: 0.16), value: calls.speaker)
+    }
+
+    private var level: () -> Double {
+        let calls = self.calls
+        let source: CallLevelSource = phase.levelSource
+        return {
+            switch source {
+            case .playback: return calls.playbackLevel
+            case .microphone: return calls.micLevel
+            case .silent: return 0
+            }
+        }
     }
 }
 
-struct CallMicProblemCard: View {
+struct CallCaptionsView: View {
+    let captions: CallCaptions
+    var status: String? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let latest = captions.latest {
+                ViewThatFits(in: .vertical) {
+                    full(latest)
+                    line(latest, prominent: true)
+                }
+            } else if let hint = status ?? captions.hint {
+                Text(hint)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.text2)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .animation(.smooth(duration: 0.26), value: captions)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(captions.latest == nil ? (status ?? captions.hint ?? "") : captions.accessibility)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func full(_ latest: CallCaption) -> some View {
+        VStack(spacing: 10) {
+            if let previous = captions.previous {
+                line(previous, prominent: false)
+            }
+            line(latest, prominent: true)
+        }
+    }
+
+    private func line(_ caption: CallCaption, prominent: Bool) -> some View {
+        VStack(spacing: 3) {
+            Text(caption.who)
+                .font(prominent ? Font.caption.weight(.bold) : Font.caption2.weight(.bold))
+                .tracking(0.7)
+                .textCase(.uppercase)
+                .foregroundStyle(Palette.text2)
+            Text(caption.text)
+                .font(prominent ? Font.body : Font.footnote)
+                .foregroundStyle(prominent ? Palette.text : Palette.text2)
+                .opacity(caption.heard ? 1 : 0.7)
+                .multilineTextAlignment(.center)
+                .lineLimit(prominent ? 3 : 2)
+                .truncationMode(caption.mine ? .head : .tail)
+        }
+        .frame(maxWidth: .infinity)
+        .id("\(caption.who)|\(caption.text)")
+        .transition(.opacity.combined(with: .offset(y: 6)))
+    }
+}
+
+struct CallProblemCard: View {
     let problem: MicProblem
     let agentName: String
     @Environment(CrewModel.self) private var model
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: "mic.slash")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(CallStyle.alertText)
+            Image(systemName: problem == .interrupted ? "speaker.slash.fill" : "mic.slash.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Palette.urgent)
                 .frame(width: 44, height: 44)
-                .background(CallStyle.alert.opacity(0.16), in: Circle())
-                .padding(.bottom, 6)
+                .background(Palette.urgentSoft, in: Circle())
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
             Text(problem.title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
+                .font(.headline)
+                .foregroundStyle(Palette.text)
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             Text(problem.body(agentName: agentName))
                 .font(.subheadline)
-                .foregroundStyle(Color.white.opacity(0.6))
+                .foregroundStyle(Palette.text2)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 10) {
-                if problem.opensSettings {
-                    Button("Open Settings") {
-                        MicPermission.openSettings()
-                    }
-                    .buttonStyle(CallPillButtonStyle(filled: true))
-                    Button("Try again") {
-                        model.calls.retryMic()
-                    }
-                    .buttonStyle(CallPillButtonStyle(filled: false))
-                } else {
-                    Button {
-                        model.calls.retryMic()
-                    } label: {
-                        Label("Try again", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(CallPillButtonStyle(filled: true))
-                    Button("Type in chat") {
-                        model.calls.typeInChat()
-                    }
-                    .buttonStyle(CallPillButtonStyle(filled: false))
-                }
-            }
-            .padding(.top, 12)
+                .fixedSize(horizontal: false, vertical: true)
+            actions
+                .padding(.top, 10)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 24)
-        .padding(.bottom, 20)
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .background(CallStyle.card, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.separator, lineWidth: 0.5))
+        .shadow(color: Palette.glassShadow, radius: 14, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        let calls = model.calls
+        if problem.opensSettings {
+            HStack(spacing: 10) {
+                Button("Try again") {
+                    calls.retryMic()
+                }
+                .buttonStyle(CallCardButtonStyle(prominent: false))
+                Button("Open Settings") {
+                    MicPermission.openSettings()
+                }
+                .buttonStyle(CallCardButtonStyle(prominent: true))
+            }
+        } else {
+            HStack(spacing: 10) {
+                Button("Type in chat") {
+                    calls.typeInChat()
+                }
+                .buttonStyle(CallCardButtonStyle(prominent: false))
+                Button {
+                    calls.retryMic()
+                } label: {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(CallCardButtonStyle(prominent: true))
+            }
+        }
     }
 }
 
-struct CallPillButtonStyle: ButtonStyle {
-    let filled: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(filled ? Color.hex(0x18181B) : Color.white)
-            .padding(.horizontal, 16)
-            .frame(height: 36)
-            .background(filled ? Color.white : CallStyle.glass, in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-    }
-}
-
-struct CallOfflineBanner: View {
+struct CallOfflineNotice: View {
     let queued: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color.hex(0xF5A524))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Palette.wait)
+                .accessibilityHidden(true)
             Text(queued > 0 ? "Connection lost, reconnecting. What you say will be sent when it’s back (phrases: \(queued))." : "Connection lost, reconnecting.")
                 .font(.footnote)
-                .foregroundStyle(CallStyle.thinking)
+                .foregroundStyle(Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.hex(0xF5A524, 0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.hex(0xF5A524, 0.28), lineWidth: 1))
+        .background(Palette.waitSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
-struct CallOtherRingBanner: View {
+struct CallOtherRingCard: View {
     let call: CallView
     let name: String
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
                 AgentAvatar(agentId: call.agentId, name: name, size: AvatarSize.header)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(name) is calling")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    if let reason = call.reason, !reason.isEmpty {
-                        Text(reason)
-                            .font(.footnote)
-                            .foregroundStyle(Color.white.opacity(0.6))
-                            .lineLimit(2)
-                    }
+                        .foregroundStyle(Palette.text)
+                    Text(CallReason.of(call))
+                        .font(.footnote)
+                        .foregroundStyle(Palette.text2)
+                        .lineLimit(2)
                 }
             }
+            .accessibilityElement(children: .combine)
             HStack(spacing: 10) {
-                Button("End and answer") {
-                    model.calls.endAndAnswer(call)
-                }
-                .buttonStyle(CallPillButtonStyle(filled: true))
                 Button("Decline") {
+                    CallHaptics.end()
                     model.calls.decline(call)
                 }
-                .buttonStyle(CallPillButtonStyle(filled: false))
+                .buttonStyle(CallCardButtonStyle(prominent: false))
+                Button("End and answer") {
+                    CallHaptics.accept()
+                    model.calls.endAndAnswer(call)
+                }
+                .buttonStyle(CallCardButtonStyle(prominent: true))
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .background(CallStyle.card, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).strokeBorder(Palette.separator, lineWidth: 0.5))
+        .shadow(color: Palette.glassShadow, radius: 12, x: 0, y: 6)
+        .accessibilityElement(children: .contain)
     }
 }
