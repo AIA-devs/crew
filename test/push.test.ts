@@ -23,7 +23,7 @@ import {
 } from "../server/push/policy.ts";
 import type { Message } from "../server/store.ts";
 import type { CallView } from "../server/voice/call.ts";
-import { Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from "./helpers.ts";
+import { boot, Clock, fixture, makeApp, type TestApp, tempDir, waitFor } from "./helpers.ts";
 
 type Seen = { path: string; headers: Record<string, string>; body: any };
 
@@ -142,6 +142,17 @@ describe("push policy (pure)", () => {
     assert.equal(messageAlert(msg({ role: "andrei", body: { text: "hi", via: "text" } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ role: "system", kind: "notice", body: { text: "Context refreshed" } }), "Alpha"), null);
     assert.equal(messageAlert(msg({ kind: "call", body: { callId: "c1", status: "ringing" } }), "Alpha"), null);
+  });
+
+  test("a pending secret card alerts without a category, naming the sub-agent that asks; an answered one does not", () => {
+    const own = messageAlert(msg({ id: 12, kind: "secret", body: { requestId: "r", label: "APNs key", status: "pending", from: { kind: "agent" }, text: "Needs a secret: APNs key." } }), "Alpha");
+    assert.ok(own && own.type === "alert");
+    assert.equal(own.purpose, "secret");
+    assert.equal(own.suppressible, true);
+    assert.deepEqual(own.payload, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha" }, agentId: "alpha", messageId: 12 });
+    const sub = messageAlert(msg({ id: 13, kind: "secret", body: { requestId: "r", label: "ASC key", status: "pending", from: { kind: "sub-agent", title: "iOS build" } } }), "Alpha");
+    assert.equal(sub?.type === "alert" ? sub.payload.aps.alert.body : null, "“iOS build” needs a secret: ASC key");
+    assert.equal(messageAlert(msg({ kind: "secret", body: { requestId: "r", label: "APNs key", status: "saved", from: { kind: "agent" } } }), "Alpha"), null);
   });
 
   test("frames: only new messages alert; a ring makes one VoIP push; a missed outgoing call alerts and is not suppressible", () => {
@@ -448,6 +459,21 @@ describe("push to the iPhone app", () => {
       questionId: question.body.questionId,
     });
     app.actions.closeQuestion("alpha", question.body.questionId, "done");
+    await pause(400);
+    assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
+  });
+
+  test("a secret request alerts the iPhone once with the badge counting the card once; its answer does not alert", async () => {
+    const { app, apns } = await start();
+    register(app, "phone", { apnsToken: APNS });
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nподключи пуши", "andrei-text");
+    app.fake.requestSecret(alpha, { label: "APNs key" });
+    await app.supervisor.poll();
+    await waitFor(() => apns.seen.find((s) => s.body.aps.alert));
+    const card = app.store.recentMessages("alpha", 20).find((m) => m.kind === "secret")!;
+    assert.deepEqual(apns.seen.find((s) => s.body.aps.alert)!.body, { aps: { alert: { title: "Alpha", body: "Needs a secret: APNs key" }, sound: "default", "thread-id": "alpha", badge: 1 }, agentId: "alpha", messageId: card.id });
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "decline" }), { ok: true });
     await pause(400);
     assert.equal(apns.seen.filter((s) => s.body.aps.alert).length, 1);
   });

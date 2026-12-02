@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, StartInput, StartResult, T3, T3Health, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
-import { isTerminal, T3ReadError, threadLink } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, StartInput, StartResult, T3, T3Health, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread } from "./types.ts";
+import { isTerminal, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: "reasoning" | "assistant"; text: string; at: string };
+type FakePrompt = T3Prompt & { waiting: boolean };
+export type FakeSecretAnswer = { threadId: string; id: string; type: "save" | "decline"; secret?: string };
 
 export type FakeCall = { kind: "start"; input: StartInput } | { kind: "send"; threadId: string; message: string };
 
@@ -15,6 +17,10 @@ export class FakeT3 implements T3 {
   readonly messageList = new Map<string, T3Message[]>();
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
+  readonly prompts: FakePrompt[] = [];
+  readonly secretAnswers: FakeSecretAnswer[] = [];
+  failNextSecretAnswer: string | null = null;
+  secretAnswerGate: Promise<void> | null = null;
   readonly tokens = new Map<string, { used: number; max: number }>();
   readonly firstTokens = new Map<string, number>();
   readonly cacheExpiry = new Map<string, string | null>();
@@ -53,7 +59,7 @@ export class FakeT3 implements T3 {
   }
 
   private threadView(thread: FakeThread): T3Thread {
-    const { projectRoot: _root, launchedBy: _launcher, parentThreadId: _parent, ...view } = thread;
+    const { projectRoot: _root, launchedBy: _launcher, ...view } = thread;
     return { ...view };
   }
 
@@ -169,6 +175,34 @@ export class FakeT3 implements T3 {
   pendingRequests(threadId: string): T3Request[] {
     this.readCheck();
     return this.requests.filter((r) => r.threadId === threadId && r.status === "pending").map((r) => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, payload: r.payload }));
+  }
+
+  waitingPrompts(): T3Prompt[] {
+    this.readCheck();
+    return this.prompts.filter((p) => p.waiting).map(({ waiting: _waiting, ...prompt }) => ({ ...prompt, payload: { ...prompt.payload } }));
+  }
+
+  secretRequest(threadId: string, id: string): T3Secret | null {
+    this.readCheck();
+    const prompt = this.prompts.find((p) => p.id === id && p.threadId === threadId && p.type === "secret_request");
+    return prompt ? toSecret(prompt.id, prompt.threadId, prompt.runId, { ...prompt.payload, startedAt: prompt.startedAt }) : null;
+  }
+
+  async answerSecret(threadId: string, id: string, answer: SecretAnswer): Promise<void> {
+    if (this.secretAnswerGate) await this.secretAnswerGate;
+    if (this.failNextSecretAnswer) {
+      const message = this.failNextSecretAnswer;
+      this.failNextSecretAnswer = null;
+      throw new Error(message);
+    }
+    const prompt = this.prompts.find((p) => p.id === id && p.threadId === threadId && p.type === "secret_request");
+    if (!prompt) throw new Error("secrets.answerRequest: This secret request no longer exists.");
+    if (prompt.payload.secretStatus !== "pending") throw new Error("secrets.answerRequest: This secret request was already answered.");
+    const run = (this.runList.get(threadId) ?? []).find((r) => r.runId === prompt.runId);
+    if (!run || isTerminal(run.status)) throw new Error("secrets.answerRequest: The agent that asked has stopped, so this secret can't be used.");
+    this.secretAnswers.push(answer.type === "save" ? { threadId, id, type: "save", secret: answer.secret } : { threadId, id, type: "decline" });
+    prompt.payload.secretStatus = answer.type === "save" ? "saved" : "declined";
+    prompt.waiting = false;
   }
 
   projectIdForRoot(root: string): string | null {
@@ -426,6 +460,24 @@ export class FakeT3 implements T3 {
     const id = `runtime-request:fake:${randomUUID()}`;
     this.requests.push({ id, threadId, kind, createdAt: this.iso(), payload, status: "pending" });
     return id;
+  }
+
+  addPrompt(threadId: string, type: PromptType, payload: Record<string, unknown>, opts: { requestId?: string | null } = {}): string {
+    const run = this.activeRun(threadId) ?? (this.runList.get(threadId) ?? []).at(-1) ?? null;
+    const id = `turn-item:fake:${type}:${randomUUID()}`;
+    this.prompts.push({ id, threadId, runId: run?.runId ?? null, type, startedAt: this.iso(), requestId: opts.requestId ?? null, payload: { ...payload }, waiting: true });
+    return id;
+  }
+
+  requestSecret(threadId: string, input: { label: string; reason?: string; url?: string; placeholder?: string; delivery?: "file" }): string {
+    return this.addPrompt(threadId, "secret_request", { reason: "", ...input, secretStatus: "pending" });
+  }
+
+  endPrompt(id: string, secretStatus: SecretStatus = "cancelled"): void {
+    const prompt = this.prompts.find((p) => p.id === id);
+    if (!prompt) return;
+    prompt.waiting = false;
+    if (prompt.type === "secret_request") prompt.payload.secretStatus = secretStatus;
   }
 
   resolveRequest(id: string): void {

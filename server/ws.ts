@@ -6,7 +6,8 @@ import type { Chat } from "./chat.ts";
 import { ACKED_FRAMES, CallSockets, Liveness, movedFrame, PING_FRAME } from "./delivery.ts";
 import { errorText } from "./errors.ts";
 import { parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
-import { humanError } from "./texts.ts";
+import type { SecretAnswerInput, SecretResult } from "./prompts.ts";
+import { humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
 import type { VoiceView } from "./voice/voices.ts";
@@ -98,6 +99,7 @@ export type WsDeps = {
   setSpeechRate?(rate: unknown): void;
   setVoice?(agentId: string, voiceId: string): void;
   deviceRegistered?(device: DeviceRow): void;
+  answerSecret?(input: SecretAnswerInput): Promise<SecretResult>;
   now?(): number;
   pingMs?: number;
   deadMs?: number;
@@ -247,6 +249,25 @@ export class WsServer {
     }
   }
 
+  private async secretAnswer(socket: WebSocket, frame: Frame, agentId: string): Promise<void> {
+    const nonce = str(frame.nonce).slice(0, 100);
+    const messageId = typeof frame.messageId === "number" && Number.isInteger(frame.messageId) ? frame.messageId : null;
+    const answer = frame.answer === "save" || frame.answer === "decline" ? frame.answer : null;
+    let result: SecretResult;
+    if (!this.deps.answerSecret || messageId === null || answer === null) {
+      this.deps.log("ws-rejected", this.deps.agentIds().includes(agentId) ? agentId : null, { frame: "secret.answer", error: "bad secret frame" });
+      result = { ok: false, error: TEXT.secretNotFound };
+    } else {
+      try {
+        result = await this.deps.answerSecret({ agentId, messageId, answer, secret: frame.secret });
+      } catch (error) {
+        this.deps.log("ws-error", this.deps.agentIds().includes(agentId) ? agentId : null, { frame: "secret.answer", error: errorText(error) });
+        result = { ok: false, error: TEXT.actionFailed };
+      }
+    }
+    this.sendJson(socket, { t: "secret.result", nonce, messageId, ...result });
+  }
+
   private async handle(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
     const actions = this.deps.actions;
     const agentId = str(frame.agentId);
@@ -277,6 +298,9 @@ export class WsServer {
       }
       case "agent.voice":
         this.deps.setVoice?.(agentId, str(frame.voiceId));
+        return;
+      case "secret.answer":
+        await this.secretAnswer(socket, frame, agentId);
         return;
       case "settings.speechRate":
         this.deps.setSpeechRate?.(frame.rate);

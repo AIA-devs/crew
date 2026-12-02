@@ -71,6 +71,149 @@ describe("attention", () => {
     assert.equal(app.supervisor.agentView("alpha").status, "idle");
   });
 
+  test("a super agent's T3 secret request becomes a secure card instead of endless typing, and the answer goes to T3 and nowhere else", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nподключи пуши", "andrei-text");
+    await app.supervisor.poll();
+    assert.equal(app.supervisor.agentView("alpha").status, "working");
+    const requestId = app.fake.requestSecret(alpha, { label: "APNs key", reason: "Для пушей на iPhone.", url: "https://developer.apple.com/account", placeholder: "-----BEGIN PRIVATE KEY----- ...", delivery: "file" });
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const cards = app.store.recentMessages("alpha", 50).filter((m) => m.kind === "secret");
+    assert.equal(cards.length, 1, "one card per request");
+    const card = cards[0]!;
+    assert.equal(card.role, "agent");
+    assert.deepEqual(card.body, {
+      requestId,
+      threadId: alpha,
+      label: "APNs key",
+      reason: "Для пушей на iPhone.",
+      url: "https://developer.apple.com/account",
+      placeholder: "-----BEGIN PRIVATE KEY----- ...",
+      delivery: "file",
+      status: "pending",
+      from: { kind: "agent" },
+      link: app.fake.link(alpha),
+      text: "Needs a secret: APNs key. Enter it in Crew on the Mac, or in T3.",
+    });
+    let view = app.supervisor.agentView("alpha");
+    assert.equal(view.status, "waiting-for-you");
+    assert.equal(view.attention, 1);
+
+    const value = "test-secret-123-a1b2c3";
+    assert.deepEqual(await app.prompts.answer({ agentId: "beta", messageId: card.id, answer: "save", secret: value }), { ok: false, error: TEXT.secretNotFound });
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: "  \n " }), { ok: false, error: TEXT.secretEmpty });
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: "x".repeat(65_537) }), { ok: false, error: TEXT.secretTooLong });
+    assert.deepEqual(app.fake.secretAnswers, []);
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: `  ${value}\n` }), { ok: true });
+    assert.deepEqual(app.fake.secretAnswers, [{ threadId: alpha, id: requestId, type: "save", secret: value }]);
+    const saved = app.store.message(card.id)!;
+    assert.equal(saved.body.status, "saved");
+    assert.equal(saved.body.answeredAt, app.clock.now().toISOString());
+    assert.equal(saved.body.text, "Secret “APNs key”: saved securely.");
+    view = app.supervisor.agentView("alpha");
+    assert.equal(view.attention, 0);
+    assert.equal(view.status, "working");
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: value }), { ok: false, error: "This secret request was already answered." });
+    await app.supervisor.poll();
+    assert.equal(app.store.message(card.id)!.body.status, "saved");
+    assert.ok(app.store.events("secret-answered").some((e) => (e.detail as { ok?: boolean }).ok === true));
+
+    const dump: string[] = [];
+    const db = app.store.db;
+    for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]) dump.push(JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()));
+    assert.ok(dump.join("\n").length > 1000);
+    assert.equal(dump.join("\n").includes(value), false, "the secret is nowhere in Crew's database");
+  });
+
+  test("a secret request that T3 ends closes its card; a refused answer gives T3's reason; decline is passed on", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.agents.sendToAgent("alpha", "[Andrei · text]\nключ", "andrei-text");
+    const first = app.fake.requestSecret(alpha, { label: "Recraft API key" });
+    await app.supervisor.poll();
+    app.fake.endPrompt(first, "cancelled");
+    await app.supervisor.poll();
+    const ended = app.store.recentMessages("alpha", 50).find((m) => m.kind === "secret" && m.body.requestId === first)!;
+    assert.equal(ended.body.status, "cancelled");
+    assert.equal(ended.body.text, "Secret “Recraft API key”: request ended.");
+    assert.equal(ended.body.answeredAt, undefined);
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: ended.id, answer: "save", secret: "test-secret" }), { ok: false, error: "This secret request has ended." });
+
+    const second = app.fake.requestSecret(alpha, { label: "Anthropic API key" });
+    await app.supervisor.poll();
+    const card = app.store.recentMessages("alpha", 50).find((m) => m.kind === "secret" && m.body.requestId === second)!;
+    app.fake.failNextSecretAnswer = "secrets.answerRequest: T3 could not store the secret.";
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "save", secret: "test-secret" }), { ok: false, error: "T3 could not store the secret." });
+    assert.equal(app.store.message(card.id)!.body.status, "pending");
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: card.id, answer: "decline" }), { ok: true });
+    assert.deepEqual(app.fake.secretAnswers, [{ threadId: alpha, id: second, type: "decline" }]);
+    assert.equal(app.store.message(card.id)!.body.status, "declined");
+    assert.equal(app.supervisor.agentView("alpha").attention, 0);
+
+    const third = app.fake.requestSecret(alpha, { label: "Late key" });
+    await app.supervisor.poll();
+    const late = app.store.recentMessages("alpha", 50).find((m) => m.kind === "secret" && m.body.requestId === third)!;
+    app.fake.reply(alpha, "готово");
+    assert.deepEqual(await app.prompts.answer({ agentId: "alpha", messageId: late.id, answer: "save", secret: "test-secret" }), { ok: false, error: "The agent that asked has stopped, so this secret can't be used." });
+  });
+
+  test("secret requests and other T3 prompts of sub-agents, linked threads and their child threads reach the super agent's chat; other threads stay in T3", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const sub = app.fake.createThread({ title: "iOS build" });
+    const child = app.fake.createThread({ title: "Child of iOS build", parentThreadId: sub });
+    const lead = app.fake.createThread({ title: "vw-311 · Lead", launchedBy: "orchestrator" });
+    const stranger = app.fake.createThread({ title: "Andrei's own thread" });
+    for (const thread of [sub, child, lead, stranger]) await app.fake.send(thread, "brief");
+    app.store.addSub({ thread_id: sub, agent_id: "alpha", title: "iOS build", project_root: "/p", branch: null, link: app.fake.link(sub), model: "claude-opus-5-5", state: "active" });
+    app.store.addSub({ thread_id: lead, agent_id: "alpha", title: "vw-311 · Lead", project_root: "/p", branch: null, link: app.fake.link(lead), model: "claude-opus-5-5", state: "active", linked: 1 });
+    const childSecret = app.fake.requestSecret(child, { label: "ASC key", delivery: "file" });
+    const leadSecret = app.fake.requestSecret(lead, { label: "Slack token" });
+    app.fake.requestSecret(stranger, { label: "Not ours" });
+    app.fake.addPrompt(sub, "approval_request", { requestKind: "command", prompt: "rm -rf build\n&& npm ci" }, { requestId: "rq-approve" });
+    app.fake.addPrompt(child, "user_input_request", { questions: [{ id: "q", header: "Цвет", question: "Какой цвет кнопки?", options: [] }] }, { requestId: "rq-question" });
+    const link = app.fake.addPrompt(lead, "link_request", { label: "MacBook", reason: "iOS build", linkStatus: "pending" });
+    const ownRuntime = app.fake.addRequest(alpha, "command", { command: "git push" });
+    app.fake.addPrompt(alpha, "approval_request", { requestKind: "command", prompt: "git push" }, { requestId: ownRuntime });
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+
+    const messages = app.store.recentMessages("alpha", 50);
+    const cards = messages.filter((m) => m.kind === "secret").map((m) => [m.body.requestId, m.body.threadId, m.body.from, m.body.link]);
+    assert.deepEqual(cards, [
+      [childSecret, child, { kind: "sub-agent", title: "iOS build" }, app.fake.link(child)],
+      [leadSecret, lead, { kind: "linked", title: "vw-311 · Lead" }, app.fake.link(lead)],
+    ]);
+    assert.equal(app.store.recentMessages("beta", 50).filter((m) => m.kind === "secret").length, 0);
+    const notices = messages.filter((m) => m.kind === "notice" && m.body.t3Request).map((m) => m.body);
+    assert.deepEqual(notices, [
+      { text: "Alpha is waiting in T3: a command to approve", t3Request: { kind: "command", link: app.fake.link(alpha) } },
+      { text: "Sub-agent “iOS build” is waiting in T3: a command to approve: rm -rf build && npm ci", t3Request: { kind: "command", link: app.fake.link(sub), requestId: "rq-approve" } },
+      { text: "Sub-agent “iOS build” is waiting in T3: a question: Какой цвет кнопки?", t3Request: { kind: "user_input", link: app.fake.link(child), requestId: "rq-question" } },
+      { text: "Linked thread “vw-311 · Lead” is waiting in T3: to link another machine: MacBook", t3Request: { kind: "link", link: app.fake.link(lead), requestId: link } },
+    ]);
+    let view = app.supervisor.agentView("alpha");
+    assert.equal(view.status, "waiting-for-you");
+    assert.equal(view.attention, 2 + 3 + 1);
+    assert.deepEqual(
+      view.subagents.map((s) => [s.title, s.waiting]),
+      [
+        ["iOS build", "secret"],
+        ["vw-311 · Lead", "secret"],
+      ],
+    );
+
+    for (const prompt of app.fake.prompts) app.fake.endPrompt(prompt.id, "cancelled");
+    app.fake.resolveRequest(ownRuntime);
+    await app.supervisor.poll();
+    view = app.supervisor.agentView("alpha");
+    assert.equal(view.attention, 0);
+    assert.deepEqual(view.subagents.map((s) => s.waiting), [undefined, undefined]);
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "secret" && m.body.status === "pending").length, 0);
+  });
+
   test("attention adds open cards, a ringing call and unseen missed calls", async () => {
     app = makeApp();
     await boot(app);

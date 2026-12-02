@@ -16,6 +16,18 @@ type Session = { id: string; token: string; expiresAt: number };
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
 const SEND_TIMEOUT_MS = 3_000;
+const SECRET_TIMEOUT_MS = 10_000;
+const COMMAND_TAG = "orchestration.dispatchCommand";
+const SECRET_TAG = "secrets.answerRequest";
+
+export const SECRET_FAILURES: Record<string, string> = {
+  load_failed: "T3 could not load the secret request.",
+  not_found: "This secret request no longer exists.",
+  already_answered: "This secret request was already answered.",
+  agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
+  store_failed: "T3 could not store the secret.",
+  record_failed: "T3 saved the secret but could not update the request.",
+};
 
 export class T3Organizer {
   private readonly cli: T3Cli;
@@ -28,12 +40,14 @@ export class T3Organizer {
   lastErrorAt = 0;
   private issuing: Promise<string> | null = null;
   private readonly sendTimeoutMs: number;
+  private readonly secretTimeoutMs: number;
 
-  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; sendTimeoutMs?: number; now?: () => number }) {
+  constructor(opts: { cli: T3Cli; runtimeFile: string; timeoutMs?: number; sendTimeoutMs?: number; secretTimeoutMs?: number; now?: () => number }) {
     this.cli = opts.cli;
     this.runtimeFile = opts.runtimeFile;
     this.timeoutMs = opts.timeoutMs ?? 15_000;
     this.sendTimeoutMs = opts.sendTimeoutMs ?? Math.min(SEND_TIMEOUT_MS, this.timeoutMs);
+    this.secretTimeoutMs = opts.secretTimeoutMs ?? Math.min(SECRET_TIMEOUT_MS, this.timeoutMs);
     this.now = opts.now ?? Date.now;
   }
 
@@ -95,6 +109,10 @@ export class T3Organizer {
     return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
   }
 
+  answerSecret(threadId: string, turnItemId: string, answer: { type: "save"; secret: string } | { type: "decline" }): Promise<void> {
+    return this.call(SECRET_TAG, SECRET_TAG, { threadId, turnItemId, answer }, this.secretTimeoutMs);
+  }
+
   setModelSelection(threadId: string, modelSelection: Record<string, unknown>): Promise<void> {
     return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
   }
@@ -153,9 +171,13 @@ export class T3Organizer {
     throw new T3OrganizeError("T3 rejected Crew's session");
   }
 
-  private async dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs): Promise<void> {
+  private dispatch(command: Record<string, unknown>, limitMs = this.timeoutMs): Promise<void> {
+    return this.call(COMMAND_TAG, String(command.type), command, limitMs);
+  }
+
+  private async call(tag: string, label: string, payload: Record<string, unknown>, limitMs: number): Promise<void> {
     try {
-      await this.dispatchOnce(command, limitMs);
+      await this.callOnce(tag, label, payload, limitMs);
       this.lastError = null;
     } catch (error) {
       if (!(error instanceof T3RefusedError)) {
@@ -166,10 +188,10 @@ export class T3Organizer {
     }
   }
 
-  private async dispatchOnce(command: Record<string, unknown>, limitMs: number): Promise<void> {
+  private async callOnce(tag: string, label: string, payload: Record<string, unknown>, limitMs: number): Promise<void> {
     const started = this.now();
     const left = () => Math.max(1, limitMs - (this.now() - started));
-    const notSent = (detail: string) => new T3NotSentError(`${command.type}: ${detail}`);
+    const notSent = (detail: string) => new T3NotSentError(`${label}: ${detail}`);
     let ticket: string;
     let origin: string;
     try {
@@ -197,11 +219,11 @@ export class T3Organizer {
         if (error) reject(error);
         else resolve();
       };
-      const failure = (detail: string) => (sent ? new T3OrganizeError(`${command.type}: ${detail}`) : notSent(detail));
+      const failure = (detail: string) => (sent ? new T3OrganizeError(`${label}: ${detail}`) : notSent(detail));
       const timer = setTimeout(() => finish(failure(`T3 did not answer in ${(limitMs / 1000).toFixed(limitMs < 10_000 ? 1 : 0)} s`)), left());
       ws.on("open", () => {
         sent = true;
-        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: command, headers: [] }));
+        ws.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
       });
       ws.on("message", (data: WebSocket.RawData) => {
         let frame: any;
@@ -213,7 +235,7 @@ export class T3Organizer {
         for (const message of Array.isArray(frame) ? frame : [frame]) {
           if (message?._tag !== "Exit" || message.requestId !== "1") continue;
           if (message.exit?._tag === "Success") finish(null);
-          else finish(new T3RefusedError(`${command.type}: ${failureText(message.exit)}`));
+          else finish(new T3RefusedError(`${label}: ${tag === SECRET_TAG ? secretFailure(message.exit) : failureText(message.exit)}`));
         }
       });
       ws.on("unexpected-response", (_request: unknown, response: { statusCode?: number }) => finish(notSent(`T3 refused the WebSocket (HTTP ${response.statusCode})`)));
@@ -231,6 +253,16 @@ function withLimit<T>(work: Promise<T>, ms: number, error: () => Error): Promise
       timer = setTimeout(() => reject(error()), ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+function secretFailure(exit: any): string {
+  const causes = Array.isArray(exit?.cause) ? exit.cause : [exit?.cause];
+  for (const cause of causes) {
+    const error = cause?.error;
+    if (error?._tag === "SecretRequestError" && typeof error.reason === "string" && SECRET_FAILURES[error.reason]) return SECRET_FAILURES[error.reason]!;
+    if (error?._tag === "EnvironmentAuthorizationError") return "T3 did not allow Crew to answer it.";
+  }
+  return "T3 refused the answer.";
 }
 
 function failureText(exit: any): string {
