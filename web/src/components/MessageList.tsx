@@ -6,8 +6,9 @@ import { linkify, Markdown } from "../markdown.tsx";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
 import { setReply } from "../reply.ts";
 import { toast } from "../toast.ts";
-import type { AgentView, Attachment, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
+import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
+import { ActivityTag, activityOf } from "./Activity.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AlertIcon, ChevronDownIcon, FileIcon, MicIcon, PhoneIcon, PhoneInIcon, PhoneOutIcon, ReplyIcon, SparkleIcon } from "./icons.tsx";
 import { openImage } from "./Lightbox.tsx";
@@ -313,7 +314,7 @@ function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { it
   );
 }
 
-function Typing({ leaving }: { leaving: boolean }) {
+function Typing({ leaving, activity }: { leaving: boolean; activity: ActivityKind | null }) {
   return (
     <div className={cls("row row-agent typing-row", leaving && "is-leaving")} aria-hidden="true">
       <div className="typing">
@@ -321,6 +322,7 @@ function Typing({ leaving }: { leaving: boolean }) {
         <i />
         <i />
       </div>
+      <ActivityTag kind={activity} size="typing" />
     </div>
   );
 }
@@ -628,7 +630,7 @@ export function MessageList({
     }
   }
   for (const p of pending) items.push(<PendingBubble key={p.clientId} item={p} agentName={agent.name} online={online} onRetry={onRetry} onJump={jumpTo} enter={enter(`p${p.clientId}`)} />);
-  if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} />);
+  if (typingShown) items.push(<Typing key="typing" leaving={typingLeaving} activity={activityOf(agent)} />);
 
   return (
     <div className="messages-wrap">

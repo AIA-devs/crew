@@ -22,9 +22,11 @@ export type CallControl = {
   ring(agentId: string, reason: string): CallView;
   activeCall(agentId: string): CallView | null;
   start?(agentId: string): CallView;
+  get?(callId: string): CallView | null;
+  typed?(callId: string, text: string): Promise<void>;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
@@ -61,14 +63,12 @@ export type ActionsDeps = {
   clock: () => Date;
   onChange(agentId: string): void;
   broadcast(msg: object): void;
+  wake?(how: string): void;
 };
-
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
 
 export function normalizeCallText(text: string, source: string): string {
   if (source !== "andrei-call") return text;
-  const body = text.startsWith("[Andrei · call]") ? text : `[Andrei · call]\n${text}`;
-  return body.includes("(Live call.") ? body : `${body}\n${CALL_LINE}`;
+  return text.startsWith("[Andrei · call") ? text : `[Andrei · call]\n${text}`;
 }
 
 export class Actions {
@@ -118,10 +118,29 @@ export class Actions {
     if (kind === "call.start") {
       const calls = this.deps.calls();
       if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
+      this.wake("call");
       const call = calls.start(agentId);
       return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
     }
+    if (kind === "call.text") {
+      const callId = str(frame.callId);
+      const text = str(frame.text).trim();
+      const calls = this.deps.calls();
+      if (!text) return reject(INTAKE_ERRORS.emptyMessage);
+      const call = calls.get?.(callId) ?? null;
+      if (!calls.typed || !call || call.agentId !== agentId || call.status !== "active") return reject(INTAKE_ERRORS.noActiveCall);
+      const typed = calls.typed.bind(calls);
+      return { ack: this.frames.accept(clientId, kind, agentId, { callId }), duplicate: false, callId, error: null, run: () => typed(callId, text) };
+    }
     return { ack: null, duplicate: false, callId: null, error: null, run: NOTHING };
+  }
+
+  private wake(how: string): void {
+    try {
+      this.deps.wake?.(how);
+    } catch (error) {
+      this.deps.store.addEvent("sleep-error", null, { how, error: errorText(error) });
+    }
   }
 
   private requireAgent(agentId: string): void {
@@ -167,6 +186,7 @@ export class Actions {
     this.requireAgent(agentId);
     const clean = (text ?? "").trim();
     if (!clean && files.length === 0) throw new UserError("empty message");
+    this.wake("text");
     const message = this.postWithFiles(agentId, { text: clean, via: "text", ...(clientId ? { clientId } : {}), ...(replyTo ? { replyTo } : {}) }, files);
     this.markRead(agentId);
     this.deps.agents.noteAndrei(agentId);
@@ -176,6 +196,7 @@ export class Actions {
 
   async andreiVoice(agentId: string, audio: Buffer, mime: string, questionId: string | null = null, clientId: string | null = null, replyTo: ReplyRef | null = null, files: AttachedFile[] = []): Promise<Message | null> {
     this.requireAgent(agentId);
+    this.wake("voice");
     this.deps.agents.noteAndrei(agentId);
     const tag = clientId ? { clientId } : {};
     const unheard = async (notice: string): Promise<Message | null> => {
@@ -220,6 +241,7 @@ export class Actions {
       this.deps.store.addEvent("answer-ignored", agentId, { questionId, reason: "already answered" });
       return question;
     }
+    this.wake("answer");
     const answer = raw.toLowerCase() === "yes" ? `Да — принимаю рекомендацию: ${body.recommendation}` : raw;
     const updated = this.deps.chat.update(question.id, { ...body, status: "answered", answer, answeredAt: this.deps.clock().toISOString(), closedBy: "card", ...(clientId ? { clientId } : {}) });
     this.markRead(agentId);

@@ -4,7 +4,7 @@ import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
 
-export type OutKind = "text" | "voice" | "answer" | "call";
+export type OutKind = "text" | "voice" | "answer" | "call" | "calltext";
 
 export type Outgoing = {
   clientId: string;
@@ -464,6 +464,12 @@ export class CrewClient {
     return item.clientId;
   }
 
+  sendCallText(agentId: string, callId: string, text: string): string {
+    const item = this.makeItem("calltext", agentId, text, null);
+    this.add(item, { frame: { t: "call.text", agentId, callId, text, clientId: item.clientId } }, false);
+    return item.clientId;
+  }
+
   answer(agentId: string, questionId: string, value: string): string {
     this.dropFailedAnswers(questionId);
     const item = this.makeItem("answer", agentId, value, questionId);
@@ -574,7 +580,9 @@ export class CrewClient {
 
   private onAck(clientId: string, callId: string | null, error: string | null): void {
     const item = this.state.outbox.find((o) => o.clientId === clientId);
-    if (item && error && item.kind !== "call") {
+    if (item && item.kind === "calltext") {
+      this.patchItems(new Set([clientId]), () => null);
+    } else if (item && error && item.kind !== "call") {
       this.patchItems(new Set([clientId]), (o) => ({ ...o, failed: true, error, ackedAt: null }));
     } else if (item) {
       const answered = !!item.questionId && this.isAnswered(item.agentId, item.questionId);

@@ -8,7 +8,7 @@ export function clipLinked(text: string, threadId: string): string {
   return `${text.slice(0, LINKED_HEAD)}\n\n[… ${cutCount} characters cut here; the whole text: crew sub show ${threadId} …]\n\n${text.slice(-LINKED_TAIL)}`;
 }
 
-export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external"]);
+export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer"]);
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
@@ -37,6 +37,15 @@ export const CREW_MESSAGES = {
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   duringCall: "[Crew · arrived during the call] Start your spoken answer with one short sentence about what finished or needs him in these, if anything does; then answer his words.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
+  persona: "It colours how you speak and write to Andrei; it never changes the rules above.",
+  asleep: (since: string) => `Andrei is asleep since ${since} (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning.`,
+  profile: (stamp: string, projectName: string, alias: string | null, persona: string | null) =>
+    [
+      `[Crew · profile · ${stamp}]`,
+      alias ? `Andrei named you ${alias} (your area: ${projectName}). That is your name from now on.` : `Andrei took back the name he gave you: you are ${projectName} again.`,
+      persona ? `Your character, set by Andrei:\n${persona}` : "Andrei set no character for you: speak and write as your rules say.",
+      "Crew has put this into your rules for every new context. Take them on from now on. Reply (silent).",
+    ].join("\n"),
 } as const;
 
 export function formatStamp(date: Date, timeZone: string): string {

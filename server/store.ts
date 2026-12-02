@@ -28,9 +28,14 @@ export type AgentRow = {
   last_andrei_at: string | null;
   last_keepalive_at: string | null;
   voice_id: string | null;
+  alias: string | null;
+  persona: string | null;
+  pinned_at: string | null;
   created_at: string;
   updated_at: string;
 };
+
+export type AgendaRow = { id: number; agentId: string; text: string; task: string | null; createdAt: string; updatedAt: string; doneAt: string | null; doneBy: string | null };
 
 export type SubState = "active" | "queued" | "done" | "stopped";
 
@@ -133,6 +138,8 @@ CREATE TABLE IF NOT EXISTS devices(device_id TEXT PRIMARY KEY, platform TEXT, en
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, mime TEXT, size INTEGER, width INTEGER, height INTEGER, message_id INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
+CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
+CREATE INDEX IF NOT EXISTS agenda_agent_idx ON agenda(agent_id, done_at, id);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -155,6 +162,9 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "last_andrei_at", "ALTER TABLE agents ADD COLUMN last_andrei_at TEXT"],
   ["agents", "last_keepalive_at", "ALTER TABLE agents ADD COLUMN last_keepalive_at TEXT"],
   ["agents", "voice_id", "ALTER TABLE agents ADD COLUMN voice_id TEXT"],
+  ["agents", "alias", "ALTER TABLE agents ADD COLUMN alias TEXT"],
+  ["agents", "persona", "ALTER TABLE agents ADD COLUMN persona TEXT"],
+  ["agents", "pinned_at", "ALTER TABLE agents ADD COLUMN pinned_at TEXT"],
 ];
 
 function parse(json: unknown): any {
@@ -338,6 +348,13 @@ export class Store {
   lastMessageId(agentId: string): number {
     const row = this.db.prepare("SELECT MAX(id) AS id FROM messages WHERE agent_id = ?").get(agentId);
     return Number(row?.id ?? 0);
+  }
+
+  lastMessageAt(agentId: string): string | null {
+    const stmt = this.db.prepare("SELECT id, created_at FROM messages WHERE agent_id = ? AND role = ? ORDER BY id DESC LIMIT 1");
+    const rows = [stmt.get(agentId, "andrei"), stmt.get(agentId, "agent")].filter((row) => row !== undefined);
+    const newest = rows.sort((a, b) => Number(b!.id) - Number(a!.id))[0];
+    return newest ? String(newest.created_at) : null;
   }
 
   lastAndreiAt(agentId: string): string | null {
@@ -719,6 +736,57 @@ export class Store {
 
   deleteFile(id: string): void {
     this.db.prepare("DELETE FROM files WHERE id = ?").run(id);
+  }
+
+  private toAgenda(row: Record<string, unknown>): AgendaRow {
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      text: String(row.text ?? ""),
+      task: row.task == null ? null : String(row.task),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      doneAt: row.done_at == null ? null : String(row.done_at),
+      doneBy: row.done_by == null ? null : String(row.done_by),
+    };
+  }
+
+  agenda(agentId: string): AgendaRow[] {
+    return this.db
+      .prepare("SELECT * FROM agenda WHERE agent_id = ? AND done_at IS NULL ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toAgenda(row));
+  }
+
+  agendaItem(agentId: string, id: number): AgendaRow | null {
+    const row = this.db.prepare("SELECT * FROM agenda WHERE id = ? AND agent_id = ?").get(id, agentId);
+    return row ? this.toAgenda(row) : null;
+  }
+
+  addAgenda(agentId: string, text: string, task: string | null): { item: AgendaRow; updated: boolean } {
+    return this.tx(() => {
+      const now = this.now();
+      const open = task ? this.db.prepare("SELECT id FROM agenda WHERE agent_id = ? AND task = ? AND done_at IS NULL ORDER BY id LIMIT 1").get(agentId, task) : undefined;
+      if (open) {
+        this.db.prepare("UPDATE agenda SET text = ?, updated_at = ? WHERE id = ?").run(text, now, Number(open.id));
+        return { item: this.agendaItem(agentId, Number(open.id))!, updated: true };
+      }
+      const result = this.db.prepare("INSERT INTO agenda(agent_id, text, task, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(agentId, text, task, now, now);
+      return { item: this.agendaItem(agentId, Number(result.lastInsertRowid))!, updated: false };
+    });
+  }
+
+  doneAgenda(agentId: string, id: number, by: string): "done" | "already" | "unknown" {
+    const item = this.agendaItem(agentId, id);
+    if (!item) return "unknown";
+    if (item.doneAt) return "already";
+    this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
+    return "done";
+  }
+
+  dropOutbox(agentId: string, source: string): number {
+    const result = this.db.prepare("DELETE FROM outbox WHERE agent_id = ? AND source = ? AND attempts = 0").run(agentId, source);
+    return Number(result.changes);
   }
 
   heartbeat(): void {

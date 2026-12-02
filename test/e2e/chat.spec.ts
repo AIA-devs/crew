@@ -208,6 +208,52 @@ test("the typing indicator shows after his message even when a notice follows it
   await expect(page.locator(".typing-row")).toHaveCount(0);
 });
 
+const KINDS = [
+  ["thinking", "Thinking"],
+  ["agents", "Messaging sub-agents"],
+  ["web", "Searching the web"],
+  ["memory", "Checking notes"],
+  ["tools", "Running a command"]
+] as const;
+
+test("the typing row and the header say what the agent is doing, with a tag of its own for each kind", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await open(page, "#/recapp");
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "working" } });
+  await request.post("/__mock/message", { data: { agentId: "recapp", role: "andrei", kind: "text", body: { text: "Как дела с демо?", via: "text" } } });
+  const typing = page.locator(".typing-row");
+  const header = page.locator(".chat-head .chat-sub");
+  await expect(typing).toBeVisible();
+  await expect(typing.locator(".act-tag")).toHaveCount(0);
+  await expect(header).toContainText("working");
+  const tints = new Set<string>();
+  for (const [kind, label] of KINDS) {
+    await request.post("/__mock/agent", { data: { id: "recapp", activity: { kind, at: new Date().toISOString() } } });
+    const tag = typing.locator(`.act-tag[data-activity="${kind}"]`);
+    await expect(tag).toHaveText(label);
+    await expect(tag.locator("svg")).toHaveCount(1);
+    await expect(header.locator(`.act-tag[data-activity="${kind}"]`)).toHaveText(label);
+    await expect(header).not.toContainText("working");
+    await expect(typing.locator(".act-tag")).toHaveCount(1);
+    tints.add(await tag.evaluate((el) => getComputedStyle(el).backgroundColor));
+    if (kind === "web") await shot(page, "desktop-light-typing-web");
+  }
+  expect(tints.size).toBe(KINDS.length);
+  await request.post("/__mock/agent", { data: { id: "recapp", activity: null } });
+  await expect(typing.locator(".act-tag")).toHaveCount(0);
+  await expect(header.locator(".act-tag")).toHaveCount(0);
+  await expect(header).toContainText("working");
+  await expect(typing).toBeVisible();
+
+  await request.post("/__mock/agent", { data: { id: "recapp", activity: { kind: "web", at: new Date().toISOString() } } });
+  await request.post("/__mock/message", { data: { agentId: "recapp", role: "agent", kind: "text", body: { text: "Демо почти готово.", via: "text" } } });
+  await expect(typing).toHaveCount(0);
+  await expect(header.locator('.act-tag[data-activity="web"]')).toHaveText("Searching the web");
+  await request.post("/__mock/agent", { data: { id: "recapp", status: "idle", activity: null } });
+  await expect(header.locator(".act-tag")).toHaveCount(0);
+  await expect(header).toContainText("idle");
+});
+
 async function droppedPaste(page: Page, text: string, at: "focus" | "body"): Promise<void> {
   await page.evaluate(
     ({ text, at }) => {

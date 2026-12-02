@@ -41,6 +41,7 @@ describe("config", () => {
     assert.equal(cfg.watchdogMs, 1800000);
     assert.equal(cfg.agentsFile, join(repoRoot, "config/agents.json"));
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
+    assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
   });
 
   test("env overrides", () => {
@@ -54,6 +55,8 @@ describe("config", () => {
     const models = loadConfig({ CREW_TTS_MODEL: "eleven_flash_v2_5", CREW_TTS_FALLBACK_MODEL: "eleven_turbo_v2_5", CREW_VOICES: "/tmp/voices.json" });
     assert.deepEqual([models.ttsModel, models.ttsFallbackModel, models.voicesFile], ["eleven_flash_v2_5", "eleven_turbo_v2_5", "/tmp/voices.json"]);
     assert.deepEqual(["1.25", "1", "2", "0.5", "3", "fast", ""].map((value) => loadConfig({ CREW_SPEECH_RATE: value }).speechRate), [1.25, 1, 2, 1, 2, 1.5, 1.5]);
+    const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
+    assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
   });
 
   test("a speech rate from a page is a finite number, clamped to 1.0–2.0", () => {
@@ -130,6 +133,44 @@ describe("store", () => {
     assert.equal(reopened.setting("speechRate"), 1.8);
     reopened.close();
   });
+
+  test("agenda: one open item per task, removal by agent or Andrei, ids scoped to the agent; profile and pin columns; last message time", () => {
+    const clock = new Clock();
+    const store = new Store(join(dir, "agenda.sqlite"), clock.now);
+    store.ensureAgent("a", "A");
+    store.ensureAgent("b", "B");
+    assert.deepEqual([store.agent("a")!.alias, store.agent("a")!.persona, store.agent("a")!.pinned_at], [null, null, null]);
+    store.updateAgent("a", { alias: "Кеша", persona: "Шутит", pinned_at: clock.now().toISOString() });
+    assert.deepEqual([store.agent("a")!.alias, store.agent("a")!.persona], ["Кеша", "Шутит"]);
+    const first = store.addAgenda("a", "Оплата готова", "pay");
+    assert.equal(first.updated, false);
+    clock.advance(1000);
+    const again = store.addAgenda("a", "Оплата: два варианта", "pay");
+    assert.deepEqual([again.updated, again.item.id, again.item.text, again.item.createdAt === first.item.createdAt, again.item.updatedAt === clock.now().toISOString()], [true, first.item.id, "Оплата: два варианта", true, true]);
+    const loose = store.addAgenda("a", "Релиз", null);
+    const other = store.addAgenda("a", "Без задачи", null);
+    assert.notEqual(loose.item.id, other.item.id);
+    assert.deepEqual(store.agenda("a").map((item) => item.text), ["Оплата: два варианта", "Релиз", "Без задачи"]);
+    assert.equal(store.doneAgenda("b", first.item.id, "agent"), "unknown");
+    assert.equal(store.doneAgenda("a", first.item.id, "andrei"), "done");
+    assert.equal(store.doneAgenda("a", first.item.id, "agent"), "already");
+    assert.equal(store.agendaItem("a", first.item.id)!.doneBy, "andrei");
+    assert.equal(store.addAgenda("a", "Оплата снова", "pay").updated, false);
+    assert.deepEqual(store.agenda("a").map((item) => item.text), ["Релиз", "Без задачи", "Оплата снова"]);
+    assert.equal(store.lastMessageAt("a"), null);
+    store.addMessage("a", "andrei", "text", { text: "hi" });
+    const andreiAt = clock.now().toISOString();
+    clock.advance(1000);
+    store.addMessage("a", "system", "notice", { text: "n" });
+    assert.equal(store.lastMessageAt("a"), andreiAt);
+    store.addMessage("a", "agent", "call", { callId: "c1" });
+    assert.equal(store.lastMessageAt("a"), clock.now().toISOString());
+    store.enqueue("a", "old", "profile", null, {});
+    store.enqueue("a", "words", "andrei-text", null, {});
+    assert.equal(store.dropOutbox("a", "profile"), 1);
+    assert.deepEqual(store.outbox("a").map((item) => item.text), ["words"]);
+    store.close();
+  });
 });
 
 describe("fake T3 auto reply", () => {
@@ -142,5 +183,6 @@ describe("fake T3 auto reply", () => {
     assert.match(fakeReply("[Sub-agent t1 «T» · turn ended · completed]\nготово")!, /получено: \[Sub-agent t1/);
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
     assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
+    assert.equal(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\nа что дальше?"), "[[topic: general]]\nПонял: а что дальше?. Сейчас всё идёт по плану.");
   });
 });

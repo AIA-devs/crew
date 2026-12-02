@@ -3,9 +3,11 @@ import { addFiles } from "../attachments.ts";
 import type { ConnState, Outgoing } from "../client.ts";
 import { calls as callSessions, type Session } from "../callSession.ts";
 import { duration, parseTime } from "../time.ts";
-import type { AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
+import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util.ts";
+import { ActivityTag, activityOf } from "./Activity.tsx";
+import { agendaCount } from "./Agenda.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CallBar, markCallOrigin } from "./CallStage.tsx";
 import { Composer } from "./Composer.tsx";
@@ -22,14 +24,14 @@ export function callStart(session: Session, call: CallView | null): number {
   return call?.direction === "in" ? (parseTime(call.startedAt) ?? session.since) : session.since;
 }
 
-export function statusParts(agent: AgentView): string[] {
+export function statusParts(agent: AgentView, activityShown = false): string[] {
   const parts: string[] = [];
   const attention = attentionOf(agent);
   if (agent.openQuestions > 0) parts.push(count(agent.openQuestions, "question"));
   else if (attention > 0) parts.push("waiting for you");
   const subs = (agent.subagents ?? []).filter((s) => s.state === "active" || s.state === "queued").length;
   if (subs > 0) parts.push(count(subs, "sub-agent"));
-  if (parts.length === 0) parts.push(statusLabel(agent.status));
+  if (parts.length === 0 && !(activityShown && agent.status === "working")) parts.push(statusLabel(agent.status));
   return parts;
 }
 
@@ -45,6 +47,7 @@ export function ChatPane({
   session,
   sessionCall,
   sessionAgentName,
+  sessionActivity,
   phase,
   minimized,
   liveCall,
@@ -58,6 +61,7 @@ export function ChatPane({
   onInfo,
   onShowLeft,
   onToggleRight,
+  onShowAgenda,
   onSend,
   onVoice,
   onAnswer,
@@ -75,6 +79,7 @@ export function ChatPane({
   session: Session | null;
   sessionCall: CallView | null;
   sessionAgentName: string;
+  sessionActivity: ActivityKind | null;
   phase: Phase | undefined;
   minimized: boolean;
   liveCall: CallView | null;
@@ -88,6 +93,7 @@ export function ChatPane({
   onInfo: () => void;
   onShowLeft: () => void;
   onToggleRight: () => void;
+  onShowAgenda: () => void;
   onSend: (text: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
   onVoice: (data: ArrayBuffer, mime: string, replyTo: ReplyRef | null, attachments: Attachment[]) => void;
   onAnswer: (questionId: string, value: string) => void;
@@ -102,7 +108,10 @@ export function ChatPane({
   const inCall = !!session && session.agentId === agent.id;
   const dot = agentDot(agent, inCall);
   const strip = liveCall && liveCall.status === "active" && liveCall.id !== session?.callId ? liveCall : null;
-  const parts = statusParts(agent);
+  const activity = inCall ? null : activityOf(agent);
+  const parts = statusParts(agent, !!activity);
+  const agenda = agendaCount(agent);
+  const agendaText = `${agenda} to discuss`;
   const [stripShown, setStripShown] = useState(!!strip);
   useEffect(() => setStripShown(!!strip), [strip?.id]);
   const [dropping, setDropping] = useState(false);
@@ -142,10 +151,23 @@ export function ChatPane({
           <HeaderTimer since={callStart(session, sessionCall)} />
         </span>
       )}
-      <span className="chat-sub-text">
-        {inCall ? "· " : ""}
-        {parts.join(" · ")}
-      </span>
+      <ActivityTag kind={activity} />
+      {parts.length > 0 && (
+        <span className="chat-sub-text">
+          {inCall ? "· " : ""}
+          {parts.join(" · ")}
+        </span>
+      )}
+      {agenda > 0 && !narrow && (
+        <>
+          <span className="chat-sub-sep" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="chat-sub-agenda" onClick={onShowAgenda} title="Show the list to discuss">
+            {agendaText}
+          </button>
+        </>
+      )}
     </p>
   );
 
@@ -171,8 +193,13 @@ export function ChatPane({
             <button type="button" className="icon-btn accent call-btn" onClick={(e) => onCall(e.currentTarget)} disabled={!!session || !!liveCall} aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`}>
               <PhoneIcon size={22} strokeWidth={2} />
             </button>
-            <button type="button" className="avatar-btn" onClick={onInfo} aria-label={`About ${agent.name}`}>
+            <button type="button" className="avatar-btn" onClick={onInfo} aria-label={agenda > 0 ? `About ${agent.name}, ${agendaText}` : `About ${agent.name}`}>
               <Avatar id={agent.id} name={agent.name} size={36} />
+              {agenda > 0 && (
+                <span className="avatar-agenda" aria-hidden="true">
+                  {agenda}
+                </span>
+              )}
             </button>
           </div>
         </header>
@@ -208,6 +235,7 @@ export function ChatPane({
         agentName={sessionAgentName}
         call={sessionCall}
         phase={phase}
+        activity={sessionActivity}
         offline={conn !== "open"}
         onMaximize={onMaximize}
       />

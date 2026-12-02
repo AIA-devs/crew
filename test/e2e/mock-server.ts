@@ -670,6 +670,28 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       saveCall(c);
       return;
     }
+    case "call.text": {
+      const c = calls.get(callId);
+      const text = String(frame.text ?? "").trim();
+      const refuse = !c || c.status !== "active" || c.agentId !== agentId ? "The call has ended." : !text ? "The message is empty." : "";
+      if (refuse || !c) {
+        if (clientId) {
+          rejected.set(clientId, refuse || "The call has ended.");
+          ack(ws, clientId);
+        }
+        return;
+      }
+      if (clientId) ack(ws, clientId, c.id);
+      bind(c.id, ws);
+      c.transcript.push({ who: "andrei", text, at: new Date().toISOString() });
+      saveCall(c);
+      phase(c.id, "thinking");
+      if (!config.callReplies) return;
+      later(400, () => {
+        if (calls.get(c.id)?.status === "active") speak(c, `Понял: ${text}`);
+      });
+      return;
+    }
     case "call.utterance": {
       const c = calls.get(callId);
       if (!c || c.status !== "active" || !bytes) return;

@@ -8,6 +8,7 @@ import { toast, useToasts } from "../toast.ts";
 import type { Message } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, splitBanner, t3Link, truncate } from "../util.ts";
+import { activityOf } from "./Activity.tsx";
 import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
@@ -137,6 +138,7 @@ export function App() {
   const [scrollRequest, setScrollRequest] = useState(0);
   const [minimized, setMinimized] = useState(false);
   const [composerFocus, setComposerFocus] = useState(0);
+  const [agendaRequest, setAgendaRequest] = useState(0);
   const bump = () => setScrollRequest((n) => n + 1);
 
   const known = route.id !== null && state.agents.some((a) => a.id === route.id);
@@ -326,6 +328,7 @@ export function App() {
       session={session}
       sessionCall={sessionCall}
       sessionAgentName={sessionAgent?.name ?? session?.agentId ?? ""}
+      sessionActivity={activityOf(sessionAgent)}
       phase={session?.callId ? state.phases[session.callId] : undefined}
       minimized={!!session && minimized}
       liveCall={liveCall}
@@ -339,6 +342,14 @@ export function App() {
       onInfo={() => select(selected.id, true)}
       onShowLeft={() => setPrefs({ left: "open" })}
       onToggleRight={() => setPrefs({ right: prefRight === "open" ? "hidden" : "open" })}
+      onShowAgenda={() => {
+        if (narrow) {
+          select(selected.id, true);
+          return;
+        }
+        setPrefs({ right: "open" });
+        setAgendaRequest((n) => n + 1);
+      }}
       onSend={(text, replyTo, attachments) => {
         client.sendText(selected.id, text, replyTo, attachments);
         bump();
@@ -399,13 +410,14 @@ export function App() {
               onCall={(from) => startCall(selected.id, from)}
             />
           )}
-          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} onClose={() => setPrefs({ right: "hidden" })} />}
+          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} agendaRequest={agendaRequest} onClose={() => setPrefs({ right: "hidden" })} />}
         </div>
         <CallStage
           session={session}
           agentName={sessionAgent?.name ?? session?.agentId ?? ""}
           call={sessionCall}
           phase={session?.callId ? state.phases[session.callId] : undefined}
+          activity={activityOf(sessionAgent)}
           offline={state.conn !== "open"}
           voiceWarning={bannerParts.call.join(" ")}
           otherRing={otherRing}

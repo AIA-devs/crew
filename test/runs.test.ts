@@ -124,7 +124,7 @@ describe("run handling", () => {
     const first = app.fake.activeRun(alpha)!.runId;
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", null, { steer: true });
     assert.deepEqual(app.fake.steered.map((s) => s.into), [first]);
-    assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе\n/);
+    assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе$/);
     assert.equal(app.fake.activeRun(alpha)!.runId, first, "the running turn goes on with his new words");
     assert.equal(app.store.events("steer").length, 1);
     await app.supervisor.pollCalls();

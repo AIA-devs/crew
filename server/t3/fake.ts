@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Message, T3Request, T3Run, T3Thread } from "./types.ts";
+import type { LaunchedThread, ModelSelection, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Message, T3Request, T3Run, T3Thread, T3TurnItem } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
-type FakeItem = { threadId: string; runId: string | null; kind: "reasoning" | "assistant"; text: string; at: string };
+type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; toolName?: string | null; command?: string | null; path?: string | null };
 
 export type FakeCall = { kind: "start"; input: StartInput } | { kind: "send"; threadId: string; message: string };
 
@@ -126,6 +126,14 @@ export class FakeT3 implements T3 {
     const found = this.items.filter((item) => item.runId === runId && item.text.trim());
     const last = found[found.length - 1];
     return last ? { at: last.at, text: last.text } : null;
+  }
+
+  latestTurnItem(runId: string): T3TurnItem | null {
+    this.readCheck();
+    const last = this.items.filter((item) => item.runId === runId).at(-1);
+    if (!last) return null;
+    const type = last.kind === "assistant" ? "assistant_message" : last.kind;
+    return { type, status: "completed", at: last.at, toolName: last.toolName ?? null, command: last.command ?? null, path: last.path ?? null };
   }
 
   contextTokens(threadId: string): { used: number; max: number } | null {
@@ -427,6 +435,11 @@ export class FakeT3 implements T3 {
   think(threadId: string, text: string): void {
     const run = this.activeRun(threadId);
     this.items.push({ threadId, runId: run?.runId ?? null, kind: "reasoning", text, at: this.iso() });
+  }
+
+  work(threadId: string, item: { type: string; toolName?: string; command?: string; path?: string }): void {
+    const run = this.activeRun(threadId);
+    this.items.push({ threadId, runId: run?.runId ?? null, kind: item.type, text: "", at: this.iso(), toolName: item.toolName ?? null, command: item.command ?? null, path: item.path ?? null });
   }
 
   setTokens(threadId: string, used: number, max = 1_000_000): void {

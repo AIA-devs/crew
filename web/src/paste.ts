@@ -17,10 +17,12 @@ function textField(node: EventTarget | null): TextField | null {
   return null;
 }
 
-function composer(): HTMLTextAreaElement | null {
-  const el = document.querySelector<HTMLTextAreaElement>("textarea.composer-input");
-  if (!el || el.disabled || el.closest("[inert]") || el.getClientRects().length === 0) return null;
-  return el;
+function composer(): TextField | null {
+  for (const el of document.querySelectorAll<TextField>("textarea.composer-input, input.call-text-input")) {
+    if (el.disabled || el.closest("[inert]") || el.getClientRects().length === 0) continue;
+    return el;
+  }
+  return null;
 }
 
 function focusEnd(el: TextField): void {
