@@ -103,6 +103,56 @@ public enum BubbleWidth {
     }
 }
 
+public struct PhotoFrame: Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public enum PhotoLayout {
+    public static let floor: Double = 300
+    public static let maxHeight: Double = 340
+    public static let tileHeight: Double = 170
+    public static let gap: Double = 3
+
+    public static func bubbleWidth(content: Double, limit: Double) -> Double {
+        min(limit, max(floor, content))
+    }
+
+    public static func frames(count: Int, ratio: Double?, width: Double) -> [PhotoFrame] {
+        guard count > 0, width > 0 else { return [] }
+        if count == 1 {
+            let aspect: Double = max(ratio ?? 1, 0.01)
+            return [PhotoFrame(x: 0, y: 0, width: width, height: min(maxHeight, (width / aspect).rounded()))]
+        }
+        let side: Double = ((width - gap) / 2).rounded(.down)
+        let height: Double = min(side, tileHeight)
+        var frames: [PhotoFrame] = []
+        for index in 0..<count {
+            let row: Double = Double(index / 2)
+            let y: Double = row * (height + gap)
+            if index == count - 1 && count % 2 == 1 {
+                frames.append(PhotoFrame(x: 0, y: y, width: width, height: height))
+            } else {
+                frames.append(PhotoFrame(x: Double(index % 2) * (side + gap), y: y, width: side, height: height))
+            }
+        }
+        return frames
+    }
+
+    public static func height(count: Int, ratio: Double?, width: Double) -> Double {
+        frames(count: count, ratio: ratio, width: width).map { $0.y + $0.height }.max() ?? 0
+    }
+}
+
 public enum BubbleGrouping {
     public static func layout(_ items: [TimelineItem], breaks: Set<String> = []) -> [String: BubbleLayout] {
         let sides = items.map(\.bubbleSide)

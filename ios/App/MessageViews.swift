@@ -231,7 +231,7 @@ struct BubbleBody: View {
 
     var body: some View {
         let images: [Attachment] = model.images
-        BubbleStack(fill: fixedWidth != nil) {
+        BubbleStack(fill: fixedWidth != nil, photos: !images.isEmpty) {
             if let reply = model.reply {
                 QuoteBlock(reply: reply, agentName: agentName) {
                     onJump(reply.id)
@@ -271,9 +271,6 @@ struct BubbleBody: View {
     }
 
     private var fixedWidth: CGFloat? {
-        if !model.images.isEmpty && !model.hasText {
-            return BubbleImages.width(model.images) + 6
-        }
         if model.voice {
             return 262
         }
@@ -281,12 +278,9 @@ struct BubbleBody: View {
     }
 
     private func imageSection(_ images: [Attachment]) -> some View {
-        let scales: Bool = model.hasText && images.count == 1
-        return BubbleImageFit(natural: BubbleImages.natural(images), maxHeight: BubbleImages.maxHeight, scales: scales) {
-            BubbleImages(images: images, flexible: scales, onOpen: { index in
-                onOpenImages(images, index)
-            })
-        }
+        BubbleImages(images: images, onOpen: { index in
+            onOpenImages(images, index)
+        })
         .padding(3)
         .overlay(alignment: .bottomTrailing) {
             if metaOnImage {
@@ -298,6 +292,7 @@ struct BubbleBody: View {
                     .padding(.bottom, 9)
             }
         }
+        .layoutValue(key: BubbleFillsWidth.self, value: true)
     }
 
     @ViewBuilder
@@ -388,32 +383,13 @@ struct BubbleBody: View {
     }
 }
 
-struct BubbleImageFit: Layout {
-    let natural: CGSize
-    let maxHeight: CGFloat
-    let scales: Bool
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let width = proposal.width, width.isFinite, width > natural.width else { return natural }
-        return CGSize(width: width, height: content(width).height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let size: CGSize = content(bounds.width)
-        for subview in subviews {
-            subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(size))
-        }
-    }
-
-    private func content(_ width: CGFloat) -> CGSize {
-        guard scales, width > natural.width, natural.width > 0, natural.height > 0 else { return natural }
-        let scale: CGFloat = max(1, min(width / natural.width, maxHeight / natural.height))
-        return CGSize(width: (natural.width * scale).rounded(), height: (natural.height * scale).rounded())
-    }
+struct BubbleFillsWidth: LayoutValueKey {
+    static let defaultValue: Bool = false
 }
 
 struct BubbleStack: Layout {
     var fill: Bool = false
+    var photos: Bool = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width: CGFloat = contentWidth(proposal: proposal, subviews: subviews)
@@ -439,11 +415,13 @@ struct BubbleStack: Layout {
             return limit
         }
         var widest: CGFloat = 0
-        for subview in subviews {
+        for subview in subviews where !subview[BubbleFillsWidth.self] {
             let ideal: CGFloat = subview.sizeThatFits(.unspecified).width
             widest = max(widest, min(ideal, limit))
         }
-        return min(limit, widest.rounded(.up))
+        let content: CGFloat = min(limit, widest.rounded(.up))
+        guard photos else { return content }
+        return CGFloat(PhotoLayout.bubbleWidth(content: Double(content), limit: Double(limit)))
     }
 }
 

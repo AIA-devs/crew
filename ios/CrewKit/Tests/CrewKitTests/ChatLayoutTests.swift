@@ -167,6 +167,22 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(BubbleWidth.cap(chatWidth: 0, gutter: 16, sideInset: 64))
     }
 
+    func testPhotosFillTheBubbleWidthTheTextGives() {
+        XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 600), 300)
+        XCTAssertEqual(PhotoLayout.bubbleWidth(content: 900, limit: 600), 600)
+        XCTAssertEqual(PhotoLayout.bubbleWidth(content: 420, limit: 600), 420)
+        XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 250), 250)
+        XCTAssertEqual(PhotoLayout.frames(count: 1, ratio: 390.0 / 844.0, width: 450), [PhotoFrame(x: 0, y: 0, width: 450, height: 340)])
+        XCTAssertEqual(PhotoLayout.frames(count: 1, ratio: 1.5, width: 300), [PhotoFrame(x: 0, y: 0, width: 300, height: 200)])
+        XCTAssertEqual(PhotoLayout.frames(count: 3, ratio: nil, width: 450), [
+            PhotoFrame(x: 0, y: 0, width: 223, height: 170),
+            PhotoFrame(x: 226, y: 0, width: 223, height: 170),
+            PhotoFrame(x: 0, y: 173, width: 450, height: 170),
+        ])
+        XCTAssertEqual(PhotoLayout.height(count: 2, ratio: nil, width: 300), 148)
+        XCTAssertEqual(PhotoLayout.frames(count: 0, ratio: nil, width: 300), [])
+    }
+
     func testPendingSecretCardFromASubAgent() throws {
         let card = try XCTUnwrap(try Fixture.message("message-secret.json").secret)
         XCTAssertEqual(card.requestId, "req-1")

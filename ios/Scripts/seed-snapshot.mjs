@@ -175,10 +175,11 @@ async function upload(agentId, name, bytes) {
   return json.file.id;
 }
 
-async function andreiPhoto(agentId, text, name, bytes) {
-  const fileId = await upload(agentId, name, bytes);
+async function andreiPhoto(agentId, text, ...photos) {
+  const ids = [];
+  for (const [name, bytes] of photos) ids.push(await upload(agentId, name, bytes));
   const id = clientId();
-  socket.send({ t: "send", agentId, text, clientId: id, attachments: [fileId] });
+  socket.send({ t: "send", agentId, text, clientId: id, attachments: ids });
   await socket.waitFor((f) => f.t === "message" && f.message.body?.clientId === id, `${agentId} photo`);
 }
 
@@ -303,8 +304,9 @@ const scenarios = [
   async (agentId) => {
     await andreiText(agentId, "Напомни, что я обещал Лене на выходных");
     await agentReply(agentId, "Ты обещал помочь с переездом в субботу к 11:00 и забрать коробки с Ленинского.");
-    await andreiPhoto(agentId, "Вот что у меня на экране после обновления: карточка висит поверх часов, а кнопки внизу не нажимаются. Я бы хотел, чтобы здесь вместо одной кнопки были все варианты ответа, сколько их есть в карточке, чтобы я мог не только соглашаться.", "lock-screen.png", phoneShot());
-    await andreiPhoto(agentId, "И график пульса за ночь, видно, где начинаются скачки.", "pulse.png", chart());
+    await andreiPhoto(agentId, "Вот что у меня на экране после обновления: карточка висит поверх часов, а кнопки внизу не нажимаются. Я бы хотел, чтобы здесь вместо одной кнопки были все варианты ответа, сколько их есть в карточке, чтобы я мог не только соглашаться.", ["lock-screen.png", phoneShot()]);
+    await andreiPhoto(agentId, "График за ночь", ["pulse.png", chart()]);
+    await andreiPhoto(agentId, "", ["pulse-day.png", chart()], ["lock-screen-2.png", phoneShot()]);
     socket.send({ t: "read", agentId });
     return {};
   },

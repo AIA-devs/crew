@@ -54,6 +54,25 @@ final class RemoteImageCache {
     }
 }
 
+struct PhotoGrid: Layout {
+    let count: Int
+    let ratio: Double?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width: CGFloat = proposal.width.flatMap { (value: CGFloat) -> CGFloat? in
+            value.isFinite && value > 0 ? value : nil
+        } ?? CGFloat(PhotoLayout.floor)
+        return CGSize(width: width, height: CGFloat(PhotoLayout.height(count: count, ratio: ratio, width: Double(width))))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames: [PhotoFrame] = PhotoLayout.frames(count: subviews.count, ratio: ratio, width: Double(bounds.width))
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(frame.x), y: bounds.minY + CGFloat(frame.y)), anchor: .topLeading, proposal: ProposedViewSize(width: CGFloat(frame.width), height: CGFloat(frame.height)))
+        }
+    }
+}
+
 struct RemoteImage: View {
     let url: URL?
     var maxPixel: Int = 900
@@ -95,79 +114,25 @@ struct RemoteImage: View {
 }
 
 struct BubbleImages: View {
-    static let maxWidth: CGFloat = 260
-    static let maxHeight: CGFloat = 300
-    static let gap: CGFloat = 3
-
     let images: [Attachment]
-    var flexible: Bool = false
     let onOpen: (Int) -> Void
     @Environment(CrewModel.self) private var model
 
-    static func width(_ images: [Attachment]) -> CGFloat {
-        natural(images).width
-    }
-
-    static func natural(_ images: [Attachment]) -> CGSize {
-        if images.count == 1, let first = images.first {
-            return single(first)
-        }
-        let side: CGFloat = ((maxWidth - gap) / 2).rounded(.down)
-        let rows: CGFloat = CGFloat((images.count + 1) / 2)
-        return CGSize(width: maxWidth, height: rows * side + max(0, rows - 1) * gap)
-    }
-
-    static func single(_ image: Attachment) -> CGSize {
-        let ratio: CGFloat = CGFloat(image.aspectRatio ?? 1)
-        var width: CGFloat = min(maxWidth, maxHeight * ratio)
-        var height: CGFloat = width / max(ratio, 0.01)
-        if height > maxHeight {
-            height = maxHeight
-            width = height * ratio
-        }
-        width = min(maxWidth, max(120, width))
-        height = min(maxHeight, max(80, height))
-        return CGSize(width: width.rounded(), height: height.rounded())
-    }
-
     var body: some View {
-        if images.count == 1, let first = images.first {
-            let size: CGSize = BubbleImages.single(first)
-            if flexible {
-                tile(first, index: 0, width: nil, height: nil, radius: Radius.photo)
-            } else {
-                tile(first, index: 0, width: size.width, height: size.height, radius: Radius.photo)
+        let single: Bool = images.count == 1
+        PhotoGrid(count: images.count, ratio: single ? images.first?.aspectRatio : nil) {
+            ForEach(Array(images.enumerated()), id: \.element.id) { (entry: (offset: Int, element: Attachment)) in
+                tile(entry.element, index: entry.offset, radius: single ? Radius.photo : 12)
             }
-        } else {
-            grid
         }
     }
 
-    private var grid: some View {
-        let side: CGFloat = ((BubbleImages.maxWidth - BubbleImages.gap) / 2).rounded(.down)
-        let starts: [Int] = Array(stride(from: 0, to: images.count, by: 2))
-        return VStack(spacing: BubbleImages.gap) {
-            ForEach(starts, id: \.self) { (start: Int) in
-                HStack(spacing: BubbleImages.gap) {
-                    if start + 1 < images.count {
-                        tile(images[start], index: start, width: side, height: side, radius: 12)
-                        tile(images[start + 1], index: start + 1, width: side, height: side, radius: 12)
-                    } else {
-                        tile(images[start], index: start, width: BubbleImages.maxWidth, height: side, radius: 12)
-                    }
-                }
-            }
-        }
-        .frame(width: BubbleImages.maxWidth)
-    }
-
-    private func tile(_ image: Attachment, index: Int, width: CGFloat?, height: CGFloat?, radius: CGFloat) -> some View {
+    private func tile(_ image: Attachment, index: Int, radius: CGFloat) -> some View {
         Button {
             onOpen(index)
         } label: {
             RemoteImage(url: model.fileURL(image.id))
-                .frame(width: width, height: height)
-                .frame(maxWidth: width == nil ? .infinity : nil, maxHeight: height == nil ? .infinity : nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
