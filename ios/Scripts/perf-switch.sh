@@ -182,7 +182,7 @@ mac() {
     clicks busy 6
     wait "$busy"
     sleep 1
-    pane_toggles inspector
+    pane_toggles default
     note "agent page: $(page_toggle)"
     sleep 2
     screencapture -x "$out/mac-$label-page.png" || true
@@ -190,7 +190,7 @@ mac() {
     screencapture -x "$out/mac-$label-page-end.png" || true
     quit_app
     if [ "$label" = after ]; then
-      mac_launch keep -crewKeepChats 3 || return 1
+      mac_launch keep -crewKeepChats 1 || return 1
       note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
       sleep 3
       clicks keep 9 3
@@ -201,16 +201,16 @@ mac() {
       wait "$keepbusy"
       screencapture -x "$out/mac-$label-keep.png" || true
       quit_app
-      mac_launch inline -crewAgentPane inline || return 1
+      mac_launch inspector -crewAgentPane inspector || return 1
       note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
       sleep 3
       clicks warm 1
       sleep 1
-      pane_toggles inline
-      note "inline agent page: $(page_toggle)"
+      pane_toggles inspector
+      note "inspector agent page: $(page_toggle)"
       sleep 2
-      screencapture -x "$out/mac-$label-inline.png" || true
-      clicks inline 6
+      screencapture -x "$out/mac-$label-inspector.png" || true
+      clicks inspector 6
       quit_app
     fi
   else

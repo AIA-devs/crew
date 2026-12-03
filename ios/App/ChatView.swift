@@ -77,6 +77,7 @@ struct ChatView: View {
     var active: Bool = true
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.macChatWidth) private var macChatWidth: CGFloat?
     @State private var rowsCache: ChatRowsCache = ChatRowsCache()
     @State private var dividerRequest: Int = 0
     @State private var atBottom: Bool = true
@@ -289,6 +290,11 @@ struct ChatView: View {
         .onChange(of: scrollRequest) { _, _ in
             withAnimation(.smooth(duration: 0.28)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
+        }
+        .onChange(of: macChatWidth) { _, _ in
+            if atBottom && active {
+                pinRequest += 1
             }
         }
         .onChange(of: pinRequest) { _, _ in

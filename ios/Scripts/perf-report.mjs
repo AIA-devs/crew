@@ -35,9 +35,9 @@ const labels = [...new Set(readdirSync(dir).map((name) => name.match(/^(?:mac|si
 
 const groups = [];
 const trials = [];
-const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept", keepbusy: "clicks, last 3 chats kept, agents busy", warm: "first click", inline: "clicks, inline agent page open" };
+const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, one chat kept", keepbusy: "clicks, one chat kept, agents busy", warm: "first click", inspector: "clicks, system inspector open" };
 const panes = [];
-const paneVariants = { clicks: "inspector", inline: "inline pane" };
+const paneVariants = { clicks: "page column", inspector: "system inspector" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
   const logs = readdirSync(dir).filter((name) => name.startsWith(`mac-${label}-`) && name.endsWith(".out.log")).sort();
@@ -114,7 +114,7 @@ lines.push("");
 if (panes.length) {
   lines.push("## Agent page toggle");
   lines.push("");
-  lines.push("Milliseconds from ⌘I to the first frame, and main-thread stalls over 25 ms in the 1.5 s after it. Median / p90.");
+  lines.push("Milliseconds from the click on the agent name to the first frame, and main-thread stalls over 25 ms in the 1.5 s after it. Median / p90.");
   lines.push("");
   lines.push("| Build | Variant | Way | n | to first frame | stalls total | longest stall | last stall ends | frames |");
   lines.push("|---|---|---|---|---|---|---|---|---|");

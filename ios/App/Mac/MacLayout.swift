@@ -10,10 +10,19 @@ private struct MacBubbleCapKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
+private struct MacChatWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
 extension EnvironmentValues {
     var macBubbleCap: CGFloat? {
         get { self[MacBubbleCapKey.self] }
         set { self[MacBubbleCapKey.self] = newValue }
+    }
+
+    var macChatWidth: CGFloat? {
+        get { self[MacChatWidthKey.self] }
+        set { self[MacChatWidthKey.self] = newValue }
     }
 }
 
@@ -21,10 +30,11 @@ struct MacBubbleCapReader: ViewModifier {
     nonisolated(unsafe) static var lastWidth: CGFloat = 0
 
     @State private var width: CGFloat = MacBubbleCapReader.lastWidth
+    @Environment(\.macChatWidth) private var target: CGFloat?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: Double(width), gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset)).map { CGFloat($0) })
+            .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: Double(target ?? width), gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset)).map { CGFloat($0) })
             .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
                 proxy.size.width
             } action: { (value: CGFloat) in

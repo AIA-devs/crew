@@ -27,17 +27,18 @@ struct MacChatEntry: Equatable, Identifiable {
 final class MacRouter {
     static var keptChats: Int {
         #if CREW_PERF
-        return UserDefaults.standard.integer(forKey: "crewKeepChats")
+        let value: Int = UserDefaults.standard.integer(forKey: "crewKeepChats")
+        return value > 0 ? value : 3
         #else
-        return 1
+        return 3
         #endif
     }
 
     static var inlinePage: Bool {
         #if CREW_PERF
-        return UserDefaults.standard.string(forKey: "crewAgentPane") == "inline"
+        return UserDefaults.standard.string(forKey: "crewAgentPane") != "inspector"
         #else
-        return false
+        return true
         #endif
     }
 
@@ -46,6 +47,7 @@ final class MacRouter {
     var selection: CrewRoute? = nil
     var showInfo: Bool = false
     var pageHeld: Bool = false
+    @ObservationIgnored private var pageWaiting: Bool = false
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
     var kept: [String] = []
@@ -74,20 +76,38 @@ final class MacRouter {
     func toggleInfo() {
         guard selectedChat != nil else { return }
         #if CREW_PERF
-        SwitchProbe.shared.pane(showInfo ? "close" : "open")
+        SwitchProbe.shared.pane(showInfo || pageWaiting ? "close" : "open")
         #endif
         if showInfo {
             withAnimation(MacRouter.pageAnimation) {
                 showInfo = false
             } completion: { [weak self] in
-                guard let self, !self.showInfo else { return }
+                guard let self, !self.showInfo, !self.pageWaiting else { return }
                 self.pageHeld = false
             }
-        } else {
+        } else if pageWaiting {
+            pageWaiting = false
+            pageHeld = false
+        } else if pageHeld || !MacRouter.inlinePage {
             pageHeld = true
             withAnimation(MacRouter.pageAnimation) {
                 showInfo = true
             }
+        } else {
+            pageWaiting = true
+            pageHeld = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.pageReady()
+            }
+        }
+    }
+
+    func pageReady() {
+        guard pageWaiting else { return }
+        pageWaiting = false
+        withAnimation(MacRouter.pageAnimation) {
+            showInfo = true
         }
     }
 
@@ -117,6 +137,7 @@ struct MacSplitView: View {
     @Environment(CrewModel.self) private var model
     @Environment(MacRouter.self) private var router
     @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var detailWidth: CGFloat = 0
 
     var body: some View {
         let chats: [MacChatEntry] = model.state.chatList().rows.map { (item: ChatListItem) -> MacChatEntry in
@@ -128,9 +149,16 @@ struct MacSplitView: View {
                 .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
             if MacRouter.inlinePage {
+                let held: Bool = router.pageHeld && path.first?.chatId != nil
                 HStack(spacing: 0) {
                     chatColumn
-                    MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, agentId: path.first?.chatId)
+                        .environment(\.macChatWidth, detailWidth > 0 ? detailWidth - (info.wrappedValue || held ? MacChrome.page : 0) : nil)
+                    MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, held: held, agentId: path.first?.chatId)
+                }
+                .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
+                    proxy.size.width
+                } action: { (value: CGFloat) in
+                    detailWidth = value
                 }
             } else {
                 chatColumn
@@ -289,7 +317,9 @@ struct MacSplitView: View {
 
 struct MacPageColumn: View, Animatable {
     var width: CGFloat
+    let held: Bool
     let agentId: String?
+    @Environment(MacRouter.self) private var router
 
     var animatableData: CGFloat {
         get { width }
@@ -298,12 +328,15 @@ struct MacPageColumn: View, Animatable {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if width > 0.5, let agentId {
+            if width > 0.5 || held, let agentId {
                 NavigationStack {
                     AgentPanelView(agentId: agentId, inspector: true)
                 }
                 .id(agentId)
                 .frame(width: MacChrome.page)
+                .onAppear {
+                    router.pageReady()
+                }
             }
         }
         .frame(width: width, alignment: .leading)
@@ -321,6 +354,7 @@ struct MacPageColumn: View, Animatable {
 struct MacChatDeck: View {
     let agentId: String
     @Environment(MacRouter.self) private var router
+    @Environment(\.macChatWidth) private var chatWidth: CGFloat?
 
     var body: some View {
         let ids: [String] = router.deck(showing: agentId)
@@ -328,6 +362,7 @@ struct MacChatDeck: View {
             ForEach(ids.sorted(), id: \.self) { (id: String) in
                 let shown: Bool = id == agentId
                 ChatView(agentId: id, active: shown)
+                    .frame(width: shown ? nil : chatWidth)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
                     .accessibilityHidden(!shown)
