@@ -58,6 +58,7 @@ struct InboxView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .macReadableWidth(MacWidth.column)
         .background(Palette.canvas.ignoresSafeArea())
         .animation(.snappy, value: ids)
         .refreshable {

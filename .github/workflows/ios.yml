@@ -51,6 +51,7 @@ jobs:
           grep -q "BUILD SUCCEEDED" build-mac.log
           app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
           plutil -extract UIDeviceFamily json -o - "$app/Contents/Info.plist" || true
+          plutil -extract UIApplicationSceneManifest json -o - "$app/Contents/Info.plist" || true
           ls "$app/Contents" "$app/Contents/PlugIns" 2>/dev/null || true
 
   mac-snapshot:

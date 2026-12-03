@@ -78,8 +78,10 @@ struct ChatMessageRow: View {
             ChatNotice(message: message)
         } else if message.kind == .question, let card = message.question {
             ChatQuestionCard(message: message, card: card, agentName: actions.agentName)
+                .macReadableWidth(MacWidth.card, alignment: .leading)
         } else if message.kind == .secret, let secret = message.secret {
             SecretCardView(message: message, secret: secret, agentName: actions.agentName)
+                .macReadableWidth(MacWidth.card, alignment: .leading)
         } else if message.kind == .call {
             ChatCallRow(message: message, agentName: actions.agentName)
         } else {
