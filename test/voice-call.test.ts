@@ -48,7 +48,7 @@ const FIXED = new Set([
   "Подробности в чате.",
   "Details are in the chat.",
 ]);
-const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
+const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do. When he says goodbye and nothing is left open, say a short goodbye and put [[hangup]] on its own last line.)";
 setOwnerName("Andrei");
 
 const homes: string[] = [];

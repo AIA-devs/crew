@@ -28,6 +28,10 @@ How to keep it:
 - The Mac window looks like a Mac messenger: the Crew logo on top of the chat list with search and settings under it, a header bar over the chat with the agent's name, status, call and agent page buttons side by side, the current call as a strip over the chat instead of in the chat list, and messages at most half the chat's width.
 - Fixed: Return in the message field inserted a new line instead of sending; now Return sends, Shift+Return or Option+Return makes a new line.
 - Fixed: the Edit button in the chat's top corner did nothing; it is gone from there, and name and character are edited from the agent page (the button on the right of the chat header, or ⌘I).
+### Server and agents
+
+- Fixed: every agent hangs up after your goodbye, also one that has not yet picked up the latest rules: each call now reminds it how to end the call. HeartBit used to stay on the line.
+- Fixed: an agent picks up changed rules once you have not talked to it for a while (about three hours): Crew starts it a new context on the current rules. Before, an agent kept the rules its context started with for days, so HeartBit and Chats said «Есть что обсудить» without putting it on your list to discuss.
 
 ## 0.1.0 (11) - 2026-12-03
 

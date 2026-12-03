@@ -231,6 +231,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
   ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
   ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
+  ["agent_threads", "rules", "ALTER TABLE agent_threads ADD COLUMN rules TEXT"],
 ];
 
 function parse(json: unknown): any {
@@ -312,10 +313,15 @@ export class Store {
     return true;
   }
 
-  addAgentThread(threadId: string, agentId: string, reason: string): void {
+  addAgentThread(threadId: string, agentId: string, reason: string, rules: string | null = null): void {
     this.db
-      .prepare("INSERT OR REPLACE INTO agent_threads(thread_id, agent_id, started_at, ended_at, reason) VALUES (?, ?, ?, NULL, ?)")
-      .run(threadId, agentId, this.now(), reason);
+      .prepare("INSERT OR REPLACE INTO agent_threads(thread_id, agent_id, started_at, ended_at, reason, rules) VALUES (?, ?, ?, NULL, ?, ?)")
+      .run(threadId, agentId, this.now(), reason, rules);
+  }
+
+  agentThreadRules(threadId: string): string | null {
+    const row = this.db.prepare("SELECT rules FROM agent_threads WHERE thread_id = ?").get(threadId);
+    return row?.rules ? String(row.rules) : null;
   }
 
   endAgentThread(threadId: string, reason: string): void {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
@@ -355,10 +356,21 @@ export class Agents {
     return this.deps.cfg.provider || "claudeAgent";
   }
 
+  private ruleSources(agent: AgentConfig): { shared: string; identity: string } {
+    return {
+      shared: this.readRule(join(this.deps.cfg.rulesDir, "SHARED.md"), `# You are {{name}}, one of {{owner}}'s super agents in Crew\n`),
+      identity: this.readRule(agent.identity, `## Your area: {{name}}\n`),
+    };
+  }
+
   renderRules(agent: AgentConfig): string {
-    const shared = this.readRule(join(this.deps.cfg.rulesDir, "SHARED.md"), `# You are {{name}}, one of {{owner}}'s super agents in Crew\n`);
-    const identity = this.readRule(agent.identity, `## Your area: {{name}}\n`);
+    const { shared, identity } = this.ruleSources(agent);
     return withProfile(this.fill(agent, `${shared.trimEnd()}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
+  }
+
+  rulesVersion(agent: AgentConfig): string {
+    const { shared, identity } = this.ruleSources(agent);
+    return createHash("sha256").update(shared).update("\0").update(identity).digest("hex").slice(0, 16);
   }
 
   writeRules(agent: AgentConfig): void {
@@ -939,6 +951,7 @@ export class Agents {
       const model = before.model || DEFAULT_MODEL;
       let started = retry ? this.adoptable(agent, title, retry.at) : null;
       const adopted = started !== null;
+      const rules = this.rulesVersion(agent);
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const message = this.bootstrapText(agentId, unit);
@@ -946,7 +959,7 @@ export class Agents {
       }
       const fresh = started;
       store.tx(() => {
-        store.addAgentThread(fresh.threadId, agentId, reason);
+        store.addAgentThread(fresh.threadId, agentId, reason, rules);
         if (old && old !== fresh.threadId) store.endAgentThread(old, reason);
         store.updateAgent(agentId, { current_thread_id: fresh.threadId, stale: 0, reset_requested_at: null, reset_reason: null, prepare_run_id: null });
         if (fresh.runId) store.addSend({ run_id: fresh.runId, agent_id: agentId, thread_id: fresh.threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, bootstrap: true, reason } });
@@ -1153,7 +1166,9 @@ export class Agents {
     let lastRunCompletedAt: number | null = null;
     let prepareRunStatus: string | null = null;
     let prepareRunRequestedAt: number | null = null;
+    let rulesChanged = false;
     if (threadId && row.stale === 0) {
+      rulesChanged = store.agentThreadRules(threadId) !== this.rulesVersion(this.config(agentId));
       gone = this.checkThread(agentId);
       const latest = t3.latestRun(threadId);
       const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
@@ -1189,6 +1204,7 @@ export class Agents {
       resetReason: row.reset_reason,
       lastTwoFailed: failedTwice,
       contextUsed,
+      rulesChanged,
       cacheExpiresAt,
       lastRealTurnAt: row.last_real_turn_at ? Date.parse(row.last_real_turn_at) : null,
       lastRunCompletedAt,
@@ -1209,7 +1225,7 @@ export class Agents {
       if (decision.action === "stale") {
         if (input.threadGone) this.deps.store.addEvent("thread-gone", agentId, { threadId: this.row(agentId).current_thread_id, reason: input.threadGone });
         this.dropContext(agentId, decision.reason);
-      } else if (decision.action === "checkpoint") await this.sendControl(agentId, CREW_MESSAGES.checkpoint, "checkpoint", "cold and large");
+      } else if (decision.action === "checkpoint") await this.sendControl(agentId, CREW_MESSAGES.checkpoint, "checkpoint", decision.reason);
       else if (decision.action === "prepare") await this.sendControl(agentId, CREW_MESSAGES.prepare, "prepare", "size cap");
       else if (decision.action === "keepalive") await this.sendControl(agentId, CREW_MESSAGES.keepalive, "keepalive", null);
       return decision;
