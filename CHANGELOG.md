@@ -9,16 +9,16 @@ What changed in Crew for the people who use it: the web app, the iPhone and Mac 
 How to keep it:
 
 - A change merged into `main` adds its line under `## Unreleased` in the same commit or merge, in its group: `Web and iPhone`, `iPhone`, `Mac`, `Web`, `Server and agents` (add the group if it is missing, in that order). One short sentence about what the user gets, not how it is built; a fix starts with `Fixed:`. Tests, refactoring and docs that change nothing for the user get no line.
-- Moving `release` (a new TestFlight build) turns `## Unreleased` into `## <version> (<build>) - <yyyy-mm-dd>` in the commit `release` will point to, with a new empty `## Unreleased` above it. The build number is the last one plus one (Xcode Cloud numbers every run, a failed one too; `scripts/asc.ts runs` shows the latest); if the build comes out with another number, correct the heading on `main`.
+- Moving `release` (a new TestFlight build) turns `## Unreleased` into `## <version> (<build>) - <yyyy-mm-dd>` in the commit `release` will point to, with a new empty `## Unreleased` above it. The build number is the last one plus one (Xcode Cloud numbers every run, a failed one too, and since 2026-12-03 every push to `release` makes two runs, the iPhone's and the Mac's; `scripts/asc.ts runs` shows the latest); the heading names the iPhone build, the Mac group names the Mac build; if the build comes out with another number, correct the heading on `main`.
 - `.gitattributes` merges this file with `merge=union`, so lines added on parallel branches are kept without a conflict. After a merge, check that your line is still under `Unreleased`: a merge across a release can put it into that build's section.
 
 ## Unreleased
 
-## 0.1.0 (10) - 2026-12-03
+## 0.1.0 (11) - 2026-12-03
 
 ### Mac
 
-- Crew for the Mac, from the same TestFlight invitation as the iPhone app: chats in a sidebar with the chat beside it and the agent page as a side panel, menus and shortcuts (⌘1–9 chats, ⌘0 Waiting for you, ⇧⌘C call), Return to send, files dragged in from Finder, and its own notifications with Yes, Answer and Reply while it runs; while you use it, the phone stays quiet as with the web page.
+- Crew for the Mac, from the same TestFlight invitation as the iPhone app: chats in a sidebar with the chat beside it and the agent page as a side panel, menus and shortcuts (⌘1–9 chats, ⌘0 Waiting for you, ⇧⌘C call), Return to send, files dragged in from Finder, and its own notifications with Yes, Answer and Reply while it runs; while you use it, the phone stays quiet as with the web page. TestFlight shows it as Mac build 0.1.0 (10).
 
 ### Server and agents
 
