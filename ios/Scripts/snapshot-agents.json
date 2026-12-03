@@ -1,0 +1,7 @@
+[
+  { "id": "rvn", "name": "RVN", "projectRoot": ".", "identity": "config/agent.example.md", "worktrees": false },
+  { "id": "claude-workers", "name": "Claude Workers", "projectRoot": ".", "identity": "config/agent.example.md", "worktrees": false },
+  { "id": "heartbit", "name": "HeartBit", "projectRoot": ".", "identity": "config/agent.example.md", "worktrees": false },
+  { "id": "recapp", "name": "RECAPP", "projectRoot": ".", "identity": "config/agent.example.md", "worktrees": false },
+  { "id": "chats", "name": "Chats", "projectRoot": ".", "identity": "config/agent.example.md", "worktrees": false }
+]

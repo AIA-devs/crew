@@ -7,6 +7,11 @@ on:
       - "ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
+    inputs:
+      mac_snapshot:
+        description: Run the Mac app against a fake server and upload screenshots
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -47,3 +52,74 @@ jobs:
           app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
           plutil -extract UIDeviceFamily json -o - "$app/Contents/Info.plist" || true
           ls "$app/Contents" "$app/Contents/PlugIns" 2>/dev/null || true
+
+  mac-snapshot:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      CREW_PORT: "4831"
+      SNAPSHOT_DIR: mac-snapshot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the server dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+      - name: Start the fake server and seed it
+        run: |
+          mkdir -p "$SNAPSHOT_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config"
+          echo "CREW_HOME=$RUNNER_TEMP/crew-home" >> "$GITHUB_ENV"
+          CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" \
+            CREW_T3=fake CREW_VOICE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
+            nohup node --no-warnings server/main.ts > "$SNAPSHOT_DIR/server.log" 2>&1 &
+          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
+            --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+      - name: Build the Mac app signed ad hoc
+        run: |
+          xcodebuild build \
+            -project ios/Crew.xcodeproj \
+            -scheme Crew \
+            -configuration Debug \
+            -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
+            -derivedDataPath build-mac \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            | tee "$SNAPSHOT_DIR/build.log" | grep -E "error:|warning:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" "$SNAPSHOT_DIR/build.log"
+      - name: Wait for the seed
+        run: |
+          for _ in $(seq 1 180); do
+            if [ -s "$SNAPSHOT_DIR/seed.json" ]; then cat "$SNAPSHOT_DIR/seed.json"; exit 0; fi
+            if ! pgrep -f seed-snapshot.mjs > /dev/null; then break; fi
+            sleep 1
+          done
+          cat "$SNAPSHOT_DIR/seed.log"
+          exit 1
+      - name: Run the app and take screenshots
+        run: |
+          app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
+          CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" bash ios/Scripts/mac-snapshot.sh "$app" "$SNAPSHOT_DIR" "$SNAPSHOT_DIR/seed.json"
+      - name: Save the server events
+        if: ${{ always() }}
+        run: |
+          node --no-warnings -e '
+            const { DatabaseSync } = require("node:sqlite");
+            const db = new DatabaseSync(process.argv[1], { readOnly: true });
+            for (const row of db.prepare("SELECT * FROM events ORDER BY id").all()) console.log(JSON.stringify(row));
+          ' "$CREW_HOME/crew.sqlite" > "$SNAPSHOT_DIR/server-events.jsonl" 2>&1 || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: mac-snapshot
+          path: ${{ env.SNAPSHOT_DIR }}
+          if-no-files-found: warn
