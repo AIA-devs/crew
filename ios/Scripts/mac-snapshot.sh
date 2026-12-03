@@ -1,6 +1,11 @@
 #!/bin/bash
 set -uo pipefail
 
+if [ "${CI:-}" != true ]; then
+  echo "mac-snapshot.sh overwrites the Crew app's saved server address and changes the display mode, the Dock and the macOS appearance; it runs on CI only (CI=true)" >&2
+  exit 1
+fi
+
 usage="usage: mac-snapshot.sh <Crew.app> <output folder> [seed.json]"
 here="$(cd "$(dirname "$0")" && pwd)"
 app="$(cd "${1:?$usage}" && pwd)"
@@ -88,48 +93,66 @@ open_chat() {
   sleep "${3:-3}"
 }
 
-session() {
-  local theme="$1"
-  defaults write "$prefs" crew.theme -string "$theme"
-  launch "$theme" || return 1
+look() {
+  local mode="$1" dark=false result
+  [ "$mode" = dark ] && dark=true
+  if result="$(limit 30 osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark" 2>&1)"; then
+    defaults write "$prefs" crew.theme -string system
+    note "appearance: macOS $mode, app theme Auto"
+  else
+    defaults write "$prefs" crew.theme -string "$mode"
+    note "appearance: macOS unchanged ($result), app theme $mode"
+  fi
+}
+
+start() {
+  local tag="$1"
+  launch "$tag" || return 1
   if ! wait_connected; then
-    note "no client after launch with the saved address ($theme); relaunching with -crew.serverURL"
+    note "no client after launch with the saved address ($tag); relaunching with -crew.serverURL"
     quit_app
-    launch "$theme-args" --args -crew.serverURL "$socket" || return 1
-    wait_connected || note "still no client connected ($theme)"
+    launch "$tag-args" --args -crew.serverURL "$socket" || return 1
+    wait_connected || note "still no client connected ($tag)"
   fi
   note "connected clients: $(clients)"
   sleep 3
   note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$width" "$height")"
   sleep 2
+}
+
+overview() {
+  local mode="$1"
+  look "$mode"
+  start "$mode" || return 1
   note "other windows: $(others)"
-  shot "01-list-$theme"
-  if [ "$theme" = light ]; then
-    run_tool tree "$(app_pid)" > "$out/ui-tree-list.txt"
-  fi
+  shot "01-list-$mode"
+  [ "$mode" = light ] && run_tool tree "$(app_pid)" > "$out/ui-tree-list.txt"
   local pressed
   pressed="$(run_tool press "$(app_pid)" "Waiting for you")"
   note "waiting for you: $pressed"
   if [[ "$pressed" == pressed* || "$pressed" == clicked* ]]; then
     sleep 3
-    shot "02-waiting-for-you-$theme"
-    if [ "$theme" = light ]; then
-      run_tool tree "$(app_pid)" > "$out/ui-tree-waiting-for-you.txt"
-    fi
+    shot "02-waiting-for-you-$mode"
+    [ "$mode" = light ] && run_tool tree "$(app_pid)" > "$out/ui-tree-waiting-for-you.txt"
   fi
+  quit_app
+}
+
+chats() {
+  local mode="$1"
+  look "$mode"
+  start "$mode-chats" || return 1
   local n=3
   for agent in ${agents[@]+"${agents[@]}"}; do
     open_chat "$agent" chat 3
-    shot "0$n-chat-$agent-$theme"
-    if [ "$theme" = light ] && [ "$agent" = "$question_agent" ]; then
-      run_tool tree "$(app_pid)" > "$out/ui-tree-chat-$agent.txt"
-    fi
+    shot "0$n-chat-$agent-$mode"
+    [ "$mode" = light ] && [ "$agent" = "$question_agent" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-chat-$agent.txt"
     n=$((n + 1))
     [ "$n" -gt 5 ] && break
   done
   if [ -n "$question_agent" ] && [ -n "$question_id" ]; then
     open_chat "$question_agent" "$question_id" 4
-    shot "0$n-answer-sheet-$question_agent-$theme"
+    shot "0$n-answer-sheet-$question_agent-$mode"
   fi
   note "other windows: $(others)"
   quit_app
@@ -163,8 +186,11 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
-session light
-session dark
+overview light
+overview dark
+chats light
+chats dark
+look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
 ls -1 "$out" | tee -a "$notes"
