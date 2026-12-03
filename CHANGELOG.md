@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in Crew for the people who use it: the web app, the iPhone app, the server and the agents. Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+What changed in Crew for the people who use it: the web app, the iPhone and Mac apps, the server and the agents. Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A release is a TestFlight build of the iPhone app, named as TestFlight shows it: `0.1.0 (8)` is version 0.1.0, build 8. Its section lists what changed up to the commit the `release` branch pointed to for that build.
 - The server and the web app have no versions: they change when an install deploys `main` (build and restart). Their changes are listed under the first build whose `release` commit contains them, so they can be live on a server before that build ships.
@@ -8,11 +8,15 @@ What changed in Crew for the people who use it: the web app, the iPhone app, the
 
 How to keep it:
 
-- A change merged into `main` adds its line under `## Unreleased` in the same commit or merge, in its group: `Web and iPhone`, `iPhone`, `Web`, `Server and agents` (add the group if it is missing, in that order). One short sentence about what the user gets, not how it is built; a fix starts with `Fixed:`. Tests, refactoring and docs that change nothing for the user get no line.
+- A change merged into `main` adds its line under `## Unreleased` in the same commit or merge, in its group: `Web and iPhone`, `iPhone`, `Mac`, `Web`, `Server and agents` (add the group if it is missing, in that order). One short sentence about what the user gets, not how it is built; a fix starts with `Fixed:`. Tests, refactoring and docs that change nothing for the user get no line.
 - Moving `release` (a new TestFlight build) turns `## Unreleased` into `## <version> (<build>) - <yyyy-mm-dd>` in the commit `release` will point to, with a new empty `## Unreleased` above it. The build number is the last one plus one (Xcode Cloud numbers every run, a failed one too; `scripts/asc.ts runs` shows the latest); if the build comes out with another number, correct the heading on `main`.
 - `.gitattributes` merges this file with `merge=union`, so lines added on parallel branches are kept without a conflict. After a merge, check that your line is still under `Unreleased`: a merge across a release can put it into that build's section.
 
 ## Unreleased
+
+### Mac
+
+- Crew for the Mac, from the same TestFlight invitation as the iPhone app: chats in a sidebar with the chat beside it and the agent page as a side panel, menus and shortcuts (⌘1–9 chats, ⌘0 Waiting for you, ⇧⌘C call), Return to send, files dragged in from Finder, and its own notifications with Yes, Answer and Reply while it runs; while you use it, the phone stays quiet as with the web page.
 
 ## 0.1.0 (9) - 2026-12-02
 

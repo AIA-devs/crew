@@ -1,6 +1,6 @@
 # Crew for iPhone
 
-Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. Install guide for Andrei (Russian): `docs/IPHONE-GUIDE-RU.md`. Setting up the app and push for another owner: `README.md`, step 8.
+Native SwiftUI app for Crew. Plan: `docs/IPHONE.md`. The same target builds the Mac app with Mac Catalyst: `docs/MAC.md`. Install guide for Andrei (Russian): `docs/IPHONE-GUIDE-RU.md`. Setting up the app and push for another owner: `README.md`, step 8.
 
 ## Server address
 
@@ -17,6 +17,7 @@ The TestFlight build is signed by Andrei's team. To sign your own: your team in 
 - `Config/Crew.xcconfig` — bundle id (`CREW_BUNDLE_ID`), version and build number. The team (`DEVELOPMENT_TEAM = KMW2MBWU83`, Andrei's paid account) and `CODE_SIGN_ENTITLEMENTS` are set in `project.yml`.
 - `Config/Crew.entitlements` — `aps-environment: development` (an export to TestFlight turns it into `production`).
 - `Config/CrewCards-Info.plist` — the extension's `NSExtension` (`com.apple.widgetkit-extension`); the rest of its Info.plist is generated. Bundle id `$(CREW_BUNDLE_ID).cards`, no entitlements.
+- `Config/CrewMac.entitlements`, `Config/CrewMac-Info.plist` — the Mac build's entitlements (App Sandbox, network client, microphone, user-selected files, Downloads; no push) and Info.plist (URL scheme, audio document types, one window), chosen with `[sdk=macosx*]` settings in `project.yml` (`docs/MAC.md` section 6).
 - `Config/CrewNotification-Info.plist` — the notification content extension's `NSExtension` (`com.apple.usernotifications.content-extension`, principal class `NotificationViewController`, category `QUESTION`, default content hidden, initial size ratio 0.6); the rest is generated. Bundle id `$(CREW_BUNDLE_ID).notification`, no entitlements.
 - `App/` — the SwiftUI app, kept thin (the logic is in CrewKit). A synchronized folder: new files in it are picked up by Xcode without regenerating.
   - `CrewModel.swift` — an `@Observable` wrapper around `CrewConnection`: state and outbox, the reply target per agent, drafts per agent, answers, presence and read marks, pins (`setPinned(_:agentId:)`), name and character (`setProfile(agentId:alias:persona:)`), the list to discuss (`removeAgendaItem(agentId:itemId:)`), reminders and watchers (`cancelSchedule(agentId:itemId:)`), sleep mode (`setSleep(_:)`), attachment uploads (`uploads`: CrewKit's `AttachmentUploads` over `URLSessionFileUploader`), sends with attachments (`send(text:to:attachments:)`, `sendVoice(agentId:data:mime:questionId:replyTo:attachments:)`), file and web URLs (`fileURL(_:)`, `webURL`), secret answers (`answerSecret(agentId:messageId:save:secret:)`), calls from a page (`call(agentId:)`: maximise, accept or rejoin a live call, else start one; `canCall(agentId:)`: false while a call with another agent runs), the pull request check (`refreshInbox()`), agent memory (`watchMemory(_:)`, `refreshMemory()`, `fixMemory(agentId:itemId:action:text:)`), files opened in Crew from the share sheet (`receiveShared(_:)` moves the Inbox copy into `tmp/crew-uploads`, `sharedFiles`, `sendShared(to:)` adds them to that chat's composer and starts the uploads, `cancelShared()` deletes them; the folder is emptied at launch), the offline cache (loaded at launch, saved 3 s after changes and when the app leaves the foreground), closing the socket in the background (see "Leaving the app" below).
@@ -36,6 +37,7 @@ The TestFlight build is signed by Andrei's team. To sign your own: your team in 
   - `MarkdownView.swift` — renders CrewKit's Markdown blocks (an optional `trailer` text is appended to the last paragraph, for the bubble time); `RichText.swift` — time texts (`TimeText`) and inline spans → `AttributedString` (`RichText`).
   - `ServerFileView.swift` — server files (ARCHITECTURE.md section 13.5): `.serverFileLinks()` (on the chat, the agent page and the answer sheet) catches `crew-file://open?path=&line=` links through `OpenURLAction` (other URLs keep the system action) and presents `ServerFileView` as a large sheet: a navigation stack (a file link inside it pushes the next file), the name and `display` path in the bar, Done, a menu with Copy Path and Download. `GET /api/fs` is loaded without the URL cache (Try Again on a failure); Markdown is parsed off the main thread and shown as `MarkdownBlockView`s in a lazy stack with relative links resolved against the file's folder (`serverFileBase` environment value), text as numbered monospaced lines in a lazy stack that scrolls both ways (the asked line scrolled to and highlighted), "Showing the first 1 MB of …" when `truncated`, an image from `raw` in `ZoomableImage`, audio through `AVPlayer` streaming `raw` (play/pause, scrubber, times, audio session `.playback` while it plays unless a call or recording holds it, paused when a call starts, stopped when the page goes), any other file as its icon, name, size and type with a Download button, a refusal as its `error` and the path. Download fetches `raw` with `download=1` into the temporary folder with progress and opens the share sheet.
   - `Design/` — the native design system (see "Native design system" below): the theme setting, button styles and the shared views. Palette, typography, metrics and `AgentAvatar` are in `Shared/Design/`.
+  - `MacWindow.swift`, `MacCommands.swift`, `MacComposer.swift`, `Mac/` — the Mac only (`#if targetEnvironment(macCatalyst)`): the split view with `MacRouter`, the inspector and the window size; the menus and shortcuts; the composer's text view with Return to send and Finder drops; `Mac/MacLayout.swift` width caps; `Mac/DeskSession.swift` and `Mac/DeskInput.swift` presence, local notifications and the Dock badge (`docs/MAC.md`).
   - `Audio/`, `Call/` — voice messages and calls (`VoiceDraft` with `VoiceRecordingRow`, `CallButton`, `CallController`).
   - `AppDelegate.swift` — owns `CrewModel` and `PushCenter` (through `@UIApplicationDelegateAdaptor` in `CrewApp.swift`, so a background launch for a notification action has a model without any scene); the APNs token and registration failure callbacks.
   - `Push/PushCenter.swift` — notifications: categories, permission, actions, foreground banners (see "Push notifications" below).
@@ -133,6 +135,10 @@ CREW_LIVE_URL=ws://127.0.0.1:<port>/ws LD_LIBRARY_PATH=~/.local/share/curl-ws/li
 
 The Linux `URLSessionWebSocketTask` needs a libcurl with WebSocket support. Ubuntu 24.04's libcurl 8.5 has none ("WebSockets not supported by libcurl"), so the live tests load the curl 8.11.1 build in `~/.local/share/curl-ws` (plain `ws://` only, no TLS). On iOS the transport uses Apple's own implementation.
 
+## Mac screenshots in CI
+
+`gh workflow run ios.yml --ref <branch> -f mac_snapshot=true` runs the Mac app against a seeded fake-mode server on a GitHub macOS runner and uploads screenshots and logs (`docs/MAC.md` section 6).
+
 ## Regenerate the Xcode project
 
 ```sh
@@ -153,6 +159,8 @@ xcodegen generate
 - `Config/Info.plist` holds `UIBackgroundModes: audio` (Xcode merges it with the generated keys), so a call keeps running when the screen locks; `NSSupportsLiveActivities` and the `crew` URL scheme of the question card; and the document types that put Crew into the share sheet of Voice Memos and Files ("Audio recording": `public.audio`, `com.apple.m4a-audio`, `public.mpeg-4-audio`, `public.mp3`, Viewer, rank Alternate; `LSSupportsOpeningDocumentsInPlace` NO, so iOS hands over a copy). Calls start and ring only while the app is open; calls with the app closed are M2 (PushKit, CallKit).
 
 ## Push notifications (M1b)
+
+On the iPhone only. The Mac app registers no push token; it posts local notifications from the socket with the same content and actions (`docs/MAC.md` section 4).
 
 On since 2026-12-01: the project is signed by Andrei's paid team `KMW2MBWU83` with `Config/Crew.entitlements` (push). A build signed by a free Personal Team no longer works; if iOS refuses to register the app for push, it sends one `diag` frame (`event: "apns-register-failed"`, logged by the server as `client-diag`) and carries on.
 
@@ -175,6 +183,8 @@ The server can show all open questions as one Live Activity with buttons instead
 - When a snapshot on the open socket shows no open question (`CardSweep`), the app ends every running `CrewCardAttributes` activity locally.
 
 ## Leaving the app
+
+The Mac app keeps its socket and reports presence like the web page instead (`docs/MAC.md` section 4).
 
 The server skips alerts while any socket's last `presence` is `visible: true`, and a suspended app cannot send anything. So:
 

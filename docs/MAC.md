@@ -1,0 +1,77 @@
+# Crew for the Mac
+
+Written 2026-12-03 (Andrei's call at 01:40: «сразу сделать» the Mac app, then tell him what to do on the Apple side).
+
+## 1. What it is
+
+The Mac app is the iPhone app built with Mac Catalyst: the same target `Crew`, the same code, the same bundle id `dev.aiadevs.crew`. Everything the iPhone app does works on the Mac from the same code: chats, Markdown, voice messages, calls with voice, question and secret cards, "Waiting for you", the server file viewer, reminders and the list to discuss, memory, pins, sleep mode, Settings. What the Mac adds or does differently is in sections 3–5.
+
+App Store Connect keeps one app record, "AIA Crew", with two platforms: iOS and macOS (added 2026-12-03 through the API, `POST /v1/appStoreVersions` with `platform: MAC_OS`). One purchase covers both (universal purchase); TestFlight lists the iPhone and the Mac builds separately.
+
+## 2. Why Mac Catalyst
+
+| | Mac Catalyst (chosen) | A separate macOS SwiftUI target |
+|---|---|---|
+| Code shared with the iPhone | All of it: about 15 000 lines of SwiftUI and UIKit compile as they are | CrewKit and some views; every UIKit use (25 files), `AVAudioSession` (no such thing on macOS) and the call audio rewritten with `#if` |
+| Time to a working app with calls | Hours | Days, checked only by the compiler (no Mac here) |
+| Look | iPad idiom scaled to 77 %: the iPhone design comes out at Mac sizes (body 17 pt → 13 pt), Mac window, menus, shortcuts, scroll bars, context menus on right-click | Native AppKit controls |
+
+Messages for Mac is a Catalyst app, the closest model for Crew. The Mac idiom ("Optimize Interface for Mac") would give AppKit-style controls but renders text at Mac sizes while the about 400 fixed sizes in the views stay iPhone-sized, so it needs a metrics pass first; that is a possible later step.
+
+## 3. The window
+
+- One window (`UIApplicationSupportsMultipleScenes` off, "New Window" removed): a `NavigationSplitView` with the chat list in the sidebar (search, "Waiting for you", pins, the call bar and the connection banner) and the selected chat or "Waiting for you" on the right. The agent page opens as an inspector on the right of the chat. Title bar hidden; minimum size 860 × 560, first launch 1240 × 820 (iPad points, about 662 × 431 and 955 × 631 Mac points).
+- Question and secret cards in the chat are at most 640 points wide, "Waiting for you" is a column of at most 780.
+- Composer: Return sends, ⇧Return or ⌥Return is a new line, Esc drops the reply target. Files and pictures dragged from Finder onto a chat become attachments; ⌘V pastes a picture. Reply is in the right-click menu (no swipe on the Mac).
+- Calls: as on the iPhone, without the Speaker button (macOS picks the output). The microphone and notification links open the right panes of System Settings.
+
+| Command | Menu | Keys |
+|---|---|---|
+| Settings… | Crew | ⌘, |
+| Attach File… | File | ⇧⌘A |
+| Find… (the sidebar search) | Edit | ⌘F |
+| Show or hide the sidebar | View | ⌃⌘S |
+| Show or hide the agent page | View | ⌘I |
+| Waiting for You | Chats | ⌘0 |
+| Chats 1–9 in sidebar order | Chats | ⌘1 … ⌘9 |
+| Next and previous chat | Chats | ⌃Tab, ⌃⇧Tab |
+| Call the agent (or show, answer, join the call) | Call | ⇧⌘C |
+| End Call | Call | ⇧⌘H |
+
+Code: `ios/App/MacWindow.swift` (split view, `MacRouter`, window size), `MacCommands.swift` (menus), `MacComposer.swift` (the composer's text view with the Mac keys and drops), `Mac/MacLayout.swift` (the width caps).
+
+## 4. Behaving like the Crew tab on the Mac
+
+The Mac app replaces the Crew web page on the Mac, so the server sees it as one (`ARCHITECTURE.md` sections 13 and 16):
+
+- It never sends `device.register` and does not register for APNs (the Mac build has no push entitlement). Its socket is a `web` client: while the app is shown and used, phone pushes for every agent are held back, as with the web tab.
+- Presence as the web page: `visible` = the window is not in the background (minimised or hidden) and he used the app within the last 10 minutes (click, scroll, mouse move, typing, the window coming forward); otherwise `visible: false` with `why: "hidden"` or `"idle"`.
+- The socket stays open when the app is not in front (macOS does not suspend apps), so chats stay live and an agent's call rings.
+- Notifications come from the socket, posted by the app itself (`UNUserNotificationCenter`, local): new agent messages, questions, secret requests, "needs T3", an incoming call, a missed call, with the same title and text as the iPhone push and the bird chirp; quiet in sleep mode except calls; not while the app is in front with that chat open. Yes, Answer and Reply work from the notification, a click opens the chat. A question answered anywhere loses its notification.
+- The Dock badge is the iPhone badge (`agentBadge`: attention plus unread).
+- When the app is quit, the Mac gets nothing (like a closed tab) and pushes go to the phone.
+
+Code: `ios/App/Mac/DeskSession.swift`, `Mac/DeskInput.swift`; the rules in CrewKit (`Desk.swift`, `DeskAlerts.swift`) with Linux tests in `PushTests.swift` and `SuspendTests.swift`.
+
+## 5. Not on the Mac
+
+Question cards on the lock screen (ActivityKit does not exist in Mac Catalyst), the notification content extension (its card on a long press), APNs pushes when the app is closed, the Speaker button, swipe back and swipe to reply. Calls with the app closed are M2 for both.
+
+## 6. Build and checks
+
+- `ios/project.yml`: `SUPPORTS_MACCATALYST: YES`, `DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO`, and for the Mac only (`[sdk=macosx*]`): `TARGETED_DEVICE_FAMILY` 2 (iPad idiom), `CODE_SIGN_ENTITLEMENTS` `Config/CrewMac.entitlements` (App Sandbox, network client, microphone, user-selected files, Downloads), `INFOPLIST_FILE` `Config/CrewMac-Info.plist` (the `crew` URL scheme, audio document types, one window), `CODE_SIGN_IDENTITY` Apple Development, no generated scene manifest. `CrewCards` and `CrewNotification` are embedded on the iPhone only (`platformFilter: iOS`); their code and `CardCenter` are under `#if !targetEnvironment(macCatalyst)`. Mac-only code is under `#if targetEnvironment(macCatalyst)`.
+- Icon: `AppIcon.appiconset` has the macOS sizes (16–512 @1x and @2x), the iOS icon on the macOS rounded square with its shadow.
+- GitHub Actions (`.github/workflows/ios.yml`): every run builds the iPhone app and then the Mac app, unsigned. Runs are grouped per branch, so a run on one branch no longer cancels another branch's run.
+- Screenshots without a Mac: `gh workflow run ios.yml --ref <branch> -f mac_snapshot=true` also runs the job `mac-snapshot`: it builds the Mac app signed ad hoc (sandbox on), starts a fake-mode server with `ios/Scripts/snapshot-agents.json`, seeds it with `ios/Scripts/seed-snapshot.mjs` (Markdown and code, a voice message, an open and an urgent question, a secret card, a missed call, a running turn, unread counts, an item to discuss), runs `ios/Scripts/mac-snapshot.sh` (CI only: it changes the display, the Dock and the appearance) and uploads the artifact `mac-snapshot`: window and full-screen PNGs of the list, "Waiting for you", three chats and the answer sheet, light and dark, the accessibility trees and the app, server and build logs. `gh run download <id> -n mac-snapshot -D <dir>`. Seeding a local fake server: `node ios/Scripts/seed-snapshot.mjs --url http://127.0.0.1:<port> --home <CREW_HOME>`.
+
+## 7. TestFlight
+
+The Xcode Cloud workflow "Internal TestFlight Build" archives `Crew` for iOS and, since 2026-12-03, for macOS (action "Archive - macOS", internal testing only), on every push to `release`. The internal group "AIA" has access to all builds, so the Mac build reaches him in the TestFlight app on the Mac. `scripts/asc.ts builds` lists both platforms.
+
+Installing on the Mac: Tailscale signed in to the tailnet; TestFlight from the Mac App Store, signed in with the Apple ID of the internal group; Crew → Install. On first start Settings opens: the same server address as on the iPhone (`wss://<server>.<tailnet>.ts.net:8443/ws`). Allow notifications when asked; the microphone is asked on the first voice message or call.
+
+## 8. Next
+
+- RECAPP (after this): a shared demo view during a call, on the Mac and the phones; the Mac window has room for it as a second detail column or a window-wide overlay like the call screen.
+- The Mac idiom with a metrics pass (section 2), if the iPad look on the Mac bothers him.
+- APNs for the Mac (pushes while the app is quit) needs a push entitlement in `CrewMac.entitlements` and `device.register` with a platform the server tells apart from the iPhone.

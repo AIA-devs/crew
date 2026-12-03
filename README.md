@@ -1,6 +1,6 @@
 # Crew
 
-Crew is a messenger for your super agents: one chat per area of your life or work (a project, a job, a planning folder), with text, voice messages and live voice calls, in a web app and an iPhone app. Each super agent is a long-lived Claude Code thread in [T3 Code](https://t3.codes) on your own server. It keeps its memory in files, starts sub-agents in T3 for the real work, and tells you only what needs you.
+Crew is a messenger for your super agents: one chat per area of your life or work (a project, a job, a planning folder), with text, voice messages and live voice calls, in a web app, an iPhone app and a Mac app. Each super agent is a long-lived Claude Code thread in [T3 Code](https://t3.codes) on your own server. It keeps its memory in files, starts sub-agents in T3 for the real work, and tells you only what needs you.
 
 This guide installs Crew for one person on their own Linux server. It is written so that a coding agent on that server can follow it step by step. Every value that belongs to one person (their name, server, agents, keys) lives in that person's settings folder, `~/.config/crew/`, never in the code.
 
@@ -181,6 +181,8 @@ The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aia
   ```
 
   Restart Crew (`journalctl --user -u crew -n 5` shows `crew: push to iPhone on (bundle dev.aiadevs.crew)`), open the app once so it registers, then `crew devices` lists the iPhone and `crew push-test` sends a test notification. `docs/ARCHITECTURE.md`, section 16, explains the errors Apple can answer. Open questions then also show on the locked iPhone as one card with answer buttons (a Live Activity); that needs Broadcast turned on for Push Notifications on the App ID that signs the app (Certificates, IDs & Profiles → Identifiers), and until it is, questions arrive as ordinary notifications. `CREW_LIVE_CARDS=off` keeps them notifications.
+
+The Mac app is the same app built for the Mac (Mac Catalyst, `docs/MAC.md`): install TestFlight from the Mac App Store, then Crew from the same invitation, with Tailscale on the Mac and the same server address. It needs no APNs key: it shows its own notifications while it runs, and while you use it the phone's pushes are held back as with the web page.
 
 Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
 
