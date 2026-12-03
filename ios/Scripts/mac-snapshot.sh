@@ -14,6 +14,7 @@ out="$(cd "$2" && pwd)"
 seed="${3:-}"
 socket="${CREW_SOCKET:-ws://127.0.0.1:4831/ws}"
 health="$(echo "$socket" | sed -E 's#^ws#http#; s#/ws$#/healthz#')"
+server="${health%/healthz}"
 bundle_id="dev.aiadevs.crew"
 process="Crew"
 width="${SNAPSHOT_WIDTH:-1280}"
@@ -165,10 +166,17 @@ press() {
   [[ "$pressed" == pressed* || "$pressed" == clicked* ]]
 }
 
+agent_name() { jq -r --arg id "$1" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json"; }
+
+ring() {
+  curl -s --max-time 5 -X POST "$server/api/dev/ring" -H 'content-type: application/json' \
+    -d "$(jq -cn --arg agentId "$1" --arg reason "$2" '{agentId: $agentId, reason: $reason}')"
+}
+
 call() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" name
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[0]:-}" ringer="${agents[2]:-}" name
   [ -n "$agent" ] || return 0
-  name="$(jq -r --arg id "$agent" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json")"
+  name="$(agent_name "$agent")"
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
@@ -191,9 +199,29 @@ call() {
       press "Cancel" || true
       sleep 1
     fi
+    if press "Open the call screen"; then
+      sleep 3
+      shot "$tag-call-beside-page-$mode"
+      [ "$mode" = dark ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-call-beside-page.txt"
+      if [ "$tag" = 07-wide ] && [ -n "$other" ] && [ "$other" != "$agent" ] && press "$(agent_name "$other"),"; then
+        sleep 2
+        shot "$tag-call-other-chat-$mode"
+        if press "Open the call screen"; then
+          sleep 3
+          shot "$tag-call-back-$mode"
+        fi
+      fi
+    fi
   fi
   press "End call" || true
-  sleep 1
+  sleep 2
+  if [ -n "$ringer" ] && [ "$ringer" != "$agent" ]; then
+    note "ring from $ringer: $(ring "$ringer" "Нужно решить по релизу 2.4.2 до вечера")"
+    sleep 4
+    shot "$tag-incoming-$mode"
+    press "Decline call" || true
+    sleep 2
+  fi
   note "other windows: $(others)"
   quit_app
 }

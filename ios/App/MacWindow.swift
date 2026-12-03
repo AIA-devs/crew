@@ -88,6 +88,7 @@ struct MacSplitView: View {
                         destination(route)
                     }
             }
+            .modifier(MacCallPane(path: $path))
             .inspector(isPresented: info) {
                 inspector
                     .inspectorColumnWidth(min: 280, ideal: 340, max: 440)
@@ -222,6 +223,36 @@ struct MacSplitView: View {
             return
         }
         showSettings = true
+    }
+}
+
+struct MacCallPane: ViewModifier {
+    @Binding var path: [CrewRoute]
+    @Environment(CrewModel.self) private var model
+
+    func body(content: Content) -> some View {
+        let calls: CallController = model.calls
+        content
+            .accessibilityHidden(calls.coversScreen)
+            .overlay {
+                CallOverlay()
+            }
+            .onChange(of: path.first) { _, route in
+                if let agentId = shown, route != CrewRoute.chat(agentId) {
+                    calls.minimize()
+                }
+            }
+            .onChange(of: shown, initial: true) { _, agentId in
+                if let agentId, path.first != CrewRoute.chat(agentId) {
+                    path = [.chat(agentId)]
+                }
+            }
+    }
+
+    private var shown: String? {
+        let calls: CallController = model.calls
+        guard let session = calls.session, !calls.minimized else { return nil }
+        return session.agentId
     }
 }
 

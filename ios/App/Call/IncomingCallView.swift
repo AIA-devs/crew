@@ -29,7 +29,9 @@ struct IncomingCallView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         .accessibilityElement(children: .contain)
+        #if !targetEnvironment(macCatalyst)
         .accessibilityAddTraits(.isModal)
+        #endif
         .sheet(isPresented: $replying) {
             CallQuickReplySheet(name: name) { text in
                 replying = false

@@ -142,7 +142,11 @@ struct CallStageBackground: View {
             .frame(width: width, height: height)
             .clipped()
         }
+        #if targetEnvironment(macCatalyst)
+        .ignoresSafeArea(edges: .vertical)
+        #else
         .ignoresSafeArea()
+        #endif
         .accessibilityHidden(true)
     }
 }

@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- A call opens in place of the chat, with the chat list and the agent page still beside it, as on the web page; an incoming call shows there too. Choosing another chat during a call turns it into the call strip. Before, the call screen covered the whole window.
+
 ## 0.1.0 (13) - 2026-12-03
 
 ### Web and iPhone

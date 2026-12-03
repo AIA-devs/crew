@@ -37,9 +37,11 @@ struct RootView: View {
             .font(.body)
             .foregroundStyle(Palette.text)
             .tint(Palette.accent)
+            #if !targetEnvironment(macCatalyst)
             .overlay {
                 CallOverlay()
             }
+            #endif
             .preferredColorScheme(scheme)
             .task {
                 model.start()
@@ -63,7 +65,9 @@ struct RootView: View {
     }
 
     private var scheme: ColorScheme? {
+        #if !targetEnvironment(macCatalyst)
         if model.calls.coversScreen { return .dark }
+        #endif
         return (CrewTheme(rawValue: theme) ?? .system).scheme
     }
 }
