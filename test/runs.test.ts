@@ -120,6 +120,17 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.interims.at(-1)!.text, "Проверил.");
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Всё в порядке, пока!\n[[hangup]]" }, "a run that ends mid-message hands over only the rest");
     assert.deepEqual(texts(app, "alpha").slice(-2), ["Тесты зелёные. Осталось два упавших. Чиню.", "Проверил. Всё в порядке, пока!"]);
+    const heard = app.stub.interims.length;
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nугу"), "audio/wav");
+    const thought = app.fake.narrate(alpha, "[[topic: general]]\nОн просто соглашается.\n\n(sil", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, thought, "[[topic: general]]\nОн просто соглашается.\n\n(silent)", false);
+    await app.supervisor.pollCalls();
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.equal(app.stub.interims.length, heard, "a sentence followed by (silent) is not spoken while it is written");
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" });
+    assert.deepEqual(texts(app, "alpha").at(-1), "Проверил. Всё в порядке, пока!");
   });
 
   test("in a call, the rest of a message cut short between two polls is still spoken when the run ends", async () => {
@@ -274,6 +285,20 @@ describe("run handling", () => {
     await app.supervisor.pollCalls();
     assert.deepEqual(app.stub.says, [{ callId: call.id, text: "Кстати, проверка прошла, всё зелёное." }]);
     assert.deepEqual(app.stub.replies, []);
+    await app.agents.sendToAgent("alpha", "[Watchdog]\n- Sub-agent s2 «Сайт»: its run is active but it has written nothing for 55 min.", "watchdog", { summary: "s2 quiet" });
+    await app.supervisor.pollCalls();
+    assert.equal(app.fake.sentTo(alpha).length, 2);
+    const thought = app.fake.narrate(alpha, "[[topic: website]]\nФайлы меняются. Значит, работает. Не завис", { streaming: true });
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, thought, "[[topic: website]]\nФайлы меняются. Значит, работает. Не завис.\n\n(sil");
+    await app.supervisor.pollCalls();
+    app.fake.stream(alpha, thought, "[[topic: website]]\nФайлы меняются. Значит, работает. Не завис.\n\n(silent)", false);
+    await app.supervisor.pollCalls();
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.equal(app.stub.says.length, 1, "a thought the agent wrote before (silent) is never spoken, also while it was being written");
+    assert.deepEqual(app.stub.interims, []);
+    assert.deepEqual(texts(app, "alpha"), ["Кстати, проверка прошла, всё зелёное."]);
   });
 
   test("a goodbye marker stays out of the chat but reaches the call", async () => {

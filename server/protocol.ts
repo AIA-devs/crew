@@ -158,6 +158,18 @@ export function splitHangup(text: string): { text: string; hangup: boolean } {
   return { text: hangup ? text.replace(HANGUP, "").trim() : text, hangup };
 }
 
+const SILENT_LINE = /^[*_\s]*\(\s*silent\s*\)[*_\s]*$/i;
+
+export function silence(text: string): "bare" | "stray" | null {
+  const lines = text.split("\n").filter((line) => line.trim() && !CONTROL_LINE.test(line));
+  if (lines.length === 0 || (lines.length === 1 && SILENT_LINE.test(lines[0]!))) return "bare";
+  return SILENT_LINE.test(lines[0]!) || SILENT_LINE.test(lines.at(-1)!) ? "stray" : null;
+}
+
+export function isSilent(text: string): boolean {
+  return silence(text) !== null;
+}
+
 export function stripControl(text: string): { text: string; hangup: boolean } {
   return splitHangup(parseTopic(text).text);
 }

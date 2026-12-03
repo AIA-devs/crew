@@ -1,6 +1,6 @@
 import { open } from "node:fs/promises";
 import { isAbsolute, normalize, sep } from "node:path";
-import { escapeRegExp, ownerName } from "./protocol.ts";
+import { escapeRegExp, isSilent, ownerName } from "./protocol.ts";
 import type { T3 } from "./t3/types.ts";
 
 export type SpeakFirstDeps = {
@@ -35,7 +35,7 @@ export function callPrompt(text: string): boolean {
 
 export function spokenText(text: string): boolean {
   const bare = text.replace(/\[\[[^\]]*\]\]/g, " ").trim();
-  return bare !== "(silent)" && /[\p{L}\p{N}]/u.test(bare);
+  return !isSilent(bare) && /[\p{L}\p{N}]/u.test(bare);
 }
 
 function promptText(entry: Entry): string | null {

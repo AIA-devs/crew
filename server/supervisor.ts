@@ -10,7 +10,7 @@ import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
-import { clipLinked, EVENT_SOURCES, parseTopic, splitHangup } from "./protocol.ts";
+import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, silence, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -286,8 +286,8 @@ export class Supervisor {
     for (const message of this.deps.t3.messages(threadId, { runId: latest.runId })) {
       if (message.role !== "assistant") continue;
       const from = spoken.get(message.id) ?? 0;
-      if (from === WHOLE) continue;
-      const upTo = message.streaming ? finishedSentences(message.text, from) : message.text.length;
+      if (from === WHOLE || isSilent(message.text)) continue;
+      const upTo = !message.streaming ? message.text.length : send.source === "andrei-call" ? finishedSentences(message.text, from) : from;
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);
@@ -305,7 +305,7 @@ export class Supervisor {
     const messages = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant");
     for (const message of messages.slice(0, -1)) {
       const from = spoken.get(message.id);
-      if (from === undefined || from === WHOLE) continue;
+      if (from === undefined || from === WHOLE || isSilent(message.text)) continue;
       spoken.set(message.id, WHOLE);
       const piece = message.text.slice(from);
       if (!piece.trim()) continue;
@@ -643,7 +643,9 @@ export class Supervisor {
       const parsed = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "");
       const spoken = splitHangup(parsed.text);
       const text = spoken.text;
-      const silent = text === "" || text === SILENT;
+      const quiet = silence(text);
+      const silent = quiet !== null;
+      if (quiet === "stray") store.addEvent("silent-with-text", agentId, { runId: run.runId, source, text: text.slice(0, 500) });
       const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
       if (inCall) this.finishEarly(threadId, run.runId, callId!, source);
       const early = this.spokenRest(threadId, run.runId);
@@ -651,7 +653,7 @@ export class Supervisor {
       if (direct !== undefined) ids.push(direct);
       if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
-      if (source === "andrei-call" && callId) await this.reply(callId, early ? early.rest.trim() || SILENT : silent ? SILENT : parsed.text, run, early?.key);
+      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : early ? early.rest.trim() || SILENT : parsed.text, run, early?.key);
       else if (inCall && !silent && (!early || early.rest.trim())) this.says(callId!, early ? early.rest : parsed.text, early?.key);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
       return;

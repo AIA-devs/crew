@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
-import { ownerHeader, stripControl } from "../protocol.ts";
+import { isSilent, ownerHeader, stripControl } from "../protocol.ts";
 import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
@@ -332,7 +332,7 @@ export class CallManager {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
     const { said, hangup } = cleanReply(text);
-    if (said === "" || said === "(silent)") return;
+    if (isSilent(said)) return;
     this.clearFiller(live);
     const turn = (runId ? live.pending.find((entry) => entry.runId === runId) : undefined) ?? live.pending[0];
     this.answer(live, { kind: "reply", text: said, language: live.language, fixed: false, turn, hangup, key });
@@ -342,7 +342,7 @@ export class CallManager {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
     const { said, hangup } = cleanReply(text);
-    if (said === "" || said === "(silent)") return;
+    if (isSilent(said)) return;
     this.deliver(live, { kind: "reply", text: said, language: live.language, fixed: false, hangup, key });
   }
 
@@ -551,7 +551,7 @@ export class CallManager {
     }
     this.schedulePending(live);
     const { said, hangup } = cleanReply(text);
-    if (said === "" || said === "(silent)") {
+    if (isSilent(said)) {
       if (turn) {
         this.logTurn(live, turn, null, "silent");
         this.settleTurn(live, turn, "silent");

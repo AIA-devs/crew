@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Fixed: when an agent decides to stay silent but writes a thought next to `(silent)`, that thought no longer reaches your chat, your notifications or a call.
+
 ## 0.1.0 (9) - 2026-12-02
 
 ### Web and iPhone
