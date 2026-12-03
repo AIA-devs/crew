@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (13) - 2026-12-03
+
 ### Web and iPhone
 
 - Photos no longer set a message's width: a message is as wide as its text up to the usual maximum (at least about 300 points when it has a photo), the photo fills that width up to 340 points high and shows its middle when it is taller, and a click or tap opens it whole. Before, a tall screenshot squeezed its text to two or three words a line. Also on the Mac.
@@ -25,7 +27,7 @@ How to keep it:
 
 ### Mac
 
-- The Mac window looks like a Mac messenger: the Crew logo on top of the chat list with search and settings under it, a header bar over the chat with the agent's name, status, call and agent page buttons side by side, the current call as a strip over the chat instead of in the chat list, and messages at most half the chat's width.
+- The Mac window looks like a Mac messenger: the Crew logo on top of the chat list with search and settings under it, a header bar over the chat with the agent's name, status, call and agent page buttons side by side, the current call as a strip over the chat instead of in the chat list, and messages at most half the chat's width. TestFlight shows it as Mac build 0.1.0 (12).
 - Fixed: Return in the message field inserted a new line instead of sending; now Return sends, Shift+Return or Option+Return makes a new line.
 - Fixed: the Edit button in the chat's top corner did nothing; it is gone from there, and name and character are edited from the agent page (the button on the right of the chat header, or ⌘I).
 
