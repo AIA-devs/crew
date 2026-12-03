@@ -123,6 +123,32 @@ final class MacComposerTextView: UITextView {
         }
     }
 
+    override var keyCommands: [UIKeyCommand]? {
+        let send: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnPressed))
+        let shift: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLinePressed))
+        let option: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(newLinePressed))
+        let commands: [UIKeyCommand] = [send, shift, option]
+        for command in commands {
+            command.wantsPriorityOverSystemBehavior = true
+        }
+        return (super.keyCommands ?? []) + commands
+    }
+
+    @objc private func returnPressed() {
+        if markedTextRange != nil {
+            unmarkText()
+            return
+        }
+        onReturn?()
+    }
+
+    @objc private func newLinePressed() {
+        if markedTextRange != nil {
+            unmarkText()
+        }
+        insertText("\n")
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         guard markedTextRange == nil, presses.count == 1, let key = presses.first?.key else {
             super.pressesBegan(presses, with: event)
@@ -130,17 +156,6 @@ final class MacComposerTextView: UITextView {
         }
         let flags: UIKeyModifierFlags = key.modifierFlags.intersection([.shift, .alternate, .control, .command])
         switch key.keyCode {
-        case .keyboardReturnOrEnter, .keypadEnter:
-            if flags.isEmpty {
-                consumed.insert(key.keyCode)
-                onReturn?()
-                return
-            }
-            if flags == .shift || flags == .alternate {
-                consumed.insert(key.keyCode)
-                insertText("\n")
-                return
-            }
         case .keyboardEscape:
             if flags.isEmpty, onEscape?() == true {
                 consumed.insert(key.keyCode)

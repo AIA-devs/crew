@@ -191,8 +191,21 @@ struct ChatComposer: View {
             .foregroundStyle(Palette.text)
             .lineLimit(1...6)
             .focused($focused)
+            .onChange(of: text) { old, new in
+                hardwareReturn(old: old, new: new)
+            }
         #endif
     }
+
+    #if !targetEnvironment(macCatalyst)
+    private func hardwareReturn(old: String, new: String) {
+        guard HardwareKeyboard.connected, !HardwareKeyboard.newLineHeld, let typed = ReturnKey.typed(old: old, new: new) else { return }
+        text = typed
+        if hasText || !model.uploads.list(for: agentId).isEmpty {
+            send()
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func trailing(canSend: Bool) -> some View {

@@ -168,7 +168,7 @@ struct MacCallStripRow: View {
         .padding(.trailing, 12)
         .frame(height: MacChrome.stripHeight)
         .frame(maxWidth: .infinity)
-        .background(Palette.workSoft)
+        .background(Palette.workSoft, ignoresSafeAreaEdges: [])
         .hairline(.bottom)
         .accessibilityElement(children: .contain)
     }

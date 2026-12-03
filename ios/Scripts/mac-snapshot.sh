@@ -185,10 +185,35 @@ call() {
     sleep 2
     shot "$tag-agent-page-$mode"
     [ "$mode" = dark ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page.txt"
+    if [ "$tag" = 08-default ] && press "Edits the name and character"; then
+      sleep 2
+      shot "$tag-agent-edit-$mode"
+      press "Cancel" || true
+      sleep 1
+    fi
   fi
   press "End call" || true
   sleep 1
   note "other windows: $(others)"
+  quit_app
+}
+
+keys() {
+  local mode="$1" agent="${agents[4]:-${agents[0]:-}}"
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-keys" || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type "Return sends")"
+  note "$(run_tool key return shift)"
+  note "$(run_tool type "Shift Return is a new line")"
+  sleep 1
+  shot "10-keys-typed-$mode"
+  note "$(run_tool key return)"
+  sleep 3
+  shot "10-keys-sent-$mode"
   quit_app
 }
 
@@ -227,6 +252,7 @@ chats dark
 call dark 07-wide 1470 920
 call light 08-default "$width" "$height"
 call light 09-narrow 900 600
+keys light
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true

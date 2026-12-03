@@ -90,6 +90,38 @@ func click(_ point: CGPoint) {
     up?.post(tap: .cghidEventTap)
 }
 
+func typeText(_ value: String) {
+    for character in value {
+        let units: [UniChar] = Array(String(character).utf16)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            event?.post(tap: .cghidEventTap)
+            usleep(15_000)
+        }
+    }
+}
+
+func pressKey(_ code: CGKeyCode, flags: CGEventFlags) {
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+        usleep(60_000)
+    }
+}
+
+func find(_ app: AXUIElement, _ needle: String) -> AXUIElement? {
+    var found: AXUIElement?
+    var budget = 4000
+    _ = walk(app, budget: &budget) { element, _ in
+        guard labels(element).contains(where: { $0.hasPrefix(needle) }) else { return false }
+        found = element
+        return true
+    }
+    return found
+}
+
 func pid(_ text: String) -> pid_t {
     guard let value = Int32(text) else { fail("bad pid \(text)") }
     return value
@@ -185,6 +217,29 @@ case "press":
     click(CGPoint(x: rect.midX, y: rect.midY))
     print("clicked \(text(target, kAXRoleAttribute)) at \(Int(rect.midX)),\(Int(rect.midY))")
 
+case "click":
+    guard arguments.count >= 3 else { fail("usage: click <pid> <label prefix>") }
+    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+        print("not found: \(arguments[2])")
+        exit(2)
+    }
+    click(CGPoint(x: rect.midX, y: rect.midY))
+    print("clicked \(text(target, kAXRoleAttribute)) at \(Int(rect.midX)),\(Int(rect.midY))")
+
+case "type":
+    guard arguments.count >= 2 else { fail("usage: type <text>") }
+    typeText(arguments[1])
+    print("typed \(arguments[1].count) characters")
+
+case "key":
+    guard arguments.count >= 2 else { fail("usage: key return|escape [shift|option]") }
+    let codes: [String: CGKeyCode] = ["return": 36, "escape": 53]
+    guard let code = codes[arguments[1]] else { fail("unknown key \(arguments[1])") }
+    let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "option": .maskAlternate]
+    let flags: CGEventFlags = arguments.count >= 3 ? (modifiers[arguments[2]] ?? []) : []
+    pressKey(code, flags: flags)
+    print("key \(arguments.dropFirst().joined(separator: " "))")
+
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|tree|press")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|tree|press|click|type|key")
 }
