@@ -1,8 +1,48 @@
 import SwiftUI
+import CrewKit
 
 enum MacWidth {
     static let card: CGFloat = 640
     static let column: CGFloat = 780
+}
+
+private struct MacBubbleCapKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var macBubbleCap: CGFloat? {
+        get { self[MacBubbleCapKey.self] }
+        set { self[MacBubbleCapKey.self] = newValue }
+    }
+}
+
+struct MacBubbleCapReader: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: Double(width), gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset)).map { CGFloat($0) })
+            .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
+                proxy.size.width
+            } action: { (value: CGFloat) in
+                width = value
+            }
+    }
+}
+
+struct MacBubbleCap: ViewModifier {
+    let mine: Bool
+    @Environment(\.macBubbleCap) private var cap
+
+    func body(content: Content) -> some View {
+        if let cap {
+            content
+                .frame(maxWidth: cap, alignment: mine ? .trailing : .leading)
+        } else {
+            content
+        }
+    }
 }
 
 extension View {
@@ -12,6 +52,24 @@ extension View {
         self
             .frame(maxWidth: width, alignment: alignment)
             .frame(maxWidth: .infinity, alignment: alignment)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macBubbleWidth(mine: Bool) -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacBubbleCap(mine: mine))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macBubbleCapReader() -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacBubbleCapReader())
         #else
         self
         #endif

@@ -106,7 +106,7 @@ look() {
 }
 
 start() {
-  local tag="$1"
+  local tag="$1" w="${2:-$width}" h="${3:-$height}"
   launch "$tag" || return 1
   if ! wait_connected; then
     note "no client after launch with the saved address ($tag); relaunching with -crew.serverURL"
@@ -116,7 +116,7 @@ start() {
   fi
   note "connected clients: $(clients)"
   sleep 3
-  note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$width" "$height")"
+  note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
   sleep 2
 }
 
@@ -158,6 +158,40 @@ chats() {
   quit_app
 }
 
+press() {
+  local pressed
+  pressed="$(run_tool press "$(app_pid)" "$1")"
+  note "press $1: $pressed"
+  [[ "$pressed" == pressed* || "$pressed" == clicked* ]]
+}
+
+call() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" name
+  [ -n "$agent" ] || return 0
+  name="$(jq -r --arg id "$agent" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json")"
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  shot "$tag-chat-$agent-$mode"
+  if press "Call $name"; then
+    sleep 4
+    shot "$tag-call-screen-$mode"
+    if press "Minimise call"; then
+      sleep 2
+      shot "$tag-call-strip-$mode"
+    fi
+  fi
+  if press "Show the agent page"; then
+    sleep 2
+    shot "$tag-agent-page-$mode"
+    [ "$mode" = dark ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page.txt"
+  fi
+  press "End call" || true
+  sleep 1
+  note "other windows: $(others)"
+  quit_app
+}
+
 note "app: $app"
 note "socket: $socket"
 {
@@ -190,6 +224,9 @@ overview light
 overview dark
 chats light
 chats dark
+call dark 07-wide 1470 920
+call light 08-default "$width" "$height"
+call light 09-narrow 900 600
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true

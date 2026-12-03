@@ -92,6 +92,17 @@ extension TimelineItem {
     }
 }
 
+public enum BubbleWidth {
+    public static let share: Double = 0.5
+    public static let floor: Double = 400
+
+    public static func cap(chatWidth: Double, gutter: Double, sideInset: Double) -> Double? {
+        guard chatWidth > 0 else { return nil }
+        let room: Double = max(0, chatWidth - 2 * gutter - sideInset)
+        return min(room, max(chatWidth * share, min(room, floor)))
+    }
+}
+
 public enum BubbleGrouping {
     public static func layout(_ items: [TimelineItem], breaks: Set<String> = []) -> [String: BubbleLayout] {
         let sides = items.map(\.bubbleSide)

@@ -485,6 +485,7 @@ struct ChatTextBubble: View {
                         .background(Palette.canvas)
                         .environment(model)
                 }
+                .macBubbleWidth(mine: mine)
             if !mine {
                 Spacer(minLength: Spacing.bubbleSideInset)
             }
@@ -585,6 +586,7 @@ struct PendingBubble: View {
                             .background(Palette.canvas)
                             .environment(model)
                     }
+                    .macBubbleWidth(mine: true)
             }
             if item.failed {
                 failedLine
@@ -1033,6 +1035,7 @@ struct CallRowContent: View {
                 Spacer(minLength: 40)
             }
             card
+                .macBubbleWidth(mine: row.mine)
             if !row.mine {
                 Spacer(minLength: 40)
             }

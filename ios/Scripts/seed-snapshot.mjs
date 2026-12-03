@@ -176,6 +176,14 @@ const swiftCode = [
   "`swift test`: 412 тестов, все зелёные.",
 ].join("\n");
 
+const macReport = [
+  "Собрал Mac-версию: она запускается, подключается к серверу, показывает чаты и звонит. Ночью дважды падала сборка в Xcode Cloud из-за подписи, поправил профиль и перезапустил, теперь обе сборки, iPhone и Mac, проходят с первого раза.",
+  "",
+  "1. Поставь TestFlight из Mac App Store и войди своим Apple ID.",
+  "2. При первом запуске впиши адрес сервера, как на телефоне, и разреши уведомления.",
+  "3. Если что-то выглядит не так, пришли скриншот, поправлю в следующей сборке.",
+].join("\n");
+
 const scenarios = [
   async (agentId) => {
     await andreiText(agentId, "Как там миграция отчётов? Успеваем к пятнице?");
@@ -197,6 +205,8 @@ const scenarios = [
   async (agentId) => {
     await andreiText(agentId, "Собери версию для Mac и пришли скриншоты");
     await threadOf(agentId);
+    await agentSays(agentId, macReport);
+    await andreiText(agentId, "Ок, а адрес сервера он проверяет?");
     await agentSays(agentId, swiftCode);
     await dev("subagent", { agentId, title: "Mac Catalyst", activity: "Собирает приложение для Mac", status: "running" });
     await dev("narrate", { agentId, text: "Читаю ios/project.yml и проверяю подпись" });

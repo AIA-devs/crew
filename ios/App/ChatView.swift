@@ -200,6 +200,7 @@ struct ChatView: View {
             .padding(.top, 4)
         }
         .defaultScrollAnchor(.bottom)
+        .macBubbleCapReader()
         .modifier(KeepsBottomOnResize())
         .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
         .scrollDismissesKeyboard(.interactively)
@@ -392,21 +393,24 @@ struct ChatTopBar: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 6) {
-            ChatHeader(agentId: agentId)
-            #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst)
+        VStack(spacing: 0) {
+            MacChatHeader(agentId: agentId)
+            MacCallStrip()
             if router?.sidebarHidden ?? true {
-                CallBar()
                 ConnectionBanner()
             }
-            #else
+        }
+        #else
+        VStack(spacing: 6) {
+            ChatHeader(agentId: agentId)
             CallBar()
             ConnectionBanner()
-            #endif
         }
         .background(alignment: .top) {
             TopFade()
         }
+        #endif
     }
 }
 

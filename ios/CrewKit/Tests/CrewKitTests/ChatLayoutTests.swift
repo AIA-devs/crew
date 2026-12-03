@@ -159,6 +159,14 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(BubbleGrouping.layout([.typing]), ["typing": BubbleLayout(side: .theirs, groupStart: true, tail: true)])
     }
 
+    func testWideChatsCapBubblesAtHalfTheirWidth() {
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 1600, gutter: 16, sideInset: 64), 800)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 910, gutter: 16, sideInset: 64), 455)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 560, gutter: 16, sideInset: 64), 400)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 400, gutter: 16, sideInset: 64), 304)
+        XCTAssertNil(BubbleWidth.cap(chatWidth: 0, gutter: 16, sideInset: 64))
+    }
+
     func testPendingSecretCardFromASubAgent() throws {
         let card = try XCTUnwrap(try Fixture.message("message-secret.json").secret)
         XCTAssertEqual(card.requestId, "req-1")

@@ -150,10 +150,19 @@ struct MacSplitView: View {
         case .info(let agentId):
             AgentPanelView(agentId: agentId)
                 .id(agentId)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    MacCallStrip()
+                }
         case .inbox:
             InboxView(path: choosing)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    MacCallStrip()
+                }
         case nil:
             MacEmptyDetail()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    MacCallStrip()
+                }
         }
     }
 
@@ -171,9 +180,9 @@ struct MacSplitView: View {
 
     @ViewBuilder
     private var inspector: some View {
-        if let agentId = path.first?.chatId {
+        if info.wrappedValue, let agentId = path.first?.chatId {
             NavigationStack {
-                AgentPanelView(agentId: agentId)
+                AgentPanelView(agentId: agentId, inspector: true)
             }
             .id(agentId)
         }

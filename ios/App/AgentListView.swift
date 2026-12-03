@@ -171,18 +171,22 @@ struct ChatListScreen: View {
     var body: some View {
         let page: ChatListPage = model.state.chatList(query: query)
         let inbox: InboxPage = model.state.inboxPage(now: Date(), calendar: Calendar.current)
-        list(page, inbox: inbox)
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 0)
-            .background(Palette.canvas.ignoresSafeArea())
-            .overlay {
-                if page.noResults {
-                    ContentUnavailableView.search(text: page.query)
+        #if targetEnvironment(macCatalyst)
+        styled(list(page, inbox: inbox), page: page, inbox: inbox)
+            .navigationTitle("Crew")
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    MacSidebarHeader(summary: page.summary, sleep: sleepDetail, query: $query, wake: {
+                        model.setSleep(false)
+                    }, openSettings: {
+                        showSettings = true
+                    })
+                    ConnectionBanner()
                 }
             }
-            .animation(.snappy, value: page.rows.map(\.id))
-            .animation(.snappy, value: inbox.isEmpty)
+        #else
+        styled(list(page, inbox: inbox), page: page, inbox: inbox)
             .modifier(ChatListSearch(query: $query))
             .navigationTitle("Crew")
             .navigationBarTitleDisplayMode(.inline)
@@ -195,19 +199,35 @@ struct ChatListScreen: View {
                     ConnectionBanner()
                 }
             }
-            #if !targetEnvironment(macCatalyst)
             .background {
                 SwipeBackEnabler()
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
-            #endif
+        #endif
+    }
+
+    private func styled(_ content: some View, page: ChatListPage, inbox: InboxPage) -> some View {
+        content
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .background(Palette.canvas.ignoresSafeArea())
+            .overlay {
+                if page.noResults {
+                    ContentUnavailableView.search(text: page.query)
+                }
+            }
+            .animation(.snappy, value: page.rows.map(\.id))
+            .animation(.snappy, value: inbox.isEmpty)
     }
 
     private func list(_ page: ChatListPage, inbox: InboxPage) -> some View {
         List {
             if !page.searching {
+                #if !targetEnvironment(macCatalyst)
                 header(page)
+                #endif
                 inboxRow(inbox)
             }
             rows(page.rows)
@@ -366,7 +386,7 @@ struct ChatListScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if model.serverURL != nil && model.state.connection != .open {
-            ToolbarItem(placement: ChatListScreen.connectionPlacement) {
+            ToolbarItem(placement: .topBarLeading) {
                 ConnIndicator(status: model.state.connection, hint: true)
             }
         }
@@ -385,14 +405,6 @@ struct ChatListScreen: View {
             }
             .accessibilityLabel("Settings")
         }
-    }
-
-    static var connectionPlacement: ToolbarItemPlacement {
-        #if targetEnvironment(macCatalyst)
-        return .topBarTrailing
-        #else
-        return .topBarLeading
-        #endif
     }
 
     private var sleepButton: some View {
@@ -426,60 +438,12 @@ struct ChatListScreen: View {
 
 struct ChatListSearch: ViewModifier {
     @Binding var query: String
-    #if targetEnvironment(macCatalyst)
-    @Environment(MacRouter.self) private var router: MacRouter?
-    @State private var presented: Bool = false
-    @FocusState private var focused: Bool
-    #endif
 
     func body(content: Content) -> some View {
-        #if targetEnvironment(macCatalyst)
-        content
-            .searchable(text: $query, isPresented: $presented, prompt: Text("Search"))
-            .modifier(MacSearchFocus(focused: $focused))
-            .onChange(of: router?.request) { _, request in
-                guard request?.action == .find else { return }
-                find()
-            }
-        #else
         content
             .searchable(text: $query, prompt: Text("Search"))
-        #endif
-    }
-
-    #if targetEnvironment(macCatalyst)
-    private func find() {
-        if #available(iOS 18, *) {
-            presented = true
-            focused = true
-            return
-        }
-        guard presented else {
-            presented = true
-            return
-        }
-        presented = false
-        DispatchQueue.main.async {
-            presented = true
-        }
-    }
-    #endif
-}
-
-#if targetEnvironment(macCatalyst)
-struct MacSearchFocus: ViewModifier {
-    let focused: FocusState<Bool>.Binding
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .searchFocused(focused)
-        } else {
-            content
-        }
     }
 }
-#endif
 
 struct ListNote: View {
     let text: String

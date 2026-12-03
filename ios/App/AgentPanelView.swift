@@ -4,21 +4,31 @@ import CrewKit
 
 struct AgentPanelView: View {
     let agentId: String
+    var inspector: Bool = false
     @Environment(CrewModel.self) private var model
     @State private var editing: Bool = false
     @State private var heroVisible: Bool = true
 
     var body: some View {
+        if inspector {
+            page
+                .toolbar(.hidden, for: .navigationBar)
+        } else {
+            page
+                .navigationTitle(model.agentName(agentId))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .toolbar {
+                    toolbarContent
+                }
+        }
+    }
+
+    private var page: some View {
         TimelineView(.everyMinute) { context in
             content(now: context.date)
         }
         .background(Palette.canvas.ignoresSafeArea())
-        .navigationTitle(model.agentName(agentId))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            toolbarContent
-        }
         .sheet(isPresented: $editing) {
             ProfileEditor(agentId: agentId)
                 .environment(model)
