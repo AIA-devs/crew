@@ -238,4 +238,78 @@ final class SuspendTests: XCTestCase {
         foreground.notificationEnded(inBackground: false)
         XCTAssertFalse(foreground.shouldPark(callActive: false, ringing: false))
     }
+
+    func testDeskLifecycleNeverParks() {
+        var desk = SocketLifecycle(keepsSocket: true)
+        desk.phaseChanged(active: false, background: false)
+        XCTAssertFalse(desk.shouldPark(callActive: false, ringing: false))
+        desk.phaseChanged(active: false, background: true)
+        XCTAssertTrue(desk.inBackground)
+        XCTAssertFalse(desk.shouldPark(callActive: false, ringing: false))
+        desk.notificationBegan()
+        desk.notificationEnded(inBackground: true)
+        XCTAssertFalse(desk.shouldPark(callActive: false, ringing: false))
+        XCTAssertFalse(desk.parked)
+        var phone = SocketLifecycle()
+        phone.phaseChanged(active: false, background: true)
+        XCTAssertTrue(phone.shouldPark(callActive: false, ringing: false))
+    }
+
+    func testDeskPresenceFollowsTheWebPage() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var presence = DeskPresence(now: start)
+        XCTAssertEqual(presence.report(agentId: "rvn", at: start), PresenceReport(visible: true, agentId: "rvn"))
+        XCTAssertEqual(presence.idleCheck(at: start), start.addingTimeInterval(600))
+        XCTAssertEqual(presence.report(agentId: nil, at: start.addingTimeInterval(599)), PresenceReport(visible: true, agentId: nil))
+        XCTAssertEqual(presence.report(agentId: "rvn", at: start.addingTimeInterval(600)), PresenceReport(visible: false, agentId: "rvn", why: "idle"))
+        XCTAssertNil(presence.idleCheck(at: start.addingTimeInterval(600)))
+
+        presence.input(at: start.addingTimeInterval(700))
+        XCTAssertEqual(presence.report(agentId: "rvn", at: start.addingTimeInterval(701)), PresenceReport(visible: true, agentId: "rvn"))
+        XCTAssertEqual(presence.idleCheck(at: start.addingTimeInterval(701)), start.addingTimeInterval(1300))
+        presence.input(at: start.addingTimeInterval(650))
+        XCTAssertEqual(presence.lastInput, start.addingTimeInterval(700))
+
+        presence.setShown(false, at: start.addingTimeInterval(800))
+        XCTAssertEqual(presence.report(agentId: "rvn", at: start.addingTimeInterval(801)), PresenceReport(visible: false, agentId: "rvn", why: "hidden"))
+        XCTAssertEqual(presence.report(agentId: "rvn", at: start.addingTimeInterval(5000)), PresenceReport(visible: false, agentId: "rvn", why: "hidden"))
+        XCTAssertNil(presence.idleCheck(at: start.addingTimeInterval(801)))
+        presence.input(at: start.addingTimeInterval(900))
+        XCTAssertEqual(presence.report(agentId: nil, at: start.addingTimeInterval(901)).why, "hidden")
+
+        presence.setShown(true, at: start.addingTimeInterval(5000))
+        XCTAssertEqual(presence.report(agentId: nil, at: start.addingTimeInterval(5001)), PresenceReport(visible: true, agentId: nil))
+        XCTAssertEqual(PresenceReport(visible: true, agentId: nil, why: "idle").why, nil)
+
+        let background = DeskPresence(shown: false, now: start)
+        XCTAssertEqual(background.report(agentId: nil, at: start).why, "hidden")
+    }
+
+    func testPresenceReasonIsSentAndReplayedAfterAReconnect() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: url, settings: fastSettings(), factory: { pool.make($0) })
+        await connection.setPresence(visible: false, agentId: "rvn", why: "idle")
+        await connection.start()
+        let first = await eventually { pool.transports.first?.sentTypes.contains("presence") == true }
+        XCTAssertTrue(first)
+        XCTAssertFalse(pool.transports.first?.sentTypes.contains("device.register") ?? true)
+        let sent = try XCTUnwrap(presences(pool.transports.first).last)
+        XCTAssertEqual(sent["visible"] as? Bool, false)
+        XCTAssertEqual(sent["why"] as? String, "idle")
+        XCTAssertEqual(sent["agentId"] as? String, "rvn")
+
+        await connection.setPresence(visible: false, agentId: nil, why: "hidden")
+        pool.transports.first?.close()
+        let replayed = await eventually { pool.transports.count >= 2 && self.presences(pool.transports.last).isEmpty == false }
+        XCTAssertTrue(replayed)
+        let again = try XCTUnwrap(presences(pool.transports.last).last)
+        XCTAssertEqual(again["why"] as? String, "hidden")
+        XCTAssertTrue(again["agentId"] is NSNull)
+
+        await connection.setPresence(visible: true, agentId: "rvn")
+        let visible = await eventually { self.presences(pool.transports.last).last?["visible"] as? Bool == true }
+        XCTAssertTrue(visible)
+        XCTAssertNil(presences(pool.transports.last).last?["why"])
+        await connection.stop()
+    }
 }

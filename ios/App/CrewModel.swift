@@ -35,6 +35,9 @@ final class CrewModel {
     @ObservationIgnored private var cardSweep: CardSweep = CardSweep()
     @ObservationIgnored var onCardsIdle: (() -> Void)?
     private let snapshots: SnapshotStore?
+    #if targetEnvironment(macCatalyst)
+    let desk: DeskSession = DeskSession()
+    #endif
 
     init() {
         AttachmentStaging.clear()
@@ -53,6 +56,10 @@ final class CrewModel {
             state = cached
             cachedState = cached
         }
+        #if targetEnvironment(macCatalyst)
+        lifecycle = SocketLifecycle(keepsSocket: true)
+        desk.model = self
+        #endif
     }
 
     func start(visible: Bool = true) {
@@ -67,15 +74,21 @@ final class CrewModel {
                 self.handle(event)
             }
         }
+        #if targetEnvironment(macCatalyst)
+        desk.begin(visible: foreground)
+        #else
         let registration = CrewModel.deviceRegistration()
+        #endif
         let cached: CrewState? = cachedState
         let hasServer: Bool = serverURL != nil
         Task {
             if let cached {
                 await connection.restore(cached)
             }
+            #if !targetEnvironment(macCatalyst)
             await connection.register(registration)
             await connection.setPresence(visible: foreground, agentId: nil)
+            #endif
             if hasServer {
                 await connection.start()
             }
@@ -84,6 +97,9 @@ final class CrewModel {
 
     private func handle(_ event: CrewEvent) {
         calls.handle(event)
+        #if targetEnvironment(macCatalyst)
+        desk.handle(event)
+        #endif
         if lifecycle.inBackground {
             parkIfIdle()
         }
@@ -123,6 +139,9 @@ final class CrewModel {
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
+        #if targetEnvironment(macCatalyst)
+        deskPhaseChanged(phase)
+        #else
         let active: Bool = phase == .active
         let background: Bool = phase == .background
         isForeground = active
@@ -136,6 +155,7 @@ final class CrewModel {
             return
         }
         sendPresence()
+        #endif
     }
 
     func beginNotificationWork() async {
@@ -181,11 +201,31 @@ final class CrewModel {
         return true
     }
 
+    #if targetEnvironment(macCatalyst)
+    private func deskPhaseChanged(_ phase: ScenePhase) {
+        isForeground = phase == .active
+        desk.sceneChanged(phase)
+        if phase == .active {
+            let connection = self.connection
+            Task { await connection.reconnectNow() }
+            if let agentId = openAgentId {
+                markRead(agentId)
+            }
+        } else if phase == .background {
+            saveSnapshot()
+        }
+    }
+    #endif
+
     private func sendPresence() {
+        #if targetEnvironment(macCatalyst)
+        desk.sendPresence()
+        #else
         let connection = self.connection
         let visible: Bool = isForeground
         let agentId: String? = isForeground ? openAgentId : nil
         Task { await connection.setPresence(visible: visible, agentId: agentId) }
+        #endif
     }
 
     func markRead(_ agentId: String) {

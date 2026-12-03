@@ -26,9 +26,15 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             let granted: Bool = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            #if targetEnvironment(macCatalyst)
+            if granted {
+                self.model.desk.authorized()
+            }
+            #else
             if granted {
                 UIApplication.shared.registerForRemoteNotifications()
             }
+            #endif
         }
     }
 
