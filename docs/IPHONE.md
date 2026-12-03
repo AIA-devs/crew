@@ -109,6 +109,7 @@ The slow part is the round trip through his phone: agents cannot see the iPhone 
 ## 11. Native design decisions (taken 2026-12-02 by the track, Andrei asleep, on Claude Workers' word)
 
 - His bubbles stay soft lavender (the web's `--me`), not solid accent.
+- Photos never set a bubble's width (Andrei, 2026-12-03, all platforms): the bubble is as wide as its text up to its one maximum, at least 300 points with a photo; one photo fills that width up to 340 points high and shows its middle when taller, several fill it two per row in tiles at most 170 high; a tap opens them whole (`PhotoLayout` in CrewKit, `PhotoGrid` in `AttachmentViews.swift`).
 - Pinned chats are ordinary rows at the top of the list with a small pin, as on the web. Until 2026-12-02 14:54 up to three of them were big avatars above the list (mockup 01); Andrei: a pin only keeps the chat on top, nothing else.
 - A card in the chat shows the recommendation and Yes; options, words and voice are in an answer sheet.
 - Ticks (Andrei, 2026-12-02 call, as in messengers; the web shows the same): clock = not accepted yet, ✓ grey = Crew accepted, ✓✓ grey = delivered to the agent's thread, ✓✓ accent = the agent started on it.

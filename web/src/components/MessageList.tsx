@@ -226,15 +226,8 @@ function useSwipeReply(onReply: () => void) {
   };
 }
 
-const IMAGE_W = 300;
-const IMAGE_H = 340;
-
 function imageBox(a: Attachment): CSSProperties {
-  const w = a.width ?? 1;
-  const h = a.height ?? 1;
-  let width = Math.min(w, IMAGE_W);
-  if ((width * h) / w > IMAGE_H) width = (IMAGE_H * w) / h;
-  return { width: Math.max(48, Math.round(width)), aspectRatio: `${w} / ${h}` };
+  return { aspectRatio: `${a.width ?? 1} / ${a.height ?? 1}` };
 }
 
 export function Attachments({ list }: { list: Attachment[] }) {
@@ -325,6 +318,7 @@ function TextBubble({ message, agentName, tick, enter, onJump }: { message: Mess
   const voice = b.via === "voice";
   const atts = attachmentsOf(b);
   const mediaOnly = !voice && !b.text && !b.replyTo && atts.length > 0 && atts.every(isInlineImage);
+  const images = atts.some(isInlineImage);
   const reply = () => setReply(message.agentId, message);
   const swipe = useSwipeReply(reply);
   const [open, setOpen] = useState(false);
@@ -347,7 +341,7 @@ function TextBubble({ message, agentName, tick, enter, onJump }: { message: Mess
       <span className="swipe-hint" ref={swipe.hint} aria-hidden="true">
         <ReplyIcon size={18} />
       </span>
-      <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", mediaOnly && "is-media")} title={clock(message.createdAt)}>
+      <div ref={swipe.bubble} className={cls("bubble", mine ? "bubble-me" : "bubble-agent", voice && "bubble-voice", atts.length > 0 && "has-atts", images && "has-images", mediaOnly && "is-media")} title={clock(message.createdAt)}>
         {b.replyTo && <Quote reply={b.replyTo} agentName={agentName} onJump={onJump} />}
         {voice && <VoiceHead seed={String(message.id)} label="Voice" open={open} onToggle={long ? () => setOpen((v) => !v) : undefined} />}
         <Attachments list={atts} />
@@ -407,7 +401,7 @@ function PendingBubble({ item, agentName, online, onRetry, onJump, enter }: { it
   const status = item.failed ? null : pendingStatus(item, online);
   return (
     <div className={cls("row row-me", enter)} data-pending={item.clientId} data-state={item.failed ? "failed" : item.ackedAt !== null ? "acked" : "sending"}>
-      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice", !!item.attachments?.length && "has-atts")}>
+      <div className={cls("bubble bubble-me is-pending", item.failed && "is-failed", item.kind === "voice" && "bubble-voice", !!item.attachments?.length && "has-atts", !!item.attachments?.some(isInlineImage) && "has-images")}>
         {item.replyTo && <Quote reply={item.replyTo} agentName={agentName} onJump={onJump} />}
         {item.kind === "voice" && <VoiceHead seed={item.clientId} label="Voice" />}
         <Attachments list={item.attachments ?? []} />

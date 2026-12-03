@@ -1509,7 +1509,8 @@ a {
 }
 
 .bubble {
-  max-width: min(480px, 86%);
+  --bubble-max: min(480px, 86%);
+  max-width: var(--bubble-max);
   padding: 9px 14px 10px;
   border-radius: 18px 18px 18px 6px;
   background: var(--agent);
@@ -1600,7 +1601,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: min(340px, 86%);
+  --bubble-max: min(340px, 86%);
   padding: 10px 14px 10px 10px;
 }
 .voice-head {
@@ -5033,6 +5034,9 @@ button.chat-sub-agenda:hover {
 .bubble-voice .atts {
   margin: 0;
 }
+.bubble.has-images {
+  min-width: min(300px, var(--bubble-max));
+}
 .bubble.is-media {
   padding: 4px;
 }
@@ -5040,16 +5044,18 @@ button.chat-sub-agenda:hover {
   border-radius: 14px;
 }
 .att-images {
-  max-width: 100%;
+  width: 100%;
+  contain: inline-size;
 }
 .att-images.is-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 140px));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
 .att-img {
   display: block;
-  max-width: 100%;
+  width: 100%;
+  max-height: 340px;
   padding: 0;
   border: 0;
   border-radius: 12px;
@@ -5058,8 +5064,8 @@ button.chat-sub-agenda:hover {
   cursor: zoom-in;
 }
 .att-images.is-grid .att-img {
-  width: 100%;
   aspect-ratio: 1;
+  max-height: 170px;
 }
 .att-img img {
   display: block;
@@ -5962,11 +5968,11 @@ button.chat-sub-agenda:hover {
     gap: 6px;
   }
   .bubble {
-    max-width: 80%;
+    --bubble-max: 80%;
     padding: 8px 13px 9px;
   }
   .bubble-voice {
-    max-width: 86%;
+    --bubble-max: 86%;
   }
   .callrow-meta {
     max-width: 220px;

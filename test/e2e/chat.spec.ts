@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { deflateSync } from "node:zlib";
 import { expectFrame, frames, open, shot, stubNotifications, trackPage } from "./helpers.ts";
 
@@ -72,6 +72,53 @@ async function pick(page: Page, files: { name: string; mimeType: string; buffer:
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Attach files" }).click();
   await (await chooser).setFiles(files);
+}
+
+type PhotoTile = { left: number; right: number; width: number; height: number; fit: string; position: string; imgWidth: number; imgHeight: number };
+type PhotoLayout = { bubble: number; inner: number; innerLeft: number; innerRight: number; tiles: PhotoTile[] };
+
+async function photoLayout(bubble: Locator): Promise<PhotoLayout> {
+  await expect.poll(() => bubble.evaluate((el) => (el.closest(".row") as HTMLElement).getAnimations({ subtree: true }).length)).toBe(0);
+  return bubble.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    const innerLeft = box.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
+    const innerRight = box.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight);
+    const tiles = [...el.querySelectorAll(".att-img")].map((tile) => {
+      const r = tile.getBoundingClientRect();
+      const img = tile.querySelector("img") as HTMLImageElement;
+      const ir = img.getBoundingClientRect();
+      const is = getComputedStyle(img);
+      return { left: r.left, right: r.right, width: r.width, height: r.height, fit: is.objectFit, position: is.objectPosition, imgWidth: ir.width, imgHeight: ir.height };
+    });
+    return { bubble: box.width, inner: innerRight - innerLeft, innerLeft, innerRight, tiles };
+  });
+}
+
+function expectCropped(tile: PhotoTile): void {
+  expect(tile.fit).toBe("cover");
+  expect(tile.position).toBe("50% 50%");
+  expect(tile.imgWidth).toBeCloseTo(tile.width, 0);
+  expect(tile.imgHeight).toBeCloseTo(tile.height, 0);
+}
+
+async function sendPictures(page: Page, request: APIRequestContext, pictures: { name: string; width: number; height: number }[], caption: string): Promise<Locator> {
+  await request.post("/__mock/clear-frames");
+  await pick(
+    page,
+    pictures.map((p) => ({ name: p.name, mimeType: "image/png", buffer: pngBytes(p.width, p.height) }))
+  );
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(pictures.length);
+  const input = page.getByRole("textbox", { name: "Message HeartBit" });
+  await input.fill(caption);
+  await input.press("Enter");
+  await expectFrame(request, { t: "send", agentId: "heartbit", text: caption });
+  const bubble = page.locator(".row-me[data-message]").last().locator(".bubble");
+  await expect(bubble.locator(".att-img")).toHaveCount(pictures.length);
+  if (caption) await expect(bubble.locator(".plain")).toHaveText(caption);
+  else await expect(bubble.locator(".plain")).toHaveCount(0);
+  for (const img of await bubble.locator(".att-img img").all()) await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  return bubble;
 }
 
 async function readAll(request: APIRequestContext, agentId: string): Promise<void> {
@@ -436,7 +483,7 @@ test("a chat with unread messages opens at an «Unread messages» line before th
   await expect.poll(() => atBottom(page)).toBe(true);
 });
 
-test("files attach with the paperclip, upload at once as tiles and go with the message; pictures are shrunk to 2000 px and shown at their shape, other files as a row; the picture opens full screen", async ({ page, request }) => {
+test("files attach with the paperclip, upload at once as tiles and go with the message; pictures are shrunk to 2000 px and fill the bubble's width, which their caption sets from a 300 px floor up to the bubble's max, cropped when tall and in a two-column grid when several; other files as a row; the picture opens full screen", async ({ page, request }) => {
   test.setTimeout(90_000);
   await open(page, "#/heartbit");
   await pick(page, [
@@ -464,9 +511,11 @@ test("files attach with the paperclip, upload at once as tiles and go with the m
   const image = bubble.locator(".att-img");
   await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000);
   expect(await image.evaluate((el) => getComputedStyle(el).aspectRatio)).toBe("2000 / 1000");
-  const box = await image.boundingBox();
-  expect(Math.round(box!.width)).toBe(300);
-  expect(Math.round(box!.height)).toBe(150);
+  const first = await photoLayout(bubble);
+  expect(first.bubble).toBeCloseTo(300, 0);
+  expect(first.tiles[0].left).toBeCloseTo(first.innerLeft, 0);
+  expect(first.tiles[0].width).toBeCloseTo(first.inner, 0);
+  expect(first.tiles[0].height).toBeCloseTo(first.inner / 2, 0);
   await expect(bubble.locator(".att-file")).toContainText("build.log");
   await expect(bubble.locator(".att-file")).toHaveAttribute("href", /^\/files\/f[0-9a-f]{20}$/);
   await expect(page.locator(".bubble-agent").last()).toContainText("Принял");
@@ -487,12 +536,56 @@ test("files attach with the paperclip, upload at once as tiles and go with the m
   expect((bare.attachments as string[]).length).toBe(1);
   await expect(page.locator(".row-me .bubble").last().locator(".att-file")).toContainText("notes.txt");
   await expect(page.locator(".row-me .bubble").last().locator(".plain")).toHaveCount(0);
+  await expect(page.locator(".bubble-agent").last()).toContainText("Вижу файл: notes.txt");
+  await expect.poll(() => atBottom(page)).toBe(true);
   const fileBubble = page.locator(".row-me .bubble").last();
   const fileBox = (await fileBubble.boundingBox())!;
   await fileBubble.dblclick({ position: { x: fileBox.width / 2, y: 3 } });
   await expect(page.locator(".reply-bar .quote-text")).toHaveText("notes.txt");
   await input.press("Escape");
   await expect(page.locator(".reply-bar")).toHaveCount(0);
+
+  const caption = "Вот весь экран онбординга: сверху шапка с прогрессом, ниже карточки целей, а внизу кнопка, которая уезжает под клавиатуру";
+  const tall = { name: "tall.png", width: 390, height: 844 };
+  const longBubble = await sendPictures(page, request, [tall], caption);
+  const long = await photoLayout(longBubble);
+  expect(long.bubble).toBeCloseTo(480, 0);
+  expect(long.tiles[0].left).toBeCloseTo(long.innerLeft, 0);
+  expect(long.tiles[0].width).toBeCloseTo(long.inner, 0);
+  expect(long.tiles[0].height).toBeCloseTo(340, 0);
+  expectCropped(long.tiles[0]);
+  await longBubble.locator(".att-img").click();
+  await expect(page.getByRole("dialog", { name: "tall.png" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "tall.png" })).toBeHidden();
+
+  const word = await photoLayout(await sendPictures(page, request, [tall], "Шапка"));
+  expect(word.bubble).toBeCloseTo(300, 0);
+  expect(word.tiles[0].left).toBeCloseTo(word.innerLeft, 0);
+  expect(word.tiles[0].width).toBeCloseTo(word.inner, 0);
+  expect(word.tiles[0].height).toBeCloseTo(340, 0);
+  expectCropped(word.tiles[0]);
+
+  const onlyBubble = await sendPictures(page, request, [tall], "");
+  const only = await photoLayout(onlyBubble);
+  expect(only.bubble).toBeCloseTo(300, 0);
+  expect(only.tiles[0].left).toBeCloseTo(only.innerLeft, 0);
+  expect(only.tiles[0].width).toBeCloseTo(only.inner, 0);
+  expect(only.tiles[0].height).toBeCloseTo(340, 0);
+  expectCropped(only.tiles[0]);
+  await expect(onlyBubble.locator(".tick.is-over")).toBeVisible();
+
+  const grid = await photoLayout(await sendPictures(page, request, [tall, { name: "wide.png", width: 1600, height: 900 }], caption));
+  expect(grid.bubble).toBeCloseTo(480, 0);
+  expect(grid.tiles[0].left).toBeCloseTo(grid.innerLeft, 0);
+  expect(grid.tiles[1].right).toBeCloseTo(grid.innerRight, 0);
+  expect(grid.tiles[0].width).toBeCloseTo(grid.tiles[1].width, 0);
+  expect(grid.tiles[0].width).toBeGreaterThan(grid.inner / 2 - 8);
+  for (const tile of grid.tiles) {
+    expect(tile.height).toBeCloseTo(170, 0);
+    expectCropped(tile);
+  }
+  await shot(page, "desktop-light-attachments-photos");
 });
 
 test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes stay text; a failed upload holds the message until retried; Enter during an upload sends when it is done; a voice message takes the attachments", async ({ page, context, request }) => {
@@ -754,7 +847,7 @@ test.describe("on a touch phone", () => {
     await shot(page, "phone-dark-recording-transcript");
   });
 
-  test("in the dark, a chat opens at its unread line and a picture attaches and shows in the chat", async ({ page, request }) => {
+  test("in the dark, a chat opens at its unread line and a picture attaches and shows in the chat as wide as a bubble may be, up to the 300 px floor", async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await fill(request, "heartbit", 16);
     await request.post("/__mock/unread", { data: { agentId: "heartbit", count: 16 } });
@@ -773,6 +866,14 @@ test.describe("on a touch phone", () => {
     await expect(image).toBeVisible();
     await expect.poll(() => image.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1200);
     await expect(page.locator(".row-me .bubble").last().locator(".tick.is-over")).toHaveAttribute("data-tick", "sent");
+    const sent = page.locator(".row-me[data-message]").last();
+    const row = await sent.evaluate((el) => el.getBoundingClientRect().width);
+    const photo = await photoLayout(sent.locator(".bubble"));
+    expect(photo.bubble).toBeCloseTo(Math.min(300, row * 0.8), 0);
+    expect(photo.tiles[0].left).toBeCloseTo(photo.innerLeft, 0);
+    expect(photo.tiles[0].width).toBeCloseTo(photo.inner, 0);
+    expect(photo.tiles[0].height).toBeCloseTo(340, 0);
+    expect(photo.innerRight).toBeLessThanOrEqual(390);
     await shot(page, "phone-dark-attachments-sent");
   });
 

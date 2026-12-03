@@ -14,10 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- Photos no longer set a message's width: a message is as wide as its text up to the usual maximum (at least about 300 points when it has a photo), the photo fills that width up to 340 points high and shows its middle when it is taller, and a click or tap opens it whole. Before, a tall screenshot squeezed its text to two or three words a line. Also on the Mac.
+
 ### iPhone
 
 - With a hardware keyboard, Return sends the message and Shift+Return makes a new line; the on-screen keyboard is unchanged.
-- Fixed: a photo sent with text squeezed the text to the photo's width (a tall screenshot left two or three words per line); the text now takes the normal message width and a single photo grows to it, also on the Mac.
+- Fixed: the time and ticks of your message of several lines could cover the end of its last line; also on the Mac.
 
 ### Mac
 
