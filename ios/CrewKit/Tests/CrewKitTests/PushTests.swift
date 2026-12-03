@@ -602,6 +602,15 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(33, kind: .secret, ["label": "Token", "status": "saved"])])), [.withdraw("crew.message.33")])
     }
 
+    func testDeskAlertsClearAnsweredCardsLeftFromTheLastRun() throws {
+        var alerts = DeskAlerts()
+        let answered = try Fixture.message("message-question-answered.json")
+        let saved = deskMessage(20, kind: .secret, ["label": "Token", "status": "saved"])
+        let open = deskMessage(21, kind: .question, ["questionId": "q21", "question": "Ship?", "status": "open"])
+        XCTAssertEqual(alerts.note(deskSnapshot([answered, saved, open])), [.withdraw("crew.message.4"), .withdraw("crew.message.20")])
+        XCTAssertEqual(alerts.note(deskSnapshot([answered, saved, open])), [])
+    }
+
     func testDeskAlertsSkipWhatTheServerDoesNotPush() {
         var alerts = DeskAlerts()
         _ = alerts.note(deskSnapshot())

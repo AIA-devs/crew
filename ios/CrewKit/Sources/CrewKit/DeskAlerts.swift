@@ -238,11 +238,12 @@ public struct DeskAlerts: Hashable, Sendable {
                 names[agent.id] = agent.name
             }
             let all: [Message] = lists.values.joined().sorted { $0.id < $1.id }
+            let first: Bool = !ready
             newest = all.last?.id ?? 0
             ready = true
             var events: [DeskAlertEvent] = []
             for message in all {
-                if waiting.contains(message.id), closes(message) {
+                if first || waiting.contains(message.id), closes(message) {
                     waiting.remove(message.id)
                     events.append(.withdraw(DeskAlert.messageIdentifier(message.id)))
                 }

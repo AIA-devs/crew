@@ -14,6 +14,7 @@ final class DeskSession {
     private var idleTask: Task<Void, Never>?
     private var alerts: DeskAlerts = DeskAlerts()
     private var badge: Int?
+    private var status: ConnectionStatus?
     private var input: DeskInput?
 
     func begin(visible: Bool) {
@@ -59,7 +60,7 @@ final class DeskSession {
         guard idleTask == nil, let at = presence.idleCheck(at: Date()) else { return }
         idleTask = Task { [weak self] in
             let delay: TimeInterval = max(0, at.timeIntervalSinceNow) + 0.5
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
             self.idleTask = nil
             self.sendPresence()
@@ -69,11 +70,16 @@ final class DeskSession {
     func handle(_ event: CrewEvent) {
         switch event {
         case .frame(let frame):
-            for item in alerts.note(frame) {
-                apply(item)
-            }
+            deliver(alerts.note(frame))
         case .changed(let snapshot):
             syncBadge(DeskBadge.count(snapshot.state))
+            let connection: ConnectionStatus = snapshot.state.connection
+            if connection != status {
+                status = connection
+                if connection == .open {
+                    sendPresence()
+                }
+            }
         case .audio, .stopAudio, .moved:
             break
         }
@@ -85,36 +91,53 @@ final class DeskSession {
         syncBadge(DeskBadge.count(model.state))
     }
 
-    private func apply(_ event: DeskAlertEvent) {
-        let center = UNUserNotificationCenter.current()
-        switch event {
-        case .withdraw(let identifier):
-            center.removeDeliveredNotifications(withIdentifiers: [identifier])
-            center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        case .post(let alert):
-            guard let model else { return }
-            let active: Bool = UIApplication.shared.applicationState == .active && model.isForeground
-            guard alert.shows(appActive: active, openAgentId: model.openAgentId) else { return }
-            let asleep: Bool = model.state.sleep != nil
-            let content = UNMutableNotificationContent()
-            content.title = alert.title
-            if let subtitle = alert.subtitle {
-                content.subtitle = subtitle
+    private func deliver(_ events: [DeskAlertEvent]) {
+        guard !events.isEmpty, let model else { return }
+        let active: Bool = UIApplication.shared.applicationState == .active && model.isForeground
+        var shown: [DeskAlert] = []
+        var gone: [String] = []
+        for event in events {
+            switch event {
+            case .post(let alert):
+                if alert.shows(appActive: active, openAgentId: model.openAgentId) {
+                    shown.append(alert)
+                }
+            case .withdraw(let identifier):
+                gone.append(identifier)
             }
-            content.body = alert.body
-            content.threadIdentifier = alert.agentId
-            if let category = alert.category {
-                content.categoryIdentifier = category
-            }
-            content.userInfo = alert.userInfo(asleep: asleep)
-            if alert.silent(asleep: asleep) {
-                content.sound = nil
-                content.interruptionLevel = .passive
-            } else {
-                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: DeskAlert.sound))
-            }
-            center.add(UNNotificationRequest(identifier: alert.identifier, content: content, trigger: nil))
         }
+        let center = UNUserNotificationCenter.current()
+        let replaced: Set<String> = Set(shown.map(\.identifier))
+        let removed: [String] = gone.filter { !replaced.contains($0) }
+        if !removed.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: removed)
+            center.removePendingNotificationRequests(withIdentifiers: removed)
+        }
+        let asleep: Bool = model.state.sleep != nil
+        for alert in shown {
+            post(alert, asleep: asleep, center: center)
+        }
+    }
+
+    private func post(_ alert: DeskAlert, asleep: Bool, center: UNUserNotificationCenter) {
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        if let subtitle = alert.subtitle {
+            content.subtitle = subtitle
+        }
+        content.body = alert.body
+        content.threadIdentifier = alert.agentId
+        if let category = alert.category {
+            content.categoryIdentifier = category
+        }
+        content.userInfo = alert.userInfo(asleep: asleep)
+        if alert.silent(asleep: asleep) {
+            content.sound = nil
+            content.interruptionLevel = .passive
+        } else {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: DeskAlert.sound))
+        }
+        center.add(UNNotificationRequest(identifier: alert.identifier, content: content, trigger: nil))
     }
 
     private func syncBadge(_ count: Int) {
