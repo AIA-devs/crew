@@ -194,8 +194,9 @@ struct BubbleMeta: View {
 
     static func placeholder(time: String, tick: Bool) -> Text {
         let pad: String = tick ? "\u{2007}\u{2007}\u{2007}\u{2007}" : ""
-        return Text(verbatim: " \u{2007}" + time + pad)
+        return Text(verbatim: " \u{2007}" + pad + time)
             .font(.crew(.meta))
+            .monospacedDigit()
             .foregroundStyle(Color.clear)
     }
 }
