@@ -175,7 +175,7 @@ jobs:
           before="${{ inputs.perf_before }}"
           git worktree add "$RUNNER_TEMP/before" "$before"
           cp ios/Config/CrewMac.entitlements "$RUNNER_TEMP/perf-mac.entitlements"
-          plutil -insert com.apple.security.get-task-allow -bool YES "$RUNNER_TEMP/perf-mac.entitlements"
+          /usr/libexec/PlistBuddy -c "Add :com.apple.security.get-task-allow bool true" "$RUNNER_TEMP/perf-mac.entitlements"
           build() {
             local root="$1" label="$2" kind="$3"
             if [ "$kind" = mac ]; then
