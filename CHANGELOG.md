@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (10) - 2026-12-03
+
 ### Mac
 
 - Crew for the Mac, from the same TestFlight invitation as the iPhone app: chats in a sidebar with the chat beside it and the agent page as a side panel, menus and shortcuts (⌘1–9 chats, ⌘0 Waiting for you, ⇧⌘C call), Return to send, files dragged in from Finder, and its own notifications with Yes, Answer and Reply while it runs; while you use it, the phone stays quiet as with the web page.
