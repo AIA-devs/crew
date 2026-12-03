@@ -111,7 +111,7 @@ header_spot() {
   local needles=() agent dx dy rest
   for agent in "${agents[@]}"; do needles+=("$(agent_name "$agent"): details"); done
   while read -r dx dy rest; do
-    [ "$dx" = missing ] && continue
+    [[ "$dx" =~ ^-?[0-9]+$ && "$dy" =~ ^-?[0-9]+$ ]] || continue
     header="$dx $dy"
     note "agent name in the header: $dx,$dy $rest"
     return 0
@@ -131,7 +131,6 @@ page_toggle() {
 
 pane_toggles() {
   local tag="$1" way bursting
-  header_spot
   for way in open close; do
     record "mac-$label-$tag-$way" 3
     sleep 1
@@ -165,6 +164,7 @@ mac() {
   for agent in "${agents[@]}"; do needles+=("$(agent_name "$agent"),"); done
   run_tool offsets "$(app_pid)" "$process" "${needles[@]}" > "$out/mac-$label-offsets.txt"
   cat "$out/mac-$label-offsets.txt" >> "$notes"
+  header_spot
   quit_app
   rows=()
   while read -r dx dy rest; do
