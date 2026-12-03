@@ -79,6 +79,7 @@ struct MacSplitView: View {
         }
         NavigationSplitView(columnVisibility: $columns) {
             ChatListScreen(path: choosing, showSettings: $showSettings)
+                .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
             NavigationStack(path: pushed) {
