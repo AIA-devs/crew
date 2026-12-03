@@ -64,9 +64,21 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         startLink()
     }
 
+    func pane(_ way: String) {
+        finish()
+        serial += 1
+        var next = Trial(serial: serial, agentId: way, via: "pane", action: CACurrentMediaTime())
+        if let up, next.action - up < 1 {
+            next.up = up
+            next.down = down
+        }
+        trial = next
+        startLink()
+    }
+
     func appeared(_ agentId: String) {
         shown = agentId
-        guard var current = trial, current.agentId == agentId, current.appear == nil else { return }
+        guard var current = trial, current.via != "pane", current.agentId == agentId, current.appear == nil else { return }
         current.appear = CACurrentMediaTime()
         trial = current
     }
@@ -134,6 +146,8 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         current.ticks.append(now)
         if current.frame == nil, let appear = current.appear, now > appear {
             current.frame = now
+        } else if current.frame == nil, current.via == "pane" {
+            current.frame = now
         }
         trial = current
         if now - current.action > SwitchProbe.span {
@@ -175,7 +189,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             spent[name] = (value * 10_000).rounded() / 10
         }
         emit([
-            "probe": "switch",
+            "probe": trial.via == "pane" ? "pane" : "switch",
             "n": trial.serial,
             "agent": trial.agentId,
             "via": trial.via,

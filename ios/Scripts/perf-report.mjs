@@ -7,7 +7,7 @@ if (!dir) {
   process.exit(1);
 }
 
-const probes = (file) => {
+const probes = (file, kind = "switch") => {
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")
     .split("\n")
@@ -19,7 +19,7 @@ const probes = (file) => {
         return null;
       }
     })
-    .filter((probe) => probe && probe.probe === "switch");
+    .filter((probe) => probe && probe.probe === kind);
 };
 
 const clickLines = (file) => {
@@ -35,13 +35,18 @@ const labels = [...new Set(readdirSync(dir).map((name) => name.match(/^(?:mac|si
 
 const groups = [];
 const trials = [];
-const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept" };
+const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept", warm: "first click", inline: "clicks, inline agent page open" };
+const panes = [];
+const paneVariants = { clicks: "inspector", inline: "inline pane" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
   const logs = readdirSync(dir).filter((name) => name.startsWith(`mac-${label}-`) && name.endsWith(".out.log")).sort();
   for (const name of logs) {
     const tag = name.slice(`mac-${label}-`.length, -".out.log".length);
     const seen = new Set();
+    for (const probe of probes(join(dir, name), "pane")) {
+      panes.push({ label, variant: paneVariants[tag] ?? tag, ...probe });
+    }
     for (const probe of probes(join(dir, name))) {
       const first = !seen.has(probe.agent);
       seen.add(probe.agent);
@@ -106,7 +111,23 @@ const deliveries = trials.map((t) => t.delivery).filter((value) => typeof value 
 if (deliveries.length) lines.push(`Mouse-up posted by the driver to the app's touch end: median ${fmt(quantile(deliveries, 0.5))} ms, p90 ${fmt(quantile(deliveries, 0.9))} ms.`);
 lines.push("");
 
+if (panes.length) {
+  lines.push("## Agent page toggle");
+  lines.push("");
+  lines.push("Milliseconds from ⌘I to the first frame, and main-thread stalls over 25 ms in the 1.5 s after it. Median / p90.");
+  lines.push("");
+  lines.push("| Build | Variant | Way | n | to first frame | stalls total | longest stall | last stall ends | frames |");
+  lines.push("|---|---|---|---|---|---|---|---|---|");
+  const paneKeys = [...new Set(panes.map((p) => `${p.label}|${p.variant}|${p.agent}`))];
+  for (const key of paneKeys) {
+    const [label, variant, way] = key.split("|");
+    const list = panes.filter((p) => p.label === label && p.variant === variant && p.agent === way);
+    lines.push(`| ${label} | ${variant} | ${way} | ${list.length} | ${pair(list.map((t) => t.frame))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} | ${pair(list.map((t) => t.settled))} | ${fmt(quantile(list.map((t) => t.frames), 0.5))} |`);
+  }
+  lines.push("");
+}
+
 const report = lines.join("\n");
 writeFileSync(join(dir, "perf-report.md"), `${report}\n`);
-writeFileSync(join(dir, "perf-trials.json"), `${JSON.stringify({ groups, trials }, null, 2)}\n`);
+writeFileSync(join(dir, "perf-trials.json"), `${JSON.stringify({ groups, trials, panes }, null, 2)}\n`);
 console.log(report);

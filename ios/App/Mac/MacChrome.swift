@@ -8,6 +8,7 @@ enum MacChrome {
     static let avatar: CGFloat = 40
     static let icon: CGFloat = 36
     static let searchHeight: CGFloat = 36
+    static let page: CGFloat = 340
 }
 
 struct MacIconButtonStyle: ButtonStyle {

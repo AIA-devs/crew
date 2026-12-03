@@ -33,8 +33,19 @@ final class MacRouter {
         #endif
     }
 
+    static var inlinePage: Bool {
+        #if CREW_PERF
+        return UserDefaults.standard.string(forKey: "crewAgentPane") == "inline"
+        #else
+        return false
+        #endif
+    }
+
+    static let pageAnimation: Animation = .smooth(duration: 0.3)
+
     var selection: CrewRoute? = nil
     var showInfo: Bool = false
+    var pageHeld: Bool = false
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
     var kept: [String] = []
@@ -62,7 +73,22 @@ final class MacRouter {
 
     func toggleInfo() {
         guard selectedChat != nil else { return }
-        showInfo.toggle()
+        #if CREW_PERF
+        SwitchProbe.shared.pane(showInfo ? "close" : "open")
+        #endif
+        if showInfo {
+            withAnimation(MacRouter.pageAnimation) {
+                showInfo = false
+            } completion: { [weak self] in
+                guard let self, !self.showInfo else { return }
+                self.pageHeld = false
+            }
+        } else {
+            pageHeld = true
+            withAnimation(MacRouter.pageAnimation) {
+                showInfo = true
+            }
+        }
     }
 
     func name(_ agentId: String) -> String {
@@ -101,16 +127,17 @@ struct MacSplitView: View {
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
-            NavigationStack(path: pushed) {
-                root
-                    .navigationDestination(for: CrewRoute.self) { (route: CrewRoute) in
-                        destination(route)
+            if MacRouter.inlinePage {
+                HStack(spacing: 0) {
+                    chatColumn
+                    MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, agentId: path.first?.chatId)
+                }
+            } else {
+                chatColumn
+                    .inspector(isPresented: info) {
+                        inspector
+                            .inspectorColumnWidth(min: 280, ideal: MacChrome.page, max: 440)
                     }
-            }
-            .modifier(MacCallPane(path: $path))
-            .inspector(isPresented: info) {
-                inspector
-                    .inspectorColumnWidth(min: 280, ideal: 340, max: 440)
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -151,12 +178,23 @@ struct MacSplitView: View {
         })
     }
 
+    private var chatColumn: some View {
+        NavigationStack(path: pushed) {
+            root
+                .navigationDestination(for: CrewRoute.self) { (route: CrewRoute) in
+                    destination(route)
+                }
+        }
+        .modifier(MacCallPane(path: $path))
+    }
+
     private var info: Binding<Bool> {
         Binding(get: {
             router.showInfo && path.first?.chatId != nil
         }, set: { (value: Bool) in
             if path.first?.chatId != nil {
                 router.showInfo = value
+                router.pageHeld = value
             }
         })
     }
@@ -204,7 +242,7 @@ struct MacSplitView: View {
 
     @ViewBuilder
     private var inspector: some View {
-        if info.wrappedValue, let agentId = path.first?.chatId {
+        if info.wrappedValue || router.pageHeld, let agentId = path.first?.chatId {
             NavigationStack {
                 AgentPanelView(agentId: agentId, inspector: true)
             }
@@ -246,6 +284,37 @@ struct MacSplitView: View {
             return
         }
         showSettings = true
+    }
+}
+
+struct MacPageColumn: View, Animatable {
+    var width: CGFloat
+    let agentId: String?
+
+    var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if width > 0.5, let agentId {
+                NavigationStack {
+                    AgentPanelView(agentId: agentId, inspector: true)
+                }
+                .id(agentId)
+                .frame(width: MacChrome.page)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .clipped()
+        .overlay(alignment: .leading) {
+            if width > 0.5 {
+                Rectangle()
+                    .fill(Palette.separator)
+                    .frame(width: 0.5)
+            }
+        }
     }
 }
 

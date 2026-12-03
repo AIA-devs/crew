@@ -95,6 +95,41 @@ clicks() {
   done
 }
 
+record() {
+  limit $(($2 + 20)) screencapture -v -V "$2" -x "$out/$1.mov" > "$out/$1.rec.log" 2>&1 &
+  recorder=$!
+}
+
+burst() {
+  local k
+  for k in $(seq -w 1 "$2"); do
+    screencapture -x -t jpg "$out/$1-$k.jpg" 2>/dev/null || true
+  done
+}
+
+pane_toggles() {
+  local tag="$1" way bursting
+  for way in open close; do
+    record "mac-$label-$tag-$way" 3
+    sleep 1
+    echo "$tag $way video $(run_tool key i command)" >> "$out/mac-$label-pane.txt"
+    wait "$recorder"
+    sleep 0.5
+  done
+  for way in open close; do
+    burst "mac-$label-$tag-$way-still" 8 &
+    bursting=$!
+    sleep 0.15
+    echo "$tag $way stills $(run_tool key i command)" >> "$out/mac-$label-pane.txt"
+    wait "$bursting"
+    sleep 1
+  done
+  for way in open close open close; do
+    run_tool key i command > /dev/null
+    sleep 1.6
+  done
+}
+
 mac() {
   quit_app
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
@@ -124,6 +159,7 @@ mac() {
     clicks busy 6
     wait "$busy"
     sleep 1
+    pane_toggles inspector
     note "agent page: $(run_tool key i command)"
     sleep 2
     screencapture -x "$out/mac-$label-page.png" || true
@@ -136,6 +172,17 @@ mac() {
       sleep 3
       clicks keep 9 3
       screencapture -x "$out/mac-$label-keep.png" || true
+      quit_app
+      mac_launch inline -crewAgentPane inline || return 1
+      note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+      sleep 3
+      clicks warm 1
+      sleep 1
+      pane_toggles inline
+      note "inline agent page: $(run_tool key i command)"
+      sleep 2
+      screencapture -x "$out/mac-$label-inline.png" || true
+      clicks inline 6
       quit_app
     fi
   else
