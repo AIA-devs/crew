@@ -74,6 +74,12 @@ final class ClientFrameTests: XCTestCase {
         XCTAssertEqual(hidden, #"{"agentId":null,"t":"presence","visible":false}"#)
     }
 
+    func testPresenceSaysWhyItIsNotVisible() {
+        XCTAssertEqual(ClientFrame.presence(visible: false, agentId: nil, why: "hidden").encoded(), #"{"agentId":null,"t":"presence","visible":false,"why":"hidden"}"#)
+        XCTAssertEqual(ClientFrame.presence(visible: false, agentId: "rvn", why: "idle").encoded(), #"{"agentId":"rvn","t":"presence","visible":false,"why":"idle"}"#)
+        XCTAssertEqual(ClientFrame.presence(visible: true, agentId: "rvn", why: "idle").encoded(), #"{"agentId":"rvn","t":"presence","visible":true}"#)
+    }
+
     func testWithClientId() {
         XCTAssertEqual(ClientFrame.send(agentId: "a", text: "t", clientId: "old").with(clientId: "new").clientId, "new")
         XCTAssertEqual(ClientFrame.read(agentId: "a").with(clientId: "new"), .read(agentId: "a"))

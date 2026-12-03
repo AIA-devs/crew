@@ -538,4 +538,188 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(registrations(pool.transports.first).first?["liveActivities"] as? Bool, true)
         await connection.stop()
     }
+
+    func deskSnapshot(_ messages: [Message] = []) -> ServerFrame {
+        .snapshot(agents: [AgentView(id: "rvn", name: "RVN"), AgentView(id: "neo", name: "Neo")], messages: Dictionary(grouping: messages, by: \.agentId))
+    }
+
+    func deskMessage(_ id: Int, agent agentId: String = "rvn", role: MessageRole = .agent, kind: MessageKind = .text, _ body: JSONValue) -> Message {
+        Message(id: id, agentId: agentId, role: role, kind: kind, body: body, createdAt: "2026-12-03T10:00:00.000Z")
+    }
+
+    func deskCall(_ id: String, _ status: CallStatus, direction: CallDirection = .outgoing, reason: String? = "Нужно решение по выгрузке") -> CallView {
+        CallView(id: id, agentId: "rvn", direction: direction, status: status, reason: reason, startedAt: "2026-12-03T10:00:00.000Z")
+    }
+
+    func serverPayload(_ json: String) -> JSONValue? {
+        try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+    }
+
+    func posted(_ events: [DeskAlertEvent]) -> [DeskAlert] {
+        events.compactMap { event in
+            if case .post(let alert) = event { return alert }
+            return nil
+        }
+    }
+
+    func testDeskAlertsCarryTheServerPushContent() throws {
+        var alerts = DeskAlerts()
+        XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(2, ["text": "earlier"])])), [])
+        let cases: [(Message, String)] = [
+            (try Fixture.message("message-agent-text.json"), #"{"aps":{"alert":{"title":"RVN","body":"Понял: «Привет! Как дела с выгрузкой?». Сейчас разберусь и вернусь с планом. (получено: [Andrei · text])"},"sound":"chirp.wav","thread-id":"rvn","category":"MESSAGE"},"agentId":"rvn","messageId":3}"#),
+            (try Fixture.message("message-question-open.json"), #"{"aps":{"alert":{"title":"RVN","subtitle":"Question · Миграция отчётов","body":"Выкатывать сегодня вечером?"},"sound":"chirp.wav","thread-id":"rvn","category":"QUESTION"},"agentId":"rvn","messageId":4,"questionId":"q4","options":["Подождать сверки","Только для меня"],"recommendation":"Выкатить в 19:00"}"#),
+            (try Fixture.message("message-agent-markdown.json"), #"{"aps":{"alert":{"title":"RVN","body":"Готово. Что сделал: перенёс exports на новый API сверил ноябрь кроме двух строк с НДС выкатить проверить Подробности: отчёт и завтра сегодня."},"sound":"chirp.wav","thread-id":"rvn","category":"MESSAGE"},"agentId":"rvn","messageId":9}"#),
+            (try Fixture.message("message-secret.json"), #"{"aps":{"alert":{"title":"RVN","body":"“vw-311 · Fix the login form” needs a secret: GitHub token"},"sound":"chirp.wav","thread-id":"rvn"},"agentId":"rvn","messageId":20}"#),
+            (deskMessage(40, ["text": .string("Проверил   выгрузку за ноябрь:\n\n" + String(repeating: "все строки сходятся, кроме двух с НДС. ", count: 6) + "Жду решения.")]), #"{"aps":{"alert":{"title":"RVN","body":"Проверил выгрузку за ноябрь: все строки сходятся, кроме двух с НДС. все строки сходятся, кроме двух с НДС. все строки сходятся, кроме двух с НДС. все строки сходятся, кроме двух с…"},"sound":"chirp.wav","thread-id":"rvn","category":"MESSAGE"},"agentId":"rvn","messageId":40}"#),
+            (deskMessage(41, agent: "neo", kind: .question, ["questionId": "q9", "task": "Очень длинное название задачи, которое точно не влезет в шестьдесят символов подзаголовка", "question": "  ", "options": ["**Да**, выкатить", 7, nil, "", "`dry-run` сначала", "a", "b", "c", "d"], "recommendation": "[Выкатить](https://x.y) _сейчас_", "urgent": true, "status": "open"]), #"{"aps":{"alert":{"title":"Neo","subtitle":"Urgent · Очень длинное название задачи, которое точно не влезет в ше…","body":"Очень длинное название задачи, которое точно не влезет в шестьдесят символов подзаголовка"},"sound":"chirp.wav","thread-id":"neo","category":"QUESTION"},"agentId":"neo","messageId":41,"questionId":"q9","options":["Да, выкатить","7","null","dry-run сначала","a","b"],"recommendation":"Выкатить сейчас"}"#),
+            (deskMessage(42, kind: .secret, ["status": "pending"]), #"{"aps":{"alert":{"title":"RVN","body":"Needs a secret: a secret"},"sound":"chirp.wav","thread-id":"rvn"},"agentId":"rvn","messageId":42}"#),
+        ]
+        for (message, server) in cases {
+            let alert = try XCTUnwrap(posted(alerts.note(.message(message))).first, "message \(message.id)")
+            XCTAssertEqual(alert.payload(asleep: false), serverPayload(server), "message \(message.id)")
+            XCTAssertEqual(alert.identifier, "crew.message.\(message.id)")
+        }
+    }
+
+    func testDeskAlertsComeOnlyForNewMessages() throws {
+        var alerts = DeskAlerts()
+        XCTAssertEqual(alerts.note(.message(deskMessage(5, ["text": "before the snapshot"]))), [])
+        XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(2, ["text": "old"]), deskMessage(3, ["text": "older reply"])])), [])
+        XCTAssertEqual(alerts.note(.message(deskMessage(3, ["text": "older reply, edited"]))), [])
+        let question = try Fixture.message("message-question-open.json")
+        XCTAssertEqual(posted(alerts.note(.message(question))).map(\.kind), [.question])
+        XCTAssertEqual(alerts.note(.message(question)), [])
+        let answered = try Fixture.message("message-question-answered.json")
+        XCTAssertEqual(alerts.note(.message(answered)), [.withdraw("crew.message.4")])
+        XCTAssertEqual(alerts.note(.message(answered)), [])
+
+        let open: JSONValue = ["questionId": "q31", "question": "Ship?", "status": "open"]
+        XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(30, ["text": "came while offline"]), deskMessage(31, kind: .question, open)])), [])
+        XCTAssertEqual(alerts.note(.message(deskMessage(31, kind: .question, open))), [])
+        XCTAssertEqual(posted(alerts.note(.message(deskMessage(32, ["text": "back online"])))).map(\.messageId), [32])
+
+        XCTAssertEqual(posted(alerts.note(.message(deskMessage(33, kind: .secret, ["label": "Token", "status": "pending"])))).map(\.kind), [.secret])
+        XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(33, kind: .secret, ["label": "Token", "status": "saved"])])), [.withdraw("crew.message.33")])
+    }
+
+    func testDeskAlertsSkipWhatTheServerDoesNotPush() {
+        var alerts = DeskAlerts()
+        _ = alerts.note(deskSnapshot())
+        let quiet: [Message] = [
+            deskMessage(1, ["text": "call transcript", "via": "call"]),
+            deskMessage(2, ["text": "Missed call reason", "via": "event"]),
+            deskMessage(3, ["text": "   "]),
+            deskMessage(4, role: .andrei, ["text": "from Andrei"]),
+            deskMessage(5, role: .system, kind: .notice, ["text": "Context refreshed from memory"]),
+            deskMessage(6, kind: .secret, ["label": "Token", "status": "saved"]),
+            deskMessage(7, kind: .question, ["questionId": "q7", "question": "Done?", "status": "answered"]),
+            deskMessage(8, kind: .call, ["callId": "c8", "direction": "in", "status": "ended"]),
+        ]
+        for message in quiet {
+            XCTAssertEqual(alerts.note(.message(message)), [], "message \(message.id)")
+        }
+        let t3 = deskMessage(9, role: .system, kind: .notice, ["text": "RVN is blocked:  approve the command in T3", "t3Request": ["kind": "approval", "link": "https://t3.example/threads/t1"]])
+        XCTAssertEqual(alerts.note(.message(t3)), [.post(DeskAlert(kind: .t3, identifier: "crew.message.9", agentId: "rvn", title: "RVN · needs T3", body: "RVN is blocked: approve the command in T3", messageId: 9))])
+    }
+
+    func testDeskAlertsRingAndMissedCalls() throws {
+        var alerts = DeskAlerts()
+        let ringing = try Fixture.message("message-call.json")
+        XCTAssertEqual(alerts.note(deskSnapshot([ringing])), [.post(DeskAlert(kind: .ring, identifier: "crew.call.cmx4zyrzd2b2e83", agentId: "rvn", title: "RVN is calling", body: "Нужно решение по выгрузке", messageId: 6, callId: "cmx4zyrzd2b2e83"))])
+        XCTAssertEqual(alerts.note(try Fixture.frame("call-ringing.json")), [])
+        XCTAssertEqual(alerts.note(try Fixture.frame("call-declined.json")), [.withdraw("crew.call.cmx4zyrzd2b2e83")])
+
+        let second = deskMessage(60, kind: .call, ["callId": "c2", "direction": "out", "status": "ringing", "reason": "  Нужно решение\nпо выгрузке "])
+        XCTAssertEqual(posted(alerts.note(.message(second))).map(\.title), ["RVN is calling"])
+        let missed = alerts.note(.call(deskCall("c2", .missed, reason: "  Нужно решение\nпо выгрузке ")))
+        XCTAssertEqual(missed.first, .withdraw("crew.call.c2"))
+        let alert = try XCTUnwrap(posted(missed).first)
+        XCTAssertEqual(alert.payload(asleep: false), serverPayload(#"{"aps":{"alert":{"title":"RVN","body":"Missed call. Reason: Нужно решение по выгрузке"},"sound":"chirp.wav","thread-id":"rvn"},"agentId":"rvn","messageId":60,"callId":"c2"}"#))
+        XCTAssertEqual(alert.identifier, "crew.call.c2")
+        XCTAssertEqual(alerts.note(.message(deskMessage(60, kind: .call, ["callId": "c2", "direction": "out", "status": "missed"]))), [])
+
+        XCTAssertEqual(posted(alerts.note(.call(deskCall("c3", .missed, reason: nil)))).map(\.body), ["Missed call."])
+        XCTAssertEqual(alerts.note(.call(deskCall("c4", .ringing, direction: .incoming))), [])
+        XCTAssertEqual(alerts.note(deskSnapshot([deskMessage(70, kind: .call, ["callId": "c5", "direction": "out", "status": "missed"])])), [])
+    }
+
+    func testDeskAlertsWorkWithTheNotificationActions() throws {
+        var alerts = DeskAlerts()
+        _ = alerts.note(deskSnapshot())
+        let question = try XCTUnwrap(posted(alerts.note(.message(try Fixture.message("message-question-open.json")))).first)
+        let card = PushPayload(userInfo: question.userInfo(asleep: false))
+        XCTAssertEqual(card, PushPayload(agentId: "rvn", questionId: "q4", options: ["Подождать сверки", "Только для меня"], recommendation: "Выкатить в 19:00"))
+        XCTAssertEqual(card.intent(action: PushActionID.yes), .answer(agentId: "rvn", questionId: "q4", value: "yes"))
+        XCTAssertEqual(card.intent(action: PushActionID.answer, text: "позже"), .answer(agentId: "rvn", questionId: "q4", value: "позже"))
+        XCTAssertEqual(question.category, PushCategory.question)
+
+        let message = try XCTUnwrap(posted(alerts.note(.message(try Fixture.message("message-agent-markdown.json")))).first)
+        let reply = PushPayload(userInfo: message.userInfo(asleep: true))
+        XCTAssertEqual(reply.intent(action: PushActionID.reply, text: "ок"), .send(agentId: "rvn", text: "ок"))
+        XCTAssertEqual(reply.intent(action: "com.apple.UNNotificationDefaultActionIdentifier"), .openChat(agentId: "rvn"))
+        XCTAssertEqual(message.category, PushCategory.message)
+
+        let ring = try XCTUnwrap(posted(alerts.note(.call(deskCall("c9", .ringing)))).first)
+        let tapped = PushPayload(userInfo: ring.userInfo(asleep: false))
+        XCTAssertEqual(tapped, PushPayload(agentId: "rvn", callId: "c9"))
+        XCTAssertEqual(tapped.intent(action: "com.apple.UNNotificationDefaultActionIdentifier"), .openChat(agentId: "rvn"))
+        XCTAssertFalse(ring.userInfo(asleep: false).values.contains { $0 is NSNull })
+    }
+
+    func testDeskAlertsAreQuietInSleepModeExceptCalls() {
+        let message = DeskAlert(kind: .message, identifier: "crew.message.1", agentId: "rvn", title: "RVN", body: "hi", category: PushCategory.message, messageId: 1)
+        XCTAssertEqual(message.payload(asleep: false)["aps"]?["sound"], "chirp.wav")
+        XCTAssertNil(message.payload(asleep: true)["aps"]?["sound"])
+        XCTAssertEqual(message.payload(asleep: true)["aps"]?["interruption-level"], "passive")
+        for kind in [DeskAlert.Kind.message, .question, .secret, .t3] {
+            XCTAssertTrue(DeskAlert(kind: kind, identifier: "x", agentId: "rvn", title: "RVN", body: "b").silent(asleep: true))
+            XCTAssertFalse(DeskAlert(kind: kind, identifier: "x", agentId: "rvn", title: "RVN", body: "b").silent(asleep: false))
+        }
+        for kind in [DeskAlert.Kind.ring, .missedCall] {
+            let call = DeskAlert(kind: kind, identifier: "crew.call.c1", agentId: "rvn", title: "RVN", body: "b", callId: "c1")
+            XCTAssertFalse(call.silent(asleep: true))
+            XCTAssertEqual(call.payload(asleep: true)["aps"]?["sound"], "chirp.wav")
+        }
+    }
+
+    func testDeskAlertIsHeldBackOnlyInTheOpenChatOfTheActiveApp() {
+        let message = DeskAlert(kind: .message, identifier: "crew.message.1", agentId: "rvn", title: "RVN", body: "hi", messageId: 1)
+        XCTAssertFalse(message.shows(appActive: true, openAgentId: "rvn"))
+        XCTAssertTrue(message.shows(appActive: true, openAgentId: "neo"))
+        XCTAssertTrue(message.shows(appActive: true, openAgentId: nil))
+        XCTAssertTrue(message.shows(appActive: false, openAgentId: "rvn"))
+        let missed = DeskAlert(kind: .missedCall, identifier: "crew.call.c1", agentId: "rvn", title: "RVN", body: "Missed call.", callId: "c1")
+        XCTAssertFalse(missed.shows(appActive: true, openAgentId: "rvn"))
+        XCTAssertTrue(missed.shows(appActive: true, openAgentId: "neo"))
+        let ring = DeskAlert(kind: .ring, identifier: "crew.call.c1", agentId: "rvn", title: "RVN is calling", body: "Incoming call", callId: "c1")
+        XCTAssertFalse(ring.shows(appActive: true, openAgentId: "neo"))
+        XCTAssertFalse(ring.shows(appActive: true, openAgentId: nil))
+        XCTAssertTrue(ring.shows(appActive: false, openAgentId: "rvn"))
+    }
+
+    func testDeskBadgeIsTheServerPushBadge() {
+        var state = CrewState()
+        state.agents = [
+            AgentView(id: "a", name: "A", unread: 3, attention: 2, readMessageId: 10),
+            AgentView(id: "b", name: "B", unread: 0, attention: 1),
+            AgentView(id: "c", name: "C", unread: 4, attention: 0, readMessageId: 1),
+            AgentView(id: "d", name: "D", unread: 1, attention: 3, readMessageId: 5),
+        ]
+        state.messages = [
+            "a": [
+                deskMessage(9, agent: "a", kind: .question, ["questionId": "q9", "status": "open"]),
+                deskMessage(11, agent: "a", kind: .question, ["questionId": "q11", "status": "open"]),
+                deskMessage(12, agent: "a", ["text": "Missed call. Reason: x", "via": "event"]),
+                deskMessage(13, agent: "a", ["text": "plain"]),
+                deskMessage(14, agent: "a", kind: .question, ["questionId": "q14", "status": "answered"]),
+                deskMessage(15, agent: "a", role: .andrei, ["text": "mine"]),
+            ],
+            "b": [deskMessage(1, agent: "b", kind: .secret, ["label": "Token", "status": "pending"])],
+            "c": [deskMessage(2, agent: "c", ["text": "one"]), deskMessage(3, agent: "c", kind: .call, ["callId": "c3", "direction": "out", "status": "ended"])],
+            "d": [deskMessage(6, agent: "d", kind: .call, ["callId": "c6", "direction": "out", "status": "missed"])],
+        ]
+        XCTAssertEqual(state.agents.map { DeskBadge.agent($0, messages: state.messages(for: $0.id)) }, [3, 1, 4, 3])
+        XCTAssertEqual(DeskBadge.count(state), 11)
+        XCTAssertEqual(DeskBadge.count(CrewState()), 0)
+    }
 }

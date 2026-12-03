@@ -222,7 +222,7 @@ public enum ClientFrame: Hashable, Sendable {
     case pong
     case agentVoice(agentId: String, voiceId: String)
     case deviceRegister(DeviceRegistration)
-    case presence(visible: Bool, agentId: String?)
+    case presence(visible: Bool, agentId: String?, why: String? = nil)
     case diag(agentId: String?, event: String, detail: String)
     case settingsSpeechRate(rate: Double)
     case agentProfile(agentId: String, alias: String?, persona: String?)
@@ -330,8 +330,10 @@ public enum ClientFrame: Hashable, Sendable {
             if let token = device.liveActivityToken { object["liveActivityToken"] = .string(token) }
             if let enabled = device.liveActivities { object["liveActivities"] = .bool(enabled) }
             return .object(object)
-        case .presence(let visible, let agentId):
-            return ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]
+        case .presence(let visible, let agentId, let why):
+            var object: [String: JSONValue] = ["t": "presence", "visible": .bool(visible), "agentId": JSONValue(agentId)]
+            if !visible, let why { object["why"] = .string(why) }
+            return .object(object)
         case .diag(let agentId, let event, let detail):
             return ["t": "diag", "agentId": JSONValue(agentId), "event": .string(event), "detail": .string(detail)]
         case .settingsSpeechRate(let rate):

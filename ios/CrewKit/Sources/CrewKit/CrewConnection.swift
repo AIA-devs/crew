@@ -106,7 +106,7 @@ public actor CrewConnection {
     private var waitTask: Task<Void, Never>?
     private var expectBinary: CallAudioHeader?
     private var registration: DeviceRegistration?
-    private var presence: (visible: Bool, agentId: String?)?
+    private var presence: (visible: Bool, agentId: String?, why: String?)?
     private var apnsToken: String?
     private var liveActivityToken: String?
     private var liveActivities: Bool?
@@ -177,7 +177,7 @@ public actor CrewConnection {
         guard !Task.isCancelled else { return false }
         suspendEpoch += 1
         let epoch = suspendEpoch
-        presence = (false, nil)
+        presence = (false, nil, nil)
         var written = false
         if rawSend(.presence(visible: false, agentId: nil)) {
             written = await flushWrites(timeout: timeout)
@@ -469,9 +469,9 @@ public actor CrewConnection {
         waiter.continuation.resume(returning: result)
     }
 
-    public func setPresence(visible: Bool, agentId: String?) {
-        presence = (visible, agentId)
-        _ = rawSend(.presence(visible: visible, agentId: agentId))
+    public func setPresence(visible: Bool, agentId: String?, why: String? = nil) {
+        presence = (visible, agentId, why)
+        _ = rawSend(.presence(visible: visible, agentId: agentId, why: why))
     }
 
     public func receive(_ message: TransportMessage) {
@@ -562,7 +562,7 @@ public actor CrewConnection {
         liveness.opened(now: now())
         state.connection = .open
         if let registration { _ = rawSend(.deviceRegister(registration)) }
-        if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId)) }
+        if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId, why: presence.why)) }
         if let memoryWatch { _ = rawSend(.memoryGet(agentId: memoryWatch)) }
         let resend = outbox.prepareResend(now: now())
         transmit(resend.map(\.clientId))
