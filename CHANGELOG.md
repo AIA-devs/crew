@@ -14,6 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Choosing another chat is quicker: the chat shows about 0.15 s after the click instead of 0.25–0.3 s, and one of the last three chats you opened shows in about 0.07 s.
+- The agent page opens and closes in one motion with the chat: the chat narrows and widens together with the page instead of jumping to its new width first, and stays at its last message.
+
 ## 0.1.0 (15) - 2026-12-03
 
 ### Mac
