@@ -1,0 +1,188 @@
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+let command = arguments.first ?? ""
+
+func fail(_ text: String) -> Never {
+    FileHandle.standardError.write(Data((text + "\n").utf8))
+    exit(1)
+}
+
+func onScreenWindows() -> [[String: Any]] {
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+}
+
+func boundsText(_ info: [String: Any]) -> String {
+    let bounds = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    return "\(Int(bounds["X"] ?? 0)),\(Int(bounds["Y"] ?? 0)) \(Int(bounds["Width"] ?? 0))x\(Int(bounds["Height"] ?? 0))"
+}
+
+func mainWindow(owner: String) -> [String: Any]? {
+    onScreenWindows()
+        .filter { $0[kCGWindowOwnerName as String] as? String == owner && $0[kCGWindowLayer as String] as? Int == 0 }
+        .max { (a, b) in
+            let left = a[kCGWindowBounds as String] as? [String: Double] ?? [:]
+            let right = b[kCGWindowBounds as String] as? [String: Double] ?? [:]
+            return (left["Width"] ?? 0) * (left["Height"] ?? 0) < (right["Width"] ?? 0) * (right["Height"] ?? 0)
+        }
+}
+
+func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value
+}
+
+func text(_ element: AXUIElement, _ name: String) -> String {
+    guard let value = attribute(element, name) else { return "" }
+    if let string = value as? String { return string }
+    if let number = value as? NSNumber { return number.stringValue }
+    return ""
+}
+
+func frame(_ element: AXUIElement) -> CGRect? {
+    guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute) else { return nil }
+    var point = CGPoint.zero
+    var extent = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+    return CGRect(origin: point, size: extent)
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+}
+
+func actions(_ element: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+    return (names as? [String]) ?? []
+}
+
+func labels(_ element: AXUIElement) -> [String] {
+    [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXIdentifierAttribute, kAXHelpAttribute].map { text(element, $0) }.filter { !$0.isEmpty }
+}
+
+func application(_ pid: pid_t) -> AXUIElement {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    AXUIElementSetMessagingTimeout(app, 5)
+    return app
+}
+
+func walk(_ element: AXUIElement, depth: Int = 0, budget: inout Int, visit: (AXUIElement, Int) -> Bool) -> Bool {
+    guard budget > 0 else { return false }
+    budget -= 1
+    if visit(element, depth) { return true }
+    guard depth < 60 else { return false }
+    for child in children(element) {
+        if walk(child, depth: depth + 1, budget: &budget, visit: visit) { return true }
+    }
+    return false
+}
+
+func click(_ point: CGPoint) {
+    let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
+    let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+    down?.post(tap: .cghidEventTap)
+    usleep(80_000)
+    up?.post(tap: .cghidEventTap)
+}
+
+func pid(_ text: String) -> pid_t {
+    guard let value = Int32(text) else { fail("bad pid \(text)") }
+    return value
+}
+
+switch command {
+case "window":
+    let owner = arguments.count > 1 ? arguments[1] : "Crew"
+    guard let info = mainWindow(owner: owner), let number = info[kCGWindowNumber as String] as? Int else { exit(1) }
+    print("\(number) \(boundsText(info))")
+
+case "windows":
+    for info in onScreenWindows() {
+        let owner = info[kCGWindowOwnerName as String] as? String ?? "?"
+        let layer = info[kCGWindowLayer as String] as? Int ?? 0
+        print("\(owner) layer \(layer) \(boundsText(info))")
+    }
+
+case "display":
+    let display = CGMainDisplayID()
+    let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+    let modes = (CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode]) ?? []
+    if let current = CGDisplayCopyDisplayMode(display) {
+        print("current \(current.width)x\(current.height) pixels \(current.pixelWidth)x\(current.pixelHeight)")
+    }
+    print("modes " + modes.filter { $0.isUsableForDesktopGUI() }.map { "\($0.width)x\($0.height)@\($0.pixelWidth)x\($0.pixelHeight)" }.joined(separator: " "))
+    guard arguments.count >= 3, let width = Int(arguments[1]), let height = Int(arguments[2]) else { break }
+    let usable = modes.filter { $0.isUsableForDesktopGUI() && $0.width <= width && $0.height <= height }
+    guard let mode = usable.max(by: { ($0.width * $0.height, $0.pixelWidth) < ($1.width * $1.height, $1.pixelWidth) }) else {
+        print("no mode up to \(width)x\(height)")
+        break
+    }
+    var config: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&config)
+    CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
+    let result = CGCompleteDisplayConfiguration(config, .forSession)
+    print("set \(mode.width)x\(mode.height): \(result == .success ? "ok" : "error \(result.rawValue)")")
+
+case "trusted":
+    print(AXIsProcessTrusted() ? "trusted" : "not trusted")
+
+case "arrange":
+    guard arguments.count >= 6 else { fail("usage: arrange <pid> <x> <y> <width> <height>") }
+    let app = application(pid(arguments[1]))
+    guard let window = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else { fail("no window") }
+    var origin = CGPoint(x: Double(arguments[2]) ?? 0, y: Double(arguments[3]) ?? 0)
+    var size = CGSize(width: Double(arguments[4]) ?? 0, height: Double(arguments[5]) ?? 0)
+    AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+    print(frame(window).map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "no frame")
+
+case "tree":
+    guard arguments.count >= 2 else { fail("usage: tree <pid>") }
+    let app = application(pid(arguments[1]))
+    var budget = 4000
+    _ = walk(app, budget: &budget) { element, depth in
+        let role = text(element, kAXRoleAttribute)
+        let rect = frame(element).map { " [\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))]" } ?? ""
+        let names = labels(element).map { $0.replacingOccurrences(of: "\n", with: " ").prefix(120) }.joined(separator: " | ")
+        print(String(repeating: "  ", count: depth) + role + rect + (names.isEmpty ? "" : " " + names))
+        return false
+    }
+
+case "press":
+    guard arguments.count >= 3 else { fail("usage: press <pid> <label prefix>") }
+    let app = application(pid(arguments[1]))
+    let needle = arguments[2]
+    var found: AXUIElement?
+    var budget = 4000
+    _ = walk(app, budget: &budget) { element, _ in
+        guard labels(element).contains(where: { $0.hasPrefix(needle) }) else { return false }
+        found = element
+        return true
+    }
+    guard let target = found else {
+        print("not found: \(needle)")
+        exit(2)
+    }
+    var current: AXUIElement? = target
+    while let element = current {
+        if actions(element).contains(kAXPressAction as String), AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+            print("pressed \(text(element, kAXRoleAttribute)): \(labels(element).first ?? "")")
+            exit(0)
+        }
+        current = attribute(element, kAXParentAttribute).map { $0 as! AXUIElement }
+    }
+    guard let rect = frame(target) else {
+        print("no press action and no frame: \(needle)")
+        exit(3)
+    }
+    click(CGPoint(x: rect.midX, y: rect.midY))
+    print("clicked \(text(target, kAXRoleAttribute)) at \(Int(rect.midX)),\(Int(rect.midY))")
+
+default:
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|tree|press")
+}

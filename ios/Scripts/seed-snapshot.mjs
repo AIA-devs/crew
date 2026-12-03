@@ -195,9 +195,9 @@ const scenarios = [
     return { question: id };
   },
   async (agentId) => {
-    await agentSays(agentId, swiftCode);
     await andreiText(agentId, "Собери версию для Mac и пришли скриншоты");
     await threadOf(agentId);
+    await agentSays(agentId, swiftCode);
     await dev("subagent", { agentId, title: "Mac Catalyst", activity: "Собирает приложение для Mac", status: "running" });
     await dev("narrate", { agentId, text: "Читаю ios/project.yml и проверяю подпись" });
     return {};

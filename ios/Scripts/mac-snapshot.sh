@@ -2,6 +2,7 @@
 set -uo pipefail
 
 usage="usage: mac-snapshot.sh <Crew.app> <output folder> [seed.json]"
+here="$(cd "$(dirname "$0")" && pwd)"
 app="$(cd "${1:?$usage}" && pwd)"
 mkdir -p "${2:?$usage}"
 out="$(cd "$2" && pwd)"
@@ -13,7 +14,7 @@ process="Crew"
 width="${SNAPSHOT_WIDTH:-1280}"
 height="${SNAPSHOT_HEIGHT:-860}"
 notes="$out/notes.txt"
-tools="$(mktemp -d)"
+tool="$(mktemp -d)/mac-snapshot-tool"
 
 note() { echo "$(date +%H:%M:%S) $*" | tee -a "$notes"; }
 limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; }
@@ -27,25 +28,12 @@ if [ -n "$seed" ] && [ -f "$seed" ]; then
   while IFS= read -r id; do agents+=("$id"); done < <(jq -r '.agents[]' "$seed")
 fi
 
-cat > "$tools/windowid.swift" <<'SWIFT'
-import CoreGraphics
-import Foundation
+swiftc -O "$here/mac-snapshot-tool.swift" -o "$tool" >> "$notes" 2>&1 || note "mac-snapshot-tool did not compile: whole-screen shots only, no window arrangement or clicks"
 
-let owner = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Crew"
-let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-var best: (number: Int, area: Double, bounds: [String: Double]) = (0, 0, [:])
-for info in windows {
-    guard info[kCGWindowOwnerName as String] as? String == owner, info[kCGWindowLayer as String] as? Int == 0 else { continue }
-    let bounds = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
-    let area = (bounds["Width"] ?? 0) * (bounds["Height"] ?? 0)
-    if area > best.area, let number = info[kCGWindowNumber as String] as? Int {
-        best = (number, area, bounds)
-    }
+run_tool() {
+  [ -x "$tool" ] || return 1
+  limit 60 "$tool" "$@" 2>&1
 }
-guard best.number > 0 else { exit(1) }
-print("\(best.number) \(Int(best.bounds["X"] ?? 0)),\(Int(best.bounds["Y"] ?? 0)) \(Int(best.bounds["Width"] ?? 0))x\(Int(best.bounds["Height"] ?? 0))")
-SWIFT
-swiftc -O "$tools/windowid.swift" -o "$tools/windowid" >> "$notes" 2>&1 || note "windowid helper did not compile: whole-screen shots only"
 
 clients() { curl -s --max-time 2 "$health" | jq -r '.clients // 0' 2>/dev/null || echo 0; }
 
@@ -57,12 +45,12 @@ wait_connected() {
   return 1
 }
 
-running() { pgrep -x "$process" > /dev/null; }
+app_pid() { pgrep -x "$process" | head -1; }
 
 quit_app() {
   pkill -x "$process" || true
   for _ in $(seq 1 40); do
-    running || return 0
+    [ -z "$(app_pid)" ] && return 0
     sleep 0.25
   done
   pkill -9 -x "$process" || true
@@ -74,144 +62,26 @@ launch() {
   shift
   open -n -a "$app" --stdout "$out/app-$tag.out.log" --stderr "$out/app-$tag.err.log" "$@"
   for _ in $(seq 1 40); do
-    running && return 0
+    [ -n "$(app_pid)" ] && return 0
     sleep 0.25
   done
   note "the app did not start ($tag)"
   return 1
 }
 
-window() { [ -x "$tools/windowid" ] && "$tools/windowid" "$process" 2>/dev/null | head -1; }
-
 shot() {
   local name="$1"
   screencapture -x "$out/$name-screen.png" || note "screencapture failed for $name"
   local info id
-  info="$(window)"
+  info="$(run_tool window "$process" | head -1)"
   id="${info%% *}"
-  if [ -n "$id" ]; then
+  if [ -n "$id" ] && [ "$id" -eq "$id" ] 2>/dev/null; then
     screencapture -x -o -l"$id" "$out/$name.png" || note "window capture failed for $name"
   fi
   note "shot $name (window ${info:-not found})"
 }
 
-ax() {
-  limit 60 osascript - "$@" 2>&1
-}
-
-arrange() {
-  ax "$bundle_id" "$width" "$height" <<'APPLESCRIPT'
-on run argv
-  tell application "System Events"
-    tell (first process whose bundle identifier is (item 1 of argv))
-      set frontmost to true
-      tell window 1
-        set position to {60, 60}
-        set size to {(item 2 of argv) as integer, (item 3 of argv) as integer}
-        return (position as text) & " " & (size as text)
-      end tell
-    end tell
-  end tell
-end run
-APPLESCRIPT
-}
-
-press() {
-  ax "$bundle_id" "$1" <<'APPLESCRIPT'
-on run argv
-  set theNeedle to item 2 of argv
-  tell application "System Events"
-    tell (first process whose bundle identifier is (item 1 of argv))
-      set frontmost to true
-      repeat with theItem in (entire contents of window 1)
-        set theLabel to ""
-        try
-          set theLabel to (description of theItem) as text
-        end try
-        set theTitle to ""
-        try
-          set theTitle to (name of theItem) as text
-        end try
-        if theLabel starts with theNeedle or theTitle starts with theNeedle then
-          set theRole to (role of theItem) as text
-          try
-            perform action "AXPress" of theItem
-            return "pressed " & theRole & ": " & theLabel
-          on error
-            click theItem
-            return "clicked " & theRole & ": " & theLabel
-          end try
-        end if
-      end repeat
-    end tell
-  end tell
-  return "not found: " & theNeedle
-end run
-APPLESCRIPT
-}
-
-tree() {
-  ax "$bundle_id" <<'APPLESCRIPT'
-on run argv
-  set theLines to {}
-  tell application "System Events"
-    tell (first process whose bundle identifier is (item 1 of argv))
-      repeat with theItem in (entire contents of window 1)
-        set theRole to ""
-        set theLabel to ""
-        set theTitle to ""
-        set theValue to ""
-        try
-          set theRole to (role of theItem) as text
-        end try
-        try
-          set theLabel to (description of theItem) as text
-        end try
-        try
-          set theTitle to (name of theItem) as text
-        end try
-        try
-          set theValue to (value of theItem) as text
-        end try
-        set end of theLines to theRole & " | " & theTitle & " | " & theLabel & " | " & theValue
-      end repeat
-    end tell
-  end tell
-  set AppleScript's text item delimiters to linefeed
-  return theLines as text
-end run
-APPLESCRIPT
-}
-
-alerts() {
-  ax <<'APPLESCRIPT'
-on run argv
-  set theLines to {}
-  tell application "System Events"
-    repeat with theName in {"UserNotificationCenter", "NotificationCenter", "CoreServicesUIAgent", "SecurityAgent"}
-      set theProcess to theName as text
-      if exists process theProcess then
-        tell process theProcess
-          repeat with theWindow in windows
-            set theText to ""
-            try
-              repeat with theItem in (entire contents of theWindow)
-                try
-                  set theText to theText & ((role of theItem) as text) & "=" & ((description of theItem) as text) & "/" & ((name of theItem) as text) & "; "
-                end try
-              end repeat
-            end try
-            set end of theLines to theProcess & ": " & theText
-          end repeat
-        end tell
-      end if
-    end repeat
-  end tell
-  set AppleScript's text item delimiters to linefeed
-  return theLines as text
-end run
-APPLESCRIPT
-}
+others() { run_tool windows | grep -vE "^($process|Dock|Window Server|Control Center|SystemUIServer|Spotlight|TextInputMenuAgent|Wallpaper|Menubar) " | tr '\n' ';'; }
 
 open_chat() {
   open "crew://question?agent=$1&id=$2"
@@ -229,23 +99,30 @@ session() {
     wait_connected || note "still no client connected ($theme)"
   fi
   note "connected clients: $(clients)"
-  sleep 4
-  note "arrange: $(arrange)"
+  sleep 3
+  note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$width" "$height")"
   sleep 2
-  note "alerts: $(alerts | tr '\n' ';')"
+  note "other windows: $(others)"
   shot "01-list-$theme"
   if [ "$theme" = light ]; then
-    tree > "$out/ui-tree-list.txt"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-list.txt"
   fi
-  note "waiting for you: $(press "Waiting for you")"
-  sleep 3
-  shot "02-waiting-for-you-$theme"
+  local pressed
+  pressed="$(run_tool press "$(app_pid)" "Waiting for you")"
+  note "waiting for you: $pressed"
+  if [[ "$pressed" == pressed* || "$pressed" == clicked* ]]; then
+    sleep 3
+    shot "02-waiting-for-you-$theme"
+    if [ "$theme" = light ]; then
+      run_tool tree "$(app_pid)" > "$out/ui-tree-waiting-for-you.txt"
+    fi
+  fi
   local n=3
   for agent in ${agents[@]+"${agents[@]}"}; do
     open_chat "$agent" chat 3
     shot "0$n-chat-$agent-$theme"
     if [ "$theme" = light ] && [ "$agent" = "$question_agent" ]; then
-      tree > "$out/ui-tree-chat-$agent.txt"
+      run_tool tree "$(app_pid)" > "$out/ui-tree-chat-$agent.txt"
     fi
     n=$((n + 1))
     [ "$n" -gt 5 ] && break
@@ -254,7 +131,7 @@ session() {
     open_chat "$question_agent" "$question_id" 4
     shot "0$n-answer-sheet-$question_agent-$theme"
   fi
-  note "alerts: $(alerts | tr '\n' ';')"
+  note "other windows: $(others)"
   quit_app
 }
 
@@ -264,8 +141,11 @@ note "socket: $socket"
   codesign -dvv "$app" 2>&1
   codesign -d --entitlements - "$app" 2>&1
 } > "$out/codesign.txt"
-note "display: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution' | head -1 | xargs)"
+note "accessibility: $(run_tool trusted)"
+note "display: $(run_tool display 1920 1200 | tr '\n' ';')"
+defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
+sleep 2
 
 quit_app
 launch first-launch || exit 1
