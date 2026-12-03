@@ -16,6 +16,7 @@ How to keep it:
 
 ### Server and agents
 
+- Fixed: background helpers that an agent or sub-agent starts (sub-agents, long commands) keep working after its turn ends, for up to four hours. Crew used to close the agent's process seconds after the turn, which stopped them before they did any work.
 - Fixed: when an agent decides to stay silent but writes a thought next to `(silent)`, that thought no longer reaches your chat, your notifications or a call.
 
 ## 0.1.0 (9) - 2026-12-02

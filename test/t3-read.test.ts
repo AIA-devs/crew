@@ -69,6 +69,22 @@ function build(): void {
   work.run("w3", "rr", 1000001, "dynamic_tool", "2026-12-01T10:07:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "Read", startedAt: "2026-12-01T10:06:59.000Z", input: { file_path: "/m/index.md" } }), "completed");
   work.run("w4", "rf", 1000001, "file_change", "2026-12-01T10:08:00.000Z", JSON.stringify({ type: "file_change", fileName: "/m/tasks/a.md", diffStr: "+x" }), "completed");
   work.run("w5", "rs", 1000001, "dynamic_tool", "2026-12-01T10:09:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_organize", input: { action: "archive", threadId: "x" } }), "running");
+  thread.run("t6", "p1", "Waits for its helpers", "2026-12-02T23:25:00.000Z", null, null, JSON.stringify({ activeProviderThreadId: "pth6" }));
+  run.run("r6", "t6", 1, "completed", "2026-12-02T23:25:51.000Z", "2026-12-02T23:26:26.000Z");
+  run.run("r6x", "t6", 2, "rolled_back", "2026-12-02T23:27:00.000Z", "2026-12-02T23:27:30.000Z");
+  pthread.run("pth6", "t6", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "bash-1", kind: "command" }] }));
+  pthread.run("pth6-old", "t6", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "old-1", kind: "command" }] }));
+  const work6 = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 't6', ?, 1, ?, ?, ?, ?)");
+  const helper = (id: string, runId: string, type: string, status: string, nativeId: string | null, extra: Record<string, unknown> = {}) =>
+    work6.run(id, runId, type, "2026-12-02T23:26:20.000Z", JSON.stringify({ type, status, nativeItemRef: nativeId ? { driver: "claudeAgent", nativeId, strength: "strong" } : null, ...extra }), status);
+  helper("g1", "r6", "subagent", "running", "a61b4cd2e9c81e7ae", { origin: "provider_native", childThreadId: "thread:subagent:1" });
+  helper("g2", "r6", "subagent", "running", "ae45f7a50394c14b9", { origin: "provider_native", childThreadId: "thread:subagent:2" });
+  helper("g3", "r6", "subagent", "interrupted", "a0b578d0043f99e16");
+  helper("g4", "r6", "command_execution", "running", "bash-1", { input: "npm run e2e" });
+  helper("g5", "r6", "dynamic_tool", "running", "toolu_persistent", { toolName: "mcp__t3-code__t3_background_wait", input: { persistent: true } });
+  helper("g6", "r6x", "subagent", "running", "rolled-back-agent");
+  helper("g7", "r6", "reasoning", "running", null);
+  helper("g8", "r6", "command_execution", "completed", "toolu_done", { input: "ls" });
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p2", "Other", "/projects/other", "2026-11-01", null);
   const launched = [
     ["l1", "p1", "hb-7 · Paywall", "2026-12-01T11:00:00.000Z", null, { lineage: { parentThreadId: null } }, "orchestrator"],
@@ -164,7 +180,7 @@ describe("T3Reader on a fixture database", () => {
   test("last activity (thinking counts: it shows the agent is alive), pending requests, background tasks, project lookup and interrupt reason", () => {
     assert.deepEqual(reader.lastActivity("t1"), { at: "2026-12-01T10:05:01.000Z", text: "Thinking about the tests" });
     assert.deepEqual(reader.pendingRequests("t1"), [{ id: "rq1", kind: "user_input", createdAt: "2026-12-01T10:05:00.000Z", payload: { questions: ["Какой цвет?"] } }]);
-    assert.equal(reader.backgroundTasks("t1"), 3);
+    assert.equal(reader.backgroundTasks("t1"), 5);
     assert.equal(reader.backgroundTasks("t2"), 0);
     assert.equal(reader.backgroundTasks("t3"), 0);
     assert.equal(reader.backgroundTasks("none"), 0);
@@ -172,6 +188,10 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.projectIdForRoot("/projects/old"), null);
     assert.equal(reader.interruptReason("r2"), "Stopped by user");
     assert.equal(reader.interruptReason("r1"), null);
+  });
+
+  test("background work after a turn, as T3 counts it: the active provider thread's background shells plus sub-agents, commands and tools still running, each once", () => {
+    assert.equal(reader.backgroundTasks("t6"), 3, "two Agent-tool children and one background shell; ended, persistent, rolled-back and other items and an old provider thread's list do not count");
   });
 
   test("run user text, run activity from reasoning and assistant items, and finding a thread by title", () => {
@@ -255,7 +275,7 @@ describe("T3Reader on a fixture database", () => {
   test("the database is opened read-only", () => {
     reader.runs("t1");
     const before = new DatabaseSync(dbPath, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs").get();
-    assert.equal(Number(before?.n), 3);
+    assert.equal(Number(before?.n), 5);
     assert.throws(() => (reader as unknown as { db: DatabaseSync }).db.exec("DELETE FROM orchestration_v2_projection_runs"), /readonly|read-only|attempt to write/i);
   });
 });

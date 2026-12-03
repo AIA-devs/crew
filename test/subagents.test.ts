@@ -285,6 +285,26 @@ describe("Subagents", () => {
     assert.ok(app.fake.thread(real)!.archivedAt);
   });
 
+  test("a background job whose turn ends while its own background work still runs stays open until a turn ends without it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const started = await app.subs.background("alpha", "Прогони e2e и скажи итог");
+    const real = (await started.started)!;
+    app.fake.reply(real, "Запустил e2e в фоне, жду.");
+    app.fake.background.set(real, 1);
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${real} «${started.title}» · turn ended · completed]\nЗапустил e2e в фоне, жду.`);
+    assert.equal(app.store.sub(real)!.state, "active");
+    assert.equal(app.fake.thread(real)!.archivedAt, null, "archiving would stop its Claude Code process and the e2e run with it");
+    app.fake.background.set(real, 0);
+    await app.fake.send(real, "Background command \"e2e\" completed (exit code 0)");
+    app.fake.reply(real, "e2e зелёные.");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(real)!.state, "done");
+    assert.ok(app.fake.thread(real)!.archivedAt);
+  });
+
   test("a regular sub-agent is neither marked done nor archived when its turn ends", async () => {
     app = makeApp();
     await boot(app);

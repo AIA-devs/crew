@@ -122,7 +122,7 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.equal(t3.settles.length, 1);
   });
 
-  test("a thread with background work still running is left alone until it ends, at most an hour after the turn", async () => {
+  test("a thread with background work still running is left alone until it ends, at most four hours after the turn", async () => {
     const waiting = sub("Waiting for e2e");
     const stuck = sub("Stuck background task");
     for (const id of [waiting, stuck]) {
@@ -132,7 +132,10 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     }
     await settler.kick();
     assert.equal(t3.settles.length, 0);
-    clock.advance(BACKGROUND_CAP_MS - 1000);
+    clock.advance(60 * 60_000);
+    await settler.kick();
+    assert.equal(t3.settles.length, 0, "an hour is not the cap: helpers and builds often run longer");
+    clock.advance(BACKGROUND_CAP_MS - 60 * 60_000 - 1000);
     t3.background.set(waiting, 0);
     await settler.kick();
     assert.deepEqual(t3.settles.map((s) => s.threadId), [waiting]);

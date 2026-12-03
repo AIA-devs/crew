@@ -70,20 +70,26 @@ describe("watchdog", () => {
     assert.equal(app.store.events("forwarded").filter((e) => (e.detail as { source: string }).source === "watchdog").length, 6);
   });
 
-  test("a sub-agent idle for 60 minutes and not done is reported; done ones are ignored", async () => {
+  test("a sub-agent idle for 60 minutes and not done is reported; done ones and ones whose background helpers still run are not", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const idle = await sub(app, "Ждёт");
     const done = await sub(app, "Закрыта");
+    const helpers = await sub(app, "Ждёт помощников");
     app.fake.reply(idle, "Жду ответа");
     app.fake.reply(done, "Готово");
+    app.fake.reply(helpers, "Запустил трёх помощников в фоне, жду их");
+    app.fake.background.set(helpers, 3);
     app.subs.mark("alpha", done, "done");
     await app.supervisor.poll();
     app.fake.reply(alpha, "(silent)");
     app.clock.advance(61 * MIN);
     const findings = await app.watchdog.pass();
     assert.deepEqual(findings.map((f) => [f.kind, f.threadId]), [["idle", idle]]);
-    assert.match(watchdogMessages(app, alpha)[0]!, /«Ждёт»: idle for 61 min and not marked done/);
+    assert.match(sentTo(app, alpha).join("\n"), /\[Watchdog\]\n- Sub-agent \S+ «Ждёт»: idle for 61 min and not marked done/);
+    assert.doesNotMatch(sentTo(app, alpha).join("\n"), /«Ждёт помощников»: idle/);
+    app.fake.background.set(helpers, 0);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["idle", helpers]], "once its background work is gone without a new turn, it is idle");
   });
 
   test("a linked thread is never resumed or reported idle; a failed or long-interrupted run of it is reported", async () => {
