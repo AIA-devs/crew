@@ -91,7 +91,6 @@ jobs:
             -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
             -derivedDataPath build-mac \
             CODE_SIGN_IDENTITY=- \
-            "CODE_SIGN_IDENTITY[sdk=macosx*]=-" \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM= \
             PROVISIONING_PROFILE_SPECIFIER= \
