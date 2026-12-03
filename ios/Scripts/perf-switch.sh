@@ -107,12 +107,35 @@ burst() {
   done
 }
 
+header_spot() {
+  local needles=() agent dx dy rest
+  for agent in "${agents[@]}"; do needles+=("$(agent_name "$agent"): details"); done
+  while read -r dx dy rest; do
+    [ "$dx" = missing ] && continue
+    header="$dx $dy"
+    note "agent name in the header: $dx,$dy $rest"
+    return 0
+  done < <(run_tool offsets "$(app_pid)" "$process" "${needles[@]}")
+  header=""
+  note "agent name in the header not found"
+  return 1
+}
+
+page_toggle() {
+  if [ -n "${header:-}" ]; then
+    run_tool clickin "$process" $header
+  else
+    run_tool key i command
+  fi
+}
+
 pane_toggles() {
   local tag="$1" way bursting
+  header_spot
   for way in open close; do
     record "mac-$label-$tag-$way" 3
     sleep 1
-    echo "$tag $way video $(run_tool key i command)" >> "$out/mac-$label-pane.txt"
+    echo "$tag $way video $(page_toggle)" >> "$out/mac-$label-pane.txt"
     wait "$recorder"
     sleep 0.5
   done
@@ -120,12 +143,12 @@ pane_toggles() {
     burst "mac-$label-$tag-$way-still" 8 &
     bursting=$!
     sleep 0.15
-    echo "$tag $way stills $(run_tool key i command)" >> "$out/mac-$label-pane.txt"
+    echo "$tag $way stills $(page_toggle)" >> "$out/mac-$label-pane.txt"
     wait "$bursting"
     sleep 1
   done
   for way in open close open close; do
-    run_tool key i command > /dev/null
+    page_toggle > /dev/null
     sleep 1.6
   done
 }
@@ -160,7 +183,7 @@ mac() {
     wait "$busy"
     sleep 1
     pane_toggles inspector
-    note "agent page: $(run_tool key i command)"
+    note "agent page: $(page_toggle)"
     sleep 2
     screencapture -x "$out/mac-$label-page.png" || true
     clicks page 6
@@ -171,6 +194,11 @@ mac() {
       note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
       sleep 3
       clicks keep 9 3
+      node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-keepbusy.log" 2>&1 &
+      local keepbusy=$!
+      sleep 4
+      clicks keepbusy 6 3
+      wait "$keepbusy"
       screencapture -x "$out/mac-$label-keep.png" || true
       quit_app
       mac_launch inline -crewAgentPane inline || return 1
@@ -179,7 +207,7 @@ mac() {
       clicks warm 1
       sleep 1
       pane_toggles inline
-      note "inline agent page: $(run_tool key i command)"
+      note "inline agent page: $(page_toggle)"
       sleep 2
       screencapture -x "$out/mac-$label-inline.png" || true
       clicks inline 6

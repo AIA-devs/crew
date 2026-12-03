@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       perf_before:
-        description: The commit to compare with (it must contain the CREW_PERF probe)
+        description: The commit to compare with (it must contain the CREW_PERF probe); empty measures only this commit, on the Mac only
         type: string
         default: ""
       perf_runner:
@@ -177,7 +177,7 @@ jobs:
       - name: Build both versions for the Mac and the simulator
         run: |
           before="${{ inputs.perf_before }}"
-          git worktree add "$RUNNER_TEMP/before" "$before"
+          [ -n "$before" ] && git worktree add "$RUNNER_TEMP/before" "$before"
           cp ios/Config/CrewMac.entitlements "$RUNNER_TEMP/perf-mac.entitlements"
           /usr/libexec/PlistBuddy -c "Add :com.apple.security.get-task-allow bool true" "$RUNNER_TEMP/perf-mac.entitlements"
           build() {
@@ -195,9 +195,11 @@ jobs:
             grep -q "BUILD SUCCEEDED" "$PERF_DIR/build-$label-$kind.log"
           }
           build "$GITHUB_WORKSPACE" after mac
-          build "$RUNNER_TEMP/before" before mac
-          build "$GITHUB_WORKSPACE" after sim
-          build "$RUNNER_TEMP/before" before sim
+          if [ -n "$before" ]; then
+            build "$RUNNER_TEMP/before" before mac
+            build "$GITHUB_WORKSPACE" after sim
+            build "$RUNNER_TEMP/before" before sim
+          fi
       - name: Wait for the seed
         run: |
           for _ in $(seq 1 240); do
@@ -213,7 +215,7 @@ jobs:
           export PERF_TOOL="$RUNNER_TEMP/mac-snapshot-tool"
           "$PERF_TOOL" display 1920 1200 || true
           defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
-          for label in before after; do
+          for label in ${{ inputs.perf_before && 'before after' || 'after' }}; do
             app=$(find "$RUNNER_TEMP/dd-$label-mac/Build/Products" -maxdepth 2 -name Crew.app | head -1)
             CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
           done
@@ -225,6 +227,7 @@ jobs:
           path: ${{ env.PERF_DIR }}
           if-no-files-found: warn
       - name: Measure in the iPhone simulator
+        if: ${{ inputs.perf_before != '' }}
         run: |
           for label in before after; do
             app=$(find "$RUNNER_TEMP/dd-$label-sim/Build/Products" -maxdepth 2 -name Crew.app | head -1)

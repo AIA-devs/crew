@@ -35,7 +35,7 @@ const labels = [...new Set(readdirSync(dir).map((name) => name.match(/^(?:mac|si
 
 const groups = [];
 const trials = [];
-const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept", warm: "first click", inline: "clicks, inline agent page open" };
+const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept", keepbusy: "clicks, last 3 chats kept, agents busy", warm: "first click", inline: "clicks, inline agent page open" };
 const panes = [];
 const paneVariants = { clicks: "inspector", inline: "inline pane" };
 for (const label of labels) {
