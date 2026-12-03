@@ -20,6 +20,10 @@ on:
         description: The commit to compare with (it must contain the CREW_PERF probe)
         type: string
         default: ""
+      perf_runner:
+        description: The runner for the perf job (macos-15 when macos-26 has no capacity)
+        type: string
+        default: macos-26
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -136,7 +140,7 @@ jobs:
 
   perf:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.perf }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.perf_runner || 'macos-26' }}
     timeout-minutes: 30
     env:
       CREW_PORT: "4831"
