@@ -96,7 +96,7 @@ const QUIET_MS = 1200;
 const HANGUP_SLACK_MS = 600;
 const KEPT_TALKING = "(he kept talking before you answered: nothing you wrote for his earlier words was said aloud. Answer his earlier words and these together, in one reply)";
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken: «${texts.join(" ")}». Answer all of it together.)`;
-export const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do.)";
+export const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do. When he says goodbye and nothing is left open, say a short goodbye and put [[hangup]] on its own last line.)";
 const JUST_CALLED = "(he just called you)";
 const INTERRUPTED = "(he interrupted your previous answer)";
 const TYPED = "(he typed this in the call instead of saying it)";

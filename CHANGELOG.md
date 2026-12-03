@@ -16,6 +16,7 @@ How to keep it:
 
 ### Server and agents
 
+- Fixed: every agent hangs up after your goodbye, also one that has not yet picked up the latest rules: each call now reminds it how to end the call. HeartBit used to stay on the line.
 - Fixed: an agent picks up changed rules once you have not talked to it for a while (about three hours): Crew starts it a new context on the current rules. Before, an agent kept the rules its context started with for days, so HeartBit and Chats said «Есть что обсудить» without putting it on your list to discuss.
 
 ## 0.1.0 (11) - 2026-12-03
