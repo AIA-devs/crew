@@ -43,10 +43,14 @@ enum RichText {
     }
 
     static func inline(_ text: String, base: String? = nil) -> AttributedString {
-        attributed(MarkdownParser.inline(text, base: base))
+        TextCache.shared.inline(text, base: base, linkify: false) {
+            attributed(MarkdownParser.inline(text, base: base))
+        }
     }
 
     static func linkified(_ text: String) -> AttributedString {
-        attributed(MarkdownParser.linkify(text))
+        TextCache.shared.inline(text, base: nil, linkify: true) {
+            attributed(MarkdownParser.linkify(text))
+        }
     }
 }

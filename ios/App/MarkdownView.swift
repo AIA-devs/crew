@@ -7,7 +7,7 @@ struct MarkdownView: View {
     var trailer: Text? = nil
 
     init(text: String, trailer: Text? = nil) {
-        self.blocks = MarkdownParser.blocks(text)
+        self.blocks = TextCache.shared.blocks(text)
         self.trailer = trailer
     }
 

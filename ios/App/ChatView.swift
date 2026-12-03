@@ -4,16 +4,16 @@ import CrewKit
 
 enum ChatRow: Identifiable {
     case unread
-    case item(TimelineItem, BubbleLayout)
+    case item(TimelineItem, BubbleLayout, TickState?)
 
     var id: String {
         switch self {
         case .unread: return UnreadDivider.itemId
-        case .item(let item, _): return item.id
+        case .item(let item, _, _): return item.id
         }
     }
 
-    static func build(_ items: [TimelineItem], divider: UnreadDivider) -> [ChatRow] {
+    static func build(_ items: [TimelineItem], divider: UnreadDivider, tick: (Message) -> TickState? = { _ in nil }) -> [ChatRow] {
         var breaks: Set<String> = []
         if let id = divider.messageId {
             breaks.insert(ChatDay.messageId(id))
@@ -22,13 +22,51 @@ enum ChatRow: Identifiable {
         var rows: [ChatRow] = []
         rows.reserveCapacity(items.count + 1)
         for item in items {
-            if case .message(let message) = item, divider.isBefore(message) {
-                rows.append(.unread)
+            var mark: TickState? = nil
+            if case .message(let message) = item {
+                if divider.isBefore(message) {
+                    rows.append(.unread)
+                }
+                mark = tick(message)
             }
             let layout: BubbleLayout = layouts[item.id] ?? BubbleLayout(side: nil, groupStart: true, tail: false)
-            rows.append(.item(item, layout))
+            rows.append(.item(item, layout, mark))
         }
         return rows
+    }
+}
+
+struct ChatRows {
+    var rows: [ChatRow]
+    var empty: Bool
+}
+
+final class ChatRowsCache {
+    struct Key: Equatable {
+        var messages: [Message]
+        var pending: [OutboxItem]
+        var typing: Bool
+        var divider: UnreadDivider
+        var day: String
+        var deliveredUpTo: Int?
+        var readUpTo: Int?
+    }
+
+    private var key: Key?
+    private var value: ChatRows = ChatRows(rows: [], empty: true)
+
+    func rows(_ next: Key, now: Date, calendar: Calendar) -> ChatRows {
+        if let key, key == next {
+            return value
+        }
+        let items: [TimelineItem] = CrewState.timeline(messages: next.messages, pending: next.pending, typing: next.typing, now: now, calendar: calendar)
+        let rows: [ChatRow] = ChatRow.build(items, divider: next.divider) { (message: Message) -> TickState? in
+            guard Ticks.carriesTicks(message) else { return nil }
+            return Ticks.state(messageId: message.id, deliveredUpTo: next.deliveredUpTo, readUpTo: next.readUpTo)
+        }
+        key = next
+        value = ChatRows(rows: rows, empty: items.isEmpty)
+        return value
     }
 }
 
@@ -36,8 +74,11 @@ struct ChatView: View {
     static let bottomId: String = "chat-bottom"
 
     let agentId: String
+    var active: Bool = true
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @State private var rowsCache: ChatRowsCache = ChatRowsCache()
+    @State private var dividerRequest: Int = 0
     @State private var atBottom: Bool = true
     @State private var unseen: Int = 0
     @State private var flashId: Int? = nil
@@ -56,13 +97,13 @@ struct ChatView: View {
         let requested: Message? = model.questionRequest.flatMap { (link: CardLink) in
             link.agentId == agentId ? model.state.openQuestion(agentId: agentId, questionId: link.questionId) : nil
         }
-        let timeline: (items: [TimelineItem], rows: [ChatRow]) = timelineRows()
+        let timeline: ChatRows = timelineRows()
         ScrollViewReader { (proxy: ScrollViewProxy) in
-            messageList(rows: timeline.rows, empty: timeline.items.isEmpty, agentName: agentName, proxy: proxy)
+            messageList(rows: timeline.rows, empty: timeline.empty, agentName: agentName, proxy: proxy)
         }
         .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ChatComposer(agentId: agentId, agentName: agentName, onSent: {
+            ChatComposer(agentId: agentId, agentName: agentName, active: active, onSent: {
                 scrollRequest += 1
             }, onToast: { (text: String) in
                 show(toast: text)
@@ -86,7 +127,7 @@ struct ChatView: View {
         }
         .serverFileLinks()
         #if targetEnvironment(macCatalyst)
-        .modifier(MacFileDrop(agentId: agentId, onToast: { (text: String) in
+        .modifier(MacFileDrop(agentId: agentId, enabled: active, onToast: { (text: String) in
             show(toast: text)
         }))
         #endif
@@ -133,21 +174,45 @@ struct ChatView: View {
             pinRequest += 1
         }
         .onChange(of: model.state.agent(agentId)?.unread ?? 0) { _, unread in
-            guard unread > 0, scenePhase == .active else { return }
+            guard unread > 0, scenePhase == .active, active else { return }
             if let regainedAt, Date().timeIntervalSince(regainedAt) < 20 {
                 regain()
             }
             model.markRead(agentId)
         }
+        .onChange(of: active) { _, shown in
+            guard shown else { return }
+            #if CREW_PERF
+            SwitchProbe.shared.appeared(agentId)
+            #endif
+            regainedAt = Date()
+            if regain() {
+                dividerRequest += 1
+            }
+            model.markRead(agentId)
+        }
     }
 
-    private func timelineRows() -> (items: [TimelineItem], rows: [ChatRow]) {
+    private func timelineRows() -> ChatRows {
         #if CREW_PERF
         let started: CFTimeInterval = CACurrentMediaTime()
         defer { SwitchProbe.shared.spend("rows", since: started) }
         #endif
-        let items: [TimelineItem] = model.state.timeline(agentId: agentId, outbox: model.outbox, now: Date(), calendar: Calendar.current)
-        return (items, ChatRow.build(items, divider: currentDivider))
+        let state: CrewState = model.state
+        let outbox: [OutboxItem] = model.outbox
+        let agent: AgentView? = state.agent(agentId)
+        let now: Date = Date()
+        let calendar: Calendar = Calendar.current
+        let key = ChatRowsCache.Key(
+            messages: state.messages(for: agentId),
+            pending: CrewState.chatPending(outbox, agentId: agentId),
+            typing: state.wantsTyping(agentId: agentId, outbox: outbox, now: now),
+            divider: currentDivider,
+            day: ChatDay.key(now, calendar: calendar),
+            deliveredUpTo: agent?.deliveredUpTo,
+            readUpTo: agent?.readUpTo
+        )
+        return rowsCache.rows(key, now: now, calendar: calendar)
     }
 
     private var currentDivider: UnreadDivider {
@@ -232,6 +297,9 @@ struct ChatView: View {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             }
         }
+        .onChange(of: dividerRequest) { _, _ in
+            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+        }
         .onChange(of: jumpRequest) { _, request in
             if let request {
                 jump(to: request.id, rows: rows, proxy: proxy)
@@ -264,8 +332,9 @@ struct ChatView: View {
             UnreadDividerRow()
                 .padding(.top, 14)
                 .padding(.bottom, 4)
-        case .item(let item, let layout):
-            TimelineRowView(item: item, layout: layout, flashed: isFlashed(item), actions: actions)
+        case .item(let item, let layout, let tick):
+            TimelineRowView(item: item, layout: layout, tick: tick, flashed: isFlashed(item), actions: actions)
+                .equatable()
                 .padding(.horizontal, TimelineRowView.sideInset(item))
                 .padding(.top, TimelineRowView.gap(item, layout: layout))
         }
@@ -297,16 +366,17 @@ struct ChatView: View {
         }
     }
 
-    private func regain() {
+    @discardableResult
+    private func regain() -> Bool {
         var next: UnreadDivider = currentDivider
         let agent: AgentView? = model.state.agent(agentId)
-        if next.regained(agent: agent, messages: model.state.shownMessages(agentId: agentId)) {
-            divider = next
-        }
+        guard next.regained(agent: agent, messages: model.state.shownMessages(agentId: agentId)) else { return false }
+        divider = next
+        return true
     }
 
     private func arrived(_ rows: [ChatRow], proxy: ScrollViewProxy) {
-        guard let last = rows.last, case .item(let item, _) = last else { return }
+        guard let last = rows.last, case .item(let item, _, _) = last else { return }
         let mine: Bool
         switch item {
         case .pending:

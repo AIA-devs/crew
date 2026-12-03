@@ -9,12 +9,13 @@ struct MacComposerField: UIViewRepresentable {
 
     @Binding var text: String
     let focusToken: Int?
+    var active: Bool = true
     let onReturn: () -> Void
     let onEscape: () -> Bool
     let onPasteImages: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, focusToken: focusToken)
+        Coordinator(text: $text, focusToken: focusToken, active: active)
     }
 
     func makeUIView(context: Context) -> MacComposerTextView {
@@ -30,6 +31,7 @@ struct MacComposerField: UIViewRepresentable {
         view.accessibilityLabel = "Message"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
+        view.autofocus = active
         apply(to: view)
         return view
     }
@@ -46,6 +48,18 @@ struct MacComposerField: UIViewRepresentable {
                 DispatchQueue.main.async {
                     view.becomeFirstResponder()
                 }
+            }
+        }
+        if active != context.coordinator.active {
+            context.coordinator.active = active
+            view.autofocus = active
+            if active {
+                DispatchQueue.main.async {
+                    guard view.window?.rootViewController?.presentedViewController == nil else { return }
+                    view.becomeFirstResponder()
+                }
+            } else if view.isFirstResponder {
+                view.resignFirstResponder()
             }
         }
     }
@@ -87,10 +101,12 @@ struct MacComposerField: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<String>
         var focusToken: Int?
+        var active: Bool
 
-        init(text: Binding<String>, focusToken: Int?) {
+        init(text: Binding<String>, focusToken: Int?, active: Bool) {
             self.text = text
             self.focusToken = focusToken
+            self.active = active
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -107,6 +123,7 @@ final class MacComposerTextView: UITextView {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Bool)?
     var onPasteImages: (() -> Void)?
+    var autofocus: Bool = true
     private var consumed: Set<UIKeyboardHIDUsage> = []
     private var focusedOnce: Bool = false
 
@@ -115,7 +132,7 @@ final class MacComposerTextView: UITextView {
         if let drop = textDropInteraction {
             removeInteraction(drop)
         }
-        guard window != nil, !focusedOnce else { return }
+        guard window != nil, !focusedOnce, autofocus else { return }
         focusedOnce = true
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, window.rootViewController?.presentedViewController == nil else { return }
@@ -204,13 +221,14 @@ final class MacComposerTextView: UITextView {
 
 struct MacFileDrop: ViewModifier {
     let agentId: String
+    var enabled: Bool = true
     let onToast: (String) -> Void
     @Environment(CrewModel.self) private var model
     @State private var targeted: Bool = false
 
     func body(content: Content) -> some View {
         content
-            .onDrop(of: [UTType.item], delegate: MacDropTarget(targeted: $targeted, accept: { (providers: [NSItemProvider]) -> Bool in
+            .onDrop(of: [UTType.item], delegate: MacDropTarget(targeted: $targeted, enabled: enabled, accept: { (providers: [NSItemProvider]) -> Bool in
                 accept(providers)
             }))
             .overlay {
@@ -244,10 +262,11 @@ struct MacFileDrop: ViewModifier {
 
 struct MacDropTarget: DropDelegate {
     @Binding var targeted: Bool
+    var enabled: Bool = true
     let accept: ([NSItemProvider]) -> Bool
 
     func validateDrop(info: DropInfo) -> Bool {
-        info.itemProviders(for: [UTType.item]).contains { (provider: NSItemProvider) -> Bool in
+        enabled && info.itemProviders(for: [UTType.item]).contains { (provider: NSItemProvider) -> Bool in
             MacDropKind.of(provider) != nil
         }
     }

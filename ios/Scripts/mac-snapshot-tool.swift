@@ -232,10 +232,10 @@ case "type":
     print("typed \(arguments[1].count) characters")
 
 case "key":
-    guard arguments.count >= 2 else { fail("usage: key return|escape [shift|option]") }
-    let codes: [String: CGKeyCode] = ["return": 36, "escape": 53]
+    guard arguments.count >= 2 else { fail("usage: key return|escape|i [shift|option|command]") }
+    let codes: [String: CGKeyCode] = ["return": 36, "escape": 53, "i": 34]
     guard let code = codes[arguments[1]] else { fail("unknown key \(arguments[1])") }
-    let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "option": .maskAlternate]
+    let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "option": .maskAlternate, "command": .maskCommand]
     let flags: CGEventFlags = arguments.count >= 3 ? (modifiers[arguments[2]] ?? []) : []
     pressKey(code, flags: flags)
     print("key \(arguments.dropFirst().joined(separator: " "))")

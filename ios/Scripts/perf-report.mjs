@@ -35,18 +35,26 @@ const labels = [...new Set(readdirSync(dir).map((name) => name.match(/^(?:mac|si
 
 const groups = [];
 const trials = [];
+const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, last 3 chats kept" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
-  const seen = new Set();
-  for (const probe of probes(join(dir, `mac-${label}-clicks.out.log`))) {
-    const near = clicks.filter((click) => Math.abs(click.up - probe.origin) < 0.6).sort((a, b) => Math.abs(a.up - probe.origin) - Math.abs(b.up - probe.origin))[0];
-    const pass = near?.pass ?? "clean";
-    const first = !seen.has(probe.agent);
-    seen.add(probe.agent);
-    trials.push({ platform: "Mac", pass: pass === "busy" ? "clicks, agents busy" : "clicks", label, first, delivery: near ? Math.round((probe.origin - near.up) * 10000) / 10 : null, ...probe });
+  const logs = readdirSync(dir).filter((name) => name.startsWith(`mac-${label}-`) && name.endsWith(".out.log")).sort();
+  for (const name of logs) {
+    const tag = name.slice(`mac-${label}-`.length, -".out.log".length);
+    const seen = new Set();
+    for (const probe of probes(join(dir, name))) {
+      const first = !seen.has(probe.agent);
+      seen.add(probe.agent);
+      if (tag === "cycle") {
+        trials.push({ platform: "Mac", pass: "auto, sampled", label, first, delivery: null, ...probe });
+        continue;
+      }
+      const near = clicks.filter((click) => Math.abs(click.up - probe.origin) < 0.6).sort((a, b) => Math.abs(a.up - probe.origin) - Math.abs(b.up - probe.origin))[0];
+      const pass = passNames[near?.pass] ?? `clicks (${tag})`;
+      trials.push({ platform: "Mac", pass, label, first, delivery: near ? Math.round((probe.origin - near.up) * 10000) / 10 : null, ...probe });
+    }
   }
   const passes = [
-    ["Mac", "auto, sampled", `mac-${label}-cycle.out.log`],
     ["iPhone sim", "auto", `sim-${label}-clean.out.log`],
     ["iPhone sim", "auto, sampled", `sim-${label}-sampled.out.log`],
   ];

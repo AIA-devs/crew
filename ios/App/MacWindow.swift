@@ -25,12 +25,31 @@ struct MacChatEntry: Equatable, Identifiable {
 @MainActor
 @Observable
 final class MacRouter {
+    static var keptChats: Int {
+        #if CREW_PERF
+        return UserDefaults.standard.integer(forKey: "crewKeepChats")
+        #else
+        return 1
+        #endif
+    }
+
     var selection: CrewRoute? = nil
     var showInfo: Bool = false
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
+    var kept: [String] = []
     private(set) var request: MacRequest? = nil
     @ObservationIgnored private var serial: Int = 0
+
+    func deck(showing agentId: String) -> [String] {
+        var next: [String] = kept.filter { $0 != agentId }
+        next.append(agentId)
+        let limit: Int = max(1, MacRouter.keptChats)
+        if next.count > limit {
+            next.removeFirst(next.count - limit)
+        }
+        return next
+    }
 
     var selectedChat: String? {
         selection?.chatId
@@ -146,8 +165,12 @@ struct MacSplitView: View {
     private var root: some View {
         switch path.first {
         case .chat(let agentId):
-            ChatView(agentId: agentId)
-                .id(agentId)
+            if MacRouter.keptChats > 1 {
+                MacChatDeck(agentId: agentId)
+            } else {
+                ChatView(agentId: agentId)
+                    .id(agentId)
+            }
         case .info(let agentId):
             AgentPanelView(agentId: agentId)
                 .id(agentId)
@@ -223,6 +246,33 @@ struct MacSplitView: View {
             return
         }
         showSettings = true
+    }
+}
+
+struct MacChatDeck: View {
+    let agentId: String
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        let ids: [String] = router.deck(showing: agentId)
+        ZStack {
+            ForEach(ids.sorted(), id: \.self) { (id: String) in
+                let shown: Bool = id == agentId
+                ChatView(agentId: id, active: shown)
+                    .opacity(shown ? 1 : 0)
+                    .allowsHitTesting(shown)
+                    .accessibilityHidden(!shown)
+                    .zIndex(shown ? 1 : 0)
+            }
+        }
+        .onChange(of: ids, initial: true) { _, value in
+            if router.kept != value {
+                router.kept = value
+            }
+        }
+        .onDisappear {
+            router.kept = []
+        }
     }
 }
 

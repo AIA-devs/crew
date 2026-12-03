@@ -9,6 +9,7 @@ struct ChatComposer: View {
 
     let agentId: String
     let agentName: String
+    var active: Bool = true
     let onSent: () -> Void
     let onToast: (String) -> Void
     @Environment(CrewModel.self) private var model
@@ -93,6 +94,9 @@ struct ChatComposer: View {
         .onChange(of: inCall) { _, calling in
             if calling { voice.cancel() }
         }
+        .onChange(of: active) { _, shown in
+            if !shown { voice.cancel() }
+        }
         .onChange(of: text) { _, newValue in
             model.setDraft(newValue, for: agentId)
         }
@@ -103,7 +107,7 @@ struct ChatComposer: View {
         }
         #if targetEnvironment(macCatalyst)
         .onChange(of: router?.request) { _, request in
-            guard request?.action == .attach else { return }
+            guard active, request?.action == .attach else { return }
             openPicker { showFiles = true }
         }
         #endif
@@ -165,7 +169,7 @@ struct ChatComposer: View {
     @ViewBuilder
     private func messageField(reply: ReplyRef?) -> some View {
         #if targetEnvironment(macCatalyst)
-        MacComposerField(text: $text, focusToken: reply?.id, onReturn: {
+        MacComposerField(text: $text, focusToken: reply?.id, active: active, onReturn: {
             if hasText || !model.uploads.list(for: agentId).isEmpty {
                 send()
             }

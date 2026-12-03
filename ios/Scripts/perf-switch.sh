@@ -22,7 +22,7 @@ bundle_id="dev.aiadevs.crew"
 process="Crew"
 notes="$out/notes-$mode-$label.txt"
 tool="${PERF_TOOL:-$out/mac-snapshot-tool}"
-gap="${PERF_GAP:-1.8}"
+gap="${PERF_GAP:-1.6}"
 
 note() { echo "$(date +%H:%M:%S) $*" | tee -a "$notes"; }
 limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; }
@@ -84,11 +84,11 @@ mac_launch() {
 }
 
 clicks() {
-  local pass="$1" count="$2" i=0
+  local pass="$1" count="$2" limit="${3:-${#rows[@]}}" i=0 n
   while [ "$i" -lt "$count" ]; do
-    for row in "${rows[@]}"; do
+    for n in $(seq 0 $((limit - 1))); do
       [ "$i" -ge "$count" ] && break
-      echo "$pass $(run_tool clickin "$process" ${row})" >> "$out/mac-$label-clicks.txt"
+      echo "$pass $(run_tool clickin "$process" ${rows[$n]})" >> "$out/mac-$label-clicks.txt"
       i=$((i + 1))
       sleep "$gap"
     done
@@ -98,6 +98,7 @@ clicks() {
 mac() {
   quit_app
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
+  : > "$out/mac-$label-clicks.txt"
   mac_launch scan || return 1
   sleep 2
   note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1280 860)"
@@ -112,26 +113,38 @@ mac() {
     [ "$dx" = missing ] && continue
     rows+=("$dx $dy")
   done < "$out/mac-$label-offsets.txt"
-  if [ "${#rows[@]}" -ge 2 ]; then
+  if [ "${#rows[@]}" -ge 3 ]; then
     mac_launch clicks || return 1
     note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
     sleep 3
-    : > "$out/mac-$label-clicks.txt"
-    clicks clean 15
-    node "$here/seed-snapshot.mjs" --url "$server" --busy 20 > "$out/mac-$label-busy.log" 2>&1 &
+    clicks clean 10
+    node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-busy.log" 2>&1 &
     local busy=$!
     sleep 4
-    clicks busy 8
+    clicks busy 6
     wait "$busy"
+    sleep 1
+    note "agent page: $(run_tool key i command)"
     sleep 2
+    screencapture -x "$out/mac-$label-page.png" || true
+    clicks page 6
+    screencapture -x "$out/mac-$label-page-end.png" || true
     quit_app
+    if [ "$label" = after ]; then
+      mac_launch keep -crewKeepChats 3 || return 1
+      note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+      sleep 3
+      clicks keep 9 3
+      screencapture -x "$out/mac-$label-keep.png" || true
+      quit_app
+    fi
   else
-    note "fewer than two sidebar rows found; no clicks"
+    note "fewer than three sidebar rows found; no clicks"
   fi
-  mac_launch cycle -crewPerfCycle "$cycle" -crewPerfCount 10 -crewPerfGap "$gap" -crewPerfDelay 5 || return 1
+  mac_launch cycle -crewPerfCycle "$cycle" -crewPerfCount 8 -crewPerfGap "$gap" -crewPerfDelay 5 || return 1
   note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
   wait_line "$out/mac-$label-cycle.out.log" '"probe":"cycle-start"' 20 || note "no cycle start"
-  sample_pid "$(app_pid)" 18 "$out/mac-$label-sample.txt" &
+  sample_pid "$(app_pid)" 14 "$out/mac-$label-sample.txt" &
   local sampler=$!
   wait_line "$out/mac-$label-cycle.out.log" '"probe":"cycle-done"' 60 || note "no cycle end"
   wait "$sampler"
@@ -155,12 +168,12 @@ sim() {
   xcrun simctl terminate "$udid" "$bundle_id" > /dev/null 2>&1 || true
   xcrun simctl uninstall "$udid" "$bundle_id" > /dev/null 2>&1 || true
   limit 120 xcrun simctl install "$udid" "$app" || { note "install failed"; return 1; }
-  sim_launch clean 12
+  sim_launch clean 10
   wait_line "$out/sim-$label-clean.out.log" '"probe":"cycle-done"' 60 || note "no cycle end (clean)"
-  sim_launch sampled 8
+  sim_launch sampled 6
   wait_line "$out/sim-$label-sampled.out.log" '"probe":"cycle-start"' 20 || note "no cycle start (sampled)"
   if [ -n "${sim_app:-}" ] && [ "$sim_app" -eq "$sim_app" ] 2>/dev/null; then
-    sample_pid "$sim_app" 15 "$out/sim-$label-sample.txt" &
+    sample_pid "$sim_app" 11 "$out/sim-$label-sample.txt" &
     local sampler=$!
   fi
   wait_line "$out/sim-$label-sampled.out.log" '"probe":"cycle-done"' 60 || note "no cycle end (sampled)"

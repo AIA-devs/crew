@@ -2,26 +2,35 @@ import SwiftUI
 import UIKit
 import CrewKit
 
-struct ChatActions {
+struct ChatActions: Equatable {
     let agentId: String
     let agentName: String
     let onJump: (Int) -> Void
     let onOpenImages: ([Attachment], Int) -> Void
     let onToast: (String) -> Void
+
+    static func == (lhs: ChatActions, rhs: ChatActions) -> Bool {
+        lhs.agentId == rhs.agentId && lhs.agentName == rhs.agentName
+    }
 }
 
-struct TimelineRowView: View {
+struct TimelineRowView: View, Equatable {
     let item: TimelineItem
     let layout: BubbleLayout
+    var tick: TickState? = nil
     let flashed: Bool
     let actions: ChatActions
+
+    static func == (lhs: TimelineRowView, rhs: TimelineRowView) -> Bool {
+        lhs.item == rhs.item && lhs.layout == rhs.layout && lhs.tick == rhs.tick && lhs.flashed == rhs.flashed && lhs.actions == rhs.actions
+    }
 
     var body: some View {
         switch item {
         case .day(let pill):
             DaySeparator(label: pill.label)
         case .message(let message):
-            ChatMessageRow(message: message, layout: layout, actions: actions)
+            ChatMessageRow(message: message, layout: layout, tick: tick, actions: actions)
                 .background {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Palette.accent.opacity(flashed ? 0.16 : 0))
@@ -71,6 +80,7 @@ struct TimelineRowView: View {
 struct ChatMessageRow: View {
     let message: Message
     let layout: BubbleLayout
+    var tick: TickState? = nil
     let actions: ChatActions
 
     var body: some View {
@@ -85,7 +95,7 @@ struct ChatMessageRow: View {
         } else if message.kind == .call {
             ChatCallRow(message: message, agentName: actions.agentName)
         } else {
-            ChatTextBubble(message: message, layout: layout, actions: actions)
+            ChatTextBubble(message: message, layout: layout, tick: tick, actions: actions)
         }
     }
 }
@@ -276,7 +286,7 @@ struct BubbleBody: View {
         let started: CFTimeInterval = CACurrentMediaTime()
         defer { SwitchProbe.shared.spend("markdown", since: started) }
         #endif
-        return MarkdownParser.blocks(text)
+        return TextCache.shared.blocks(text)
     }
 
     private var fixedWidth: CGFloat? {
@@ -453,6 +463,39 @@ struct TranscriptToggle: ViewModifier {
     }
 }
 
+final class BubbleSizeBox {
+    var size: CGSize = .zero
+}
+
+struct BubbleSizeProbe: View {
+    let box: BubbleSizeBox
+
+    var body: some View {
+        GeometryReader { (proxy: GeometryProxy) in
+            Color.clear
+                .onAppear {
+                    box.size = proxy.size
+                }
+                .onChange(of: proxy.size) { _, newValue in
+                    box.size = newValue
+                }
+        }
+    }
+}
+
+struct BubbleMenuPreview: View {
+    let box: BubbleSizeBox
+    let bubble: BubbleModel
+    let agentName: String
+
+    var body: some View {
+        BubbleBody(model: bubble, agentName: agentName, onJump: { _ in }, onOpenImages: { _, _ in })
+            .frame(width: box.size.width > 0 ? box.size.width : nil)
+            .padding(8)
+            .background(Palette.canvas)
+    }
+}
+
 struct BubbleSizeReader: View {
     @Binding var size: CGSize
 
@@ -472,9 +515,10 @@ struct BubbleSizeReader: View {
 struct ChatTextBubble: View {
     let message: Message
     let layout: BubbleLayout
+    var tick: TickState? = nil
     let actions: ChatActions
     @Environment(CrewModel.self) private var model
-    @State private var size: CGSize = .zero
+    @State private var size: BubbleSizeBox = BubbleSizeBox()
     @State private var selecting: Bool = false
     @State private var transcriptOpen: Bool = false
 
@@ -483,20 +527,18 @@ struct ChatTextBubble: View {
 
     var body: some View {
         let bubble: BubbleModel = bubbleModel
+        let replyable: Bool = TextCache.shared.canReply(message)
         HStack(spacing: 0) {
             if mine {
                 Spacer(minLength: Spacing.bubbleSideInset)
             }
             BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages, onToggleTranscript: toggleTranscript)
-                .background(BubbleSizeReader(size: $size))
+                .background(BubbleSizeProbe(box: size))
                 .contentShape(.contextMenuPreview, BubbleShape(mine: mine, tail: layout.tail))
                 .contextMenu {
-                    menuItems
+                    menuItems(replyable: replyable)
                 } preview: {
-                    BubbleBody(model: bubble, agentName: actions.agentName, onJump: { _ in }, onOpenImages: { _, _ in })
-                        .frame(width: size.width > 0 ? size.width : nil)
-                        .padding(8)
-                        .background(Palette.canvas)
+                    BubbleMenuPreview(box: size, bubble: bubble, agentName: actions.agentName)
                         .environment(model)
                 }
                 .macBubbleWidth(mine: mine)
@@ -506,7 +548,7 @@ struct ChatTextBubble: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .modifier(SwipeToReply(enabled: message.canBeReplyTarget) {
+        .modifier(SwipeToReply(enabled: replyable) {
             model.setReply(message)
         })
         .sheet(isPresented: $selecting) {
@@ -532,7 +574,7 @@ struct ChatTextBubble: View {
             reply: message.replyTo,
             attachments: message.attachments,
             time: TimeText.clock(message.createdDate),
-            tick: mine ? model.state.tick(for: message) : nil,
+            tick: mine ? tick : nil,
             seed: String(message.id),
             transcriptOpen: transcriptOpen
         )
@@ -550,8 +592,8 @@ struct ChatTextBubble: View {
     }
 
     @ViewBuilder
-    private var menuItems: some View {
-        if message.canBeReplyTarget {
+    private func menuItems(replyable: Bool) -> some View {
+        if replyable {
             Button {
                 model.setReply(message)
             } label: {
@@ -582,7 +624,7 @@ struct PendingBubble: View {
     let layout: BubbleLayout
     let actions: ChatActions
     @Environment(CrewModel.self) private var model
-    @State private var size: CGSize = .zero
+    @State private var size: BubbleSizeBox = BubbleSizeBox()
     @State private var selecting: Bool = false
 
     var body: some View {
@@ -591,16 +633,13 @@ struct PendingBubble: View {
             HStack(spacing: 0) {
                 Spacer(minLength: Spacing.bubbleSideInset)
                 BubbleBody(model: bubble, agentName: actions.agentName, onJump: actions.onJump, onOpenImages: actions.onOpenImages)
-                    .background(BubbleSizeReader(size: $size))
+                    .background(BubbleSizeProbe(box: size))
                     .opacity(item.failed ? 1 : 0.94)
                     .contentShape(.contextMenuPreview, BubbleShape(mine: true, tail: layout.tail))
                     .contextMenu {
                         menuItems
                     } preview: {
-                        BubbleBody(model: bubble, agentName: actions.agentName, onJump: { _ in }, onOpenImages: { _, _ in })
-                            .frame(width: size.width > 0 ? size.width : nil)
-                            .padding(8)
-                            .background(Palette.canvas)
+                        BubbleMenuPreview(box: size, bubble: bubble, agentName: actions.agentName)
                             .environment(model)
                     }
                     .macBubbleWidth(mine: true)

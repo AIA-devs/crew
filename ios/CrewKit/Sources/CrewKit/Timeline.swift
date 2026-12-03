@@ -122,7 +122,7 @@ extension CrewState {
         if pending.contains(where: { !$0.failed }) {
             return pending.contains { $0.ackedAt != nil && $0.kind == .text }
         }
-        guard let last = shownMessages(agentId: agentId).last(where: { $0.kind != .notice && $0.role != .system }) else { return false }
+        guard let last = messages(for: agentId).last(where: { !$0.isCallText && $0.kind != .notice && $0.role != .system }) else { return false }
         let fromAndrei = (last.role == .andrei && last.kind == .text) || (last.kind == .question && last.question?.isOpen == false)
         guard fromAndrei else { return false }
         let stamp: String = last.kind == .question ? (last.question?.answeredAt ?? last.createdAt) : last.createdAt
@@ -131,9 +131,14 @@ extension CrewState {
     }
 
     public func timeline(agentId: String, outbox: [OutboxItem], now: Date, calendar: Calendar) -> [TimelineItem] {
+        CrewState.timeline(messages: messages(for: agentId), pending: CrewState.chatPending(outbox, agentId: agentId), typing: wantsTyping(agentId: agentId, outbox: outbox, now: now), now: now, calendar: calendar)
+    }
+
+    public static func timeline(messages: [Message], pending: [OutboxItem], typing: Bool, now: Date, calendar: Calendar) -> [TimelineItem] {
         var items: [TimelineItem] = []
+        items.reserveCapacity(messages.count + pending.count + 8)
         var lastDay = ""
-        for message in shownMessages(agentId: agentId) {
+        for message in messages where !message.isCallText {
             let date = message.createdDate ?? Date(timeIntervalSince1970: 0)
             let key = ChatDay.key(date, calendar: calendar)
             if key != lastDay {
@@ -142,10 +147,10 @@ extension CrewState {
             }
             items.append(.message(message))
         }
-        for item in CrewState.chatPending(outbox, agentId: agentId) {
+        for item in pending {
             items.append(.pending(item))
         }
-        if wantsTyping(agentId: agentId, outbox: outbox, now: now) {
+        if typing {
             items.append(.typing)
         }
         return items

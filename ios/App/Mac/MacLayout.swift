@@ -18,7 +18,9 @@ extension EnvironmentValues {
 }
 
 struct MacBubbleCapReader: ViewModifier {
-    @State private var width: CGFloat = 0
+    nonisolated(unsafe) static var lastWidth: CGFloat = 0
+
+    @State private var width: CGFloat = MacBubbleCapReader.lastWidth
 
     func body(content: Content) -> some View {
         content
@@ -26,7 +28,10 @@ struct MacBubbleCapReader: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
                 proxy.size.width
             } action: { (value: CGFloat) in
-                width = value
+                MacBubbleCapReader.lastWidth = value
+                if width != value {
+                    width = value
+                }
             }
     }
 }
