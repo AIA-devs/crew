@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- The Mac window looks like a Mac messenger: the Crew logo on top of the chat list with search and settings under it, a header bar over the chat with the agent's name, status, call and agent page buttons side by side, the current call as a strip over the chat instead of in the chat list, and messages at most half the chat's width.
+
 ## 0.1.0 (11) - 2026-12-03
 
 ### Mac
