@@ -66,7 +66,7 @@ Question cards on the lock screen (ActivityKit does not exist in Mac Catalyst), 
 
 ## 7. TestFlight
 
-The Xcode Cloud workflow "Internal TestFlight Build" archives `Crew` for iOS and, since 2026-12-03, for macOS (action "Archive - macOS", internal testing only), on every push to `release`. The internal group "AIA" has access to all builds, so the Mac build reaches him in the TestFlight app on the Mac. `scripts/asc.ts builds` lists both platforms.
+Every push to `release` starts two Xcode Cloud workflows: "Internal TestFlight Build" (iOS, as before) and "Mac TestFlight Build" (id `9389f038-c248-4249-ade2-2e4912bc5186`, created 2026-12-03 through the API: action "Archive - macOS", scheme `Crew`, internal testing only, Branch Changes and Manual Start on `release`, Xcode "Latest Release"). The macOS archive could not be added to the iOS workflow through the API: its TestFlight post-action is not exposed and Apple refuses any change of its actions ("Deployment configured for unknown action"). The Mac workflow has no post-action; the internal group "AIA" has access to all builds, so the uploaded Mac build reaches him in the TestFlight app on the Mac. Xcode Cloud numbers builds per product across workflows, so the iPhone and the Mac build of one push get two consecutive numbers. `scripts/asc.ts runs` shows both workflows' runs, `builds` both platforms.
 
 Installing on the Mac: Tailscale signed in to the tailnet; TestFlight from the Mac App Store, signed in with the Apple ID of the internal group; Crew → Install. On first start Settings opens: the same server address as on the iPhone (`wss://<server>.<tailnet>.ts.net:8443/ws`). Allow notifications when asked; the microphone is asked on the first voice message or call.
 

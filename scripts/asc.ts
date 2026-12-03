@@ -9,7 +9,7 @@ const USAGE = `usage: node --no-warnings scripts/asc.ts <command>
   builds [--limit N]   the latest builds of the app (bundle id CREW_IOS_BUNDLE_ID, default dev.aiadevs.crew):
                        version (build number), processing state, upload date, TestFlight internal state
   runs [--limit N]     the latest Xcode Cloud build runs of the app (at most 5), with the actions and issues of a failed one
-  start [branch]       starts the app's Xcode Cloud workflow on a branch (default release); a push to release starts it by itself, so this only rebuilds without a push
+  start [branch]       starts every enabled Xcode Cloud workflow of the app (the iPhone and the Mac build) on a branch (default release); a push to release starts them by itself, so this only rebuilds without a push
   apps                 the team's apps: id, bundle id, name
 
 env: CREW_ASC_KEY_ID, CREW_ASC_ISSUER_ID, CREW_ASC_KEY_FILE (default ~/.config/crew/keys/asc-AuthKey_<keyId>.p8),
@@ -114,13 +114,18 @@ async function runs(cfg: ReturnType<typeof settings>, jwt: string, limit: number
   const doc = await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/buildRuns`, {
     sort: "-number",
     limit: String(limit),
-    "fields[ciBuildRuns]": "number,createdDate,startedDate,finishedDate,executionProgress,completionStatus,issueCounts",
+    include: "workflow",
+    "fields[ciBuildRuns]": "number,createdDate,startedDate,finishedDate,executionProgress,completionStatus,issueCounts,workflow",
+    "fields[ciWorkflows]": "name",
   });
+  const workflowNames = new Map((doc.included ?? []).filter((item) => item.type === "ciWorkflows").map((item) => [item.id, attr(item, "name")]));
   const lines: string[] = [`${attr(app, "name") ?? cfg.bundleId} · Xcode Cloud`];
   const found = list(doc);
   if (found.length === 0) lines.push("no build runs yet");
   for (const run of found) {
-    lines.push(`#${attr(run, "number") ?? "?"} · ${attr(run, "executionProgress") ?? "-"} · ${attr(run, "completionStatus") ?? "-"} · started ${when(attr(run, "startedDate"))} · finished ${when(attr(run, "finishedDate"))}${counts(run)}`);
+    const workflowId = run.relationships?.workflow?.data?.id;
+    const workflowName = workflowId ? workflowNames.get(workflowId) : undefined;
+    lines.push(`#${attr(run, "number") ?? "?"}${workflowName ? ` · ${workflowName}` : ""} · ${attr(run, "executionProgress") ?? "-"} · ${attr(run, "completionStatus") ?? "-"} · started ${when(attr(run, "startedDate"))} · finished ${when(attr(run, "finishedDate"))}${counts(run)}`);
     const status = attr(run, "completionStatus");
     if (status !== "FAILED" && status !== "ERRORED") continue;
     const actions = list(await get(cfg.host, jwt, `/v1/ciBuildRuns/${run.id}/actions`, { "fields[ciBuildActions]": "name,actionType,executionProgress,completionStatus,issueCounts" }));
@@ -138,19 +143,22 @@ async function start(cfg: ReturnType<typeof settings>, jwt: string, branch: stri
   const product = list(await get(cfg.host, jwt, `/v1/apps/${app.id}/ciProduct`, { "fields[ciProducts]": "name" }))[0];
   if (!product) throw new AscError(`${attr(app, "name") ?? cfg.bundleId} has no Xcode Cloud product yet`);
   const workflows = list(await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/workflows`, { "fields[ciWorkflows]": "name,isEnabled", limit: "50" })).filter((w) => w.attributes?.isEnabled !== false);
-  if (workflows.length !== 1) throw new AscError(workflows.length === 0 ? "no enabled Xcode Cloud workflow" : `more than one enabled workflow: ${workflows.map((w) => attr(w, "name")).join(", ")}`);
-  const workflow = workflows[0]!;
+  if (workflows.length === 0) throw new AscError("no enabled Xcode Cloud workflow");
   const repo = list(await get(cfg.host, jwt, `/v1/ciProducts/${product.id}/primaryRepositories`, { "fields[scmRepositories]": "repositoryName", limit: "10" }))[0];
   if (!repo) throw new AscError("the Xcode Cloud product has no repository");
   const refs = list(await get(cfg.host, jwt, `/v1/scmRepositories/${repo.id}/gitReferences`, { "fields[scmGitReferences]": "canonicalName,isDeleted", limit: "200" }));
   const ref = refs.find((r) => attr(r, "canonicalName") === `refs/heads/${branch}` && r.attributes?.isDeleted !== true);
   if (!ref) throw new AscError(`no branch ${branch} in the repository Xcode Cloud reads`);
-  const run = list(
-    await get(cfg.host, jwt, "/v1/ciBuildRuns", {}, {
-      data: { type: "ciBuildRuns", relationships: { workflow: { data: { type: "ciWorkflows", id: workflow.id } }, sourceBranchOrTag: { data: { type: "scmGitReferences", id: ref.id } } } },
-    }),
-  )[0];
-  return `#${attr(run, "number") ?? "?"} started: ${attr(workflow, "name") ?? "workflow"} on ${branch}`;
+  const lines: string[] = [];
+  for (const workflow of workflows) {
+    const run = list(
+      await get(cfg.host, jwt, "/v1/ciBuildRuns", {}, {
+        data: { type: "ciBuildRuns", relationships: { workflow: { data: { type: "ciWorkflows", id: workflow.id } }, sourceBranchOrTag: { data: { type: "scmGitReferences", id: ref.id } } } },
+      }),
+    )[0];
+    lines.push(`#${attr(run, "number") ?? "?"} started: ${attr(workflow, "name") ?? "workflow"} on ${branch}`);
+  }
+  return lines.join("\n");
 }
 
 async function builds(cfg: ReturnType<typeof settings>, jwt: string, limit: number): Promise<string> {
