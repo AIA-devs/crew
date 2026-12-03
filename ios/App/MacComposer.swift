@@ -1,0 +1,355 @@
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import CrewKit
+
+struct MacComposerField: UIViewRepresentable {
+    static let maxLines: CGFloat = 6
+
+    @Binding var text: String
+    let focusToken: Int?
+    let onReturn: () -> Void
+    let onEscape: () -> Bool
+    let onPasteImages: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, focusToken: focusToken)
+    }
+
+    func makeUIView(context: Context) -> MacComposerTextView {
+        let view: MacComposerTextView = MacComposerTextView()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.font = UIFont.preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.showsHorizontalScrollIndicator = false
+        view.accessibilityLabel = "Message"
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.text = text
+        apply(to: view)
+        return view
+    }
+
+    func updateUIView(_ view: MacComposerTextView, context: Context) {
+        context.coordinator.text = $text
+        apply(to: view)
+        if view.text != text && view.markedTextRange == nil {
+            view.text = text
+        }
+        if focusToken != context.coordinator.focusToken {
+            context.coordinator.focusToken = focusToken
+            if focusToken != nil {
+                DispatchQueue.main.async {
+                    view.becomeFirstResponder()
+                }
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MacComposerTextView, context: Context) -> CGSize? {
+        let width: CGFloat = proposal.width.flatMap { (value: CGFloat) -> CGFloat? in
+            value.isFinite && value > 0 ? value : nil
+        } ?? 240
+        let font: UIFont = uiView.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let line: CGFloat = ceil(font.lineHeight)
+        let limit: CGFloat = ceil(font.lineHeight * MacComposerField.maxLines)
+        let measured: CGFloat = ceil(uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height)
+        let scrolls: Bool = measured > limit
+        if uiView.isScrollEnabled != scrolls {
+            uiView.isScrollEnabled = scrolls
+        }
+        return CGSize(width: width, height: min(max(measured, line), limit))
+    }
+
+    private func apply(to view: MacComposerTextView) {
+        view.textColor = UIColor(Palette.text)
+        view.tintColor = UIColor(Palette.accent)
+        view.onReturn = onReturn
+        view.onEscape = onEscape
+        view.onPasteImages = onPasteImages
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var text: Binding<String>
+        var focusToken: Int?
+
+        init(text: Binding<String>, focusToken: Int?) {
+            self.text = text
+            self.focusToken = focusToken
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let value: String = textView.text ?? ""
+            if text.wrappedValue != value {
+                text.wrappedValue = value
+            }
+            textView.invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+final class MacComposerTextView: UITextView {
+    var onReturn: (() -> Void)?
+    var onEscape: (() -> Bool)?
+    var onPasteImages: (() -> Void)?
+    private var consumed: Set<UIKeyboardHIDUsage> = []
+    private var focusedOnce: Bool = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let drop = textDropInteraction {
+            removeInteraction(drop)
+        }
+        guard window != nil, !focusedOnce else { return }
+        focusedOnce = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.rootViewController?.presentedViewController == nil else { return }
+            self.becomeFirstResponder()
+        }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard markedTextRange == nil, presses.count == 1, let key = presses.first?.key else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
+        let flags: UIKeyModifierFlags = key.modifierFlags.intersection([.shift, .alternate, .control, .command])
+        switch key.keyCode {
+        case .keyboardReturnOrEnter, .keypadEnter:
+            if flags.isEmpty {
+                consumed.insert(key.keyCode)
+                onReturn?()
+                return
+            }
+            if flags == .shift || flags == .alternate {
+                consumed.insert(key.keyCode)
+                insertText("\n")
+                return
+            }
+        case .keyboardEscape:
+            if flags.isEmpty, onEscape?() == true {
+                consumed.insert(key.keyCode)
+                return
+            }
+        default:
+            break
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, let code = presses.first?.key?.keyCode, consumed.remove(code) != nil {
+            return
+        }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, let code = presses.first?.key?.keyCode, consumed.remove(code) != nil {
+            return
+        }
+        super.pressesCancelled(presses, with: event)
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), MacComposerTextView.pastesImages {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if MacComposerTextView.pastesImages, let onPasteImages {
+            onPasteImages()
+            return
+        }
+        super.paste(sender)
+    }
+
+    static var pastesImages: Bool {
+        let board: UIPasteboard = UIPasteboard.general
+        return board.hasImages && !board.hasStrings
+    }
+}
+
+struct MacFileDrop: ViewModifier {
+    let agentId: String
+    let onToast: (String) -> Void
+    @Environment(CrewModel.self) private var model
+    @State private var targeted: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .onDrop(of: [UTType.item], isTargeted: $targeted) { (providers: [NSItemProvider]) -> Bool in
+                accept(providers)
+            }
+            .overlay {
+                if targeted {
+                    MacDropHint()
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: targeted)
+    }
+
+    private func accept(_ providers: [NSItemProvider]) -> Bool {
+        let files: [(NSItemProvider, MacDropKind)] = providers.compactMap { (provider: NSItemProvider) -> (NSItemProvider, MacDropKind)? in
+            MacDropKind.of(provider).map { (provider, $0) }
+        }
+        guard !files.isEmpty else { return false }
+        let uploads: AttachmentUploads = model.uploads
+        for (provider, kind) in files {
+            let name: String = MacDropKind.provisionalName(provider, kind: kind)
+            let mime: String = AttachmentPreparer.mime(for: kind.type, name: name)
+            guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
+                onToast(ChatComposer.limitText)
+                break
+            }
+            MacDropLoader.load(provider, kind: kind, id: id, uploads: uploads)
+        }
+        return true
+    }
+}
+
+enum MacDropKind {
+    case representation(UTType)
+    case fileURL
+
+    var type: UTType? {
+        if case .representation(let type) = self { return type }
+        return nil
+    }
+
+    static func of(_ provider: NSItemProvider) -> MacDropKind? {
+        let types: [UTType] = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { (type: UTType) -> Bool in
+            !type.conforms(to: .url)
+        }
+        let isFile: Bool = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        if isFile {
+            if let type = types.first(where: { $0.conforms(to: .data) }) {
+                return .representation(type)
+            }
+            return .fileURL
+        }
+        let media: UTType? = types.first { (type: UTType) -> Bool in
+            type.conforms(to: .image) || type.conforms(to: .audiovisualContent) || type.conforms(to: .pdf)
+        }
+        return media.map { .representation($0) }
+    }
+
+    static func provisionalName(_ provider: NSItemProvider, kind: MacDropKind) -> String {
+        let base: String = provider.suggestedName ?? "File"
+        guard (base as NSString).pathExtension.isEmpty, let ext = kind.type?.preferredFilenameExtension else { return base }
+        return "\(base).\(ext)"
+    }
+}
+
+enum MacDropLoader {
+    static let readFailed: String = "Couldn’t read the file"
+
+    @MainActor
+    static func load(_ provider: NSItemProvider, kind: MacDropKind, id: String, uploads: AttachmentUploads) {
+        switch kind {
+        case .representation(let type):
+            let fallback: String = MacDropKind.provisionalName(provider, kind: kind)
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { (url: URL?, _: Error?) in
+                let name: String = url.map(MacDropLoader.name) ?? fallback
+                let staged: URL? = url.flatMap { AttachmentStaging.take($0, name: name) }
+                Task { @MainActor in
+                    finish(staged: staged, name: name, type: type, id: id, uploads: uploads)
+                }
+            }
+        case .fileURL:
+            _ = provider.loadObject(ofClass: URL.self) { (url: URL?, _: Error?) in
+                guard let url, url.isFileURL else {
+                    Task { @MainActor in
+                        uploads.prepareFailed(id, error: readFailed)
+                    }
+                    return
+                }
+                let scoped: Bool = url.startAccessingSecurityScopedResource()
+                defer {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                }
+                let values: URLResourceValues? = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
+                if values?.isDirectory == true {
+                    Task { @MainActor in
+                        uploads.prepareFailed(id, error: "Folders can’t be attached")
+                    }
+                    return
+                }
+                let name: String = MacDropLoader.name(url)
+                let staged: URL? = AttachmentStaging.copy(url, name: name)
+                let type: UTType? = values?.contentType
+                Task { @MainActor in
+                    finish(staged: staged, name: name, type: type, id: id, uploads: uploads)
+                }
+            }
+        }
+    }
+
+    static func name(_ url: URL) -> String {
+        let name: String = url.lastPathComponent
+        return name.isEmpty ? "File" : name
+    }
+
+    @MainActor
+    static func finish(staged: URL?, name: String, type: UTType?, id: String, uploads: AttachmentUploads) {
+        guard let staged else {
+            uploads.prepareFailed(id, error: readFailed)
+            return
+        }
+        let mime: String = AttachmentPreparer.mime(for: type, name: name)
+        let size: Int = AttachmentUploads.fileSize(staged)
+        if size > AttachmentLimits.maxBytes(mime: mime, name: name) {
+            AttachmentStaging.remove(staged)
+            uploads.prepareFailed(id, error: AttachmentLimits.tooLargeText(mime: mime, name: name))
+            return
+        }
+        if AttachmentLimits.uploadsFromDisk(mime: mime, name: name, size: size) {
+            uploads.prepared(id, file: staged, name: name, mime: mime)
+            return
+        }
+        Task { @MainActor in
+            let prepared: PreparedFile? = await Task.detached(priority: .userInitiated) { () -> PreparedFile? in
+                defer {
+                    AttachmentStaging.remove(staged)
+                }
+                guard let data = try? Data(contentsOf: staged) else { return nil }
+                return AttachmentPreparer.prepare(data: data, name: name, mime: mime)
+            }.value
+            guard let prepared else {
+                uploads.prepareFailed(id, error: readFailed)
+                return
+            }
+            if let preview = prepared.preview {
+                uploads.setPreview(id, preview)
+            }
+            uploads.prepared(id, data: prepared.data, name: prepared.name, mime: prepared.mime)
+        }
+    }
+}
+
+struct MacDropHint: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+            .fill(Palette.accentSoft.opacity(0.55))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                    .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+            }
+            .overlay {
+                Label("Drop to attach", systemImage: "paperclip")
+                    .font(.crew(.headline))
+                    .foregroundStyle(Palette.accentText)
+            }
+            .padding(12)
+            .accessibilityHidden(true)
+    }
+}
+#endif

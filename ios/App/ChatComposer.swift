@@ -20,6 +20,9 @@ struct ChatComposer: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var waiting: Bool = false
     @FocusState private var focused: Bool
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     private var hasText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -98,6 +101,12 @@ struct ChatComposer: View {
                 focused = true
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .onChange(of: router?.request) { _, request in
+            guard request?.action == .attach else { return }
+            openPicker { showFiles = true }
+        }
+        #endif
     }
 
     private var plusButton: some View {
@@ -140,11 +149,7 @@ struct ChatComposer: View {
                 .frame(minHeight: Metrics.composerHeight)
                 .transition(.opacity)
             } else {
-                TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
-                    .font(.crew(.body))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1...6)
-                    .focused($focused)
+                messageField(reply: reply)
                     .padding(.leading, 17)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -155,6 +160,38 @@ struct ChatComposer: View {
         }
         .frame(minHeight: Metrics.composerHeight)
         .glassSurface(RoundedRectangle(cornerRadius: Metrics.composerHeight / 2, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func messageField(reply: ReplyRef?) -> some View {
+        #if targetEnvironment(macCatalyst)
+        MacComposerField(text: $text, focusToken: reply?.id, onReturn: {
+            if hasText || !model.uploads.list(for: agentId).isEmpty {
+                send()
+            }
+        }, onEscape: {
+            guard model.replyTargets.reply(for: agentId) != nil else { return false }
+            model.clearReply(agentId: agentId)
+            return true
+        }, onPasteImages: {
+            pasteImages()
+        })
+        .overlay(alignment: .topLeading) {
+            if text.isEmpty {
+                Text("Message")
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        #else
+        TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
+            .font(.crew(.body))
+            .foregroundStyle(Palette.text)
+            .lineLimit(1...6)
+            .focused($focused)
+        #endif
     }
 
     @ViewBuilder

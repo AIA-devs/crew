@@ -5,12 +5,24 @@ import CrewKit
 @main
 struct CrewApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    #if targetEnvironment(macCatalyst)
+    @State private var router: MacRouter = MacRouter()
+    #endif
 
     var body: some Scene {
         WindowGroup {
             RootView(push: delegate.push)
                 .environment(delegate.model)
+                #if targetEnvironment(macCatalyst)
+                .environment(router)
+                .modifier(MacWindow())
+                #endif
         }
+        #if targetEnvironment(macCatalyst)
+        .commands {
+            CrewCommands(model: delegate.model, router: router)
+        }
+        #endif
     }
 }
 

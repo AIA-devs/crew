@@ -716,11 +716,15 @@ struct SwipeToReply: ViewModifier {
 
     @ViewBuilder
     private func recognized(_ view: some View) -> some View {
+        #if targetEnvironment(macCatalyst)
+        view
+        #else
         if #available(iOS 18, *) {
             view.gesture(SwipeReplyPan(enabled: enabled, onChange: moved, onEnd: ended))
         } else {
             view.simultaneousGesture(drag, including: enabled ? .all : .subviews)
         }
+        #endif
     }
 
     private func moved(_ dx: CGFloat) {

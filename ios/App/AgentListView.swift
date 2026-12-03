@@ -32,56 +32,65 @@ struct AgentListView: View {
     @State private var path: [CrewRoute] = []
 
     var body: some View {
+        navigation
+            .onChange(of: path) { old, new in
+                syncOpenChat(old: CrewRoute.openChat(in: old), new: CrewRoute.openChat(in: new))
+            }
+            .onChange(of: model.calls.chatRequest, initial: true) { _, request in
+                if let request {
+                    path = [.chat(request.agentId)]
+                    model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
+                    model.calls.chatRequest = nil
+                }
+            }
+            .overlay {
+                if model.serverURL == nil {
+                    NoServerView {
+                        showSettings = true
+                    }
+                }
+            }
+            .onAppear {
+                if model.serverURL == nil {
+                    showSettings = true
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
+                    .environment(model)
+            }
+            .sheet(isPresented: $showSendTo, onDismiss: {
+                model.cancelShared()
+            }) {
+                SendToSheet(files: model.sharedFiles, onPick: { (agentId: String) in
+                    sendShared(to: agentId)
+                }, onCancel: {
+                    showSendTo = false
+                    model.cancelShared()
+                })
+                .environment(model)
+            }
+            .onChange(of: model.sharedFiles.isEmpty, initial: true) { _, empty in
+                if empty {
+                    showSendTo = false
+                } else {
+                    presentSendTo()
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var navigation: some View {
+        #if targetEnvironment(macCatalyst)
+        MacSplitView(path: $path, showSettings: $showSettings)
+        #else
         NavigationStack(path: $path) {
             ChatListScreen(path: $path, showSettings: $showSettings)
                 .navigationDestination(for: CrewRoute.self) { route in
                     destination(route)
                 }
         }
-        .onChange(of: path) { old, new in
-            syncOpenChat(old: CrewRoute.openChat(in: old), new: CrewRoute.openChat(in: new))
-        }
-        .onChange(of: model.calls.chatRequest, initial: true) { _, request in
-            if let request {
-                path = [.chat(request.agentId)]
-                model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
-                model.calls.chatRequest = nil
-            }
-        }
-        .overlay {
-            if model.serverURL == nil {
-                NoServerView {
-                    showSettings = true
-                }
-            }
-        }
-        .onAppear {
-            if model.serverURL == nil {
-                showSettings = true
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
-                .environment(model)
-        }
-        .sheet(isPresented: $showSendTo, onDismiss: {
-            model.cancelShared()
-        }) {
-            SendToSheet(files: model.sharedFiles, onPick: { (agentId: String) in
-                sendShared(to: agentId)
-            }, onCancel: {
-                showSendTo = false
-                model.cancelShared()
-            })
-            .environment(model)
-        }
-        .onChange(of: model.sharedFiles.isEmpty, initial: true) { _, empty in
-            if empty {
-                showSendTo = false
-            } else {
-                presentSendTo()
-            }
-        }
+        #endif
     }
 
     private func presentSendTo() {
@@ -155,6 +164,9 @@ struct ChatListScreen: View {
     @Environment(CrewModel.self) private var model
     @State private var query: String = ""
     @State private var headerVisible: Bool = true
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     var body: some View {
         let page: ChatListPage = model.state.chatList(query: query)
@@ -171,7 +183,7 @@ struct ChatListScreen: View {
             }
             .animation(.snappy, value: page.rows.map(\.id))
             .animation(.snappy, value: inbox.isEmpty)
-            .searchable(text: $query, prompt: Text("Search"))
+            .modifier(ChatListSearch(query: $query))
             .navigationTitle("Crew")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -183,11 +195,13 @@ struct ChatListScreen: View {
                     ConnectionBanner()
                 }
             }
+            #if !targetEnvironment(macCatalyst)
             .background {
                 SwipeBackEnabler()
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
+            #endif
     }
 
     private func list(_ page: ChatListPage, inbox: InboxPage) -> some View {
@@ -226,7 +240,7 @@ struct ChatListScreen: View {
             WaitingForYouRow(page: inbox)
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        .listRowBackground(Palette.canvas)
+        .listRowBackground(rowBackground(.inbox))
         .listRowSeparator(.hidden)
         .accessibilityLabel(WaitingForYouRow.accessibility(inbox))
         .accessibilityHint("Opens the list")
@@ -249,10 +263,10 @@ struct ChatListScreen: View {
         Button {
             open(item.id)
         } label: {
-            AgentRowView(item: item)
+            AgentRowView(item: item, ring: isSelected(.chat(item.id)) ? Palette.accentSoft : Palette.canvas)
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        .listRowBackground(Palette.canvas)
+        .listRowBackground(rowBackground(.chat(item.id)))
         .listRowSeparatorTint(Palette.separator)
         .listRowSeparator(.hidden, edges: last ? .all : .top)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -265,6 +279,28 @@ struct ChatListScreen: View {
             menu(item)
         }
         .accessibilityLabel(ChatListText.accessibility(item, time: TimeText.short(item.row.time)))
+    }
+
+    private func isSelected(_ route: CrewRoute) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return router?.isSelected(route) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder
+    private func rowBackground(_ route: CrewRoute) -> some View {
+        if isSelected(route) {
+            Palette.canvas
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.accentSoft)
+                        .padding(.horizontal, 8)
+                }
+        } else {
+            Palette.canvas
+        }
     }
 
     @ViewBuilder
@@ -330,7 +366,7 @@ struct ChatListScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if model.serverURL != nil && model.state.connection != .open {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: ChatListScreen.connectionPlacement) {
                 ConnIndicator(status: model.state.connection, hint: true)
             }
         }
@@ -349,6 +385,14 @@ struct ChatListScreen: View {
             }
             .accessibilityLabel("Settings")
         }
+    }
+
+    static var connectionPlacement: ToolbarItemPlacement {
+        #if targetEnvironment(macCatalyst)
+        return .topBarTrailing
+        #else
+        return .topBarLeading
+        #endif
     }
 
     private var sleepButton: some View {
@@ -379,6 +423,63 @@ struct ChatListScreen: View {
         model.setPinned(!item.row.pinned, agentId: item.id)
     }
 }
+
+struct ChatListSearch: ViewModifier {
+    @Binding var query: String
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    @State private var presented: Bool = false
+    @FocusState private var focused: Bool
+    #endif
+
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        content
+            .searchable(text: $query, isPresented: $presented, prompt: Text("Search"))
+            .modifier(MacSearchFocus(focused: $focused))
+            .onChange(of: router?.request) { _, request in
+                guard request?.action == .find else { return }
+                find()
+            }
+        #else
+        content
+            .searchable(text: $query, prompt: Text("Search"))
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func find() {
+        if #available(iOS 18, *) {
+            presented = true
+            focused = true
+            return
+        }
+        guard presented else {
+            presented = true
+            return
+        }
+        presented = false
+        DispatchQueue.main.async {
+            presented = true
+        }
+    }
+    #endif
+}
+
+#if targetEnvironment(macCatalyst)
+struct MacSearchFocus: ViewModifier {
+    let focused: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .searchFocused(focused)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 struct ListNote: View {
     let text: String
@@ -469,12 +570,13 @@ struct CrewLogoView: View {
 
 struct AgentRowView: View {
     let item: ChatListItem
+    var ring: Color = Palette.canvas
 
     private var row: AgentRow { item.row }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            AgentAvatar(agentId: row.id, name: row.name, size: AvatarSize.row, dot: row.dot, ring: Palette.canvas)
+            AgentAvatar(agentId: row.id, name: row.name, size: AvatarSize.row, dot: row.dot, ring: ring)
             VStack(alignment: .leading, spacing: 2) {
                 titleLine
                 detailLine

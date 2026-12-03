@@ -1,0 +1,282 @@
+#if targetEnvironment(macCatalyst)
+import SwiftUI
+import UIKit
+import CrewKit
+
+enum MacAction: Equatable {
+    case select(CrewRoute)
+    case next
+    case previous
+    case settings
+    case find
+    case attach
+}
+
+struct MacRequest: Equatable {
+    let serial: Int
+    let action: MacAction
+}
+
+struct MacChatEntry: Equatable, Identifiable {
+    let id: String
+    let name: String
+}
+
+@MainActor
+@Observable
+final class MacRouter {
+    var selection: CrewRoute? = nil
+    var showInfo: Bool = false
+    var sidebarHidden: Bool = false
+    var chats: [MacChatEntry] = []
+    private(set) var request: MacRequest? = nil
+    @ObservationIgnored private var serial: Int = 0
+
+    var selectedChat: String? {
+        selection?.chatId
+    }
+
+    func perform(_ action: MacAction) {
+        serial += 1
+        request = MacRequest(serial: serial, action: action)
+    }
+
+    func toggleInfo() {
+        guard selectedChat != nil else { return }
+        showInfo.toggle()
+    }
+
+    func name(_ agentId: String) -> String {
+        chats.first(where: { $0.id == agentId })?.name ?? agentId
+    }
+
+    func neighbour(_ step: Int) -> String? {
+        guard !chats.isEmpty else { return nil }
+        guard let current = selectedChat, let index = chats.firstIndex(where: { $0.id == current }) else {
+            return step > 0 ? chats.first?.id : chats.last?.id
+        }
+        let count: Int = chats.count
+        return chats[((index + step) % count + count) % count].id
+    }
+
+    func isSelected(_ route: CrewRoute) -> Bool {
+        guard let selection else { return false }
+        if route == .inbox { return selection == .inbox }
+        return selection.agentId != nil && selection.agentId == route.agentId
+    }
+}
+
+struct MacSplitView: View {
+    @Binding var path: [CrewRoute]
+    @Binding var showSettings: Bool
+    @Environment(CrewModel.self) private var model
+    @Environment(MacRouter.self) private var router
+    @State private var columns: NavigationSplitViewVisibility = .all
+
+    var body: some View {
+        let chats: [MacChatEntry] = model.state.chatList().rows.map { (item: ChatListItem) -> MacChatEntry in
+            MacChatEntry(id: item.id, name: item.row.name)
+        }
+        NavigationSplitView(columnVisibility: $columns) {
+            ChatListScreen(path: choosing, showSettings: $showSettings)
+                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
+        } detail: {
+            NavigationStack(path: pushed) {
+                root
+                    .navigationDestination(for: CrewRoute.self) { (route: CrewRoute) in
+                        destination(route)
+                    }
+            }
+            .inspector(isPresented: info) {
+                inspector
+                    .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: path.first, initial: true) { _, route in
+            if router.selection != route {
+                router.selection = route
+            }
+        }
+        .onChange(of: chats, initial: true) { _, list in
+            if router.chats != list {
+                router.chats = list
+            }
+        }
+        .onChange(of: columns, initial: true) { _, value in
+            let hidden: Bool = value == .detailOnly
+            if router.sidebarHidden != hidden {
+                router.sidebarHidden = hidden
+            }
+        }
+        .onChange(of: router.request) { _, request in
+            if let request {
+                handle(request.action)
+            }
+        }
+    }
+
+    private var choosing: Binding<[CrewRoute]> {
+        Binding(get: { [] }, set: { (routes: [CrewRoute]) in
+            if let route = routes.last {
+                path = [route]
+            }
+        })
+    }
+
+    private var pushed: Binding<[CrewRoute]> {
+        Binding(get: { Array(path.dropFirst()) }, set: { (routes: [CrewRoute]) in
+            path = Array(path.prefix(1)) + routes
+        })
+    }
+
+    private var info: Binding<Bool> {
+        Binding(get: {
+            router.showInfo && path.first?.chatId != nil
+        }, set: { (value: Bool) in
+            if path.first?.chatId != nil {
+                router.showInfo = value
+            }
+        })
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        switch path.first {
+        case .chat(let agentId):
+            ChatView(agentId: agentId)
+                .id(agentId)
+        case .info(let agentId):
+            AgentPanelView(agentId: agentId)
+                .id(agentId)
+        case .inbox:
+            InboxView(path: choosing)
+        case nil:
+            MacEmptyDetail()
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ route: CrewRoute) -> some View {
+        switch route {
+        case .chat(let agentId):
+            ChatView(agentId: agentId)
+        case .info(let agentId):
+            AgentPanelView(agentId: agentId)
+        case .inbox:
+            InboxView(path: choosing)
+        }
+    }
+
+    @ViewBuilder
+    private var inspector: some View {
+        if let agentId = path.first?.chatId {
+            NavigationStack {
+                AgentPanelView(agentId: agentId)
+            }
+            .id(agentId)
+        }
+    }
+
+    private func handle(_ action: MacAction) {
+        switch action {
+        case .select(let route):
+            path = [route]
+        case .next:
+            step(1)
+        case .previous:
+            step(-1)
+        case .settings:
+            openSettings()
+        case .find:
+            if columns == .detailOnly {
+                columns = .all
+            }
+        case .attach:
+            break
+        }
+    }
+
+    private func step(_ offset: Int) {
+        guard let agentId = router.neighbour(offset) else { return }
+        path = [.chat(agentId)]
+    }
+
+    private func openSettings() {
+        guard !showSettings else { return }
+        if ScreenPresentations.dismissAll() {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                showSettings = true
+            }
+            return
+        }
+        showSettings = true
+    }
+}
+
+struct MacEmptyDetail: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label("No chat selected", systemImage: "bubble.left.and.bubble.right")
+        } description: {
+            Text("Choose a chat in the list.")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+struct MacWindow: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background {
+                MacWindowSetup()
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+    }
+}
+
+struct MacWindowSetup: UIViewRepresentable {
+    func makeUIView(context: Context) -> MacWindowProbe {
+        MacWindowProbe()
+    }
+
+    func updateUIView(_ uiView: MacWindowProbe, context: Context) {}
+}
+
+final class MacWindowProbe: UIView {
+    static let minimumSize: CGSize = CGSize(width: 720, height: 520)
+    static let standardSize: CGSize = CGSize(width: 1180, height: 800)
+    static let sizedKey: String = "crew.mac.windowSized"
+
+    private weak var configured: UIWindowScene?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let scene = window?.windowScene, configured !== scene else { return }
+        configured = scene
+        scene.title = "Crew"
+        if let titlebar = scene.titlebar {
+            titlebar.titleVisibility = .hidden
+            titlebar.toolbar = nil
+        }
+        guard let limits = scene.sizeRestrictions else { return }
+        let defaults: UserDefaults = UserDefaults.standard
+        guard !defaults.bool(forKey: MacWindowProbe.sizedKey) else {
+            limits.minimumSize = MacWindowProbe.minimumSize
+            return
+        }
+        defaults.set(true, forKey: MacWindowProbe.sizedKey)
+        limits.minimumSize = MacWindowProbe.standardSize
+        limits.maximumSize = MacWindowProbe.standardSize
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            limits.minimumSize = MacWindowProbe.minimumSize
+            limits.maximumSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        }
+    }
+}
+#endif

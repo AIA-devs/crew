@@ -86,6 +86,11 @@ struct ChatView: View {
                 .environment(model)
         }
         .serverFileLinks()
+        #if targetEnvironment(macCatalyst)
+        .modifier(MacFileDrop(agentId: agentId, onToast: { (text: String) in
+            show(toast: text)
+        }))
+        #endif
         .sheet(item: $answerSheet) { (item: AnswerSheetItem) in
             AnswerSheet(message: item.message, card: item.card, agentName: agentName) { (value: String) in
                 model.answer(agentId: agentId, questionId: item.card.questionId, value: value)
@@ -382,12 +387,22 @@ struct TracksBottom: ViewModifier {
 
 struct ChatTopBar: View {
     let agentId: String
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     var body: some View {
         VStack(spacing: 6) {
             ChatHeader(agentId: agentId)
+            #if targetEnvironment(macCatalyst)
+            if router?.sidebarHidden ?? true {
+                CallBar()
+                ConnectionBanner()
+            }
+            #else
             CallBar()
             ConnectionBanner()
+            #endif
         }
         .background(alignment: .top) {
             TopFade()
@@ -416,28 +431,46 @@ struct ChatHeader: View {
     let agentId: String
     @Environment(CrewModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     var body: some View {
         let agentName: String = model.agentName(agentId)
         ZStack {
             HStack(spacing: 0) {
+                #if !targetEnvironment(macCatalyst)
                 GlassBackButton(count: model.state.backCount(excluding: agentId)) {
                     dismiss()
                 }
+                #endif
                 Spacer(minLength: 8)
                 CallButton(agentId: agentId)
                     .frame(width: Metrics.glassButton, height: Metrics.glassButton)
                     .glassSurface(Circle(), interactive: true)
             }
-            NavigationLink(value: CrewRoute.info(agentId)) {
-                HeaderTitle(agentId: agentId)
-            }
-            .buttonStyle(PressScale(scale: 0.97))
-            .padding(.horizontal, 82)
-            .accessibilityLabel(Text("\(agentName): details and sub-agents"))
+            title
+                .buttonStyle(PressScale(scale: 0.97))
+                .padding(.horizontal, 82)
+                .accessibilityLabel(Text("\(agentName): details and sub-agents"))
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, 6)
+    }
+
+    @ViewBuilder
+    private var title: some View {
+        #if targetEnvironment(macCatalyst)
+        Button {
+            router?.toggleInfo()
+        } label: {
+            HeaderTitle(agentId: agentId)
+        }
+        #else
+        NavigationLink(value: CrewRoute.info(agentId)) {
+            HeaderTitle(agentId: agentId)
+        }
+        #endif
     }
 }
 
