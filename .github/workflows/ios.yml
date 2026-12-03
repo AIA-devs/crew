@@ -12,6 +12,14 @@ on:
         description: Run the Mac app against a fake server and upload screenshots
         type: boolean
         default: false
+      perf:
+        description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
+        type: boolean
+        default: false
+      perf_before:
+        description: The commit to compare with (it must contain the CREW_PERF probe)
+        type: string
+        default: ""
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -19,6 +27,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.perf) }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -123,4 +132,105 @@ jobs:
         with:
           name: mac-snapshot
           path: ${{ env.SNAPSHOT_DIR }}
+          if-no-files-found: warn
+
+  perf:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.perf }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CREW_PORT: "4831"
+      PERF_DIR: perf
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the server dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+      - name: Start the fake server and seed it with a long history
+        run: |
+          mkdir -p "$PERF_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config"
+          CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" \
+            CREW_T3=fake CREW_VOICE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
+            nohup node --no-warnings server/main.ts > "$PERF_DIR/server.log" 2>&1 &
+          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
+            --history 200 --no-missed-call --out "$PERF_DIR/seed.json" > "$PERF_DIR/seed.log" 2>&1 &
+      - name: Boot an iPhone simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))] | sort_by(.name) | last | .udid')
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$udid" || true
+          nohup xcrun simctl boot "$udid" > "$PERF_DIR/sim-boot.log" 2>&1 &
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+      - name: Build both versions for the Mac and the simulator
+        run: |
+          before="${{ inputs.perf_before }}"
+          git worktree add "$RUNNER_TEMP/before" "$before"
+          cp ios/Config/CrewMac.entitlements "$RUNNER_TEMP/perf-mac.entitlements"
+          plutil -insert com.apple.security.get-task-allow -bool YES "$RUNNER_TEMP/perf-mac.entitlements"
+          build() {
+            local root="$1" label="$2" kind="$3"
+            if [ "$kind" = mac ]; then
+              set -- -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" CODE_SIGN_ENTITLEMENTS="$RUNNER_TEMP/perf-mac.entitlements"
+            else
+              set -- -destination "generic/platform=iOS Simulator" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+            fi
+            xcodebuild build -project "$root/ios/Crew.xcodeproj" -scheme Crew -configuration Release "$@" \
+              -derivedDataPath "$RUNNER_TEMP/dd-$label-$kind" \
+              SWIFT_ACTIVE_COMPILATION_CONDITIONS=CREW_PERF CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              > "$PERF_DIR/build-$label-$kind.log" 2>&1
+            grep -E "error:|BUILD" "$PERF_DIR/build-$label-$kind.log" | tail -20
+            grep -q "BUILD SUCCEEDED" "$PERF_DIR/build-$label-$kind.log"
+          }
+          build "$GITHUB_WORKSPACE" after mac
+          build "$RUNNER_TEMP/before" before mac
+          build "$GITHUB_WORKSPACE" after sim
+          build "$RUNNER_TEMP/before" before sim
+      - name: Wait for the seed
+        run: |
+          for _ in $(seq 1 240); do
+            if [ -s "$PERF_DIR/seed.json" ]; then cat "$PERF_DIR/seed.json"; exit 0; fi
+            if ! pgrep -f seed-snapshot.mjs > /dev/null; then break; fi
+            sleep 1
+          done
+          cat "$PERF_DIR/seed.log"
+          exit 1
+      - name: Measure on the Mac
+        run: |
+          swiftc -O ios/Scripts/mac-snapshot-tool.swift -o "$RUNNER_TEMP/mac-snapshot-tool"
+          export PERF_TOOL="$RUNNER_TEMP/mac-snapshot-tool"
+          "$PERF_TOOL" display 1920 1200 || true
+          defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
+          for label in before after; do
+            app=$(find "$RUNNER_TEMP/dd-$label-mac/Build/Products" -maxdepth 2 -name Crew.app | head -1)
+            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
+          done
+          node ios/Scripts/perf-report.mjs "$PERF_DIR" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: perf-mac
+          path: ${{ env.PERF_DIR }}
+          if-no-files-found: warn
+      - name: Measure in the iPhone simulator
+        run: |
+          for label in before after; do
+            app=$(find "$RUNNER_TEMP/dd-$label-sim/Build/Products" -maxdepth 2 -name Crew.app | head -1)
+            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_TOOL="$RUNNER_TEMP/mac-snapshot-tool" bash ios/Scripts/perf-switch.sh sim "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json" "$SIM_UDID"
+          done
+          node ios/Scripts/perf-report.mjs "$PERF_DIR" > /dev/null || true
+          cat "$PERF_DIR/perf-report.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: perf-all
+          path: ${{ env.PERF_DIR }}
           if-no-files-found: warn

@@ -1,0 +1,177 @@
+#!/bin/bash
+set -uo pipefail
+
+if [ "${CI:-}" != true ]; then
+  echo "perf-switch.sh moves the mouse, clicks into the Crew app and reinstalls it in the simulator; it runs on CI only (CI=true)" >&2
+  exit 1
+fi
+
+usage="usage: perf-switch.sh mac <label> <Crew.app> <output folder> <seed.json> | sim <label> <Crew.app> <output folder> <seed.json> <simulator udid>"
+mode="${1:?$usage}"
+label="${2:?$usage}"
+app="$(cd "${3:?$usage}" && pwd)"
+mkdir -p "${4:?$usage}"
+out="$(cd "$4" && pwd)"
+seed="${5:?$usage}"
+udid="${6:-}"
+here="$(cd "$(dirname "$0")" && pwd)"
+socket="${CREW_SOCKET:-ws://127.0.0.1:4831/ws}"
+health="$(echo "$socket" | sed -E 's#^ws#http#; s#/ws$#/healthz#')"
+server="${health%/healthz}"
+bundle_id="dev.aiadevs.crew"
+process="Crew"
+notes="$out/notes-$mode-$label.txt"
+tool="${PERF_TOOL:-$out/mac-snapshot-tool}"
+gap="${PERF_GAP:-1.8}"
+
+note() { echo "$(date +%H:%M:%S) $*" | tee -a "$notes"; }
+limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; }
+
+agents=()
+while IFS= read -r id; do agents+=("$id"); done < <(jq -r '.agents[]' "$seed")
+cycle="$(IFS=,; echo "${agents[*]}")"
+agent_name() { jq -r --arg id "$1" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json"; }
+
+if [ ! -x "$tool" ]; then
+  swiftc -O "$here/mac-snapshot-tool.swift" -o "$tool" >> "$notes" 2>&1 || note "mac-snapshot-tool did not compile"
+fi
+run_tool() { limit 60 "$tool" "$@" 2>&1; }
+
+clients() { curl -s --max-time 2 "$health" | jq -r '.clients // 0' 2>/dev/null || echo 0; }
+
+wait_line() {
+  local file="$1" pattern="$2" seconds="$3"
+  for _ in $(seq 1 $((seconds * 4))); do
+    grep -q "$pattern" "$file" 2>/dev/null && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+sample_pid() {
+  local pid="$1" seconds="$2" file="$3"
+  limit $((seconds + 90)) sample "$pid" "$seconds" 1 -mayDie -file "$file" > "$file.log" 2>&1
+  if [ ! -s "$file" ]; then
+    note "sample without sudo failed: $(tail -2 "$file.log" | tr '\n' ' ')"
+    limit $((seconds + 90)) sudo -n sample "$pid" "$seconds" 1 -mayDie -file "$file" >> "$file.log" 2>&1 || true
+    sudo -n chown "$(id -u)" "$file" 2>/dev/null || true
+  fi
+  [ -s "$file" ] && note "sampled $pid for ${seconds}s into $(basename "$file")" || note "no sample of $pid"
+}
+
+app_pid() { pgrep -x "$process" | head -1; }
+
+quit_app() {
+  pkill -x "$process" || true
+  for _ in $(seq 1 40); do
+    [ -z "$(app_pid)" ] && return 0
+    sleep 0.25
+  done
+  pkill -9 -x "$process" || true
+  sleep 0.5
+}
+
+mac_launch() {
+  local tag="$1"
+  shift
+  : > "$out/mac-$label-$tag.out.log"
+  open -n -a "$app" --stdout "$out/mac-$label-$tag.out.log" --stderr "$out/mac-$label-$tag.err.log" --args -crew.serverURL "$socket" "$@"
+  if ! wait_line "$out/mac-$label-$tag.out.log" '"probe":"ready"' 60; then
+    note "the app did not get ready ($tag), clients $(clients)"
+    return 1
+  fi
+  note "ready ($tag), pid $(app_pid), clients $(clients)"
+}
+
+clicks() {
+  local pass="$1" count="$2" i=0
+  while [ "$i" -lt "$count" ]; do
+    for row in "${rows[@]}"; do
+      [ "$i" -ge "$count" ] && break
+      echo "$pass $(run_tool clickin "$process" ${row})" >> "$out/mac-$label-clicks.txt"
+      i=$((i + 1))
+      sleep "$gap"
+    done
+  done
+}
+
+mac() {
+  quit_app
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
+  mac_launch scan || return 1
+  sleep 2
+  note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1280 860)"
+  sleep 2
+  local needles=()
+  for agent in "${agents[@]}"; do needles+=("$(agent_name "$agent"),"); done
+  run_tool offsets "$(app_pid)" "$process" "${needles[@]}" > "$out/mac-$label-offsets.txt"
+  cat "$out/mac-$label-offsets.txt" >> "$notes"
+  quit_app
+  rows=()
+  while read -r dx dy rest; do
+    [ "$dx" = missing ] && continue
+    rows+=("$dx $dy")
+  done < "$out/mac-$label-offsets.txt"
+  if [ "${#rows[@]}" -ge 2 ]; then
+    mac_launch clicks || return 1
+    note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+    sleep 3
+    : > "$out/mac-$label-clicks.txt"
+    clicks clean 15
+    node "$here/seed-snapshot.mjs" --url "$server" --busy 20 > "$out/mac-$label-busy.log" 2>&1 &
+    local busy=$!
+    sleep 4
+    clicks busy 8
+    wait "$busy"
+    sleep 2
+    quit_app
+  else
+    note "fewer than two sidebar rows found; no clicks"
+  fi
+  mac_launch cycle -crewPerfCycle "$cycle" -crewPerfCount 10 -crewPerfGap "$gap" -crewPerfDelay 5 || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  wait_line "$out/mac-$label-cycle.out.log" '"probe":"cycle-start"' 20 || note "no cycle start"
+  sample_pid "$(app_pid)" 18 "$out/mac-$label-sample.txt" &
+  local sampler=$!
+  wait_line "$out/mac-$label-cycle.out.log" '"probe":"cycle-done"' 60 || note "no cycle end"
+  wait "$sampler"
+  quit_app
+}
+
+sim_launch() {
+  local tag="$1" count="$2"
+  : > "$out/sim-$label-$tag.out.log"
+  local launched
+  launched="$(limit 60 xcrun simctl launch --terminate-running-process --stdout="$out/sim-$label-$tag.out.log" --stderr="$out/sim-$label-$tag.err.log" "$udid" "$bundle_id" \
+    -crew.serverURL "$socket" -crewPerfCycle "$cycle" -crewPerfCount "$count" -crewPerfGap "$gap" -crewPerfDelay 5 2>&1)"
+  note "launch ($tag): $launched"
+  sim_app="${launched##*: }"
+  wait_line "$out/sim-$label-$tag.out.log" '"probe":"ready"' 90 || note "the simulator app did not get ready ($tag), clients $(clients)"
+}
+
+sim() {
+  [ -n "$udid" ] || { note "no simulator"; return 1; }
+  limit 300 xcrun simctl bootstatus "$udid" -b > /dev/null 2>&1 || note "bootstatus failed"
+  xcrun simctl terminate "$udid" "$bundle_id" > /dev/null 2>&1 || true
+  xcrun simctl uninstall "$udid" "$bundle_id" > /dev/null 2>&1 || true
+  limit 120 xcrun simctl install "$udid" "$app" || { note "install failed"; return 1; }
+  sim_launch clean 12
+  wait_line "$out/sim-$label-clean.out.log" '"probe":"cycle-done"' 60 || note "no cycle end (clean)"
+  sim_launch sampled 8
+  wait_line "$out/sim-$label-sampled.out.log" '"probe":"cycle-start"' 20 || note "no cycle start (sampled)"
+  if [ -n "${sim_app:-}" ] && [ "$sim_app" -eq "$sim_app" ] 2>/dev/null; then
+    sample_pid "$sim_app" 15 "$out/sim-$label-sample.txt" &
+    local sampler=$!
+  fi
+  wait_line "$out/sim-$label-sampled.out.log" '"probe":"cycle-done"' 60 || note "no cycle end (sampled)"
+  [ -n "${sampler:-}" ] && wait "$sampler"
+  xcrun simctl terminate "$udid" "$bundle_id" > /dev/null 2>&1 || true
+}
+
+note "$mode $label: $app"
+case "$mode" in
+  mac) mac ;;
+  sim) sim ;;
+  *) echo "$usage" >&2; exit 1 ;;
+esac
+note "done $mode $label"

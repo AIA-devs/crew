@@ -271,6 +271,14 @@ struct BubbleBody: View {
         .modifier(TranscriptToggle(action: model.voice ? onToggleTranscript : nil, enabled: transcriptLong))
     }
 
+    static func parse(_ text: String) -> [MarkdownBlock] {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("markdown", since: started) }
+        #endif
+        return MarkdownParser.blocks(text)
+    }
+
     private var fixedWidth: CGFloat? {
         if model.voice {
             return 262
@@ -367,7 +375,7 @@ struct BubbleBody: View {
 
     @ViewBuilder
     private func markdownText(trailer: Text) -> some View {
-        let blocks: [MarkdownBlock] = MarkdownParser.blocks(model.text)
+        let blocks: [MarkdownBlock] = BubbleBody.parse(model.text)
         if MarkdownView.takesTrailer(blocks) {
             MarkdownView(blocks: blocks, trailer: trailer)
                 .font(.crew(.body))
@@ -511,7 +519,10 @@ struct ChatTextBubble: View {
     }
 
     private var bubbleModel: BubbleModel {
-        BubbleModel(
+        #if CREW_PERF
+        SwitchProbe.shared.note("bubble")
+        #endif
+        return BubbleModel(
             mine: mine,
             tail: layout.tail,
             text: text,

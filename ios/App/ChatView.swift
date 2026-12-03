@@ -56,10 +56,9 @@ struct ChatView: View {
         let requested: Message? = model.questionRequest.flatMap { (link: CardLink) in
             link.agentId == agentId ? model.state.openQuestion(agentId: agentId, questionId: link.questionId) : nil
         }
-        let items: [TimelineItem] = model.state.timeline(agentId: agentId, outbox: model.outbox, now: Date(), calendar: Calendar.current)
-        let rows: [ChatRow] = ChatRow.build(items, divider: currentDivider)
+        let timeline: (items: [TimelineItem], rows: [ChatRow]) = timelineRows()
         ScrollViewReader { (proxy: ScrollViewProxy) in
-            messageList(rows: rows, empty: items.isEmpty, agentName: agentName, proxy: proxy)
+            messageList(rows: timeline.rows, empty: timeline.items.isEmpty, agentName: agentName, proxy: proxy)
         }
         .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -110,6 +109,9 @@ struct ChatView: View {
             }
         }
         .onAppear {
+            #if CREW_PERF
+            SwitchProbe.shared.appeared(agentId)
+            #endif
             if divider == nil {
                 divider = currentDivider
             }
@@ -137,6 +139,15 @@ struct ChatView: View {
             }
             model.markRead(agentId)
         }
+    }
+
+    private func timelineRows() -> (items: [TimelineItem], rows: [ChatRow]) {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("rows", since: started) }
+        #endif
+        let items: [TimelineItem] = model.state.timeline(agentId: agentId, outbox: model.outbox, now: Date(), calendar: Calendar.current)
+        return (items, ChatRow.build(items, divider: currentDivider))
     }
 
     private var currentDivider: UnreadDivider {

@@ -45,6 +45,9 @@ struct RootView: View {
             .preferredColorScheme(scheme)
             .task {
                 model.start()
+                #if CREW_PERF
+                SwitchProbe.shared.start(model: model)
+                #endif
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.scenePhaseChanged(phase)
@@ -52,6 +55,9 @@ struct RootView: View {
             .onOpenURL { (url: URL) in
                 if let link = CardLink(url: url) {
                     guard model.state.agent(link.agentId) != nil else { return }
+                    #if CREW_PERF
+                    SwitchProbe.shared.begin(link.agentId, via: "url")
+                    #endif
                     model.calls.chatRequest = ChatRequest(agentId: link.agentId, questionId: link.questionId)
                     return
                 }

@@ -12,6 +12,8 @@ const base = option("--url", process.env.CREW_URL || `http://127.0.0.1:${process
 const home = option("--home", process.env.CREW_HOME || "");
 const out = option("--out", "");
 const missedCall = !args.includes("--no-missed-call");
+const history = Math.max(0, Number(option("--history", "0")) || 0);
+const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -247,6 +249,80 @@ const macReport = [
   "3. Если что-то выглядит не так, пришли скриншот, поправлю в следующей сборке.",
 ].join("\n");
 
+const historyReplies = [
+  (n) => [
+    `**Сводка по задаче ${n}.** Что сделано за день:`,
+    "",
+    "- перенёс выгрузку на новый API и сверил ноябрь, расхождений нет",
+    "- починил импорт: две строки задваивались при повторной загрузке",
+    "- обновил документацию в `docs/ARCHITECTURE.md`, раздел 13",
+    "",
+    "Что осталось: два отчёта с НДС и проверка на живых данных. Если сверка за декабрь сойдётся, выкатываю завтра утром, иначе вернусь с вопросом.",
+  ].join("\n"),
+  (n) => [
+    `Сборка ${n}: нашёл, почему падала. Профиль подписи истёк ночью, Xcode Cloud взял старый.`,
+    "",
+    "```swift",
+    "let url = ServerAddress.resolve(stored: stored, cachedServer: store?.lastServer())",
+    "guard let url else { return showSettings() }",
+    "try await connection.start(url: url, timeout: .seconds(10))",
+    "```",
+    "",
+    "Перезапустил, обе сборки зелёные. `swift test`: 431 тест, все проходят.",
+  ].join("\n"),
+  (n) => `Готово, ${n}. Проверил на телефоне и на Mac, всё сходится.`,
+  (n) => [
+    `Сравнение вариантов ${n}:`,
+    "",
+    "| Вариант | Время | Риск |",
+    "|---|---|---|",
+    "| Откатить 2.4.1 | 1 час | пользователи теряют новые экраны |",
+    "| Хотфикс сегодня | 1 день | ревью App Store |",
+    "| Подождать до утра | 0 | ещё ночь с ошибкой у 3% |",
+    "",
+    "Рекомендую хотфикс: фикс готов и проверен на трёх часах.",
+  ].join("\n"),
+  (n) => [
+    `Письмо ${n} от бухгалтерии: разобрался. Коротко: они просят акт сверки за третий квартал и подтверждение платежей за октябрь, потому что банк вернул два платежа из-за неверного назначения. Я подготовил черновик ответа и приложил выписки, осталось твоё подтверждение.`,
+    "",
+    "Второе: поставщик хостинга поднимает цены с января на 12%. Посмотрел альтернативы, переезд займёт около двух дней работы и окупится за четыре месяца. Предлагаю обсудить в пятницу, ничего срочного.",
+    "",
+    "Третье: напоминание про продление домена, срок через три недели, автопродление включено.",
+  ].join("\n"),
+];
+
+const historyAsks = [
+  (n) => `Как там задача ${n}? Успеваем?`,
+  (n) => `Посмотри, пожалуйста, почему опять упала сборка, и пришли коротко, что сломалось (${n})`,
+  (n) => `Ок ${n}`,
+  (n) => `Сравни варианты по релизу ${n}, что быстрее и что безопаснее`,
+  (n) => `Что там с почтой ${n}?`,
+];
+
+async function seedHistory(agentId, count, photoId) {
+  let sent = 0;
+  for (let n = 1; sent < count; n++) {
+    const pick = n % historyAsks.length;
+    if (n % 9 === 0) {
+      await andreiVoice(agentId, `Голосовое ${n}: проверь, пожалуйста, вечером отчёт и напиши, если что-то не сходится`);
+    } else if (photoId && n % 23 === 0) {
+      const id = clientId();
+      socket.send({ t: "send", agentId, text: `Скриншот ${n}`, clientId: id, attachments: [photoId] });
+      await socket.waitFor((f) => f.t === "message" && f.message.body?.clientId === id, `${agentId} history photo`);
+    } else {
+      await andreiText(agentId, historyAsks[pick](n));
+    }
+    await agentSays(agentId, historyReplies[pick](n));
+    sent += 2;
+    if (n % 4 === 0) {
+      await agentSays(agentId, historyReplies[(pick + 2) % historyReplies.length](`${n}b`));
+      sent += 1;
+    }
+  }
+  await agentReply(agentId, "Всё по списку закрыл, остальное завтра.");
+  socket.send({ t: "read", agentId });
+}
+
 const scenarios = [
   async (agentId) => {
     await andreiText(agentId, "Как там миграция отчётов? Успеваем к пятнице?");
@@ -317,6 +393,20 @@ async function waitMissed(agentId, callId) {
   await socket.waitFor((f) => f.t === "call" && f.call.id === callId && f.call.status === "missed", `${agentId} missed call`, 90000);
 }
 
+async function keepBusy(agents, seconds) {
+  await dev("auto-reply-delay", { ms: 60 * 60 * 1000 });
+  for (const agent of agents) await andreiText(agent.id, "Проверь сборку и тесты, пожалуйста");
+  const until = Date.now() + seconds * 1000;
+  for (let n = 1; Date.now() < until; n++) {
+    for (const agent of agents) {
+      await dev("narrate", { agentId: agent.id, text: `Шаг ${n}: читаю логи сборки и сверяю отчёт` }).catch((error) => log(String(error.message)));
+    }
+    await sleep(300);
+  }
+  for (const agent of agents) await agentReply(agent.id, "Проверил: сборка и тесты зелёные.");
+  await dev("auto-reply-delay", { ms: 1000 });
+}
+
 try {
   await waitHealthy();
   const agents = await agentsNow();
@@ -324,7 +414,19 @@ try {
   socket = new Socket(socketUrl);
   await socket.opened();
   await socket.waitFor((f) => f.t === "snapshot", "snapshot", 10000);
+  if (busy > 0) {
+    await keepBusy(agents, busy);
+    socket.ws.close();
+    process.exit(0);
+  }
   await dev("auto-reply-delay", { ms: 6 * 60 * 60 * 1000 });
+  if (history > 0) {
+    for (const agent of agents) {
+      const photoId = await upload(agent.id, "history.png", chart());
+      log(`history of ${history} messages on ${agent.id}`);
+      await seedHistory(agent.id, history, photoId);
+    }
+  }
   const results = [];
   for (let i = 0; i < scenarios.length; i++) {
     const agent = agents[i % agents.length];

@@ -240,6 +240,46 @@ case "key":
     pressKey(code, flags: flags)
     print("key \(arguments.dropFirst().joined(separator: " "))")
 
+case "place":
+    guard arguments.count >= 6 else { fail("usage: place <pid> <x> <y> <width> <height>") }
+    let app = AXUIElementCreateApplication(pid(arguments[1]))
+    AXUIElementSetMessagingTimeout(app, 5)
+    guard let window = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else { fail("no window") }
+    var origin = CGPoint(x: Double(arguments[2]) ?? 0, y: Double(arguments[3]) ?? 0)
+    var size = CGSize(width: Double(arguments[4]) ?? 0, height: Double(arguments[5]) ?? 0)
+    AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+    print(frame(window).map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "no frame")
+
+case "offsets":
+    guard arguments.count >= 4 else { fail("usage: offsets <pid> <window owner> <label prefix>...") }
+    let app = application(pid(arguments[1]))
+    guard let info = mainWindow(owner: arguments[2]) else { fail("no window") }
+    let bounds = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    for needle in arguments.dropFirst(3) {
+        guard let element = find(app, needle), let rect = frame(element) else {
+            print("missing \(needle)")
+            continue
+        }
+        print("\(Int(rect.midX - (bounds["X"] ?? 0))) \(Int(rect.midY - (bounds["Y"] ?? 0))) \(needle)")
+    }
+
+case "clickin":
+    guard arguments.count >= 4, let dx = Double(arguments[2]), let dy = Double(arguments[3]) else { fail("usage: clickin <window owner> <dx> <dy>") }
+    guard let info = mainWindow(owner: arguments[1]) else { fail("no window") }
+    let bounds = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let point = CGPoint(x: (bounds["X"] ?? 0) + dx, y: (bounds["Y"] ?? 0) + dy)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(250_000)
+    let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
+    let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+    down?.post(tap: .cghidEventTap)
+    let downAt = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    usleep(80_000)
+    up?.post(tap: .cghidEventTap)
+    let upAt = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
+
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|tree|press|click|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|offsets|clickin|type|key")
 }

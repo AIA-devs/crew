@@ -422,6 +422,9 @@ struct ChatListScreen: View {
     }
 
     private func open(_ agentId: String) {
+        #if CREW_PERF
+        SwitchProbe.shared.begin(agentId, via: "list")
+        #endif
         path.append(.chat(agentId))
     }
 
