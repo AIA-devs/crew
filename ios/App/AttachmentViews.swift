@@ -100,14 +100,21 @@ struct BubbleImages: View {
     static let gap: CGFloat = 3
 
     let images: [Attachment]
+    var flexible: Bool = false
     let onOpen: (Int) -> Void
     @Environment(CrewModel.self) private var model
 
     static func width(_ images: [Attachment]) -> CGFloat {
+        natural(images).width
+    }
+
+    static func natural(_ images: [Attachment]) -> CGSize {
         if images.count == 1, let first = images.first {
-            return single(first).width
+            return single(first)
         }
-        return maxWidth
+        let side: CGFloat = ((maxWidth - gap) / 2).rounded(.down)
+        let rows: CGFloat = CGFloat((images.count + 1) / 2)
+        return CGSize(width: maxWidth, height: rows * side + max(0, rows - 1) * gap)
     }
 
     static func single(_ image: Attachment) -> CGSize {
@@ -126,7 +133,11 @@ struct BubbleImages: View {
     var body: some View {
         if images.count == 1, let first = images.first {
             let size: CGSize = BubbleImages.single(first)
-            tile(first, index: 0, width: size.width, height: size.height, radius: Radius.photo)
+            if flexible {
+                tile(first, index: 0, width: nil, height: nil, radius: Radius.photo)
+            } else {
+                tile(first, index: 0, width: size.width, height: size.height, radius: Radius.photo)
+            }
         } else {
             grid
         }
@@ -150,12 +161,13 @@ struct BubbleImages: View {
         .frame(width: BubbleImages.maxWidth)
     }
 
-    private func tile(_ image: Attachment, index: Int, width: CGFloat, height: CGFloat, radius: CGFloat) -> some View {
+    private func tile(_ image: Attachment, index: Int, width: CGFloat?, height: CGFloat?, radius: CGFloat) -> some View {
         Button {
             onOpen(index)
         } label: {
             RemoteImage(url: model.fileURL(image.id))
                 .frame(width: width, height: height)
+                .frame(maxWidth: width == nil ? .infinity : nil, maxHeight: height == nil ? .infinity : nil)
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }

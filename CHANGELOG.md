@@ -17,6 +17,7 @@ How to keep it:
 ### iPhone
 
 - With a hardware keyboard, Return sends the message and Shift+Return makes a new line; the on-screen keyboard is unchanged.
+- Fixed: a photo sent with text squeezed the text to the photo's width (a tall screenshot left two or three words per line); the text now takes the normal message width and a single photo grows to it, also on the Mac.
 
 ### Mac
 

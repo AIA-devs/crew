@@ -199,21 +199,22 @@ call() {
 }
 
 keys() {
-  local mode="$1" agent="${agents[4]:-${agents[0]:-}}"
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}"
   [ -n "$agent" ] || return 0
   look "$mode"
-  start "$mode-keys" || return 1
+  start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
+  shot "$tag-photos-$mode"
   note "composer: $(run_tool click "$(app_pid)" "Message")"
   sleep 1
   note "$(run_tool type "Return sends")"
   note "$(run_tool key return shift)"
   note "$(run_tool type "Shift Return is a new line")"
   sleep 1
-  shot "10-keys-typed-$mode"
+  shot "$tag-keys-typed-$mode"
   note "$(run_tool key return)"
   sleep 3
-  shot "10-keys-sent-$mode"
+  shot "$tag-keys-sent-$mode"
   quit_app
 }
 
@@ -252,7 +253,8 @@ chats dark
 call dark 07-wide 1470 920
 call light 08-default "$width" "$height"
 call light 09-narrow 900 600
-keys light
+keys dark 10-wide 1470 920
+keys light 11-default "$width" "$height"
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true

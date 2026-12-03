@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import WebSocket from "ws";
 
 const args = process.argv.slice(2);
@@ -118,6 +119,67 @@ async function andreiVoice(agentId, text) {
   const id = clientId();
   socket.send({ t: "voice.message", agentId, mime: "audio/wav", clientId: id }, Buffer.from(`FAKE:${text}`, "utf8"));
   await socket.waitFor((f) => f.t === "message" && f.message.body?.clientId === id, `${agentId} voice`);
+}
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function png(width, height, paint) {
+  const row = width * 3 + 1;
+  const raw = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) raw.set(paint(x / width, y / height), y * row + 1 + x * 3);
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+const phoneShot = () =>
+  png(390, 844, (x, y) => {
+    if (x > 0.08 && x < 0.92 && y > 0.46 && y < 0.62) return [236, 236, 252];
+    return [Math.round(60 + 80 * y), Math.round(40 + 40 * x), Math.round(140 + 90 * (1 - y))];
+  });
+
+const chart = () =>
+  png(600, 400, (x, y) => {
+    const line = 0.75 - 0.5 * x + 0.08 * Math.sin(x * 18);
+    if (Math.abs(y - line) < 0.012) return [229, 72, 77];
+    return y > 0.9 ? [220, 220, 216] : [250, 250, 248];
+  });
+
+async function upload(agentId, name, bytes) {
+  const res = await fetch(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
+  const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  if (!json.ok) throw new Error(`upload ${name}: ${json.error}`);
+  return json.file.id;
+}
+
+async function andreiPhoto(agentId, text, name, bytes) {
+  const fileId = await upload(agentId, name, bytes);
+  const id = clientId();
+  socket.send({ t: "send", agentId, text, clientId: id, attachments: [fileId] });
+  await socket.waitFor((f) => f.t === "message" && f.message.body?.clientId === id, `${agentId} photo`);
 }
 
 async function agentReply(agentId, text) {
@@ -241,6 +303,8 @@ const scenarios = [
   async (agentId) => {
     await andreiText(agentId, "Напомни, что я обещал Лене на выходных");
     await agentReply(agentId, "Ты обещал помочь с переездом в субботу к 11:00 и забрать коробки с Ленинского.");
+    await andreiPhoto(agentId, "Вот что у меня на экране после обновления: карточка висит поверх часов, а кнопки внизу не нажимаются. Я бы хотел, чтобы здесь вместо одной кнопки были все варианты ответа, сколько их есть в карточке, чтобы я мог не только соглашаться.", "lock-screen.png", phoneShot());
+    await andreiPhoto(agentId, "И график пульса за ночь, видно, где начинаются скачки.", "pulse.png", chart());
     socket.send({ t: "read", agentId });
     return {};
   },
