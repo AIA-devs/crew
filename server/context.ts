@@ -22,6 +22,7 @@ export type ContextInput = {
   resetReason: string | null;
   lastTwoFailed: boolean;
   contextUsed: number | null;
+  rulesChanged: boolean;
   cacheExpiresAt: number | null;
   lastRealTurnAt: number | null;
   lastRunCompletedAt: number | null;
@@ -35,7 +36,7 @@ export type ContextInput = {
 export type ContextDecision =
   | { action: "none" }
   | { action: "stale"; reason: string }
-  | { action: "checkpoint" }
+  | { action: "checkpoint"; reason: string }
   | { action: "prepare" }
   | { action: "keepalive" };
 
@@ -62,8 +63,10 @@ export function decideContext(input: ContextInput): ContextDecision {
     if (input.quiet || cacheDead || input.lastRunCompletedAt === null) return NONE;
     return input.now >= input.lastRunCompletedAt + input.keepAliveEveryMs ? { action: "keepalive" } : NONE;
   }
-  if (used === null || used < input.idleDropTokens) return NONE;
-  if (cacheDead) return { action: "stale", reason: "cold and large, cache already expired" };
-  if (input.now >= input.cacheExpiresAt! - CHECKPOINT_LEAD_MS) return { action: "checkpoint" };
+  const large = used !== null && used >= input.idleDropTokens;
+  if (!large && !input.rulesChanged) return NONE;
+  const why = large ? "cold and large" : "rules changed";
+  if (cacheDead) return { action: "stale", reason: `${why}, cache already expired` };
+  if (input.now >= input.cacheExpiresAt! - CHECKPOINT_LEAD_MS) return { action: "checkpoint", reason: why };
   return NONE;
 }

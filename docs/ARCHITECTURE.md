@@ -264,7 +264,7 @@ The fake T3 keeps threads, runs and messages in memory, accepts `startThread`/`s
 ```sql
 agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT,
        read_message_id INTEGER, stale INTEGER, last_real_turn_at TEXT, last_andrei_at TEXT, last_keepalive_at TEXT, voice_id TEXT, alias TEXT, persona TEXT, pinned_at TEXT, delivered_up_to INTEGER, read_up_to INTEGER)
-agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT)
+agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT, rules TEXT)
 messages(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, role TEXT, kind TEXT, body_json TEXT, created_at TEXT, updated_at TEXT, topic TEXT)
 sends(run_id TEXT PRIMARY KEY, agent_id TEXT, thread_id TEXT, source TEXT, call_id TEXT, payload_json TEXT, created_at TEXT)
 subagents(thread_id TEXT PRIMARY KEY, agent_id TEXT, title TEXT, project_root TEXT, branch TEXT, link TEXT, model TEXT, state TEXT, created_at TEXT, updated_at TEXT, last_run_id TEXT, last_run_status TEXT, last_handled_run_id TEXT, activity_text TEXT, activity_at TEXT, watchdog_json TEXT, task TEXT, alias TEXT, bg INTEGER, linked INTEGER, base TEXT, worktree_removed_at TEXT)
@@ -283,6 +283,7 @@ schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text T
 ```
 
 - `agents.stale = 1`: the current thread must not be used again; the next input starts a new thread. `prepare_run_id` holds the run of a checkpoint or prepare turn in flight; `reset_reason` the reason of the last drop or reset request. `last_real_turn_at`: completion time of the last run on the current thread whose source is not `keepalive`. `last_andrei_at`: when a message of Andrei (text, voice, call utterance, answer) was last queued for the agent; the start of a call he places does not move it (it only holds context drops for 2 minutes). `last_nightly_date` is no longer used. `voice_id`: the agent's voice, an id from the catalogue (section 12.2). `alias`, `persona`: the name and character Andrei gave the agent (NULL = none; section 17); `pinned_at`: when he pinned its chat (NULL = not pinned). `delivered_up_to`, `read_up_to`: the delivery and read watermarks of Andrei's messages to the agent (section 13, `deliveredUpTo` and `readUpTo`); NULL until the first one; they only grow.
+- `agent_threads.rules`: the version of the rules the context was started with (section 8.6); NULL for a context started before 2026-12-03, which counts as started on older rules.
 - `messages.topic`: the slug from the topic line (section 7), or NULL.
 - `files`: one row per upload (section 13.3). `id` is `f` + 20 hex characters; the file is `CREW_HOME/files/<id>/<name>`; `width`/`height` only for PNG, JPEG, GIF and WebP read from the bytes (JPEG EXIF rotation applied); `message_id` is the first message that carried it, NULL until sent. Uploads never sent are removed 7 days after the upload (at start and hourly, event `files-pruned`).
 - `settings`: Crew-wide settings, one JSON value per key. `speechRate` (a number, 1.0–2.0, set by `settings.speechRate`, section 13; a missing or invalid value means the config default) and `sleep` (`{ since, by }` while sleep mode is on, `null` when off; `by` is the id of the agent that turned it on, `null` for Andrei; section 17.3).
@@ -392,10 +393,11 @@ A context is dropped by setting `stale = 1`; the thread itself is not touched (b
 
 1. **Thread gone.** The thread is archived, deleted, or missing for more than 2 minutes after it became current: `stale = 1` at once.
 2. **Cold and large.** When `now ≥ last_real_turn_at + keepWarmMs` and `contextTokens().used ≥ idleDropTokens`: if `now ≥ cacheExpiresAt − 10 minutes` send `[Crew · checkpoint]` (source `checkpoint`) and remember its run in `prepare_run_id`; when that run ends, `stale = 1`. If the cache has already expired (or is unknown), `stale = 1` without a checkpoint.
-3. **Cold and small.** Same moment, `used < idleDropTokens`: nothing. The next input goes to the thread and pays for a cold cache once.
+3. **Cold and small.** Same moment, `used < idleDropTokens`: nothing. The next input goes to the thread and pays for a cold cache once. Unless its rules changed (7).
 4. **Size cap.** `used ≥ capTokens`: send `[Crew · prepare for context refresh]` (source `prepare`); when that run ends, `stale = 1`.
 5. **`crew reset --reason`**: `stale = 1` once the run has ended (guards above).
 6. **Two failed runs in a row** on the current thread (keep-alive runs not counted): `stale = 1`.
+7. **Rules changed.** The version of the agent's rules now (8.6) differs from the one its context was started with (`agent_threads.rules`): at the moment of 2, whatever the size, the same checkpoint (reason `rules changed`), or `stale = 1` without one when the cache has already expired (`rules changed, cache already expired`). A warm context keeps its rules until then. Added 2026-12-03: rules reached a context only in its bootstrap, so a small context lived on older rules for days (HeartBit's and Chats' contexts, started before `crew agenda` was in the rules, announced «Есть что обсудить» without putting it on the list).
 
 There is no nightly refresh. If `last_real_turn_at` is unknown, the completion of the thread's last run is used.
 
@@ -413,7 +415,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 ### 8.6 RULES.md
 
-`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{subProvider}}`, `{{owner}}` (the owner's name, section 3) replaced. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too.
+`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{subProvider}}`, `{{owner}}` (the owner's name, section 3) replaced. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. Its version is the first 16 hex characters of the SHA-256 of `agents/SHARED.md` and the area file as written, before the placeholders are filled (`Agents.rulesVersion`), read when a context starts and on every poll; a new name or character does not change it, since the `[Crew · profile]` event carries those (section 17). A context started on another version is refreshed once it is cold (8.2, 7). The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too.
 
 ## 9. The `crew` CLI (used by super agents through Bash)
 

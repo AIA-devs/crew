@@ -32,6 +32,7 @@ const base: ContextInput = {
   resetReason: null,
   lastTwoFailed: false,
   contextUsed: 60_000,
+  rulesChanged: false,
   cacheExpiresAt: T0 + HOUR,
   lastRealTurnAt: T0,
   lastRunCompletedAt: T0,
@@ -88,11 +89,24 @@ describe("decideContext", () => {
   test("after the window: small contexts stay, large ones get a checkpoint 10 minutes before the cache dies, or are dropped if it is dead", () => {
     const cold = { ...base, now: T0 + 200 * MIN, lastRunCompletedAt: T0 + 150 * MIN, cacheExpiresAt: T0 + 210 * MIN };
     assert.deepEqual(decideContext({ ...cold, contextUsed: 99_999 }), { action: "none" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000 }), { action: "checkpoint" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000 }), { action: "checkpoint", reason: "cold and large" });
     assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000, now: T0 + 199 * MIN }), { action: "none" });
     assert.deepEqual(decideContext({ ...cold, contextUsed: 100_000, now: T0 + 211 * MIN }), { action: "stale", reason: "cold and large, cache already expired" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null, lastRunCompletedAt: T0 }), { action: "checkpoint" }, "falls back to the last run when the turn time is unknown");
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null, lastRunCompletedAt: T0 }), { action: "checkpoint", reason: "cold and large" }, "falls back to the last run when the turn time is unknown");
     assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null }), { action: "keepalive" }, "a recent last run keeps it warm");
+  });
+
+  test("a context started on older rules is refreshed like a large one once it is cold, whatever its size; never while warm", () => {
+    const cold = { ...base, now: T0 + 200 * MIN, lastRunCompletedAt: T0 + 150 * MIN, cacheExpiresAt: T0 + 210 * MIN, rulesChanged: true };
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000 }), { action: "checkpoint", reason: "rules changed" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: null }), { action: "checkpoint", reason: "rules changed" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000, now: T0 + 199 * MIN }), { action: "none" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000, now: T0 + 211 * MIN }), { action: "stale", reason: "rules changed, cache already expired" });
+    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000 }), { action: "checkpoint", reason: "cold and large" });
+    assert.deepEqual(decideContext({ ...base, rulesChanged: true, now: T0 + 50 * MIN }), { action: "keepalive" }, "a warm context keeps its rules until it is cold");
+    for (const guard of [{ runActive: true }, { queued: true }, { callActive: true }, { lastAndreiAt: T0 + 199 * MIN }]) {
+      assert.deepEqual(decideContext({ ...cold, ...guard }), { action: "none" }, JSON.stringify(guard));
+    }
   });
 });
 
@@ -573,6 +587,49 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     await app.supervisor.poll();
     assert.equal(app.store.agent("alpha")!.stale, 1);
     assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0);
+    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 2, "no new context until an input arrives");
+  });
+
+  test("a small context started on older rules gets a checkpoint once it is cold; the next one is started on the new rules and stays; a new name or character is not a rules change", async () => {
+    const alpha = await conversation(40_000);
+    const version = app.store.agentThreadRules(alpha);
+    assert.equal(version, app.agents.rulesVersion(app.agents.config("alpha")));
+    app.agents.setProfile("alpha", "Кеша", "Говорит коротко.");
+    assert.equal(app.agents.rulesVersion(app.agents.config("alpha")), version, "the profile event tells the agent its new name and character");
+    await app.agents.kick("alpha");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    const shared = join(app.fx.rulesDir, "SHARED.md");
+    writeFileSync(shared, `${readFileSync(shared, "utf8")}\n- Put what waits for him on your list: crew agenda add.\n`);
+    await keepAlives(alpha);
+    assert.equal(sentTo(app, alpha).at(-1), CREW_MESSAGES.checkpoint);
+    assert.equal(app.store.agent("alpha")!.reset_reason, "rules changed");
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "rules changed"));
+    await app.actions.andreiText("alpha", "привет");
+    await app.supervisor.poll();
+    const fresh = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(fresh, alpha);
+    assert.match(userMessages(app, fresh)[0]!, /Put what waits for him on your list: crew agenda add\./);
+    assert.notEqual(app.store.agentThreadRules(fresh), version);
+    app.fake.reply(fresh, "[[topic: t]]\nпривет");
+    await app.supervisor.poll();
+    app.fake.setTokens(fresh, 40_000);
+    await keepAlives(fresh);
+    assert.equal(sentTo(app, fresh).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0, "a context on the current rules is kept");
+    assert.equal(app.store.agent("alpha")!.stale, 0);
+  });
+
+  test("a context from before Crew recorded the rules counts as started on older rules: cold with a dead cache, it is dropped without a checkpoint", async () => {
+    const alpha = await conversation(40_000);
+    app.store.db.prepare("UPDATE agent_threads SET rules = NULL WHERE thread_id = ?").run(alpha);
+    app.clock.advance(5 * HOUR);
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0);
+    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "rules changed, cache already expired"));
     assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 2, "no new context until an input arrives");
   });
 
