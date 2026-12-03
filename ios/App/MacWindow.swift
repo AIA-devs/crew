@@ -79,7 +79,7 @@ struct MacSplitView: View {
         }
         NavigationSplitView(columnVisibility: $columns) {
             ChatListScreen(path: choosing, showSettings: $showSettings)
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
+                .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
             NavigationStack(path: pushed) {
                 root
@@ -89,7 +89,7 @@ struct MacSplitView: View {
             }
             .inspector(isPresented: info) {
                 inspector
-                    .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
+                    .inspectorColumnWidth(min: 280, ideal: 340, max: 440)
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -249,8 +249,8 @@ struct MacWindowSetup: UIViewRepresentable {
 }
 
 final class MacWindowProbe: UIView {
-    static let minimumSize: CGSize = CGSize(width: 720, height: 520)
-    static let standardSize: CGSize = CGSize(width: 1180, height: 800)
+    static let minimumSize: CGSize = CGSize(width: 860, height: 560)
+    static let standardSize: CGSize = CGSize(width: 1240, height: 820)
     static let sizedKey: String = "crew.mac.windowSized"
 
     private weak var configured: UIWindowScene?

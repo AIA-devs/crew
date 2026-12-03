@@ -57,12 +57,23 @@ struct MacComposerField: UIViewRepresentable {
         let font: UIFont = uiView.font ?? UIFont.preferredFont(forTextStyle: .body)
         let line: CGFloat = ceil(font.lineHeight)
         let limit: CGFloat = ceil(font.lineHeight * MacComposerField.maxLines)
-        let measured: CGFloat = ceil(uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height)
+        let measured: CGFloat = MacComposerField.contentHeight(uiView.text ?? "", font: font, width: width)
         let scrolls: Bool = measured > limit
         if uiView.isScrollEnabled != scrolls {
             uiView.isScrollEnabled = scrolls
         }
         return CGSize(width: width, height: min(max(measured, line), limit))
+    }
+
+    static func contentHeight(_ text: String, font: UIFont, width: CGFloat) -> CGFloat {
+        let sample: String = text.isEmpty || text.hasSuffix("\n") ? text + "W" : text
+        let bounds: CGRect = (sample as NSString).boundingRect(
+            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        return ceil(bounds.height)
     }
 
     private func apply(to view: MacComposerTextView) {
@@ -184,9 +195,9 @@ struct MacFileDrop: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onDrop(of: [UTType.item], isTargeted: $targeted) { (providers: [NSItemProvider]) -> Bool in
+            .onDrop(of: [UTType.item], delegate: MacDropTarget(targeted: $targeted, accept: { (providers: [NSItemProvider]) -> Bool in
                 accept(providers)
-            }
+            }))
             .overlay {
                 if targeted {
                     MacDropHint()
@@ -213,6 +224,34 @@ struct MacFileDrop: ViewModifier {
             MacDropLoader.load(provider, kind: kind, id: id, uploads: uploads)
         }
         return true
+    }
+}
+
+struct MacDropTarget: DropDelegate {
+    @Binding var targeted: Bool
+    let accept: ([NSItemProvider]) -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.itemProviders(for: [UTType.item]).contains { (provider: NSItemProvider) -> Bool in
+            MacDropKind.of(provider) != nil
+        }
+    }
+
+    func dropEntered(info: DropInfo) {
+        targeted = true
+    }
+
+    func dropExited(info: DropInfo) {
+        targeted = false
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        return accept(info.itemProviders(for: [UTType.item]))
     }
 }
 

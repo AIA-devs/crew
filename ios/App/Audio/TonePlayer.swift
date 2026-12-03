@@ -41,7 +41,9 @@ final class TonePlayer {
     }
 
     func vibrate() {
+        #if !targetEnvironment(macCatalyst)
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        #endif
     }
 
     func playEndTone() {
