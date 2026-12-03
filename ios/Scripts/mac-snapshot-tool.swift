@@ -145,12 +145,14 @@ case "tree":
     guard arguments.count >= 2 else { fail("usage: tree <pid>") }
     let app = application(pid(arguments[1]))
     var budget = 4000
-    _ = walk(app, budget: &budget) { element, depth in
-        let role = text(element, kAXRoleAttribute)
-        let rect = frame(element).map { " [\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))]" } ?? ""
-        let names = labels(element).map { $0.replacingOccurrences(of: "\n", with: " ").prefix(120) }.joined(separator: " | ")
-        print(String(repeating: "  ", count: depth) + role + rect + (names.isEmpty ? "" : " " + names))
-        return false
+    for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+        _ = walk(window, budget: &budget) { element, depth in
+            let role = text(element, kAXRoleAttribute)
+            let rect = frame(element).map { " [\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))]" } ?? ""
+            let names = labels(element).map { $0.replacingOccurrences(of: "\n", with: " ").prefix(160) }.joined(separator: " | ")
+            print(String(repeating: "  ", count: depth) + role + rect + (names.isEmpty ? "" : " " + names))
+            return false
+        }
     }
 
 case "press":
