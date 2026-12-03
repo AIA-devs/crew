@@ -54,7 +54,7 @@ function endsWithAbbreviation(chunk: string): boolean {
   return ABBREVIATIONS.has(word.toLowerCase()) || /^\p{Lu}$/u.test(word);
 }
 
-const SENTENCE_END = /[.!?…]+[»"')\]]*(?=\s+[^\s\[])/gu;
+const SENTENCE_END = /[.!?…]+[»"')\]]*(?=\s+[^\s\[(])/gu;
 const LEADING_MARKERS = /^\s*(?:\[\[[^\]\n]*\]\]\s*)*/u;
 
 export function finishedSentences(text: string, from = 0): number {

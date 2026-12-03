@@ -5,7 +5,7 @@ import type { T3, T3Run } from "./t3/types.ts";
 
 export const SETTLE_RETRY_MS = 5 * 60_000;
 export const INTERRUPTED_GRACE_MS = 10 * 60_000;
-export const BACKGROUND_CAP_MS = 60 * 60_000;
+export const BACKGROUND_CAP_MS = 4 * 60 * 60_000;
 export const CALL_HOLD_MS = 5 * 60_000;
 
 export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean; turnHoldMs?: number };

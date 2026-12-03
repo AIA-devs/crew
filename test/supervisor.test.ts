@@ -43,6 +43,26 @@ describe("supervisor", () => {
     app.fake.reply(alpha, "  (silent)\n");
     await app.supervisor.poll();
     assert.deepEqual(texts(app, "alpha"), ["Всё по плану."]);
+    const leaks = [
+      "[[topic: website]]\nFiles keep changing, so it's working, not stuck.\n\n(silent)",
+      "[[topic: website]]\nНичего срочного.\n( Silent )\n[[hangup]]",
+      "[[topic: website]]\n(SILENT)\n\nПросто проверил, всё идёт.",
+      "[[topic: website]]\nСмотрю дальше.\n*(silent)*\n[[status: done]]",
+    ];
+    for (const leak of leaks) {
+      await app.actions.andreiText("alpha", "ок");
+      app.fake.reply(alpha, leak);
+      await app.supervisor.poll();
+    }
+    assert.deepEqual(texts(app, "alpha"), ["Всё по плану."], "a text that starts or ends with a (silent) line is silent");
+    assert.deepEqual(
+      app.store.events("silent-with-text").map((e) => (e.detail as { text: string }).text).reverse(),
+      ["Files keep changing, so it's working, not stuck.\n\n(silent)", "Ничего срочного.\n( Silent )", "(SILENT)\n\nПросто проверил, всё идёт.", "Смотрю дальше.\n*(silent)*"],
+    );
+    await app.actions.andreiText("alpha", "что значит silent?");
+    app.fake.reply(alpha, "[[topic: general]]\nКогда сказать нечего, агент отвечает (silent), и ты ничего не видишь.\n(silent) в середине строки — это не тишина.\nВот так.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha").at(-1), "Когда сказать нечего, агент отвечает (silent), и ты ничего не видишь.\n(silent) в середине строки — это не тишина.\nВот так.");
   });
 
   test("a message Andrei types straight into the agent's T3 thread is shown in his chat once and answered there", async () => {
@@ -111,6 +131,11 @@ describe("supervisor", () => {
     app.fake.reply(alpha, "(silent)");
     await app.supervisor.poll();
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nугу"), "audio/wav");
+    app.fake.reply(alpha, "[[topic: general]]\nHe is just agreeing.\n\n(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "(silent)" }, "a thought written before (silent) is not spoken");
+    assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
   });
 
   test("failed super agent run: a notice, never an agent message", async () => {

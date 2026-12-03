@@ -65,6 +65,9 @@ describe("finishedSentences", () => {
     assert.equal(text.slice(0, finishedSentences(text)), "[[topic: x]]\nРаз. Версия 2.5, т.е. новая.");
     assert.equal(finishedSentences("Раз."), 0);
     assert.equal(finishedSentences("[[topic: x"), 0);
+    assert.equal(finishedSentences("[[topic: x]]\nОн просто соглашается.\n\n(sil"), 0, "never before a bracket that may open (silent)");
+    const aside = "Готово. (Заняло час.) Дальше";
+    assert.equal(aside.slice(0, finishedSentences(aside)), "Готово. (Заняло час.)");
   });
 
   test("goes on from where the last piece ended", () => {

@@ -137,7 +137,7 @@ export class Watchdog {
       if (now - since >= STUCK_MS) present.set("stuck", `${header}: its run is active but it has written nothing for ${ago(now - since)}. It may be stuck; check it with crew sub show.`);
     } else if (sub.linked) {
       if (latest.status === "interrupted" && endedAgo !== null && endedAgo >= LINKED_INTERRUPTED_MS) present.set("interrupted", `${header}: its last run was interrupted ${ago(endedAgo)} ago and nothing has resumed it. Crew does not resume threads it did not start.`);
-    } else if (latest.completedAt && now - Date.parse(latest.completedAt) >= IDLE_MS) {
+    } else if (latest.completedAt && now - Date.parse(latest.completedAt) >= IDLE_MS && t3.backgroundTasks(sub.thread_id) === 0) {
       present.set("idle", `${header}: idle for ${ago(now - Date.parse(latest.completedAt))} and not marked done. Nudge it, close it (crew sub done), or leave it if it waits for ${ownerName()}.`);
     }
     const before = watch.found ?? {};

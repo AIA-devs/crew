@@ -29,6 +29,19 @@ const HIDDEN_ITEM_KEYS = new Set(["id", "threadId", "runId", "nodeId", "provider
 export const WAITING_PROMPTS_SQL =
   "SELECT turn_item_id, thread_id, run_id, type, ordinal, payload_json FROM orchestration_v2_projection_turn_items WHERE status IN ('pending', 'running', 'waiting') AND type IN ('secret_request', 'approval_request', 'user_input_request', 'link_request')";
 
+export const BACKGROUND_TASKS_SQL = `SELECT COUNT(DISTINCT task) AS n FROM (
+  SELECT json_extract(roster.value, '$.taskId') AS task
+  FROM orchestration_v2_projection_provider_threads p, json_each(p.payload_json, '$.pendingBackgroundTasks') roster
+  WHERE p.thread_id = ? AND json_type(p.payload_json, '$.pendingBackgroundTasks') = 'array'
+    AND p.provider_thread_id = COALESCE((SELECT json_extract(t.payload_json, '$.activeProviderThreadId') FROM orchestration_v2_projection_threads t WHERE t.thread_id = ?), p.provider_thread_id)
+  UNION ALL
+  SELECT COALESCE(json_extract(i.payload_json, '$.nativeItemRef.nativeId'), i.turn_item_id) AS task
+  FROM orchestration_v2_projection_turn_items i
+  WHERE i.thread_id = ? AND i.type IN ('command_execution', 'dynamic_tool', 'subagent') AND i.status IN ('pending', 'running', 'waiting')
+    AND NOT (i.type = 'dynamic_tool' AND json_extract(i.payload_json, '$.input.persistent') IS 1)
+    AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id = i.run_id AND r.status = 'rolled_back')
+) WHERE task IS NOT NULL AND task <> ''`;
+
 const PROMPT_TYPES = new Set<string>(["secret_request", "approval_request", "user_input_request", "link_request"]);
 
 function stillWaiting(type: string, payload: Record<string, any>): boolean {
@@ -283,9 +296,7 @@ export class T3Reader {
   }
 
   backgroundTasks(threadId: string): number {
-    const row = this.query((sql) =>
-      sql("SELECT COALESCE(SUM(json_array_length(payload_json, '$.pendingBackgroundTasks')), 0) AS n FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? AND json_type(payload_json, '$.pendingBackgroundTasks') = 'array'").get(threadId),
-    );
+    const row = this.query((sql) => sql(BACKGROUND_TASKS_SQL).get(threadId, threadId, threadId));
     return row ? Number(row.n ?? 0) : 0;
   }
 

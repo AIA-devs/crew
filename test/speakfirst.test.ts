@@ -66,6 +66,8 @@ describe("speak first in call turns (PreToolUse hook)", () => {
     assert.equal(spokenText("[[topic: checks]]\n"), false);
     assert.equal(spokenText("(silent)"), false);
     assert.equal(spokenText("[[topic: x]]\n(silent)"), false);
+    assert.equal(spokenText("[[topic: x]]\nОн просто соглашается.\n\n(Silent)"), false);
+    assert.equal(spokenText("[[topic: x]]\nОтвечу (silent), если нечего сказать."), true);
   });
 
   test("outside a call nothing is read or held", async () => {

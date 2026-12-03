@@ -811,8 +811,14 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.agentReply(call.id, "  (silent) ");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), []);
+    await h.manager.utterance(call.id, speech("Угу"), "audio/wav");
+    await h.manager.agentReply(call.id, "[[topic: general]]\nHe is just agreeing.\n\n( Silent )");
+    h.manager.agentSays(call.id, "Nothing new for him.\n(silent)");
+    h.manager.agentInterim(call.id, "(silent)\nStill thinking.");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), [], "a thought written before or after (silent) is not spoken");
     assert.equal(h.phases().at(-1), "listening");
-    assert.deepEqual(h.transcript(call.id).map(([who]) => who), ["agent", "andrei"]);
+    assert.deepEqual(h.transcript(call.id).map(([who]) => who), ["agent", "andrei", "andrei"]);
   });
 
   test("the filler plays once after the delay, in the detected language, from the disk cache", async () => {

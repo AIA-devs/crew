@@ -17,6 +17,10 @@ How to keep it:
 ### Mac
 
 - Crew for the Mac, from the same TestFlight invitation as the iPhone app: chats in a sidebar with the chat beside it and the agent page as a side panel, menus and shortcuts (⌘1–9 chats, ⌘0 Waiting for you, ⇧⌘C call), Return to send, files dragged in from Finder, and its own notifications with Yes, Answer and Reply while it runs; while you use it, the phone stays quiet as with the web page.
+### Server and agents
+
+- Fixed: background helpers that an agent or sub-agent starts (sub-agents, long commands) keep working after its turn ends, for up to four hours. Crew used to close the agent's process seconds after the turn, which stopped them before they did any work.
+- Fixed: when an agent decides to stay silent but writes a thought next to `(silent)`, that thought no longer reaches your chat, your notifications or a call.
 
 ## 0.1.0 (9) - 2026-12-02
 
