@@ -14,9 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (15) - 2026-12-03
+
 ### Mac
 
-- A call opens in place of the chat, with the chat list and the agent page still beside it, as on the web page; an incoming call shows there too. Choosing another chat during a call turns it into the call strip. Before, the call screen covered the whole window.
+- A call opens in place of the chat, with the chat list and the agent page still beside it, as on the web page; an incoming call shows there too. Choosing another chat during a call turns it into the call strip. Before, the call screen covered the whole window. TestFlight shows it as Mac build 0.1.0 (14).
 
 ## 0.1.0 (13) - 2026-12-03
 
