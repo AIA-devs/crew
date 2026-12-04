@@ -601,7 +601,7 @@ voices() {
     return 0
   fi
   sleep 2
-  press "Change the voice of" > /dev/null || { scroll "Edits the name and character" 30; sleep 1.5; }
+  has_label "Change the voice of" || { scroll "Edits the name and character" 30; sleep 1.5; }
   shot "$tag-voice-page-$mode"
   before="$(voice_of "$agent")"
   note "voice of $agent before: $before"
