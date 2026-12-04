@@ -579,6 +579,52 @@ select_text() {
   quit_app
 }
 
+crash_report() {
+  local tag="$1" report
+  sleep 3
+  report="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'Crew*.ips' -newer "$out/.before-$tag" 2>/dev/null | head -1)"
+  if [ -n "$report" ]; then
+    cp "$report" "$out/crash-$tag.ips"
+    note "crash report: crash-$tag.ips"
+  else
+    note "no crash report for $tag"
+  fi
+}
+
+other_answer_click() {
+  local where="$1" mode="$2" tag="$3" clicked
+  touch "$out/.before-$tag-$where"
+  clicked="$(run_tool click "$(app_pid)" "Other answer" AXButton)"
+  note "click Other answer ($where): $clicked"
+  sleep 3
+  if [ -z "$(app_pid)" ]; then
+    verdict "other-answer-$where-$mode" "FAIL (the app quit)"
+    crash_report "$tag-$where"
+    return 1
+  fi
+  shot "$tag-other-answer-$where-$mode"
+  if run_tool tree "$(app_pid)" | grep -q "Answer in your words"; then
+    verdict "other-answer-$where-$mode" pass
+  else
+    verdict "other-answer-$where-$mode" "FAIL (no answer sheet)"
+  fi
+  press "Close" AXButton && sleep 1.5
+}
+
+other_answer() {
+  local mode="$1" tag="$2" w="$3" h="$4"
+  [ -n "$question_agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$question_agent" chat 3
+  shot "$tag-question-chat-$mode"
+  if other_answer_click chat "$mode" "$tag" && press "Waiting for you"; then
+    sleep 2
+    other_answer_click waiting "$mode" "$tag"
+  fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -617,6 +663,10 @@ fi
 if want chats; then
   chats light
   chats dark
+fi
+if want question; then
+  other_answer dark 22-wide 1470 920
+  other_answer light 23-default "$width" "$height"
 fi
 if want select; then
   select_text dark 20-wide 1470 560
