@@ -296,6 +296,27 @@ inspector_launch() {
   loop_check inspector
 }
 
+scroll_launch() {
+  local tag="$1" n
+  shift
+  mac_launch "$tag" "$@" || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  sleep 3
+  echo "$tag open $(run_tool clickin "$process" ${rows[0]})" >> "$out/mac-$label-scroll.txt"
+  sleep 4
+  for n in 1 2 3 4 5; do
+    echo "$tag up $n $(run_tool scroll 520 470 2400 60 16)" >> "$out/mac-$label-scroll.txt"
+    sleep 3.6
+    hang_check "$tag" || return 0
+  done
+  for n in 1 2; do
+    echo "$tag down $n $(run_tool scroll 520 470 -2400 60 16)" >> "$out/mac-$label-scroll.txt"
+    sleep 3.6
+  done
+  screencapture -x "$out/mac-$label-$tag.png" || true
+  loop_check "$tag"
+}
+
 mac() {
   quit_app
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
@@ -314,6 +335,18 @@ mac() {
     [ "$dx" = missing ] && continue
     rows+=("$dx $dy")
   done < "$out/mac-$label-offsets.txt"
+  if [ "${#rows[@]}" -ge 1 ] && [ "$label" = after ]; then
+    for n in 1 2; do
+      scroll_launch "scrolltext$n"
+      quit_app
+      scroll_launch "scrollplain$n" -crewPerfPlainText YES
+      quit_app
+    done
+  fi
+  if [ "${PERF_SCROLL_ONLY:-}" = 1 ]; then
+    trim_logs
+    return 0
+  fi
   if [ "${#rows[@]}" -ge 3 ]; then
     if [ "$label" = after ]; then
       keep_launch

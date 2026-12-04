@@ -48,6 +48,7 @@ const groups = [];
 const trials = [];
 const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, one chat kept", keepbusy: "clicks, one chat kept, agents busy", warm: "first click", inspector: "clicks, system inspector open" };
 const panes = [];
+const scrolls = [];
 const paneVariants = { clicks: "page column", inspector: "system inspector", default: "page column", busy: "page column, agents busy", keep: "page column, one chat kept" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
@@ -55,6 +56,11 @@ for (const label of labels) {
   const logs = readdirSync(dir).filter((name) => name.startsWith(`mac-${label}-`) && name.endsWith(".out.log")).sort();
   for (const name of logs) {
     const tag = name.slice(`mac-${label}-`.length, -".out.log".length);
+    if (tag.startsWith("scroll")) {
+      const variant = tag.startsWith("scrollplain") ? "SwiftUI Text (before)" : "selectable text views";
+      for (const probe of probes(join(dir, name), "scroll")) scrolls.push({ label, variant, ...probe, ...scrollStats(probe) });
+      continue;
+    }
     const seen = new Set();
     for (const probe of probes(join(dir, name), "pane")) {
       const near = toggles.filter((toggle) => Math.abs(toggle.up - probe.origin) < 0.6).sort((a, b) => Math.abs(a.up - probe.origin) - Math.abs(b.up - probe.origin))[0];
@@ -107,6 +113,15 @@ function moveStats(probe) {
   const blocked = (from, to) =>
     (probe.pings ?? []).reduce((longest, [sent, latency]) => Math.max(longest, Math.min(sent + latency, to) - Math.max(sent, from)), 0);
   return { moveFrames, moveDropped, moveWorst, period, blockBefore: blocked(0, probe.move), blockMove: blocked(probe.move, end) };
+}
+
+function scrollStats(probe) {
+  if (!Array.isArray(probe.ticks) || probe.ticks.length < 3) return {};
+  const gaps = probe.ticks.slice(1).map((tick, i) => tick - probe.ticks[i]);
+  const period = quantile(gaps, 0.5);
+  const dropped = gaps.reduce((sum, gap) => sum + Math.max(0, Math.round(gap / period) - 1), 0);
+  const blocked = (probe.pings ?? []).reduce((longest, [, latency]) => Math.max(longest, latency), 0);
+  return { scrollFrames: probe.ticks.length, scrollDropped: dropped, scrollWorst: Math.max(...gaps), scrollBlocked: blocked };
 }
 
 function quantile(values, q) {
@@ -165,7 +180,22 @@ if (panes.length) {
   lines.push("");
 }
 
+if (scrolls.length) {
+  lines.push("## Chat scrolling");
+  lines.push("");
+  lines.push("A chat with about 200 messages scrolled with the wheel: each trial is one burst of 2400 px in 60 events 16 ms apart (about 1 s, up into the history or back down), measured for 3 s from the first event. Display-link frames, frames dropped, the longest frame, the longest wait of a ping from another thread every 4 ms, gaps over 25 ms, bubble bodies built and time in Markdown. The two variants run in the same build, alternating launches. Median / p90.");
+  lines.push("");
+  lines.push("| Build | Variant | n | frames | dropped | longest frame | main thread blocked | gaps total | longest gap | bubble bodies | markdown ms |");
+  lines.push("|---|---|---|---|---|---|---|---|---|---|---|");
+  for (const key of [...new Set(scrolls.map((s) => `${s.label}|${s.variant}`))]) {
+    const [label, variant] = key.split("|");
+    const list = scrolls.filter((s) => s.label === label && s.variant === variant);
+    lines.push(`| ${label} | ${variant} | ${list.length} | ${pair(list.map((t) => t.scrollFrames))} | ${pair(list.map((t) => t.scrollDropped))} | ${pair(list.map((t) => t.scrollWorst))} | ${pair(list.map((t) => t.scrollBlocked))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} | ${pair(list.map((t) => t.counts?.bubble ?? 0))} | ${pair(list.map((t) => t.spent?.markdown ?? 0))} |`);
+  }
+  lines.push("");
+}
+
 const report = lines.join("\n");
 writeFileSync(join(dir, "perf-report.md"), `${report}\n`);
-writeFileSync(join(dir, "perf-trials.json"), `${JSON.stringify({ groups, trials, panes }, null, 2)}\n`);
+writeFileSync(join(dir, "perf-trials.json"), `${JSON.stringify({ groups, trials, panes, scrolls }, null, 2)}\n`);
 console.log(report);

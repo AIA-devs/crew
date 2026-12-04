@@ -343,11 +343,27 @@ struct BubbleBody: View {
         }
     }
 
+    #if CREW_PERF
+    static let selectable: Bool = !UserDefaults.standard.bool(forKey: "crewPerfPlainText")
+    #else
+    static let selectable: Bool = true
+    #endif
+
     @ViewBuilder
     private func richText(trailer: Text) -> some View {
         #if targetEnvironment(macCatalyst)
-        SelectableBubbleText(text: model.text, markdown: model.markdown, owner: model.seed, meta: BubbleMeta.placeholderText(time: model.time, tick: model.tick != nil))
+        if BubbleBody.selectable {
+            SelectableBubbleText(text: model.text, markdown: model.markdown, owner: model.seed, meta: BubbleMeta.placeholderText(time: model.time, tick: model.tick != nil))
+        } else {
+            swiftText(trailer: trailer)
+        }
         #else
+        swiftText(trailer: trailer)
+        #endif
+    }
+
+    @ViewBuilder
+    private func swiftText(trailer: Text) -> some View {
         if model.markdown {
             markdownText(trailer: trailer)
         } else {
@@ -356,7 +372,6 @@ struct BubbleBody: View {
                 .foregroundStyle(Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        #endif
     }
 
     @ViewBuilder

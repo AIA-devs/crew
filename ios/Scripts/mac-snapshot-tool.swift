@@ -318,17 +318,21 @@ case "clicks":
     print("clicked \(count) times at \(Int(x)),\(Int(y))")
 
 case "scroll":
-    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: scroll <x> <y> <pixels, positive scrolls up>") }
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: scroll <x> <y> <pixels, positive scrolls up> [steps] [ms between steps]") }
+    let steps = arguments.count > 4 ? max(1, Int32(arguments[4]) ?? 10) : 10
+    let pause = arguments.count > 5 ? max(1, UInt32(arguments[5]) ?? 16) : 16
     let point = CGPoint(x: x, y: y)
     pointer(.mouseMoved, point)
     usleep(150_000)
-    for _ in 0..<10 {
-        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / 10, wheel2: 0, wheel3: 0)
+    let started = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    for _ in 0..<steps {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / steps, wheel2: 0, wheel3: 0)
         event?.location = point
         event?.post(tap: .cghidEventTap)
-        usleep(16_000)
+        usleep(pause * 1000)
     }
-    print("scrolled \(total) at \(Int(x)),\(Int(y))")
+    let ended = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    print(String(format: "scrolled %d at %d,%d in %d steps from %.4f to %.4f", total, Int(x), Int(y), steps, started, ended))
 
 case "frame":
     guard arguments.count >= 3 else { fail("usage: frame <pid> <label prefix>") }
