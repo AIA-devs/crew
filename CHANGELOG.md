@@ -14,9 +14,15 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (25) - 2026-12-04
+
 ### Web and iPhone
 
 - New agent: the "+" above the chat list creates a super agent right from the app: a name, its bird (body, colour, crest), what it does and, if you like, its character. Crew makes its project folder a git repository and a T3 project, and the new agent greets you first. Any agent's bird can be changed from its page, and "Archive agent" there takes an agent out of the list without deleting anything; New agent → Archived brings it back. Also on the Mac.
+
+### Mac
+
+- New agent in the sidebar header, the Look section and Archive agent on the agent page, as on the iPhone. TestFlight shows it as Mac build 0.1.0 (24).
 
 ### Server and agents
 
