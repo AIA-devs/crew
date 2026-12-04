@@ -203,9 +203,13 @@ struct BubbleMeta: View {
         .accessibilityElement(children: .combine)
     }
 
-    static func placeholder(time: String, tick: Bool) -> Text {
+    static func placeholderText(time: String, tick: Bool) -> String {
         let pad: String = tick ? "\u{2007}\u{2007}\u{2007}\u{2007}" : ""
-        return Text(verbatim: " \u{2007}" + pad + time)
+        return " \u{2007}" + pad + time
+    }
+
+    static func placeholder(time: String, tick: Bool) -> Text {
+        Text(verbatim: placeholderText(time: time, tick: tick))
             .font(.crew(.meta))
             .monospacedDigit()
             .foregroundStyle(Color.clear)
@@ -324,13 +328,8 @@ struct BubbleBody: View {
             } else if !model.hasText {
                 Color.clear
                     .frame(width: 44, height: 14)
-            } else if model.markdown {
-                markdownText(trailer: trailer)
             } else {
-                Text("\(Text(RichText.linkified(model.text)))\(trailer)")
-                    .font(.crew(.body))
-                    .foregroundStyle(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                richText(trailer: trailer)
             }
         }
         .padding(.horizontal, 12)
@@ -341,6 +340,37 @@ struct BubbleBody: View {
             BubbleMeta(time: model.time, tick: model.tick, color: model.metaColor)
                 .padding(.trailing, 11)
                 .padding(.bottom, 5)
+        }
+    }
+
+    #if CREW_PERF
+    static let selectable: Bool = !UserDefaults.standard.bool(forKey: "crewPerfPlainText")
+    #else
+    static let selectable: Bool = true
+    #endif
+
+    @ViewBuilder
+    private func richText(trailer: Text) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if BubbleBody.selectable {
+            SelectableBubbleText(text: model.text, markdown: model.markdown, owner: model.seed, meta: BubbleMeta.placeholderText(time: model.time, tick: model.tick != nil))
+        } else {
+            swiftText(trailer: trailer)
+        }
+        #else
+        swiftText(trailer: trailer)
+        #endif
+    }
+
+    @ViewBuilder
+    private func swiftText(trailer: Text) -> some View {
+        if model.markdown {
+            markdownText(trailer: trailer)
+        } else {
+            Text("\(Text(RichText.linkified(model.text)))\(trailer)")
+                .font(.crew(.body))
+                .foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -553,7 +583,7 @@ struct ChatTextBubble: View {
             model.setReply(message)
         })
         .sheet(isPresented: $selecting) {
-            SelectTextSheet(text: copyText)
+            SelectTextSheet(text: copyText, markdown: bubble.markdown && !text.isEmpty)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Reply") {
@@ -603,7 +633,7 @@ struct ChatTextBubble: View {
         }
         if !text.isEmpty {
             Button {
-                UIPasteboard.general.string = text
+                UIPasteboard.general.string = CrewTextView.selection(owner: String(message.id)) ?? text
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
             }
@@ -650,7 +680,7 @@ struct PendingBubble: View {
             }
         }
         .sheet(isPresented: $selecting) {
-            SelectTextSheet(text: item.text)
+            SelectTextSheet(text: item.text, markdown: false)
         }
         .onChange(of: item.failed) { _, failed in
             if failed {
@@ -723,7 +753,7 @@ struct PendingBubble: View {
         }
         if !item.text.isEmpty {
             Button {
-                UIPasteboard.general.string = item.text
+                UIPasteboard.general.string = CrewTextView.selection(owner: item.clientId) ?? item.text
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
             }
@@ -1221,11 +1251,12 @@ extension TypingRow {
 
 struct SelectTextSheet: View {
     let text: String
+    var markdown: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            SelectableTextView(text: text)
+            SelectableTextView(text: BubbleText.sheet(text, markdown: markdown))
                 .background(Palette.canvas.ignoresSafeArea())
                 .navigationTitle("Select Text")
                 .navigationBarTitleDisplayMode(.inline)
@@ -1243,7 +1274,11 @@ struct SelectTextSheet: View {
 }
 
 struct SelectableTextView: UIViewRepresentable {
-    let text: String
+    let text: NSAttributedString
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -1251,18 +1286,23 @@ struct SelectableTextView: UIViewRepresentable {
         view.isSelectable = true
         view.isScrollEnabled = true
         view.backgroundColor = .clear
-        view.adjustsFontForContentSizeCategory = true
-        view.font = UIFont.preferredFont(forTextStyle: .body)
-        view.textColor = UIColor.label
-        view.dataDetectorTypes = [.link]
         view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 24, right: 12)
-        view.text = text
+        view.linkTextAttributes = [.foregroundColor: PaletteUI.accentText, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        view.delegate = context.coordinator
+        view.attributedText = text
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        if view.text != text {
-            view.text = text
+        if !view.attributedText.isEqual(to: text) {
+            view.attributedText = text
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+            guard case .link(let url) = textItem.content, ServerFileLink.parse(url) != nil else { return defaultAction }
+            return nil
         }
     }
 }

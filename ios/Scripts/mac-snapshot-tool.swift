@@ -112,7 +112,19 @@ func pressKey(_ code: CGKeyCode, flags: CGEventFlags) {
 }
 
 func pointer(_ type: CGEventType, _ point: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: type == .rightMouseDown || type == .rightMouseUp ? .right : .left)?.post(tap: .cghidEventTap)
+}
+
+func clicks(_ point: CGPoint, count: Int) {
+    for n in 1...count {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            event?.post(tap: .cghidEventTap)
+            usleep(30_000)
+        }
+        usleep(60_000)
+    }
 }
 
 let keyCodes: [String: CGKeyCode] = [
@@ -309,11 +321,41 @@ case "scroll":
     print("scrolled \(lines) lines at \(Int(point.x)),\(Int(point.y)) over \(text(target, kAXRoleAttribute))")
 
 case "pointer":
-    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { fail("usage: pointer move|down|drag|up <x> <y>") }
-    let types: [String: CGEventType] = ["move": .mouseMoved, "down": .leftMouseDown, "drag": .leftMouseDragged, "up": .leftMouseUp]
+    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { fail("usage: pointer move|down|drag|up|rightdown|rightup <x> <y>") }
+    let types: [String: CGEventType] = ["move": .mouseMoved, "down": .leftMouseDown, "drag": .leftMouseDragged, "up": .leftMouseUp, "rightdown": .rightMouseDown, "rightup": .rightMouseUp]
     guard let type = types[arguments[1]] else { fail("unknown pointer event \(arguments[1])") }
     pointer(type, CGPoint(x: x, y: y))
     print("pointer \(arguments[1]) \(Int(x)),\(Int(y))")
+
+case "clicks":
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count>") }
+    clicks(CGPoint(x: x, y: y), count: count)
+    print("clicked \(count) times at \(Int(x)),\(Int(y))")
+
+case "wheel":
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: wheel <x> <y> <pixels, positive scrolls up> [steps] [ms between steps]") }
+    let steps = arguments.count > 4 ? max(1, Int32(arguments[4]) ?? 10) : 10
+    let pause = arguments.count > 5 ? max(1, UInt32(arguments[5]) ?? 16) : 16
+    let point = CGPoint(x: x, y: y)
+    pointer(.mouseMoved, point)
+    usleep(150_000)
+    let started = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    for _ in 0..<steps {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / steps, wheel2: 0, wheel3: 0)
+        event?.location = point
+        event?.post(tap: .cghidEventTap)
+        usleep(pause * 1000)
+    }
+    let ended = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
+    print(String(format: "scrolled %d at %d,%d in %d steps from %.4f to %.4f", total, Int(x), Int(y), steps, started, ended))
+
+case "frame":
+    guard arguments.count >= 3 else { fail("usage: frame <pid> <label prefix>") }
+    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+        print("not found: \(arguments[2])")
+        exit(2)
+    }
+    print("\(Int(rect.minX.rounded())) \(Int(rect.minY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded())) \(text(target, kAXRoleAttribute))")
 
 case "menu":
     guard arguments.count >= 3 else { fail("usage: menu <pid> <menu title>") }
@@ -362,5 +404,5 @@ case "clickin":
     print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|center|scroll|pointer|menu|offsets|clickin|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key")
 }

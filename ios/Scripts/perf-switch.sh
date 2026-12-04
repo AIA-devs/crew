@@ -296,6 +296,37 @@ inspector_launch() {
   loop_check inspector
 }
 
+scroll_launch() {
+  local tag="$1" n
+  shift
+  mac_launch "$tag" "$@" || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  sleep 3
+  echo "$tag open $(run_tool clickin "$process" ${rows[0]})" >> "$out/mac-$label-scroll.txt"
+  sleep 4
+  for n in 1 2 3 4 5; do
+    scroll_burst "$tag" up "$n" 2400 || return 0
+  done
+  for n in 1 2; do
+    scroll_burst "$tag" down "$n" -2400 || return 0
+  done
+  screencapture -x "$out/mac-$label-$tag.png" || true
+  loop_check "$tag"
+}
+
+scroll_burst() {
+  local tag="$1" way="$2" n="$3" pixels="$4" file="$out/mac-$label-$1.out.log" before
+  before=$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)
+  echo "$tag $way $n $(run_tool wheel 520 470 "$pixels" 60 16)" >> "$out/mac-$label-scroll.txt"
+  for _ in $(seq 1 32); do
+    [ "$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)" -gt "${before:-0}" ] && { sleep 1.5; return 0; }
+    sleep 0.25
+  done
+  note "no scroll trial from the probe ($tag $way $n) within 8 s"
+  hang_dump "$tag"
+  return 1
+}
+
 mac() {
   quit_app
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || note "lsregister failed"
@@ -314,6 +345,18 @@ mac() {
     [ "$dx" = missing ] && continue
     rows+=("$dx $dy")
   done < "$out/mac-$label-offsets.txt"
+  if [ "${#rows[@]}" -ge 1 ] && [ "$label" = after ]; then
+    for n in 1 2; do
+      scroll_launch "scrolltext$n"
+      quit_app
+      scroll_launch "scrollplain$n" -crewPerfPlainText YES
+      quit_app
+    done
+  fi
+  if [ "${PERF_SCROLL_ONLY:-}" = 1 ]; then
+    trim_logs
+    return 0
+  fi
   if [ "${#rows[@]}" -ge 3 ]; then
     if [ "$label" = after ]; then
       keep_launch

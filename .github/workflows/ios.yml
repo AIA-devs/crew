@@ -12,6 +12,10 @@ on:
         description: Run the Mac app against a fake server and upload screenshots
         type: boolean
         default: false
+      snapshot_steps:
+        description: Only these mac_snapshot steps, comma-separated (overview, chats, call, keys, files, select); empty runs all
+        type: string
+        default: ""
       perf:
         description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
         type: boolean
@@ -20,6 +24,10 @@ on:
         description: The commit to compare with (it must contain the CREW_PERF probe); empty measures only this commit, on the Mac only
         type: string
         default: ""
+      perf_scroll_only:
+        description: In the perf job, measure only chat scrolling on the Mac (this commit, selectable text against SwiftUI Text)
+        type: boolean
+        default: false
       perf_runner:
         description: The runner for the perf job (macos-15 when macos-26 has no capacity)
         type: string
@@ -122,7 +130,7 @@ jobs:
       - name: Run the app and take screenshots
         run: |
           app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
-          CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" bash ios/Scripts/mac-snapshot.sh "$app" "$SNAPSHOT_DIR" "$SNAPSHOT_DIR/seed.json"
+          CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" SNAPSHOT_STEPS="${{ inputs.snapshot_steps || 'all' }}" bash ios/Scripts/mac-snapshot.sh "$app" "$SNAPSHOT_DIR" "$SNAPSHOT_DIR/seed.json"
       - name: Save the server events
         if: ${{ always() }}
         run: |
@@ -217,7 +225,7 @@ jobs:
           defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
           for label in ${{ inputs.perf_before && 'before after' || 'after' }}; do
             app=$(find "$RUNNER_TEMP/dd-$label-mac/Build/Products" -maxdepth 2 -name Crew.app | head -1)
-            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
+            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_SCROLL_ONLY="${{ inputs.perf_scroll_only && '1' || '' }}" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
           done
           node ios/Scripts/perf-report.mjs "$PERF_DIR" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v6

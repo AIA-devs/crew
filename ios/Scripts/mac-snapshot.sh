@@ -476,6 +476,112 @@ files() {
   quit_app
 }
 
+verdict() { note "check $1: $2"; }
+
+select_text() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step copied menu word moved
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  shot "$tag-select-opened-$mode"
+  local info wx wy ww wh
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    sleep 1
+  fi
+  shot "$tag-select-chat-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select.txt"
+  at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
+  note "report text: $at"
+  read -r x y width height _ <<< "$at"
+  if [ -n "$height" ] && [ "$width" -eq "$width" ] 2>/dev/null; then
+    x0=$((x + 12))
+    y0=$((y + 14))
+    x1=$((x + width * 45 / 100))
+    printf '' | pbcopy
+    run_tool pointer move "$x0" "$y0" > /dev/null
+    sleep 0.3
+    run_tool pointer down "$x0" "$y0" > /dev/null
+    for step in 1 2 3 4 5 6 7 8 9 10; do
+      run_tool pointer drag "$((x0 + (x1 - x0) * step / 10))" "$((y0 + 18 * step / 10))" > /dev/null
+      sleep 0.04
+    done
+    sleep 0.3
+    shot "$tag-select-dragging-$mode"
+    run_tool pointer up "$x1" "$((y0 + 18))" > /dev/null
+    sleep 0.6
+    shot "$tag-select-dragged-$mode"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    copied="$(pbpaste)"
+    note "copied after the drag: [$(printf '%s' "$copied" | head -c 400 | tr '\n' '|')]"
+    if [[ "$copied" == Собрал* && "$copied" != *TestFlight* ]]; then verdict drag-copies-part pass; else verdict drag-copies-part FAIL; fi
+    printf '' | pbcopy
+    run_tool pointer rightdown "$((x0 + 30))" "$y0" > /dev/null
+    sleep 0.1
+    run_tool pointer rightup "$((x0 + 30))" "$y0" > /dev/null
+    sleep 1.2
+    shot "$tag-select-right-click-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-right-click.txt"
+    if grep -q 'AXMenuItem.* Reply | reply' "$out/ui-tree-$tag-select-right-click.txt"; then
+      verdict right-click-shows-reply-menu pass
+      note "$(run_tool key down)"
+      note "$(run_tool key down)"
+      note "$(run_tool key return)"
+      sleep 0.8
+      menu="$(pbpaste)"
+      note "copied by the menu: [$(printf '%s' "$menu" | head -c 400 | tr '\n' '|')]"
+      if [ -n "$copied" ] && [ "$menu" = "$copied" ]; then verdict menu-copy-takes-selection pass; else verdict menu-copy-takes-selection FAIL; fi
+    else
+      verdict right-click-shows-reply-menu FAIL
+      grep -n 'AXMenu' "$out/ui-tree-$tag-select-right-click.txt" | head -20 >> "$notes"
+      note "$(run_tool key escape)"
+      sleep 0.8
+    fi
+    printf '' | pbcopy
+    note "$(run_tool clicks "$((x0 + 30))" "$y0" 2)"
+    sleep 0.6
+    shot "$tag-select-word-$mode"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    word="$(pbpaste)"
+    note "copied after a double click: [$(printf '%s' "$word" | head -c 400 | tr '\n' '|')]"
+    if [ -n "$word" ] && [[ "$word" != *" "* ]]; then verdict double-click-selects-word pass; else verdict double-click-selects-word FAIL; fi
+    note "$(run_tool key escape)"
+    note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -300)"
+    sleep 1
+    shot "$tag-select-scrolled-$mode"
+    moved="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
+    note "report text after the scroll: $moved"
+    read -r _ after _ <<< "$moved"
+    if [ -z "$after" ] || ! [ "$after" -eq "$after" ] 2>/dev/null; then
+      verdict wheel-scrolls-chat "not checkable: $moved"
+    elif [ "$after" -lt "$((y - 50))" ]; then
+      verdict wheel-scrolls-chat pass
+    else
+      verdict wheel-scrolls-chat "FAIL (or the chat fits the window)"
+    fi
+  fi
+  if file_link "~/crew-snapshot/release-plan.md"; then
+    sleep 2
+    shot "$tag-select-file-link-$mode"
+    if press "Close the file"; then verdict file-link-opens-pane pass; sleep 1.5; else verdict file-link-opens-pane FAIL; fi
+  else
+    verdict file-link-opens-pane FAIL
+  fi
+  quit_app
+}
+
+steps="${SNAPSHOT_STEPS:-all}"
+want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
+
 note "app: $app"
 note "socket: $socket"
 {
@@ -504,23 +610,39 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
-overview light
-overview dark
-chats light
-chats dark
-call dark 07-wide 1470 920
-call light 08-default "$width" "$height"
-call light 09-narrow 900 600
-keys dark 10-wide 1470 920
-keys light 11-default "$width" "$height"
-files dark 12-wide 1470 920 full
-files light 13-narrow 900 600 full
-files light 14-wide 1470 920
-files dark 15-narrow 900 600
-new_agent dark 16-wide 1470 920 full
-new_agent light 17-default "$width" "$height" full
-new_agent light 18-narrow 900 600
-new_agent_flow light 19-default "$width" "$height"
+if want overview; then
+  overview light
+  overview dark
+fi
+if want chats; then
+  chats light
+  chats dark
+fi
+if want select; then
+  select_text dark 20-wide 1470 560
+  select_text light 21-narrow 1000 520
+fi
+if want call; then
+  call dark 07-wide 1470 920
+  call light 08-default "$width" "$height"
+  call light 09-narrow 900 600
+fi
+if want keys; then
+  keys dark 10-wide 1470 920
+  keys light 11-default "$width" "$height"
+fi
+if want files; then
+  files dark 12-wide 1470 920 full
+  files light 13-narrow 900 600 full
+  files light 14-wide 1470 920
+  files dark 15-narrow 900 600
+fi
+if want agents; then
+  new_agent dark 16-wide 1470 920 full
+  new_agent light 17-default "$width" "$height" full
+  new_agent light 18-narrow 900 600
+  new_agent_flow light 19-default "$width" "$height"
+fi
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true

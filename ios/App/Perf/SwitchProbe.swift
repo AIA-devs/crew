@@ -8,6 +8,7 @@ import UIKit.UIGestureRecognizerSubclass
 final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
     static let shared: SwitchProbe = SwitchProbe()
     static let span: CFTimeInterval = 1.5
+    static let scrollSpan: CFTimeInterval = 3
     static let hitch: CFTimeInterval = 0.025
     static let shotOffsets: [CFTimeInterval] = [0.03, 0.1, 0.17, 0.24, 0.5]
 
@@ -88,6 +89,21 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         startPinger()
     }
 
+    func scrolled() {
+        guard trial?.via != "scroll" else { return }
+        finish()
+        serial += 1
+        trial = Trial(serial: serial, agentId: shown ?? "", via: "scroll", action: CACurrentMediaTime())
+        startLink()
+        startPinger()
+    }
+
+    @objc private func wheel(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began {
+            scrolled()
+        }
+    }
+
     func moved() {
         guard var current = trial, current.via == "pane", current.move == nil else { return }
         current.move = CACurrentMediaTime()
@@ -135,6 +151,14 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
                 watcher.delaysTouchesEnded = false
                 watcher.delegate = self
                 window.addGestureRecognizer(watcher)
+                let scroller = UIPanGestureRecognizer(target: self, action: #selector(wheel(_:)))
+                scroller.allowedScrollTypesMask = .all
+                scroller.allowedTouchTypes = []
+                scroller.cancelsTouchesInView = false
+                scroller.delaysTouchesBegan = false
+                scroller.delaysTouchesEnded = false
+                scroller.delegate = self
+                window.addGestureRecognizer(scroller)
             }
         }
     }
@@ -197,7 +221,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         current.ticks.append(now)
         if current.frame == nil, let appear = current.appear, now > appear {
             current.frame = now
-        } else if current.frame == nil, current.via == "pane" {
+        } else if current.frame == nil, current.via == "pane" || current.via == "scroll" {
             current.frame = now
         }
         trial = current
@@ -205,7 +229,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             trial?.shots += 1
             shoot(pane: current.pane, way: current.agentId, after: now - move)
         }
-        if now - current.action > SwitchProbe.span {
+        if now - current.action > (current.via == "scroll" ? SwitchProbe.scrollSpan : SwitchProbe.span) {
             finish()
         }
     }
@@ -272,7 +296,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             spent[name] = (value * 10_000).rounded() / 10
         }
         var record: [String: Any] = [
-            "probe": trial.via == "pane" ? "pane" : "switch",
+            "probe": trial.via == "pane" || trial.via == "scroll" ? trial.via : "switch",
             "n": trial.serial,
             "agent": trial.agentId,
             "via": trial.via,
@@ -290,7 +314,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             "counts": trial.counts,
             "spent": spent,
         ]
-        if trial.via == "pane" {
+        if trial.via == "pane" || trial.via == "scroll" {
             record["move"] = ms(trial.move)
             record["ticks"] = trial.ticks.map { (tick: CFTimeInterval) -> Double in
                 ((tick - origin) * 10_000).rounded() / 10

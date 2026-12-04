@@ -90,6 +90,51 @@ final class MarkdownTests: XCTestCase {
         ])
     }
 
+    func testFlowKeepsTextBlocksTogetherSoOneSelectionSpansThem() throws {
+        let message = try Fixture.message("message-agent-markdown.json")
+        let parts = MarkdownFlow.parts(MarkdownParser.blocks(message.text ?? ""))
+        XCTAssertEqual(parts, [
+            .text([
+                MarkdownFlowLine(kind: .paragraph, text: "**Готово.** Что сделал:"),
+                MarkdownFlowLine(kind: .item(marker: "•"), text: "перенёс `exports` на новый API", spaceBefore: 11),
+                MarkdownFlowLine(kind: .item(marker: "•"), text: "сверил ноябрь", spaceBefore: 2),
+                MarkdownFlowLine(kind: .item(marker: "•"), text: "кроме двух строк с НДС", outer: ["•"], spaceBefore: 4),
+                MarkdownFlowLine(kind: .item(marker: "1."), text: "выкатить", spaceBefore: 11),
+                MarkdownFlowLine(kind: .item(marker: "2."), text: "проверить", spaceBefore: 2),
+                MarkdownFlowLine(kind: .paragraph, text: "Подробности: [отчёт](https://example.com/report) и _завтра_ ~~сегодня~~.", spaceBefore: 9),
+            ]),
+        ])
+    }
+
+    func testFlowBreaksAtCodeTablesAndRules() {
+        let blocks: [MarkdownBlock] = [
+            .heading(level: 1, text: "Итог"),
+            .quote("цитата"),
+            .code(language: "swift", text: "let x = 1"),
+            .paragraph("после кода"),
+            .rule,
+            .list(MarkdownList(ordered: true, start: 9, items: [MarkdownListItem(text: "девятый", children: [.code(language: "", text: "x"), .paragraph("ещё")]), MarkdownListItem(text: "десятый")])),
+            .table(head: ["A"], rows: [["1"]]),
+        ]
+        XCTAssertEqual(MarkdownFlow.parts(blocks), [
+            .text([
+                MarkdownFlowLine(kind: .heading(level: 1), text: "Итог"),
+                MarkdownFlowLine(kind: .quote, text: "цитата", spaceBefore: 9),
+            ]),
+            .code("let x = 1", outer: [], spaceBefore: 9),
+            .text([MarkdownFlowLine(kind: .paragraph, text: "после кода", spaceBefore: 9)]),
+            .rule(outer: [], spaceBefore: 9),
+            .text([MarkdownFlowLine(kind: .item(marker: "9."), text: "девятый", spaceBefore: 11)]),
+            .code("x", outer: ["9."], spaceBefore: 2),
+            .text([
+                MarkdownFlowLine(kind: .paragraph, text: "ещё", outer: ["9."], spaceBefore: 2),
+                MarkdownFlowLine(kind: .item(marker: "10."), text: "десятый", spaceBefore: 2),
+            ]),
+            .table(head: ["A"], rows: [["1"]], outer: [], spaceBefore: 9),
+        ])
+        XCTAssertEqual(MarkdownFlow.parts([]), [])
+    }
+
     func testListContinuationAndLooseLists() {
         let blocks = MarkdownParser.blocks("- first\n  continues\n\n- second\nafter\n\nParagraph")
         XCTAssertEqual(blocks, [
