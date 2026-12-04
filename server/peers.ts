@@ -115,6 +115,7 @@ export class Peers {
     const first = rows[0];
     if (!first || (first.from !== from && first.to !== from)) throw new UserError(`no conversation ${idText.trim() || "(none)"} of yours; start one with crew tell <agent> <text>`, 404);
     const to = first.from === from ? first.to : first.from;
+    if (!this.deps.agents.list.some((agent) => agent.id === to)) throw new UserError(`${to} is no longer one of the super agents in this Crew; ${this.others(from)}`, 410);
     const clean = this.clean(text);
     this.guard(from, to, clean, rows);
     const row = this.deps.store.addPeerMessage({ conversation: first.conversation, from, to, text: clean, task: cleanTask(task) });

@@ -90,7 +90,9 @@ describe("messages between super agents", () => {
     refused(() => app.peers.reply("alpha", "x1", "ответ"), 404, /^no conversation x1 of yours/);
     refused(() => app.peers.reply("alpha", "t999", "ответ"), 404, /^no conversation t999 of yours/);
     assert.equal(app.peers.reply("alpha", id, "Ещё деталь").to, "beta");
-    assert.equal(app.peers.tell("beta", "анатолий", "Привет").text.startsWith("t4 sent to Анатолий."), true);
+    app.store.addPeerMessage({ conversation: null, from: "ghost", to: "alpha", text: "старое", task: null });
+    refused(() => app.peers.reply("alpha", "t4", "ответ"), 410, /^ghost is no longer one of the super agents in this Crew; the other super agents: /);
+    assert.equal(app.peers.tell("beta", "анатолий", "Привет").text.startsWith("t5 sent to Анатолий."), true);
   });
 
   test("Crew ends a conversation at 12 messages, holds a sender at 20 messages an hour and refuses the same text twice in 10 minutes", async () => {
