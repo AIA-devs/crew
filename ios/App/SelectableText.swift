@@ -477,12 +477,16 @@ final class CrewTextHost: UIView {
         self.key = key
         self.text = text
         storage.setAttributedString(CrewTextHost.drawn(text))
-        accessibilityLabel = text.string
         if let textView {
             textView.key = key
             textView.attributedText = text
         }
         setNeedsDisplay()
+    }
+
+    override var accessibilityLabel: String? {
+        get { textView == nil ? text.string : nil }
+        set {}
     }
 
     static func drawn(_ text: NSAttributedString) -> NSAttributedString {
