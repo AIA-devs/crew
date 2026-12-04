@@ -1318,7 +1318,7 @@ Server → the sender: `{ t: "agent.result", nonce, ok: true, agentId }` or `{ t
      ```
      [Crew · created · <time>]
      <Owner> just created you in Crew. Your name: <name>.
-     Your area, in his words: <area>
+     Your area, in his words: <area>      (his text as typed, its line breaks kept)
      Your character: <persona>            (only when a character was given)
      Your project folder <projectRoot> is a new git repository with only a README; T3 has it as a project.
      Greet <Owner> now in your chat: one short message in his language: who you are, how you understood your area in a sentence, and the one or two things you need from him first. Start no work yet.
