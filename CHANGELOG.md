@@ -21,6 +21,7 @@ How to keep it:
 ### Mac
 
 - Fixed: the text of messages can be selected with the mouse: drag across it, double-click a word, then ⌘C; Copy in the right-click menu copies the selected part.
+
 ### Server and agents
 
 - Super agents can write to each other: one that hits a fault in another agent's area tells that agent (`crew tell`), which fixes bugs in its own area without asking you and answers back (`crew reply`); you see every message as a short line in both chats.
