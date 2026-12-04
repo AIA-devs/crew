@@ -620,11 +620,12 @@ hover_row() {
 }
 
 attach() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" hovered="${agents[0]:-}" dir="$HOME/crew-snapshot/attach" zip csv before after prompt row
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" hovered="${agents[0]:-}" dir="$HOME/crew-snapshot/attach" zip csv before after prompt row at x y
   [ -n "$agent" ] || return 0
   mkdir -p "$dir"
   zip="$dir/report-$tag.zip"
-  csv="$dir/table-$tag.csv"
+  csv="$HOME/Documents/table-$tag.csv"
+  mkdir -p "$HOME/Documents"
   (cd "$here" && /usr/bin/zip -q -j "$zip" mac-snapshot.sh) || head -c 30000 /dev/urandom > "$zip"
   printf 'id,value\n1,42\n' > "$csv"
   look "$mode"
@@ -658,16 +659,30 @@ attach() {
   note "$(run_tool key a command+shift)"
   sleep 3
   shot "$tag-attach-panel-$mode"
-  note "other windows: $(others)"
-  note "$(run_tool key g command+shift)"
-  sleep 1.5
-  note "$(run_tool type "$csv")"
-  sleep 1
-  note "$(run_tool key return)"
-  sleep 1.5
-  note "$(run_tool key return)"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-attach-panel.txt"
+  at="$(run_tool center "$(app_pid)" "$(basename "$csv")")"
+  note "picked row: $at"
+  read -r x y <<< "$at"
+  if [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+    note "$(run_tool clicks "$x" "$y" 2)"
+  else
+    note "$(run_tool type "$csv")"
+    sleep 1.5
+    shot "$tag-attach-goto-$mode"
+    note "$(run_tool key return)"
+    sleep 1.5
+    note "$(run_tool key return)"
+  fi
   sleep 3
   shot "$tag-attach-picked-$mode"
+  if [ -n "$(file_row "$(basename "$csv")" | grep -v none)" ]; then :; else
+    press "=Open" AXButton || true
+    sleep 2
+  fi
+  if [ "$(file_row "$(basename "$csv")")" = none ]; then
+    note "nothing picked, closing the panel: $(run_tool key escape)"
+    sleep 1.5
+  fi
   note "picked file: $(file_row "$(basename "$csv")")"
   note "composer: $(run_tool click "$(app_pid)" "Message")"
   sleep 0.5
