@@ -1,0 +1,27 @@
+{
+  "t": "archived",
+  "archived": [
+    {
+      "id": "sparrow",
+      "name": "Воробей",
+      "archivedAt": "2026-12-04T09:00:00.000Z",
+      "look": {
+        "shape": "round",
+        "color": "brown",
+        "crest": "tuft"
+      },
+      "baseLook": null
+    },
+    {
+      "id": "old-helper",
+      "name": "Old helper",
+      "archivedAt": "2026-11-20T12:00:00.000Z",
+      "look": null,
+      "baseLook": {
+        "shape": "tri",
+        "color": "indigo",
+        "crest": "sprout"
+      }
+    }
+  ]
+}

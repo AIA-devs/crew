@@ -1,7 +1,18 @@
 import { spawn } from "node:child_process";
 import type { StartInput } from "./types.ts";
 
-export class T3CliError extends Error {}
+export class T3CliError extends Error {
+  reason: string | null = null;
+}
+
+type FinishOptions = { json?: boolean; text?: boolean; reason?: (output: string) => string | null };
+
+const T3_ERROR_LINE = /\b[A-Z][A-Za-z]*Error: (.+)$/m;
+
+export function t3ErrorReason(output: string): string | null {
+  const match = T3_ERROR_LINE.exec(output);
+  return match ? match[1]!.trim().replace(/\.+$/, "") || null : null;
+}
 
 export type CliResult = Record<string, unknown>;
 
@@ -26,7 +37,7 @@ function parseJson(stdout: string): CliResult {
 
 export const WARM_IDLE_MS = 10 * 60 * 1000;
 
-type Launched = { readonly exited: boolean; finish(input: string, opts?: { json?: boolean }): Promise<CliResult>; kill(): void };
+type Launched = { readonly exited: boolean; finish(input: string, opts?: FinishOptions): Promise<CliResult>; kill(): void };
 
 export class T3Cli {
   private readonly bin: string;
@@ -43,7 +54,7 @@ export class T3Cli {
     this.warmIdleMs = opts.warmIdleMs ?? WARM_IDLE_MS;
   }
 
-  run(args: string[], input: string, opts: { json?: boolean } = {}): Promise<CliResult> {
+  run(args: string[], input: string, opts: FinishOptions = {}): Promise<CliResult> {
     return this.launch(args).finish(input, opts);
   }
 
@@ -85,10 +96,12 @@ export class T3Cli {
       });
       child.stdin!.on("error", () => {});
     }
-    const fail = (message: string, reject: (error: Error) => void) => {
+    const fail = (message: string, reject: (error: Error) => void, reason: string | null = null) => {
       this.lastError = message;
       this.lastErrorAt = new Date().toISOString();
-      reject(new T3CliError(message));
+      const error = new T3CliError(message);
+      error.reason = reason;
+      reject(error);
     };
     return {
       get exited() {
@@ -97,7 +110,7 @@ export class T3Cli {
       kill: () => {
         if (!exited) child?.kill("SIGKILL");
       },
-      finish: (input: string, opts: { json?: boolean } = {}) =>
+      finish: (input: string, opts: FinishOptions = {}) =>
         new Promise<CliResult>((resolve, reject) => {
           if (!child) {
             fail(failure ?? `${label}: could not start`, reject);
@@ -118,11 +131,12 @@ export class T3Cli {
               return;
             }
             if (closed !== 0) {
-              fail(`${label} failed (exit ${closed}): ${lastLine(stderr) || lastLine(stdout) || "no output"}`, reject);
+              const reason = opts.reason?.(`${stderr}\n${stdout}`) ?? null;
+              fail(`${label} failed (exit ${closed}): ${reason ?? (lastLine(stderr) || lastLine(stdout) || "no output")}`, reject, reason);
               return;
             }
             try {
-              const result = opts.json === false ? {} : parseJson(stdout);
+              const result = opts.text ? { stdout } : opts.json === false ? {} : parseJson(stdout);
               this.lastError = null;
               this.lastOkAt = new Date().toISOString();
               resolve(result);
@@ -197,6 +211,12 @@ export class T3Cli {
       runId: typeof result.runId === "string" ? result.runId : "",
       link: typeof result.link === "string" ? result.link : null,
     };
+  }
+
+  async addProject(root: string, title: string): Promise<{ projectId: string | null }> {
+    const result = await this.run(["project", "add", `--title=${title}`, root], "", { text: true, reason: t3ErrorReason });
+    const match = /Added project (\S+) /.exec(typeof result.stdout === "string" ? result.stdout : "");
+    return { projectId: match ? match[1]! : null };
   }
 
   async issueSession(label: string): Promise<{ sessionId: string; token: string; expiresAt: string }> {

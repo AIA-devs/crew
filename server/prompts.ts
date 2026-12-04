@@ -36,6 +36,7 @@ export type PromptsDeps = {
   chat: Chat;
   clock: () => Date;
   agentName(agentId: string): string;
+  active?(agentId: string): boolean;
   wake?(how: string): void;
 };
 
@@ -99,7 +100,7 @@ export class Prompts {
     for (const prompt of prompts) {
       waitingIds.add(prompt.id);
       const owner = this.owner(prompt.threadId, owners);
-      if (!owner) continue;
+      if (!owner || this.deps.active?.(owner.agentId) === false) continue;
       if (owner.sub && !subWaiting.has(owner.sub.thread_id)) subWaiting.set(owner.sub.thread_id, KINDS[prompt.type]);
       if (prompt.type === "secret_request") {
         this.ensureCard(owner, prompt);
@@ -198,6 +199,7 @@ export class Prompts {
 
   private syncCards(waitingIds: Set<string>): void {
     for (const card of this.deps.store.pendingSecrets()) {
+      if (this.deps.active?.(card.agentId) === false) continue;
       const body = card.body as SecretBody;
       if (waitingIds.has(body.requestId) || this.answering.has(card.id)) continue;
       this.refresh(card);

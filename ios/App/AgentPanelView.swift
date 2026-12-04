@@ -79,6 +79,9 @@ struct AgentPageList: View {
     @State private var removals: AgendaRemovals = AgendaRemovals()
     @State private var scheduleRemovals: ScheduleRemovals = ScheduleRemovals()
     @State private var toast: String? = nil
+    @State private var changingLook: Bool = false
+    @State private var confirmArchive: Bool = false
+    @State private var archiving: Bool = false
 
     private var agent: AgentView { panel.agent }
 
@@ -92,8 +95,14 @@ struct AgentPageList: View {
                 schedulesSection
             }
             subAgentsSection
+            if let catalog = model.state.newAgent?.looks {
+                lookSection(catalog)
+            }
             profileSection
             voiceSection
+            if model.state.newAgent != nil {
+                archiveSection
+            }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -136,6 +145,71 @@ struct AgentPageList: View {
                     .padding(.bottom, 24)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .allowsHitTesting(false)
+            }
+        }
+        .sheet(isPresented: $changingLook) {
+            LookPickerSheet(agentId: agent.id)
+                .environment(model)
+        }
+        .alert(NewAgentText.archiveQuestion(agent.name), isPresented: $confirmArchive) {
+            Button("Cancel", role: .cancel) {}
+            Button("Archive", role: .destructive) {
+                archive()
+            }
+        } message: {
+            Text(NewAgentText.archiveDetail)
+        }
+    }
+
+    private func lookSection(_ catalog: LookCatalog) -> some View {
+        Section {
+            Button {
+                changingLook = true
+            } label: {
+                AgentLookRow(agent: agent, label: NewAgentText.lookLabel(agent, catalog: catalog, hasArt: AgentArt.avatar(agent.id) != nil))
+            }
+            .accessibilityLabel("Change the look of \(agent.name)")
+        } header: {
+            CrewSectionHeader(title: "Look")
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private var archiveSection: some View {
+        Section {
+            Button(role: .destructive) {
+                confirmArchive = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "archivebox")
+                    Text(archiving ? "Archiving…" : "Archive agent")
+                    Spacer(minLength: 8)
+                    if archiving {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .font(.crew(.body))
+                .foregroundStyle(Palette.urgent)
+                .contentShape(Rectangle())
+            }
+            .disabled(archiving)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private func archive() {
+        guard !archiving else { return }
+        archiving = true
+        let agentId: String = agent.id
+        Task { @MainActor in
+            let result: AgentResult = await model.archiveAgent(agentId: agentId)
+            archiving = false
+            if result.isOK {
+                CrewHaptics.success()
+            } else {
+                CrewHaptics.warning()
+                show(toast: result.error ?? AgentResult.refused)
             }
         }
     }

@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import { filePolicy, handleServerFile } from "../../server/serverFiles.ts";
+import { AGENT_AREA_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../../web/src/agentSlug.ts";
+import { BIRD_VERSION, LOOK_COLORS, LOOK_CRESTS, LOOK_SHAPES, parseLook, type Look } from "../../web/src/brand/bird.ts";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
 type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
@@ -36,7 +38,10 @@ type AgentView = {
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
   readUpTo: number | null;
+  look: Look | null;
+  baseLook: Look | null;
 };
+type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look | null; baseLook: Look | null };
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
@@ -209,7 +214,7 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay };
+const DEFAULT_CONFIG = { createError: "", createMs: 400, lookError: "", archiveError: "", restoreError: "", greetingAfterMs: 700, callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
 let ignored: Frame[] = [];
@@ -239,6 +244,8 @@ let heldFixes: (() => void)[] = [];
 const watchers = new Map<WebSocket, string>();
 let reminderSeq = 0;
 let watchSeq = 0;
+let archived: ArchivedAgent[] = [];
+let shelved = new Map<string, AgentView>();
 const dead = new WeakSet<WebSocket>();
 const pingMs = Number(process.env.MOCK_PING_MS ?? 25000);
 
@@ -290,6 +297,8 @@ function reset(): void {
   heldFixes = [];
   reminderSeq = 0;
   watchSeq = 0;
+  archived = [];
+  shelved = new Map();
   messages = [];
   calls = new Map();
   frames = [];
@@ -681,8 +690,75 @@ function lastMessageAt(agentId: string): string | null {
   return at;
 }
 
-function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "schedules" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo"> {
-  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], schedules: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, ...extra };
+function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick<AgentView, "projectName" | "alias" | "persona" | "activity" | "agenda" | "schedules" | "pinnedAt" | "lastMessageAt" | "deliveredUpTo" | "readUpTo" | "look" | "baseLook"> {
+  return { projectName: name, alias: null, persona: null, activity: null, agenda: [], schedules: [], pinnedAt: null, lastMessageAt: null, deliveredUpTo: null, readUpTo: null, look: null, baseLook: null, ...extra };
+}
+
+const NEW_AGENT = {
+  projectsDir: "~/projects",
+  looks: { shapes: LOOK_SHAPES.map((s) => ({ ...s })), colors: LOOK_COLORS.map((c) => ({ ...c })), crests: LOOK_CRESTS.map((c) => ({ ...c })), version: BIRD_VERSION }
+};
+
+function agentResult(ws: WebSocket, nonce: unknown, result: { agentId: string } | { error: string }): void {
+  send(ws, { t: "agent.result", nonce: typeof nonce === "string" ? nonce : "", ...("error" in result ? { ok: false, error: result.error } : { ok: true, agentId: result.agentId }) });
+}
+
+function broadcastArchived(): void {
+  broadcast({ t: "archived", archived });
+}
+
+function archiveAgent(agentId: string): string | null {
+  const agent = agentById(agentId);
+  if (!agent) return "There is no such agent.";
+  if ([...calls.values()].some((c) => c.agentId === agentId && (c.status === "ringing" || c.status === "active"))) return `End the call with ${agent.name} first.`;
+  agents = agents.filter((a) => a.id !== agentId);
+  shelved.set(agentId, agent);
+  archived = [{ id: agent.id, name: agent.name, archivedAt: new Date().toISOString(), look: agent.look, baseLook: agent.baseLook }, ...archived];
+  broadcast({ t: "agent.removed", agentId });
+  broadcastArchived();
+  return null;
+}
+
+function createAgent(frame: Frame, ws: WebSocket): void {
+  const name = typeof frame.name === "string" ? cleanAgentName(frame.name) : "";
+  const look = parseLook(frame.look);
+  const area = typeof frame.area === "string" ? frame.area.trim() : "";
+  const persona = typeof frame.persona === "string" ? frame.persona.trim() || null : null;
+  const fail = (error: string) => agentResult(ws, frame.nonce, { error });
+  if (!agentNameValid(name)) return fail("Name: 1 to 32 characters.");
+  const id = agentSlug(name);
+  if (!id) return fail("The name needs a letter or a digit.");
+  if (!look) return fail("Pick a look.");
+  if (area.length < 1 || area.length > AGENT_AREA_MAX) return fail("Say what it does: up to 4000 characters.");
+  if ((persona?.length ?? 0) > AGENT_PERSONA_MAX) return fail("Character: up to 1500 characters.");
+  if (agentById(id) || archived.some((a) => a.id === id)) return fail(`There is already an agent called ${id}: pick another name.`);
+  if (config.createError) {
+    const error = config.createError;
+    config.createError = "";
+    return fail(error);
+  }
+  later(config.createMs, () => {
+    const agent: AgentView = {
+      id,
+      name,
+      status: "idle",
+      unread: 0,
+      openQuestions: 0,
+      attention: 0,
+      contextTokens: null,
+      model: "claude-opus-5-5",
+      voiceId: "v-kari",
+      link: `${T3}/${id}-main`,
+      subagents: [],
+      ...profile(id, name, { persona, look })
+    };
+    agents.push(agent);
+    broadcast({ t: "agent", agent });
+    agentResult(ws, frame.nonce, { agentId: id });
+    later(config.greetingAfterMs, () => {
+      if (agentById(id)) post(id, "agent", "text", { text: `Hi, I’m ${name}. I take care of: ${area.replace(/[.!?]+$/, "")}. First I need to know where to start.`, via: "text" });
+    });
+  });
 }
 
 function sortedAgents(): AgentView[] {
@@ -716,7 +792,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems() };
+  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems(), archived, newAgent: NEW_AGENT };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -955,6 +1031,52 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       }
       if (alias === agent.alias && persona === agent.persona) return;
       updateAgent(agentId, { alias, persona, name: alias ?? agent.projectName });
+      return;
+    }
+    case "agent.create":
+      createAgent(frame, ws);
+      return;
+    case "agent.look": {
+      const agent = agentById(agentId);
+      const look = parseLook(frame.look);
+      if (!agent) return agentResult(ws, frame.nonce, { error: "There is no such agent." });
+      if (!look) return agentResult(ws, frame.nonce, { error: "Pick a look." });
+      if (config.lookError) {
+        const error = config.lookError;
+        config.lookError = "";
+        return agentResult(ws, frame.nonce, { error });
+      }
+      updateAgent(agentId, { look });
+      agentResult(ws, frame.nonce, { agentId });
+      return;
+    }
+    case "agent.archive": {
+      if (config.archiveError) {
+        const error = config.archiveError;
+        config.archiveError = "";
+        return agentResult(ws, frame.nonce, { error });
+      }
+      const error = archiveAgent(agentId);
+      agentResult(ws, frame.nonce, error ? { error } : { agentId });
+      return;
+    }
+    case "agent.restore": {
+      const entry = archived.find((a) => a.id === agentId);
+      if (!entry) return agentResult(ws, frame.nonce, { error: `${agentId} has no definition any more: it was removed from the agents file.` });
+      if (config.restoreError) {
+        const error = config.restoreError;
+        config.restoreError = "";
+        return agentResult(ws, frame.nonce, { error });
+      }
+      const agent = shelved.get(agentId);
+      if (!agent) return agentResult(ws, frame.nonce, { error: `${agentId} has no definition any more: it was removed from the agents file.` });
+      shelved.delete(agentId);
+      archived = archived.filter((a) => a.id !== agentId);
+      agents.push(agent);
+      broadcast({ t: "agent", agent });
+      broadcastArchived();
+      for (const client of clients) send(client, snapshot());
+      agentResult(ws, frame.nonce, { agentId });
       return;
     }
     case "agenda.done": {
@@ -1347,6 +1469,8 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
     case "/__mock/agent":
       updateAgent(String(body.id), body);
       return json(res, 200, agentById(String(body.id)) ?? null);
+    case "/__mock/archive":
+      return json(res, 200, { error: archiveAgent(String(body.id)) });
     case "/__mock/release-uploads":
       config.uploadHold = false;
       for (const release of heldUploads.splice(0)) release();

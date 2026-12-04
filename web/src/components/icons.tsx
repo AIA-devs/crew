@@ -94,3 +94,20 @@ export const DownloadIcon = stroke(["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
 export const FileTextIcon = stroke(["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M16 13H8", "M16 17H8", "M10 9H8"]);
 export const ImageIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", "M21 15l-3.09-3.09a2 2 0 0 0-2.82 0L6 21"]);
 export const MusicIcon = stroke(["M9 18V5l12-2v13", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]);
+export const PlusIcon = stroke(["M12 5v14", "M5 12h14"], 2);
+export const ArchiveIcon = stroke(["M3 4h18v4H3z", "M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8", "M10 12h4"]);
+
+export function DiceIcon({ size = 20, strokeWidth, ...rest }: P) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth ?? 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...rest}>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="4" />
+      <g fill="currentColor" stroke="none">
+        <circle cx="8.5" cy="8.5" r="1.4" />
+        <circle cx="15.5" cy="8.5" r="1.4" />
+        <circle cx="12" cy="12" r="1.4" />
+        <circle cx="8.5" cy="15.5" r="1.4" />
+        <circle cx="15.5" cy="15.5" r="1.4" />
+      </g>
+    </svg>
+  );
+}

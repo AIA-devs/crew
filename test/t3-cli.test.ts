@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { T3Cli, T3CliError } from "../server/t3/cli.ts";
+import { T3Cli, T3CliError, t3ErrorReason } from "../server/t3/cli.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -33,6 +33,14 @@ process.stdin.on("end", () => {
     process.stdout.write("starting...\\n" + JSON.stringify({ threadId: "th-1", runId: "run:thread:th-1:ordinal:1", status: "running" }) + "\\n");
   } else if (args[0] === "thread" && args[1] === "send") {
     process.stdout.write(JSON.stringify({ threadId: args[args.length - 2], link: "https://app.t3.codes/threads/e/x", messageId: "m1", runId: "run:thread:x:ordinal:2", status: "queued", delivery: "queued" }));
+  } else if (args[0] === "project" && args[1] === "add") {
+    const root = args[args.length - 1];
+    if (root.endsWith("/taken")) {
+      process.stdout.write("[19:22:44.315] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '" + root + "'.\\n    at file:///t3:365971:38\\n");
+      process.exit(1);
+    }
+    if (root.endsWith("/quiet")) { process.stdout.write("done\\n"); return; }
+    process.stdout.write("Added project 0b6f2c1e-1111-4222-8333-944455556666 (" + args[2].slice(8) + ") at " + root + ".\\n");
   }
 });
 `,
@@ -180,6 +188,17 @@ describe("T3 CLI wrapper", () => {
     } finally {
       delete process.env.FAKE_T3_MODE;
     }
+  });
+
+  test("project add passes the title as a flag and the folder last, reads the new project id, and turns a named T3 error into a short reason", async () => {
+    rmSync(log, { force: true });
+    const cli = new T3Cli(bin);
+    assert.deepEqual(await cli.addProject("/srv/projects/marketing", "Маркетинг"), { projectId: "0b6f2c1e-1111-4222-8333-944455556666" });
+    assert.deepEqual(calls(), [{ args: ["project", "add", "--title=Маркетинг", "/srv/projects/marketing"], input: "" }]);
+    assert.deepEqual(await cli.addProject("/srv/projects/quiet", "Quiet"), { projectId: null });
+    await assert.rejects(cli.addProject("/srv/projects/taken", "Taken"), (error: Error) => error instanceof T3CliError && error.reason === "An active project already exists for '/srv/projects/taken'" && /exit 1\): An active project already exists for '\/srv\/projects\/taken'$/.test(error.message));
+    assert.equal(t3ErrorReason("Error: thread not found"), null);
+    assert.equal(t3ErrorReason("x\n[1] ERROR (#2): WorkspaceRootNotExistsError: Workspace root does not exist: /p\n  at y"), "Workspace root does not exist: /p");
   });
 
   test("output without JSON is an error", async () => {

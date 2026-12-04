@@ -33,6 +33,8 @@ public struct CrewState: Hashable, Sendable {
     public var inbox: [InboxItem] = []
     public var memory: [String: MemoryView] = [:]
     public var memoryMissing: Set<String> = []
+    public var archived: [ArchivedAgent] = []
+    public var newAgent: NewAgentInfo?
     public private(set) var snapshotCount: Int = 0
 
     public init() {}
@@ -55,7 +57,7 @@ public struct CrewState: Hashable, Sendable {
 
     public mutating func apply(_ frame: ServerFrame) {
         switch frame {
-        case .snapshot(let agents, let lists, let rate, let sleep, let inbox):
+        case .snapshot(let agents, let lists, let rate, let sleep, let inbox, let archived, let newAgent):
             var sortedLists: [String: [Message]] = [:]
             var calls: [String: CallView] = [:]
             for (agentId, list) in lists {
@@ -83,6 +85,12 @@ public struct CrewState: Hashable, Sendable {
             if let rate { speechRate = SpeechRate.clamp(rate) }
             self.sleep = sleep
             self.inbox = inbox ?? []
+            self.archived = archived ?? []
+            self.newAgent = newAgent
+        case .archived(let list):
+            archived = list
+        case .agentRemoved(let agentId):
+            remove(agentId: agentId)
         case .sleep(let sleep):
             self.sleep = sleep
         case .inbox(let items):
@@ -116,9 +124,31 @@ public struct CrewState: Hashable, Sendable {
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .ping, .unknown:
+        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .unknown:
             break
         }
+    }
+
+    public mutating func apply(_ frame: ServerFrame, refresh: Bool) {
+        guard refresh, case .snapshot = frame else {
+            apply(frame)
+            return
+        }
+        let held: [String: CallPhase] = phases
+        apply(frame)
+        phases = held.filter { (entry: (key: String, value: CallPhase)) -> Bool in calls[entry.key]?.isLive ?? false }
+    }
+
+    public mutating func remove(agentId: String) {
+        agents.removeAll { $0.id == agentId }
+        messages[agentId] = nil
+        memory[agentId] = nil
+        memoryMissing.remove(agentId)
+        for (id, call) in calls where call.agentId == agentId {
+            calls[id] = nil
+            phases[id] = nil
+        }
+        inbox.removeAll { $0.agentId == agentId }
     }
 
     static func keepingEarlier(_ held: [Message], before fresh: [Message]) -> [Message] {

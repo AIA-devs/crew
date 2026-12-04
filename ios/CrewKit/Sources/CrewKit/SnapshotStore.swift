@@ -12,6 +12,8 @@ public struct CachedCrew: Codable, Hashable, Sendable {
     public var messages: [String: [Message]]
     public var sleep: SleepState?
     public var inbox: [InboxItem]?
+    public var archived: [ArchivedAgent]?
+    public var newAgent: NewAgentInfo?
 
     public init(state: CrewState, server: String? = nil, savedAt: Date = Date(), limit: Int = CachedCrew.messageLimit) {
         self.version = CachedCrew.currentVersion
@@ -26,11 +28,13 @@ public struct CachedCrew: Codable, Hashable, Sendable {
         self.messages = lists
         self.sleep = state.sleep
         self.inbox = state.inbox
+        self.archived = state.archived
+        self.newAgent = state.newAgent
     }
 
     public func restored() -> CrewState {
         var state = CrewState()
-        state.apply(.snapshot(agents: agents, messages: messages, sleep: sleep, inbox: inbox))
+        state.apply(.snapshot(agents: agents, messages: messages, sleep: sleep, inbox: inbox, archived: archived, newAgent: newAgent))
         state.apply(.voices(voices))
         state.connection = .connecting
         return state

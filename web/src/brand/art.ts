@@ -1,3 +1,4 @@
+import { BIRD_CSS, birdSvg, lookKey, type Look } from "./bird.ts";
 import { prepareSvg } from "./svg.ts";
 
 const svgFiles = import.meta.glob("./art/*.svg", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -38,10 +39,15 @@ for (const [path, raw] of Object.entries(svgFiles)) {
 
 let injected = false;
 
+const added = new Set<string>();
+
 function injectStyles(): void {
-  if (injected || typeof document === "undefined") return;
+  if (typeof document === "undefined") return;
+  if (injected && added.size === styles.size) return;
   injected = true;
   for (const css of styles) {
+    if (added.has(css)) continue;
+    added.add(css);
     const el = document.createElement("style");
     el.dataset.brand = "";
     el.textContent = css;
@@ -73,6 +79,19 @@ export function agentArt(agentId: string, figure: Figure, state: ArtState): Art 
   const avatar = [`${id}-avatar-${state}`, `${id}-avatar`];
   const full = [`${id}-${state}`, id];
   return first(figure === "avatar" ? [...avatar, ...full] : [...full, ...avatar]);
+}
+
+const birds = new Map<string, Svg>();
+
+export function lookArt(look: Look, figure: Figure): Svg {
+  const key = `look-${lookKey(look)}-${figure}`;
+  let art = birds.get(key);
+  if (!art) {
+    styles.add(BIRD_CSS);
+    art = prepare(key, birdSvg(look, { figure, css: false }));
+    birds.set(key, art);
+  }
+  return art;
 }
 
 export function logoArt(kind: "lockup" | "mark", dark: boolean): Art | null {

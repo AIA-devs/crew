@@ -40,6 +40,8 @@ export class FakeT3 implements T3 {
   startGate: Promise<void> | null = null;
   failAfterSend: string | null = null;
   projects = new Map<string, string>();
+  readonly projectTitles = new Map<string, string>();
+  failNextAddProject: string | null = null;
   now: () => Date;
   private timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -221,7 +223,20 @@ export class FakeT3 implements T3 {
 
   projectIdForRoot(root: string): string | null {
     this.readCheck();
-    return this.projects.get(root) ?? `fake-project:${root}`;
+    return this.projects.get(root) ?? null;
+  }
+
+  async addProject(root: string, title: string): Promise<{ projectId: string | null }> {
+    if (this.failNextAddProject) {
+      const error = this.failNextAddProject;
+      this.failNextAddProject = null;
+      throw new Error(error);
+    }
+    if (this.projects.has(root)) throw new Error(`An active project already exists for '${root}'`);
+    const projectId = `fake-project:${randomUUID()}`;
+    this.projects.set(root, projectId);
+    this.projectTitles.set(projectId, title);
+    return { projectId };
   }
 
   interruptReason(runId: string): string | null {
