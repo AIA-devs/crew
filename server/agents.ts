@@ -1030,7 +1030,7 @@ export class Agents {
       this.outboxRetryAt.delete(agentId);
       this.deps.banner(`refresh:${agentId}`, "error", null);
       store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, source: unit.source });
-      this.deps.chat.notice(agentId, REFRESH_NOTICE);
+      if (old || !unit.items.some((item) => item.source === "created")) this.deps.chat.notice(agentId, REFRESH_NOTICE);
       if (fresh.runId) this.afterDelivery(agentId, fresh.threadId, unit, fresh.runId);
       return true;
     } catch (error) {

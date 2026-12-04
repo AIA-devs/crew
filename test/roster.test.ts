@@ -228,6 +228,8 @@ describe("new agents from the apps", () => {
     await app.supervisor.poll();
     const said = app.store.recentMessages("scout", 20).filter((m) => m.role === "agent" && m.kind === "text");
     assert.deepEqual(said.map((m) => m.body.text), ["Привет! Я Scout, ищу лодки для выставки."]);
+    assert.deepEqual(app.store.recentMessages("scout", 20).filter((m) => m.kind === "notice").map((m) => m.body.text), [], "a freshly created agent's chat starts with its greeting, no notice");
+    assert.equal((app.store.lastEvent("scout", "refresh")?.detail as { reason?: string } | undefined)?.reason, "first input");
   });
 
   test("every refusal of steps 1 and 2 answers its sentence and changes nothing", async () => {

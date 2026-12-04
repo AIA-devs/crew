@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Fixed: a new agent's chat starts with its greeting, without a "Context refreshed from memory" line above it.
+
 ## 0.1.0 (24) - 2026-12-04
 
 ### Web and iPhone
