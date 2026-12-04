@@ -47,6 +47,7 @@ struct ChatQuestionCard: View {
             AnswerSheet(message: message, card: card, agentName: agentName) { (value: String) in
                 answer(value)
             }
+            .environment(model)
         }
         .task(id: SlowKey(clientId: pending?.clientId, acked: pending?.ackedAt != nil, failed: pending?.failed ?? false)) {
             slow = false
