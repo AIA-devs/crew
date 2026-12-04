@@ -60,7 +60,12 @@ struct AgentAvatar: View {
 
     @ViewBuilder
     private var face: some View {
-        if let art = AgentArt.avatar(agentId) {
+        if let art = LookArt.shared.image(for: agentId) {
+            Image(uiImage: art)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+        } else if let art = AgentArt.avatar(agentId) {
             Image(uiImage: art)
                 .resizable()
                 .interpolation(.high)

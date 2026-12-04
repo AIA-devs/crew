@@ -418,6 +418,65 @@ final class NewAgentTests: XCTestCase {
         await connection.stop()
     }
 
+    func testASnapshotAfterARestoreRefreshesTheStateAndKeepsLiveCallPhases() async throws {
+        var state = CrewState()
+        state.apply(try Fixture.frame("snapshot-v20.json"))
+        let live = CallView(id: "c9", agentId: "marketing", direction: .outgoing, status: .active, startedAt: "2026-12-04T10:00:00.000Z")
+        let callMessage = Message(id: 900, agentId: "marketing", role: .system, kind: .call, body: ["callId": "c9", "direction": "out", "status": "active", "startedAt": "2026-12-04T10:00:00.000Z", "transcript": []], createdAt: "2026-12-04T10:00:00.000Z")
+        state.apply(.message(callMessage))
+        state.apply(.callPhase(callId: "c9", phase: .thinking))
+        state.apply(.callPhase(callId: "gone", phase: .speaking))
+        XCTAssertEqual(state.calls["c9"], live)
+        guard case .snapshot(let agents, var lists, let rate, let sleep, let inbox, _, let newAgent) = try Fixture.frame("snapshot-v20.json") else { return XCTFail("not a snapshot") }
+        lists["marketing"] = [callMessage]
+        lists["sparrow"] = [Message(id: 5, agentId: "sparrow", role: .agent, kind: .text, body: ["text": "Я снова здесь"], createdAt: "2026-12-01T10:00:00.000Z")]
+        var restoredAgents = agents
+        restoredAgents.append(AgentView(id: "sparrow", name: "Воробей", look: Look(shape: "round", color: "brown", crest: "tuft")))
+        let refresh = ServerFrame.snapshot(agents: restoredAgents, messages: lists, speechRate: rate, sleep: sleep, inbox: inbox, archived: [], newAgent: newAgent)
+        var reconnect = state
+        state.apply(refresh, refresh: true)
+        XCTAssertEqual(state.phases, ["c9": .thinking])
+        XCTAssertNotNil(state.agent("sparrow"))
+        XCTAssertEqual(state.messages(for: "sparrow").count, 1)
+        XCTAssertEqual(state.archived, [])
+        XCTAssertEqual(state.snapshotCount, 2)
+        reconnect.apply(refresh, refresh: false)
+        XCTAssertEqual(reconnect.phases, [:])
+        var plain = CrewState()
+        plain.apply(.callPhase(callId: "c1", phase: .speaking))
+        plain.apply(.banner(level: .info, text: "x"), refresh: true)
+        XCTAssertEqual(plain.phases, ["c1": .speaking])
+    }
+
+    func testTheConnectionAppliesASecondSnapshotOnTheSameSocketAsARefresh() async throws {
+        let (connection, pool) = try await openConnection()
+        let transport = try XCTUnwrap(pool.transports.last)
+        let callMessage = #"{"t":"message","message":{"id":900,"agentId":"marketing","role":"system","kind":"call","createdAt":"2026-12-04T10:00:00.000Z","body":{"callId":"c9","direction":"out","status":"active","startedAt":"2026-12-04T10:00:00.000Z","transcript":[]}}}"#
+        transport.deliver(text: callMessage)
+        transport.deliver(text: #"{"t":"call.phase","callId":"c9","phase":"thinking"}"#)
+        let phased = await eventually { await connection.state.phases["c9"] == .thinking }
+        XCTAssertTrue(phased)
+        var snapshot = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try Fixture.text("snapshot-v20.json").utf8)) as? [String: Any])
+        var messages = try XCTUnwrap(snapshot["messages"] as? [String: Any])
+        messages["marketing"] = [try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(callMessage.utf8)) as? [String: Any])?["message"])]
+        snapshot["messages"] = messages
+        snapshot["archived"] = []
+        let text = try XCTUnwrap(String(data: try JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8))
+        transport.deliver(text: text)
+        let refreshed = await eventually { let s = await connection.state; return s.snapshotCount == 2 && s.archived.isEmpty }
+        XCTAssertTrue(refreshed)
+        let afterRefresh = await connection.state
+        XCTAssertEqual(afterRefresh.phases["c9"], .thinking)
+        transport.close()
+        let reopened = await eventually { pool.transports.count >= 2 }
+        XCTAssertTrue(reopened)
+        let reconnected = await eventually { await connection.state.snapshotCount == 3 }
+        XCTAssertTrue(reconnected)
+        let afterReconnect = await connection.state
+        XCTAssertEqual(afterReconnect.phases, [:])
+        await connection.stop()
+    }
+
     func testOfflineDroppedAndTimedOut() async throws {
         let snapshot = try Fixture.text("snapshot-v20.json")
         let idle = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings(), factory: { _ in FakeTransport(failConnect: true) })

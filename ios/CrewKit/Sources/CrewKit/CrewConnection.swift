@@ -123,6 +123,7 @@ public actor CrewConnection {
     private var nextWriteWaiter = 0
     private var secretWaiters: [String: SecretWaiter] = [:]
     private var agentWaiters: [String: AgentWaiter] = [:]
+    private var snapshotOnSocket = false
 
     public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -613,6 +614,7 @@ public actor CrewConnection {
         }
         isOpen = true
         expectBinary = nil
+        snapshotOnSocket = false
         backoff.reset()
         liveness.opened(now: now())
         state.connection = .open
@@ -703,7 +705,12 @@ public actor CrewConnection {
         default:
             break
         }
-        state.apply(frame)
+        var refresh = false
+        if case .snapshot = frame {
+            refresh = snapshotOnSocket
+            snapshotOnSocket = true
+        }
+        state.apply(frame, refresh: refresh)
         switch frame {
         case .snapshot(_, let lists, _, _, _, _, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }

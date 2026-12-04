@@ -116,6 +116,7 @@ extension CallStagePhase {
 public enum CallFigureVariant: String, Hashable, Sendable, Encodable {
     case phone
     case ring
+    case picker
 }
 
 public struct CallFigureState: Hashable, Sendable, Encodable {
@@ -123,12 +124,18 @@ public struct CallFigureState: Hashable, Sendable, Encodable {
     public var initials: String
     public var phase: String
     public var variant: CallFigureVariant
+    public var look: Look?
 
-    public init(agentId: String, name: String, phase: CallStagePhase, variant: CallFigureVariant) {
+    public init(agentId: String, name: String, phase: CallStagePhase, variant: CallFigureVariant, look: Look? = nil) {
         self.agentId = agentId
         self.initials = Initials.of(name.isEmpty ? agentId : name)
         self.phase = phase.figureName
         self.variant = variant
+        self.look = look
+    }
+
+    public static func picker(_ look: Look) -> CallFigureState {
+        CallFigureState(agentId: "", name: "", phase: .connecting, variant: .picker, look: look)
     }
 
     public var script: String {

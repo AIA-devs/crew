@@ -65,6 +65,18 @@ final class CallStageTests: XCTestCase {
         XCTAssertEqual(CallFigureState(agentId: "someone-new", name: "", phase: .speaking, variant: .phone).initials, Initials.of("someone-new"))
     }
 
+    func testTheFigureStateCarriesTheLook() {
+        let look = Look(shape: "tri", color: "teal", crest: "antenna")
+        let state = CallFigureState(agentId: "marketing", name: "Marketing", phase: .speaking, variant: .ring, look: look)
+        XCTAssertEqual(state.script, #"window.crewStage && window.crewStage.set({"agentId":"marketing","initials":"Ma","look":{"color":"teal","crest":"antenna","shape":"tri"},"phase":"speaking","variant":"ring"})"#)
+        XCTAssertNotEqual(state, CallFigureState(agentId: "marketing", name: "Marketing", phase: .speaking, variant: .ring, look: Look(shape: "round", color: "teal", crest: "antenna")))
+        let picker = CallFigureState.picker(look)
+        XCTAssertEqual(picker.variant, .picker)
+        XCTAssertEqual(picker.phase, "connecting")
+        XCTAssertEqual(picker.look, look)
+        XCTAssertTrue(picker.script.contains(#""variant":"picker""#))
+    }
+
     func testLevelsAreSentOnlyWhenTheyChange() {
         var levels = CallFigureLevels()
         XCTAssertNil(levels.next(mic: 0, playback: 0))

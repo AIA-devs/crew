@@ -9,10 +9,11 @@ struct CallFigureView: UIViewRepresentable {
     let name: String
     let phase: CallStagePhase
     var variant: CallFigureVariant = .phone
+    var look: Look? = nil
     var levels: () -> (mic: Double, playback: Double) = { (mic: 0, playback: 0) }
 
     private var state: CallFigureState {
-        CallFigureState(agentId: agentId, name: name, phase: phase, variant: variant)
+        CallFigureState(agentId: agentId, name: name, phase: phase, variant: variant, look: look)
     }
 
     func makeCoordinator() -> Coordinator {

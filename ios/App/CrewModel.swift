@@ -55,6 +55,7 @@ final class CrewModel {
         if let url, let cached = store?.load(server: url.absoluteString) {
             state = cached
             cachedState = cached
+            LookArt.shared.setURLs(cached.artURLs(socket: url))
         }
         #if targetEnvironment(macCatalyst)
         lifecycle = SocketLifecycle(keepsSocket: true)
@@ -107,6 +108,7 @@ final class CrewModel {
         case .changed(let snapshot):
             state = snapshot.state
             outbox = snapshot.outbox
+            LookArt.shared.setURLs(snapshot.state.artURLs(socket: serverURL))
             noteOutbox(snapshot.outbox)
             scheduleSave()
             if cardSweep.shouldEnd(snapshot.state) {
@@ -439,6 +441,27 @@ final class CrewModel {
     func fixMemory(agentId: String, itemId: String, action: MemoryFixAction, text: String? = nil) {
         let connection = self.connection
         Task { _ = await connection.fixMemory(agentId: agentId, itemId: itemId, action: action, text: text) }
+    }
+
+    func artURL(_ look: Look) -> URL? {
+        guard let serverURL, let catalog = state.newAgent?.looks else { return nil }
+        return ArtEndpoint.avatar(socket: serverURL, catalog: catalog, look: look)
+    }
+
+    func createAgent(_ request: NewAgentRequest) async -> AgentResult {
+        await connection.createAgent(request)
+    }
+
+    func setLook(agentId: String, look: Look) async -> AgentResult {
+        await connection.setLook(agentId: agentId, look: look)
+    }
+
+    func archiveAgent(agentId: String) async -> AgentResult {
+        await connection.archiveAgent(agentId: agentId)
+    }
+
+    func restoreAgent(agentId: String) async -> AgentResult {
+        await connection.restoreAgent(agentId: agentId)
     }
 
     func setServerURL(_ text: String) -> Bool {

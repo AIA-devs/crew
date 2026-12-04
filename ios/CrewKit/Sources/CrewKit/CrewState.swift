@@ -129,6 +129,16 @@ public struct CrewState: Hashable, Sendable {
         }
     }
 
+    public mutating func apply(_ frame: ServerFrame, refresh: Bool) {
+        guard refresh, case .snapshot = frame else {
+            apply(frame)
+            return
+        }
+        let held: [String: CallPhase] = phases
+        apply(frame)
+        phases = held.filter { (entry: (key: String, value: CallPhase)) -> Bool in calls[entry.key]?.isLive ?? false }
+    }
+
     public mutating func remove(agentId: String) {
         agents.removeAll { $0.id == agentId }
         messages[agentId] = nil

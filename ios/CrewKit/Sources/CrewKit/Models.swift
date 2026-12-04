@@ -463,6 +463,8 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
         self.transcript = transcript
     }
 
+    public var isLive: Bool { status == .active || status == .ringing }
+
     enum CodingKeys: String, CodingKey {
         case id, agentId, direction, status, reason, startedAt, endedAt, transcript
     }
