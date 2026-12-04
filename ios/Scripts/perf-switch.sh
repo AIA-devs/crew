@@ -130,12 +130,13 @@ page_toggle() {
 }
 
 pane_toggles() {
-  local tag="$1" way bursting n
+  local tag="$1" launch="$2" way bursting n
   for n in 1 2 3; do
     for way in open close; do
       echo "$tag $way plain $(page_toggle)" >> "$out/mac-$label-pane.txt"
       sleep 1.6
     done
+    hang_check "$launch" || return 1
   done
   for way in open close; do
     record "mac-$label-$tag-$way" 3
@@ -152,6 +153,7 @@ pane_toggles() {
     wait "$bursting"
     sleep 1
   done
+  hang_check "$launch"
 }
 
 loop_check() {
@@ -162,18 +164,41 @@ loop_check() {
   note "stderr ($tag): $after bytes, $((after - before)) in the last second"
   if [ $((after - before)) -gt 100000 ]; then
     note "the app keeps writing to stderr ($tag): $(tail -1 "$file" | cut -c1-120)"
-    sample_pid "$(app_pid)" 3 "$out/mac-$label-$tag-loop.txt"
+    hang_dump "$tag"
+    return 1
   fi
 }
 
 hang_check() {
-  local tag="$1" file="$out/mac-$label-$1.out.log" age stamp
+  local tag="$1" file="$out/mac-$label-$1.out.log" age
   age=$(( $(date +%s) - $(stat -f %m "$file" 2>/dev/null || date +%s) ))
   [ "$age" -gt 4 ] || return 0
-  stamp="$(date +%H%M%S)"
   note "no probe output ($tag) for ${age}s"
-  sample_pid "$(app_pid)" 3 "$out/mac-$label-$tag-hang-$stamp.txt"
+  hang_dump "$tag"
+  return 1
+}
+
+hang_dump() {
+  local tag="$1" pid stamp report
+  pid="$(app_pid)"
+  [ -n "$pid" ] || return 0
+  stamp="$(date +%H%M%S)"
+  limit 150 sample "$pid" 1 50 -mayDie -file "$out/mac-$label-$tag-hang-$stamp.txt" > "$out/mac-$label-$tag-hang-$stamp.log" 2>&1 || note "sample of the hung app failed"
   limit 90 log show --last 3m --style compact --predicate 'process == "Crew"' 2>&1 | tail -c 4000000 > "$out/mac-$label-$tag-log-$stamp.txt"
+  touch "$out/.before-abort"
+  kill -ABRT "$pid" 2>/dev/null || true
+  for _ in $(seq 1 90); do
+    report="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'Crew*.ips' -newer "$out/.before-abort" 2>/dev/null | head -1)"
+    [ -n "$report" ] && break
+    sleep 1
+  done
+  if [ -n "$report" ]; then
+    sleep 2
+    cp "$report" "$out/mac-$label-$tag-abort-$stamp.ips"
+    note "crash report of the hung app: $(basename "$report")"
+  else
+    note "no crash report of the hung app"
+  fi
 }
 
 trim_logs() {
@@ -187,6 +212,65 @@ trim_logs() {
       rm -f "$file"
     fi
   done
+}
+
+clicks_launch() {
+  mac_launch clicks || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  sleep 3
+  clicks clean 10
+  [ -n "${header:-}" ] || header_spot
+  sleep 1
+  pane_toggles default clicks || return 0
+  note "agent page: $(page_toggle)"
+  sleep 2
+  screencapture -x "$out/mac-$label-page.png" || true
+  clicks page 6
+  screencapture -x "$out/mac-$label-page-end.png" || true
+  note "agent page: $(page_toggle)"
+  sleep 2
+  hang_check clicks || return 0
+  loop_check clicks || return 0
+  node "$here/seed-snapshot.mjs" --url "$server" --busy 44 > "$out/mac-$label-busy.log" 2>&1 &
+  local busy=$!
+  sleep 4
+  clicks busy 6
+  pane_toggles busy clicks || { wait "$busy"; return 0; }
+  loop_check clicks || { wait "$busy"; return 0; }
+  wait "$busy"
+  sleep 1
+  loop_check clicks
+}
+
+keep_launch() {
+  mac_launch keep -crewKeepChats 1 || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  sleep 3
+  clicks keep 9 3
+  [ -n "${header:-}" ] || header_spot
+  pane_toggles keep keep || return 0
+  node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-keepbusy.log" 2>&1 &
+  local keepbusy=$!
+  sleep 4
+  clicks keepbusy 6 3
+  wait "$keepbusy"
+  screencapture -x "$out/mac-$label-keep.png" || true
+  loop_check keep
+}
+
+inspector_launch() {
+  mac_launch inspector -crewAgentPane inspector || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  sleep 3
+  clicks warm 1
+  sleep 1
+  [ -n "${header:-}" ] || header_spot
+  pane_toggles inspector inspector || return 0
+  note "inspector agent page: $(page_toggle)"
+  sleep 2
+  screencapture -x "$out/mac-$label-inspector.png" || true
+  clicks inspector 6
+  loop_check inspector
 }
 
 mac() {
@@ -208,61 +292,14 @@ mac() {
     rows+=("$dx $dy")
   done < "$out/mac-$label-offsets.txt"
   if [ "${#rows[@]}" -ge 3 ]; then
-    mac_launch clicks || return 1
-    note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
-    sleep 3
-    clicks clean 10
-    header_spot
-    sleep 1
-    pane_toggles default
-    hang_check clicks
-    note "agent page: $(page_toggle)"
-    sleep 2
-    screencapture -x "$out/mac-$label-page.png" || true
-    clicks page 6
-    screencapture -x "$out/mac-$label-page-end.png" || true
-    note "agent page: $(page_toggle)"
-    sleep 2
-    loop_check clicks
-    node "$here/seed-snapshot.mjs" --url "$server" --busy 44 > "$out/mac-$label-busy.log" 2>&1 &
-    local busy=$!
-    sleep 4
-    clicks busy 6
-    pane_toggles busy
-    hang_check clicks
-    loop_check clicks
-    wait "$busy"
-    sleep 1
-    loop_check clicks
+    if [ "$label" = after ]; then
+      keep_launch
+      quit_app
+    fi
+    clicks_launch
     quit_app
     if [ "$label" = after ]; then
-      mac_launch keep -crewKeepChats 1 || return 1
-      note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
-      sleep 3
-      clicks keep 9 3
-      pane_toggles keep
-      hang_check keep
-      node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-keepbusy.log" 2>&1 &
-      local keepbusy=$!
-      sleep 4
-      clicks keepbusy 6 3
-      wait "$keepbusy"
-      screencapture -x "$out/mac-$label-keep.png" || true
-      loop_check keep
-      quit_app
-      mac_launch inspector -crewAgentPane inspector || return 1
-      note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
-      sleep 3
-      clicks warm 1
-      sleep 1
-      [ -n "${header:-}" ] || header_spot
-      pane_toggles inspector
-      hang_check inspector
-      note "inspector agent page: $(page_toggle)"
-      sleep 2
-      screencapture -x "$out/mac-$label-inspector.png" || true
-      clicks inspector 6
-      loop_check inspector
+      inspector_launch
       quit_app
     fi
   else

@@ -141,7 +141,7 @@ jobs:
   perf:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.perf }}
     runs-on: ${{ inputs.perf_runner || 'macos-26' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CREW_PORT: "4831"
       PERF_DIR: perf
