@@ -138,6 +138,19 @@ pane_toggles() {
     done
     hang_check "$launch" || return 1
   done
+  if [ "$tag" != busy ]; then
+    sample_pid "$(app_pid)" 9 "$out/mac-$label-$tag-toggles-sample.txt" &
+    local sampler=$!
+    sleep 1
+    for n in 1 2; do
+      for way in open close; do
+        echo "$tag $way sampled $(page_toggle)" >> "$out/mac-$label-pane.txt"
+        sleep 1.6
+      done
+    done
+    wait "$sampler"
+    hang_check "$launch" || return 1
+  fi
   for way in open close; do
     record "mac-$label-$tag-$way" 3
     sleep 1

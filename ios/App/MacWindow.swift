@@ -146,7 +146,6 @@ struct MacSplitView: View {
     @Environment(CrewModel.self) private var model
     @Environment(MacRouter.self) private var router
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var detailWidth: CGFloat = 0
 
     var body: some View {
         let chats: [MacChatEntry] = model.state.chatList().rows.map { (item: ChatListItem) -> MacChatEntry in
@@ -159,15 +158,14 @@ struct MacSplitView: View {
         } detail: {
             if MacRouter.inlinePage {
                 let held: Bool = router.pageHeld && path.first?.chatId != nil
-                HStack(spacing: 0) {
-                    chatColumn
-                        .environment(\.macChatWidth, detailWidth > 0 ? detailWidth - (info.wrappedValue || held ? MacChrome.page : 0) : nil)
-                    MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, held: held, agentId: path.first?.chatId)
-                }
-                .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
-                    proxy.size.width
-                } action: { (value: CGFloat) in
-                    detailWidth = value
+                GeometryReader { (proxy: GeometryProxy) in
+                    let width: CGFloat = proxy.size.width
+                    HStack(spacing: 0) {
+                        chatColumn
+                            .environment(\.macChatWidth, width > 0 ? width - (info.wrappedValue || held ? MacChrome.page : 0) : nil)
+                        MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, held: held, agentId: path.first?.chatId)
+                    }
+                    .frame(width: width, height: proxy.size.height, alignment: .leading)
                 }
             } else {
                 chatColumn
@@ -344,7 +342,9 @@ struct MacPageColumn: View, Animatable {
                 .id(agentId)
                 .frame(width: MacChrome.page)
                 .onAppear {
-                    router.pageReady()
+                    DispatchQueue.main.async {
+                        router.pageReady()
+                    }
                 }
             }
         }
