@@ -348,7 +348,7 @@ final class CrewTextView: UITextView {
     init() {
         let storage: NSTextStorage = NSTextStorage()
         let manager: CrewLayoutManager = CrewLayoutManager()
-        let container: NSTextContainer = NSTextContainer(size: CGSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
+        let container: NSTextContainer = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
         container.heightTracksTextView = false
         container.lineFragmentPadding = 0
@@ -371,9 +371,11 @@ final class CrewTextView: UITextView {
     }
 
     override func layoutSubviews() {
-        let width: CGFloat = wraps ? bounds.width + TextMeasure.slack + 0.25 : CGFloat.greatestFiniteMagnitude
-        if textContainer.size.width != width {
-            textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        if bounds.width > 0 {
+            let width: CGFloat = wraps ? bounds.width + TextMeasure.slack + 0.25 : CGFloat.greatestFiniteMagnitude
+            if textContainer.size.width != width {
+                textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            }
         }
         super.layoutSubviews()
     }
