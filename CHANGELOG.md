@@ -24,6 +24,21 @@ How to keep it:
 
 ### Server and agents
 
+- Fixed: a new agent's chat starts with its greeting, without a "Context refreshed from memory" line above it.
+
+## 0.1.0 (24) - 2026-12-04
+
+### Web and iPhone
+
+- New agent: the "+" above the chat list creates a super agent right from the app: a name, its bird (body, colour, crest), what it does and, if you like, its character. Crew makes its project folder a git repository and a T3 project, and the new agent greets you first. Any agent's bird can be changed from its page, and "Archive agent" there takes an agent out of the list without deleting anything; New agent → Archived brings it back. Also on the Mac.
+
+### Mac
+
+- New agent in the sidebar header, the Look section and Archive agent on the agent page, as on the iPhone. TestFlight shows it as Mac build 0.1.0 (25).
+
+### Server and agents
+
+- An agent created in the apps keeps its definition in Crew's folder (`~/crew/agents/<id>/`) and its project in `CREW_PROJECTS_DIR` (default `~/projects`); creating, archiving and restoring an agent need no restart.
 - Super agents can write to each other: one that hits a fault in another agent's area tells that agent (`crew tell`), which fixes bugs in its own area without asking you and answers back (`crew reply`); you see every message as a short line in both chats.
 - A sub-agent's report, or one from a thread Crew follows, can no longer pass a line off as your words or as another agent's message: such lines reach the agent quoted.
 

@@ -2,6 +2,7 @@
   {
     "id": "my-project",
     "name": "My Project",
+    "look": "tri-indigo-tuft",
     "projectRoot": "~/projects/my-project",
     "identity": "my-project.md",
     "worktrees": true

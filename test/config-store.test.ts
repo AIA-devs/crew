@@ -3,7 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { applyEnvFile, cleanOwnerName, findT3Bin, loadAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
+import { applyEnvFile, cleanOwnerName, findT3Bin, loadAgents, loadAppAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
+import { lookKey } from "../web/src/brand/bird.ts";
 import { fakeReply } from "../server/main.ts";
 import { setOwnerName } from "../server/protocol.ts";
 import { Store } from "../server/store.ts";
@@ -50,6 +51,9 @@ describe("config", () => {
     assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
     assert.deepEqual(cfg.allowedOrigins, []);
     assert.equal(cfg.iosBundleId, "dev.aiadevs.crew");
+    assert.equal(cfg.projectsDir, join(homedir(), "projects"));
+    assert.equal(loadConfig({ CREW_PROJECTS_DIR: "~/work/agents" }).projectsDir, join(homedir(), "work/agents"));
+    assert.equal(loadConfig({ CREW_PROJECTS_DIR: "/srv/agents" }).projectsDir, "/srv/agents");
   });
 
   test("CREW_LIVE_CARDS=off turns the lock screen question cards off; unset or any other value leaves them on", () => {
@@ -119,8 +123,10 @@ describe("config", () => {
     for (const agent of agents) assert.equal(agent.identity, join(repoRoot, "profiles/andrei", `${agent.id}.md`));
     for (const agent of agents) assert.ok(readFileSync(agent.identity, "utf8").startsWith("## Your area: "), agent.id);
     assert.deepEqual(agents.map((a) => a.worktrees), [true, true, false, false, true, false]);
+    assert.deepEqual(agents.map((a) => a.baseLook && lookKey(a.baseLook)), ["round-pink-heart", "tri-teal-antenna", "tri-blue-sail", "round-green-bubble", "tri-violet-gear", "round-orange-sprout"]);
     const example = loadAgents(loadConfig({ CREW_AGENTS: "config/agents.example.json" }));
     assert.deepEqual(example.map((a) => [a.id, a.projectRoot]), [["my-project", join(homedir(), "projects/my-project")]]);
+    assert.deepEqual(example[0]!.baseLook, { shape: "tri", color: "indigo", crest: "tuft" });
   });
 
   test("a missing agents file stops the start with a pointer to the example", () => {
@@ -146,6 +152,39 @@ describe("config", () => {
     assert.equal(agents[0]!.worktrees, true);
     writeFileSync(join(dir, "cfg", "bad.json"), JSON.stringify([{ id: "Bad Id", projectRoot: "/p" }]));
     assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: join(dir, "cfg", "bad.json") })), /invalid id/);
+  });
+
+  test("an agents file entry may carry a look, its baseLook; an invalid one stops the start naming the agent", () => {
+    mkdirSync(join(dir, "looks"), { recursive: true });
+    writeFileSync(join(dir, "looks", "agents.json"), JSON.stringify([{ id: "x", name: "X", projectRoot: "/p", look: "round-brown-fan" }, { id: "y", name: "Y", projectRoot: "/p", look: null }, { id: "z", name: "Z", projectRoot: "/p" }]));
+    assert.deepEqual(loadAgents(loadConfig({ CREW_AGENTS: join(dir, "looks", "agents.json") })).map((a) => a.baseLook ?? null), [{ shape: "round", color: "brown", crest: "fan" }, null, null]);
+    for (const look of ["round-brown", "round-red-fan", { shape: "round", color: "brown", crest: "fan" }, 3]) {
+      writeFileSync(join(dir, "looks", "bad.json"), JSON.stringify([{ id: "ok", name: "Ok", projectRoot: "/p" }, { id: "w", name: "W", projectRoot: "/p", look }]));
+      assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: join(dir, "looks", "bad.json") })), /agent w has an invalid look/, JSON.stringify(look));
+    }
+  });
+
+  test("agents made in the apps load from CREW_HOME/agents/<id>/agent.json, oldest first; duplicates and broken files are reported, not loaded", () => {
+    const home = join(dir, "app-home");
+    const write = (id: string, value: unknown) => {
+      mkdirSync(join(home, "agents", id), { recursive: true });
+      writeFileSync(join(home, "agents", id, "agent.json"), typeof value === "string" ? value : JSON.stringify(value));
+    };
+    mkdirSync(join(home, "agents", "plain"), { recursive: true });
+    write("late", { id: "late", name: "Late", projectRoot: "/p/late", worktrees: true, createdAt: "2026-12-03T00:00:00.000Z" });
+    write("early", { id: "early", name: "Early", projectRoot: "~/p/early", worktrees: true, createdAt: "2026-12-02T00:00:00.000Z" });
+    write("taken", { id: "taken", name: "Taken", projectRoot: "/p/taken", createdAt: "2026-12-01T00:00:00.000Z" });
+    write("broken", "{");
+    write("other", { id: "else", name: "Else", projectRoot: "/p/else" });
+    write("relative", { id: "relative", name: "Relative", projectRoot: "p/relative" });
+    const loaded = loadAppAgents(home, new Set(["taken"]));
+    assert.deepEqual(loaded.agents.map((a) => [a.id, a.name, a.projectRoot, a.identity, a.worktrees]), [
+      ["early", "Early", join(homedir(), "p/early"), join(home, "agents/early/area.md"), true],
+      ["late", "Late", "/p/late", join(home, "agents/late/area.md"), true],
+    ]);
+    assert.deepEqual(loaded.duplicates, ["taken"]);
+    assert.deepEqual(loaded.invalid.map((item) => item.folder), ["broken", "other", "relative"]);
+    assert.deepEqual(loadAppAgents(join(dir, "no-home"), new Set()), { agents: [], duplicates: [], invalid: [] });
   });
 });
 
@@ -226,6 +265,25 @@ describe("store", () => {
     reopened.close();
   });
 
+  test("an older agents table gets the look and archived_at columns on open, keeping its rows; archived agents list newest first", () => {
+    const clock = new Clock();
+    const path = join(dir, "roster.sqlite");
+    const old = new Store(path, clock.now);
+    old.ensureAgent("a", "A");
+    old.ensureAgent("b", "B");
+    old.ensureAgent("c", "C");
+    old.updateAgent("a", { alias: "Ann", voice_id: "v1" });
+    old.db.exec("ALTER TABLE agents DROP COLUMN look; ALTER TABLE agents DROP COLUMN archived_at;");
+    old.close();
+    const store = new Store(path, clock.now);
+    assert.deepEqual([store.agent("a")!.alias, store.agent("a")!.voice_id, store.agent("a")!.look, store.agent("a")!.archived_at], ["Ann", "v1", null, null]);
+    assert.deepEqual(store.archivedAgents(), []);
+    store.updateAgent("a", { look: "round-pink-heart", archived_at: "2026-12-01T10:00:00.000Z" });
+    store.updateAgent("c", { archived_at: "2026-12-02T10:00:00.000Z" });
+    assert.deepEqual(store.archivedAgents().map((row) => [row.id, row.look]), [["c", null], ["a", "round-pink-heart"]]);
+    store.close();
+  });
+
   test("agenda: one open item per task, removal by agent or Andrei, ids scoped to the agent; profile and pin columns; last message time", () => {
     const clock = new Clock();
     const store = new Store(join(dir, "agenda.sqlite"), clock.now);
@@ -282,5 +340,6 @@ describe("fake T3 auto reply", () => {
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
     assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
     assert.equal(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\nа что дальше?"), "[[topic: general]]\nПонял: а что дальше?. Сейчас всё идёт по плану.");
+    assert.equal(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Crew · created · Tue 2026-12-01 10:00]\nAndrei just created you in Crew. Your name: Маркетинг.\nYour area, in his words: Ведёт соцсети.\nGreet Andrei now."), "[[topic: general]]\nПривет! Я Маркетинг. Понял свою область так: Ведёт соцсети. Расскажи, с чего начать и где лежит то, что мне нужно.");
   });
 });

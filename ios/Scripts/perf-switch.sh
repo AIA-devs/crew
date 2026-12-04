@@ -317,7 +317,7 @@ scroll_launch() {
 scroll_burst() {
   local tag="$1" way="$2" n="$3" pixels="$4" file="$out/mac-$label-$1.out.log" before
   before=$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)
-  echo "$tag $way $n $(run_tool scroll 520 470 "$pixels" 60 16)" >> "$out/mac-$label-scroll.txt"
+  echo "$tag $way $n $(run_tool wheel 520 470 "$pixels" 60 16)" >> "$out/mac-$label-scroll.txt"
   for _ in $(seq 1 32); do
     [ "$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)" -gt "${before:-0}" ] && { sleep 1.5; return 0; }
     sleep 0.25

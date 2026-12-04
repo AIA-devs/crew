@@ -27,10 +27,16 @@ limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$seconds
 
 question_agent=""
 question_id=""
+created_agent=""
+created_name=""
+archived_name=""
 agents=()
 if [ -n "$seed" ] && [ -f "$seed" ]; then
   question_agent="$(jq -r '.question.agentId // empty' "$seed")"
   question_id="$(jq -r '.question.questionId // empty' "$seed")"
+  created_agent="$(jq -r '.newAgents.created.id // empty' "$seed")"
+  created_name="$(jq -r '.newAgents.created.name // empty' "$seed")"
+  archived_name="$(jq -r '.newAgents.archived.name // empty' "$seed")"
   while IFS= read -r id; do agents+=("$id"); done < <(jq -r '.agents[]' "$seed")
 fi
 
@@ -161,8 +167,8 @@ chats() {
 
 press() {
   local pressed
-  pressed="$(run_tool press "$(app_pid)" "$1")"
-  note "press $1: $pressed"
+  pressed="$(run_tool press "$(app_pid)" "$@")"
+  note "press $*: $pressed"
   [[ "$pressed" == pressed* || "$pressed" == clicked* ]]
 }
 
@@ -243,6 +249,133 @@ keys() {
   note "$(run_tool key return)"
   sleep 3
   shot "$tag-keys-sent-$mode"
+  quit_app
+}
+
+scroll() {
+  note "scroll $2 over $1: $(run_tool scroll "$(app_pid)" "$1" "$2")"
+}
+
+new_agent() {
+  local mode="$1" tag="$2" w="$3" h="$4" full="${5:-}" agent="$created_agent" name="$created_name"
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  shot "$tag-list-$mode"
+  if press "New agent" AXButton; then
+    sleep 3
+    shot "$tag-new-agent-$mode"
+    [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-new-agent.txt"
+    note "name: $(run_tool click "$(app_pid)" "Name" AXText)"
+    note "$(run_tool type "Отдел продаж")"
+    sleep 1
+    press "Shuffle" || true
+    sleep 1.5
+    shot "$tag-new-agent-name-$mode"
+    scroll "Shuffle" 150
+    sleep 1.5
+    shot "$tag-new-agent-end-$mode"
+    press "Cancel" || true
+    sleep 1.5
+  fi
+  if [ -z "$agent" ]; then
+    note "no created agent in the seed: its chat, call and page skipped"
+    quit_app
+    return 0
+  fi
+  open_chat "$agent" chat 3
+  shot "$tag-chat-$agent-$mode"
+  if [ -n "$full" ] && press "Call $name"; then
+    sleep 4
+    shot "$tag-call-$agent-$mode"
+    press "End call" || true
+    sleep 2
+    note "ring from $agent: $(ring "$agent" "Посмотри цифры рассылки до обеда")"
+    sleep 4
+    shot "$tag-incoming-$agent-$mode"
+    press "Decline call" || true
+    sleep 2
+  fi
+  if press "Show the agent page"; then
+    sleep 2
+    shot "$tag-agent-page-$mode"
+    [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page-look.txt"
+    if press "Change the look of"; then
+      sleep 3
+      shot "$tag-look-$mode"
+      press "Shuffle" || true
+      sleep 1.5
+      shot "$tag-look-shuffled-$mode"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+    scroll "Change the look of" 40
+    sleep 1.5
+    shot "$tag-agent-page-end-$mode"
+    if press "Archive agent"; then
+      sleep 2
+      shot "$tag-archive-ask-$mode"
+      [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-archive-ask.txt"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+  fi
+  note "other windows: $(others)"
+  quit_app
+}
+
+new_agent_flow() {
+  local mode="$1" tag="$2" w="$3" h="$4" made=""
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  if press "New agent" AXButton; then
+    sleep 3
+    note "name: $(run_tool click "$(app_pid)" "Name" AXText)"
+    note "$(run_tool type "Design Desk")"
+    scroll "Shuffle" 25
+    sleep 1.5
+    note "area: $(run_tool click "$(app_pid)" "What it does" AXText)"
+    note "$(run_tool type "Следит за дизайн-системой и макетами")"
+    sleep 1
+    shot "$tag-new-agent-filled-$mode"
+    if press "=Create"; then
+      sleep 0.3
+      shot "$tag-new-agent-creating-$mode"
+      sleep 6
+      shot "$tag-new-agent-created-$mode"
+      if curl -s --max-time 5 "$server/api/dev/state" | jq -e '.agents[] | select(.id == "design-desk")' > /dev/null 2>&1; then
+        made=design-desk
+      else
+        note "design-desk was not created"
+      fi
+    fi
+  fi
+  if [ -n "$archived_name" ] && press "New agent" AXButton; then
+    sleep 3
+    scroll "Shuffle" 150
+    sleep 1.5
+    shot "$tag-archived-list-$mode"
+    if press "Restore $archived_name"; then
+      sleep 1.2
+      shot "$tag-restored-$mode"
+    fi
+    sleep 1.5
+    press "Cancel" || true
+    sleep 2
+    shot "$tag-after-restore-$mode"
+  fi
+  if [ -n "$made" ]; then
+    open_chat "$made" chat 3
+    if press "Show the agent page"; then
+      sleep 2
+      scroll "Change the look of" 40
+      sleep 1.5
+      if press "Archive agent" && sleep 2 && press "=Archive" AXButton; then
+        sleep 3
+        shot "$tag-archived-done-$mode"
+      fi
+    fi
+  fi
+  note "other windows: $(others)"
   quit_app
 }
 
@@ -360,7 +493,7 @@ select_text() {
   wh="${ww#*x}"
   ww="${ww%x*}"
   if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
-    note "$(run_tool scroll "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
     sleep 1
   fi
   shot "$tag-select-chat-$mode"
@@ -422,7 +555,7 @@ select_text() {
     note "copied after a double click: [$(printf '%s' "$word" | head -c 400 | tr '\n' '|')]"
     if [ -n "$word" ] && [[ "$word" != *" "* ]]; then verdict double-click-selects-word pass; else verdict double-click-selects-word FAIL; fi
     note "$(run_tool key escape)"
-    note "$(run_tool scroll "$((x0 + 60))" "$((y0 + 20))" -300)"
+    note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -300)"
     sleep 1
     shot "$tag-select-scrolled-$mode"
     moved="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
@@ -486,8 +619,8 @@ if want chats; then
   chats dark
 fi
 if want select; then
-  select_text dark 16-wide 1470 560
-  select_text light 17-narrow 1000 520
+  select_text dark 20-wide 1470 560
+  select_text light 21-narrow 1000 520
 fi
 if want call; then
   call dark 07-wide 1470 920
@@ -503,6 +636,12 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
+fi
+if want agents; then
+  new_agent dark 16-wide 1470 920 full
+  new_agent light 17-default "$width" "$height" full
+  new_agent light 18-narrow 900 600
+  new_agent_flow light 19-default "$width" "$height"
 fi
 look light
 

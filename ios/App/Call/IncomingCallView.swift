@@ -14,7 +14,7 @@ struct IncomingCallView: View {
             CallStageBackground()
             VStack(spacing: 0) {
                 header
-                CallFigureView(agentId: call.agentId, name: name, phase: .connecting, variant: .ring)
+                CallFigureView(agentId: call.agentId, name: name, phase: .connecting, variant: .ring, look: model.state.agent(call.agentId)?.look)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 12)
                     .accessibilityHidden(true)

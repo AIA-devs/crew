@@ -15,6 +15,7 @@ const out = option("--out", "");
 const missedCall = !args.includes("--no-missed-call");
 const history = Math.max(0, Number(option("--history", "0")) || 0);
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
+const newAgents = args.includes("--new-agents");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -513,6 +514,35 @@ const scenarios = [
   },
 ];
 
+async function agentRequest(frame, label) {
+  const nonce = clientId();
+  socket.send({ ...frame, nonce });
+  const result = await socket.waitFor((f) => f.t === "agent.result" && f.nonce === nonce, label, 60000);
+  if (!result.ok) throw new Error(`${label}: ${result.error}`);
+  return result.agentId;
+}
+
+async function seedNewAgents(snapshot) {
+  if (!snapshot.newAgent) {
+    log("the server has no newAgent in its snapshot: no created agents");
+    return null;
+  }
+  const created = {
+    name: "Marketing",
+    look: { shape: "round", color: "orange", crest: "fan" },
+    area: "Ведёт маркетинг: сайт, рассылки и посты в соцсетях. Главное: регулярность и цифры, без воды.",
+    persona: "Говорит коротко, любит графики.",
+  };
+  const createdId = await agentRequest({ t: "agent.create", ...created }, "create Marketing");
+  log(`created ${createdId}`);
+  await socket.waitFor((f) => f.t === "message" && f.message.agentId === createdId && f.message.role === "agent", `${createdId} greeting`, 20000).catch((error) => log(String(error.message)));
+  const archived = { name: "Sparrow", look: { shape: "tri", color: "brown", crest: "tuft" }, area: "Старые заметки и архив переписки.", persona: null };
+  const archivedId = await agentRequest({ t: "agent.create", ...archived }, "create Sparrow");
+  await agentRequest({ t: "agent.archive", agentId: archivedId }, "archive Sparrow");
+  log(`created and archived ${archivedId}`);
+  return { created: { id: createdId, name: created.name }, archived: { id: archivedId, name: archived.name } };
+}
+
 async function waitMissed(agentId, callId) {
   log(`waiting for the call ${callId} to be missed (about a minute)`);
   await socket.waitFor((f) => f.t === "call" && f.call.id === callId && f.call.status === "missed", `${agentId} missed call`, 90000);
@@ -538,7 +568,7 @@ try {
   if (agents.length === 0) throw new Error("the server has no agents");
   socket = new Socket(socketUrl);
   await socket.opened();
-  await socket.waitFor((f) => f.t === "snapshot", "snapshot", 10000);
+  const snapshot = await socket.waitFor((f) => f.t === "snapshot", "snapshot", 10000);
   if (busy > 0) {
     await keepBusy(agents, busy);
     socket.ws.close();
@@ -559,6 +589,12 @@ try {
     results.push({ agentId: agent.id, ...(await scenarios[i](agent.id)) });
   }
   await dev("auto-reply-delay", { ms: 1000 });
+  const made = newAgents
+    ? await seedNewAgents(snapshot).catch((error) => {
+        log(`new agents: ${error.message}`);
+        return null;
+      })
+    : null;
   for (const result of results) {
     if (result.callId) await waitMissed(result.agentId, result.callId);
   }
@@ -569,6 +605,7 @@ try {
     agents: agents.map((agent) => agent.id),
     question: ask ? { agentId: ask.agentId, questionId: ask.question, url: `crew://question?agent=${encodeURIComponent(ask.agentId)}&id=${encodeURIComponent(ask.question)}` } : null,
     scenarios: results,
+    newAgents: made,
   };
   await sleep(500);
   socket.ws.close();

@@ -151,11 +151,16 @@ func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
     return lines
 }
 
-func find(_ app: AXUIElement, _ needle: String) -> AXUIElement? {
+func matches(_ label: String, _ needle: String) -> Bool {
+    needle.hasPrefix("=") ? label == String(needle.dropFirst()) : label.hasPrefix(needle)
+}
+
+func find(_ app: AXUIElement, _ needle: String, role: String? = nil) -> AXUIElement? {
     var found: AXUIElement?
     var budget = 4000
     _ = walk(app, budget: &budget) { element, _ in
-        guard labels(element).contains(where: { $0.hasPrefix(needle) }) else { return false }
+        if let role, !text(element, kAXRoleAttribute).hasPrefix(role) { return false }
+        guard labels(element).contains(where: { matches($0, needle) }) else { return false }
         found = element
         return true
     }
@@ -228,17 +233,10 @@ case "tree":
     }
 
 case "press":
-    guard arguments.count >= 3 else { fail("usage: press <pid> <label prefix>") }
+    guard arguments.count >= 3 else { fail("usage: press <pid> <label prefix, or =label> [role prefix]") }
     let app = application(pid(arguments[1]))
     let needle = arguments[2]
-    var found: AXUIElement?
-    var budget = 4000
-    _ = walk(app, budget: &budget) { element, _ in
-        guard labels(element).contains(where: { $0.hasPrefix(needle) }) else { return false }
-        found = element
-        return true
-    }
-    guard let target = found else {
+    guard let target = find(app, needle, role: arguments.count >= 4 ? arguments[3] : nil) else {
         print("not found: \(needle)")
         exit(2)
     }
@@ -258,8 +256,8 @@ case "press":
     print("clicked \(text(target, kAXRoleAttribute)) at \(Int(rect.midX)),\(Int(rect.midY))")
 
 case "click":
-    guard arguments.count >= 3 else { fail("usage: click <pid> <label prefix>") }
-    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+    guard arguments.count >= 3 else { fail("usage: click <pid> <label prefix, or =label> [role prefix]") }
+    guard let target = find(application(pid(arguments[1])), arguments[2], role: arguments.count >= 4 ? arguments[3] : nil), let rect = frame(target) else {
         print("not found: \(arguments[2])")
         exit(2)
     }
@@ -305,6 +303,23 @@ case "center":
     }
     print("\(Int(rect.midX.rounded())) \(Int(rect.midY.rounded()))")
 
+case "scroll":
+    guard arguments.count >= 4, let lines = Int32(arguments[3]) else { fail("usage: scroll <pid> <label prefix> <lines, positive is down>") }
+    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+        print("not found: \(arguments[2])")
+        exit(2)
+    }
+    let point = CGPoint(x: rect.midX, y: rect.midY)
+    pointer(.mouseMoved, point)
+    usleep(200_000)
+    for _ in 0..<abs(lines) {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines > 0 ? -1 : 1, wheel2: 0, wheel3: 0)
+        event?.location = point
+        event?.post(tap: .cghidEventTap)
+        usleep(40_000)
+    }
+    print("scrolled \(lines) lines at \(Int(point.x)),\(Int(point.y)) over \(text(target, kAXRoleAttribute))")
+
 case "pointer":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { fail("usage: pointer move|down|drag|up|rightdown|rightup <x> <y>") }
     let types: [String: CGEventType] = ["move": .mouseMoved, "down": .leftMouseDown, "drag": .leftMouseDragged, "up": .leftMouseUp, "rightdown": .rightMouseDown, "rightup": .rightMouseUp]
@@ -317,8 +332,8 @@ case "clicks":
     clicks(CGPoint(x: x, y: y), count: count)
     print("clicked \(count) times at \(Int(x)),\(Int(y))")
 
-case "scroll":
-    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: scroll <x> <y> <pixels, positive scrolls up> [steps] [ms between steps]") }
+case "wheel":
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: wheel <x> <y> <pixels, positive scrolls up> [steps] [ms between steps]") }
     let steps = arguments.count > 4 ? max(1, Int32(arguments[4]) ?? 10) : 10
     let pause = arguments.count > 5 ? max(1, UInt32(arguments[5]) ?? 16) : 16
     let point = CGPoint(x: x, y: y)
@@ -389,5 +404,5 @@ case "clickin":
     print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|menu|offsets|clickin|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key")
 }

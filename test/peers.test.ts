@@ -146,6 +146,20 @@ describe("messages between super agents", () => {
     assert.equal(app.peers.lines("alpha").conversations.length, 1, "an old conversation that comes back is listed again");
   });
 
+  test("an archived agent cannot be told or answered and leaves the list of other agents; restored, it can again", async () => {
+    app = makeApp({ agents: withGamma });
+    await boot(app);
+    const sent = app.peers.tell("alpha", "gamma", "Выгрузка падает на втором шаге.", "export");
+    assert.deepEqual(await app.roster.run({ t: "agent.archive", nonce: "a", agentId: "gamma" }), { ok: true, agentId: "gamma" });
+    refused(() => app.peers.tell("alpha", "gamma", "Ещё одно.", null), 404, /unknown agent "gamma"/);
+    refused(() => app.peers.reply("alpha", sent.id, "Проверь, пожалуйста.", null), 410, /gamma is no longer one of the super agents/);
+    assert.doesNotMatch(app.peers.lines("alpha").agents.join("\n"), /gamma/);
+    const queued = app.store.outbox("gamma").length;
+    assert.deepEqual(await app.roster.run({ t: "agent.restore", nonce: "r", agentId: "gamma" }), { ok: true, agentId: "gamma" });
+    assert.equal(app.peers.tell("alpha", "gamma", "Ещё одно.", null).to, "gamma");
+    assert.equal(app.store.outbox("gamma").length, queued + 1);
+  });
+
   test("an install with one super agent gets no section about other agents", async () => {
     app = makeApp({ agents: (defaults) => defaults.slice(0, 1) });
     await app.actions.andreiText("alpha", "привет");

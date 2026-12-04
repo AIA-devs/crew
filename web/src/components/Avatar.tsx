@@ -1,5 +1,7 @@
-import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
-import { agentArt, instantiate, logoArt, type Art, type ArtState, type Figure } from "../brand/art.ts";
+import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from "react";
+import { agentArt, instantiate, logoArt, lookArt, type Art, type ArtState, type Figure } from "../brand/art.ts";
+import { lookFromKey, lookKey, type Look } from "../brand/bird.ts";
+import { client } from "../client.ts";
 import { useResolvedTheme } from "../prefs.ts";
 import { cls } from "../util.ts";
 
@@ -38,6 +40,35 @@ function ArtView({ art, state, live, className, style }: { art: Art; state: Avat
   return <span ref={host} className={className} style={style} data-state={state} data-art={art.key} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+function useAgentLook(id: string, given: Look | null | undefined): Look | null {
+  const stored = useSyncExternalStore(client.subscribe, () => {
+    if (given !== undefined) return "";
+    const look = client.getState().agents.find((a) => a.id === id)?.look;
+    return look ? lookKey(look) : "";
+  });
+  if (given !== undefined) return given;
+  return stored ? lookFromKey(stored) : null;
+}
+
+export const LookFigure = memo(function LookFigure({
+  look,
+  size,
+  figure = "avatar",
+  state = "idle",
+  still = figure === "avatar",
+  className
+}: {
+  look: Look;
+  size: number;
+  figure?: Figure;
+  state?: AvatarState;
+  still?: boolean;
+  className?: string;
+}) {
+  const art = lookArt(look, figure);
+  return <ArtView art={art} state={state} live={false} className={cls("avatar", "avatar-art", "avatar-look", still ? "avatar-avatar" : "is-alive", className)} style={{ width: size, height: size }} />;
+});
+
 export const Avatar = memo(function Avatar({
   id,
   name,
@@ -45,6 +76,7 @@ export const Avatar = memo(function Avatar({
   state = "idle",
   live = false,
   figure = "avatar",
+  look: given,
   className
 }: {
   id: string;
@@ -53,9 +85,11 @@ export const Avatar = memo(function Avatar({
   state?: AvatarState;
   live?: boolean;
   figure?: Figure;
+  look?: Look | null;
   className?: string;
 }) {
-  const art = agentArt(id, figure, state);
+  const look = useAgentLook(id, given);
+  const art = look ? lookArt(look, figure) : agentArt(id, figure, state);
   if (art) return <ArtView art={art} state={state} live={live} className={cls("avatar", "avatar-art", `avatar-${figure}`, className)} style={{ width: size, height: size }} />;
   const text = initials(name);
   return (

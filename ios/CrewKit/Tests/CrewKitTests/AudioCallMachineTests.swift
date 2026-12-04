@@ -469,6 +469,27 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertEqual(toasts(ended), ["The call dropped"])
     }
 
+    func testASnapshotMidSessionKeepsTheCallAsItIs() {
+        var machine = linked()
+        _ = machine.receive(.snapshot(agents: [], messages: ["rvn": [callMessage(call())]]), now: at(40))
+        _ = machine.receive(.callPhase(callId: "c7", phase: .speaking), now: at(41))
+        XCTAssertEqual(machine.phase, .speaking)
+        let refresh = machine.receive(.snapshot(agents: [], messages: ["rvn": [callMessage(call())], "sparrow": []]), now: at(42))
+        XCTAssertEqual(calls(refresh), [])
+        XCTAssertEqual(toasts(refresh), [])
+        XCTAssertEqual(machine.phase, .speaking)
+        XCTAssertEqual(machine.session?.callId, "c7")
+        _ = machine.connection(.connecting)
+        _ = machine.connection(.open)
+        let rejoin = machine.receive(.snapshot(agents: [], messages: ["rvn": [callMessage(call())]]), now: at(50))
+        XCTAssertEqual(calls(rejoin), [.callAccept(callId: "c7")])
+        XCTAssertNil(machine.phase)
+        _ = machine.receive(.callPhase(callId: "c7", phase: .listening), now: at(51))
+        let gone = machine.receive(.snapshot(agents: [], messages: ["rvn": [callMessage(call(status: .ended))]]), now: at(52))
+        XCTAssertEqual(toasts(gone), ["The call dropped"])
+        XCTAssertNil(machine.session)
+    }
+
     func testAReconnectAfterTheCallWasClosedReportsTheDrop() {
         var machine = linked()
         _ = machine.connection(.offline)

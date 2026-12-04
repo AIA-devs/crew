@@ -109,6 +109,15 @@ export class RealT3 implements T3 {
     return this.reader.projectIdForRoot(root);
   }
 
+  async addProject(root: string, title: string): Promise<{ projectId: string | null }> {
+    const added = await this.cli.addProject(root, title);
+    try {
+      return { projectId: this.reader.projectIdForRoot(root) ?? added.projectId };
+    } catch {
+      return added;
+    }
+  }
+
   interruptReason(runId: string): string | null {
     return this.reader.interruptReason(runId);
   }
