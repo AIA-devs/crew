@@ -485,6 +485,10 @@ if want chats; then
   chats light
   chats dark
 fi
+if want select; then
+  select_text dark 16-wide 1470 560
+  select_text light 17-narrow 1000 520
+fi
 if want call; then
   call dark 07-wide 1470 920
   call light 08-default "$width" "$height"
@@ -493,10 +497,6 @@ fi
 if want keys; then
   keys dark 10-wide 1470 920
   keys light 11-default "$width" "$height"
-fi
-if want select; then
-  select_text dark 16-wide 1470 560
-  select_text light 17-narrow 1000 520
 fi
 if want files; then
   files dark 12-wide 1470 920 full
