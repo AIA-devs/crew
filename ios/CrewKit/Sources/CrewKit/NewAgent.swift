@@ -29,8 +29,9 @@ public enum AgentSlug {
                 dash = false
             }
         }
-        let cut = String(out.prefix(limit))
-        return cut.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let dashes = CharacterSet(charactersIn: "-")
+        let cut = String(out.trimmingCharacters(in: dashes).prefix(limit))
+        return cut.trimmingCharacters(in: dashes)
     }
 }
 
@@ -40,30 +41,67 @@ public enum NewAgentText {
     public static let creating = "Creating…"
     public static let archivedTitle = "Archived"
     public static let restore = "Restore"
+    public static let areaPlaceholder = "Its area in your words: what it looks after, where, what matters"
+    public static let personaPlaceholder = "A few traits, for fun: how it talks, what it’s like"
+    public static let needsLetter = "The name needs a letter or a digit."
+    public static let defaultProjectsDir = "~/projects"
+    public static let exampleSlug = "marketing"
     public static let nameLimit = 32
     public static let areaLimit = 4000
     public static let personaLimit = 1500
+    public static let countFrom = 0.8
 
-    public static func folder(projectsDir: String, name: String) -> String {
+    public static func path(projectsDir: String, slug: String) -> String {
+        var dir = projectsDir
+        while dir.hasSuffix("/") { dir.removeLast() }
+        return dir.isEmpty ? "/\(slug)" : "\(dir)/\(slug)"
+    }
+
+    public static func folder(projectsDir: String, name: String) -> FolderLine {
+        let dir = projectsDir.isEmpty ? defaultProjectsDir : projectsDir
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return FolderLine(text: "Folder: \(path(projectsDir: dir, slug: exampleSlug))", tone: .example)
+        }
         let slug = AgentSlug.of(name)
-        var dir = projectsDir.trimmingCharacters(in: .whitespacesAndNewlines)
-        while dir.count > 1 && dir.hasSuffix("/") { dir.removeLast() }
-        guard !dir.isEmpty else { return "" }
-        return "Folder: \(dir)/\(slug)"
+        if slug.isEmpty {
+            return FolderLine(text: needsLetter, tone: .warning)
+        }
+        return FolderLine(text: "Folder: \(path(projectsDir: dir, slug: slug))", tone: .normal)
+    }
+
+    public static func counter(_ text: String, limit: Int) -> String? {
+        let length = text.utf16.count
+        guard Double(length) >= Double(limit) * countFrom else { return nil }
+        return "\(length) / \(limit)"
+    }
+
+    public static func capped(_ text: String, limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        var out = ""
+        var used = 0
+        for character in text {
+            let size = String(character).utf16.count
+            if used + size > limit { break }
+            out.append(character)
+            used += size
+        }
+        return out
     }
 
     public static func archived(_ iso: String, now: Date, calendar: Calendar) -> String {
         guard let date = CrewDate.parse(iso) else { return "archived" }
-        let days = ChatDay.daysBetween(date, and: now, calendar: calendar)
-        if days == 0 { return "archived today" }
-        if days == 1 { return "archived yesterday" }
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        let month = String(ChatDay.months[max(0, min(11, (parts.month ?? 1) - 1))].prefix(3))
-        let day = "\(month) \(parts.day ?? 1)"
-        if parts.year != calendar.component(.year, from: now) {
-            return "archived \(day), \(parts.year ?? 0)"
-        }
+        let day = ChatDay.label(date, now: now, calendar: calendar)
+        if day == "Today" || day == "Yesterday" { return "archived \(day.lowercased())" }
         return "archived \(day)"
+    }
+
+    public static func restored(_ name: String) -> String {
+        "\(name) is back in the list."
+    }
+
+    public static func lookLabel(_ agent: AgentView, catalog: LookCatalog, hasArt: Bool) -> String {
+        if let look = agent.look { return catalog.label(look) }
+        return hasArt ? "Original art" : "No look set"
     }
 
     public static func archiveQuestion(_ name: String) -> String {
@@ -74,6 +112,22 @@ public enum NewAgentText {
 
     public static func archivePrompt(_ name: String) -> String {
         "\(archiveQuestion(name)) \(archiveDetail)"
+    }
+}
+
+public struct FolderLine: Hashable, Sendable {
+    public enum Tone: Hashable, Sendable {
+        case example
+        case normal
+        case warning
+    }
+
+    public var text: String
+    public var tone: Tone
+
+    public init(text: String, tone: Tone) {
+        self.text = text
+        self.tone = tone
     }
 }
 
@@ -95,14 +149,23 @@ public struct NewAgentDraft: Hashable, Sendable {
     public var cleanPersona: String? { AgentProfileText.clean(persona) }
     public var slug: String { AgentSlug.of(cleanName ?? "") }
 
-    public var isFilled: Bool { cleanName != nil && cleanArea != nil }
+    public var isFilled: Bool { cleanName != nil && !slug.isEmpty && cleanArea != nil }
 
     public func canCreate(creating: Bool) -> Bool {
         !creating && isFilled && look != nil
     }
 
-    public func folder(projectsDir: String) -> String {
-        NewAgentText.folder(projectsDir: projectsDir, name: cleanName ?? "")
+    public func folder(projectsDir: String) -> FolderLine {
+        NewAgentText.folder(projectsDir: projectsDir, name: name)
+    }
+
+    public mutating func cap() {
+        let name = NewAgentText.capped(self.name, limit: NewAgentText.nameLimit)
+        if name != self.name { self.name = name }
+        let area = NewAgentText.capped(self.area, limit: NewAgentText.areaLimit)
+        if area != self.area { self.area = area }
+        let persona = NewAgentText.capped(self.persona, limit: NewAgentText.personaLimit)
+        if persona != self.persona { self.persona = persona }
     }
 
     public var request: NewAgentRequest? {

@@ -154,6 +154,8 @@ final class NewAgentTests: XCTestCase {
             (String(repeating: "abcdefghij", count: 5), "abcdefghijabcdefghijabcdefghijabcdefghij"),
             (String(repeating: "a", count: 39) + " b", String(repeating: "a", count: 39)),
             ("Щщщщщщщщщщ", "shchshchshchshchshchshchshchshchshchshch"),
+            ("!" + String(repeating: "a", count: 41), String(repeating: "a", count: 40)),
+            ("Ёлка йод", "elka-yod"),
         ]
         for (name, slug) in cases {
             XCTAssertEqual(AgentSlug.of(name), slug, name)
@@ -165,13 +167,19 @@ final class NewAgentTests: XCTestCase {
         var draft = NewAgentDraft()
         XCTAssertFalse(draft.isFilled)
         XCTAssertNil(draft.request)
-        XCTAssertEqual(draft.folder(projectsDir: "~/projects"), "Folder: ~/projects/")
+        XCTAssertEqual(draft.folder(projectsDir: "~/projects"), FolderLine(text: "Folder: ~/projects/marketing", tone: .example))
+        draft.name = "!!!"
+        XCTAssertEqual(draft.folder(projectsDir: "~/projects"), FolderLine(text: "The name needs a letter or a digit.", tone: .warning))
+        draft.area = "Something"
+        XCTAssertFalse(draft.isFilled)
+        draft.area = ""
         draft.name = "  Маркетинг   и  PR "
         XCTAssertEqual(draft.cleanName, "Маркетинг и PR")
         XCTAssertEqual(draft.slug, "marketing-i-pr")
-        XCTAssertEqual(draft.folder(projectsDir: "~/projects"), "Folder: ~/projects/marketing-i-pr")
-        XCTAssertEqual(draft.folder(projectsDir: "/srv/work/"), "Folder: /srv/work/marketing-i-pr")
-        XCTAssertEqual(draft.folder(projectsDir: ""), "")
+        XCTAssertEqual(draft.folder(projectsDir: "~/projects"), FolderLine(text: "Folder: ~/projects/marketing-i-pr", tone: .normal))
+        XCTAssertEqual(draft.folder(projectsDir: "/srv/work//").text, "Folder: /srv/work/marketing-i-pr")
+        XCTAssertEqual(draft.folder(projectsDir: "").text, "Folder: ~/projects/marketing-i-pr")
+        XCTAssertEqual(draft.folder(projectsDir: "/").text, "Folder: /marketing-i-pr")
         XCTAssertFalse(draft.isFilled)
         draft.area = " \n "
         XCTAssertFalse(draft.canCreate(creating: false))
@@ -184,6 +192,22 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(draft.request, NewAgentRequest(name: "Маркетинг и PR", look: Look(shape: "round", color: "orange", crest: "fan"), area: "Ведёт рассылки.\nПишет посты.", persona: nil))
         draft.persona = "  Весёлый  "
         XCTAssertEqual(draft.request?.persona, "Весёлый")
+        draft.name = String(repeating: "Щ", count: 40)
+        draft.area = String(repeating: "a", count: 4100)
+        draft.persona = String(repeating: "😀", count: 800)
+        draft.cap()
+        XCTAssertEqual(draft.name.count, 32)
+        XCTAssertEqual(draft.area.count, 4000)
+        XCTAssertEqual(draft.persona.utf16.count, 1500)
+        XCTAssertNil(NewAgentText.counter(String(repeating: "a", count: 3199), limit: 4000))
+        XCTAssertEqual(NewAgentText.counter(String(repeating: "a", count: 3200), limit: 4000), "3200 / 4000")
+        XCTAssertEqual(NewAgentText.counter(String(repeating: "a", count: 1500), limit: 1500), "1500 / 1500")
+        XCTAssertEqual(NewAgentText.restored("Воробей"), "Воробей is back in the list.")
+        let looked = AgentView(id: "m", name: "M", look: Look(shape: "tri", color: "orange", crest: "fan"))
+        let catalog = try catalog()
+        XCTAssertEqual(NewAgentText.lookLabel(looked, catalog: catalog, hasArt: true), "Triangle · Orange · Fan")
+        XCTAssertEqual(NewAgentText.lookLabel(AgentView(id: "rvn", name: "RVN"), catalog: catalog, hasArt: true), "Original art")
+        XCTAssertEqual(NewAgentText.lookLabel(AgentView(id: "x", name: "X"), catalog: catalog, hasArt: false), "No look set")
     }
 
     func testClientFramesCarryTheNonce() {
@@ -269,8 +293,8 @@ final class NewAgentTests: XCTestCase {
         let now = try XCTUnwrap(CrewDate.parse("2026-12-04T15:00:00.000Z"))
         XCTAssertEqual(NewAgentText.archived("2026-12-04T09:00:00.000Z", now: now, calendar: calendar), "archived today")
         XCTAssertEqual(NewAgentText.archived("2026-12-03T23:00:00.000Z", now: now, calendar: calendar), "archived yesterday")
-        XCTAssertEqual(NewAgentText.archived("2026-11-20T12:00:00.000Z", now: now, calendar: calendar), "archived Nov 20")
-        XCTAssertEqual(NewAgentText.archived("2025-11-20T12:00:00.000Z", now: now, calendar: calendar), "archived Nov 20, 2025")
+        XCTAssertEqual(NewAgentText.archived("2026-11-20T12:00:00.000Z", now: now, calendar: calendar), "archived November 20")
+        XCTAssertEqual(NewAgentText.archived("2025-11-20T12:00:00.000Z", now: now, calendar: calendar), "archived November 20, 2025")
         XCTAssertEqual(NewAgentText.archived("", now: now, calendar: calendar), "archived")
         XCTAssertEqual(NewAgentText.archiveQuestion("RVN"), "Archive RVN?")
         XCTAssertEqual(NewAgentText.archivePrompt("RVN"), "Archive RVN? Its chat, memory, project folder and T3 project stay. You can bring it back from New agent → Archived.")
