@@ -524,6 +524,31 @@ final class NewAgentTests: XCTestCase {
         await connection.stop()
     }
 
+    func testTheServersOwnSnapshotDecodes() throws {
+        var state = CrewState()
+        state.apply(try Fixture.frame("snapshot-server-v20.json"))
+        let marketing = try XCTUnwrap(state.agent("marketing"))
+        XCTAssertEqual(marketing.look, Look(shape: "round", color: "orange", crest: "fan"))
+        XCTAssertNil(marketing.baseLook)
+        XCTAssertNil(state.agent("rvn")?.look)
+        XCTAssertEqual(state.archived.map(\.id), ["sparrow"])
+        XCTAssertEqual(state.archived.first?.look, Look(shape: "tri", color: "brown", crest: "tuft"))
+        XCTAssertNotNil(state.archived.first?.archivedDate)
+        let info = try XCTUnwrap(state.newAgent)
+        XCTAssertEqual(info.projectsDir, "~/projects")
+        XCTAssertEqual(info.looks.version, 1)
+        XCTAssertEqual(info.looks.shapes.map(\.label), ["Round", "Triangle"])
+        XCTAssertEqual(info.looks.colors.count, 8)
+        XCTAssertEqual(info.looks.crests.map(\.id), ["heart", "antenna", "sail", "fan", "sprout", "bubble", "gear", "tuft"])
+        XCTAssertTrue(info.looks.colors.allSatisfy { $0.baseRGB != nil && $0.deepRGB != nil && $0.softRGB != nil })
+        XCTAssertEqual(info.looks.label(marketing.look!), "Round · Orange · Fan")
+        let socket = URL(string: "ws://box:4830/ws")!
+        XCTAssertEqual(state.artURL(agentId: "marketing", socket: socket)?.absoluteString, "http://box:4830/art/1/round-orange-fan.png")
+        XCTAssertEqual(state.artURLs(socket: socket)["sparrow"]?.absoluteString, "http://box:4830/art/1/tri-brown-tuft.png")
+        XCTAssertNil(state.artURLs(socket: socket)["rvn"])
+        XCTAssertEqual(state.messages(for: "marketing").last?.role, .agent)
+    }
+
     func testTheDefaultTimeoutsAreTheWebs() {
         let settings = ConnectionSettings()
         XCTAssertEqual(settings.createTimeout, 90)
