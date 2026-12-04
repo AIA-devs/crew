@@ -790,12 +790,14 @@ struct AgentProfileCard: View {
 }
 
 struct SheetTheme: ViewModifier {
+    var size: SheetKind = .form
     @AppStorage(CrewTheme.key) private var theme: String = CrewTheme.system.rawValue
 
     func body(content: Content) -> some View {
         content
             .tint(Palette.accent)
             .preferredColorScheme((CrewTheme(rawValue: theme) ?? .system).scheme)
+            .sheetSize(size)
     }
 }
 

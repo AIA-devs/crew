@@ -106,7 +106,7 @@ struct ServerFileView: View {
         .modifier(ServerFileAskAlert(stack: stack))
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .modifier(SheetTheme())
+        .modifier(SheetTheme(size: .document))
     }
 
     private func page(_ session: ServerFileSession, pushed: Bool) -> some View {

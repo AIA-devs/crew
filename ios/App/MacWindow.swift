@@ -490,6 +490,7 @@ struct MacWindow: ViewModifier {
                     .accessibilityHidden(true)
             }
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+            .modifier(MacWindowMeasure())
     }
 }
 

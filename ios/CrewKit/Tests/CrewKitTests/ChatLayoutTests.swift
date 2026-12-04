@@ -197,6 +197,18 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 0), 360)
     }
 
+    func testMacSheetsTakeALargeShareOfTheWindow() {
+        XCTAssertEqual(SheetSize.fitting(.form, windowWidth: 1909, windowHeight: 1195), SheetSize(width: 1107, height: 1052))
+        XCTAssertEqual(SheetSize.fitting(.form, windowWidth: 1662, windowHeight: 1117), SheetSize(width: 964, height: 983))
+        XCTAssertEqual(SheetSize.fitting(.form, windowWidth: 1169, windowHeight: 779), SheetSize(width: 720, height: 686))
+        XCTAssertEqual(SheetSize.fitting(.form, windowWidth: 3000, windowHeight: 2000), SheetSize(width: 1120, height: 1200))
+        XCTAssertEqual(SheetSize.fitting(.document, windowWidth: 1909, windowHeight: 1195), SheetSize(width: 1374, height: 1076))
+        XCTAssertEqual(SheetSize.fitting(.document, windowWidth: 1169, windowHeight: 779), SheetSize(width: 842, height: 701))
+        XCTAssertEqual(SheetSize.fitting(.compact, windowWidth: 1662, windowHeight: 1117), SheetSize(width: 765, height: 715))
+        XCTAssertEqual(SheetSize.fitting(.document, windowWidth: 700, windowHeight: 500), SheetSize(width: 620, height: 452))
+        XCTAssertNil(SheetSize.fitting(.form, windowWidth: 0, windowHeight: 800))
+    }
+
     func testPhotosFillTheBubbleWidthTheTextGives() {
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 600), 300)
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 900, limit: 600), 600)
