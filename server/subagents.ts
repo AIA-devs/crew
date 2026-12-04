@@ -5,7 +5,7 @@ import { DEFAULT_MODEL, MODEL_SLUGS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import { clipLinked, ownerName } from "./protocol.ts";
+import { clipLinked, ownerName, quoteReserved } from "./protocol.ts";
 import { activityLine } from "./supervisor.ts";
 import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
 import { isTerminal, threadGone } from "./t3/types.ts";
@@ -573,7 +573,7 @@ export class Subagents {
     const text = (this.deps.t3.finalAssistantText(runId) ?? "").trim();
     const header = `[Linked thread ${sub.thread_id} «${sub.title}» · linked · last turn ended · ${sub.last_run_status}]`;
     const note = "(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)";
-    await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${clipLinked(text || "(no text)", sub.thread_id)}\n${note}`, "subagent-event", {
+    await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${clipLinked(quoteReserved(text) || "(no text)", sub.thread_id)}\n${note}`, "subagent-event", {
       payload: { subThreadId: sub.thread_id, runId, linked: true },
       summary: `linked thread ${sub.thread_id} «${sub.title}», last turn (${sub.last_run_status}): ${cut(text.replace(/\s+/g, " ") || "(no text)", 259)}`,
     });
