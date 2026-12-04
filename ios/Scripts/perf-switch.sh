@@ -310,19 +310,6 @@ scroll_launch() {
   for n in 1 2; do
     scroll_burst "$tag" down "$n" -2400 || return 0
   done
-  if [ "${tag: -1}" = 2 ]; then
-    local profile="$out/mac-$label-$tag-profile-sample.txt"
-    sample_pid "$(app_pid)" 10 "$profile" &
-    local sampler=$!
-    for _ in $(seq 1 60); do
-      grep -q "Sampling process" "$profile.log" 2>/dev/null && break
-      sleep 0.25
-    done
-    note "sampling started ($tag): $(head -1 "$profile.log" 2>/dev/null)"
-    sleep 1
-    scroll_burst "$tag" profile 1 2400
-    wait "$sampler"
-  fi
   screencapture -x "$out/mac-$label-$tag.png" || true
   loop_check "$tag"
 }

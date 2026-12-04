@@ -313,19 +313,7 @@ final class TextMeasure {
 }
 
 final class CrewLayoutManager: NSLayoutManager {
-    #if CREW_PERF
-    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
-        let started: CFTimeInterval = CACurrentMediaTime()
-        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
-        MainActor.assumeIsolated { SwitchProbe.shared.spend("tv-draw", since: started) }
-    }
-    #endif
-
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { MainActor.assumeIsolated { SwitchProbe.shared.spend("tv-background", since: started) } }
-        #endif
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage else { return }
         let characters: NSRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
@@ -348,7 +336,6 @@ final class CrewLayoutManager: NSLayoutManager {
 final class CrewTextView: UITextView {
     static weak var active: CrewTextView?
 
-    var key: String = ""
     var owner: String = ""
     var wraps: Bool = true {
         didSet {
@@ -383,10 +370,6 @@ final class CrewTextView: UITextView {
     }
 
     override func layoutSubviews() {
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend("tv-layout", since: started) }
-        #endif
         if bounds.width > 0 {
             let width: CGFloat = wraps ? bounds.width + TextMeasure.slack + 0.25 : CGFloat.greatestFiniteMagnitude
             if textContainer.size.width != width {
@@ -477,10 +460,7 @@ final class CrewTextHost: UIView {
         self.key = key
         self.text = text
         storage.setAttributedString(CrewTextHost.drawn(text))
-        if let textView {
-            textView.key = key
-            textView.attributedText = text
-        }
+        textView?.attributedText = text
         setNeedsDisplay()
     }
 
@@ -512,10 +492,6 @@ final class CrewTextHost: UIView {
 
     override func draw(_ rect: CGRect) {
         guard textView == nil else { return }
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend("host-draw", since: started) }
-        #endif
         let glyphs: NSRange = manager.glyphRange(forBoundingRect: rect, in: container)
         manager.drawBackground(forGlyphRange: glyphs, at: .zero)
         manager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
@@ -564,7 +540,6 @@ final class CrewTextHost: UIView {
         view.delegate = delegate
         view.owner = owner
         view.wraps = wraps
-        view.key = key
         view.attributedText = text
         view.frame = bounds
         addSubview(view)
@@ -588,10 +563,6 @@ struct SelectableText: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> CrewTextHost {
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend(wraps ? "host-make" : "host-make-code", since: started) }
-        #endif
         let host: CrewTextHost = CrewTextHost()
         host.delegate = context.coordinator
         apply(host, coordinator: context.coordinator)
@@ -599,18 +570,10 @@ struct SelectableText: UIViewRepresentable {
     }
 
     func updateUIView(_ host: CrewTextHost, context: Context) {
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend("host-update", since: started) }
-        #endif
         apply(host, coordinator: context.coordinator)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: CrewTextHost, context: Context) -> CGSize? {
-        #if CREW_PERF
-        let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend("tv-size", since: started) }
-        #endif
         var width: CGFloat? = nil
         if wraps, let proposed = proposal.width, proposed.isFinite {
             width = proposed

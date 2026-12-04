@@ -58,7 +58,7 @@ for (const label of labels) {
     const tag = name.slice(`mac-${label}-`.length, -".out.log".length);
     if (tag.startsWith("scroll")) {
       const variant = tag.startsWith("scrollplain") ? "SwiftUI Text (before)" : "selectable text views";
-      for (const probe of probes(join(dir, name), "scroll").slice(0, 7)) scrolls.push({ label, variant, ...probe, ...scrollStats(probe) });
+      for (const probe of probes(join(dir, name), "scroll")) scrolls.push({ label, variant, ...probe, ...scrollStats(probe) });
       continue;
     }
     const seen = new Set();
