@@ -14,13 +14,15 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (26) - 2026-12-04
+
 ### iPhone
 
 - Select Text in a message's menu shows the message formatted, without Markdown marks, so a copied part is clean text. Also on the Mac.
 
 ### Mac
 
-- Fixed: the text of messages can be selected with the mouse: drag across it, double-click a word, then ⌘C; Copy in the right-click menu copies the selected part.
+- Fixed: the text of messages can be selected with the mouse: drag across it, double-click a word, then ⌘C; Copy in the right-click menu copies the selected part. TestFlight shows it as Mac build 0.1.0 (27).
 
 ### Server and agents
 
