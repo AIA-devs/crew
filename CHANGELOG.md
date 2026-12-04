@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (25) - 2026-12-04
+## 0.1.0 (24) - 2026-12-04
 
 ### Web and iPhone
 
@@ -22,7 +22,7 @@ How to keep it:
 
 ### Mac
 
-- New agent in the sidebar header, the Look section and Archive agent on the agent page, as on the iPhone. TestFlight shows it as Mac build 0.1.0 (24).
+- New agent in the sidebar header, the Look section and Archive agent on the agent page, as on the iPhone. TestFlight shows it as Mac build 0.1.0 (25).
 
 ### Server and agents
 
