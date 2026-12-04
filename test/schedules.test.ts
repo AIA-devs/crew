@@ -228,7 +228,7 @@ describe("reminders", () => {
       assert.notEqual(fresh, alpha);
       const first = app.fake.userMessages(fresh)[0]!;
       assert.match(first, /\nNow handle this message in this same turn:\n\n\[Crew · reminder r1 · Tue 2026-12-01 11:01\]\nПосмотреть релиз\n/);
-      assert.match(first, /\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## What reached you/);
+      assert.match(first, /\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## Other super agents \(crew tell <id>\)\nbeta · Beta · [^\n]*\/projects\/beta\n## Your conversations with other super agents, last 3 days \(crew reply <id>\)\n\(none\)\n## What reached you/);
     } finally {
       await app.cleanup();
     }

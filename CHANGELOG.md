@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Super agents can write to each other: one that hits a fault in another agent's area tells that agent (`crew tell`), which fixes bugs in its own area without asking you and answers back (`crew reply`); you see every message as a short line in both chats.
+
 ## 0.1.0 (23) - 2026-12-04
 
 ### iPhone

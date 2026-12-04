@@ -6,11 +6,12 @@ import { errorText, UserError } from "./errors.ts";
 import { type Bystander, type ClientState, fresh, type Looker } from "./push/policy.ts";
 import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
 import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
+import type { Peers } from "./peers.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import type { StartResult, Subagents } from "./subagents.ts";
 import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
-import { escapeRegExp, ownerName } from "./protocol.ts";
+import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
@@ -31,6 +32,7 @@ export type ApiDeps = {
   clients(): ClientState[];
   sleep?: Sleep;
   schedules?: Scheduler;
+  peers?: Peers;
 };
 
 type Body = Record<string, unknown>;
@@ -47,19 +49,8 @@ const DIAG_DEFAULT = 40;
 const DIAG_MAX = 500;
 const DIAG_DETAIL = 300;
 
-function reserved(): RegExp {
-  return new RegExp(`^\\s*\\[?\\s*(${escapeRegExp(ownerName())}|crew|sub-agent|watchdog|linked thread)(?![\\p{L}\\p{N}_])`, "iu");
-}
-
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-}
-
-function quoteReserved(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => (/^\s*\[/.test(line) && reserved().test(line) ? `> ${line}` : line))
-    .join("\n");
 }
 
 export function readBody(req: IncomingMessage): Promise<Body> {
@@ -321,7 +312,20 @@ export class Api {
         return { text: "this context will be dropped after this turn; your next input starts a new one" };
       },
       status: (agentId) => this.status(agentId),
+      tell: (agentId, body) => {
+        const sent = this.peers().tell(agentId, str(body.agent), str(body.text), body.task ? str(body.task) : null);
+        return { text: sent.text, id: sent.id, to: sent.to };
+      },
+      reply: (agentId, body) => {
+        const sent = this.peers().reply(agentId, str(body.id), str(body.text), body.task ? str(body.task) : null);
+        return { text: sent.text, id: sent.id, to: sent.to };
+      },
     };
+  }
+
+  private peers(): Peers {
+    if (!this.deps.peers) throw new UserError("messages between super agents are not available", 503);
+    return this.deps.peers;
   }
 
   private scheduler(): Scheduler {
@@ -440,7 +444,7 @@ export class Api {
       if (!text) throw new UserError("text is required");
       if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
       const from = label(str(body.from)) || "external";
-      if (reserved().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+      if (reservedSender().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
       const re = label(str(body.re));
       const header = `[${from}${re ? ` · re ${re}` : ""}]`;
       const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });

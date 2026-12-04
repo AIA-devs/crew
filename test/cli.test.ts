@@ -44,7 +44,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -81,6 +81,25 @@ describe("crew CLI", () => {
     assert.equal(wrongToken.code, 1);
     const usage = await crew(["notify", "alpha"], { env });
     assert.match(usage.stderr, /usage: crew notify/);
+  });
+
+  test("crew tell and crew reply: the sender is the calling thread, the id comes back, mistakes give one-line errors", async () => {
+    const told = await crew(["tell", "Beta", "--task", "live-bug", "-"], { env, input: "Живой режим виснет.\n" });
+    assert.equal(told.code, 0, told.stderr);
+    assert.match(told.stdout, /^t(\d+) sent to Beta\. The answer comes back to you as a message headed \[Agent Beta · t\1\]: do not wait or check for it\.\n$/);
+    const id = /^(t\d+)/.exec(told.stdout)![1]!;
+    const row = app.store.peerConversation(Number(id.slice(1)))[0]!;
+    assert.deepEqual([row.from, row.to, row.text, row.task], ["alpha", "beta", "Живой режим виснет.", "live-bug"]);
+    const more = await crew(["reply", id, "Лог:", "/tmp/live.log"], { env });
+    assert.equal(more.code, 0, more.stderr);
+    assert.equal(more.stdout, `sent to Beta in ${id} (message 2 of at most 12)\n`);
+    assert.equal(app.store.peerConversation(Number(id.slice(1)))[1]!.text, "Лог: /tmp/live.log");
+    const unknown = await crew(["tell", "nobody", "привет"], { env });
+    assert.deepEqual([unknown.code, unknown.stderr], [1, 'crew: unknown agent "nobody"; the other super agents: beta (Beta)\n']);
+    const outside = await crew(["tell", "beta", "привет"], { env: { ...env, T3CODE_THREAD_ID: undefined } });
+    assert.equal(outside.code, 1);
+    assert.match((await crew(["tell", "beta"], { env })).stderr, /usage: crew tell <agent>/);
+    assert.match((await crew(["reply", id], { env })).stderr, /usage: crew reply <t-id>/);
   });
 
   test("crew diag prints the call and client diagnostics in Tbilisi time, oldest first, for one call or agent if asked", async () => {

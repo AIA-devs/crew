@@ -28,6 +28,12 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
+  crew tell <agent> [--task <slug>] <text>|-
+                                          a message to another super agent (its id or name), prints the
+                                          conversation id (t7); its answer comes back as an [Agent …] message
+  crew reply <t-id> [--task <slug>] <text>|-
+                                          answer in that conversation; at most 12 messages per conversation,
+                                          20 per hour from you
   crew agenda add [--task <slug>] <text>|-
                                           put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
@@ -240,6 +246,18 @@ async function main(argv: string[]): Promise<string> {
       const text = words.length === 0 ? await readStdin("job text") : await textArg(words, "job text");
       if (!text.trim()) throw new CliError('usage: crew bg [--model sonnet|haiku|opus|fable] "<what to do>" (or the text on stdin)');
       return call("bg", { text, ...(model ? { model } : {}) });
+    }
+    case "tell": {
+      const parsed = parse(rest, ["task"]);
+      const [agent, ...words] = parsed.positional;
+      if (!agent || words.length === 0) throw new CliError("usage: crew tell <agent> [--task <slug>] <text>|-");
+      return call("tell", { agent, task: flag(parsed, "task") ?? null, text: await textArg(words, "message") });
+    }
+    case "reply": {
+      const parsed = parse(rest, ["task"]);
+      const [id, ...words] = parsed.positional;
+      if (!id || words.length === 0) throw new CliError("usage: crew reply <t-id> [--task <slug>] <text>|-");
+      return call("reply", { id, task: flag(parsed, "task") ?? null, text: await textArg(words, "message") });
     }
     case "agenda":
       return agenda(rest);
