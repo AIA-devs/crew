@@ -764,7 +764,7 @@ function createAgent(frame: Frame, ws: WebSocket): void {
     broadcast({ t: "agent", agent });
     agentResult(ws, frame.nonce, { agentId: id });
     later(config.greetingAfterMs, () => {
-      if (agentById(id)) post(id, "agent", "text", { text: `Hi, I’m ${name}. I take care of: ${area}. First I need to know where to start.`, via: "text" });
+      if (agentById(id)) post(id, "agent", "text", { text: `Hi, I’m ${name}. I take care of: ${area.replace(/[.!?]+$/, "")}. First I need to know where to start.`, via: "text" });
     });
   });
 }

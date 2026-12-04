@@ -7894,6 +7894,7 @@ a.inbox-pr-title:hover {
   .look-form.is-phone {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 14px;
     padding: 14px;
   }

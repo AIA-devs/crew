@@ -130,6 +130,7 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
   const alive = useRef(true);
   const title = useId();
   const folderId = useId();
+  const nameId = useId();
   const errorId = useId();
   const slug = agentSlug(name);
   const folded = foldName(name);
@@ -209,10 +210,13 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
         <div className="na-scroll">
           <LookStage look={look} size={narrow ? 136 : 128} disabled={pending} onShuffle={() => setLook((l) => shuffledLook(l))} />
           <div className="na-fields">
-            <label className="pf-field">
-              <span className="pf-field-label">Name</span>
+            <div className="pf-field">
+              <label className="pf-field-label" htmlFor={nameId}>
+                Name
+              </label>
               <input
                 ref={nameField}
+                id={nameId}
                 type="text"
                 className="pf-field-input"
                 value={name}
@@ -231,7 +235,7 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
               <span className={cls("na-folder", name.trim() === "" && "is-example", name.trim() !== "" && !slug && "is-warn")} id={folderId}>
                 {folderLine}
               </span>
-            </label>
+            </div>
             <div className="na-look" role="group" aria-label="Look">
               <span className="pf-field-label">Look</span>
               <LookPicker look={look} disabled={pending} onChange={setLook} />
