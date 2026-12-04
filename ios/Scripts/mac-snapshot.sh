@@ -246,6 +246,103 @@ keys() {
   quit_app
 }
 
+file_link() {
+  local result
+  result="$(run_tool clickat "$(app_pid)" "$1" 30)"
+  note "open $1: $result"
+  [[ "$result" == clicked* ]]
+}
+
+drag_divider() {
+  local tag="$1" mode="$2" at x y
+  at="$(run_tool center "$(app_pid)" "Resize the file pane")"
+  note "divider: $at"
+  read -r x y <<< "$at"
+  [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null || return 1
+  run_tool pointer move "$x" "$y" > /dev/null
+  sleep 0.3
+  run_tool pointer down "$x" "$y" > /dev/null
+  for step in 20 40 60 80 100 120 140; do
+    run_tool pointer drag "$((x - step))" "$y" > /dev/null
+    sleep 0.05
+  done
+  sleep 0.5
+  shot "$tag-file-dragging-$mode"
+  run_tool pointer up "$((x - 140))" "$y" > /dev/null
+  sleep 1.5
+  shot "$tag-file-resized-$mode"
+}
+
+files() {
+  local mode="$1" tag="$2" w="$3" h="$4" full="${5:-}" agent="${agents[1]:-}" plan="$HOME/crew-snapshot/release-plan.md"
+  [ -n "$agent" ] || return 0
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  shot "$tag-file-chat-$mode"
+  if file_link "~/crew-snapshot/release-plan.md"; then
+    sleep 2
+    shot "$tag-file-md-$mode"
+  fi
+  if [ -n "$full" ]; then
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-file-md.txt"
+    if press "Edit Markdown"; then
+      sleep 1.5
+      shot "$tag-file-edit-$mode"
+      note "editor: $(run_tool click "$(app_pid)" "Markdown text")"
+      sleep 0.5
+      note "$(run_tool key down command)"
+      note "$(run_tool key return)"
+      note "$(run_tool type "Проверено на Mac.")"
+      sleep 1
+      shot "$tag-file-typed-$mode"
+      note "$(run_tool key s command)"
+      sleep 2
+      shot "$tag-file-saved-$mode"
+      note "saved file ends with: $(tail -c 80 "$plan" | tr '\n' ' ')"
+      press "Preview Markdown" && sleep 1.5 && shot "$tag-file-preview-$mode"
+    fi
+    drag_divider "$tag" "$mode" || note "divider drag skipped"
+    if file_link "~/crew-snapshot/build-report.pdf"; then
+      sleep 3
+      shot "$tag-file-pdf-$mode"
+    fi
+    if file_link "~/crew-snapshot/server.log"; then
+      sleep 2
+      shot "$tag-file-text-$mode"
+    fi
+    if press "Show the agent page"; then
+      sleep 2
+      shot "$tag-file-agent-page-$mode"
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-file-agent-page.txt"
+      press "Hide the agent page" || true
+      sleep 1.5
+    fi
+    press "Back to the previous file" && sleep 1.5 && shot "$tag-file-back-$mode"
+    press "Close the file" && sleep 1.5 && shot "$tag-file-closed-$mode"
+    note "chats menu: $(run_tool menu "$(app_pid)" Chats | tr '\n' ';')"
+    note "file menu: $(run_tool menu "$(app_pid)" File | tr '\n' ';')"
+    note "$(run_tool key 2 command)"
+    sleep 2.5
+    shot "$tag-cmd-2-$mode"
+    note "$(run_tool key 1 command)"
+    sleep 2.5
+    shot "$tag-cmd-1-$mode"
+    note "chats menu after: $(run_tool menu "$(app_pid)" Chats | tr '\n' ';')"
+    note "$(run_tool key r command)"
+    sleep 2.5
+    shot "$tag-record-$mode"
+    note "other windows: $(others)"
+    limit 10 osascript -e "tell application id \"$bundle_id\" to activate" > /dev/null 2>&1 || true
+    sleep 0.5
+    note "$(run_tool key escape)"
+    sleep 1.5
+    shot "$tag-record-escape-$mode"
+  fi
+  quit_app
+}
+
 note "app: $app"
 note "socket: $socket"
 {
@@ -283,6 +380,10 @@ call light 08-default "$width" "$height"
 call light 09-narrow 900 600
 keys dark 10-wide 1470 920
 keys light 11-default "$width" "$height"
+files dark 12-wide 1470 920 full
+files light 13-narrow 900 600 full
+files light 14-wide 1470 920
+files dark 15-narrow 900 600
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true

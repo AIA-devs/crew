@@ -72,6 +72,10 @@ export const SERVER_FILE_ERRORS = {
   missing: "There is no such file on the server.",
   folder: "This is a folder, not a file.",
   unreadable: "Crew can’t read this file.",
+  readonly: "Crew edits only Markdown files of at most 1 MB.",
+  changed: "The file changed on the server after you opened it.",
+  tooLarge: "Crew saves Markdown files of at most 1 MB.",
+  unwritable: "Crew can’t write this file.",
 } as const;
 
 export const TRANSCRIPT_ERRORS = {

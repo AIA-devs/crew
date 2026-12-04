@@ -10,6 +10,8 @@ enum MacAction: Equatable {
     case settings
     case find
     case attach
+    case record
+    case save
 }
 
 struct MacRequest: Equatable {
@@ -52,6 +54,8 @@ final class MacRouter {
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
     var kept: [String] = []
+    let files: ServerFileStack = ServerFileStack()
+    private(set) var filesShown: Bool = false
     private(set) var request: MacRequest? = nil
     @ObservationIgnored private var serial: Int = 0
 
@@ -107,8 +111,37 @@ final class MacRouter {
         followPage()
     }
 
+    func openFile(_ target: ServerFileTarget) {
+        files.open(target)
+        if !filesShown {
+            filesShown = true
+            followPage()
+        }
+        guard showInfo else { return }
+        withAnimation(MacRouter.pageAnimation) {
+            showInfo = false
+        } completion: { [weak self] in
+            guard let self, self.pageSettled != self.showInfo else { return }
+            self.pageSettled = self.showInfo
+        }
+    }
+
+    func closeFiles() {
+        files.leave(.close) { [weak self] in
+            guard let self else { return }
+            self.files.clear()
+            self.filesShown = false
+            self.followPage()
+        }
+    }
+
+    func selectChat(at index: Int) {
+        guard chats.indices.contains(index) else { return }
+        perform(.select(.chat(chats[index].id)))
+    }
+
     private func followPage() {
-        let next: CGFloat = MacRouter.inlinePage && showInfo && selection?.chatId != nil ? MacWidth.page : 0
+        let next: CGFloat = MacRouter.inlinePage && showInfo && selection?.chatId != nil && !filesShown ? MacWidth.page : 0
         if trail != next {
             trail = next
         }
@@ -160,11 +193,13 @@ struct MacSplitView: View {
                     chatColumn
                 }
             } else {
-                chatColumn
-                    .inspector(isPresented: info) {
-                        inspector
-                            .inspectorColumnWidth(min: 280, ideal: MacChrome.page, max: 440)
-                    }
+                MacFileSplit {
+                    chatColumn
+                }
+                .inspector(isPresented: info) {
+                    inspector
+                        .inspectorColumnWidth(min: 280, ideal: MacChrome.page, max: 440)
+                }
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -288,7 +323,7 @@ struct MacSplitView: View {
             if columns == .detailOnly {
                 columns = .all
             }
-        case .attach:
+        case .attach, .record, .save:
             break
         }
     }
@@ -317,7 +352,9 @@ struct MacPagePane<Chat: View>: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            chat
+            MacFileSplit {
+                chat
+            }
             MacPageColumn(agentId: agentId)
         }
     }

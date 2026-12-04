@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import WebSocket from "ws";
@@ -222,6 +223,114 @@ async function question(agentId, input) {
   return questionId;
 }
 
+function pdf(pages) {
+  const objects = [];
+  const add = (body) => objects.push(body);
+  const catalog = add("");
+  const tree = add("");
+  const bold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+  const regular = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const kids = [];
+  for (const page of pages) {
+    const stream = page.join("\n");
+    const contents = add(`<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${bold} 0 R /F2 ${regular} 0 R >> >> /Contents ${contents} 0 R >>`));
+  }
+  objects[catalog - 1] = `<< /Type /Catalog /Pages ${tree} 0 R >>`;
+  objects[tree - 1] = `<< /Type /Pages /Kids [${kids.map((kid) => `${kid} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+  let body = "%PDF-1.4\n";
+  const offsets = [];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(body, "latin1"));
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(body, "latin1");
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, "latin1");
+}
+
+const pdfText = (x, y, size, font, lines) => [`BT 0.09 0.09 0.11 rg /${font} ${size} Tf ${Math.round(size * 1.45)} TL ${x} ${y} Td`, ...lines.map((line) => `(${line.replace(/[\\()]/g, "\\$&")}) Tj T*`), "ET"];
+
+const buildReport = () =>
+  pdf([
+    [
+      ...pdfText(56, 780, 24, "F1", ["Crew build report"]),
+      ...pdfText(56, 748, 12, "F2", ["iPhone 0.1.0 (22) and Mac 0.1.0 (21), Xcode Cloud, December 4"]),
+      "0.36 0.36 0.84 rg 56 690 483 3 re f",
+      ...pdfText(56, 650, 15, "F1", ["Summary"]),
+      ...pdfText(56, 622, 12, "F2", [
+        "Both builds passed on the first try after the signing profile was renewed.",
+        "Unit tests: 431 passed, 0 failed. UI snapshots: 96 taken, all reviewed.",
+        "The Mac app opens server files in a pane beside the chat.",
+        "Markdown files can be edited and saved back to the server.",
+      ]),
+      ...pdfText(56, 520, 15, "F1", ["Timings"]),
+      "0.85 0.85 0.82 rg 56 330 483 160 re f",
+      "0.36 0.36 0.84 rg 76 352 60 120 re f 166 352 60 96 re f 256 352 60 132 re f 346 352 60 72 re f 436 352 60 104 re f",
+      ...["Resolve", "Compile", "Link", "Sign", "Upload"].flatMap((label, n) => pdfText(78 + n * 90, 334, 10, "F2", [label])),
+    ],
+    [
+      ...pdfText(56, 780, 18, "F1", ["Page 2: what changed"]),
+      ...pdfText(56, 740, 12, "F2", Array.from({ length: 24 }, (_, n) => `${n + 1}. Change ${n + 1}: checked on the iPhone and on the Mac, no regressions found.`)),
+    ],
+  ]);
+
+const releasePlan = [
+  "# План релиза 0.1.0 (22)",
+  "",
+  "Что входит в сборку и как проверяем перед TestFlight.",
+  "",
+  "## Что сделано",
+  "",
+  "- Файлы открываются **сбоку от чата** на Mac",
+  "- Markdown можно править: *Preview* и *Edit*",
+  "- PDF и текст смотрятся прямо в Crew",
+  "",
+  "## Проверка",
+  "",
+  "1. Собрать iPhone и Mac",
+  "2. Прогнать `swift test`",
+  "3. Отправить в TestFlight",
+  "",
+  "| Платформа | Сборка | Статус |",
+  "|---|---|---|",
+  "| iPhone | 0.1.0 (22) | готово |",
+  "| Mac | 0.1.0 (21) | проверка |",
+  "",
+  "```swift",
+  "let pane = FilePaneWidth.pane(stored: 0, detail: 1580)",
+  "split.show(file, beside: chat, width: pane)",
+  "```",
+  "",
+  "Лог сервера: [server.log](server.log)",
+  "",
+].join("\n");
+
+const serverLog = Array.from({ length: 90 }, (_, n) => {
+  const second = String(n % 60).padStart(2, "0");
+  const minute = String(Math.floor(n / 60)).padStart(2, "0");
+  const lines = [
+    "INFO  crew: socket open (web, 1 client)",
+    "INFO  t3: turn started for claude-workers",
+    "DEBUG files: GET /api/fs ~/crew-snapshot/release-plan.md 200 1.8 KB",
+    "INFO  push: held back, the Mac app is in front",
+    "WARN  t3: narration slow (412 ms), retrying once",
+    "INFO  files: PUT /api/fs ~/crew-snapshot/release-plan.md 200 saved",
+  ];
+  return `2026-12-04 14:${minute}:${second}  ${lines[n % lines.length]}`;
+}).join("\n") + "\n";
+
+function writeSnapshotFiles() {
+  const folder = join(homedir(), "crew-snapshot");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "release-plan.md"), releasePlan);
+  writeFileSync(join(folder, "build-report.pdf"), buildReport());
+  writeFileSync(join(folder, "server.log"), serverLog);
+  return "~/crew-snapshot";
+}
+
 const reportCode = [
   "**Успеваем к пятнице.** Что сделано:",
   "",
@@ -358,6 +467,11 @@ const scenarios = [
     await agentSays(agentId, macReport);
     await andreiText(agentId, "Ок, а адрес сервера он проверяет?");
     await agentSays(agentId, swiftCode);
+    const files = writeSnapshotFiles();
+    await agentSays(agentId, "План релиза, отчёт о сборке и лог сервера:");
+    await agentSays(agentId, `${files}/release-plan.md`);
+    await agentSays(agentId, `${files}/build-report.pdf`);
+    await agentSays(agentId, `${files}/server.log`);
     await dev("subagent", { agentId, title: "Mac Catalyst", activity: "Собирает приложение для Mac", status: "running" });
     await dev("narrate", { agentId, text: "Читаю ios/project.yml и проверяю подпись" });
     return {};

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct ServerFileTarget: Hashable, Sendable {
     public var path: String
@@ -206,6 +209,27 @@ public enum ServerFileEndpoint {
         let suffix = download ? "&download=1" : ""
         return URL(string: "\(base.absoluteString)/api/fs/raw?path=\(FileEndpoint.encodeComponent(path))\(suffix)")
     }
+
+    public static func save(socket: URL, path: String, text: String, version: String) -> URLRequest? {
+        guard let url = view(socket: socket, path: path) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 30
+        request.httpBody = try? JSONEncoder().encode(ServerFileSave(text: text, version: version))
+        return request
+    }
+}
+
+public struct ServerFileSave: Hashable, Sendable, Codable {
+    public var text: String
+    public var version: String
+
+    public init(text: String, version: String) {
+        self.text = text
+        self.version = version
+    }
 }
 
 public enum ServerFileKind: String, Hashable, Sendable, Decodable {
@@ -230,6 +254,10 @@ public enum ServerFileRefusalReason: String, Hashable, Sendable, Decodable {
     case missing
     case folder
     case unreadable
+    case readonly
+    case changed
+    case tooLarge
+    case unwritable
     case unknown
 
     public init(from decoder: Decoder) throws {
@@ -251,8 +279,10 @@ public struct ServerFile: Hashable, Sendable, Decodable {
     public var truncated: Bool
     public var width: Int?
     public var height: Int?
+    public var editable: Bool
+    public var version: String?
 
-    public init(path: String, display: String? = nil, name: String? = nil, size: Int = 0, modifiedAt: String? = nil, kind: ServerFileKind, mime: String = "application/octet-stream", raw: String = "", text: String? = nil, truncated: Bool = false, width: Int? = nil, height: Int? = nil) {
+    public init(path: String, display: String? = nil, name: String? = nil, size: Int = 0, modifiedAt: String? = nil, kind: ServerFileKind, mime: String = "application/octet-stream", raw: String = "", text: String? = nil, truncated: Bool = false, width: Int? = nil, height: Int? = nil, editable: Bool = false, version: String? = nil) {
         self.path = path
         self.display = display ?? path
         self.name = name ?? ServerFile.lastPart(path)
@@ -265,10 +295,12 @@ public struct ServerFile: Hashable, Sendable, Decodable {
         self.truncated = truncated
         self.width = width
         self.height = height
+        self.editable = editable
+        self.version = version
     }
 
     private enum Keys: String, CodingKey {
-        case path, display, name, size, modifiedAt, kind, mime, raw, text, truncated, width, height
+        case path, display, name, size, modifiedAt, kind, mime, raw, text, truncated, width, height, editable, version
     }
 
     public init(from decoder: Decoder) throws {
@@ -294,8 +326,14 @@ public struct ServerFile: Hashable, Sendable, Decodable {
             text: try? c.decodeIfPresent(String.self, forKey: .text),
             truncated: (try? c.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false,
             width: try? c.decodeIfPresent(Int.self, forKey: .width),
-            height: try? c.decodeIfPresent(Int.self, forKey: .height)
+            height: try? c.decodeIfPresent(Int.self, forKey: .height),
+            editable: (try? c.decodeIfPresent(Bool.self, forKey: .editable)) ?? false,
+            version: try? c.decodeIfPresent(String.self, forKey: .version)
         )
+    }
+
+    public var isPDF: Bool {
+        kind == .file && mime.lowercased() == "application/pdf"
     }
 
     public var folder: String {
@@ -314,16 +352,18 @@ public struct ServerFileRefusal: Hashable, Sendable, Decodable {
     public var error: String
     public var path: String?
     public var display: String?
+    public var version: String?
 
-    public init(reason: ServerFileRefusalReason, error: String, path: String? = nil, display: String? = nil) {
+    public init(reason: ServerFileRefusalReason, error: String, path: String? = nil, display: String? = nil, version: String? = nil) {
         self.reason = reason
         self.error = error
         self.path = path
         self.display = display
+        self.version = version
     }
 
     private enum Keys: String, CodingKey {
-        case reason, error, path, display
+        case reason, error, path, display, version
     }
 
     public init(from decoder: Decoder) throws {
@@ -332,7 +372,8 @@ public struct ServerFileRefusal: Hashable, Sendable, Decodable {
             reason: (try? c.decodeIfPresent(ServerFileRefusalReason.self, forKey: .reason)) ?? .unknown,
             error: (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ServerFileText.couldNotOpen,
             path: try? c.decodeIfPresent(String.self, forKey: .path),
-            display: try? c.decodeIfPresent(String.self, forKey: .display)
+            display: try? c.decodeIfPresent(String.self, forKey: .display),
+            version: try? c.decodeIfPresent(String.self, forKey: .version)
         )
     }
 }
@@ -359,8 +400,30 @@ public enum ServerFileResponse: Hashable, Sendable, Decodable {
     }
 }
 
+public enum ServerFileSaveResult: Hashable, Sendable {
+    case saved(ServerFile)
+    case changed(message: String, version: String?)
+    case refused(String)
+
+    public static func of(_ data: Data) -> ServerFileSaveResult {
+        switch ServerFileResponse.decode(data) {
+        case .file(let file):
+            return .saved(file)
+        case .refused(let refusal):
+            if refusal.reason == .changed {
+                return .changed(message: refusal.error, version: refusal.version)
+            }
+            return .refused(refusal.error)
+        case nil:
+            return .refused(ServerFileText.notUnderstood)
+        }
+    }
+}
+
 public enum ServerFileText {
     public static let couldNotOpen = "Crew couldn’t open this file."
+    public static let notUnderstood = "The server’s answer wasn’t understood. Your changes are kept; try again."
+    public static let unreachable = "Crew couldn’t reach the server. Your changes are kept; try again."
     public static let lineLimit = 2000
 
     public static func truncatedNote(size: Int) -> String {

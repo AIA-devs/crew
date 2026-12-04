@@ -40,14 +40,25 @@ struct MacBubbleCapReader: ViewModifier {
     nonisolated(unsafe) static var lastWidth: CGFloat = 0
 
     @State private var width: CGFloat = MacBubbleCapReader.lastWidth
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
+
+    private var beside: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        return router?.filesShown == true ? 0 : MacWidth.page
+        #else
+        return MacWidth.page
+        #endif
+    }
 
     func body(content: Content) -> some View {
         let chat: Double = Double(width)
-        let page: Double = Double(MacWidth.page)
+        let page: Double = Double(beside)
         content
             .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: chat, gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset), beside: page).map { CGFloat($0) })
             .environment(\.macCardCap, BubbleWidth.card(chatWidth: chat, sideInset: Double(Metrics.cardSideInset), beside: page).map { CGFloat($0) })
-            .environment(\.macBeside, width > 0 ? max(width - MacWidth.page, 0) : nil)
+            .environment(\.macBeside, width > 0 ? max(width - CGFloat(page), 0) : nil)
             .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
                 proxy.size.width
             } action: { (value: CGFloat) in
@@ -131,7 +142,7 @@ struct MacTrailIndicators: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.trailing, follows && router?.pageSettled == true ? MacWidth.page : 0, for: .scrollIndicators)
+            .contentMargins(.trailing, follows && router?.pageSettled == true && router?.filesShown != true ? MacWidth.page : 0, for: .scrollIndicators)
     }
 }
 #endif

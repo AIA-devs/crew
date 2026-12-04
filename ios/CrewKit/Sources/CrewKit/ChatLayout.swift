@@ -118,6 +118,22 @@ public enum BubbleWidth {
     }
 }
 
+public enum FilePaneWidth {
+    public static let paneFloor: Double = 360
+    public static let chatFloor: Double = 360
+    public static let chatMinimum: Double = 300
+
+    public static func pane(stored: Double, detail: Double) -> Double {
+        let wanted: Double = stored > 0 ? stored : (detail / 2).rounded()
+        guard detail > 0 else { return max(wanted, paneFloor) }
+        let upper: Double = detail - chatFloor
+        if upper >= paneFloor {
+            return min(max(wanted, paneFloor), upper)
+        }
+        return max(0, min(paneFloor, detail - chatMinimum))
+    }
+}
+
 public struct PhotoFrame: Hashable, Sendable {
     public var x: Double
     public var y: Double

@@ -14,6 +14,19 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- A server file opens full screen; PDFs show right in the app, and a Markdown file can be edited and saved back to the server: Preview and Edit switch with a button, and Crew asks before it drops unsaved changes or overwrites a file that changed meanwhile. Also on the Mac.
+
+### Mac
+
+- A file from the chat opens in a pane beside the chat instead of a small sheet in the middle; it stays while you switch chats, the divider between them drags, and ⌘S saves an edited Markdown file.
+- ⌘R starts a voice message (⌘R again sends it, Esc cancels); ⌘1…⌘9 open the first nine chats of the list.
+
+### Server and agents
+
+- Markdown files can be saved from the iPhone and Mac apps: only Markdown files of at most 1 MB that Crew may open, and never over a version changed on the server meanwhile.
+
 ## 0.1.0 (21) - 2026-12-04
 
 ### Mac

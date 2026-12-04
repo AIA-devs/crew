@@ -111,6 +111,34 @@ func pressKey(_ code: CGKeyCode, flags: CGEventFlags) {
     }
 }
 
+func pointer(_ type: CGEventType, _ point: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+
+let keyCodes: [String: CGKeyCode] = [
+    "return": 36, "escape": 53, "tab": 48, "space": 49, "delete": 51,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+    "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+    "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
+]
+
+func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
+    guard let bar = attribute(app, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return ["no menu bar"] }
+    guard let item = children(bar).first(where: { text($0, kAXTitleAttribute) == title }) else { return ["no menu \(title)"] }
+    var lines: [String] = []
+    for menu in children(item) {
+        for entry in children(menu) {
+            let name = text(entry, kAXTitleAttribute)
+            let enabled = (attribute(entry, kAXEnabledAttribute) as? Bool) ?? false
+            let key = text(entry, "AXMenuItemCmdChar")
+            let modifiers = text(entry, "AXMenuItemCmdModifiers")
+            lines.append("\(name.isEmpty ? "-" : name) | \(enabled ? "enabled" : "disabled") | \(key) \(modifiers)")
+        }
+    }
+    return lines
+}
+
 func find(_ app: AXUIElement, _ needle: String) -> AXUIElement? {
     var found: AXUIElement?
     var budget = 4000
@@ -232,13 +260,51 @@ case "type":
     print("typed \(arguments[1].count) characters")
 
 case "key":
-    guard arguments.count >= 2 else { fail("usage: key return|escape|i [shift|option|command]") }
-    let codes: [String: CGKeyCode] = ["return": 36, "escape": 53, "i": 34]
-    guard let code = codes[arguments[1]] else { fail("unknown key \(arguments[1])") }
-    let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "option": .maskAlternate, "command": .maskCommand]
-    let flags: CGEventFlags = arguments.count >= 3 ? (modifiers[arguments[2]] ?? []) : []
+    guard arguments.count >= 2 else { fail("usage: key <key> [shift|option|command|control, joined with +]") }
+    guard let code = keyCodes[arguments[1]] else { fail("unknown key \(arguments[1])") }
+    let modifiers: [String: CGEventFlags] = ["shift": .maskShift, "option": .maskAlternate, "command": .maskCommand, "control": .maskControl]
+    var flags: CGEventFlags = []
+    if arguments.count >= 3 {
+        for name in arguments[2].split(separator: "+") {
+            guard let flag = modifiers[String(name)] else { fail("unknown modifier \(name)") }
+            flags.insert(flag)
+        }
+    }
     pressKey(code, flags: flags)
     print("key \(arguments.dropFirst().joined(separator: " "))")
+
+case "clickat":
+    guard arguments.count >= 4, let dx = Double(arguments[3]) else { fail("usage: clickat <pid> <label prefix> <dx from the left edge>") }
+    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+        print("not found: \(arguments[2])")
+        exit(2)
+    }
+    let point = CGPoint(x: rect.minX + dx, y: rect.midY)
+    pointer(.mouseMoved, point)
+    usleep(150_000)
+    click(point)
+    print("clicked \(text(target, kAXRoleAttribute)) at \(Int(point.x)),\(Int(point.y)) in [\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height))]")
+
+case "center":
+    guard arguments.count >= 3 else { fail("usage: center <pid> <label prefix>") }
+    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+        print("not found: \(arguments[2])")
+        exit(2)
+    }
+    print("\(Int(rect.midX.rounded())) \(Int(rect.midY.rounded()))")
+
+case "pointer":
+    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { fail("usage: pointer move|down|drag|up <x> <y>") }
+    let types: [String: CGEventType] = ["move": .mouseMoved, "down": .leftMouseDown, "drag": .leftMouseDragged, "up": .leftMouseUp]
+    guard let type = types[arguments[1]] else { fail("unknown pointer event \(arguments[1])") }
+    pointer(type, CGPoint(x: x, y: y))
+    print("pointer \(arguments[1]) \(Int(x)),\(Int(y))")
+
+case "menu":
+    guard arguments.count >= 3 else { fail("usage: menu <pid> <menu title>") }
+    for line in menuItems(application(pid(arguments[1])), arguments[2]) {
+        print(line)
+    }
 
 case "place":
     guard arguments.count >= 6 else { fail("usage: place <pid> <x> <y> <width> <height>") }
@@ -281,5 +347,5 @@ case "clickin":
     print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|offsets|clickin|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|center|pointer|menu|offsets|clickin|type|key")
 }
