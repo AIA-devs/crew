@@ -14,9 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (28) - 2026-12-04
+
 ### Mac
 
-- Fixed: "Other answer…" on a question card, in a chat or in Waiting for you, crashed the app; it opens the answer sheet again.
+- Fixed: "Other answer…" on a question card, in a chat or in Waiting for you, crashed the app; it opens the answer sheet again. TestFlight shows it as Mac build 0.1.0 (29).
 
 ## 0.1.0 (26) - 2026-12-04
 
