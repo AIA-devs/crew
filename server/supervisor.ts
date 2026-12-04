@@ -10,7 +10,7 @@ import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
-import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, silence, splitHangup } from "./protocol.ts";
+import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -746,7 +746,7 @@ export class Supervisor {
     const watch = readWatch(sub);
     if (run.status === "completed" || run.status === "failed") {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
-      const text = sub.linked ? clipLinked(final, threadId) : final;
+      const text = sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final);
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,

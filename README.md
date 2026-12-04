@@ -80,7 +80,7 @@ One entry per super agent:
 - `id`: lowercase letters, digits and dashes; never change it once the agent has a chat.
 - `name`: shown in the apps.
 - `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
-- `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew.
+- `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew. Its first paragraph after the heading is what your other agents read about this area when they decide whose fault something is (`crew tell`), so say there what the agent owns.
 - `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder. When a sub-agent is closed (`crew sub done` or `stop`), Crew removes its worktree if it is clean and merged into its base branch, and keeps it otherwise.
 - Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder) and `linkLaunched` (follow threads other threads launch in that project). See `docs/ARCHITECTURE.md`, section 3.
 
@@ -90,7 +90,7 @@ Crew reads the file only at start: restart Crew after a change. Without the file
 
 You do not have to edit the file for every new agent. "New agent" in the web page, the iPhone app and the Mac app asks for a name, a look (the bird: body, colour, crest), what the agent does and, optionally, its character. Crew then makes `CREW_PROJECTS_DIR/<id>` a new git repository with a README and one commit (as `CREW_GIT_AUTHOR`, else your git identity, else your owner name), adds it to T3 as a project, sets the agent up without a restart and lets it greet you in its chat. Such an agent lives in `CREW_HOME/agents/<id>/` (`agent.json`, its area text in `area.md`, next to its rules and memory), not in the agents file, so back up `CREW_HOME`.
 
-An agent of either kind can get another look from its page, and "Archive agent" there takes it out of the apps without deleting anything: its chat, memory, project folder and T3 project stay, and "New agent" → Archived brings it back. A `"look": "<body>-<colour>-<crest>"` entry in the agents file (for example `"round-teal-gear"`) gives an agent from the file a bird too; without one the apps show its initials. The bodies, colours and crests are listed in `docs/ARCHITECTURE.md`, section 20.1.
+An agent of either kind can get another look from its page, and "Archive agent" there takes it out of the apps without deleting anything: its chat, memory, project folder and T3 project stay, and "New agent" → Archived brings it back. A `"look": "<body>-<colour>-<crest>"` entry in the agents file (for example `"round-teal-gear"`) gives an agent from the file a bird too; without one the apps show its initials. The bodies, colours and crests are listed in `docs/ARCHITECTURE.md`, section 21.1.
 
 `profiles/andrei/` in this repository is a complete real example: six agents and their area files.
 

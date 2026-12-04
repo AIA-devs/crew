@@ -34,6 +34,7 @@ export const CALL_PREP_MAX_MS = 120_000;
 export const CALL_PREP_POLL_MS = 250;
 export const CHAT_EFFORT = "medium";
 export const SINCE_CHARS = 260;
+export const AREA_CHARS = 240;
 export const TAIL_CHARS = 700;
 export const INDEX_MAX_LINES = 60;
 export const INDEX_MAX_CHARS = 5000;
@@ -77,6 +78,7 @@ export type SendSource =
   | "subagent-event"
   | "watchdog"
   | "external"
+  | "peer"
   | "prepare"
   | "checkpoint"
   | "keepalive"
@@ -91,7 +93,7 @@ export type SendResult = { ok: true; runId: string | null; queued: boolean; merg
 
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
-const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "created", "other"]);
+const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "peer", "profile", "schedule", "schedule-removed", "created", "other"]);
 const NO_CONTEXT: ReadonlySet<string> = new Set(["profile", "schedule-removed"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
@@ -230,6 +232,7 @@ export type AgentsDeps = {
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
   scheduleLines?(agentId: string): string[];
+  peerLines?(agentId: string): { agents: string[]; conversations: string[] };
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
@@ -386,6 +389,21 @@ export class Agents {
 
   provider(): string {
     return this.deps.cfg.provider || "claudeAgent";
+  }
+
+  areaSummary(agentId: string): string {
+    const agent = this.config(agentId);
+    let text = "";
+    try {
+      text = readFileSync(agent.identity, "utf8");
+    } catch {
+      return "";
+    }
+    const paragraph = this.fill(agent, text)
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .find((part) => part !== "" && !part.startsWith("#"));
+    return paragraph ? cut(paragraph, AREA_CHARS) : "";
   }
 
   private ruleSources(agent: AgentConfig): { shared: string; identity: string } {
@@ -632,7 +650,7 @@ export class Agents {
     for (let index = start; index < items.length && EVENT_SOURCES.has(items[index]!.source); index += 1) batch.push(items[index]!);
     if (batch.length === 1) return { items: batch, text: first.text, source: first.source, callId: null, payload: first.payload };
     const sources = new Set(batch.map((item) => item.source));
-    const source = sources.size === 1 ? first.source : sources.has("subagent-event") ? "subagent-event" : sources.has("external") ? "external" : sources.has("schedule") ? "schedule" : "watchdog";
+    const source = sources.size === 1 ? first.source : sources.has("subagent-event") ? "subagent-event" : sources.has("external") ? "external" : sources.has("peer") ? "peer" : sources.has("schedule") ? "schedule" : "watchdog";
     return { items: batch, text: batch.map((item) => item.text).join("\n\n"), source, callId: null, payload: { batch: batch.map((item) => item.id) } };
   }
 
@@ -906,6 +924,7 @@ export class Agents {
     const since = this.sinceAndrei(agentId, queuedIds);
     const agenda = store.agenda(agentId).map(agendaLine);
     const schedules = this.deps.scheduleLines?.(agentId) ?? [];
+    const peers = this.deps.peerLines?.(agentId) ?? { agents: [], conversations: [] };
     const sleep = this.deps.sleep?.() ?? null;
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const chat = store
@@ -943,6 +962,9 @@ export class Agents {
       agenda.length > 0 ? agenda.join("\n") : "(empty)",
       "## Your reminders and watchers in Crew (crew later, crew watch)",
       schedules.length > 0 ? schedules.join("\n") : "(none)",
+      ...(peers.agents.length > 0
+        ? ["## Other super agents (crew tell <id>)", peers.agents.join("\n"), "## Your conversations with other super agents, last 3 days (crew reply <id>)", peers.conversations.length > 0 ? peers.conversations.join("\n") : "(none)"]
+        : []),
       `## What reached you since ${ownerName()}'s last message`,
       since.length > 0 ? since.join("\n") : "(nothing)",
       `## The last messages of your chat with ${ownerName()}`,

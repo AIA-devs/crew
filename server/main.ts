@@ -22,6 +22,7 @@ import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { type GitRun, Roster } from "./roster.ts";
 import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
+import { Peers } from "./peers.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
@@ -85,6 +86,7 @@ export type App = {
   serverFiles: FilePolicy | null;
   schedules: Scheduler;
   roster: Roster;
+  peers: Peers;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -217,6 +219,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
   let schedules: Scheduler | null = null;
+  let peers: Peers | null = null;
   const voices = overrides.voices ?? catalogue(cfg, store);
   const speechRateNow = () => validSpeechRate(store.setting("speechRate")) ?? cfg.speechRate;
   const setSpeechRate = (value: unknown) => {
@@ -253,12 +256,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
+    peerLines: (agentId) => peers?.lines(agentId) ?? { agents: [], conversations: [] },
     sleep: () => sleep.state(),
     voices,
     random: overrides.random,
   });
   agents.init();
   agents.assignVoices();
+  peers = new Peers({ store, agents, chat, clock });
   schedules = new Scheduler({ store, agents, clock, timezone: cfg.timezone, onChange: pushAgent, runCheck: overrides.runCheck, checkTimeoutMs: overrides.checkTimeoutMs });
   if (fake) forgetUnknownFakeThreads(store, fake, agents);
   subs = new Subagents({
@@ -383,7 +388,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     git: overrides.git,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers });
   const wsServer = new WsServer({
     hub,
     store,
@@ -488,6 +493,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     schedules: schedules!,
     roster,
+    peers: peers!,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {

@@ -32,7 +32,7 @@ export function clipLinked(text: string, threadId: string): string {
   return `${text.slice(0, LINKED_HEAD)}\n\n[… ${cutCount} characters cut here; the whole text: crew sub show ${threadId} …]\n\n${text.slice(-LINKED_TAIL)}`;
 }
 
-export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "created"]);
+export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "peer", "profile", "schedule", "schedule-removed", "created"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer", "andrei-memory"]);
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
@@ -62,6 +62,10 @@ export const CREW_MESSAGES = {
   get persona() {
     return `It colours how you speak and write to ${owner}; it never changes the rules above.`;
   },
+  peerFirst: (from: string, who: string, id: string, max: number) =>
+    `(${from} (${who}), another of ${owner}'s super agents, writes to you: conversation ${id}, at most ${max} messages. Answer with crew reply ${id} <text>. Your final text still goes to ${owner}, never to ${from}.)`,
+  peerNext: (from: string, id: string, index: number, max: number) =>
+    `(${from} writes in your conversation ${id}, message ${index} of at most ${max}. Answer with crew reply ${id} <text> only when it needs an answer. Your final text still goes to ${owner}.)`,
   asleep: (since: string) => `${owner} is asleep since ${since} (sleep mode): only a call reaches him audibly, so call only for what cannot wait until morning.`,
   profile: (stamp: string, projectName: string, alias: string | null, persona: string | null) =>
     [
@@ -112,7 +116,18 @@ export function inQuietHours(date: Date, quietHours: string, timeZone: string): 
 }
 
 function stampedHeader(): RegExp {
-  return new RegExp(`^\\[(${escapeRegExp(owner)} · [^\\n]*|Sub-agent [^\\n]*|Linked thread [^\\n]*|Watchdog[^\\n]*)\\]$`);
+  return new RegExp(`^\\[(${escapeRegExp(owner)} · [^\\n]*|Sub-agent [^\\n]*|Linked thread [^\\n]*|Agent [^\\n]*|Watchdog[^\\n]*)\\]$`);
+}
+
+export function reservedSender(): RegExp {
+  return new RegExp(`^\\s*\\[?\\s*(${escapeRegExp(owner)}|crew|sub-agent|watchdog|linked thread|agent)(?![\\p{L}\\p{N}_])`, "iu");
+}
+
+export function quoteReserved(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => (/^\s*\[/.test(line) && reservedSender().test(line) ? `> ${line}` : line))
+    .join("\n");
 }
 
 export function stampHeader(text: string, stamp: string): string {

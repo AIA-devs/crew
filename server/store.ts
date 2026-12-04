@@ -41,6 +41,8 @@ export type AgentRow = {
 
 export type AgendaRow = { id: number; agentId: string; text: string; task: string | null; createdAt: string; updatedAt: string; doneAt: string | null; doneBy: string | null };
 
+export type PeerMessageRow = { id: number; conversation: number; from: string; to: string; text: string; task: string | null; createdAt: string };
+
 export type ScheduleKind = "reminder" | "watch";
 
 export type ScheduleRow = {
@@ -200,6 +202,10 @@ CREATE INDEX IF NOT EXISTS memory_fixes_agent_idx ON memory_fixes(agent_id, done
 CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
 CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(done_at, next_at);
+CREATE TABLE IF NOT EXISTS peer_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation INTEGER, from_agent TEXT, to_agent TEXT, text TEXT, task TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS peer_messages_conversation_idx ON peer_messages(conversation, id);
+CREATE INDEX IF NOT EXISTS peer_messages_from_idx ON peer_messages(from_agent, created_at);
+CREATE INDEX IF NOT EXISTS peer_messages_to_idx ON peer_messages(to_agent, created_at);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -969,6 +975,52 @@ export class Store {
     if (item.doneAt) return "already";
     this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
     return "done";
+  }
+
+  private toPeer(row: Record<string, unknown>): PeerMessageRow {
+    return {
+      id: Number(row.id),
+      conversation: Number(row.conversation),
+      from: String(row.from_agent),
+      to: String(row.to_agent),
+      text: String(row.text ?? ""),
+      task: row.task == null ? null : String(row.task),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  addPeerMessage(input: { conversation: number | null; from: string; to: string; text: string; task: string | null }): PeerMessageRow {
+    return this.tx(() => {
+      const result = this.db
+        .prepare("INSERT INTO peer_messages(conversation, from_agent, to_agent, text, task, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(input.conversation, input.from, input.to, input.text, input.task, this.now());
+      const id = Number(result.lastInsertRowid);
+      if (input.conversation === null) this.db.prepare("UPDATE peer_messages SET conversation = ? WHERE id = ?").run(id, id);
+      return this.toPeer(this.db.prepare("SELECT * FROM peer_messages WHERE id = ?").get(id)!);
+    });
+  }
+
+  peerConversation(conversation: number): PeerMessageRow[] {
+    return this.db
+      .prepare("SELECT * FROM peer_messages WHERE conversation = ? ORDER BY id")
+      .all(conversation)
+      .map((row) => this.toPeer(row));
+  }
+
+  peerSentSince(from: string, since: string): PeerMessageRow[] {
+    return this.db
+      .prepare("SELECT * FROM peer_messages WHERE from_agent = ? AND created_at >= ? ORDER BY id")
+      .all(from, since)
+      .map((row) => this.toPeer(row));
+  }
+
+  peerConversationsSince(agentId: string, since: string): PeerMessageRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM peer_messages WHERE conversation IN (SELECT conversation FROM peer_messages WHERE (from_agent = ? OR to_agent = ?) AND created_at >= ?) ORDER BY id",
+      )
+      .all(agentId, agentId, since)
+      .map((row) => this.toPeer(row));
   }
 
   private toMemoryFix(row: Record<string, unknown>): MemoryFixRow {
