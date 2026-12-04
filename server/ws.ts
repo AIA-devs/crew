@@ -9,8 +9,9 @@ import type { InboxItem } from "./inbox.ts";
 import type { Memory } from "./memory.ts";
 import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from "./push/policy.ts";
 import type { SecretAnswerInput, SecretResult } from "./prompts.ts";
+import { AGENT_FRAMES, type AgentCommand, type AgentResult, type ArchivedAgent, type NewAgentInfo, NONCE_MAX, parseAgentCommand } from "./roster.ts";
 import type { SleepState } from "./sleep.ts";
-import { humanError, TEXT } from "./texts.ts";
+import { AGENT_ERRORS, humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
 import type { VoiceView } from "./voice/voices.ts";
@@ -146,6 +147,9 @@ export type WsDeps = {
   inbox?(): InboxItem[];
   refreshInbox?(): void;
   memory?: Memory;
+  archived?(): ArchivedAgent[];
+  newAgent?(): NewAgentInfo;
+  agentCommand?(command: AgentCommand): Promise<AgentResult>;
   memoryPollMs?: number;
   now?(): number;
   pingMs?: number;
@@ -194,11 +198,21 @@ export function parsePin(frame: Record<string, unknown>, agentIds: readonly stri
   return { agentId, pinned: frame.pinned };
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox">): { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep: SleepState; inbox: InboxItem[] } {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "archived" | "newAgent">): {
+  t: "snapshot";
+  agents: AgentView[];
+  messages: Record<string, Message[]>;
+  speechRate?: number;
+  sleep: SleepState;
+  inbox: InboxItem[];
+  archived: ArchivedAgent[];
+  newAgent?: NewAgentInfo;
+} {
   const messages: Record<string, Message[]> = {};
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
   const rate = deps.speechRate?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [] };
+  const newAgent = deps.newAgent?.();
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
 }
 
 type MemoryWatch = { agentId: string; sig: string; json: string };
@@ -249,6 +263,17 @@ export class WsServer {
       }
       if (sig !== watch.sig) this.sendMemory(socket, watch.agentId);
     }
+  }
+
+  broadcastSnapshot(): number {
+    const data = JSON.stringify(snapshot(this.deps));
+    let sent = 0;
+    for (const client of this.deps.hub.clients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      client.send(data);
+      sent += 1;
+    }
+    return sent;
   }
 
   memoryChanged(agentId: string): void {
@@ -435,12 +460,34 @@ export class WsServer {
     this.sendJson(socket, { t: "secret.result", nonce, messageId, ...result });
   }
 
+  private async agentFrame(socket: WebSocket, frame: Frame): Promise<void> {
+    const nonce = str(frame.nonce).slice(0, NONCE_MAX);
+    const command = parseAgentCommand(frame);
+    let result: AgentResult;
+    if (!command || !this.deps.agentCommand) {
+      this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad agent frame" });
+      result = { ok: false, error: AGENT_ERRORS.unreadable };
+    } else {
+      try {
+        result = await this.deps.agentCommand(command);
+      } catch (error) {
+        this.deps.log("ws-error", null, { frame: frame.t, error: errorText(error) });
+        result = { ok: false, error: TEXT.actionFailed };
+      }
+    }
+    this.sendJson(socket, { t: "agent.result", nonce, ...result });
+  }
+
   private async handle(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
     const actions = this.deps.actions;
     const agentId = str(frame.agentId);
     const callId = str(frame.callId);
     if (ACKED_FRAMES.has(str(frame.t))) {
       await this.intake(socket, frame, bytes);
+      return;
+    }
+    if (AGENT_FRAMES.has(str(frame.t))) {
+      await this.agentFrame(socket, frame);
       return;
     }
     switch (frame.t) {

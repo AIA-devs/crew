@@ -64,6 +64,25 @@ export const INTAKE_ERRORS = {
   memoryCorrection: "Write the corrected line, up to 1000 characters.",
 } as const;
 
+export const AGENT_ERRORS = {
+  unreadable: "Crew could not read this request.",
+  name: "Name: 1 to 32 characters.",
+  nameNoLetter: "The name needs a letter or a digit.",
+  look: "Pick a look.",
+  area: "Say what it does: up to 4000 characters.",
+  persona: "Character: up to 1500 characters.",
+  idTaken: (id: string) => `There is already an agent called ${id}: pick another name.`,
+  folderTaken: (path: string) => `The folder ${path} already exists: pick another name.`,
+  projectTaken: (path: string) => `T3 already has a project on the folder ${path}: pick another name.`,
+  folderFailed: (path: string, reason: string) => `Could not create the folder ${path}: ${reason}.`,
+  t3Refused: (reason: string) => `T3 did not add the project: ${reason}.`,
+  setupFailed: (reason: string) => `Could not set up the agent: ${reason}.`,
+  noAgent: (id: string) => `There is no agent ${id}.`,
+  inCall: (name: string) => `End the call with ${name} first.`,
+  notArchived: (id: string) => `${id} is not archived.`,
+  noDefinition: (id: string) => `${id} has no definition any more: it was removed from the agents file.`,
+} as const;
+
 export const SERVER_FILE_ERRORS = {
   invalid: "Crew opens files by their full path, starting with / or ~/.",
   off: "Opening server files is turned off on this server.",
