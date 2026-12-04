@@ -14,9 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (19) - 2026-12-04
+
 ### Mac
 
-- Fixed: the window could freeze after you opened and closed the agent page in a chat while the last three chats were kept; the page now starts sliding once it is drawn instead of skipping the start of the motion.
+- Fixed: the window could freeze after you opened and closed the agent page in a chat while the last three chats were kept; the page now starts sliding once it is drawn instead of skipping the start of the motion. TestFlight shows it as Mac build 0.1.0 (18).
 
 ## 0.1.0 (17) - 2026-12-03
 
