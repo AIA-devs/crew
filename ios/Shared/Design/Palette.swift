@@ -49,6 +49,7 @@ enum Palette {
     static let muted: Color = Color(uiColor: PaletteUI.muted)
     static let separator: Color = Color(uiColor: PaletteUI.separator)
     static let pressed: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.06)
+    static let rowHover: Color = Color.crew(light: 0xE6E6E2, dark: 0x1F1F23)
 
     static let text: Color = Color(uiColor: PaletteUI.text)
     static let text2: Color = Color(uiColor: PaletteUI.text2)

@@ -14,6 +14,16 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- A file of any type copied in Finder attaches with ⌘V, as a picture does; before, ⌘V pasted its name. "+" → Files and File → Attach File… (⇧⌘A) take any file too.
+- Return sends a voice message while it records, also a question card's voice answer.
+- The chat list shows a light grey background under the pointer on every chat but the selected one.
+
+### Web
+
+- Return sends a voice message while it records; a file copied in Finder and pasted into the chat attaches instead of pasting its name.
+
 ## 0.1.0 (26) - 2026-12-04
 
 ### iPhone
