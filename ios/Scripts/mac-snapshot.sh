@@ -591,7 +591,7 @@ sheets() {
   if press "New agent" AXButton; then
     sleep 3
     shot "$tag-sheet-new-agent-$mode"
-    if [ "$tag" = 22-wide ]; then
+    if [ "$tag" = 25-wide ]; then
       note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1100 700)"
       sleep 2
       shot "$tag-sheet-new-agent-window-resized-$mode"
@@ -656,6 +656,54 @@ sheets() {
   quit_app
 }
 
+crash_report() {
+  local tag="$1" report
+  sleep 3
+  report="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'Crew*.ips' -newer "$out/.before-$tag" 2>/dev/null | head -1)"
+  if [ -n "$report" ]; then
+    cp "$report" "$out/crash-$tag.ips"
+    note "crash report: crash-$tag.ips"
+  else
+    note "no crash report for $tag"
+  fi
+  note "last fatal error: $(grep -h "Fatal error" "$out"/app-*.err.log 2>/dev/null | tail -1)"
+}
+
+other_answer_click() {
+  local where="$1" mode="$2" tag="$3" clicked
+  touch "$out/.before-$tag-$where"
+  clicked="$(run_tool click "$(app_pid)" "Other answer" AXButton)"
+  note "click Other answer ($where): $clicked"
+  sleep 3
+  if [ -z "$(app_pid)" ]; then
+    verdict "other-answer-$where-$mode" "FAIL (the app quit)"
+    crash_report "$tag-$where"
+    return 1
+  fi
+  shot "$tag-other-answer-$where-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-other-answer-$where.txt"
+  if grep -q "Yes · " "$out/ui-tree-$tag-other-answer-$where.txt"; then
+    verdict "other-answer-$where-$mode" pass
+  else
+    verdict "other-answer-$where-$mode" "FAIL (no answer sheet)"
+  fi
+  press "Close" AXButton && sleep 1.5
+}
+
+other_answer() {
+  local mode="$1" tag="$2" w="$3" h="$4"
+  [ -n "$question_agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$question_agent" chat 3
+  shot "$tag-question-chat-$mode"
+  if other_answer_click chat "$mode" "$tag" && press "Waiting for you"; then
+    sleep 2
+    other_answer_click waiting "$mode" "$tag"
+  fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -695,6 +743,10 @@ if want chats; then
   chats light
   chats dark
 fi
+if want question; then
+  other_answer dark 22-wide 1470 920
+  other_answer light 23-default "$width" "$height"
+fi
 if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
@@ -715,9 +767,9 @@ if want files; then
   files dark 15-narrow 900 600
 fi
 if want sheets; then
-  sheets dark 22-wide 1470 920
-  sheets light 23-default "$width" "$height"
-  sheets light 24-narrow 900 600
+  sheets dark 25-wide 1470 920
+  sheets light 26-default "$width" "$height"
+  sheets light 27-narrow 900 600
 fi
 if want agents; then
   new_agent dark 16-wide 1470 920 full
