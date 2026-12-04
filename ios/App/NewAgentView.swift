@@ -424,7 +424,7 @@ struct LookStage: View {
                         .accessibilityHidden(true)
                 }
             }
-            .frame(width: bird + 24, height: bird + 8)
+            .frame(width: bird + 24, height: bird + 24)
             .accessibilityElement()
             .accessibilityLabel(look.flatMap { catalog?.label($0) } ?? "")
             Button(action: shuffle) {
@@ -450,8 +450,8 @@ struct LookStage: View {
         let dark: Bool = scheme == .dark
         let tint: Color = dark ? Color.hex(color?.baseRGB ?? 0x8E8E93, 0.34) : Color.hex(color?.softRGB ?? 0xE5E5EA, 0.85)
         return Circle()
-            .fill(RadialGradient(colors: [tint, tint.opacity(0)], center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: bird * 0.7))
-            .frame(width: bird, height: bird)
+            .fill(RadialGradient(colors: [tint, tint.opacity(0.6), tint.opacity(0)], center: .center, startRadius: 0, endRadius: (bird + 24) / 2))
+            .frame(width: bird + 24, height: bird + 24)
             .animation(.easeInOut(duration: 0.3), value: look?.color)
     }
 }
@@ -603,19 +603,17 @@ struct LookRowTitle: View {
     let value: String?
 
     var body: some View {
-        HStack(spacing: 0) {
-            Text(title)
-                .font(.crew(.subheadline).weight(.semibold))
-                .foregroundStyle(Palette.text)
-            if let value {
-                Text(" · " + value)
-                    .font(.crew(.subheadline))
-                    .foregroundStyle(Palette.text2)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        line
+            .font(.crew(.subheadline))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var line: Text {
+        let head: Text = Text(title).fontWeight(.semibold).foregroundStyle(Palette.text)
+        guard let value else { return head }
+        let tail: Text = Text(verbatim: " · " + value).foregroundStyle(Palette.text2)
+        return Text("\(head)\(tail)")
     }
 }
 
@@ -677,7 +675,7 @@ struct AgentLookRow: View {
     var body: some View {
         HStack(spacing: 12) {
             AgentAvatar(agentId: agent.id, name: agent.name, size: AvatarSize.notification)
-            Text(label)
+            Text(label.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                 .font(.crew(.body))
                 .foregroundStyle(Palette.text)
                 .lineLimit(2)

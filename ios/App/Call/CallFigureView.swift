@@ -26,6 +26,8 @@ struct CallFigureView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
         webView.scrollView.bounces = false
         webView.scrollView.bouncesZoom = false
         webView.scrollView.minimumZoomScale = 1

@@ -261,7 +261,7 @@ new_agent() {
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   shot "$tag-list-$mode"
-  if press "New agent"; then
+  if press "New agent" AXButton; then
     sleep 3
     shot "$tag-new-agent-$mode"
     [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-new-agent.txt"
@@ -271,7 +271,7 @@ new_agent() {
     press "Shuffle" || true
     sleep 1.5
     shot "$tag-new-agent-name-$mode"
-    scroll "Shuffle" 30
+    scroll "Shuffle" 150
     sleep 1.5
     shot "$tag-new-agent-end-$mode"
     press "Cancel" || true
@@ -327,10 +327,12 @@ new_agent_flow() {
   local mode="$1" tag="$2" w="$3" h="$4" made=""
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
-  if press "New agent"; then
+  if press "New agent" AXButton; then
     sleep 3
     note "name: $(run_tool click "$(app_pid)" "Name" AXText)"
     note "$(run_tool type "Design Desk")"
+    scroll "Shuffle" 25
+    sleep 1.5
     note "area: $(run_tool click "$(app_pid)" "What it does" AXText)"
     note "$(run_tool type "Следит за дизайн-системой и макетами")"
     sleep 1
@@ -340,12 +342,16 @@ new_agent_flow() {
       shot "$tag-new-agent-creating-$mode"
       sleep 6
       shot "$tag-new-agent-created-$mode"
-      made=design-desk
+      if curl -s --max-time 5 "$server/api/dev/state" | jq -e '.agents[] | select(.id == "design-desk")' > /dev/null 2>&1; then
+        made=design-desk
+      else
+        note "design-desk was not created"
+      fi
     fi
   fi
-  if [ -n "$archived_name" ] && press "New agent"; then
+  if [ -n "$archived_name" ] && press "New agent" AXButton; then
     sleep 3
-    scroll "Shuffle" 40
+    scroll "Shuffle" 150
     sleep 1.5
     shot "$tag-archived-list-$mode"
     if press "Restore $archived_name"; then
