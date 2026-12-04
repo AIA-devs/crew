@@ -30,6 +30,8 @@ question_id=""
 created_agent=""
 created_name=""
 archived_name=""
+folder_agent=""
+folder_link=""
 agents=()
 if [ -n "$seed" ] && [ -f "$seed" ]; then
   question_agent="$(jq -r '.question.agentId // empty' "$seed")"
@@ -37,6 +39,8 @@ if [ -n "$seed" ] && [ -f "$seed" ]; then
   created_agent="$(jq -r '.newAgents.created.id // empty' "$seed")"
   created_name="$(jq -r '.newAgents.created.name // empty' "$seed")"
   archived_name="$(jq -r '.newAgents.archived.name // empty' "$seed")"
+  folder_agent="$(jq -r '.folder.agentId // empty' "$seed")"
+  folder_link="$(jq -r '.folder.folder // empty' "$seed")"
   while IFS= read -r id; do agents+=("$id"); done < <(jq -r '.agents[]' "$seed")
 fi
 
@@ -478,6 +482,67 @@ files() {
 
 verdict() { note "check $1: $2"; }
 
+seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
+
+folders() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="$folder_agent" link="$folder_link" name
+  if [ -z "$agent" ] || [ -z "$link" ]; then
+    note "no folder link in the seed: folders skipped"
+    return 0
+  fi
+  name="$(agent_name "$agent")"
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  note "folders $tag $mode: link $link"
+  if file_link "$link"; then
+    sleep 3
+    shot "$tag-folder-$mode"
+  fi
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder.txt"
+  if seen "=Workspace" && seen "=research" && seen "=plan.md"; then verdict folder-link-opens-tree pass; else verdict folder-link-opens-tree FAIL; fi
+  press "=research" || true
+  sleep 2.5
+  shot "$tag-folder-expanded-$mode"
+  if seen "=interviews.md" && seen "=survey.csv"; then verdict subfolder-expands pass; else verdict subfolder-expands FAIL; fi
+  press "=interviews.md" || true
+  sleep 3
+  shot "$tag-folder-file-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder-file.txt"
+  if seen "Back to the previous file" && seen "Interviews, December" && ! seen "=survey.csv"; then verdict file-opens-from-tree pass; else verdict file-opens-from-tree FAIL; fi
+  press "Back to the previous file" || true
+  sleep 2
+  shot "$tag-folder-back-$mode"
+  if seen "=interviews.md" && seen "=survey.csv" && seen "=research"; then verdict back-returns-to-tree pass; else verdict back-returns-to-tree FAIL; fi
+  press "=Workspace" || true
+  sleep 3
+  shot "$tag-workspace-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-workspace.txt"
+  if seen "=Projects" && seen "=$(agent_name "${agents[0]:-}")"; then verdict workspace-crumb-lists-places pass; else verdict workspace-crumb-lists-places FAIL; fi
+  if press "=Projects"; then
+    sleep 2.5
+    shot "$tag-workspace-projects-$mode"
+  fi
+  press "Close the folder" || true
+  sleep 1.5
+  if press "Show the agent page"; then
+    sleep 2
+    if press "Files of $name"; then
+      sleep 3
+      shot "$tag-agent-files-$mode"
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-files.txt"
+    fi
+  fi
+  note "view menu: $(run_tool menu "$(app_pid)" View | tr '\n' ';')"
+  press "Close the folder" || true
+  sleep 1
+  note "$(run_tool key e command+shift)"
+  sleep 3
+  shot "$tag-files-key-$mode"
+  quit_app
+}
+
 select_text() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step copied menu word moved
   [ -n "$agent" ] || return 0
@@ -636,6 +701,10 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
+fi
+if want folders; then
+  folders dark 22-wide 1470 920
+  folders light 23-narrow 900 600
 fi
 if want agents; then
   new_agent dark 16-wide 1470 920 full
