@@ -80,6 +80,7 @@ struct AgentPageList: View {
     @State private var scheduleRemovals: ScheduleRemovals = ScheduleRemovals()
     @State private var toast: String? = nil
     @State private var changingLook: Bool = false
+    @State private var choosingVoice: Bool = false
     @State private var confirmArchive: Bool = false
     @State private var archiving: Bool = false
 
@@ -149,6 +150,10 @@ struct AgentPageList: View {
         }
         .sheet(isPresented: $changingLook) {
             LookPickerSheet(agentId: agent.id)
+                .environment(model)
+        }
+        .sheet(isPresented: $choosingVoice) {
+            VoicePickerSheet(agentId: agent.id)
                 .environment(model)
         }
         .alert(NewAgentText.archiveQuestion(agent.name), isPresented: $confirmArchive) {
@@ -447,7 +452,14 @@ struct AgentPageList: View {
 
     private var voiceSection: some View {
         Section {
-            LabeledContent("Voice", value: panel.voice?.name ?? "Not chosen")
+            Button {
+                choosingVoice = true
+            } label: {
+                AgentVoiceRow(voice: panel.voice)
+            }
+            .disabled(model.state.voices.isEmpty)
+            .accessibilityLabel("Change the voice of \(agent.name)")
+            .accessibilityValue(panel.voice?.name ?? "Not chosen")
             LabeledContent("Model", value: panel.modelLabel.isEmpty ? "Unknown" : panel.modelLabel)
         } header: {
             CrewSectionHeader(title: "Voice and model")
@@ -457,6 +469,40 @@ struct AgentPageList: View {
                 .foregroundStyle(Palette.text2)
         }
         .listRowBackground(Palette.cell)
+    }
+}
+
+struct AgentVoiceRow: View {
+    let voice: VoiceView?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(voice?.name ?? "No voice yet")
+                        .font(.crew(.body))
+                        .foregroundStyle(Palette.text)
+                    if let voice {
+                        Text(VoiceSamples.genderLabel(voice.gender))
+                            .font(.crew(.caption))
+                            .foregroundStyle(Palette.text2)
+                    }
+                }
+                if let description = voice?.description, !description.isEmpty {
+                    Text(description)
+                        .font(.crew(.footnote))
+                        .foregroundStyle(Palette.text2)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Change")
+                .font(.crew(.body))
+                .foregroundStyle(Palette.accent)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 

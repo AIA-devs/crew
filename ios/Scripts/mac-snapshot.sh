@@ -579,6 +579,81 @@ select_text() {
   quit_app
 }
 
+voice_of() {
+  node --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    console.log(db.prepare("SELECT voice_id FROM agents WHERE id = ?").get(process.argv[2])?.voice_id ?? "");
+  ' "${CREW_HOME:-}/crew.sqlite" "$1" 2>/dev/null
+}
+
+has_label() { run_tool tree "$(app_pid)" | grep -qF "$1"; }
+
+voices() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[0]:-}" before pick pick_id after
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if ! press "Show the agent page"; then
+    verdict voice-row-on-page "FAIL (no agent page)"
+    quit_app
+    return 0
+  fi
+  sleep 2
+  press "Change the voice of" > /dev/null || { scroll "Edits the name and character" 30; sleep 1.5; }
+  shot "$tag-voice-page-$mode"
+  before="$(voice_of "$agent")"
+  note "voice of $agent before: $before"
+  if [ "$before" = Jbte7ht1CqapnZvc4KpK ]; then pick="Marina"; pick_id=ymDCYd8puC7gYjxIamPt; else pick="Kari"; pick_id=Jbte7ht1CqapnZvc4KpK; fi
+  if ! press "Change the voice of"; then
+    verdict voice-row-on-page FAIL
+    quit_app
+    return 0
+  fi
+  verdict voice-row-on-page pass
+  sleep 2.5
+  shot "$tag-voice-sheet-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-voice-sheet.txt"
+  if grep -q "Play the River sample" "$out/ui-tree-$tag-voice-sheet.txt" && grep -q "$pick, Female" "$out/ui-tree-$tag-voice-sheet.txt"; then verdict voice-sheet-lists-voices pass; else verdict voice-sheet-lists-voices FAIL; fi
+  if press "Play the $pick sample"; then
+    sleep 0.6
+    shot "$tag-voice-playing-$mode"
+    if has_label "Stop the $pick sample"; then verdict voice-sample-plays-at-once pass; else verdict voice-sample-plays-at-once FAIL; fi
+    sleep 10
+    if has_label "Play the $pick sample"; then verdict voice-sample-ends pass; else verdict voice-sample-ends FAIL; fi
+  else
+    verdict voice-sample-plays-at-once "FAIL (no play button)"
+  fi
+  if press "English"; then
+    sleep 1
+    press "Play the $pick sample" > /dev/null
+    sleep 0.6
+    shot "$tag-voice-playing-english-$mode"
+    if has_label "Stop the $pick sample"; then verdict voice-sample-english pass; else verdict voice-sample-english FAIL; fi
+    press "Stop the $pick sample" > /dev/null || true
+    press "Russian" > /dev/null || true
+  fi
+  if press "=$pick, Female"; then
+    for _ in $(seq 1 20); do
+      after="$(voice_of "$agent")"
+      [ "$after" = "$pick_id" ] && break
+      sleep 0.5
+    done
+    note "voice of $agent after: $after"
+    if [ "$after" = "$pick_id" ]; then verdict voice-choice-saved pass; else verdict voice-choice-saved FAIL; fi
+    sleep 1
+    shot "$tag-voice-picked-$mode"
+  else
+    verdict voice-choice-saved "FAIL (no row for $pick)"
+  fi
+  press "Done" || true
+  sleep 1.5
+  shot "$tag-voice-page-after-$mode"
+  if has_label "Change the voice of" && run_tool tree "$(app_pid)" | grep -q "$pick"; then verdict voice-page-shows-choice pass; else verdict voice-page-shows-choice FAIL; fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -636,6 +711,10 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
+fi
+if want voice; then
+  voices dark 22-wide 1470 920
+  voices light 23-narrow 900 600
 fi
 if want agents; then
   new_agent dark 16-wide 1470 920 full

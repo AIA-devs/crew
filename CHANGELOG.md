@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- The agent page's voice row opens the list of voices: listen to each in Russian or English straight from the app, even offline, and pick the agent's voice. Also on the Mac.
+
 ## 0.1.0 (26) - 2026-12-04
 
 ### iPhone
