@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json"
   },
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "ws": "^8.23.1"
   },
   "devDependencies": {
