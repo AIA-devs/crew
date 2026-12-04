@@ -169,6 +169,14 @@ pane_toggles() {
   hang_check "$launch"
 }
 
+save_shots() {
+  local tag="$1" name data
+  grep '^CREWSHOT ' "$out/mac-$label-$tag.out.log" 2>/dev/null | while read -r _ name data; do
+    printf '%s' "$data" | base64 -D > "$out/mac-$label-$tag-shot-$name" 2>/dev/null || true
+  done
+  note "in-app shots ($tag): $(ls "$out"/mac-"$label"-"$tag"-shot-* 2>/dev/null | wc -l | tr -d ' ')"
+}
+
 loop_check() {
   local tag="$1" file="$out/mac-$label-$1.err.log" before after
   before=$(wc -c < "$file" 2>/dev/null || echo 0)
@@ -228,13 +236,14 @@ trim_logs() {
 }
 
 clicks_launch() {
-  mac_launch clicks || return 1
+  mac_launch clicks -crewPerfShots 13,14 || return 1
   note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
   sleep 3
   clicks clean 10
   [ -n "${header:-}" ] || header_spot
   sleep 1
   pane_toggles default clicks || return 0
+  save_shots clicks
   note "agent page: $(page_toggle)"
   sleep 2
   screencapture -x "$out/mac-$label-page.png" || true
@@ -256,12 +265,13 @@ clicks_launch() {
 }
 
 keep_launch() {
-  mac_launch keep -crewKeepChats 1 || return 1
+  mac_launch keep -crewKeepChats 1 -crewPerfShots 13,14 || return 1
   note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
   sleep 3
   clicks keep 9 3
   [ -n "${header:-}" ] || header_spot
   pane_toggles keep keep || return 0
+  save_shots keep
   node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-keepbusy.log" 2>&1 &
   local keepbusy=$!
   sleep 4
