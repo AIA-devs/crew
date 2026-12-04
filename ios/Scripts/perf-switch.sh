@@ -166,6 +166,16 @@ loop_check() {
   fi
 }
 
+hang_check() {
+  local tag="$1" file="$out/mac-$label-$1.out.log" age stamp
+  age=$(( $(date +%s) - $(stat -f %m "$file" 2>/dev/null || date +%s) ))
+  [ "$age" -gt 4 ] || return 0
+  stamp="$(date +%H%M%S)"
+  note "no probe output ($tag) for ${age}s"
+  sample_pid "$(app_pid)" 3 "$out/mac-$label-$tag-hang-$stamp.txt"
+  limit 90 log show --last 3m --style compact --predicate 'process == "Crew"' 2>&1 | tail -c 4000000 > "$out/mac-$label-$tag-log-$stamp.txt"
+}
+
 trim_logs() {
   local file
   for file in "$out"/mac-"$label"-*.err.log; do
@@ -205,6 +215,7 @@ mac() {
     header_spot
     sleep 1
     pane_toggles default
+    hang_check clicks
     note "agent page: $(page_toggle)"
     sleep 2
     screencapture -x "$out/mac-$label-page.png" || true
@@ -218,6 +229,7 @@ mac() {
     sleep 4
     clicks busy 6
     pane_toggles busy
+    hang_check clicks
     loop_check clicks
     wait "$busy"
     sleep 1
@@ -228,6 +240,8 @@ mac() {
       note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
       sleep 3
       clicks keep 9 3
+      pane_toggles keep
+      hang_check keep
       node "$here/seed-snapshot.mjs" --url "$server" --busy 14 > "$out/mac-$label-keepbusy.log" 2>&1 &
       local keepbusy=$!
       sleep 4
@@ -243,6 +257,7 @@ mac() {
       sleep 1
       [ -n "${header:-}" ] || header_spot
       pane_toggles inspector
+      hang_check inspector
       note "inspector agent page: $(page_toggle)"
       sleep 2
       screencapture -x "$out/mac-$label-inspector.png" || true

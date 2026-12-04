@@ -48,7 +48,7 @@ const groups = [];
 const trials = [];
 const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, one chat kept", keepbusy: "clicks, one chat kept, agents busy", warm: "first click", inspector: "clicks, system inspector open" };
 const panes = [];
-const paneVariants = { clicks: "page column", inspector: "system inspector", default: "page column", busy: "page column, agents busy" };
+const paneVariants = { clicks: "page column", inspector: "system inspector", default: "page column", busy: "page column, agents busy", keep: "page column, one chat kept" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
   const toggles = paneLines(join(dir, `mac-${label}-pane.txt`));
