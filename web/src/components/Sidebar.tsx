@@ -13,8 +13,9 @@ import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { InboxGlyph } from "./Inbox.tsx";
 import { openMemory } from "./Memory.tsx";
+import { openNewAgent } from "./NewAgent.tsx";
 import { RateSample } from "./VoicePicker.tsx";
-import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, SettingsIcon, SunIcon } from "./icons.tsx";
+import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, PlusIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
 
@@ -573,6 +574,21 @@ export function SettingsButton({ className, agentId = null }: { className?: stri
   );
 }
 
+function NewAgentButton({ kind }: { kind: "head" | "rail" | "phone" }) {
+  return (
+    <button
+      type="button"
+      className={cls("icon-btn", "new-agent-btn", `new-agent-${kind}`, kind === "head" && "small")}
+      onClick={(e) => openNewAgent(e.currentTarget)}
+      aria-label="New agent"
+      title="New agent"
+      aria-haspopup="dialog"
+    >
+      <PlusIcon size={kind === "rail" ? 22 : kind === "phone" ? 22 : 18} />
+    </button>
+  );
+}
+
 function inboxCountLabel(n: number): string {
   return n === 1 ? "1 item waits for you" : `${n} items wait for you`;
 }
@@ -634,6 +650,7 @@ export function Sidebar({
   mode,
   inbox,
   inboxSelected,
+  canCreate,
   onSelect,
   onInbox,
   now
@@ -650,6 +667,7 @@ export function Sidebar({
   mode: LeftPanel | "phone";
   inbox: InboxItem[] | null;
   inboxSelected: boolean;
+  canCreate: boolean;
   onSelect: (id: string) => void;
   onInbox: () => void;
   now: number;
@@ -687,6 +705,11 @@ export function Sidebar({
           now={now}
         />
       ))}
+      {rail && canCreate && ready && (
+        <span className="rail-new">
+          <NewAgentButton kind="rail" />
+        </span>
+      )}
       {!ready && <p className="contacts-empty">Loading…</p>}
       {ready && agents.length === 0 && <p className="contacts-empty">No agents yet</p>}
       {menu && menuAgent && <RowMenu key={`${menu.agentId}:${menu.x}:${menu.y}`} menu={menu} agent={menuAgent} onClose={closeMenu} />}
@@ -699,6 +722,7 @@ export function Sidebar({
         <div className="phone-top">
           <SleepPill sleep={sleep} icon={false} />
           <ConnIndicator conn={conn} />
+          {canCreate && <NewAgentButton kind="phone" />}
           <SettingsButton agentId={selectedId} />
         </div>
         <h1 className="phone-title">
@@ -733,6 +757,7 @@ export function Sidebar({
             <CrewLogo kind="lockup" height={28} className="brand-lockup" />
             <CrewLogo kind="mark" height={30} className="brand-mark" />
           </span>
+          {canCreate && !rail && <NewAgentButton kind="head" />}
         </header>
         {inbox && <InboxRow items={inbox} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}

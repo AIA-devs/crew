@@ -15,7 +15,9 @@ import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { InboxPane } from "./Inbox.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
+import { useConfirmOpen } from "./AgentLook.tsx";
 import { closeMemory, MemoryDialog, useMemoryOpen } from "./Memory.tsx";
+import { closeNewAgent, NewAgentDialog, useNewAgentOpen } from "./NewAgent.tsx";
 import { PanelResizer } from "./PanelResizer.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { AgentInfo, SubPanel } from "./SubPanel.tsx";
@@ -215,6 +217,8 @@ export function App() {
   const now = useNow(30000);
   const [route, select, back, openInbox] = useRoute(narrow);
   const memoryOpen = useMemoryOpen();
+  const newAgentOpen = useNewAgentOpen();
+  const confirmOpen = useConfirmOpen();
   const [declined, setDeclined] = useState<Set<string>>(() => new Set());
   const [scrollRequest, setScrollRequest] = useState(0);
   const [minimized, setMinimized] = useState(false);
@@ -239,6 +243,14 @@ export function App() {
     if (!state.ready || narrow || inboxShown) return;
     if (route.id !== selectedId || route.info || route.inbox) select(selectedId);
   }, [state.ready, narrow, inboxShown, route.id, route.info, route.inbox, selectedId, select]);
+
+  useEffect(() => {
+    if (state.ready && narrow && !inboxShown && route.id && !known) select(null);
+  }, [state.ready, narrow, inboxShown, route.id, known, select]);
+
+  useEffect(() => {
+    if (session) closeNewAgent();
+  }, [!!session]);
 
   const sessionKey = session ? `${session.agentId}:${session.since}` : null;
   const selectedRef = useRef(selectedId);
@@ -496,7 +508,7 @@ export function App() {
     >
       {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
       <div className="main">
-        <div className="layout" inert={modal || memoryOpen}>
+        <div className="layout" inert={modal || memoryOpen || newAgentOpen || confirmOpen}>
           {(view === "both" || view === "list") && (
             <Sidebar
               agents={state.agents}
@@ -511,6 +523,7 @@ export function App() {
               mode={narrow ? "phone" : left}
               inbox={state.inbox}
               inboxSelected={!narrow && inboxShown}
+              canCreate={state.newAgent !== null}
               onSelect={(id) => select(id)}
               onInbox={openInbox}
               now={now}
@@ -569,6 +582,14 @@ export function App() {
       <FileViewer />
       <Lightbox />
       <MemoryDialog agents={state.agents} narrow={narrow} now={now} />
+      <NewAgentDialog
+        narrow={narrow}
+        now={now}
+        onCreated={(agentId) => {
+          select(agentId);
+          setComposerFocus((n) => n + 1);
+        }}
+      />
     </div>
   );
 }
