@@ -589,6 +589,7 @@ crash_report() {
   else
     note "no crash report for $tag"
   fi
+  note "last fatal error: $(grep -h "Fatal error" "$out"/app-*.err.log 2>/dev/null | tail -1)"
 }
 
 other_answer_click() {
@@ -603,7 +604,8 @@ other_answer_click() {
     return 1
   fi
   shot "$tag-other-answer-$where-$mode"
-  if run_tool tree "$(app_pid)" | grep -q "Answer in your words"; then
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-other-answer-$where.txt"
+  if grep -q "Yes · " "$out/ui-tree-$tag-other-answer-$where.txt"; then
     verdict "other-answer-$where-$mode" pass
   else
     verdict "other-answer-$where-$mode" "FAIL (no answer sheet)"
