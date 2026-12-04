@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { AGENT_AREA_MAX, AGENT_NAME_MAX, AGENT_PERSONA_MAX, agentFolder, folderSlug, foldName } from "../agentFolder.ts";
+import { AGENT_AREA_MAX, AGENT_NAME_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../agentSlug.ts";
 import { randomLook, type Look } from "../brand/bird.ts";
 import { client } from "../client.ts";
 import { dayLabel } from "../time.ts";
@@ -13,6 +13,11 @@ import { LookPicker, LookStage, shuffledLook } from "./LookPicker.tsx";
 
 const COUNT_FROM = 0.8;
 const DEFAULT_DIR = "~/projects";
+
+function folderOf(projectsDir: string, slug: string): string {
+  const dir = projectsDir.replace(/\/+$/, "");
+  return dir ? `${dir}/${slug}` : `/${slug}`;
+}
 
 type Request = { seq: number; opener: HTMLElement | null };
 
@@ -164,10 +169,10 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
   const folderId = useId();
   const nameId = useId();
   const errorId = useId();
-  const slug = folderSlug(name);
-  const folded = foldName(name);
+  const folded = cleanAgentName(name);
+  const slug = agentSlug(folded);
   const dir = info?.projectsDir || DEFAULT_DIR;
-  const ready = folded.length > 0 && slug.length > 0 && area.trim().length > 0;
+  const ready = agentNameValid(folded) && slug.length > 0 && area.trim().length > 0;
 
   useLayoutEffect(() => {
     nameField.current?.focus({ preventScroll: true });
@@ -210,7 +215,7 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
     );
   };
 
-  const folderLine = name.trim() === "" ? `Folder: ${agentFolder(dir, "marketing")}` : slug ? `Folder: ${agentFolder(dir, slug)}` : "The name needs a letter or a digit.";
+  const folderLine = name.trim() === "" ? `Folder: ${folderOf(dir, "marketing")}` : slug ? `Folder: ${folderOf(dir, slug)}` : "The name needs a letter or a digit.";
 
   return createPortal(
     <div

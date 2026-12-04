@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import { filePolicy, handleServerFile } from "../../server/serverFiles.ts";
+import { AGENT_AREA_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../../web/src/agentSlug.ts";
 import { BIRD_VERSION, LOOK_COLORS, LOOK_CRESTS, LOOK_SHAPES, parseLook, type Look } from "../../web/src/brand/bird.ts";
 
 type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
@@ -698,15 +699,6 @@ const NEW_AGENT = {
   looks: { shapes: LOOK_SHAPES.map((s) => ({ ...s })), colors: LOOK_COLORS.map((c) => ({ ...c })), crests: LOOK_CRESTS.map((c) => ({ ...c })), version: BIRD_VERSION }
 };
 
-function mockSlug(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-}
-
 function agentResult(ws: WebSocket, nonce: unknown, result: { agentId: string } | { error: string }): void {
   send(ws, { t: "agent.result", nonce: typeof nonce === "string" ? nonce : "", ...("error" in result ? { ok: false, error: result.error } : { ok: true, agentId: result.agentId }) });
 }
@@ -728,17 +720,17 @@ function archiveAgent(agentId: string): string | null {
 }
 
 function createAgent(frame: Frame, ws: WebSocket): void {
-  const name = typeof frame.name === "string" ? frame.name.replace(/\s+/g, " ").trim() : "";
+  const name = typeof frame.name === "string" ? cleanAgentName(frame.name) : "";
   const look = parseLook(frame.look);
   const area = typeof frame.area === "string" ? frame.area.trim() : "";
   const persona = typeof frame.persona === "string" ? frame.persona.trim() || null : null;
   const fail = (error: string) => agentResult(ws, frame.nonce, { error });
-  if (name.length < 1 || name.length > 32) return fail("Name: 1 to 32 characters.");
-  const id = mockSlug(name);
+  if (!agentNameValid(name)) return fail("Name: 1 to 32 characters.");
+  const id = agentSlug(name);
   if (!id) return fail("The name needs a letter or a digit.");
   if (!look) return fail("Pick a look.");
-  if (area.length < 1 || area.length > 4000) return fail("Say what it does: up to 4000 characters.");
-  if ((persona?.length ?? 0) > 1500) return fail("Character: up to 1500 characters.");
+  if (area.length < 1 || area.length > AGENT_AREA_MAX) return fail("Say what it does: up to 4000 characters.");
+  if ((persona?.length ?? 0) > AGENT_PERSONA_MAX) return fail("Character: up to 1500 characters.");
   if (agentById(id) || archived.some((a) => a.id === id)) return fail(`There is already an agent called ${id}: pick another name.`);
   if (config.createError) {
     const error = config.createError;
