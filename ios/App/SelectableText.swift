@@ -427,6 +427,150 @@ final class CrewTextView: UITextView {
     }
 }
 
+final class CrewTextHost: UIView {
+    static let settle: TimeInterval = 0.12
+
+    private let storage: NSTextStorage = NSTextStorage()
+    private let manager: CrewLayoutManager = CrewLayoutManager()
+    private let container: NSTextContainer = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+    private var text: NSAttributedString = NSAttributedString()
+    private(set) var key: String = ""
+    private(set) var textView: CrewTextView?
+    private var hovering: Bool = false
+    private var armed: Bool = false
+    weak var delegate: UITextViewDelegate?
+    var owner: String = "" {
+        didSet { textView?.owner = owner }
+    }
+    var wraps: Bool = true {
+        didSet {
+            if wraps != oldValue {
+                textView?.wraps = wraps
+                setNeedsLayout()
+            }
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        clipsToBounds = false
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (host: CrewTextHost, _: UITraitCollection) in
+            host.setNeedsDisplay()
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func show(_ text: NSAttributedString, key: String) {
+        guard key != self.key else { return }
+        self.key = key
+        self.text = text
+        storage.setAttributedString(CrewTextHost.drawn(text))
+        accessibilityLabel = text.string
+        if let textView {
+            textView.key = key
+            textView.attributedText = text
+        }
+        setNeedsDisplay()
+    }
+
+    static func drawn(_ text: NSAttributedString) -> NSAttributedString {
+        let out: NSMutableAttributedString = NSMutableAttributedString(attributedString: text)
+        out.enumerateAttribute(.link, in: NSRange(location: 0, length: out.length), options: []) { (value: Any?, range: NSRange, _: UnsafeMutablePointer<ObjCBool>) in
+            guard value != nil else { return }
+            out.addAttributes([.foregroundColor: PaletteUI.accentText, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
+        }
+        return out
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 0 {
+            let width: CGFloat = wraps ? bounds.width + TextMeasure.slack + 0.25 : CGFloat.greatestFiniteMagnitude
+            if container.size.width != width {
+                container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+                setNeedsDisplay()
+            }
+        }
+        textView?.frame = bounds
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard textView == nil else { return }
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("host-draw", since: started) }
+        #endif
+        let glyphs: NSRange = manager.glyphRange(forBoundingRect: rect, in: container)
+        manager.drawBackground(forGlyphRange: glyphs, at: .zero)
+        manager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if textView == nil, event?.type == .touches, isUserInteractionEnabled, !isHidden, self.point(inside: point, with: event) {
+            wake()
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
+        switch hover.state {
+        case .began, .changed:
+            hovering = true
+            arm()
+        default:
+            hovering = false
+        }
+    }
+
+    private func arm() {
+        guard textView == nil, !armed else { return }
+        armed = true
+        let spot: CGPoint = convert(CGPoint.zero, to: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + CrewTextHost.settle) { [weak self] in
+            guard let self else { return }
+            self.armed = false
+            guard self.hovering, self.textView == nil, self.window != nil else { return }
+            if self.convert(CGPoint.zero, to: nil) == spot {
+                self.wake()
+            } else {
+                self.arm()
+            }
+        }
+    }
+
+    private func wake() {
+        guard textView == nil else { return }
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("tv-make", since: started) }
+        #endif
+        let view: CrewTextView = CrewTextView()
+        view.delegate = delegate
+        view.owner = owner
+        view.wraps = wraps
+        view.key = key
+        view.attributedText = text
+        view.frame = bounds
+        addSubview(view)
+        view.layoutIfNeeded()
+        textView = view
+        isAccessibilityElement = false
+        setNeedsDisplay()
+    }
+}
+
 struct SelectableText: UIViewRepresentable {
     let text: NSAttributedString
     let key: String
@@ -439,26 +583,26 @@ struct SelectableText: UIViewRepresentable {
         Coordinator()
     }
 
-    func makeUIView(context: Context) -> CrewTextView {
+    func makeUIView(context: Context) -> CrewTextHost {
         #if CREW_PERF
         let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend(wraps ? "tv-make" : "tv-make-code", since: started) }
+        defer { SwitchProbe.shared.spend(wraps ? "host-make" : "host-make-code", since: started) }
         #endif
-        let view: CrewTextView = CrewTextView()
-        view.delegate = context.coordinator
-        apply(view, coordinator: context.coordinator)
-        return view
+        let host: CrewTextHost = CrewTextHost()
+        host.delegate = context.coordinator
+        apply(host, coordinator: context.coordinator)
+        return host
     }
 
-    func updateUIView(_ view: CrewTextView, context: Context) {
+    func updateUIView(_ host: CrewTextHost, context: Context) {
         #if CREW_PERF
         let started: CFTimeInterval = CACurrentMediaTime()
-        defer { SwitchProbe.shared.spend("tv-update", since: started) }
+        defer { SwitchProbe.shared.spend("host-update", since: started) }
         #endif
-        apply(view, coordinator: context.coordinator)
+        apply(host, coordinator: context.coordinator)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CrewTextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CrewTextHost, context: Context) -> CGSize? {
         #if CREW_PERF
         let started: CFTimeInterval = CACurrentMediaTime()
         defer { SwitchProbe.shared.spend("tv-size", since: started) }
@@ -470,14 +614,11 @@ struct SelectableText: UIViewRepresentable {
         return TextMeasure.shared.size(text, key: key, width: width, meta: meta)
     }
 
-    private func apply(_ view: CrewTextView, coordinator: Coordinator) {
+    private func apply(_ host: CrewTextHost, coordinator: Coordinator) {
         coordinator.open = openURL
-        view.owner = owner
-        view.wraps = wraps
-        if view.key != key {
-            view.key = key
-            view.attributedText = text
-        }
+        host.owner = owner
+        host.wraps = wraps
+        host.show(text, key: key)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
