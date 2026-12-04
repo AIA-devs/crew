@@ -311,9 +311,9 @@ scroll_launch() {
     scroll_burst "$tag" down "$n" -2400 || return 0
   done
   if [ "${tag: -1}" = 2 ]; then
-    sample_pid "$(app_pid)" 4 "$out/mac-$label-$tag-profile-sample.txt" &
+    sample_pid "$(app_pid)" 10 "$out/mac-$label-$tag-profile-sample.txt" &
     local sampler=$!
-    sleep 0.5
+    sleep 3
     scroll_burst "$tag" profile 1 2400
     wait "$sampler"
   fi

@@ -313,7 +313,19 @@ final class TextMeasure {
 }
 
 final class CrewLayoutManager: NSLayoutManager {
+    #if CREW_PERF
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        let started: CFTimeInterval = CACurrentMediaTime()
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        MainActor.assumeIsolated { SwitchProbe.shared.spend("tv-draw", since: started) }
+    }
+    #endif
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { MainActor.assumeIsolated { SwitchProbe.shared.spend("tv-background", since: started) } }
+        #endif
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage else { return }
         let characters: NSRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
@@ -371,6 +383,10 @@ final class CrewTextView: UITextView {
     }
 
     override func layoutSubviews() {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("tv-layout", since: started) }
+        #endif
         if bounds.width > 0 {
             let width: CGFloat = wraps ? bounds.width + TextMeasure.slack + 0.25 : CGFloat.greatestFiniteMagnitude
             if textContainer.size.width != width {
@@ -424,6 +440,10 @@ struct SelectableText: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> CrewTextView {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend(wraps ? "tv-make" : "tv-make-code", since: started) }
+        #endif
         let view: CrewTextView = CrewTextView()
         view.delegate = context.coordinator
         apply(view, coordinator: context.coordinator)
@@ -431,10 +451,18 @@ struct SelectableText: UIViewRepresentable {
     }
 
     func updateUIView(_ view: CrewTextView, context: Context) {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("tv-update", since: started) }
+        #endif
         apply(view, coordinator: context.coordinator)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: CrewTextView, context: Context) -> CGSize? {
+        #if CREW_PERF
+        let started: CFTimeInterval = CACurrentMediaTime()
+        defer { SwitchProbe.shared.spend("tv-size", since: started) }
+        #endif
         var width: CGFloat? = nil
         if wraps, let proposed = proposal.width, proposed.isFinite {
             width = proposed
