@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import { makeApp, png, tempDir, type TestApp } from "./helpers.ts";
 
 type Reply = { status: number; headers: IncomingHttpHeaders; body: Buffer };
 
-function call(port: number, path: string, opts: { method?: string; headers?: Record<string, string> } = {}): Promise<Reply> {
+function call(port: number, path: string, opts: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, path, method: opts.method ?? "GET", headers: opts.headers ?? {} }, (res) => {
       const chunks: Buffer[] = [];
@@ -21,8 +22,12 @@ function call(port: number, path: string, opts: { method?: string; headers?: Rec
       res.on("error", reject);
     });
     req.on("error", reject);
-    req.end();
+    req.end(opts.body);
   });
+}
+
+function versionOf(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }
 
 function query(path: string): string {
@@ -64,6 +69,10 @@ describe("server files", () => {
     return { status: reply.status, json: JSON.parse(reply.body.toString("utf8")) };
   };
   const raw = (path: string, opts: { method?: string; headers?: Record<string, string>; extra?: string } = {}) => call(port, `/api/fs/raw${query(path)}${opts.extra ?? ""}`, opts);
+  const save = async (path: string, body: unknown, headers: Record<string, string> = { "content-type": "application/json" }) => {
+    const reply = await call(port, `/api/fs${query(path)}`, { method: "PUT", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
+    return { status: reply.status, json: JSON.parse(reply.body.toString("utf8")) };
+  };
   const mp3 = Buffer.from([0x49, 0x44, 0x33, 0x04, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x64, 1, 2, 3, 4, 5, 6]);
 
   before(async () => {
@@ -80,6 +89,8 @@ describe("server files", () => {
     put(join(home, "notes/old.bmp"), bmp);
     put(join(home, "notes/song.mp3"), mp3);
     put(join(home, "notes/doc.pdf"), Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from([0, 1, 2, 0xff])]));
+    put(join(home, "notes/renamed-pdf.bin"), Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.from([0, 0xff])]));
+    put(join(home, "notes/fake.pdf"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]));
     put(join(home, "notes/archive.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]));
     put(join(home, "notes/latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
     put(join(home, "notes/pic.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>\n');
@@ -151,11 +162,13 @@ describe("server files", () => {
       raw: `/api/fs/raw?path=${encodeURIComponent(path)}`,
       text: "# Plan\n\nSee [x](./x.md).\n",
       truncated: false,
+      editable: true,
+      version: versionOf("# Plan\n\nSee [x](./x.md).\n"),
     });
     assert.match(md.json.modifiedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.equal((await info(`${home}/notes/../notes//readme.md`)).json.path, path);
     const plain = await info("~/notes/plain.txt");
-    assert.deepEqual([plain.json.kind, plain.json.text], ["text", "первая строка\nsecond\n"]);
+    assert.deepEqual([plain.json.kind, plain.json.text, plain.json.editable, plain.json.version], ["text", "первая строка\nsecond\n", undefined, undefined]);
     for (const name of ["pic.svg", "page.html", "data.json", "empty.txt"]) {
       const file = await info(`~/notes/${name}`);
       assert.deepEqual([name, file.json.kind, file.json.mime, file.json.truncated], [name, "text", "text/plain; charset=utf-8", false]);
@@ -163,14 +176,17 @@ describe("server files", () => {
     assert.equal((await info("~/notes/empty.txt")).json.text, "");
   });
 
-  test("pictures from the bytes with their size, audio by extension, anything else a file", async () => {
+  test("pictures from the bytes with their size, PDF from the bytes, audio by extension, anything else a file", async () => {
     const shot = await info("~/notes/shot.png");
     assert.deepEqual([shot.json.kind, shot.json.mime, shot.json.width, shot.json.height, shot.json.text], ["image", "image/png", 640, 480, undefined]);
     const bmp = await info("~/notes/old.bmp");
     assert.deepEqual([bmp.json.kind, bmp.json.mime, bmp.json.width], ["image", "image/bmp", undefined]);
     const song = await info("~/notes/song.mp3");
     assert.deepEqual([song.json.kind, song.json.mime, song.json.size, song.json.text], ["audio", "audio/mpeg", mp3.length, undefined]);
-    for (const name of ["doc.pdf", "archive.zip", "latin1.txt"]) {
+    const pdf = await info("~/notes/doc.pdf");
+    assert.deepEqual([pdf.json.kind, pdf.json.mime, pdf.json.text, pdf.json.editable], ["pdf", "application/pdf", undefined, undefined]);
+    assert.deepEqual([(await info("~/notes/renamed-pdf.bin")).json.kind, (await info("~/notes/fake.pdf")).json.kind], ["pdf", "file"]);
+    for (const name of ["archive.zip", "latin1.txt"]) {
       const file = await info(`~/notes/${name}`);
       assert.deepEqual([name, file.json.kind, file.json.mime, file.json.text], [name, "file", "application/octet-stream", undefined]);
     }
@@ -454,8 +470,10 @@ describe("server files", () => {
     assert.equal((await raw("~/notes/pic.svg")).headers["content-type"], "text/plain; charset=utf-8");
     assert.equal((await raw("~/notes/page.html", { extra: "&download=1" })).headers["content-disposition"], "attachment; filename*=UTF-8''page.html");
     const pdf = await raw("~/notes/doc.pdf");
-    assert.deepEqual([pdf.headers["content-type"], pdf.headers["content-disposition"]], ["application/octet-stream", "attachment; filename*=UTF-8''doc.pdf"]);
-    assert.match(String(pdf.headers["content-security-policy"]), /^sandbox/);
+    assert.deepEqual([pdf.headers["content-type"], pdf.headers["content-disposition"], pdf.headers["content-security-policy"]], ["application/pdf", "inline; filename*=UTF-8''doc.pdf", undefined]);
+    const zip = await raw("~/notes/archive.zip");
+    assert.deepEqual([zip.headers["content-type"], zip.headers["content-disposition"]], ["application/octet-stream", "attachment; filename*=UTF-8''archive.zip"]);
+    assert.match(String(zip.headers["content-security-policy"]), /^sandbox/);
     const shot = await raw("~/notes/shot.png");
     assert.deepEqual([shot.headers["content-type"], shot.headers["content-disposition"]], ["image/png", "inline; filename*=UTF-8''shot.png"]);
     assert.deepEqual(shot.body, png(640, 480));
@@ -522,6 +540,8 @@ describe("server files", () => {
       assert.deepEqual([post.status, JSON.parse(post.body.toString())], [405, { ok: false, error: "method not allowed" }]);
     }
     assert.equal((await call(port, `/api/fs${query("~/notes/readme.md")}`, { method: "HEAD" })).status, 405);
+    const rawPut = await call(port, `/api/fs/raw${query("~/notes/readme.md")}`, { method: "PUT", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(rawPut.status, 405);
   });
 
   test("each answer is an event: server-file with kind, size and raw (a range past the start is not), server-file-refused with reason and path", async () => {
@@ -541,6 +561,86 @@ describe("server files", () => {
       { kind: "server-file-refused", detail: { reason: "denied", path: join(home, "project/.env") } },
       { kind: "server-file-refused", detail: { reason: "invalid", path: "relative" } },
       { kind: "server-file-refused", detail: { reason: "forbidden", path: "~/notes/readme.md" } },
+    ]);
+  });
+
+  test("PUT saves a Markdown file in place of the old one when the version matches, keeping its mode and a symlink", async () => {
+    const path = join(home, "notes/edit.md");
+    put(path, "one\n");
+    chmodSync(path, 0o640);
+    const opened = await info("~/notes/edit.md");
+    assert.deepEqual([opened.json.editable, opened.json.version], [true, versionOf("one\n")]);
+    const saved = await save("~/notes/edit.md", { text: "# Two\n\nжж\n", version: opened.json.version });
+    assert.equal(saved.status, 200);
+    assert.deepEqual([saved.json.ok, saved.json.kind, saved.json.text, saved.json.editable, saved.json.version, saved.json.size], [true, "markdown", "# Two\n\nжж\n", true, versionOf("# Two\n\nжж\n"), 12]);
+    assert.equal(readFileSync(path, "utf8"), "# Two\n\nжж\n");
+    assert.equal(statSync(path).mode & 0o777, 0o640);
+    const stale = await save("~/notes/edit.md", { text: "lost\n", version: opened.json.version });
+    assert.deepEqual([stale.status, stale.json.reason, stale.json.error, stale.json.version, stale.json.display], [409, "changed", "The file changed on the server after you opened it.", versionOf("# Two\n\nжж\n"), "~/notes/edit.md"]);
+    assert.equal(readFileSync(path, "utf8"), "# Two\n\nжж\n");
+    const forced = await save("~/notes/edit.md", { text: "three\n", version: stale.json.version });
+    assert.deepEqual([forced.status, readFileSync(path, "utf8")], [200, "three\n"]);
+    const target = join(home, "notes/linked-target.md");
+    put(target, "target\n");
+    symlinkSync(target, join(home, "notes/through-link.md"));
+    const linked = await save("~/notes/through-link.md", { text: "via link\n", version: versionOf("target\n") });
+    assert.equal(linked.status, 200);
+    assert.ok(lstatSync(join(home, "notes/through-link.md")).isSymbolicLink());
+    assert.equal(readFileSync(target, "utf8"), "via link\n");
+    assert.deepEqual(readdirSync(join(home, "notes")).filter((name) => name.includes(".crew-")), []);
+  });
+
+  test("PUT refuses what is not a small Markdown file, a key, a stale or broken body, and what the reader may not open", async () => {
+    const readonly = { reason: "readonly", error: "Crew edits only Markdown files of at most 1 MB." };
+    const plain = await save("~/notes/plain.txt", { text: "x\n", version: versionOf("первая строка\nsecond\n") });
+    assert.deepEqual([plain.status, plain.json.reason, plain.json.error], [400, readonly.reason, readonly.error]);
+    put(join(home, "notes/run.sh"), "echo hi\n");
+    symlinkSync(join(home, "notes/run.sh"), join(home, "notes/script-link.md"));
+    const disguised = await save("~/notes/script-link.md", { text: "rm -rf ~\n", version: versionOf("echo hi\n") });
+    assert.deepEqual([disguised.status, disguised.json.reason], [400, "readonly"]);
+    assert.equal(readFileSync(join(home, "notes/run.sh"), "utf8"), "echo hi\n");
+    put(join(home, "notes/huge.md"), `${"y".repeat(99)}\n`.repeat(11000));
+    assert.deepEqual([(await save("~/notes/huge.md", { text: "x", version: "" })).json.reason, (await info("~/notes/huge.md")).json.editable], ["readonly", undefined]);
+    put(join(home, "notes/small.md"), "small\n");
+    const version = versionOf("small\n");
+    const big = await save("~/notes/small.md", { text: "z".repeat(MB + 1), version });
+    assert.deepEqual([big.status, big.json.reason, big.json.error], [413, "tooLarge", "Crew saves Markdown files of at most 1 MB."]);
+    const key = await save("~/notes/small.md", { text: `${PEM_HEADER}\nb3BlbnNzaC1rZXktdjEAAAAA\n`, version });
+    assert.deepEqual([key.status, key.json.reason], [403, "denied"]);
+    assert.deepEqual([(await save("~/notes/small.md", { text: "a\0b", version })).json.reason, (await save("~/notes/small.md", "{not json")).json.reason, (await save("~/notes/small.md", { text: 1, version })).json.reason], ["invalid", "invalid", "invalid"]);
+    const plainType = await save("~/notes/small.md", { text: "x\n", version }, { "content-type": "text/plain" });
+    assert.deepEqual([plainType.status, plainType.json.reason], [400, "invalid"]);
+    for (const headers of [{ "content-type": "application/json", "sec-fetch-site": "cross-site" }, { "content-type": "application/json", origin: "https://evil.example" }]) {
+      const reply = await save("~/notes/small.md", { text: "x\n", version }, headers);
+      assert.deepEqual([reply.status, reply.json], [403, { ok: false, reason: "denied", error: "forbidden" }]);
+    }
+    assert.equal(readFileSync(join(home, "notes/small.md"), "utf8"), "small\n");
+    assert.deepEqual([(await save("~/project/.claude/settings.json", { text: "{}", version: "" })).json.reason, (await save("~/notes/missing.md", { text: "x", version: "" })).json.reason, (await save(join(outside, "x.md"), { text: "x", version: "" })).json.reason], ["denied", "missing", "outside"]);
+  });
+
+  test("PUT into a folder Crew cannot write is unwritable and leaves nothing behind", { skip: isRoot }, async () => {
+    const folder = join(home, "notes/locked-folder");
+    put(join(folder, "a.md"), "a\n");
+    chmodSync(folder, 0o555);
+    try {
+      const reply = await save("~/notes/locked-folder/a.md", { text: "b\n", version: versionOf("a\n") });
+      assert.deepEqual([reply.status, reply.json.reason, reply.json.error], [403, "unwritable", "Crew can’t write this file."]);
+      assert.deepEqual(readdirSync(folder), ["a.md"]);
+    } finally {
+      chmodSync(folder, 0o755);
+    }
+  });
+
+  test("saves are events: server-file-saved with the size, server-file-save-refused with reason and path", async () => {
+    put(join(home, "notes/logged.md"), "l\n");
+    log.length = 0;
+    await save("~/notes/logged.md", { text: "logged\n", version: versionOf("l\n") });
+    await save("~/notes/logged.md", { text: "again\n", version: versionOf("l\n") });
+    await save("~/notes/logged.md", { text: "x" }, { "content-type": "application/json", "sec-fetch-site": "cross-site" });
+    assert.deepEqual(log, [
+      { kind: "server-file-saved", detail: { size: 7 } },
+      { kind: "server-file-save-refused", detail: { reason: "changed", path: join(home, "notes/logged.md") } },
+      { kind: "server-file-save-refused", detail: { reason: "forbidden", path: "~/notes/logged.md" } },
     ]);
   });
 
