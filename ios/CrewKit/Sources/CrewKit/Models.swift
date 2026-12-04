@@ -321,8 +321,10 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
     public var deliveredUpTo: Int?
     public var readUpTo: Int?
     public var readMessageId: Int?
+    public var look: Look?
+    public var baseLook: Look?
 
-    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], schedules: [ScheduleItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil, readMessageId: Int? = nil) {
+    public init(id: String, name: String, status: AgentStatus = .idle, unread: Int = 0, openQuestions: Int = 0, attention: Int = 0, contextTokens: Int? = nil, model: String = "", voiceId: String? = nil, link: String? = nil, subagents: [SubView] = [], projectName: String? = nil, alias: String? = nil, persona: String? = nil, activity: AgentActivity? = nil, agenda: [AgendaItem] = [], schedules: [ScheduleItem] = [], pinnedAt: String? = nil, lastMessageAt: String? = nil, deliveredUpTo: Int? = nil, readUpTo: Int? = nil, readMessageId: Int? = nil, look: Look? = nil, baseLook: Look? = nil) {
         self.id = id
         self.name = name
         self.status = status
@@ -345,6 +347,8 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         self.deliveredUpTo = deliveredUpTo
         self.readUpTo = readUpTo
         self.readMessageId = readMessageId
+        self.look = look
+        self.baseLook = baseLook
     }
 
     public var isPinned: Bool { pinnedAt != nil }
@@ -354,7 +358,7 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, status, unread, openQuestions, attention, contextTokens, model, voiceId, link, subagents
-        case projectName, alias, persona, activity, agenda, schedules, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo, readMessageId
+        case projectName, alias, persona, activity, agenda, schedules, pinnedAt, lastMessageAt, deliveredUpTo, readUpTo, readMessageId, look, baseLook
     }
 
     public init(from decoder: Decoder) throws {
@@ -381,6 +385,8 @@ public struct AgentView: Codable, Hashable, Sendable, Identifiable {
         deliveredUpTo = c.lenient(Int.self, .deliveredUpTo)
         readUpTo = c.lenient(Int.self, .readUpTo)
         readMessageId = c.lenient(Int.self, .readMessageId)
+        look = c.lenient(Look.self, .look)
+        baseLook = c.lenient(Look.self, .baseLook)
     }
 }
 

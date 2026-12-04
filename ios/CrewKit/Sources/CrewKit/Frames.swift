@@ -22,7 +22,7 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil)
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil)
     case sleep(SleepState?)
     case inbox([InboxItem])
     case memory(agentId: String, view: MemoryView?)
@@ -38,6 +38,9 @@ public enum ServerFrame: Hashable, Sendable {
     case banner(level: BannerLevel, text: String)
     case ack(clientId: String, callId: String?, error: String?)
     case secretResult(nonce: String, messageId: Int?, ok: Bool, error: String?)
+    case agentResult(nonce: String, ok: Bool, agentId: String?, error: String?)
+    case agentRemoved(agentId: String)
+    case archived([ArchivedAgent])
     case ping
     case version(web: String)
     case unknown(type: String)
@@ -60,6 +63,9 @@ public enum ServerFrame: Hashable, Sendable {
         case .banner: return "banner"
         case .ack: return "ack"
         case .secretResult: return "secret.result"
+        case .agentResult: return "agent.result"
+        case .agentRemoved: return "agent.removed"
+        case .archived: return "archived"
         case .ping: return "ping"
         case .version: return "version"
         case .unknown(let type): return type
@@ -80,7 +86,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent
     }
 
     init(from decoder: Decoder) throws {
@@ -99,7 +105,8 @@ private struct RawFrame: Decodable {
                 messages[agentId] = list.compactMap(\.value)
             }
             let inbox = c.lenient([Lossy<InboxItem>].self, .inbox).map { $0.compactMap(\.value) }
-            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox)
+            let archived = c.lenient([Lossy<ArchivedAgent>].self, .archived).map { $0.compactMap(\.value) }
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent))
         case "sleep":
             return .sleep(c.lenient(SleepState.self, .sleep))
         case "inbox":
@@ -147,6 +154,16 @@ private struct RawFrame: Decodable {
             guard let nonce = c.lenient(String.self, .nonce), !nonce.isEmpty else { return nil }
             let error = c.lenient(String.self, .error)
             return .secretResult(nonce: nonce, messageId: c.lenient(Int.self, .messageId), ok: c.lenient(Bool.self, .ok) ?? false, error: (error?.isEmpty ?? true) ? nil : error)
+        case "agent.result":
+            guard let nonce = c.lenient(String.self, .nonce), !nonce.isEmpty else { return nil }
+            let error = c.lenient(String.self, .error)
+            let agentId = c.lenient(String.self, .agentId)
+            return .agentResult(nonce: nonce, ok: c.lenient(Bool.self, .ok) ?? false, agentId: (agentId?.isEmpty ?? true) ? nil : agentId, error: (error?.isEmpty ?? true) ? nil : error)
+        case "agent.removed":
+            guard let agentId = c.lenient(String.self, .agentId), !agentId.isEmpty else { return nil }
+            return .agentRemoved(agentId: agentId)
+        case "archived":
+            return c.lenient([Lossy<ArchivedAgent>].self, .archived).map { .archived($0.compactMap(\.value)) }
         case "ping":
             return .ping
         case "version":
@@ -234,6 +251,10 @@ public enum ClientFrame: Hashable, Sendable {
     case memoryGet(agentId: String?)
     case inboxRefresh
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
+    case agentCreate(nonce: String, name: String, look: Look, area: String, persona: String?)
+    case agentLook(nonce: String, agentId: String, look: Look)
+    case agentArchive(nonce: String, agentId: String)
+    case agentRestore(nonce: String, agentId: String)
 
     public var clientId: String? {
         switch self {
@@ -360,6 +381,14 @@ public enum ClientFrame: Hashable, Sendable {
             var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
             if action == .correct, let text { object["text"] = .string(text) }
             return .object(object)
+        case .agentCreate(let nonce, let name, let look, let area, let persona):
+            return ["t": "agent.create", "nonce": .string(nonce), "name": .string(name), "look": look.json, "area": .string(area), "persona": JSONValue(persona)]
+        case .agentLook(let nonce, let agentId, let look):
+            return ["t": "agent.look", "nonce": .string(nonce), "agentId": .string(agentId), "look": look.json]
+        case .agentArchive(let nonce, let agentId):
+            return ["t": "agent.archive", "nonce": .string(nonce), "agentId": .string(agentId)]
+        case .agentRestore(let nonce, let agentId):
+            return ["t": "agent.restore", "nonce": .string(nonce), "agentId": .string(agentId)]
         }
     }
 

@@ -1,0 +1,554 @@
+{
+  "t": "snapshot",
+  "agents": [
+    {
+      "id": "claude-workers",
+      "name": "Кеша",
+      "status": "working",
+      "unread": 1,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": 48200,
+      "model": "claude-opus-5-5",
+      "voiceId": "ogi2DyUAKJb7CEdqqvlU",
+      "link": null,
+      "subagents": [],
+      "projectName": "Claude Workers",
+      "alias": "Кеша",
+      "persona": "Спокойный, говорит коротко и по делу.",
+      "activity": {
+        "kind": "web",
+        "at": "2026-12-02T09:37:12.000Z"
+      },
+      "agenda": [
+        {
+          "id": "a3",
+          "text": "Новая выгрузка готова к выкатке",
+          "task": "export",
+          "createdAt": "2026-12-02T07:05:00.000Z",
+          "updatedAt": "2026-12-02T07:40:00.000Z"
+        },
+        {
+          "id": "a5",
+          "text": "Показать направление дизайна для iPhone",
+          "task": null,
+          "createdAt": "2026-12-02T08:20:00.000Z",
+          "updatedAt": "2026-12-02T08:20:00.000Z"
+        }
+      ],
+      "pinnedAt": "2026-12-02T08:10:00.000Z",
+      "lastMessageAt": "2026-12-02T09:30:00.000Z",
+      "deliveredUpTo": null,
+      "readUpTo": null,
+      "look": null,
+      "baseLook": {
+        "shape": "tri",
+        "color": "violet",
+        "crest": "gear"
+      }
+    },
+    {
+      "id": "rvn",
+      "name": "RVN",
+      "status": "waiting-for-you",
+      "unread": 0,
+      "openQuestions": 2,
+      "attention": 2,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "MWyJiWDobXN8FX3CJTdE",
+      "link": "https://app.t3.codes/threads/fake-env/5b40d316-d85f-4322-8b52-de28ad5318eb",
+      "subagents": [],
+      "projectName": "RVN",
+      "alias": null,
+      "persona": null,
+      "activity": null,
+      "agenda": [],
+      "pinnedAt": "2026-12-01T21:00:00.000Z",
+      "lastMessageAt": "2026-12-02T09:31:00.000Z",
+      "deliveredUpTo": 15,
+      "readUpTo": 13,
+      "look": {
+        "shape": "round",
+        "color": "brown",
+        "crest": "tuft"
+      },
+      "baseLook": {
+        "shape": "tri",
+        "color": "blue",
+        "crest": "sail"
+      }
+    },
+    {
+      "id": "recapp",
+      "name": "RECAPP",
+      "status": "working",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "SAz9YHcvj6GT2YYXdXww",
+      "link": null,
+      "subagents": [],
+      "projectName": "RECAPP",
+      "alias": null,
+      "persona": null,
+      "activity": {
+        "kind": "tools",
+        "at": "2026-12-02T09:38:02.000Z"
+      },
+      "agenda": [],
+      "pinnedAt": null,
+      "lastMessageAt": "2026-12-02T09:38:00.000Z",
+      "look": null,
+      "baseLook": {
+        "shape": "tri",
+        "color": "teal",
+        "crest": "antenna"
+      }
+    },
+    {
+      "id": "heartbit",
+      "name": "HeartBit",
+      "status": "idle",
+      "unread": 3,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "EDpEYNf6XIeKYRzYcx4I",
+      "link": null,
+      "subagents": [],
+      "projectName": "HeartBit",
+      "alias": null,
+      "persona": null,
+      "activity": null,
+      "agenda": [],
+      "pinnedAt": null,
+      "lastMessageAt": "2026-12-02T09:12:00.000Z",
+      "look": null,
+      "baseLook": {
+        "shape": "round",
+        "color": "pink",
+        "crest": "heart"
+      }
+    },
+    {
+      "id": "yourproblemsuka",
+      "name": "Yourproblemsuka",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": "d60rsXo2p0OwikDR5bS7",
+      "link": null,
+      "subagents": [],
+      "projectName": "Yourproblemsuka",
+      "alias": null,
+      "persona": null,
+      "activity": null,
+      "agenda": [],
+      "pinnedAt": null,
+      "lastMessageAt": null,
+      "look": null,
+      "baseLook": {
+        "shape": "round",
+        "color": "green",
+        "crest": "bubble"
+      }
+    },
+    {
+      "id": "marketing",
+      "name": "Marketing",
+      "status": "idle",
+      "unread": 0,
+      "openQuestions": 0,
+      "attention": 0,
+      "contextTokens": null,
+      "model": "claude-opus-5-5",
+      "voiceId": null,
+      "link": null,
+      "subagents": [],
+      "projectName": "Marketing",
+      "alias": null,
+      "persona": null,
+      "activity": null,
+      "agenda": [],
+      "schedules": [],
+      "pinnedAt": null,
+      "lastMessageAt": "2026-12-04T10:00:00.000Z",
+      "deliveredUpTo": null,
+      "readUpTo": null,
+      "look": {
+        "shape": "round",
+        "color": "orange",
+        "crest": "fan"
+      },
+      "baseLook": null
+    }
+  ],
+  "messages": {
+    "claude-workers": [],
+    "recapp": [],
+    "heartbit": [],
+    "yourproblemsuka": [],
+    "rvn": [
+      {
+        "id": 11,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "Вот эти две строки, у них сумма другая",
+          "via": "text",
+          "clientId": "v17-send-1"
+        },
+        "createdAt": "2026-12-02T09:05:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 12,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "text",
+        "body": {
+          "text": "Сверил. Разница в округлении."
+        },
+        "createdAt": "2026-12-02T09:21:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 13,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "Да. И напиши в канал релизов до выкатки",
+          "via": "text",
+          "clientId": "v17-send-2",
+          "replyTo": {
+            "id": 12,
+            "role": "agent",
+            "text": "Сверил. Разница в округлении."
+          }
+        },
+        "createdAt": "2026-12-02T09:24:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 14,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "И проверь, чтобы НДС считался как раньше",
+          "via": "voice",
+          "language": "ru",
+          "clientId": "v17-voice-1"
+        },
+        "createdAt": "2026-12-02T09:26:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 15,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "question",
+        "body": {
+          "questionId": "q7",
+          "task": "Миграция отчётов на новый API",
+          "question": "Выкатывать новую выгрузку сегодня вечером?",
+          "context": "",
+          "options": [
+            "Подождать сверки"
+          ],
+          "recommendation": "Выкатить в 19:00",
+          "ifNoAnswer": "Выкачу завтра в 10:00",
+          "urgent": false,
+          "status": "answered",
+          "answer": "yes",
+          "answeredAt": "2026-12-02T09:28:00.000Z",
+          "closedBy": "card",
+          "clientId": "v17-answer-1"
+        },
+        "createdAt": "2026-12-02T09:11:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 16,
+        "agentId": "rvn",
+        "role": "andrei",
+        "kind": "text",
+        "body": {
+          "text": "Отзывай сейчас",
+          "via": "text",
+          "clientId": "v17-send-3"
+        },
+        "createdAt": "2026-12-02T09:30:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 17,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "question",
+        "body": {
+          "questionId": "q8",
+          "task": "Аудит прав доступа",
+          "question": "Отозвать доступ прямо сейчас?",
+          "context": "У бывшего подрядчика остался доступ на чтение к продовой базе.",
+          "options": [
+            "Отозвать завтра утром",
+            "Сначала спросить подрядчика"
+          ],
+          "recommendation": "Отозвать сейчас",
+          "ifNoAnswer": "отзову сам и напишу, что сделал",
+          "urgent": true,
+          "status": "open"
+        },
+        "createdAt": "2026-12-02T09:31:00.000Z",
+        "topic": null
+      },
+      {
+        "id": 18,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "question",
+        "body": {
+          "questionId": "q6",
+          "task": "Письмо клиенту",
+          "question": "Отправить черновик?",
+          "context": "",
+          "options": [],
+          "recommendation": "Отправить",
+          "ifNoAnswer": "",
+          "urgent": false,
+          "status": "answered",
+          "answer": "Отправил сам",
+          "answeredAt": "2026-12-02T09:31:30.000Z",
+          "closedBy": "chat"
+        },
+        "createdAt": "2026-12-02T09:31:10.000Z",
+        "topic": null
+      }
+    ],
+    "marketing": []
+  },
+  "speechRate": 1.3,
+  "sleep": {
+    "since": "2026-12-02T01:12:00.000Z",
+    "by": "rvn"
+  },
+  "inbox": [
+    {
+      "id": "q17",
+      "agentId": "rvn",
+      "kind": "question",
+      "urgent": true,
+      "at": "2026-12-02T09:31:00.000Z",
+      "message": {
+        "id": 17,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "question",
+        "body": {
+          "questionId": "q8",
+          "task": "Аудит прав доступа",
+          "question": "Отозвать доступ прямо сейчас?",
+          "context": "У бывшего подрядчика остался доступ на чтение к продовой базе.",
+          "options": [
+            "Отозвать завтра утром",
+            "Сначала спросить подрядчика"
+          ],
+          "recommendation": "Отозвать сейчас",
+          "ifNoAnswer": "отзову сам и напишу, что сделал",
+          "urgent": true,
+          "status": "open"
+        },
+        "createdAt": "2026-12-02T09:31:00.000Z",
+        "topic": null
+      }
+    },
+    {
+      "id": "s20",
+      "agentId": "rvn",
+      "kind": "secret",
+      "urgent": false,
+      "at": "2026-12-02T09:20:00.000Z",
+      "message": {
+        "id": 20,
+        "agentId": "rvn",
+        "role": "agent",
+        "kind": "secret",
+        "body": {
+          "requestId": "req-1",
+          "threadId": "thread-sub-1",
+          "label": "GitHub token",
+          "reason": "To open the pull request",
+          "url": "https://github.com/settings/tokens",
+          "placeholder": "ghp_…",
+          "delivery": "file",
+          "status": "pending",
+          "from": {
+            "kind": "sub-agent",
+            "title": "vw-311 · Fix the login form"
+          },
+          "link": "https://t3.example/threads/thread-sub-1",
+          "text": "Needs a secret: GitHub token. Enter it on Crew’s web page, or in T3."
+        },
+        "createdAt": "2026-12-02T09:20:00.000Z",
+        "topic": null
+      }
+    },
+    {
+      "id": "pturn-item:approval:thread-sub-2:7",
+      "agentId": "claude-workers",
+      "kind": "prompt",
+      "urgent": false,
+      "at": "2026-12-02T09:25:00.000Z",
+      "prompt": {
+        "text": "Sub-agent “vw-311 · Fix the login form” is waiting in T3: a command to approve: npm publish",
+        "kind": "command",
+        "link": "https://app.t3.codes/threads/fake-env/thread-sub-2"
+      }
+    }
+  ],
+  "archived": [
+    {
+      "id": "sparrow",
+      "name": "Воробей",
+      "archivedAt": "2026-12-04T09:00:00.000Z",
+      "look": {
+        "shape": "round",
+        "color": "brown",
+        "crest": "tuft"
+      },
+      "baseLook": null
+    },
+    {
+      "id": "old-helper",
+      "name": "Old helper",
+      "archivedAt": "2026-11-20T12:00:00.000Z",
+      "look": null,
+      "baseLook": {
+        "shape": "tri",
+        "color": "indigo",
+        "crest": "sprout"
+      }
+    },
+    {
+      "name": "no id"
+    }
+  ],
+  "newAgent": {
+    "projectsDir": "~/projects",
+    "looks": {
+      "shapes": [
+        {
+          "id": "round",
+          "label": "Round"
+        },
+        {
+          "id": "tri",
+          "label": "Triangle"
+        }
+      ],
+      "colors": [
+        {
+          "id": "pink",
+          "label": "Pink",
+          "base": "#FF5C7A",
+          "deep": "#E0365A",
+          "soft": "#FFD1DB"
+        },
+        {
+          "id": "orange",
+          "label": "Orange",
+          "base": "#FF9F1C",
+          "deep": "#E57A00",
+          "soft": "#FFE3BF"
+        },
+        {
+          "id": "brown",
+          "label": "Brown",
+          "base": "#B7794A",
+          "deep": "#8F5530",
+          "soft": "#F3DCC6"
+        },
+        {
+          "id": "green",
+          "label": "Green",
+          "base": "#2FBF71",
+          "deep": "#1E9A57",
+          "soft": "#CDF3DD"
+        },
+        {
+          "id": "teal",
+          "label": "Teal",
+          "base": "#14B8A6",
+          "deep": "#0B8F84",
+          "soft": "#C2F2EA"
+        },
+        {
+          "id": "blue",
+          "label": "Blue",
+          "base": "#3B82F6",
+          "deep": "#1D5BD6",
+          "soft": "#D3E4FF"
+        },
+        {
+          "id": "indigo",
+          "label": "Indigo",
+          "base": "#6366F1",
+          "deep": "#4646D6",
+          "soft": "#DEDFFF"
+        },
+        {
+          "id": "violet",
+          "label": "Violet",
+          "base": "#8B5CF6",
+          "deep": "#6A3FDB",
+          "soft": "#E4DAFF"
+        }
+      ],
+      "crests": [
+        {
+          "id": "heart",
+          "label": "Pixel heart"
+        },
+        {
+          "id": "antenna",
+          "label": "Antenna"
+        },
+        {
+          "id": "sail",
+          "label": "Sail"
+        },
+        {
+          "id": "fan",
+          "label": "Fan"
+        },
+        {
+          "id": "sprout",
+          "label": "Sprout"
+        },
+        {
+          "id": "bubble",
+          "label": "Speech bubble"
+        },
+        {
+          "id": "gear",
+          "label": "Gear"
+        },
+        {
+          "id": "tuft",
+          "label": "Tuft"
+        }
+      ],
+      "version": 1
+    }
+  }
+}
