@@ -8,7 +8,7 @@ enum MacChrome {
     static let avatar: CGFloat = 40
     static let icon: CGFloat = 36
     static let searchHeight: CGFloat = 36
-    static let page: CGFloat = 340
+    static let page: CGFloat = MacWidth.page
 }
 
 struct MacIconButtonStyle: ButtonStyle {
@@ -44,6 +44,11 @@ struct MacChatHeader: View {
             }
             .buttonStyle(DimOnPress())
             .hoverEffect(.highlight)
+            .onHover { (inside: Bool) in
+                if inside {
+                    router?.preparePage(agentId)
+                }
+            }
             .accessibilityLabel(Text("\(agentName): details and sub-agents"))
             Spacer(minLength: 12)
             HStack(spacing: 6) {
@@ -57,6 +62,11 @@ struct MacChatHeader: View {
                         .foregroundStyle(open ? Palette.accentText : Palette.text2)
                 }
                 .buttonStyle(MacIconButtonStyle(on: open))
+                .onHover { (inside: Bool) in
+                    if inside {
+                        router?.preparePage(agentId)
+                    }
+                }
                 .accessibilityLabel(open ? "Hide the agent page" : "Show the agent page")
             }
         }

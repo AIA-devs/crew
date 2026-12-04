@@ -88,10 +88,10 @@ struct ChatMessageRow: View {
             ChatNotice(message: message)
         } else if message.kind == .question, let card = message.question {
             ChatQuestionCard(message: message, card: card, agentName: actions.agentName)
-                .macReadableWidth(MacWidth.card, alignment: .leading)
+                .macCardWidth()
         } else if message.kind == .secret, let secret = message.secret {
             SecretCardView(message: message, secret: secret, agentName: actions.agentName)
-                .macReadableWidth(MacWidth.card, alignment: .leading)
+                .macCardWidth()
         } else if message.kind == .call {
             ChatCallRow(message: message, agentName: actions.agentName)
         } else {
@@ -110,7 +110,7 @@ struct DaySeparator: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .background(Palette.muted.opacity(0.7), in: Capsule())
-            .frame(maxWidth: .infinity)
+            .macCentered()
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -120,6 +120,7 @@ struct UnreadDividerRow: View {
         Text("Unread messages")
             .font(.crew(.footnoteEmphasized))
             .foregroundStyle(Palette.accentText)
+            .macTrailShift(0.5)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
             .background(Palette.unreadDivider)
@@ -1009,7 +1010,7 @@ struct ChatNotice: View {
             .padding(.vertical, 5)
             .background(Palette.muted.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 32)
-            .frame(maxWidth: .infinity)
+            .macCentered()
     }
 
     private var t3Notice: some View {
@@ -1040,7 +1041,7 @@ struct ChatNotice: View {
         .padding(.vertical, 6)
         .background(Palette.waitSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity)
+        .macCentered()
     }
 
     static func styled(_ text: String) -> Text {

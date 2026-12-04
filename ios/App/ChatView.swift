@@ -77,7 +77,6 @@ struct ChatView: View {
     var active: Bool = true
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.macChatWidth) private var macChatWidth: CGFloat?
     @State private var rowsCache: ChatRowsCache = ChatRowsCache()
     @State private var dividerRequest: Int = 0
     @State private var atBottom: Bool = true
@@ -109,15 +108,18 @@ struct ChatView: View {
             }, onToast: { (text: String) in
                 show(toast: text)
             })
+            .macTrailPadding(active)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ChatTopBar(agentId: agentId)
+                .macTrailPadding(active)
         }
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) {
             if let toast {
                 ToastLabel(text: toast)
                     .padding(.bottom, 110)
+                    .macTrailShift(0.5)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .allowsHitTesting(false)
             }
@@ -278,6 +280,7 @@ struct ChatView: View {
         }
         .defaultScrollAnchor(.bottom)
         .macBubbleCapReader()
+        .macTrailIndicators(active)
         .modifier(KeepsBottomOnResize())
         .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
         .scrollDismissesKeyboard(.interactively)
@@ -290,11 +293,6 @@ struct ChatView: View {
         .onChange(of: scrollRequest) { _, _ in
             withAnimation(.smooth(duration: 0.28)) {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
-        }
-        .onChange(of: macChatWidth) { _, _ in
-            if atBottom && active {
-                pinRequest += 1
             }
         }
         .onChange(of: pinRequest) { _, _ in
@@ -328,6 +326,7 @@ struct ChatView: View {
             }
             .padding(.trailing, Spacing.gutter)
             .padding(.bottom, 8)
+            .macTrailShift(1)
         }
     }
 
@@ -695,7 +694,7 @@ struct ChatIntro: View {
         }
         .frame(maxWidth: 360)
         .padding(24)
-        .frame(maxWidth: .infinity)
+        .macCentered()
         .padding(.top, 80)
     }
 }

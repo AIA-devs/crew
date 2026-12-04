@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fixed: the agent page slides out the moment you click the agent's name, and the chat no longer jumps: messages keep their width and place while the page slides in over the right of the chat. Before, the chat re-wrapped first and the page came about a second later. Question and secret cards are never wider than the chat beside the page.
+
 ## 0.1.0 (18) - 2026-12-04
 
 ### Mac

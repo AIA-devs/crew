@@ -167,6 +167,23 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(BubbleWidth.cap(chatWidth: 0, gutter: 16, sideInset: 64))
     }
 
+    func testBubblesKeepTheirWidthWhenTheAgentPageOpens() {
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 910, gutter: 16, sideInset: 64, beside: 340), 455)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 1580, gutter: 16, sideInset: 64, beside: 340), 790)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 800, gutter: 16, sideInset: 64, beside: 340), 364)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 600, gutter: 16, sideInset: 64, beside: 340), 280)
+        XCTAssertEqual(BubbleWidth.cap(chatWidth: 300, gutter: 16, sideInset: 64, beside: 340), 204)
+        XCTAssertNil(BubbleWidth.cap(chatWidth: 0, gutter: 16, sideInset: 64, beside: 340))
+    }
+
+    func testCardsFitTheChatBesideTheAgentPage() {
+        XCTAssertEqual(BubbleWidth.card(chatWidth: 1580, sideInset: 12, beside: 340), 640)
+        XCTAssertEqual(BubbleWidth.card(chatWidth: 910, sideInset: 12, beside: 340), 546)
+        XCTAssertEqual(BubbleWidth.card(chatWidth: 600, sideInset: 12, beside: 340), 300)
+        XCTAssertEqual(BubbleWidth.card(chatWidth: 280, sideInset: 12, beside: 340), 256)
+        XCTAssertNil(BubbleWidth.card(chatWidth: 0, sideInset: 12, beside: 340))
+    }
+
     func testPhotosFillTheBubbleWidthTheTextGives() {
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 600), 300)
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 900, limit: 600), 600)

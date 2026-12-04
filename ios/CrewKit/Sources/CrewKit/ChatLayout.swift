@@ -95,11 +95,26 @@ extension TimelineItem {
 public enum BubbleWidth {
     public static let share: Double = 0.5
     public static let floor: Double = 400
+    public static let besideFloor: Double = 280
+    public static let card: Double = 640
+    public static let cardFloor: Double = 300
 
     public static func cap(chatWidth: Double, gutter: Double, sideInset: Double) -> Double? {
         guard chatWidth > 0 else { return nil }
         let room: Double = max(0, chatWidth - 2 * gutter - sideInset)
         return min(room, max(chatWidth * share, min(room, floor)))
+    }
+
+    public static func cap(chatWidth: Double, gutter: Double, sideInset: Double, beside page: Double) -> Double? {
+        guard let wide = cap(chatWidth: chatWidth, gutter: gutter, sideInset: sideInset) else { return nil }
+        let room: Double = chatWidth - page - 2 * gutter - sideInset
+        return min(wide, max(room, besideFloor))
+    }
+
+    public static func card(chatWidth: Double, sideInset: Double, beside page: Double) -> Double? {
+        guard chatWidth > 0 else { return nil }
+        let room: Double = chatWidth - 2 * sideInset
+        return min(card, max(0, room), max(room - page, cardFloor))
     }
 }
 

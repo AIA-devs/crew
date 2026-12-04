@@ -2,19 +2,20 @@ import SwiftUI
 import CrewKit
 
 enum MacWidth {
-    static let card: CGFloat = 640
+    static let card: CGFloat = CGFloat(BubbleWidth.card)
     static let column: CGFloat = 780
+    static let page: CGFloat = 340
 }
 
 private struct MacBubbleCapKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
-private struct MacChatWidthKey: EnvironmentKey {
+private struct MacCardCapKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
-private struct MacDeckWidthKey: EnvironmentKey {
+private struct MacBesideKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
@@ -24,14 +25,14 @@ extension EnvironmentValues {
         set { self[MacBubbleCapKey.self] = newValue }
     }
 
-    var macChatWidth: CGFloat? {
-        get { self[MacChatWidthKey.self] }
-        set { self[MacChatWidthKey.self] = newValue }
+    var macCardCap: CGFloat? {
+        get { self[MacCardCapKey.self] }
+        set { self[MacCardCapKey.self] = newValue }
     }
 
-    var macDeckWidth: CGFloat? {
-        get { self[MacDeckWidthKey.self] }
-        set { self[MacDeckWidthKey.self] = newValue }
+    var macBeside: CGFloat? {
+        get { self[MacBesideKey.self] }
+        set { self[MacBesideKey.self] = newValue }
     }
 }
 
@@ -39,11 +40,14 @@ struct MacBubbleCapReader: ViewModifier {
     nonisolated(unsafe) static var lastWidth: CGFloat = 0
 
     @State private var width: CGFloat = MacBubbleCapReader.lastWidth
-    @Environment(\.macChatWidth) private var target: CGFloat?
 
     func body(content: Content) -> some View {
+        let chat: Double = Double(width)
+        let page: Double = Double(MacWidth.page)
         content
-            .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: Double(target ?? width), gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset)).map { CGFloat($0) })
+            .environment(\.macBubbleCap, BubbleWidth.cap(chatWidth: chat, gutter: Double(Spacing.gutter), sideInset: Double(Spacing.bubbleSideInset), beside: page).map { CGFloat($0) })
+            .environment(\.macCardCap, BubbleWidth.card(chatWidth: chat, sideInset: Double(Metrics.cardSideInset), beside: page).map { CGFloat($0) })
+            .environment(\.macBeside, width > 0 ? max(width - MacWidth.page, 0) : nil)
             .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) in
                 proxy.size.width
             } action: { (value: CGFloat) in
@@ -55,11 +59,22 @@ struct MacBubbleCapReader: ViewModifier {
     }
 }
 
+#if targetEnvironment(macCatalyst)
 struct MacBubbleCap: ViewModifier {
     let mine: Bool
     @Environment(\.macBubbleCap) private var cap
 
     func body(content: Content) -> some View {
+        if mine {
+            capped(content)
+                .modifier(MacTrailShift(share: 1))
+        } else {
+            capped(content)
+        }
+    }
+
+    @ViewBuilder
+    private func capped(_ content: Content) -> some View {
         if let cap {
             content
                 .frame(maxWidth: cap, alignment: mine ? .trailing : .leading)
@@ -68,6 +83,58 @@ struct MacBubbleCap: ViewModifier {
         }
     }
 }
+
+struct MacCardCap: ViewModifier {
+    @Environment(\.macCardCap) private var cap
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: cap ?? MacWidth.card, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct MacCentered: ViewModifier {
+    @Environment(\.macBeside) private var beside
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: beside ?? .infinity)
+            .frame(maxWidth: .infinity)
+            .modifier(MacTrailShift(share: 0.5))
+    }
+}
+
+struct MacTrailShift: ViewModifier {
+    let share: CGFloat
+    @Environment(MacRouter.self) private var router: MacRouter?
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: -(router?.trail ?? 0) * share)
+    }
+}
+
+struct MacTrailPadding: ViewModifier {
+    let follows: Bool
+    @Environment(MacRouter.self) private var router: MacRouter?
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.trailing, follows ? router?.trail ?? 0 : 0)
+    }
+}
+
+struct MacTrailIndicators: ViewModifier {
+    let follows: Bool
+    @Environment(MacRouter.self) private var router: MacRouter?
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.trailing, follows && router?.pageSettled == true ? MacWidth.page : 0, for: .scrollIndicators)
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder
@@ -85,6 +152,51 @@ extension View {
     func macBubbleWidth(mine: Bool) -> some View {
         #if targetEnvironment(macCatalyst)
         modifier(MacBubbleCap(mine: mine))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macCardWidth() -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacCardCap())
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macCentered() -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacCentered())
+        #else
+        frame(maxWidth: .infinity)
+        #endif
+    }
+
+    @ViewBuilder
+    func macTrailShift(_ share: CGFloat) -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacTrailShift(share: share))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macTrailPadding(_ follows: Bool = true) -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacTrailPadding(follows: follows))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macTrailIndicators(_ follows: Bool) -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacTrailIndicators(follows: follows))
         #else
         self
         #endif

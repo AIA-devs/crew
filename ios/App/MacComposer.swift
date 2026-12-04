@@ -234,6 +234,7 @@ struct MacFileDrop: ViewModifier {
             .overlay {
                 if targeted {
                     MacDropHint()
+                        .macTrailPadding()
                         .transition(.opacity)
                         .allowsHitTesting(false)
                 }
