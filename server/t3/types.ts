@@ -110,6 +110,7 @@ export interface T3 {
   warmSecretAnswer?(): void;
   backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
+  addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
   runActivity(runId: string): { at: string; text: string } | null;

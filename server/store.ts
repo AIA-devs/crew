@@ -33,6 +33,8 @@ export type AgentRow = {
   pinned_at: string | null;
   delivered_up_to: number | null;
   read_up_to: number | null;
+  look: string | null;
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -227,6 +229,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "pinned_at", "ALTER TABLE agents ADD COLUMN pinned_at TEXT"],
   ["agents", "delivered_up_to", "ALTER TABLE agents ADD COLUMN delivered_up_to INTEGER"],
   ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
+  ["agents", "look", "ALTER TABLE agents ADD COLUMN look TEXT"],
+  ["agents", "archived_at", "ALTER TABLE agents ADD COLUMN archived_at TEXT"],
   ["devices", "live_activity_token", "ALTER TABLE devices ADD COLUMN live_activity_token TEXT"],
   ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
   ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
@@ -287,6 +291,10 @@ export class Store {
       .prepare("INSERT INTO agents(id, name, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name")
       .run(id, name, now, now);
     return this.agent(id)!;
+  }
+
+  archivedAgents(): AgentRow[] {
+    return this.db.prepare("SELECT * FROM agents WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id").all() as unknown as AgentRow[];
   }
 
   agent(id: string): AgentRow | null {

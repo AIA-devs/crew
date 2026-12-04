@@ -2,6 +2,7 @@
   {
     "id": "heartbit",
     "name": "HeartBit",
+    "look": "round-pink-heart",
     "projectRoot": "/home/orchestrator/projects/heartbit",
     "identity": "heartbit.md",
     "worktrees": true
@@ -9,6 +10,7 @@
   {
     "id": "recapp",
     "name": "RECAPP",
+    "look": "tri-teal-antenna",
     "projectRoot": "/home/orchestrator/.t3/projects/talkable",
     "identity": "recapp.md",
     "worktrees": true,
@@ -19,6 +21,7 @@
   {
     "id": "rvn",
     "name": "RVN",
+    "look": "tri-blue-sail",
     "projectRoot": "/home/orchestrator/projects/rvn",
     "identity": "rvn.md",
     "worktrees": false,
@@ -31,6 +34,7 @@
   {
     "id": "yourproblemsuka",
     "name": "Yourproblemsuka",
+    "look": "round-green-bubble",
     "projectRoot": "/home/orchestrator/.t3/projects/yourproblemsuka-ai",
     "identity": "yourproblemsuka.md",
     "worktrees": false
@@ -38,6 +42,7 @@
   {
     "id": "claude-workers",
     "name": "Claude Workers",
+    "look": "tri-violet-gear",
     "projectRoot": "/home/orchestrator/projects/claude-workers",
     "identity": "claude-workers.md",
     "worktrees": true
@@ -45,6 +50,7 @@
   {
     "id": "chats",
     "name": "Chats",
+    "look": "round-orange-sprout",
     "projectRoot": "/home/orchestrator/chats",
     "identity": "chats.md",
     "worktrees": false

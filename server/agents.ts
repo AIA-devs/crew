@@ -84,13 +84,14 @@ export type SendSource =
   | "profile"
   | "schedule"
   | "schedule-removed"
+  | "created"
   | "other";
 
 export type SendResult = { ok: true; runId: string | null; queued: boolean; merged?: boolean } | { ok: false; error: string };
 
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
-const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "other"]);
+const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "created", "other"]);
 const NO_CONTEXT: ReadonlySet<string> = new Set(["profile", "schedule-removed"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
@@ -235,9 +236,9 @@ export type AgentsDeps = {
 };
 
 export class Agents {
-  readonly list: AgentConfig[];
   readonly refreshing = new Set<string>();
   private readonly deps: AgentsDeps;
+  private current: AgentConfig[];
   private readonly byId: Map<string, AgentConfig>;
   private readonly retryAt = new Map<string, number>();
   private readonly failures = new Map<string, number>();
@@ -259,8 +260,12 @@ export class Agents {
 
   constructor(deps: AgentsDeps) {
     this.deps = deps;
-    this.list = deps.agents;
+    this.current = [...deps.agents];
     this.byId = new Map(deps.agents.map((agent) => [agent.id, agent]));
+  }
+
+  get list(): AgentConfig[] {
+    return this.current;
   }
 
   config(agentId: string): AgentConfig {
@@ -317,18 +322,45 @@ export class Agents {
   }
 
   init(): void {
-    for (const agent of this.list) {
-      this.deps.store.ensureAgent(agent.id, agent.name);
-      this.renderFolder(agent);
-      try {
-        if (applyConnectors(agent.projectRoot, agent.connectors) === "written") this.deps.store.addEvent("connectors", agent.id, { projectRoot: agent.projectRoot, keep: agent.connectors ?? null });
-      } catch (error) {
-        this.deps.store.addEvent("connectors-failed", agent.id, { projectRoot: agent.projectRoot, error: errorText(error) });
-      }
-      const row = this.deps.store.agent(agent.id);
-      const last = row?.last_andrei_at ?? this.deps.store.lastAndreiAt(agent.id);
-      if (last) this.lastAndrei.set(agent.id, Date.parse(last));
+    for (const agent of this.list) this.setUp(agent);
+  }
+
+  private setUp(agent: AgentConfig): void {
+    this.deps.store.ensureAgent(agent.id, agent.name);
+    this.renderFolder(agent);
+    try {
+      if (applyConnectors(agent.projectRoot, agent.connectors) === "written") this.deps.store.addEvent("connectors", agent.id, { projectRoot: agent.projectRoot, keep: agent.connectors ?? null });
+    } catch (error) {
+      this.deps.store.addEvent("connectors-failed", agent.id, { projectRoot: agent.projectRoot, error: errorText(error) });
     }
+    const row = this.deps.store.agent(agent.id);
+    const last = row?.last_andrei_at ?? this.deps.store.lastAndreiAt(agent.id);
+    if (last) this.lastAndrei.set(agent.id, Date.parse(last));
+  }
+
+  add(agent: AgentConfig): void {
+    if (this.byId.has(agent.id)) throw new Error(`agent ${agent.id} is already running`);
+    this.byId.set(agent.id, agent);
+    try {
+      this.setUp(agent);
+    } catch (error) {
+      this.byId.delete(agent.id);
+      throw error;
+    }
+    this.current = [...this.current, agent];
+    this.assignVoice(agent.id);
+    this.deps.onChange(agent.id);
+  }
+
+  remove(agentId: string): AgentConfig | null {
+    const agent = this.byId.get(agentId);
+    if (!agent) return null;
+    this.current = this.current.filter((item) => item.id !== agentId);
+    this.byId.delete(agentId);
+    const warm = this.warmed.get(agentId);
+    if (warm) this.deps.t3.dropWarmSend?.(warm);
+    for (const map of [this.retryAt, this.failures, this.outboxRetryAt, this.sendFailures, this.gone, this.pendingStart, this.holdRun, this.lastTopic, this.warmed, this.cliMessages]) map.delete(agentId);
+    return agent;
   }
 
   private readRule(path: string, fallback: string): string {
@@ -606,7 +638,7 @@ export class Agents {
 
   private async drain(agentId: string, force: boolean): Promise<void> {
     for (;;) {
-      if (this.refreshing.has(agentId)) return;
+      if (!this.byId.has(agentId) || this.refreshing.has(agentId)) return;
       const row = this.row(agentId);
       if (row.prepare_run_id) return;
       const items = deliverable(this.deps.store.outbox(agentId));
@@ -1044,6 +1076,18 @@ export class Agents {
 
   voiceId(agentId: string): string | null {
     return this.deps.store.agent(agentId)?.voice_id ?? null;
+  }
+
+  assignVoice(agentId: string): string | null {
+    const known = new Set(this.voices.map((voice) => voice.id));
+    const current = this.voiceId(agentId);
+    const taken = this.list.filter((agent) => agent.id !== agentId).map((agent) => this.voiceId(agent.id)).filter((id): id is string => id !== null && known.has(id));
+    if (current && known.has(current) && !taken.includes(current)) return current;
+    const voiceId = pickVoice(this.voices, taken, this.deps.random);
+    if (!voiceId) return current;
+    this.deps.store.updateAgent(agentId, { voice_id: voiceId });
+    this.deps.store.addEvent("voice-assigned", agentId, { voiceId, previous: current });
+    return voiceId;
   }
 
   assignVoices(): string[] {

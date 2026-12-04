@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { type Look, lookFromKey } from "../web/src/brand/bird.ts";
 import { JUST_LEFT_MS, type JustLeftMode, parseJustLeft } from "./push/policy.ts";
 import { DEFAULT_PR_QUERY } from "./prs.ts";
 
@@ -16,12 +17,17 @@ export type AgentConfig = {
   worktrees: boolean;
   connectors?: string[];
   linkLaunched?: boolean;
+  baseLook?: Look;
+  createdAt?: string;
 };
+
+export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
 export type Config = {
   configDir: string;
   ownerName: string;
   home: string;
+  projectsDir: string;
   host: string;
   port: number;
   t3Home: string;
@@ -197,6 +203,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     configDir: config,
     ownerName: cleanOwnerName(env.CREW_OWNER_NAME),
     home: absolute(env.CREW_HOME || "~/crew", process.cwd()),
+    projectsDir: absolute(env.CREW_PROJECTS_DIR?.trim() || "~/projects", process.cwd()),
     host: env.CREW_HOST || "0.0.0.0",
     port: int(env.CREW_PORT, 4830),
     t3Home,
@@ -258,9 +265,12 @@ export function loadAgents(cfg: Config): AgentConfig[] {
   return raw.map((entry, index) => {
     const item = entry as Record<string, unknown>;
     const id = String(item.id ?? "");
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`${cfg.agentsFile}: agent ${index} has an invalid id`);
+    if (!AGENT_ID.test(id)) throw new Error(`${cfg.agentsFile}: agent ${index} has an invalid id`);
     if (seen.has(id)) throw new Error(`${cfg.agentsFile}: duplicate agent id ${id}`);
     seen.add(id);
+    const hasLook = item.look !== undefined && item.look !== null;
+    const baseLook = hasLook ? lookFromKey(item.look) : null;
+    if (hasLook && !baseLook) throw new Error(`${cfg.agentsFile}: agent ${id} has an invalid look ${JSON.stringify(item.look)}: use "<shape>-<color>-<crest>", such as "round-pink-heart"`);
     const identityRaw = String(item.identity ?? `agents/${id}.md`);
     const local = absolute(identityRaw, baseDir);
     const identity = isAbsolute(expandHome(identityRaw)) || existsSync(local) ? local : absolute(identityRaw, cfg.repoRoot);
@@ -272,6 +282,60 @@ export function loadAgents(cfg: Config): AgentConfig[] {
       worktrees: item.worktrees !== false,
       ...(Array.isArray(item.connectors) ? { connectors: item.connectors.map((name) => String(name)) } : {}),
       ...(item.linkLaunched === true ? { linkLaunched: true } : {}),
+      ...(baseLook ? { baseLook } : {}),
     };
   });
+}
+
+export type AppAgentsResult = { agents: AgentConfig[]; duplicates: string[]; invalid: { folder: string; error: string }[] };
+
+export function appAgentFile(home: string, id: string): string {
+  return join(home, "agents", id, "agent.json");
+}
+
+export function appAreaFile(home: string, id: string): string {
+  return join(home, "agents", id, "area.md");
+}
+
+export function readAppAgent(home: string, id: string): AgentConfig {
+  const raw = JSON.parse(readFileSync(appAgentFile(home, id), "utf8")) as Record<string, unknown>;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("not an object");
+  if (raw.id !== id || !AGENT_ID.test(id)) throw new Error(`its id ${JSON.stringify(raw.id)} does not match the folder ${id}`);
+  if (typeof raw.name !== "string" || !raw.name.trim()) throw new Error("no name");
+  if (typeof raw.projectRoot !== "string" || !isAbsolute(expandHome(raw.projectRoot))) throw new Error("no absolute projectRoot");
+  return {
+    id,
+    name: raw.name,
+    projectRoot: resolve(expandHome(raw.projectRoot)),
+    identity: appAreaFile(home, id),
+    worktrees: raw.worktrees !== false,
+    ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
+  };
+}
+
+export function loadAppAgents(home: string, taken: ReadonlySet<string>): AppAgentsResult {
+  const dir = join(home, "agents");
+  let folders: string[];
+  try {
+    folders = readdirSync(dir);
+  } catch {
+    return { agents: [], duplicates: [], invalid: [] };
+  }
+  const agents: AgentConfig[] = [];
+  const duplicates: string[] = [];
+  const invalid: { folder: string; error: string }[] = [];
+  for (const folder of folders.sort()) {
+    if (!existsSync(appAgentFile(home, folder))) continue;
+    let agent: AgentConfig;
+    try {
+      agent = readAppAgent(home, folder);
+    } catch (error) {
+      invalid.push({ folder, error: (error as Error).message });
+      continue;
+    }
+    if (taken.has(agent.id)) duplicates.push(agent.id);
+    else agents.push(agent);
+  }
+  agents.sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.id.localeCompare(b.id));
+  return { agents, duplicates, invalid };
 }

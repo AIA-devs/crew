@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import WebSocket from "ws";
+import { Resvg } from "@resvg/resvg-js";
+import { BIRD_VERSION, birdSvg } from "../web/src/brand/bird.ts";
+import { ArtCache } from "../server/art.ts";
 import { acceptedEncodings, originAllowed } from "../server/http.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { boot, m4a, makeApp, png, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
@@ -363,6 +366,47 @@ describe("HTTP server", () => {
     assert.equal(doc.headers["content-disposition"], `inline; filename*=UTF-8''${encodeURIComponent("отчёт.pdf")}`);
     assert.equal(doc.headers["content-security-policy"], undefined);
     assert.equal((await raw(port, "/files/f0123456789abcdef0123")).status, 404);
+  });
+
+  test("GET /art/<version>/<look>.png renders the look's avatar as a 288 × 288 PNG, cached in memory and for a year; anything else is 404", async () => {
+    app = makeApp();
+    const port = await app.listen();
+    const png = await raw(port, `/art/${BIRD_VERSION}/tri-teal-antenna.png`);
+    assert.equal(png.status, 200);
+    assert.equal(png.headers["content-type"], "image/png");
+    assert.equal(png.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(Number(png.headers["content-length"]), png.body.length);
+    assert.equal(png.body.readUInt32BE(0), 0x89504e47);
+    assert.equal(png.body.toString("latin1", 12, 16), "IHDR");
+    assert.deepEqual([png.body.readUInt32BE(16), png.body.readUInt32BE(20)], [288, 288]);
+    const image = new Resvg(birdSvg({ shape: "tri", color: "teal", crest: "antenna" }, { figure: "avatar" }), { fitTo: { mode: "width", value: 288 }, font: { loadSystemFonts: false } }).render();
+    assert.ok(png.body.equals(Buffer.from(image.asPng())));
+    assert.equal(image.pixels[3], 0);
+    assert.ok(image.pixels[(144 * 288 + 4) * 4 + 3]! > 0);
+    const again = await raw(port, `/art/${BIRD_VERSION}/tri-teal-antenna.png`);
+    assert.ok(again.body.equals(png.body));
+    const head = await fetch(`http://127.0.0.1:${port}/art/${BIRD_VERSION}/round-brown-tuft.png`, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-type"), "image/png");
+    for (const path of [`/art/${BIRD_VERSION + 1}/tri-teal-antenna.png`, `/art/${BIRD_VERSION}/tri-red-antenna.png`, `/art/${BIRD_VERSION}/square-teal-antenna.png`, `/art/${BIRD_VERSION}/tri-teal-antenna.svg`, `/art/${BIRD_VERSION}/tri-teal.png`, "/art/x/tri-teal-antenna.png", "/art/"]) {
+      assert.equal((await get(port, path)).status, 404, path);
+    }
+  });
+
+  test("the art cache keeps at most its limit and renders a look once while it stays", () => {
+    const cache = new ArtCache(2);
+    const first = cache.png(BIRD_VERSION, "round-pink-heart");
+    assert.ok(first);
+    assert.equal(cache.png(BIRD_VERSION, "round-pink-heart"), first);
+    cache.png(BIRD_VERSION, "tri-blue-sail");
+    cache.png(BIRD_VERSION, "round-pink-heart");
+    cache.png(BIRD_VERSION, "tri-violet-gear");
+    assert.equal(cache.size, 2);
+    assert.equal(cache.renders, 3);
+    cache.png(BIRD_VERSION, "tri-blue-sail");
+    assert.equal(cache.renders, 4);
+    assert.equal(cache.png(BIRD_VERSION - 1, "round-pink-heart"), null);
+    assert.equal(new ArtCache().max, 256);
   });
 
   test("the CLI token file is created once with mode 600", () => {

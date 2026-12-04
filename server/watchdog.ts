@@ -80,6 +80,7 @@ export class Watchdog {
     try {
       const perAgent = new Map<string, string[]>();
       for (const sub of store.activeSubs()) {
+        if (!this.deps.agents.has(sub.agent_id)) continue;
         const found = await this.checkSub(sub);
         for (const finding of found) {
           findings.push(finding);
