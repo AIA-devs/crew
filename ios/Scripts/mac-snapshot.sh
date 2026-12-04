@@ -494,15 +494,15 @@ if want keys; then
   keys dark 10-wide 1470 920
   keys light 11-default "$width" "$height"
 fi
+if want select; then
+  select_text dark 16-wide 1470 560
+  select_text light 17-narrow 1000 520
+fi
 if want files; then
   files dark 12-wide 1470 920 full
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
-fi
-if want select; then
-  select_text dark 16-wide 1470 560
-  select_text light 17-narrow 1000 520
 fi
 look light
 

@@ -194,6 +194,12 @@ enum BubbleText {
                 piece = NSMutableAttributedString(string: marker + "\t", attributes: [.font: fonts.marker, .foregroundColor: PaletteUI.text])
                 piece.append(inline(spans, base: fonts.body, weight: .regular, color: PaletteUI.text))
             }
+            var lineFont: UIFont = fonts.body
+            if case .heading(let level) = line.kind, level <= 1 {
+                lineFont = fonts.title3
+            }
+            style.minimumLineHeight = lineFont.lineHeight
+            style.maximumLineHeight = lineFont.lineHeight
             let full: NSRange = NSRange(location: 0, length: piece.length)
             piece.addAttribute(.paragraphStyle, value: style, range: full)
             let breaks: NSRange = (piece.string as NSString).range(of: "\n")
