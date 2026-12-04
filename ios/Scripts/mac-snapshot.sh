@@ -591,6 +591,13 @@ sheets() {
   if press "New agent" AXButton; then
     sleep 3
     shot "$tag-sheet-new-agent-$mode"
+    if [ "$tag" = 22-wide ]; then
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1100 700)"
+      sleep 2
+      shot "$tag-sheet-new-agent-window-resized-$mode"
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+      sleep 2
+    fi
     press "Cancel" || true
     sleep 1.5
   fi
