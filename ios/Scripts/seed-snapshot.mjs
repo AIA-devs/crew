@@ -17,6 +17,17 @@ const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function request(url, init) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      if (attempt >= 3 || error?.cause?.code !== "ECONNRESET") throw error;
+      await sleep(200);
+    }
+  }
+}
 const log = (line) => console.error(`[seed] ${line}`);
 
 async function waitHealthy() {
@@ -31,7 +42,7 @@ async function waitHealthy() {
 }
 
 async function dev(command, body = {}) {
-  const res = await fetch(`${base}/api/dev/${command}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await request(`${base}/api/dev/${command}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!json.ok) throw new Error(`${command}: ${json.error}`);
   return json;
@@ -41,7 +52,7 @@ async function cli(command, threadId, body) {
   const tokenFile = home ? join(home, "cli-token") : "";
   if (!tokenFile || !existsSync(tokenFile)) return null;
   const token = readFileSync(tokenFile, "utf8").trim();
-  const res = await fetch(`${base}/api/cli/${command}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-crew-thread": threadId }, body: JSON.stringify(body) });
+  const res = await request(`${base}/api/cli/${command}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-crew-thread": threadId }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!json.ok) throw new Error(`cli ${command}: ${json.error}`);
   return json;
@@ -96,7 +107,7 @@ let counter = 0;
 const clientId = () => `seed-${Date.now()}-${++counter}`;
 
 async function agentsNow() {
-  const res = await fetch(`${base}/api/dev/state`);
+  const res = await request(`${base}/api/dev/state`);
   const json = await res.json();
   if (!json.ok) throw new Error(`state: ${json.error}`);
   return json.agents;
@@ -171,7 +182,7 @@ const chart = () =>
   });
 
 async function upload(agentId, name, bytes) {
-  const res = await fetch(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
+  const res = await request(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!json.ok) throw new Error(`upload ${name}: ${json.error}`);
   return json.file.id;
