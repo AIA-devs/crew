@@ -15,6 +15,16 @@ struct CrewCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             MacAttachItem(router: router)
+            Button("Record Voice Message") {
+                router.perform(.record)
+            }
+            .keyboardShortcut("r", modifiers: .command)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") {
+                router.perform(.save)
+            }
+            .keyboardShortcut("s", modifiers: .command)
         }
         CommandGroup(replacing: .textEditing) {
             Button("Find…") {
@@ -64,19 +74,21 @@ struct MacChatItems: View {
     let router: MacRouter
 
     var body: some View {
-        let shortcuts: [MacChatEntry] = Array(router.chats.prefix(9))
         Button("Waiting for You") {
             router.perform(.select(.inbox))
         }
         .keyboardShortcut("0", modifiers: .command)
-        if !shortcuts.isEmpty {
-            Divider()
-        }
-        ForEach(Array(shortcuts.enumerated()), id: \.element.id) { (pair: EnumeratedSequence<[MacChatEntry]>.Element) in
-            Button(pair.element.name) {
-                router.perform(.select(.chat(pair.element.id)))
-            }
-            .keyboardShortcut(KeyEquivalent(Character(String(pair.offset + 1))), modifiers: .command)
+        Divider()
+        Group {
+            item(1)
+            item(2)
+            item(3)
+            item(4)
+            item(5)
+            item(6)
+            item(7)
+            item(8)
+            item(9)
         }
         Divider()
         Button("Next Chat") {
@@ -89,6 +101,18 @@ struct MacChatItems: View {
         }
         .keyboardShortcut(.tab, modifiers: [.control, .shift])
         .disabled(router.chats.isEmpty)
+    }
+
+    private func item(_ number: Int) -> some View {
+        Button(title(number)) {
+            router.selectChat(at: number - 1)
+        }
+        .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: .command)
+    }
+
+    private func title(_ number: Int) -> String {
+        let chats: [MacChatEntry] = router.chats
+        return chats.indices.contains(number - 1) ? chats[number - 1].name : "Chat \(number)"
     }
 }
 

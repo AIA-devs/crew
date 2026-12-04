@@ -184,6 +184,19 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(BubbleWidth.card(chatWidth: 0, sideInset: 12, beside: 340))
     }
 
+    func testFilePaneTakesHalfTheDetailAndKeepsBothSidesUsable() {
+        XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 1580), 790)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 841), 421)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 500, detail: 1580), 500)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 100, detail: 1580), 360)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 1500, detail: 1580), 1220)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 500, detail: 800), 440)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 720), 360)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 900, detail: 700), 360)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 620), 320)
+        XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 0), 360)
+    }
+
     func testPhotosFillTheBubbleWidthTheTextGives() {
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 600), 300)
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 900, limit: 600), 600)

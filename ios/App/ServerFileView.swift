@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import PDFKit
 import UniformTypeIdentifiers
 import CrewKit
 
@@ -21,49 +22,132 @@ struct ServerFileSheetItem: Identifiable {
 }
 
 struct ServerFileLinks: ViewModifier {
+    var modal: Bool = false
     @Environment(CrewModel.self) private var model
     @State private var opened: ServerFileSheetItem? = nil
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
         content
             .environment(\.openURL, OpenURLAction { (url: URL) -> OpenURLAction.Result in
                 guard let target = ServerFileLink.parse(url) else { return .systemAction }
-                opened = ServerFileSheetItem(target: target)
+                if !modal, let router {
+                    router.openFile(target)
+                } else {
+                    opened = ServerFileSheetItem(target: target)
+                }
                 return .handled
             })
             .sheet(item: $opened) { (item: ServerFileSheetItem) in
                 ServerFileView(target: item.target)
                     .environment(model)
             }
+        #else
+        content
+            .environment(\.openURL, OpenURLAction { (url: URL) -> OpenURLAction.Result in
+                guard let target = ServerFileLink.parse(url) else { return .systemAction }
+                opened = ServerFileSheetItem(target: target)
+                return .handled
+            })
+            .fullScreenCover(item: $opened) { (item: ServerFileSheetItem) in
+                ServerFileView(target: item.target)
+                    .environment(model)
+            }
+        #endif
     }
 }
 
 extension View {
-    func serverFileLinks() -> some View {
-        modifier(ServerFileLinks())
+    func serverFileLinks(modal: Bool = false) -> some View {
+        modifier(ServerFileLinks(modal: modal))
     }
 }
 
 struct ServerFileView: View {
-    let target: ServerFileTarget
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [ServerFileTarget] = []
+    @State private var stack: ServerFileStack
+    @State private var path: [Int] = []
+
+    init(target: ServerFileTarget) {
+        _stack = State(initialValue: ServerFileStack(root: target))
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ServerFilePage(target: target, onDone: { dismiss() })
-                .navigationDestination(for: ServerFileTarget.self) { (next: ServerFileTarget) in
-                    ServerFilePage(target: next, onDone: { dismiss() })
+            Group {
+                if let root = stack.sessions.first {
+                    page(root, pushed: false)
                 }
+            }
+            .navigationDestination(for: Int.self) { (id: Int) in
+                if let session = stack.session(id) {
+                    page(session, pushed: true)
+                }
+            }
         }
         .environment(\.openURL, OpenURLAction { (url: URL) -> OpenURLAction.Result in
             guard let next = ServerFileLink.parse(url) else { return .systemAction }
-            path.append(next)
+            path.append(stack.push(next).id)
             return .handled
         })
+        .onChange(of: path) { _, ids in
+            stack.keepPushed(ids)
+        }
+        .onChange(of: stack.sessions.map { (session: ServerFileSession) -> Int in session.id }) { _, ids in
+            let pushed: [Int] = Array(ids.dropFirst())
+            if path != pushed {
+                path = pushed
+            }
+        }
+        .interactiveDismissDisabled(stack.dirty)
+        .modifier(ServerFileAskAlert(stack: stack))
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .modifier(SheetTheme())
+    }
+
+    private func page(_ session: ServerFileSession, pushed: Bool) -> some View {
+        ServerFilePage(session: session, pushed: pushed, onBack: {
+            stack.leave(.back) {
+                if !path.isEmpty {
+                    path.removeLast()
+                }
+            }
+        }, onDone: {
+            stack.leave(.close) {
+                dismiss()
+            }
+        })
+    }
+}
+
+struct ServerFileAskAlert: ViewModifier {
+    let stack: ServerFileStack
+    @Environment(CrewModel.self) private var model
+
+    func body(content: Content) -> some View {
+        let shown: Binding<Bool> = Binding(get: {
+            stack.ask != nil
+        }, set: { (value: Bool) in
+            if !value {
+                stack.ask = nil
+            }
+        })
+        content
+            .alert(stack.ask?.title ?? "", isPresented: shown, presenting: stack.ask) { (ask: ServerFileAsk) in
+                Button("Save") {
+                    Task { await stack.answer(ask, save: true, socket: model.serverURL) }
+                }
+                Button("Discard", role: .destructive) {
+                    Task { await stack.answer(ask, save: false, socket: model.serverURL) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { (_: ServerFileAsk) in
+                Text("Your changes are lost if you don’t save them.")
+            }
     }
 }
 
@@ -96,73 +180,130 @@ enum ServerFilePhase {
 }
 
 struct ServerFilePage: View {
-    let target: ServerFileTarget
+    let session: ServerFileSession
+    let pushed: Bool
+    let onBack: () -> Void
     let onDone: () -> Void
-    @Environment(CrewModel.self) private var model
-    @State private var phase: ServerFilePhase = .loading
-    @State private var attempt: Int = 0
-    @State private var loadedAttempt: Int? = nil
-    @State private var downloading: Bool = false
-    @State private var progress: Double = 0
-    @State private var downloadTask: Task<Void, Never>? = nil
-    @State private var shareURL: URL? = nil
-    @State private var downloadFailed: Bool = false
-
-    private var file: ServerFile? {
-        if case .loaded(let file, _) = phase { return file }
-        return nil
-    }
-
-    private var name: String {
-        if let file { return file.name }
-        return target.path.split(separator: "/").last.map(String.init) ?? target.path
-    }
-
-    private var display: String {
-        if let file { return file.display }
-        if case .refused(let refusal) = phase, let shown = refusal.display ?? refusal.path { return shown }
-        return target.path
-    }
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.canvas.ignoresSafeArea())
-            .navigationTitle(name)
+        ServerFileBody(session: session)
+            .navigationTitle(session.name)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(pushed && session.dirty)
             .toolbar {
                 toolbarContent
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if session.editable {
+                    ServerFileEditBar(session: session)
+                }
+            }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if pushed && session.dirty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    onBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+                .accessibilityLabel("Back")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 1) {
+                Text(verbatim: session.name)
+                    .font(.crew(.headline))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(verbatim: session.display)
+                    .font(.crew(.caption))
+                    .foregroundStyle(Palette.text2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            ServerFileMenu(session: session) {
+                Image(systemName: "ellipsis.circle")
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") {
+                onDone()
+            }
+        }
+    }
+}
+
+struct ServerFileBody: View {
+    let session: ServerFileSession
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        let shareURL: Binding<URL?> = Binding(get: { session.shareURL }, set: { (value: URL?) in session.shareURL = value })
+        let downloadFailed: Binding<Bool> = Binding(get: { session.downloadFailed }, set: { (value: Bool) in session.downloadFailed = value })
+        let conflictShown: Binding<Bool> = Binding(get: { session.conflict != nil }, set: { (value: Bool) in
+            if !value { session.conflict = nil }
+        })
+        let failureShown: Binding<Bool> = Binding(get: { session.failure != nil }, set: { (value: Bool) in
+            if !value { session.failure = nil }
+        })
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.canvas.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if downloading {
+                if session.downloading {
                     downloadBar
                 }
             }
-            .background(SharePresenter(url: $shareURL))
-            .alert("Download failed", isPresented: $downloadFailed) {
+            .background(SharePresenter(url: shareURL))
+            .alert("Download failed", isPresented: downloadFailed) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("Crew couldn’t download the file. Try again.")
             }
-            .task(id: attempt) {
-                guard loadedAttempt != attempt else { return }
-                await load()
+            .alert("Couldn’t save “\(session.name)”", isPresented: conflictShown, presenting: session.conflict) { (conflict: ServerFileConflict) in
+                Button("Reload", role: .destructive) {
+                    session.reload()
+                }
+                if let version = conflict.version {
+                    Button("Save Anyway") {
+                        Task { await session.save(socket: model.serverURL, version: version) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { (conflict: ServerFileConflict) in
+                Text(verbatim: conflict.message)
+            }
+            .alert("Couldn’t save “\(session.name)”", isPresented: failureShown, presenting: session.failure) { (_: ServerFileFailure) in
+                Button("OK", role: .cancel) {}
+            } message: { (failure: ServerFileFailure) in
+                Text(verbatim: failure.message)
+            }
+            .task(id: session.attempt) {
+                await session.load(socket: model.serverURL)
             }
             .onDisappear {
-                downloadTask?.cancel()
+                session.cancelDownload()
             }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch phase {
+        switch session.phase {
         case .loading:
             ProgressView()
                 .tint(Palette.text3)
         case .failed(let message):
             failure(message)
         case .refused(let refusal):
-            ServerFileRefusalView(refusal: refusal, path: display)
+            ServerFileRefusalView(refusal: refusal, path: session.display)
         case .loaded(let file, let prepared):
             loaded(file, prepared)
         }
@@ -172,30 +313,36 @@ struct ServerFilePage: View {
     private func loaded(_ file: ServerFile, _ prepared: ServerFileContent) -> some View {
         switch prepared {
         case .markdown(let blocks):
-            VStack(spacing: 0) {
-                if file.truncated {
-                    ServerFileNote(text: ServerFileText.truncatedNote(size: file.size))
+            if file.editable && session.mode == .edit {
+                ServerMarkdownEditor(session: session)
+            } else {
+                VStack(spacing: 0) {
+                    if file.truncated {
+                        ServerFileNote(text: ServerFileText.truncatedNote(size: file.size))
+                    }
+                    ServerMarkdownBody(blocks: blocks, base: file.folder)
                 }
-                ServerMarkdownBody(blocks: blocks, base: file.folder)
             }
         case .text(let lines, let columns):
             VStack(spacing: 0) {
                 if file.truncated {
                     ServerFileNote(text: ServerFileText.truncatedNote(size: file.size))
                 }
-                ServerTextBody(lines: lines, columns: columns, line: target.line)
+                ServerTextBody(lines: lines, columns: columns, line: session.target.line)
             }
         case .other:
             switch file.kind {
             case .image:
                 ServerImageBody(url: rawURL(file), name: file.name)
             case .audio:
-                ServerAudioBody(file: file, url: rawURL(file), downloading: downloading) {
-                    startDownload()
+                ServerAudioBody(file: file, url: rawURL(file), downloading: session.downloading) {
+                    session.startDownload(socket: model.serverURL)
                 }
+            case .pdf:
+                ServerPDFBody(session: session, file: file)
             default:
-                ServerFileCard(file: file, downloading: downloading) {
-                    startDownload()
+                ServerFileCard(file: file, downloading: session.downloading) {
+                    session.startDownload(socket: model.serverURL)
                 }
             }
         }
@@ -213,7 +360,7 @@ struct ServerFilePage: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
-                attempt += 1
+                session.retry()
             } label: {
                 Text("Try Again")
                     .font(.crew(.headline))
@@ -227,51 +374,9 @@ struct ServerFilePage: View {
         .padding(Spacing.xxl)
     }
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 1) {
-                Text(verbatim: name)
-                    .font(.crew(.headline))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(verbatim: display)
-                    .font(.crew(.caption))
-                    .foregroundStyle(Palette.text2)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .accessibilityElement(children: .combine)
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    UIPasteboard.general.string = file?.display ?? target.path
-                } label: {
-                    Label("Copy Path", systemImage: "doc.on.doc")
-                }
-                Button {
-                    startDownload()
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-                .disabled(file == nil || downloading)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .accessibilityLabel("More")
-        }
-        ToolbarItem(placement: .confirmationAction) {
-            Button("Done") {
-                onDone()
-            }
-        }
-    }
-
     private var downloadLabel: String {
-        guard progress > 0 else { return "Downloading…" }
-        return "Downloading… \(Int((min(progress, 1) * 100).rounded()))%"
+        guard session.progress > 0 else { return "Downloading…" }
+        return "Downloading… \(Int((min(session.progress, 1) * 100).rounded()))%"
     }
 
     private var downloadBar: some View {
@@ -281,11 +386,11 @@ struct ServerFilePage: View {
                     .font(.crew(.footnote))
                     .foregroundStyle(Palette.text2)
                     .monospacedDigit()
-                ProgressView(value: min(max(progress, 0), 1))
+                ProgressView(value: min(max(session.progress, 0), 1))
                     .tint(Palette.accent)
             }
             Button {
-                downloadTask?.cancel()
+                session.cancelDownload()
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 22, weight: .regular))
@@ -311,62 +416,246 @@ struct ServerFilePage: View {
         guard let socket = model.serverURL else { return nil }
         return ServerFileEndpoint.raw(socket: socket, path: file.path)
     }
+}
 
-    private func load() async {
-        guard let socket = model.serverURL, let url = ServerFileEndpoint.view(socket: socket, path: target.path) else {
-            phase = .failed("No server yet. Set its address in Settings.")
-            return
-        }
-        phase = .loading
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 30
-        let result: (Data, URLResponse)
-        do {
-            result = try await URLSession.shared.data(for: request)
-        } catch {
-            if !Task.isCancelled {
-                phase = .failed("Crew couldn’t reach the server. Check the connection and try again.")
+struct ServerFileMenu<Face: View>: View {
+    let session: ServerFileSession
+    @ViewBuilder let face: Face
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button {
+                UIPasteboard.general.string = session.file?.display ?? session.target.path
+            } label: {
+                Label("Copy Path", systemImage: "doc.on.doc")
             }
-            return
-        }
-        guard let answer = ServerFileResponse.decode(result.0) else {
-            let status: Int = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-            phase = .failed(status == 404 ? "This Crew server can’t open files yet." : "The server’s answer wasn’t understood. Try again.")
-            return
-        }
-        switch answer {
-        case .refused(let refusal):
-            phase = .refused(refusal)
-            loadedAttempt = attempt
-        case .file(let opened):
-            let prepared: ServerFileContent = await Task.detached(priority: .userInitiated) {
-                ServerFileContent.make(opened)
-            }.value
-            if !Task.isCancelled {
-                phase = .loaded(opened, prepared)
-                loadedAttempt = attempt
+            Button {
+                session.startDownload(socket: model.serverURL)
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
             }
+            .disabled(session.file == nil || session.downloading)
+        } label: {
+            face
+        }
+        .accessibilityLabel("More")
+    }
+}
+
+struct ServerFileEditBar: View {
+    let session: ServerFileSession
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        let saveShown: Bool = session.dirty || session.saving
+        HStack(spacing: 12) {
+            ServerFileModeSwitch(session: session)
+            Spacer(minLength: 0)
+            if saveShown {
+                ServerFileSaveButton(session: session) {
+                    Task { await session.save(socket: model.serverURL) }
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.vertical, 8)
+        .background(Palette.canvas)
+        .hairline(.bottom)
+        .animation(.easeOut(duration: 0.15), value: saveShown)
+    }
+}
+
+struct ServerFileModeSwitch: View {
+    static let thumb: Color = Color.crew(light: 0xFFFFFF, dark: 0x46464E)
+
+    let session: ServerFileSession
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(Text("Preview"), label: "Preview Markdown", mode: .preview)
+            segment(Text("Edit"), label: "Edit Markdown", mode: .edit)
+        }
+        .padding(2)
+        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .fixedSize()
+    }
+
+    private func segment(_ title: Text, label: String, mode: ServerFileMode) -> some View {
+        let on: Bool = session.mode == mode
+        return Button {
+            session.show(mode)
+        } label: {
+            title
+                .font(.crew(.subheadline).weight(.medium))
+                .foregroundStyle(on ? Palette.text : Palette.text2)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(ServerFileModeSwitch.thumb)
+                            .shadow(color: Color.black.opacity(0.08), radius: 1.5, x: 0, y: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DimOnPress())
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+struct ServerFileSaveButton: View {
+    let session: ServerFileSession
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Text("Save")
+                    .opacity(session.saving ? 0 : 1)
+                if session.saving {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Palette.onAccent)
+                }
+            }
+            .font(.crew(.subheadline).weight(.semibold))
+            .foregroundStyle(Palette.onAccent)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Palette.accent, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScale(scale: 0.95))
+        .disabled(session.saving)
+        .accessibilityLabel("Save the file")
+    }
+}
+
+struct ServerMarkdownEditor: UIViewRepresentable {
+    let session: ServerFileSession
+
+    static var font: UIFont {
+        UIFontMetrics(forTextStyle: .footnote).scaledFont(for: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let session: ServerFileSession
+        var revision: Int = -1
+
+        init(session: ServerFileSession) {
+            self.session = session
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            session.edit(textView.text ?? "")
         }
     }
 
-    private func startDownload() {
-        guard !downloading, let file, let socket = model.serverURL, let remote = ServerFileEndpoint.raw(socket: socket, path: file.path, download: true) else { return }
-        downloading = true
-        progress = 0
-        let name: String = file.name
-        downloadTask = Task { @MainActor in
-            let local: URL? = await ServerFileDownload.fetch(remote, name: name) { (value: Double) in
-                progress = value
+    func makeCoordinator() -> Coordinator {
+        Coordinator(session: session)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view: UITextView = UITextView()
+        view.delegate = context.coordinator
+        view.font = ServerMarkdownEditor.font
+        view.adjustsFontForContentSizeCategory = true
+        view.backgroundColor = UIColor(Palette.canvas)
+        view.textColor = UIColor(Palette.text)
+        view.tintColor = UIColor(Palette.accent)
+        view.autocorrectionType = .no
+        view.autocapitalizationType = .none
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.dataDetectorTypes = []
+        view.keyboardDismissMode = .interactive
+        view.alwaysBounceVertical = true
+        view.textContainer.lineFragmentPadding = 0
+        view.textContainerInset = UIEdgeInsets(top: 14, left: Spacing.gutter, bottom: Spacing.xxl, right: Spacing.gutter)
+        view.accessibilityLabel = "Markdown text"
+        view.text = session.draft
+        context.coordinator.revision = session.revision
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        let revision: Int = session.revision
+        guard revision != context.coordinator.revision else { return }
+        context.coordinator.revision = revision
+        view.text = session.draft
+    }
+}
+
+struct ServerPDFBody: View {
+    let session: ServerFileSession
+    let file: ServerFile
+    @Environment(CrewModel.self) private var model
+
+    var body: some View {
+        Group {
+            switch session.pdf {
+            case .idle:
+                ProgressView()
+                    .tint(Palette.text3)
+            case .loading(let fraction):
+                loading(fraction)
+            case .loaded(let document):
+                ServerPDFView(document: document)
+                    .accessibilityLabel(Text(verbatim: file.name))
+            case .failed:
+                ServerFileCard(file: file, downloading: session.downloading) {
+                    session.startDownload(socket: model.serverURL)
+                }
             }
-            let cancelled: Bool = Task.isCancelled
-            downloading = false
-            downloadTask = nil
-            if let local, !cancelled {
-                shareURL = local
-            } else if !cancelled {
-                downloadFailed = true
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            session.loadPDF(socket: model.serverURL)
+        }
+    }
+
+    @ViewBuilder
+    private func loading(_ fraction: Double) -> some View {
+        if fraction > 0 {
+            VStack(spacing: 10) {
+                ProgressView(value: min(max(fraction, 0), 1))
+                    .tint(Palette.accent)
+                    .frame(width: 180)
+                Text(verbatim: "\(Int((min(fraction, 1) * 100).rounded()))%")
+                    .font(.crew(.footnote))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.text2)
             }
+        } else {
+            ProgressView()
+                .tint(Palette.text3)
+        }
+    }
+}
+
+struct ServerPDFView: UIViewRepresentable {
+    let document: PDFDocument
+
+    func makeUIView(context: Context) -> PDFView {
+        let view: PDFView = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = UIColor(Palette.canvas)
+        view.document = document
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document !== document {
+            view.document = document
         }
     }
 }

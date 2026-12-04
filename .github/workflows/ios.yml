@@ -70,7 +70,7 @@ jobs:
   mac-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       CREW_PORT: "4831"
       SNAPSHOT_DIR: mac-snapshot

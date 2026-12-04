@@ -158,6 +158,7 @@ struct VoiceRecordingRow: View {
     var body: some View {
         HStack(spacing: 10) {
             RoundIconButton(systemImage: "xmark", size: 32, iconSize: 14, foreground: Palette.text2, background: Palette.muted, label: "Cancel voice message", action: onCancel)
+                .macCancelKey()
             Circle()
                 .fill(Palette.urgent)
                 .frame(width: 8, height: 8)
@@ -185,6 +186,17 @@ struct VoiceRecordingRow: View {
                 blink = true
             }
         }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func macCancelKey() -> some View {
+        #if targetEnvironment(macCatalyst)
+        keyboardShortcut(.cancelAction)
+        #else
+        self
+        #endif
     }
 }
 

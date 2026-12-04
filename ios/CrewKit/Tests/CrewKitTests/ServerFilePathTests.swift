@@ -137,6 +137,31 @@ final class ServerFilePathTests: XCTestCase {
         XCTAssertFalse(file.truncated)
         XCTAssertNil(file.width)
         XCTAssertEqual(file.folder, "/home/u/chats")
+        XCTAssertFalse(file.editable)
+        XCTAssertNil(file.version)
+    }
+
+    func testDecodesAnEditableMarkdownFile() throws {
+        let json = ##"{"ok":true,"path":"/home/u/notes/plan.md","display":"~/notes/plan.md","name":"plan.md","size":12,"modifiedAt":"2026-12-04T10:00:00.000Z","kind":"markdown","mime":"text/plain; charset=utf-8","raw":"/api/fs/raw?path=%2Fhome%2Fu%2Fnotes%2Fplan.md","text":"# Plan\n- one\n","truncated":false,"editable":true,"version":"c2l6ZS0xMi1hYmM"}"##
+        guard case .file(let file) = try XCTUnwrap(ServerFileResponse.decode(Data(json.utf8))) else { return XCTFail("not a file") }
+        XCTAssertEqual(file.kind, .markdown)
+        XCTAssertTrue(file.editable)
+        XCTAssertEqual(file.version, "c2l6ZS0xMi1hYmM")
+        XCTAssertEqual(file.text, "# Plan\n- one\n")
+        let odd = #"{"ok":true,"path":"/a/b/c.md","kind":"markdown","editable":"yes","version":7}"#
+        guard case .file(let other) = try XCTUnwrap(ServerFileResponse.decode(Data(odd.utf8))) else { return XCTFail("not a file") }
+        XCTAssertFalse(other.editable)
+        XCTAssertNil(other.version)
+    }
+
+    func testDecodesAPDF() throws {
+        let json = #"{"ok":true,"path":"/home/u/out/report.pdf","display":"~/out/report.pdf","name":"report.pdf","size":48211,"modifiedAt":"2026-12-04T10:00:00.000Z","kind":"pdf","mime":"application/pdf","raw":"/api/fs/raw?path=%2Fhome%2Fu%2Fout%2Freport.pdf"}"#
+        guard case .file(let file) = try XCTUnwrap(ServerFileResponse.decode(Data(json.utf8))) else { return XCTFail("not a file") }
+        XCTAssertEqual(file.kind, .pdf)
+        XCTAssertEqual(file.mime, "application/pdf")
+        XCTAssertEqual(file.size, 48211)
+        XCTAssertNil(file.text)
+        XCTAssertFalse(file.editable)
     }
 
     func testDecodesAnImageAndUnknownKinds() throws {
@@ -178,6 +203,47 @@ final class ServerFilePathTests: XCTestCase {
         XCTAssertEqual(later.error, ServerFileText.couldNotOpen)
         XCTAssertNil(ServerFileResponse.decode(Data("<html>".utf8)))
         XCTAssertNil(ServerFileResponse.decode(Data(#"{"path":"/a"}"#.utf8)))
+    }
+
+    func testDecodesSaveRefusals() throws {
+        let cases: [(String, ServerFileRefusalReason)] = [("readonly", .readonly), ("changed", .changed), ("tooLarge", .tooLarge), ("unwritable", .unwritable), ("later", .unknown)]
+        for (reason, expected) in cases {
+            let json = #"{"ok":false,"reason":"\#(reason)","error":"Sentence.","path":"/home/u/a.md","display":"~/a.md"}"#
+            guard case .refused(let refusal) = try XCTUnwrap(ServerFileResponse.decode(Data(json.utf8))) else { return XCTFail("not a refusal: \(reason)") }
+            XCTAssertEqual(refusal.reason, expected, reason)
+            XCTAssertEqual(refusal.error, "Sentence.")
+            XCTAssertNil(refusal.version)
+        }
+        let changed = #"{"ok":false,"reason":"changed","error":"The file changed on the server since you opened it.","path":"/home/u/a.md","display":"~/a.md","version":"v2"}"#
+        guard case .refused(let refusal) = try XCTUnwrap(ServerFileResponse.decode(Data(changed.utf8))) else { return XCTFail("not a refusal") }
+        XCTAssertEqual(refusal, ServerFileRefusal(reason: .changed, error: "The file changed on the server since you opened it.", path: "/home/u/a.md", display: "~/a.md", version: "v2"))
+    }
+
+    func testSaveRequest() throws {
+        let socket = try XCTUnwrap(URL(string: "wss://box.tail.ts.net:8443/ws"))
+        let request = try XCTUnwrap(ServerFileEndpoint.save(socket: socket, path: "~/notes/a b.md", text: "# Новое\n\"quoted\"\n", version: "v1"))
+        XCTAssertEqual(request.url?.absoluteString, "https://box.tail.ts.net:8443/api/fs?path=~%2Fnotes%2Fa%20b.md")
+        XCTAssertEqual(request.httpMethod, "PUT")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = try JSONDecoder().decode(ServerFileSave.self, from: try XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body, ServerFileSave(text: "# Новое\n\"quoted\"\n", version: "v1"))
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: String])
+        XCTAssertEqual(fields, ["text": "# Новое\n\"quoted\"\n", "version": "v1"])
+        XCTAssertNil(ServerFileEndpoint.save(socket: try XCTUnwrap(URL(string: "ftp://x/ws")), path: "/a/b.md", text: "", version: "v1"))
+    }
+
+    func testSaveResult() throws {
+        let saved = #"{"ok":true,"path":"/home/u/a.md","display":"~/a.md","name":"a.md","size":4,"kind":"markdown","mime":"text/plain; charset=utf-8","raw":"/api/fs/raw?path=%2Fhome%2Fu%2Fa.md","text":"new\n","truncated":false,"editable":true,"version":"v3"}"#
+        guard case .saved(let file) = ServerFileSaveResult.of(Data(saved.utf8)) else { return XCTFail("not saved") }
+        XCTAssertEqual(file.text, "new\n")
+        XCTAssertEqual(file.version, "v3")
+        XCTAssertTrue(file.editable)
+        let changed = #"{"ok":false,"reason":"changed","error":"Changed on the server.","version":"v4"}"#
+        XCTAssertEqual(ServerFileSaveResult.of(Data(changed.utf8)), .changed(message: "Changed on the server.", version: "v4"))
+        let unwritable = #"{"ok":false,"reason":"unwritable","error":"Crew can’t write this file."}"#
+        XCTAssertEqual(ServerFileSaveResult.of(Data(unwritable.utf8)), .refused("Crew can’t write this file."))
+        XCTAssertEqual(ServerFileSaveResult.of(Data(#"{"ok":false,"error":"method not allowed"}"#.utf8)), .refused("method not allowed"))
+        XCTAssertEqual(ServerFileSaveResult.of(Data("<html>".utf8)), .refused(ServerFileText.notUnderstood))
     }
 
     func testTextLines() {

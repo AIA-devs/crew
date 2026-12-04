@@ -107,11 +107,29 @@ struct ChatComposer: View {
         }
         #if targetEnvironment(macCatalyst)
         .onChange(of: router?.request) { _, request in
-            guard active, request?.action == .attach else { return }
-            openPicker { showFiles = true }
+            guard active, let action = request?.action else { return }
+            switch action {
+            case .attach:
+                openPicker { showFiles = true }
+            case .record:
+                recordShortcut()
+            default:
+                break
+            }
         }
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func recordShortcut() {
+        if voice.recording {
+            sendVoice(reply: model.replyTargets.reply(for: agentId))
+            return
+        }
+        guard !voice.starting, !inCall else { return }
+        voice.begin(blocked: { [model] in model.calls.session != nil })
+    }
+    #endif
 
     private var plusButton: some View {
         Menu {
