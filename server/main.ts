@@ -129,7 +129,7 @@ export function fakeReply(text: string): string | null {
   if (header.startsWith("[Crew · created")) {
     const name = /Your name: (.+?)\.$/m.exec(body)?.[1] ?? "новый агент";
     const area = /^Your area, in his words: (.*)$/m.exec(body)?.[1] ?? "";
-    return topic(`Привет! Я ${name}. Понял свою область так: ${cut(area, 120)}. Расскажи, с чего начать и где лежит то, что мне нужно.`);
+    return topic(`Привет! Я ${name}. Понял свою область так: ${cut(area, 120).replace(/[.!?…]+$/, "")}. Расскажи, с чего начать и где лежит то, что мне нужно.`);
   }
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   if (header.startsWith("[Crew · reminder") || header.startsWith("[Crew · watch")) {

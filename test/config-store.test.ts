@@ -340,5 +340,6 @@ describe("fake T3 auto reply", () => {
     assert.doesNotMatch(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /получено/);
     assert.match(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\n(he just called you)\nкак дела\n(Live call. ...)")!, /Понял: как дела/);
     assert.equal(fakeReply("[Andrei · call · Tue 2026-12-01 10:00]\nа что дальше?"), "[[topic: general]]\nПонял: а что дальше?. Сейчас всё идёт по плану.");
+    assert.equal(fakeReply("[Crew · new context · Tue 2026-12-01 10:00]\n# rules\n\nNow handle this message in this same turn:\n\n[Crew · created · Tue 2026-12-01 10:00]\nAndrei just created you in Crew. Your name: Маркетинг.\nYour area, in his words: Ведёт соцсети.\nGreet Andrei now."), "[[topic: general]]\nПривет! Я Маркетинг. Понял свою область так: Ведёт соцсети. Расскажи, с чего начать и где лежит то, что мне нужно.");
   });
 });
