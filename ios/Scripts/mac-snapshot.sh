@@ -343,6 +343,64 @@ files() {
   quit_app
 }
 
+select_text() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  shot "$tag-select-chat-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select.txt"
+  at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
+  note "report text: $at"
+  read -r x y width height _ <<< "$at"
+  if [ -n "$height" ] && [ "$width" -eq "$width" ] 2>/dev/null; then
+    x0=$((x + 12))
+    y0=$((y + 14))
+    x1=$((x + width * 55 / 100))
+    printf '' | pbcopy
+    run_tool pointer move "$x0" "$y0" > /dev/null
+    sleep 0.3
+    run_tool pointer down "$x0" "$y0" > /dev/null
+    for step in 1 2 3 4 5 6 7 8 9 10; do
+      run_tool pointer drag "$((x0 + (x1 - x0) * step / 10))" "$((y0 + 18 * step / 10))" > /dev/null
+      sleep 0.04
+    done
+    sleep 0.3
+    shot "$tag-select-dragging-$mode"
+    run_tool pointer up "$x1" "$((y0 + 18))" > /dev/null
+    sleep 0.6
+    shot "$tag-select-dragged-$mode"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    note "copied after the drag: [$(pbpaste | head -c 400 | tr '\n' '|')]"
+    printf '' | pbcopy
+    note "$(run_tool clicks "$((x0 + 30))" "$y0" 2)"
+    sleep 0.6
+    shot "$tag-select-word-$mode"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    note "copied after a double click: [$(pbpaste | head -c 400 | tr '\n' '|')]"
+    run_tool pointer rightdown "$((x0 + 30))" "$y0" > /dev/null
+    sleep 0.1
+    run_tool pointer rightup "$((x0 + 30))" "$y0" > /dev/null
+    sleep 1.2
+    shot "$tag-select-right-click-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-right-click.txt"
+    note "$(run_tool key escape)"
+    sleep 0.8
+  fi
+  if file_link "~/crew-snapshot/release-plan.md"; then
+    sleep 2
+    shot "$tag-select-file-link-$mode"
+    press "Close the file" && sleep 1.5
+  fi
+  quit_app
+}
+
+steps="${SNAPSHOT_STEPS:-all}"
+want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
+
 note "app: $app"
 note "socket: $socket"
 {
@@ -371,19 +429,33 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
-overview light
-overview dark
-chats light
-chats dark
-call dark 07-wide 1470 920
-call light 08-default "$width" "$height"
-call light 09-narrow 900 600
-keys dark 10-wide 1470 920
-keys light 11-default "$width" "$height"
-files dark 12-wide 1470 920 full
-files light 13-narrow 900 600 full
-files light 14-wide 1470 920
-files dark 15-narrow 900 600
+if want overview; then
+  overview light
+  overview dark
+fi
+if want chats; then
+  chats light
+  chats dark
+fi
+if want call; then
+  call dark 07-wide 1470 920
+  call light 08-default "$width" "$height"
+  call light 09-narrow 900 600
+fi
+if want keys; then
+  keys dark 10-wide 1470 920
+  keys light 11-default "$width" "$height"
+fi
+if want files; then
+  files dark 12-wide 1470 920 full
+  files light 13-narrow 900 600 full
+  files light 14-wide 1470 920
+  files dark 15-narrow 900 600
+fi
+if want select; then
+  select_text dark 16-wide 1470 920
+  select_text light 17-default "$width" "$height"
+fi
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
