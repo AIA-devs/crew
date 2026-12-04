@@ -88,6 +88,9 @@ describe("crew CLI", () => {
     assert.equal(told.code, 0, told.stderr);
     assert.match(told.stdout, /^t(\d+) sent to Beta\. The answer comes back to you as a message headed \[Agent Beta · t\1\]: do not wait or check for it\.\n$/);
     const id = /^(t\d+)/.exec(told.stdout)![1]!;
+    const heredoc = await crew(["tell", "beta", "--task", "live-bug"], { env, input: "Второй баг: кнопка не жмётся.\n" });
+    assert.equal(heredoc.code, 0, heredoc.stderr);
+    assert.equal(app.store.peerConversation(Number(/^t(\d+)/.exec(heredoc.stdout)![1]))[0]!.text, "Второй баг: кнопка не жмётся.");
     const row = app.store.peerConversation(Number(id.slice(1)))[0]!;
     assert.deepEqual([row.from, row.to, row.text, row.task], ["alpha", "beta", "Живой режим виснет.", "live-bug"]);
     const more = await crew(["reply", id, "Лог:", "/tmp/live.log"], { env });

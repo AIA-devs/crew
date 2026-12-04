@@ -93,7 +93,8 @@ export class Peers {
       throw new UserError(`you sent ${lastHour.length} messages to other super agents in the last hour; Crew allows ${PEER_HOURLY_MAX}. If it cannot wait, ask ${ownerName()}.`, 429);
     }
     const since = now - PEER_REPEAT_MS;
-    const same = lastHour.find((row) => row.to === to && row.text === text && Date.parse(row.createdAt) >= since);
+    const inConversation = conversation ? conversation[0]!.conversation : null;
+    const same = lastHour.find((row) => row.to === to && row.text === text && Date.parse(row.createdAt) >= since && (inConversation === null || row.conversation === inConversation));
     if (same) {
       throw new UserError(`you sent this same text to ${this.name(to)} at ${this.deps.agents.stamp(new Date(same.createdAt))} (${conversationId(same.conversation)}); it was delivered, do not send it again`, 409);
     }

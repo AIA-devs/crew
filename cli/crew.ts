@@ -29,8 +29,9 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
   crew tell <agent> [--task <slug>] <text>|-
-                                          a message to another super agent (its id or name), prints the
-                                          conversation id (t7); its answer comes back as an [Agent …] message
+                                          a message to another super agent (its id or name; the text may come
+                                          on stdin), prints the conversation id (t7); its answer comes back as
+                                          an [Agent …] message
   crew reply <t-id> [--task <slug>] <text>|-
                                           answer in that conversation; at most 12 messages per conversation,
                                           20 per hour from you
@@ -250,14 +251,20 @@ async function main(argv: string[]): Promise<string> {
     case "tell": {
       const parsed = parse(rest, ["task"]);
       const [agent, ...words] = parsed.positional;
-      if (!agent || words.length === 0) throw new CliError("usage: crew tell <agent> [--task <slug>] <text>|-");
-      return call("tell", { agent, task: flag(parsed, "task") ?? null, text: await textArg(words, "message") });
+      const usage = "usage: crew tell <agent> [--task <slug>] <text>|- (or the text on stdin)";
+      if (!agent) throw new CliError(usage);
+      const text = words.length === 0 ? await readStdin("message") : await textArg(words, "message");
+      if (!text.trim()) throw new CliError(usage);
+      return call("tell", { agent, task: flag(parsed, "task") ?? null, text });
     }
     case "reply": {
       const parsed = parse(rest, ["task"]);
       const [id, ...words] = parsed.positional;
-      if (!id || words.length === 0) throw new CliError("usage: crew reply <t-id> [--task <slug>] <text>|-");
-      return call("reply", { id, task: flag(parsed, "task") ?? null, text: await textArg(words, "message") });
+      const usage = "usage: crew reply <t-id> [--task <slug>] <text>|- (or the text on stdin)";
+      if (!id) throw new CliError(usage);
+      const text = words.length === 0 ? await readStdin("message") : await textArg(words, "message");
+      if (!text.trim()) throw new CliError(usage);
+      return call("reply", { id, task: flag(parsed, "task") ?? null, text });
     }
     case "agenda":
       return agenda(rest);

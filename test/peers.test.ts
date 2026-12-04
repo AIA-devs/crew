@@ -103,6 +103,11 @@ describe("messages between super agents", () => {
     refused(() => app.peers.reply("beta", id, "Сообщение 13"), 429, new RegExp(`^conversation ${id} has reached 12 messages, so Crew closed it\\. If the matter still needs an answer, ask Andrei\\.$`));
     refused(() => app.peers.tell("alpha", "beta", "Сообщение 1"), 409, /^you sent this same text to Beta at .* \(t1\); it was delivered, do not send it again$/);
     assert.equal(app.peers.tell("alpha", "gamma", "Сообщение 1").to, "gamma", "the same text to someone else is fine");
+    const second = app.peers.tell("beta", "alpha", "Второй баг").id;
+    const third = app.peers.tell("beta", "alpha", "Третий баг").id;
+    app.peers.reply("alpha", second, "Беру, чиню.");
+    assert.equal(app.peers.reply("alpha", third, "Беру, чиню.").to, "beta", "the same short answer in another conversation is fine");
+    refused(() => app.peers.reply("alpha", third, "Беру, чиню."), 409, new RegExp(`\\(${third}\\); it was delivered`));
     app.clock.advance(11 * MIN);
     assert.equal(app.peers.tell("alpha", "beta", "Сообщение 1").to, "beta", "the same text after 10 minutes is fine");
 
