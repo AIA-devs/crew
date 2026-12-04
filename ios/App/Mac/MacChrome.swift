@@ -223,6 +223,7 @@ struct MacSidebarHeader: View {
     @Binding var query: String
     let wake: () -> Void
     let openSettings: () -> Void
+    let newAgent: () -> Void
     @Environment(CrewModel.self) private var model
     @Environment(MacRouter.self) private var router: MacRouter?
     @FocusState private var searching: Bool
@@ -249,6 +250,18 @@ struct MacSidebarHeader: View {
                 }
                 .buttonStyle(MacIconButtonStyle())
                 .accessibilityLabel("Settings")
+                if model.state.newAgent != nil {
+                    Button {
+                        newAgent()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 19, weight: .regular))
+                            .foregroundStyle(Palette.text2)
+                    }
+                    .buttonStyle(MacIconButtonStyle())
+                    .disabled(model.serverURL == nil)
+                    .accessibilityLabel("New agent")
+                }
             }
         }
         .padding(.horizontal, 16)

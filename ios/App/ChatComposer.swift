@@ -87,6 +87,13 @@ struct ChatComposer: View {
                 text = model.draft(for: agentId)
                 loaded = true
             }
+            if active, model.composeOnOpen == agentId {
+                model.composeOnOpen = nil
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    focused = true
+                }
+            }
         }
         .onDisappear {
             voice.cancel()

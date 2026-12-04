@@ -156,6 +156,7 @@ public struct CallMachine: Sendable {
     private var bargedIn: Bool = false
     private var reconnectedAt: Date?
     private var dropped: Bool = false
+    private var awaitingSnapshot: Bool = true
     private var seenLines: Int = 0
     private var spokenAudio: Int = 0
     private var buffered: [Phrase] = []
@@ -421,7 +422,9 @@ public struct CallMachine: Sendable {
 
     public mutating func connection(_ status: ConnectionStatus) -> [CallEffect] {
         run {
+            let was: Bool = $0.connected
             $0.connected = status == .open
+            if $0.connected && !was { $0.awaitingSnapshot = true }
             if $0.session != nil && !$0.connected { $0.dropped = true }
         }
     }
@@ -445,7 +448,9 @@ public struct CallMachine: Sendable {
     public mutating func receive(_ frame: ServerFrame, now: Date) -> [CallEffect] {
         run {
             switch frame {
-            case .snapshot(_, let lists, _, _, _):
+            case .snapshot(_, let lists, _, _, _, _, _):
+                let refresh: Bool = !$0.awaitingSnapshot
+                $0.awaitingSnapshot = false
                 let previous = $0.calls
                 var calls: [String: CallView] = [:]
                 for list in lists.values {
@@ -454,11 +459,15 @@ public struct CallMachine: Sendable {
                     }
                 }
                 $0.calls = calls
-                $0.phases = [:]
+                $0.phases = refresh ? $0.phases.filter { (entry: (key: String, value: CallPhase)) -> Bool in calls[entry.key]?.isLive ?? false } : [:]
                 for call in calls.values.sorted(by: { $0.startedAt < $1.startedAt }) where previous[call.id]?.status != call.status {
                     $0.onCall(call, now: now)
                 }
-                $0.onSnapshot(now: now)
+                if refresh {
+                    $0.onRefresh()
+                } else {
+                    $0.onSnapshot(now: now)
+                }
             case .message(let message):
                 if let call = message.call { $0.update(call, now: now) }
             case .call(let call):
@@ -636,6 +645,14 @@ public struct CallMachine: Sendable {
         dropped = false
         send(.callAccept(callId: callId))
         flushUtterances(now: now)
+    }
+
+    private mutating func onRefresh() {
+        guard let callId = session?.callId else { return }
+        guard calls[callId]?.isLive ?? false else {
+            finishRemote(lost: true)
+            return
+        }
     }
 
     private mutating func finishRemote(lost: Bool) {

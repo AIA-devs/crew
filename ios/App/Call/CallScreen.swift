@@ -34,7 +34,7 @@ struct CallScreen: View {
             VStack(spacing: 0) {
                 topBar
                 header
-                CallFigureView(agentId: session.agentId, name: name, phase: phase, levels: levels)
+                CallFigureView(agentId: session.agentId, name: name, phase: phase, look: model.state.agent(session.agentId)?.look, levels: levels)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 6)
                     .accessibilityHidden(true)

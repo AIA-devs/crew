@@ -147,6 +147,17 @@ final class MacRouter {
         }
     }
 
+    func forget(_ gone: Set<String>) {
+        guard !gone.isEmpty else { return }
+        if let page = pageAgent, gone.contains(page) {
+            pageAgent = nil
+        }
+        let left: [String] = kept.filter { !gone.contains($0) }
+        if left != kept {
+            kept = left
+        }
+    }
+
     func preparePage(_ agentId: String) {
         guard MacRouter.inlinePage, pageAgent != agentId, selectedChat == agentId else { return }
         pageAgent = agentId
@@ -175,6 +186,7 @@ final class MacRouter {
 struct MacSplitView: View {
     @Binding var path: [CrewRoute]
     @Binding var showSettings: Bool
+    @Binding var showNewAgent: Bool
     @Environment(CrewModel.self) private var model
     @Environment(MacRouter.self) private var router
     @State private var columns: NavigationSplitViewVisibility = .all
@@ -184,7 +196,7 @@ struct MacSplitView: View {
             MacChatEntry(id: item.id, name: item.row.name)
         }
         NavigationSplitView(columnVisibility: $columns) {
-            ChatListScreen(path: choosing, showSettings: $showSettings)
+            ChatListScreen(path: choosing, showSettings: $showSettings, showNewAgent: $showNewAgent)
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
@@ -221,6 +233,9 @@ struct MacSplitView: View {
             if let request {
                 handle(request.action)
             }
+        }
+        .onChange(of: model.state.agents.map(\.id)) { old, new in
+            router.forget(Set(old).subtracting(new))
         }
     }
 

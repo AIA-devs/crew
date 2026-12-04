@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BIRD_CSS } from "../web/src/brand/bird.ts";
 import { prepareSvg } from "../web/src/brand/svg.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,13 +82,18 @@ export function motionScript(source: string): string {
   return stripTypeScriptTypes(source, { mode: "transform" }).replace(/^export /gm, "").trim();
 }
 
+export function birdScript(bird: string, svg: string): string {
+  return ["const BIRD = (() => {", motionScript(svg), motionScript(bird), "return { birdSvg, parseLook, lookKey, prepareSvg };", "})();"].join("\n");
+}
+
 const PAGE_SCRIPT = String.raw`
 const ORB = { offline: "idle", connecting: "idle", listening: "listening", thinking: "thinking", speaking: "speaking", muted: "idle", nomic: "idle" };
-const SIZES = { phone: { rings: 216, figure: 156 }, ring: { rings: 220, figure: 156 } };
+const SIZES = { phone: { rings: 216, figure: 156 }, ring: { rings: 220, figure: 156 }, picker: { rings: 0, figure: 160 } };
 const stage = document.getElementById("stage");
 const fit = document.getElementById("fit");
 const levels = { mic: 0, playback: 0 };
 let shown = { agentId: null, variant: null, key: null, phase: "connecting" };
+let lookShown = null;
 
 function artFor(agentId, state) {
   const id = String(agentId || "").toLowerCase();
@@ -99,7 +105,13 @@ function escapeText(text) {
   return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
+function lookHtml(look, size, state) {
+  const art = BIRD.prepareSvg("look", BIRD.birdSvg(look, { figure: "full", state }));
+  return '<span class="avatar avatar-art avatar-full call-avatar" style="width:' + size + "px;height:" + size + 'px" data-state="' + state + '" data-art="look">' + art.body + "</span>";
+}
+
 function figureHtml(key, initials, size, state) {
+  if (lookShown) return lookHtml(lookShown, size, state);
   if (!key) {
     const text = initials || "?";
     const font = Math.round(size * (text.length > 2 ? 0.31 : 0.36));
@@ -109,24 +121,36 @@ function figureHtml(key, initials, size, state) {
 }
 
 function layout() {
+  const side = Math.min(window.innerWidth, window.innerHeight);
+  if (shown.variant === "picker") {
+    const fill = side / SIZES.picker.figure;
+    fit.style.transform = "scale(" + (Number.isFinite(fill) && fill > 0 ? Math.min(2, fill) : 1) + ")";
+    return;
+  }
   const size = SIZES[shown.variant || "phone"].rings;
-  const scale = Math.min(1, Math.min(window.innerWidth, window.innerHeight) / (size * 1.12));
+  const scale = Math.min(1, side / (size * 1.12));
   fit.style.transform = "scale(" + (Number.isFinite(scale) && scale > 0 ? scale : 1) + ")";
 }
 
 function set(options) {
-  const variant = options.variant === "ring" ? "ring" : "phone";
+  const variant = SIZES[options.variant] ? options.variant : "phone";
   const phase = ORB[options.phase] ? options.phase : "connecting";
   const state = ORB[phase];
-  const key = artFor(options.agentId, state);
+  const look = BIRD.parseLook(options.look);
+  lookShown = look;
+  const key = look ? "look:" + BIRD.lookKey(look) : artFor(options.agentId, state);
   const sizes = SIZES[variant];
   if (shown.agentId !== options.agentId || shown.variant !== variant || shown.key !== key) {
-    fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="67"></circle><path d="M70 3 A67 67 0 0 1 137 70"></path></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
+    if (variant === "picker") {
+      fit.innerHTML = '<div class="picker" style="width:' + sizes.figure + "px;height:" + sizes.figure + 'px">' + figureHtml(key, options.initials, sizes.figure, state) + "</div>";
+    } else {
+      fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="67"></circle><path d="M70 3 A67 67 0 0 1 137 70"></path></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
+    }
     shown = { agentId: options.agentId, variant, key, phase };
     layout();
   }
   const rings = fit.firstElementChild;
-  if (rings) rings.className = "rings rings-" + variant + " ph-" + phase;
+  if (rings && variant !== "picker") rings.className = "rings rings-" + variant + " ph-" + phase;
   const avatar = fit.querySelector(".avatar");
   if (avatar) avatar.dataset.state = state;
   const svg = fit.querySelector(".call-avatar > svg");
@@ -156,6 +180,7 @@ export function buildCallFigure(root = ROOT): string {
   const styles = readFileSync(join(root, "web", "src", "styles.css"), "utf8");
   const { figures, css } = figureArt(join(root, "web", "src", "brand", "art"));
   const motion = motionScript(readFileSync(join(root, "web", "src", "figureMotion.ts"), "utf8"));
+  const bird = birdScript(readFileSync(join(root, "web", "src", "brand", "bird.ts"), "utf8"), readFileSync(join(root, "web", "src", "brand", "svg.ts"), "utf8"));
   const page = [
     "<!doctype html>",
     '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">',
@@ -165,11 +190,13 @@ export function buildCallFigure(root = ROOT): string {
     "#fit{display:flex;align-items:center;justify-content:center;transform-origin:center}",
     figureCss(styles),
     ...css,
+    BIRD_CSS,
     "</style></head><body>",
     '<div id="stage" class="call-stage"><div id="fit"></div></div>',
     "<script>",
     `const FIGURES = ${JSON.stringify(figures).replace(/</g, "\\u003c")};`,
     motion,
+    bird,
     PAGE_SCRIPT.trim(),
     "</script></body></html>",
     "",
