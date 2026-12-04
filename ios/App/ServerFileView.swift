@@ -175,6 +175,7 @@ enum ServerFileContent: Sendable {
 enum ServerFilePhase {
     case loading
     case loaded(ServerFile, ServerFileContent)
+    case folder
     case refused(ServerFileRefusal)
     case failed(String)
 }
@@ -301,11 +302,15 @@ struct ServerFileBody: View {
             ProgressView()
                 .tint(Palette.text3)
         case .failed(let message):
-            failure(message)
+            ServerFileFailureView(message: message) {
+                session.retry()
+            }
         case .refused(let refusal):
             ServerFileRefusalView(refusal: refusal, path: session.display)
         case .loaded(let file, let prepared):
             loaded(file, prepared)
+        case .folder:
+            ServerFolderBody(session: session)
         }
     }
 
@@ -348,32 +353,6 @@ struct ServerFileBody: View {
                 }
             }
         }
-    }
-
-    private func failure(_ message: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(Palette.text3)
-                .accessibilityHidden(true)
-            Text(verbatim: message)
-                .font(.crew(.body))
-                .foregroundStyle(Palette.text2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                session.retry()
-            } label: {
-                Text("Try Again")
-                    .font(.crew(.headline))
-                    .foregroundStyle(Palette.accentText)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(Palette.accentSoft, in: Capsule())
-            }
-            .buttonStyle(PressScale())
-        }
-        .padding(Spacing.xxl)
     }
 
     private var downloadLabel: String {
@@ -424,20 +403,39 @@ struct ServerFileMenu<Face: View>: View {
     let session: ServerFileSession
     @ViewBuilder let face: Face
     @Environment(CrewModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Menu {
-            Button {
-                UIPasteboard.general.string = session.file?.display ?? session.target.path
-            } label: {
-                Label("Copy Path", systemImage: "doc.on.doc")
+            if let copied = session.copyPath {
+                Button {
+                    UIPasteboard.general.string = copied
+                } label: {
+                    Label("Copy Path", systemImage: "doc.on.doc")
+                }
             }
-            Button {
-                session.startDownload(socket: model.serverURL)
-            } label: {
-                Label("Download", systemImage: "arrow.down.circle")
+            if session.isFolder {
+                Button {
+                    Task { await session.refresh(socket: model.serverURL) }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+            } else {
+                Button {
+                    if let file = session.file, let url = ServerFileLink.url(path: file.folder, line: nil) {
+                        openURL(url)
+                    }
+                } label: {
+                    Label("Show in Folder", systemImage: "folder")
+                }
+                .disabled(session.file == nil)
+                Button {
+                    session.startDownload(socket: model.serverURL)
+                } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+                .disabled(session.file == nil || session.downloading)
             }
-            .disabled(session.file == nil || session.downloading)
         } label: {
             face
         }

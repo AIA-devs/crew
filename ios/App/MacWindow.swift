@@ -126,6 +126,10 @@ final class MacRouter {
         }
     }
 
+    func openWorkspace() {
+        openFile(.workspace)
+    }
+
     func closeFiles() {
         files.leave(.close) { [weak self] in
             guard let self else { return }
