@@ -237,7 +237,6 @@ public enum ServerFileKind: String, Hashable, Sendable, Decodable {
     case text
     case image
     case audio
-    case pdf
     case file
     case unknown
 
@@ -331,6 +330,10 @@ public struct ServerFile: Hashable, Sendable, Decodable {
             editable: (try? c.decodeIfPresent(Bool.self, forKey: .editable)) ?? false,
             version: try? c.decodeIfPresent(String.self, forKey: .version)
         )
+    }
+
+    public var isPDF: Bool {
+        kind == .file && mime.lowercased() == "application/pdf"
     }
 
     public var folder: String {

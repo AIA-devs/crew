@@ -338,11 +338,13 @@ struct ServerFileBody: View {
                 ServerAudioBody(file: file, url: rawURL(file), downloading: session.downloading) {
                     session.startDownload(socket: model.serverURL)
                 }
-            case .pdf:
-                ServerPDFBody(session: session, file: file)
             default:
-                ServerFileCard(file: file, downloading: session.downloading) {
-                    session.startDownload(socket: model.serverURL)
+                if file.isPDF {
+                    ServerPDFBody(session: session, file: file)
+                } else {
+                    ServerFileCard(file: file, downloading: session.downloading) {
+                        session.startDownload(socket: model.serverURL)
+                    }
                 }
             }
         }

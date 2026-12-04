@@ -112,7 +112,7 @@ final class MacRouter {
     }
 
     func openFile(_ target: ServerFileTarget) {
-        files.push(target)
+        files.open(target)
         if !filesShown {
             filesShown = true
             followPage()

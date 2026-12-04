@@ -23,7 +23,7 @@ export type FilePolicy = {
 
 export type FileRefusal = "invalid" | "off" | "outside" | "denied" | "missing" | "folder" | "unreadable";
 export type SaveRefusal = FileRefusal | "readonly" | "changed" | "tooLarge" | "unwritable";
-export type FileKind = "markdown" | "text" | "image" | "audio" | "pdf" | "file";
+export type FileKind = "markdown" | "text" | "image" | "audio" | "file";
 
 export const TEXT_MAX_BYTES = 1024 * 1024;
 const PATH_MAX = 4096;
@@ -187,7 +187,7 @@ function inspect(head: Buffer, name: string): FileInfo {
   const extension = extname(name).toLowerCase();
   const image = imageOf(bytes);
   if (image) return { kind: "image", ...image, secret };
-  if (bytes.toString("latin1", 0, 5) === "%PDF-") return { kind: "pdf", mime: PDF_MIME, secret };
+  if (bytes.toString("latin1", 0, 5) === "%PDF-") return { kind: "file", mime: PDF_MIME, secret };
   const audio = AUDIO_TYPES[extension];
   if (audio) return { kind: "audio", mime: audio, secret };
   if (text === null) return { kind: "file", mime: "application/octet-stream", secret };
@@ -409,8 +409,8 @@ function serveRaw(file: Extract<Opened, { ok: true }>, req: IncomingMessage, res
     etag,
     "cache-control": "private, no-cache",
     "x-content-type-options": "nosniff",
+    "content-security-policy": FILE_SANDBOX,
   };
-  if (file.info.kind !== "pdf") headers["content-security-policy"] = FILE_SANDBOX;
   if (!range && (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim() === etag)) {
     close();
     res.writeHead(304, headers);

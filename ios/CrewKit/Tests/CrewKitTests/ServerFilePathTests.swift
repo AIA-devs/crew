@@ -155,13 +155,17 @@ final class ServerFilePathTests: XCTestCase {
     }
 
     func testDecodesAPDF() throws {
-        let json = #"{"ok":true,"path":"/home/u/out/report.pdf","display":"~/out/report.pdf","name":"report.pdf","size":48211,"modifiedAt":"2026-12-04T10:00:00.000Z","kind":"pdf","mime":"application/pdf","raw":"/api/fs/raw?path=%2Fhome%2Fu%2Fout%2Freport.pdf"}"#
+        let json = #"{"ok":true,"path":"/home/u/out/report.pdf","display":"~/out/report.pdf","name":"report.pdf","size":48211,"modifiedAt":"2026-12-04T10:00:00.000Z","kind":"file","mime":"application/pdf","raw":"/api/fs/raw?path=%2Fhome%2Fu%2Fout%2Freport.pdf"}"#
         guard case .file(let file) = try XCTUnwrap(ServerFileResponse.decode(Data(json.utf8))) else { return XCTFail("not a file") }
-        XCTAssertEqual(file.kind, .pdf)
+        XCTAssertEqual(file.kind, .file)
+        XCTAssertTrue(file.isPDF)
         XCTAssertEqual(file.mime, "application/pdf")
         XCTAssertEqual(file.size, 48211)
         XCTAssertNil(file.text)
         XCTAssertFalse(file.editable)
+        let zip = #"{"ok":true,"path":"/home/u/out/a.zip","kind":"file","mime":"application/octet-stream"}"#
+        guard case .file(let other) = try XCTUnwrap(ServerFileResponse.decode(Data(zip.utf8))) else { return XCTFail("not a file") }
+        XCTAssertFalse(other.isPDF)
     }
 
     func testDecodesAnImageAndUnknownKinds() throws {

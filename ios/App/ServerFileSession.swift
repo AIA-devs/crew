@@ -299,11 +299,23 @@ final class ServerFileStack {
         sessions.first { (session: ServerFileSession) -> Bool in session.id == id }
     }
 
+    static let limit: Int = 8
+
     @discardableResult
     func push(_ target: ServerFileTarget) -> ServerFileSession {
         let session: ServerFileSession = make(target)
         sessions.append(session)
         return session
+    }
+
+    func open(_ target: ServerFileTarget) {
+        if let top, top.target == target {
+            return
+        }
+        push(target)
+        while sessions.count > ServerFileStack.limit, let index = sessions.dropLast().firstIndex(where: { (session: ServerFileSession) -> Bool in !session.dirty }) {
+            sessions.remove(at: index).stop()
+        }
     }
 
     func pop() {

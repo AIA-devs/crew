@@ -176,7 +176,7 @@ describe("server files", () => {
     assert.equal((await info("~/notes/empty.txt")).json.text, "");
   });
 
-  test("pictures from the bytes with their size, PDF from the bytes, audio by extension, anything else a file", async () => {
+  test("pictures from the bytes with their size, audio by extension, anything else a file; a PDF is a file of type application/pdf from its bytes", async () => {
     const shot = await info("~/notes/shot.png");
     assert.deepEqual([shot.json.kind, shot.json.mime, shot.json.width, shot.json.height, shot.json.text], ["image", "image/png", 640, 480, undefined]);
     const bmp = await info("~/notes/old.bmp");
@@ -184,8 +184,8 @@ describe("server files", () => {
     const song = await info("~/notes/song.mp3");
     assert.deepEqual([song.json.kind, song.json.mime, song.json.size, song.json.text], ["audio", "audio/mpeg", mp3.length, undefined]);
     const pdf = await info("~/notes/doc.pdf");
-    assert.deepEqual([pdf.json.kind, pdf.json.mime, pdf.json.text, pdf.json.editable], ["pdf", "application/pdf", undefined, undefined]);
-    assert.deepEqual([(await info("~/notes/renamed-pdf.bin")).json.kind, (await info("~/notes/fake.pdf")).json.kind], ["pdf", "file"]);
+    assert.deepEqual([pdf.json.kind, pdf.json.mime, pdf.json.text, pdf.json.editable], ["file", "application/pdf", undefined, undefined]);
+    assert.deepEqual([(await info("~/notes/renamed-pdf.bin")).json.mime, (await info("~/notes/fake.pdf")).json.mime], ["application/pdf", "application/octet-stream"]);
     for (const name of ["archive.zip", "latin1.txt"]) {
       const file = await info(`~/notes/${name}`);
       assert.deepEqual([name, file.json.kind, file.json.mime, file.json.text], [name, "file", "application/octet-stream", undefined]);
@@ -470,7 +470,8 @@ describe("server files", () => {
     assert.equal((await raw("~/notes/pic.svg")).headers["content-type"], "text/plain; charset=utf-8");
     assert.equal((await raw("~/notes/page.html", { extra: "&download=1" })).headers["content-disposition"], "attachment; filename*=UTF-8''page.html");
     const pdf = await raw("~/notes/doc.pdf");
-    assert.deepEqual([pdf.headers["content-type"], pdf.headers["content-disposition"], pdf.headers["content-security-policy"]], ["application/pdf", "inline; filename*=UTF-8''doc.pdf", undefined]);
+    assert.deepEqual([pdf.headers["content-type"], pdf.headers["content-disposition"]], ["application/pdf", "attachment; filename*=UTF-8''doc.pdf"]);
+    assert.match(String(pdf.headers["content-security-policy"]), /^sandbox/);
     const zip = await raw("~/notes/archive.zip");
     assert.deepEqual([zip.headers["content-type"], zip.headers["content-disposition"]], ["application/octet-stream", "attachment; filename*=UTF-8''archive.zip"]);
     assert.match(String(zip.headers["content-security-policy"]), /^sandbox/);
@@ -610,7 +611,8 @@ describe("server files", () => {
     assert.deepEqual([(await save("~/notes/small.md", { text: "a\0b", version })).json.reason, (await save("~/notes/small.md", "{not json")).json.reason, (await save("~/notes/small.md", { text: 1, version })).json.reason], ["invalid", "invalid", "invalid"]);
     const plainType = await save("~/notes/small.md", { text: "x\n", version }, { "content-type": "text/plain" });
     assert.deepEqual([plainType.status, plainType.json.reason], [400, "invalid"]);
-    for (const headers of [{ "content-type": "application/json", "sec-fetch-site": "cross-site" }, { "content-type": "application/json", origin: "https://evil.example" }]) {
+    const foreign: Record<string, string>[] = [{ "content-type": "application/json", "sec-fetch-site": "cross-site" }, { "content-type": "application/json", origin: "https://evil.example" }];
+    for (const headers of foreign) {
       const reply = await save("~/notes/small.md", { text: "x\n", version }, headers);
       assert.deepEqual([reply.status, reply.json], [403, { ok: false, reason: "denied", error: "forbidden" }]);
     }
