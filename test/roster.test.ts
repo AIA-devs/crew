@@ -298,6 +298,28 @@ describe("new agents from the apps", () => {
     assert.doesNotMatch(readFileSync(join(root, ".git", "config"), "utf8"), /\[user\]|crew@localhost/);
   });
 
+  test("CREW_GIT_AUTHOR is the first commit's author and the repository's own identity", async () => {
+    app = makeApp({ env: { CREW_GIT_AUTHOR: "Alex Doe <alex@example.com>" } });
+    const globalFile = join(app.fx.dir, "gitconfig-other");
+    writeFileSync(globalFile, "[user]\n\tname = Someone Else\n\temail = else@example.com\n");
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalFile;
+    try {
+      assert.deepEqual(await app.roster.run(createCommand("Scout")), { ok: true, agentId: "scout" });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved;
+    }
+    const root = join(app.fx.dir, "new-projects", "scout");
+    assert.equal(git(root, "log", "--format=%an <%ae>|%cn <%ce>"), "Alex Doe <alex@example.com>|Alex Doe <alex@example.com>");
+    assert.equal(git(root, "config", "--local", "user.name"), "Alex Doe");
+    assert.equal(git(root, "config", "--local", "user.email"), "alex@example.com");
+  });
+
+  test("a CREW_GIT_AUTHOR that is not \"Name <email>\" stops the start", () => {
+    assert.throws(() => makeApp({ env: { CREW_GIT_AUTHOR: "alex@example.com" } }), /CREW_GIT_AUTHOR: expected "Name <email>"/);
+  });
+
   test("two creates with the same name run one at a time: the second is refused", async () => {
     app = makeApp();
     const results = await Promise.all([app.roster.run(createCommand("Scout")), app.roster.run(createCommand("scout!"))]);

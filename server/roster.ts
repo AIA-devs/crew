@@ -194,8 +194,14 @@ export class Roster {
     writeFileSync(join(root, "README.md"), `# ${input.name}\n\n${input.area}\n`);
     await this.git(["add", "README.md"], root);
     const identity: string[] = [];
-    if (!(await this.gitConfig("user.name", root))) identity.push("-c", `user.name=${ownerName()}`);
-    if (!(await this.gitConfig("user.email", root))) identity.push("-c", "user.email=crew@localhost");
+    const author = this.deps.cfg.gitAuthor;
+    if (author) {
+      await this.git(["config", "user.name", author.name], root);
+      await this.git(["config", "user.email", author.email], root);
+    } else {
+      if (!(await this.gitConfig("user.name", root))) identity.push("-c", `user.name=${ownerName()}`);
+      if (!(await this.gitConfig("user.email", root))) identity.push("-c", "user.email=crew@localhost");
+    }
     await this.git([...identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", `Start ${input.name}`], root);
   }
 

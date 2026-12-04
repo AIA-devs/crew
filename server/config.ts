@@ -23,11 +23,22 @@ export type AgentConfig = {
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
+export type GitAuthor = { name: string; email: string };
+
+export function parseGitAuthor(value: string | undefined): GitAuthor | null {
+  const text = (value ?? "").trim();
+  if (!text) return null;
+  const match = /^([^<>\n]+?)\s*<([^<>\s]+@[^<>\s]+)>$/.exec(text);
+  if (!match) throw new Error(`CREW_GIT_AUTHOR: expected "Name <email>", such as "Alex <alex@example.com>", not ${JSON.stringify(text)}`);
+  return { name: match[1]!.trim(), email: match[2]! };
+}
+
 export type Config = {
   configDir: string;
   ownerName: string;
   home: string;
   projectsDir: string;
+  gitAuthor: GitAuthor | null;
   host: string;
   port: number;
   t3Home: string;
@@ -204,6 +215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ownerName: cleanOwnerName(env.CREW_OWNER_NAME),
     home: absolute(env.CREW_HOME || "~/crew", process.cwd()),
     projectsDir: absolute(env.CREW_PROJECTS_DIR?.trim() || "~/projects", process.cwd()),
+    gitAuthor: parseGitAuthor(env.CREW_GIT_AUTHOR),
     host: env.CREW_HOST || "0.0.0.0",
     port: int(env.CREW_PORT, 4830),
     t3Home,
