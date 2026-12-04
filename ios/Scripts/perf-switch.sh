@@ -305,16 +305,33 @@ scroll_launch() {
   echo "$tag open $(run_tool clickin "$process" ${rows[0]})" >> "$out/mac-$label-scroll.txt"
   sleep 4
   for n in 1 2 3 4 5; do
-    echo "$tag up $n $(run_tool scroll 520 470 2400 60 16)" >> "$out/mac-$label-scroll.txt"
-    sleep 3.6
-    hang_check "$tag" || return 0
+    scroll_burst "$tag" up "$n" 2400 || return 0
   done
   for n in 1 2; do
-    echo "$tag down $n $(run_tool scroll 520 470 -2400 60 16)" >> "$out/mac-$label-scroll.txt"
-    sleep 3.6
+    scroll_burst "$tag" down "$n" -2400 || return 0
   done
+  if [ "${tag: -1}" = 2 ]; then
+    sample_pid "$(app_pid)" 4 "$out/mac-$label-$tag-profile-sample.txt" &
+    local sampler=$!
+    sleep 0.5
+    scroll_burst "$tag" profile 1 2400
+    wait "$sampler"
+  fi
   screencapture -x "$out/mac-$label-$tag.png" || true
   loop_check "$tag"
+}
+
+scroll_burst() {
+  local tag="$1" way="$2" n="$3" pixels="$4" file="$out/mac-$label-$1.out.log" before
+  before=$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)
+  echo "$tag $way $n $(run_tool scroll 520 470 "$pixels" 60 16)" >> "$out/mac-$label-scroll.txt"
+  for _ in $(seq 1 32); do
+    [ "$(grep -c '"probe":"scroll"' "$file" 2>/dev/null || true)" -gt "${before:-0}" ] && { sleep 1.5; return 0; }
+    sleep 0.25
+  done
+  note "no scroll trial from the probe ($tag $way $n) within 8 s"
+  hang_dump "$tag"
+  return 1
 }
 
 mac() {
