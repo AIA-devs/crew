@@ -290,7 +290,7 @@ export class CrewClient {
   private secretWaits = new Map<string, SecretWait>();
   private agentWaits = new Map<string, AgentWait>();
   private landing = new Map<string, Landing>();
-  private resyncDue = false;
+  private freshSocket = true;
   private lastRx = 0;
   private started = false;
   private url: string;
@@ -385,6 +385,7 @@ export class CrewClient {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     this.expectBinary = null;
+    this.freshSocket = true;
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.attempt = 0;
@@ -671,7 +672,6 @@ export class CrewClient {
     const id = agentId ?? wait.agentId;
     if (error !== null || id === null) wait.reject(new Error(error ?? AGENT_NO_ANSWER));
     else this.land(nonce, { agentId: id, expect: wait.expect, resolve: wait.resolve, timer: setTimeout(() => this.landed(nonce), AGENT_FRAME_WAIT) });
-    if (this.agentWaits.size === 0) this.resyncIfDue();
   }
 
   private land(nonce: string, landing: Landing): void {
@@ -696,12 +696,6 @@ export class CrewClient {
 
   private failAgentWaits(error: string): void {
     for (const nonce of [...this.agentWaits.keys()]) this.settleAgent(nonce, null, error);
-  }
-
-  private resyncIfDue(): void {
-    if (!this.resyncDue || this.agentWaits.size > 0) return;
-    this.resyncDue = false;
-    if (this.isOpen()) setTimeout(() => this.forceReconnect(), 0);
   }
 
   setVoice(agentId: string, voiceId: string): boolean {
@@ -828,11 +822,14 @@ export class CrewClient {
 
   private handle(frame: ServerFrame): void {
     switch (frame.t) {
-      case "snapshot":
-        this.applySnapshot((frame.agents ?? []).map(agentOf), frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox));
+      case "snapshot": {
+        const rejoin = this.freshSocket;
+        this.freshSocket = false;
+        this.applySnapshot((frame.agents ?? []).map(agentOf), frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox), rejoin);
         this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent) });
         this.checkLanding();
         return;
+      }
       case "inbox": {
         const inbox = inboxOf(frame.items);
         if (inbox) this.set({ inbox });
@@ -865,13 +862,7 @@ export class CrewClient {
         const agents = this.state.agents.slice();
         const idx = agents.findIndex((a) => a.id === agent.id);
         if (idx >= 0) agents[idx] = agent;
-        else {
-          agents.push(agent);
-          if (this.state.archived.some((a) => a.id === agent.id) && !this.state.messages[agent.id]?.length) {
-            this.resyncDue = true;
-            queueMicrotask(() => this.resyncIfDue());
-          }
-        }
+        else agents.push(agent);
         this.set({ agents: sortAgents(agents) });
         this.checkLanding();
         return;
@@ -927,7 +918,7 @@ export class CrewClient {
     }
   }
 
-  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState, inbox: InboxItem[] | null): void {
+  private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState, inbox: InboxItem[] | null, rejoin: boolean): void {
     const msgs: Record<string, Message[]> = {};
     const calls: Record<string, CallView> = {};
     for (const [agentId, list] of Object.entries(messages)) {
@@ -943,14 +934,16 @@ export class CrewClient {
     const known = new Set<number>();
     for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
     const prevCalls = this.state.calls;
-    this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases: {}, speechRate, sleep, inbox });
+    const phases: Record<string, Phase> = {};
+    if (!rejoin) for (const [callId, p] of Object.entries(this.state.phases)) if (calls[callId]?.status === "active" || calls[callId]?.status === "ringing") phases[callId] = p;
+    this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases, speechRate, sleep, inbox });
     const all = Object.values(msgs).flat();
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
     for (const c of Object.values(calls)) {
       const prev = prevCalls[c.id];
       if (!prev || prev.status !== c.status) this.emit("call", c, prev);
     }
-    this.emit("snapshot");
+    if (rejoin) this.emit("snapshot");
     if (wasReady) {
       const missed = all.filter((m) => m.role === "agent" && ((m.kind === "question" && m.body?.status === "open") || (m.kind === "secret" && m.body?.status === "pending")) && !known.has(m.id));
       if (missed.length) this.emit("missedQuestions", missed);

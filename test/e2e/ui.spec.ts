@@ -284,8 +284,9 @@ test.describe("desktop", () => {
     const panel = page.getByRole("complementary", { name: "Sub-agents panel" });
     const card = panel.locator(".profile-card");
     const foot = panel.locator(".panel-foot > *");
-    await expect(foot.first()).toHaveClass(/profile-card/);
-    await expect(foot.nth(1)).toHaveClass(/voice-card/);
+    await expect(foot.first()).toHaveClass(/look-card/);
+    await expect(foot.nth(1)).toHaveClass(/profile-card/);
+    await expect(foot.nth(2)).toHaveClass(/voice-card/);
     await expect(card.locator(".profile-name")).toHaveText("RVN");
     await expect(card.locator(".profile-project")).toHaveCount(0);
     await expect(card.locator(".profile-persona")).toHaveText("No character set");

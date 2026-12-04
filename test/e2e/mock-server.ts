@@ -1083,6 +1083,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       agents.push(agent);
       broadcast({ t: "agent", agent });
       broadcastArchived();
+      for (const client of clients) send(client, snapshot());
       agentResult(ws, frame.nonce, { agentId });
       return;
     }

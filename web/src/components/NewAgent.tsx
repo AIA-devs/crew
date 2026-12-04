@@ -1,6 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { AGENT_AREA_MAX, AGENT_NAME_MAX, AGENT_PERSONA_MAX, agentFolder, agentSlug, foldName } from "../agentSlug.ts";
+import { AGENT_AREA_MAX, AGENT_NAME_MAX, AGENT_PERSONA_MAX, agentFolder, folderSlug, foldName } from "../agentFolder.ts";
 import { randomLook, type Look } from "../brand/bird.ts";
 import { client } from "../client.ts";
 import { dayLabel } from "../time.ts";
@@ -50,7 +50,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), texta
 
 export function trapTab(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null): void {
   if (e.key !== "Tab" || !root) return;
-  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && (el.offsetParent !== null || el === document.activeElement));
   if (items.length === 0) {
     e.preventDefault();
     root.focus();
@@ -75,6 +75,37 @@ function Counter({ length, max }: { length: number; max: number }) {
       {length} / {max}
     </span>
   );
+}
+
+function useScrollEdges(): [(el: HTMLDivElement | null) => void, { above: boolean; below: boolean }] {
+  const [edges, setEdges] = useState({ above: false, below: false });
+  const cleanup = useRef<(() => void) | null>(null);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    cleanup.current?.();
+    cleanup.current = null;
+    if (!el) return;
+    const measure = () => {
+      const above = el.scrollTop > 1;
+      const below = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+      setEdges((e) => (e.above === above && e.below === below ? e : { above, below }));
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    const mo = new MutationObserver(() => {
+      for (const child of Array.from(el.children)) ro.observe(child);
+      measure();
+    });
+    mo.observe(el, { childList: true });
+    el.addEventListener("scroll", measure, { passive: true });
+    measure();
+    cleanup.current = () => {
+      ro.disconnect();
+      mo.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, []);
+  return [attach, edges];
 }
 
 function ArchivedRow({ agent, now }: { agent: ArchivedAgent; now: number }) {
@@ -128,11 +159,12 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
   const panel = useRef<HTMLFormElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
+  const [scrollRef, edges] = useScrollEdges();
   const title = useId();
   const folderId = useId();
   const nameId = useId();
   const errorId = useId();
-  const slug = agentSlug(name);
+  const slug = folderSlug(name);
   const folded = foldName(name);
   const dir = info?.projectsDir || DEFAULT_DIR;
   const ready = folded.length > 0 && slug.length > 0 && area.trim().length > 0;
@@ -194,6 +226,8 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
         aria-modal="true"
         aria-labelledby={title}
         aria-busy={pending || undefined}
+        data-above={edges.above ? "" : undefined}
+        data-below={edges.below ? "" : undefined}
         tabIndex={-1}
         onKeyDown={onKey}
         onSubmit={submit}
@@ -207,7 +241,7 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
             <CloseIcon size={18} />
           </button>
         </header>
-        <div className="na-scroll">
+        <div className="na-scroll" ref={scrollRef}>
           <LookStage look={look} size={narrow ? 136 : 128} disabled={pending} onShuffle={() => setLook((l) => shuffledLook(l))} />
           <div className="na-fields">
             <div className="pf-field">
