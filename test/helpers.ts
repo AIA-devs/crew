@@ -36,6 +36,7 @@ export function fixture(env: Record<string, string> = {}, agents?: AgentsArg): F
     CREW_CONFIG_DIR: join(dir, "config"),
     CREW_OWNER_NAME: "Andrei",
     CREW_HOME: home,
+    CREW_PROJECTS_DIR: join(dir, "new-projects"),
     CREW_HOST: "127.0.0.1",
     CREW_PORT: "0",
     CREW_T3: "fake",

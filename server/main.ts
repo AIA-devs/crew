@@ -9,7 +9,7 @@ import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
-import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadConfig, validSpeechRate } from "./config.ts";
+import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadAppAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
@@ -20,6 +20,7 @@ import { Prompts } from "./prompts.ts";
 import { PullRequests, type Runner } from "./prs.ts";
 import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
+import { type GitRun, Roster } from "./roster.ts";
 import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
 import { Store } from "./store.ts";
@@ -56,6 +57,7 @@ export type AppOverrides = {
   prRunner?: Runner;
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
+  git?: GitRun;
 };
 
 export type App = {
@@ -82,6 +84,7 @@ export type App = {
   sleep: Sleep;
   serverFiles: FilePolicy | null;
   schedules: Scheduler;
+  roster: Roster;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -123,6 +126,11 @@ export function fakeReply(text: string): string | null {
   }
   if (isOwnerHeader(header, "answer")) return topic(`Принято, продолжаю.\n\n(получено: ${header})`);
   if (header.startsWith("[Sub-agent") || header.startsWith("[Linked thread")) return topic(`Саб-агент закончил ход, я посмотрел результат: ${cut(body, 100)}\n\n(получено: ${header})`);
+  if (header.startsWith("[Crew · created")) {
+    const name = /Your name: (.+?)\.$/m.exec(body)?.[1] ?? "новый агент";
+    const area = /^Your area, in his words: (.*)$/m.exec(body)?.[1] ?? "";
+    return topic(`Привет! Я ${name}. Понял свою область так: ${cut(area, 120).replace(/[.!?…]+$/, "")}. Расскажи, с чего начать и где лежит то, что мне нужно.`);
+  }
   if (header.startsWith("[Watchdog")) return topic(`Проверю саб-агентов, о которых сообщил сторож.\n\n(получено: ${header})`);
   if (header.startsWith("[Crew · reminder") || header.startsWith("[Crew · watch")) {
     if (header.includes(" · removed by ")) return topic("(silent)");
@@ -143,6 +151,7 @@ export function forgetUnknownFakeThreads(store: Store, fake: FakeT3, agents: Age
     }
   }
   for (const sub of store.activeSubs()) {
+    if (!agents.has(sub.agent_id)) continue;
     if (!fake.threads.has(sub.thread_id)) {
       store.updateSub(sub.thread_id, { state: "stopped" });
       forgotten += 1;
@@ -222,9 +231,15 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       supervisor?.pushAgent(agentId);
     } catch {}
   };
+  const fileAgents = overrides.agents ?? loadAgents(cfg);
+  const fileIds = new Set(fileAgents.map((agent) => agent.id));
+  const made = loadAppAgents(cfg.home, fileIds);
+  for (const id of made.duplicates) store.addEvent("agent-duplicate", id, { id, file: cfg.agentsFile });
+  for (const item of made.invalid) store.addEvent("agent-definition-invalid", null, item);
+  const archivedIds = new Set(store.archivedAgents().map((row) => row.id));
   const agents = new Agents({
     cfg,
-    agents: overrides.agents ?? loadAgents(cfg),
+    agents: [...fileAgents, ...made.agents].filter((agent) => !archivedIds.has(agent.id)),
     store,
     t3,
     chat,
@@ -313,7 +328,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs });
-  const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, wake: (how) => sleep.wake(how) });
+  const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, active: (agentId) => agents.has(agentId), wake: (how) => sleep.wake(how) });
   const pullRequests = new PullRequests({
     query: cfg.prQuery,
     pollMs: cfg.prPollMs,
@@ -346,6 +361,28 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sender: overrides.push?.sender,
   });
   store.addEvent("push-config", null, push.status);
+  let serverFiles = policyFromConfig(cfg, agents.list);
+  const roster = new Roster({
+    cfg,
+    store,
+    t3,
+    agents,
+    clock,
+    fileAgents: new Map(fileAgents.map((agent) => [agent.id, agent])),
+    callBusy: (agentId) => {
+      const status = calls?.activeCall(agentId)?.status;
+      return status === "ringing" || status === "active";
+    },
+    broadcast,
+    announce: (agentId) => supervisor!.announce(agentId),
+    forget: (agentId) => supervisor!.forgetView(agentId),
+    rootsChanged: () => {
+      serverFiles = policyFromConfig(cfg, agents.list);
+    },
+    resync: () => void ws?.broadcastSnapshot(),
+    log,
+    git: overrides.git,
+  });
   const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules });
   const wsServer = new WsServer({
     hub,
@@ -372,10 +409,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     inbox: () => supervisor!.inbox(),
     refreshInbox: () => void pullRequests.refresh(),
     memory,
+    archived: () => roster.archived(),
+    newAgent: () => roster.newAgentInfo(),
+    agentCommand: (command) => roster.run(command),
     memoryPollMs: cfg.pollMs,
     now: () => clock().getTime(),
   });
-  const serverFiles = policyFromConfig(cfg, agents.list);
   ws = wsServer;
   const speakFirst = new SpeakFirst({
     t3,
@@ -392,7 +431,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     api,
     ws: wsServer,
     files,
-    serverFiles,
+    serverFiles: () => serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
     log: (kind, detail) => log(kind, null, detail),
@@ -444,8 +483,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     calls,
     push,
     sleep,
-    serverFiles,
+    get serverFiles() {
+      return serverFiles;
+    },
     schedules: schedules!,
+    roster,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
