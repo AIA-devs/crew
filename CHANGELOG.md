@@ -14,6 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- New agent: the "+" above the chat list creates a super agent right from the app: a name, its bird (body, colour, crest), what it does and, if you like, its character. Crew makes its project folder a git repository and a T3 project, and the new agent greets you first. Any agent's bird can be changed from its page, and "Archive agent" there takes an agent out of the list without deleting anything; New agent → Archived brings it back. Also on the Mac.
+
+### Server and agents
+
+- An agent created in the apps keeps its definition in Crew's folder (`~/crew/agents/<id>/`) and its project in `CREW_PROJECTS_DIR` (default `~/projects`); creating, archiving and restoring an agent need no restart.
+
 ## 0.1.0 (23) - 2026-12-04
 
 ### iPhone
