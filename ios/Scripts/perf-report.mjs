@@ -7,6 +7,8 @@ if (!dir) {
   process.exit(1);
 }
 
+const moveLength = 300;
+
 const probes = (file, kind = "switch") => {
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")
@@ -31,21 +33,32 @@ const clickLines = (file) => {
     .map((m) => ({ pass: m[1], down: Number(m[2]), up: Number(m[3]) }));
 };
 
+const paneLines = (file) => {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .map((line) => line.match(/^(\S+) (open|close) (\S+) clicked \S+ down ([\d.]+) up ([\d.]+)/))
+    .filter(Boolean)
+    .map((m) => ({ tag: m[1], way: m[2], kind: m[3], up: Number(m[5]) }));
+};
+
 const labels = [...new Set(readdirSync(dir).map((name) => name.match(/^(?:mac|sim)-([a-z0-9]+)-/)?.[1]).filter(Boolean))].sort((a, b) => (a === "before" ? -1 : b === "before" ? 1 : a.localeCompare(b)));
 
 const groups = [];
 const trials = [];
 const passNames = { clean: "clicks", busy: "clicks, agents busy", page: "clicks, agent page open", keep: "clicks, one chat kept", keepbusy: "clicks, one chat kept, agents busy", warm: "first click", inspector: "clicks, system inspector open" };
 const panes = [];
-const paneVariants = { clicks: "page column", inspector: "system inspector" };
+const paneVariants = { clicks: "page column", inspector: "system inspector", default: "page column", busy: "page column, agents busy" };
 for (const label of labels) {
   const clicks = clickLines(join(dir, `mac-${label}-clicks.txt`));
+  const toggles = paneLines(join(dir, `mac-${label}-pane.txt`));
   const logs = readdirSync(dir).filter((name) => name.startsWith(`mac-${label}-`) && name.endsWith(".out.log")).sort();
   for (const name of logs) {
     const tag = name.slice(`mac-${label}-`.length, -".out.log".length);
     const seen = new Set();
     for (const probe of probes(join(dir, name), "pane")) {
-      panes.push({ label, variant: paneVariants[tag] ?? tag, ...probe });
+      const near = toggles.filter((toggle) => Math.abs(toggle.up - probe.origin) < 0.6).sort((a, b) => Math.abs(a.up - probe.origin) - Math.abs(b.up - probe.origin))[0];
+      panes.push({ label, variant: paneVariants[near?.tag ?? tag] ?? near?.tag ?? tag, kind: near?.kind ?? "–", ...probe, ...moveStats(probe) });
     }
     for (const probe of probes(join(dir, name))) {
       const first = !seen.has(probe.agent);
@@ -73,12 +86,33 @@ for (const label of labels) {
   }
 }
 
-const quantile = (values, q) => {
+function moveStats(probe) {
+  if (typeof probe.move !== "number" || !Array.isArray(probe.ticks) || probe.ticks.length < 3) return {};
+  const gaps = probe.ticks.slice(1).map((tick, i) => tick - probe.ticks[i]);
+  const period = quantile(gaps, 0.5);
+  const end = probe.move + moveLength;
+  let moveFrames = 0;
+  let moveDropped = 0;
+  let moveWorst = 0;
+  let previous = null;
+  for (const tick of probe.ticks) {
+    if (previous !== null && tick > probe.move && previous < end) {
+      const gap = tick - previous;
+      moveWorst = Math.max(moveWorst, gap);
+      moveDropped += Math.max(0, Math.round(gap / period) - 1);
+    }
+    if (tick > probe.move && tick <= end) moveFrames += 1;
+    previous = tick;
+  }
+  return { moveFrames, moveDropped, moveWorst, period };
+}
+
+function quantile(values, q) {
   const list = values.filter((value) => typeof value === "number").sort((a, b) => a - b);
   if (list.length === 0) return null;
   const at = Math.min(list.length - 1, Math.max(0, Math.ceil(q * list.length) - 1));
   return list[at];
-};
+}
 const fmt = (value) => (value === null || value === undefined ? "–" : `${Math.round(value)}`);
 const pair = (values) => `${fmt(quantile(values, 0.5))} / ${fmt(quantile(values, 0.9))}`;
 
@@ -114,16 +148,18 @@ lines.push("");
 if (panes.length) {
   lines.push("## Agent page toggle");
   lines.push("");
-  lines.push("Milliseconds from the click on the agent name to the first frame, and main-thread stalls over 25 ms in the 1.5 s after it. Median / p90.");
+  lines.push(`Milliseconds from the click on the agent name to the first frame and to the start of the move, the display-link frames in the ${moveLength} ms move, the frames it dropped and its longest frame, and main-thread stalls over 25 ms in the 1.5 s after the click. Plain toggles run alone; video and stills toggles run while screencapture records. Median / p90.`);
   lines.push("");
-  lines.push("| Build | Variant | Way | n | to first frame | stalls total | longest stall | last stall ends | frames |");
-  lines.push("|---|---|---|---|---|---|---|---|---|");
-  const paneKeys = [...new Set(panes.map((p) => `${p.label}|${p.variant}|${p.agent}`))];
+  lines.push("| Build | Variant | Toggle | Way | n | to first frame | move starts | frames in move | dropped in move | longest frame in move | stalls total | longest stall | last stall ends |");
+  lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  const paneKeys = [...new Set(panes.map((p) => `${p.label}|${p.variant}|${p.kind}|${p.agent}`))];
   for (const key of paneKeys) {
-    const [label, variant, way] = key.split("|");
-    const list = panes.filter((p) => p.label === label && p.variant === variant && p.agent === way);
-    lines.push(`| ${label} | ${variant} | ${way} | ${list.length} | ${pair(list.map((t) => t.frame))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} | ${pair(list.map((t) => t.settled))} | ${fmt(quantile(list.map((t) => t.frames), 0.5))} |`);
+    const [label, variant, kind, way] = key.split("|");
+    const list = panes.filter((p) => p.label === label && p.variant === variant && p.kind === kind && p.agent === way);
+    lines.push(`| ${label} | ${variant} | ${kind} | ${way} | ${list.length} | ${pair(list.map((t) => t.frame))} | ${pair(list.map((t) => t.move))} | ${pair(list.map((t) => t.moveFrames))} | ${pair(list.map((t) => t.moveDropped))} | ${pair(list.map((t) => t.moveWorst))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} | ${pair(list.map((t) => t.settled))} |`);
   }
+  const periods = panes.map((p) => p.period).filter((value) => typeof value === "number");
+  if (periods.length) lines.push(`\nDisplay-link frame: median ${quantile(periods, 0.5).toFixed(1)} ms.`);
   lines.push("");
 }
 

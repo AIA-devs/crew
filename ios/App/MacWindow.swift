@@ -79,6 +79,9 @@ final class MacRouter {
         SwitchProbe.shared.pane(showInfo || pageWaiting ? "close" : "open")
         #endif
         if showInfo {
+            #if CREW_PERF
+            SwitchProbe.shared.moved()
+            #endif
             withAnimation(MacRouter.pageAnimation) {
                 showInfo = false
             } completion: { [weak self] in
@@ -90,6 +93,9 @@ final class MacRouter {
             pageHeld = false
         } else if pageHeld || !MacRouter.inlinePage {
             pageHeld = true
+            #if CREW_PERF
+            SwitchProbe.shared.moved()
+            #endif
             withAnimation(MacRouter.pageAnimation) {
                 showInfo = true
             }
@@ -106,6 +112,9 @@ final class MacRouter {
     func pageReady() {
         guard pageWaiting else { return }
         pageWaiting = false
+        #if CREW_PERF
+        SwitchProbe.shared.moved()
+        #endif
         withAnimation(MacRouter.pageAnimation) {
             showInfo = true
         }

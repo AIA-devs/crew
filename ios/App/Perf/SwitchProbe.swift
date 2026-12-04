@@ -19,6 +19,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         var action: CFTimeInterval
         var appear: CFTimeInterval?
         var frame: CFTimeInterval?
+        var move: CFTimeInterval?
         var ticks: [CFTimeInterval] = []
         var counts: [String: Int] = [:]
         var spent: [String: CFTimeInterval] = [:]
@@ -74,6 +75,12 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         }
         trial = next
         startLink()
+    }
+
+    func moved() {
+        guard var current = trial, current.via == "pane", current.move == nil else { return }
+        current.move = CACurrentMediaTime()
+        trial = current
     }
 
     func appeared(_ agentId: String) {
@@ -188,7 +195,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         for (name, value) in trial.spent {
             spent[name] = (value * 10_000).rounded() / 10
         }
-        emit([
+        var record: [String: Any] = [
             "probe": trial.via == "pane" ? "pane" : "switch",
             "n": trial.serial,
             "agent": trial.agentId,
@@ -206,7 +213,14 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             "frames": trial.ticks.count,
             "counts": trial.counts,
             "spent": spent,
-        ])
+        ]
+        if trial.via == "pane" {
+            record["move"] = ms(trial.move)
+            record["ticks"] = trial.ticks.map { (tick: CFTimeInterval) -> Double in
+                ((tick - origin) * 10_000).rounded() / 10
+            }
+        }
+        emit(record)
     }
 
     private func emit(_ object: [String: Any]) {
