@@ -727,8 +727,9 @@ for (const scheme of ["light", "dark"] as const) {
       const sections = info.locator(".info-section");
       await expect(sections.nth(0)).toHaveText("To discuss · 2");
       await expect(sections.nth(1)).toHaveText(/^Sub-agents/);
-      await expect(sections.nth(2)).toHaveText("Name and character");
-      await expect(sections.nth(3)).toHaveText("Voice");
+      await expect(sections.nth(2)).toHaveText("Look");
+      await expect(sections.nth(3)).toHaveText("Name and character");
+      await expect(sections.nth(4)).toHaveText("Voice");
       await expect(info.locator('[data-item="a1"] .agenda-age')).toHaveText("42 min ago");
       await expect(info.getByRole("region", { name: "To discuss" })).not.toContainText("reports-api");
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
