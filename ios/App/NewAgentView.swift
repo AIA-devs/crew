@@ -60,6 +60,11 @@ struct NewAgentSheet: View {
                 draft.look = catalog?.random()
             }
         }
+        .onChange(of: model.calls.coversScreen) { _, covers in
+            if covers {
+                dismiss()
+            }
+        }
     }
 
     static let errorRow: String = "new-agent-error"
@@ -303,6 +308,11 @@ struct LookPickerSheet: View {
                 look = model.state.lookStart(agentId: agentId)
             }
         }
+        .onChange(of: model.calls.coversScreen) { _, covers in
+            if covers && !saving {
+                dismiss()
+            }
+        }
     }
 
     private var form: some View {
@@ -342,7 +352,13 @@ struct LookPickerSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
             if saving {
-                ProgressView()
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Saving…")
+                        .foregroundStyle(Palette.text2)
+                }
+                .accessibilityElement(children: .combine)
             } else {
                 Button("Save") {
                     save()
@@ -587,18 +603,18 @@ struct LookRowTitle: View {
     let value: String?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Text(title)
                 .font(.crew(.subheadline).weight(.semibold))
                 .foregroundStyle(Palette.text)
-            Spacer(minLength: 8)
             if let value {
-                Text(value)
+                Text(" · " + value)
                     .font(.crew(.subheadline))
                     .foregroundStyle(Palette.text2)
                     .lineLimit(1)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

@@ -84,12 +84,12 @@ jobs:
         run: npm ci --omit=dev --no-audit --no-fund
       - name: Start the fake server and seed it
         run: |
-          mkdir -p "$SNAPSHOT_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config"
+          mkdir -p "$SNAPSHOT_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config" "$RUNNER_TEMP/projects"
           echo "CREW_HOME=$RUNNER_TEMP/crew-home" >> "$GITHUB_ENV"
-          CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" \
+          CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" CREW_PROJECTS_DIR="$RUNNER_TEMP/projects" \
             CREW_T3=fake CREW_VOICE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$SNAPSHOT_DIR/server.log" 2>&1 &
-          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
+          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" --new-agents \
             --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |

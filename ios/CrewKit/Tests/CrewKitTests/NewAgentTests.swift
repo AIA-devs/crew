@@ -329,21 +329,23 @@ final class NewAgentTests: XCTestCase {
         XCTAssertNotNil(older.agent("rvn"))
     }
 
-    func settings(agentTimeout: TimeInterval = 5) -> ConnectionSettings {
+    func settings(agentTimeout: TimeInterval = 5, landingWait: TimeInterval = 5) -> ConnectionSettings {
         var settings = ConnectionSettings()
         settings.retryBase = 0.02
         settings.retryCap = 0.1
         settings.tickInterval = 0.02
         settings.agentTimeout = agentTimeout
+        settings.createTimeout = agentTimeout
+        settings.landingWait = landingWait
         return settings
     }
 
-    func openConnection(agentTimeout: TimeInterval = 5) async throws -> (CrewConnection, TransportPool) {
+    func openConnection(agentTimeout: TimeInterval = 5, landingWait: TimeInterval = 5) async throws -> (CrewConnection, TransportPool) {
         let snapshot = try Fixture.text("snapshot-v20.json")
         let pool = TransportPool { transport in
             transport.deliver(text: snapshot)
         }
-        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings(agentTimeout: agentTimeout), factory: { pool.make($0) })
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings(agentTimeout: agentTimeout, landingWait: landingWait), factory: { pool.make($0) })
         await connection.start()
         let ready = await eventually { let s = await connection.state; return s.ready && s.connection == .open }
         XCTAssertTrue(ready)
@@ -501,6 +503,53 @@ final class NewAgentTests: XCTestCase {
         await connection.stop()
     }
 
+    func testTheDefaultTimeoutsAreTheWebs() {
+        let settings = ConnectionSettings()
+        XCTAssertEqual(settings.createTimeout, 90)
+        XCTAssertEqual(settings.agentTimeout, 20)
+        XCTAssertEqual(settings.landingWait, 5)
+    }
+
+    func testAnOKWaitsForTheAgentToLandAtMostAWhile() async throws {
+        let (connection, pool) = try await openConnection()
+        let transport = try XCTUnwrap(pool.transports.last)
+        let done = Landed()
+        let request = NewAgentRequest(name: "Marketing", look: Look(shape: "round", color: "orange", crest: "fan"), area: "Posts.", persona: nil)
+        let created = Task { () -> AgentResult in
+            let result = await connection.createAgent(request)
+            await done.set()
+            return result
+        }
+        let nonceSent = await sentNonce(pool, "agent.create")
+        transport.deliver(text: #"{"t":"agent.result","nonce":"\#(try XCTUnwrap(nonceSent))","ok":true,"agentId":"marketing-2"}"#)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let early = await done.value
+        XCTAssertFalse(early)
+        transport.deliver(text: try Fixture.text("agent-v20.json").replacingOccurrences(of: "\"marketing\"", with: "\"marketing-2\""))
+        let outcome = await created.value
+        XCTAssertEqual(outcome, .ok(agentId: "marketing-2"))
+        let state = await connection.state
+        XCTAssertNotNil(state.agent("marketing-2"))
+        await connection.stop()
+
+        let (quick, quickPool) = try await openConnection(landingWait: 0.2)
+        async let archived = quick.archiveAgent(agentId: "rvn")
+        let archiveNonce = await sentNonce(quickPool, "agent.archive")
+        quickPool.transports.last?.deliver(text: #"{"t":"agent.result","nonce":"\#(try XCTUnwrap(archiveNonce))","ok":true}"#)
+        let archiveResult = await archived
+        XCTAssertEqual(archiveResult, .ok(agentId: "rvn"))
+        let stillThere = await quick.state
+        XCTAssertNotNil(stillThere.agent("rvn"))
+
+        async let restored = quick.restoreAgent(agentId: "sparrow")
+        let restoreNonce = await sentNonce(quickPool, "agent.restore")
+        quickPool.transports.last?.deliver(text: #"{"t":"agent.result","nonce":"\#(try XCTUnwrap(restoreNonce))","ok":true,"agentId":"sparrow"}"#)
+        quickPool.transports.last?.close()
+        let restoreResult = await restored
+        XCTAssertEqual(restoreResult, .ok(agentId: "sparrow"))
+        await quick.stop()
+    }
+
     func testOfflineDroppedAndTimedOut() async throws {
         let snapshot = try Fixture.text("snapshot-v20.json")
         let idle = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings(), factory: { _ in FakeTransport(failConnect: true) })
@@ -521,6 +570,14 @@ final class NewAgentTests: XCTestCase {
         _ = pool
         await connection.stop()
         await other.stop()
+    }
+}
+
+actor Landed {
+    private(set) var value = false
+
+    func set() {
+        value = true
     }
 }
 

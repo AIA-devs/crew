@@ -52,7 +52,21 @@ private struct SecretWaiter {
     let timer: Task<Void, Never>
 }
 
+private enum AgentLanding {
+    case present
+    case absent
+}
+
 private struct AgentWaiter {
+    let continuation: CheckedContinuation<AgentResult, Never>
+    let timer: Task<Void, Never>
+    let agentId: String?
+    let landing: AgentLanding
+}
+
+private struct AgentLandingWait {
+    let agentId: String
+    let landing: AgentLanding
     let continuation: CheckedContinuation<AgentResult, Never>
     let timer: Task<Void, Never>
 }
@@ -81,7 +95,9 @@ public struct ConnectionSettings: Hashable, Sendable {
     public var ackTimeout: TimeInterval = 45
     public var connectTimeout: TimeInterval = 15
     public var secretTimeout: TimeInterval = 20
-    public var agentTimeout: TimeInterval = 45
+    public var agentTimeout: TimeInterval = 20
+    public var createTimeout: TimeInterval = 90
+    public var landingWait: TimeInterval = 5
 
     public init() {}
 }
@@ -123,6 +139,7 @@ public actor CrewConnection {
     private var nextWriteWaiter = 0
     private var secretWaiters: [String: SecretWaiter] = [:]
     private var agentWaiters: [String: AgentWaiter] = [:]
+    private var landings: [String: AgentLandingWait] = [:]
     private var snapshotOnSocket = false
 
     public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
@@ -478,41 +495,40 @@ public actor CrewConnection {
     }
 
     public func createAgent(_ request: NewAgentRequest) async -> AgentResult {
-        await agentRequest { nonce in
+        await agentRequest(timeout: settings.createTimeout, agentId: nil, landing: .present) { nonce in
             .agentCreate(nonce: nonce, name: request.name, look: request.look, area: request.area, persona: request.persona)
         }
     }
 
     public func setLook(agentId: String, look: Look) async -> AgentResult {
-        await agentRequest { nonce in
+        await agentRequest(timeout: settings.agentTimeout, agentId: agentId, landing: .present) { nonce in
             .agentLook(nonce: nonce, agentId: agentId, look: look)
         }
     }
 
     public func archiveAgent(agentId: String) async -> AgentResult {
-        await agentRequest { nonce in
+        await agentRequest(timeout: settings.agentTimeout, agentId: agentId, landing: .absent) { nonce in
             .agentArchive(nonce: nonce, agentId: agentId)
         }
     }
 
     public func restoreAgent(agentId: String) async -> AgentResult {
-        await agentRequest { nonce in
+        await agentRequest(timeout: settings.agentTimeout, agentId: agentId, landing: .present) { nonce in
             .agentRestore(nonce: nonce, agentId: agentId)
         }
     }
 
-    private func agentRequest(_ make: (String) -> ClientFrame) async -> AgentResult {
+    private func agentRequest(timeout: TimeInterval, agentId: String?, landing: AgentLanding, _ make: (String) -> ClientFrame) async -> AgentResult {
         guard isOpen, writer != nil else { return .offline }
         let nonce = ClientID.make()
         let frame = make(nonce)
-        let timeout = settings.agentTimeout
         return await withCheckedContinuation { (continuation: CheckedContinuation<AgentResult, Never>) in
             let timer = Task.detached { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
                 guard !Task.isCancelled else { return }
                 await self?.finishAgent(nonce, with: .timedOut)
             }
-            agentWaiters[nonce] = AgentWaiter(continuation: continuation, timer: timer)
+            agentWaiters[nonce] = AgentWaiter(continuation: continuation, timer: timer, agentId: agentId, landing: landing)
             if !rawSend(frame) {
                 finishAgent(nonce, with: .offline)
             }
@@ -523,6 +539,42 @@ public actor CrewConnection {
         guard let waiter = agentWaiters.removeValue(forKey: nonce) else { return }
         waiter.timer.cancel()
         waiter.continuation.resume(returning: result)
+    }
+
+    private func settleAgent(_ nonce: String, agentId: String?) {
+        guard let waiter = agentWaiters.removeValue(forKey: nonce) else { return }
+        waiter.timer.cancel()
+        guard let id = agentId ?? waiter.agentId, !id.isEmpty else {
+            waiter.continuation.resume(returning: .ok(agentId: ""))
+            return
+        }
+        if landed(id, waiter.landing) {
+            waiter.continuation.resume(returning: .ok(agentId: id))
+            return
+        }
+        let wait = settings.landingWait
+        let timer = Task.detached { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, wait) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.finishLanding(nonce)
+        }
+        landings[nonce] = AgentLandingWait(agentId: id, landing: waiter.landing, continuation: waiter.continuation, timer: timer)
+    }
+
+    private func landed(_ agentId: String, _ landing: AgentLanding) -> Bool {
+        (state.agent(agentId) != nil) == (landing == .present)
+    }
+
+    private func finishLanding(_ nonce: String) {
+        guard let wait = landings.removeValue(forKey: nonce) else { return }
+        wait.timer.cancel()
+        wait.continuation.resume(returning: .ok(agentId: wait.agentId))
+    }
+
+    private func checkLandings() {
+        for (nonce, wait) in landings where landed(wait.agentId, wait.landing) {
+            finishLanding(nonce)
+        }
     }
 
     public func setPresence(visible: Bool, agentId: String?, why: String? = nil) {
@@ -643,6 +695,9 @@ public actor CrewConnection {
         for nonce in Array(agentWaiters.keys) {
             finishAgent(nonce, with: .dropped)
         }
+        for nonce in Array(landings.keys) {
+            finishLanding(nonce)
+        }
     }
 
     private func rawSend(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
@@ -698,7 +753,11 @@ public actor CrewConnection {
             finishSecret(nonce, with: ok ? .ok : .rejected(error ?? SecretResult.notSaved))
             return
         case .agentResult(let nonce, let ok, let agentId, let error):
-            finishAgent(nonce, with: ok ? .ok(agentId: agentId ?? "") : .rejected(error ?? AgentResult.refused))
+            if ok {
+                settleAgent(nonce, agentId: agentId)
+            } else {
+                finishAgent(nonce, with: .rejected(error ?? AgentResult.refused))
+            }
             return
         case .unknown:
             return
@@ -724,6 +783,7 @@ public actor CrewConnection {
         }
         continuation.yield(.frame(frame))
         publish()
+        checkLandings()
     }
 
     private func setConnection(_ status: ConnectionStatus) {

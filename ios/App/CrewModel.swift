@@ -17,6 +17,7 @@ final class CrewModel {
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
     var questionRequest: CardLink?
+    var composeOnOpen: String?
     private(set) var sharedFiles: [SharedFile] = []
 
     let connection: CrewConnection

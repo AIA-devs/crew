@@ -62,6 +62,7 @@ struct AgentListView: View {
             }
             .sheet(isPresented: $showNewAgent) {
                 NewAgentSheet { (agentId: String) in
+                    model.composeOnOpen = agentId
                     showNewAgent = false
                     path = [.chat(agentId)]
                 }
