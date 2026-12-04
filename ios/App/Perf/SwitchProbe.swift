@@ -9,6 +9,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
     static let shared: SwitchProbe = SwitchProbe()
     static let span: CFTimeInterval = 1.5
     static let hitch: CFTimeInterval = 0.025
+    static let shotOffsets: [CFTimeInterval] = [0.03, 0.1, 0.17, 0.24, 0.5]
 
     private struct Trial {
         var serial: Int
@@ -20,6 +21,9 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         var appear: CFTimeInterval?
         var frame: CFTimeInterval?
         var move: CFTimeInterval?
+        var pane: Int = 0
+        var shoot: Bool = false
+        var shots: Int = 0
         var ticks: [CFTimeInterval] = []
         var pings: [[CFTimeInterval]] = []
         var counts: [String: Int] = [:]
@@ -29,6 +33,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
     private weak var model: CrewModel?
     private var trial: Trial?
     private var serial: Int = 0
+    private var panes: Int = 0
     private var link: CADisplayLink?
     private var pinger: DispatchSourceTimer?
     private var shown: String?
@@ -70,7 +75,10 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
     func pane(_ way: String) {
         finish()
         serial += 1
+        panes += 1
         var next = Trial(serial: serial, agentId: way, via: "pane", action: CACurrentMediaTime())
+        next.pane = panes
+        next.shoot = SwitchProbe.shotPanes.contains(panes)
         if let up, next.action - up < 1 {
             next.up = up
             next.down = down
@@ -193,9 +201,40 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             current.frame = now
         }
         trial = current
+        if current.shoot, let move = current.move, current.shots < SwitchProbe.shotOffsets.count, now - move >= SwitchProbe.shotOffsets[current.shots] {
+            trial?.shots += 1
+            shoot(pane: current.pane, way: current.agentId, after: now - move)
+        }
         if now - current.action > SwitchProbe.span {
             finish()
         }
+    }
+
+    private static var shotPanes: Set<Int> {
+        let list: String = UserDefaults.standard.string(forKey: "crewPerfShots") ?? ""
+        return Set(list.split(separator: ",").compactMap { Int($0) })
+    }
+
+    private func shoot(pane: Int, way: String, after: CFTimeInterval) {
+        let windows: [UIWindow] = watched.allObjects
+        guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first else { return }
+        let started: CFTimeInterval = CACurrentMediaTime()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image: UIImage = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        let cost: Double = ((CACurrentMediaTime() - started) * 10_000).rounded() / 10
+        let at: Int = Int((after * 1000).rounded())
+        let name: String = "pane\(pane < 10 ? "0" : "")\(pane)-\(way)-\(at)ms.jpg"
+        DispatchQueue.global(qos: .utility).async {
+            guard let data: Data = image.jpegData(compressionQuality: 0.8) else { return }
+            let line: Data = Data("CREWSHOT \(name) ".utf8) + data.base64EncodedData() + Data("\n".utf8)
+            DispatchQueue.main.async {
+                FileHandle.standardOutput.write(line)
+            }
+        }
+        emit(["probe": "shot", "pane": pane, "way": way, "after": at, "cost": cost, "name": name])
     }
 
     private func finish() {
