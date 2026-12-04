@@ -10,6 +10,8 @@ struct NewAgentSheet: View {
     @State private var creating: Bool = false
     @State private var error: String? = nil
     @State private var restoring: Set<String> = []
+    @State private var toast: String? = nil
+    @FocusState private var nameFocused: Bool
 
     private var info: NewAgentInfo? {
         model.state.newAgent
@@ -33,12 +35,23 @@ struct NewAgentSheet: View {
                 toolbarContent
             }
         }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                ToastLabel(text: toast)
+                    .padding(.bottom, 24)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .allowsHitTesting(false)
+            }
+        }
         .modifier(SheetTheme())
         .interactiveDismissDisabled(creating)
         .onAppear {
             if draft.look == nil {
                 draft.look = info?.looks.random()
             }
+            #if targetEnvironment(macCatalyst)
+            nameFocused = true
+            #endif
         }
         .onChange(of: info?.looks) { _, catalog in
             if let catalog, let look = draft.look, !catalog.contains(look) {
@@ -54,7 +67,7 @@ struct NewAgentSheet: View {
     private var form: some View {
         Form {
             Section {
-                LookStage(look: draft.look) {
+                LookStage(look: draft.look, catalog: info?.looks, disabled: creating) {
                     shuffle()
                 }
             }
@@ -64,17 +77,12 @@ struct NewAgentSheet: View {
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     .submitLabel(.next)
+                    .focused($nameFocused)
                     .accessibilityLabel("Name")
             } header: {
                 CrewSectionHeader(title: "Name")
             } footer: {
-                if let info {
-                    Text(draft.folder(projectsDir: info.projectsDir))
-                        .font(.crew(.footnote))
-                        .foregroundStyle(Palette.text2)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                }
+                FolderLineView(line: draft.folder(projectsDir: info?.projectsDir ?? ""))
             }
             if let catalog = info?.looks {
                 Section {
@@ -84,18 +92,22 @@ struct NewAgentSheet: View {
                 }
             }
             Section {
-                TextField("What it works on, what it owns, what it should never do", text: $draft.area, axis: .vertical)
-                    .lineLimit(3...10)
+                TextField(NewAgentText.areaPlaceholder, text: $draft.area, axis: .vertical)
+                    .lineLimit(4...10)
                     .accessibilityLabel("What it does")
             } header: {
                 CrewSectionHeader(title: "What it does")
+            } footer: {
+                CounterLine(text: NewAgentText.counter(draft.area, limit: NewAgentText.areaLimit), full: draft.area.utf16.count >= NewAgentText.areaLimit)
             }
             Section {
-                TextField("A few traits, for fun: how it talks, what it’s like", text: $draft.persona, axis: .vertical)
-                    .lineLimit(2...8)
+                TextField(NewAgentText.personaPlaceholder, text: $draft.persona, axis: .vertical)
+                    .lineLimit(3...8)
                     .accessibilityLabel("Character, optional")
             } header: {
                 CrewSectionHeader(title: "Character", detail: "optional")
+            } footer: {
+                CounterLine(text: NewAgentText.counter(draft.persona, limit: NewAgentText.personaLimit), full: draft.persona.utf16.count >= NewAgentText.personaLimit)
             }
             if let error {
                 Section {
@@ -120,6 +132,10 @@ struct NewAgentSheet: View {
         .scrollContentBackground(.hidden)
         .background(Palette.canvas.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        .disabled(creating)
+        .onChange(of: draft) {
+            draft.cap()
+        }
         .onChange(of: draft.name) {
             error = nil
         }
@@ -128,11 +144,25 @@ struct NewAgentSheet: View {
         }
     }
 
+    private func show(toast text: String) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            toast = text
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if toast == text {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    toast = nil
+                }
+            }
+        }
+    }
+
     private var archivedSection: some View {
         Section {
             ForEach(model.state.archived) { (agent: ArchivedAgent) in
                 ArchivedAgentRow(agent: agent, busy: restoring.contains(agent.id)) {
-                    restore(agent.id)
+                    restore(agent)
                 }
             }
         } header: {
@@ -197,18 +227,18 @@ struct NewAgentSheet: View {
         }
     }
 
-    private func restore(_ agentId: String) {
-        guard !restoring.contains(agentId) else { return }
-        error = nil
-        restoring.insert(agentId)
+    private func restore(_ agent: ArchivedAgent) {
+        guard !restoring.contains(agent.id) else { return }
+        restoring.insert(agent.id)
         Task { @MainActor in
-            let result: AgentResult = await model.restoreAgent(agentId: agentId)
-            restoring.remove(agentId)
+            let result: AgentResult = await model.restoreAgent(agentId: agent.id)
+            restoring.remove(agent.id)
             if result.isOK {
                 CrewHaptics.success()
+                show(toast: NewAgentText.restored(agent.name))
             } else {
                 CrewHaptics.warning()
-                error = result.error
+                show(toast: result.error ?? AgentResult.refused)
             }
         }
     }
@@ -234,17 +264,12 @@ struct ArchivedAgentRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            if busy {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(minWidth: 64)
-            } else {
-                Button(NewAgentText.restore, action: restore)
-                    .buttonStyle(.borderless)
-                    .font(.crew(.body).weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-                    .accessibilityLabel("Restore \(agent.name)")
-            }
+            Button(busy ? "Restoring…" : NewAgentText.restore, action: restore)
+                .buttonStyle(.borderless)
+                .font(.crew(.body).weight(.semibold))
+                .foregroundStyle(busy ? Palette.text3 : Palette.accent)
+                .disabled(busy)
+                .accessibilityLabel("Restore \(agent.name)")
         }
         .padding(.vertical, 2)
     }
@@ -283,7 +308,7 @@ struct LookPickerSheet: View {
     private var form: some View {
         Form {
             Section {
-                LookStage(look: look) {
+                LookStage(look: look, catalog: model.state.newAgent?.looks, disabled: saving) {
                     shuffle()
                 }
             }
@@ -361,35 +386,92 @@ struct LookPickerSheet: View {
 
 struct LookStage: View {
     let look: Look?
+    let catalog: LookCatalog?
+    var disabled: Bool = false
     let shuffle: () -> Void
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 200
+    @Environment(\.colorScheme) private var scheme
+
+    #if targetEnvironment(macCatalyst)
+    private let bird: CGFloat = 132
+    #else
+    private let bird: CGFloat = 148
+    #endif
 
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
+                glow
                 if let look {
                     CallFigureView(agentId: "", name: "", phase: .connecting, variant: .picker, look: look)
+                        .frame(width: bird, height: bird)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: min(height, 260))
+            .frame(width: bird + 24, height: bird + 8)
+            .accessibilityElement()
+            .accessibilityLabel(look.flatMap { catalog?.label($0) } ?? "")
             Button(action: shuffle) {
                 Label("Shuffle", systemImage: "dice")
                     .font(.crew(.subheadline).weight(.semibold))
-                    .foregroundStyle(Palette.accentText)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Palette.accentSoft, in: Capsule())
+                    .foregroundStyle(Palette.text)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Palette.muted, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(PressScale())
-            .disabled(look == nil)
-            .accessibilityHint("Picks a random look")
+            .disabled(look == nil || disabled)
+            .accessibilityLabel("Shuffle: a random look")
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, 4)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+    }
+
+    private var glow: some View {
+        let color: LookColor? = look.flatMap { catalog?.color($0.color) }
+        let dark: Bool = scheme == .dark
+        let tint: Color = dark ? Color.hex(color?.baseRGB ?? 0x8E8E93, 0.34) : Color.hex(color?.softRGB ?? 0xE5E5EA, 0.85)
+        return Circle()
+            .fill(RadialGradient(colors: [tint, tint.opacity(0)], center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: bird * 0.7))
+            .frame(width: bird, height: bird)
+            .animation(.easeInOut(duration: 0.3), value: look?.color)
+    }
+}
+
+struct FolderLineView: View {
+    let line: FolderLine
+
+    var body: some View {
+        Text(line.text)
+            .font(.crew(.footnote).monospaced())
+            .foregroundStyle(color)
+            .lineLimit(2)
+            .truncationMode(.middle)
+    }
+
+    private var color: Color {
+        switch line.tone {
+        case .example: return Palette.text3
+        case .normal: return Palette.text2
+        case .warning: return Palette.urgent
+        }
+    }
+}
+
+struct CounterLine: View {
+    let text: String?
+    let full: Bool
+
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.crew(.footnote))
+                .monospacedDigit()
+                .foregroundStyle(full ? Palette.urgent : Palette.text2)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 

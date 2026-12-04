@@ -29,6 +29,7 @@ struct AgentListView: View {
     @Environment(CrewModel.self) private var model
     @State private var showSettings: Bool = false
     @State private var showSendTo: Bool = false
+    @State private var showNewAgent: Bool = false
     @State private var path: [CrewRoute] = []
 
     var body: some View {
@@ -59,6 +60,24 @@ struct AgentListView: View {
                 SettingsView()
                     .environment(model)
             }
+            .sheet(isPresented: $showNewAgent) {
+                NewAgentSheet { (agentId: String) in
+                    showNewAgent = false
+                    path = [.chat(agentId)]
+                }
+                .environment(model)
+            }
+            .onChange(of: model.state.agents.map(\.id)) { old, new in
+                let gone: Set<String> = Set(old).subtracting(new)
+                guard !gone.isEmpty else { return }
+                let kept: [CrewRoute] = path.filter { (route: CrewRoute) -> Bool in
+                    guard let agentId = route.agentId else { return true }
+                    return !gone.contains(agentId)
+                }
+                if kept != path {
+                    path = kept
+                }
+            }
             .sheet(isPresented: $showSendTo, onDismiss: {
                 model.cancelShared()
             }) {
@@ -82,10 +101,10 @@ struct AgentListView: View {
     @ViewBuilder
     private var navigation: some View {
         #if targetEnvironment(macCatalyst)
-        MacSplitView(path: $path, showSettings: $showSettings)
+        MacSplitView(path: $path, showSettings: $showSettings, showNewAgent: $showNewAgent)
         #else
         NavigationStack(path: $path) {
-            ChatListScreen(path: $path, showSettings: $showSettings)
+            ChatListScreen(path: $path, showSettings: $showSettings, showNewAgent: $showNewAgent)
                 .navigationDestination(for: CrewRoute.self) { route in
                     destination(route)
                 }
@@ -161,6 +180,7 @@ struct NoServerView: View {
 struct ChatListScreen: View {
     @Binding var path: [CrewRoute]
     @Binding var showSettings: Bool
+    @Binding var showNewAgent: Bool
     @Environment(CrewModel.self) private var model
     @State private var query: String = ""
     @State private var headerVisible: Bool = true
@@ -181,6 +201,8 @@ struct ChatListScreen: View {
                         model.setSleep(false)
                     }, openSettings: {
                         showSettings = true
+                    }, newAgent: {
+                        showNewAgent = true
                     })
                     ConnectionBanner()
                 }
@@ -404,6 +426,15 @@ struct ChatListScreen: View {
                 Image(systemName: "gearshape")
             }
             .accessibilityLabel("Settings")
+            if model.state.newAgent != nil {
+                Button {
+                    showNewAgent = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .disabled(model.serverURL == nil)
+                .accessibilityLabel("New agent")
+            }
         }
     }
 
