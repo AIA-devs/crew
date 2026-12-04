@@ -48,6 +48,8 @@ final class MacRouter {
     var showInfo: Bool = false
     var pageHeld: Bool = false
     var deckNarrow: Bool = false
+    var paging: Bool = false
+    var pagePrepared: String? = nil
     @ObservationIgnored private var pageWaiting: Bool = false
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
@@ -83,17 +85,19 @@ final class MacRouter {
             #if CREW_PERF
             SwitchProbe.shared.moved()
             #endif
+            paging = true
             withAnimation(MacRouter.pageAnimation) {
                 showInfo = false
             } completion: { [weak self] in
                 guard let self, !self.showInfo, !self.pageWaiting else { return }
                 self.pageHeld = false
                 self.deckNarrow = false
+                self.paging = false
             }
         } else if pageWaiting {
             pageWaiting = false
             pageHeld = false
-        } else if pageHeld || !MacRouter.inlinePage {
+        } else if pageHeld || !MacRouter.inlinePage || (pagePrepared != nil && pagePrepared == selectedChat) {
             pageHeld = true
             #if CREW_PERF
             SwitchProbe.shared.moved()
@@ -119,11 +123,13 @@ final class MacRouter {
     }
 
     private func openPage() {
+        paging = true
         withAnimation(MacRouter.pageAnimation) {
             showInfo = true
         } completion: { [weak self] in
             guard let self, self.showInfo else { return }
             self.deckNarrow = true
+            self.paging = false
         }
     }
 
@@ -165,15 +171,23 @@ struct MacSplitView: View {
         } detail: {
             if MacRouter.inlinePage {
                 let held: Bool = router.pageHeld && path.first?.chatId != nil
+                let pageAgent: String? = info.wrappedValue || held ? path.first?.chatId : router.pagePrepared
                 GeometryReader { (proxy: GeometryProxy) in
                     let width: CGFloat = proxy.size.width
                     HStack(spacing: 0) {
                         chatColumn
                             .environment(\.macChatWidth, width > 0 ? width - (info.wrappedValue || held ? MacChrome.page : 0) : nil)
                             .environment(\.macDeckWidth, width > 0 ? width - (router.deckNarrow ? MacChrome.page : 0) : nil)
-                        MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, held: held, agentId: path.first?.chatId)
+                            .environment(\.macPaneWidth, width > 0 ? width : nil)
+                        MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, agentId: pageAgent)
                     }
                     .frame(width: width, height: proxy.size.height, alignment: .leading)
+                }
+                .task(id: path.first?.chatId) {
+                    let agentId: String? = path.first?.chatId
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled, router.pagePrepared != agentId else { return }
+                    router.pagePrepared = agentId
                 }
             } else {
                 chatColumn
@@ -249,8 +263,11 @@ struct MacSplitView: View {
             if MacRouter.keptChats > 1 {
                 MacChatDeck(agentId: agentId)
             } else {
-                ChatView(agentId: agentId)
-                    .id(agentId)
+                ZStack {
+                    MacMoveSpacer()
+                    ChatView(agentId: agentId)
+                        .id(agentId)
+                }
             }
         case .info(let agentId):
             AgentPanelView(agentId: agentId)
@@ -332,7 +349,6 @@ struct MacSplitView: View {
 
 struct MacPageColumn: View, Animatable {
     var width: CGFloat
-    let held: Bool
     let agentId: String?
     @Environment(MacRouter.self) private var router
 
@@ -343,12 +359,13 @@ struct MacPageColumn: View, Animatable {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if width > 0.5 || held, let agentId {
+            if let agentId {
                 NavigationStack {
                     AgentPanelView(agentId: agentId, inspector: true)
                 }
                 .id(agentId)
                 .frame(width: MacChrome.page)
+                .accessibilityHidden(width < 0.5)
                 .onAppear {
                     DispatchQueue.main.async {
                         router.pageReady()
@@ -377,6 +394,7 @@ struct MacChatDeck: View {
     var body: some View {
         let ids: [String] = router.deck(showing: agentId)
         ZStack {
+            MacMoveSpacer()
             ForEach(ids.sorted(), id: \.self) { (id: String) in
                 let shown: Bool = id == agentId
                 ChatView(agentId: id, active: shown)
@@ -396,6 +414,18 @@ struct MacChatDeck: View {
         .onDisappear {
             router.kept = []
         }
+    }
+}
+
+struct MacMoveSpacer: View {
+    @Environment(MacRouter.self) private var router
+    @Environment(\.macPaneWidth) private var paneWidth: CGFloat?
+
+    var body: some View {
+        Color.clear
+            .frame(width: router.paging ? paneWidth ?? 0 : 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
