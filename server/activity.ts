@@ -7,7 +7,7 @@ export type AgentActivity = { kind: ActivityKind; at: string };
 const WEB_TOOLS: ReadonlySet<string> = new Set(["WebSearch", "WebFetch"]);
 const AGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task", "SendMessage"]);
 const WORK_TYPES: ReadonlySet<string> = new Set(["command_execution", "dynamic_tool", "file_change", "file_search", "web_search", "subagent"]);
-const CREW_AGENTS = /(^|[\s;&|(`])crew\s+(sub|bg)\b/;
+const CREW_AGENTS = /(^|[\s;&|(`])crew\s+(sub|bg|tell|reply)\b/;
 const CREW_MEMORY = /(^|[\s;&|(`])crew\s+(recall|status|agenda|later|watch)\b/;
 
 function underAny(path: string, roots: readonly string[]): boolean {

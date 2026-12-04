@@ -505,6 +505,8 @@ describe("agent activity (pure)", () => {
       [item({ type: "dynamic_tool", toolName: "Agent" }), "agents"],
       [item({ type: "dynamic_tool", toolName: "SendMessage" }), "agents"],
       [item({ type: "subagent" }), "agents"],
+      [item({ command: "crew tell recapp --task live-bug - <<'EOF'" }), "agents"],
+      [item({ command: 'crew reply t7 "Беру"' }), "agents"],
       [item({ command: "crew recall pay" }), "memory"],
       [item({ command: "crew status" }), "memory"],
       [item({ command: 'crew agenda add --task pay "Оплата"' }), "memory"],
