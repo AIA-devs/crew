@@ -4,6 +4,7 @@ import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
 import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
+import { ART_PATH, ArtCache } from "./art.ts";
 import { type FilePolicy, handleServerFile } from "./serverFiles.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import type { WsServer } from "./ws.ts";
@@ -43,7 +44,8 @@ export type HttpDeps = {
   allowedOrigins?: string[];
   files?: Files;
   agentIds?(): string[];
-  serverFiles?: FilePolicy | null;
+  serverFiles?: FilePolicy | null | (() => FilePolicy | null);
+  art?: ArtCache;
   preToolHook?(input: Record<string, unknown>, threadId: string): Promise<object>;
 };
 
@@ -257,6 +259,13 @@ async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerRespo
   sendJson(res, 200, { ok: true, file });
 }
 
+function serveArt(art: ArtCache, res: ServerResponse, version: string, key: string, head: boolean): void {
+  const png = art.png(Number(version), key);
+  if (!png) return sendJson(res, 404, { ok: false, error: "not found" });
+  res.writeHead(200, { "content-type": "image/png", "content-length": png.length, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+  res.end(head ? undefined : png);
+}
+
 function serveUpload(deps: HttpDeps, res: ServerResponse, id: string, head: boolean): void {
   const row = deps.files?.get(id) ?? null;
   const path = row ? deps.files!.pathOf(row) : null;
@@ -278,6 +287,8 @@ function serveUpload(deps: HttpDeps, res: ServerResponse, id: string, head: bool
 }
 
 export function createHttpServer(deps: HttpDeps): Server {
+  const art = deps.art ?? new ArtCache();
+  const serverFiles = () => (typeof deps.serverFiles === "function" ? deps.serverFiles() : (deps.serverFiles ?? null));
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://crew.local");
     const path = url.pathname;
@@ -290,13 +301,16 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/push-log") return deps.api.pushLog(req, res);
       if (path === "/api/diag") return deps.api.diag(req, res);
       if (path === "/api/files") return uploadFile(deps, req, res, url);
-      if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(deps.serverFiles ?? null, req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
+      if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(serverFiles(), req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const upload = /^\/files\/(f[0-9a-f]{20})(?:\/[^/]*)?$/.exec(path);
       if (upload) return serveUpload(deps, res, upload[1]!, req.method === "HEAD");
+      const drawn = ART_PATH.exec(path);
+      if (drawn) return serveArt(art, res, drawn[1]!, drawn[2]!, req.method === "HEAD");
+      if (path.startsWith("/art/")) return sendJson(res, 404, { ok: false, error: "not found" });
       const preview = /^\/voices\/([^/]+)\/preview\/?$/.exec(path);
       if (preview) return servePreview(deps, res, decodeSegment(preview[1]!), url.searchParams.get("lang"), req.method === "HEAD");
       serveStatic(deps.webDist, path, res, { ifNoneMatch: header(req.headers["if-none-match"]), acceptEncoding: header(req.headers["accept-encoding"]) });

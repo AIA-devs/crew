@@ -15,6 +15,7 @@ import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
+import { type Look, lookFromKey } from "../web/src/brand/bird.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
 const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
@@ -49,6 +50,8 @@ export type AgentView = {
   lastMessageAt: string | null;
   deliveredUpTo: number | null;
   readUpTo: number | null;
+  look: Look | null;
+  baseLook: Look | null;
 };
 
 export function sortViews(views: AgentView[]): AgentView[] {
@@ -207,8 +210,12 @@ export class Supervisor {
       const row = this.deps.store.agent(agent.id);
       if (row?.current_thread_id) threads.push(row.current_thread_id);
     }
-    for (const sub of this.deps.store.activeSubs()) threads.push(sub.thread_id);
+    for (const sub of this.ownSubs()) threads.push(sub.thread_id);
     return threads;
+  }
+
+  ownSubs(): SubRow[] {
+    return this.deps.store.activeSubs().filter((sub) => this.deps.agents.has(sub.agent_id));
   }
 
   scan(): void {
@@ -362,7 +369,7 @@ export class Supervisor {
           note(error, null, null);
         }
       }
-      for (const sub of this.deps.store.activeSubs()) {
+      for (const sub of this.ownSubs()) {
         await yieldToIo();
         try {
           await this.pollSub(sub);
@@ -939,11 +946,23 @@ export class Supervisor {
       lastMessageAt: store.lastMessageAt(agentId),
       deliveredUpTo: row.delivered_up_to ?? null,
       readUpTo: row.read_up_to ?? null,
+      look: lookFromKey(row.look),
+      baseLook: agent.baseLook ?? null,
     };
   }
 
   views(): AgentView[] {
     return sortViews(this.deps.agents.list.map((agent) => this.agentView(agent.id)));
+  }
+
+  forgetView(agentId: string): void {
+    this.sentViews.delete(agentId);
+    this.scheduleInbox();
+  }
+
+  announce(agentId: string): void {
+    this.sentViews.delete(agentId);
+    this.pushAgent(agentId);
   }
 
   pushAgent(agentId: string): void {

@@ -32,7 +32,7 @@ export function clipLinked(text: string, threadId: string): string {
   return `${text.slice(0, LINKED_HEAD)}\n\n[… ${cutCount} characters cut here; the whole text: crew sub show ${threadId} …]\n\n${text.slice(-LINKED_TAIL)}`;
 }
 
-export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed"]);
+export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "profile", "schedule", "schedule-removed", "created"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer", "andrei-memory"]);
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
@@ -69,6 +69,15 @@ export const CREW_MESSAGES = {
       alias ? `${owner} named you ${alias} (your area: ${projectName}). That is your name from now on.` : `${owner} took back the name he gave you: you are ${projectName} again.`,
       persona ? `Your character, set by ${owner}:\n${persona}` : `${owner} set no character for you: speak and write as your rules say.`,
       "Crew has put this into your rules for every new context. Take them on from now on. Reply (silent).",
+    ].join("\n"),
+  created: (stamp: string, name: string, area: string, persona: string | null, projectRoot: string) =>
+    [
+      `[Crew · created · ${stamp}]`,
+      `${owner} just created you in Crew. Your name: ${name}.`,
+      `Your area, in his words: ${area}`,
+      ...(persona ? [`Your character: ${persona}`] : []),
+      `Your project folder ${projectRoot} is a new git repository with only a README; T3 has it as a project.`,
+      `Greet ${owner} now in your chat: one short message in his language: who you are, how you understood your area in a sentence, and the one or two things you need from him first. Start no work yet.`,
     ].join("\n"),
 } as const;
 
