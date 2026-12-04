@@ -1,3 +1,7 @@
+import type { Look } from "./brand/bird.ts";
+
+export type { Look };
+
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 
 export type SubView = {
@@ -58,7 +62,20 @@ export type AgentView = {
   lastMessageAt?: string | null;
   deliveredUpTo?: number | null;
   readUpTo?: number | null;
+  look?: Look | null;
+  baseLook?: Look | null;
 };
+
+export type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look | null; baseLook: Look | null };
+
+export type LookCatalogue = {
+  shapes: { id: string; label: string }[];
+  colors: { id: string; label: string; base: string; deep: string; soft: string }[];
+  crests: { id: string; label: string }[];
+  version: number;
+};
+
+export type NewAgentInfo = { projectsDir: string; looks?: LookCatalogue };
 
 export type SleepState = { since: string; by: string | null } | null;
 
@@ -193,7 +210,10 @@ export type MemorySection = { key: MemorySectionKey; title: string; file: "index
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[] }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
+  | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
+  | { t: "agent.removed"; agentId: string }
+  | { t: "archived"; archived: ArchivedAgent[] }
   | { t: "inbox"; items: InboxItem[] }
   | { t: "memory"; memory: MemoryView | null; agentId?: string }
   | { t: "sleep"; sleep: SleepState }
@@ -244,4 +264,8 @@ export type ClientFrame =
   | { t: "memory.get"; agentId: string | null }
   | { t: "inbox.refresh" }
   | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
+  | { t: "agent.create"; nonce: string; name: string; look: Look; area: string; persona: string | null }
+  | { t: "agent.look"; nonce: string; agentId: string; look: Look }
+  | { t: "agent.archive"; nonce: string; agentId: string }
+  | { t: "agent.restore"; nonce: string; agentId: string }
   | { t: "pong" };

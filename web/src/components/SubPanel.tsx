@@ -4,6 +4,7 @@ import type { AgentView, Message, SubView, VoiceView } from "../types.ts";
 import { agentDot, cls, modelLabel, safeUrl, SUB_LABEL, subTone, tokensLabel, waitingSubs, type SubTone } from "../util.ts";
 import { ActivityTag, activityOf as agentActivity } from "./Activity.tsx";
 import { Agenda } from "./Agenda.tsx";
+import { ArchiveAgent, LookCard } from "./AgentLook.tsx";
 import { PinTile, ProfileCard } from "./AgentProfile.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { statusParts } from "./ChatPane.tsx";
@@ -146,9 +147,11 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, agendaRe
           <Schedules key={`s-${agent.id}`} agent={agent} now={now} phone={false} />
           <SubList agent={agent} messages={messages} now={now} phone={false} />
           <div className="panel-foot">
+            <LookCard agent={agent} phone={false} />
             <ProfileCard agent={agent} phone={false} />
             <VoiceCard agent={agent} voices={voices} onOpen={sheet.show} phone={false} opener={sheet.opener} />
             <ModelCard agent={agent} withAvatar />
+            <ArchiveAgent agent={agent} phone={false} />
           </div>
         </div>
         <VoiceSheet agent={agent} voices={voices} open={sheet.open} phone={false} onClose={sheet.close} />
@@ -200,6 +203,10 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
         <div className="info-group">
           <SubList agent={agent} messages={messages} now={now} phone />
         </div>
+        <h2 className="info-section">Look</h2>
+        <div className="info-group">
+          <LookCard agent={agent} phone />
+        </div>
         <h2 className="info-section">Name and character</h2>
         <div className="info-group">
           <ProfileCard agent={agent} phone />
@@ -210,6 +217,9 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
         </div>
         <h2 className="info-section">Model</h2>
         <ModelCard agent={agent} withAvatar={false} />
+        <div className="info-group info-archive">
+          <ArchiveAgent agent={agent} phone />
+        </div>
       </div>
       <VoiceSheet agent={agent} voices={voices} open={sheet.open} phone onClose={sheet.close} />
     </section>

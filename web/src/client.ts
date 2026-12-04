@@ -1,5 +1,6 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import type { AgentView, Attachment, CallBody, CallView, ClientFrame, InboxItem, MemoryAction, MemoryView, Message, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import { parseLook } from "./brand/bird.ts";
+import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -36,6 +37,8 @@ export type State = {
   outbox: Outgoing[];
   inbox: InboxItem[] | null;
   memories: Record<string, MemoryView | null>;
+  archived: ArchivedAgent[];
+  newAgent: NewAgentInfo | null;
 };
 
 type AudioHeader = { callId: string; seq: number; mime: string; kind?: string };
@@ -50,6 +53,7 @@ type Handlers = {
   ack: (clientId: string, callId: string | null, error: string | null) => void;
   moved: (callId: string) => void;
   missedQuestions: (questions: Message[]) => void;
+  removed: (agentId: string) => void;
 };
 
 type Payload = { frame: ClientFrame; binary?: ArrayBuffer };
@@ -68,12 +72,46 @@ const RELOADED_KEY = "crew.reloadedFor";
 const STORAGE_MAX_BYTES = 2_000_000;
 const STORAGE_MAX_AGE = 7 * 86400000;
 const SECRET_TIMEOUT = 20000;
+const AGENT_TIMEOUT = 20000;
+const CREATE_TIMEOUT = 90000;
+const AGENT_FRAME_WAIT = 5000;
 
 export const SECRET_OFFLINE = "No connection to Crew. Try again when it is back.";
 export const SECRET_NO_ANSWER = "No answer from Crew. Check the card or T3.";
 export const SECRET_DROPPED = "The connection dropped. Check the card or T3.";
+export const AGENT_OFFLINE = "No connection to Crew. Try again when it is back.";
+export const AGENT_NO_ANSWER = "No answer from Crew. Check the list before you try again.";
+export const AGENT_DROPPED = "The connection dropped. Check the list before you try again.";
 
 type SecretWait = { resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Expect = "present" | "absent";
+type AgentWait = { resolve: (agentId: string) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout>; expect: Expect; agentId: string | null };
+type Landing = { agentId: string; expect: Expect; resolve: (agentId: string) => void; timer: ReturnType<typeof setTimeout> };
+
+function lookOf(value: unknown): Look | null {
+  return parseLook(value);
+}
+
+function agentOf(raw: AgentView): AgentView {
+  const look = lookOf(raw.look);
+  const baseLook = lookOf(raw.baseLook);
+  if (raw.look === look && raw.baseLook === baseLook) return raw;
+  return { ...raw, look, baseLook };
+}
+
+function archivedOf(value: unknown): ArchivedAgent[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((a): a is ArchivedAgent => !!a && typeof a.id === "string" && typeof a.name === "string")
+    .map((a) => ({ id: a.id, name: a.name, archivedAt: typeof a.archivedAt === "string" ? a.archivedAt : "", look: lookOf(a.look), baseLook: lookOf(a.baseLook) }));
+}
+
+function newAgentOf(value: unknown): NewAgentInfo | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as { projectsDir?: unknown; looks?: NewAgentInfo["looks"] };
+  if (typeof v.projectsDir !== "string") return null;
+  return { projectsDir: v.projectsDir, looks: v.looks };
+}
 
 export function callFromBody(m: Message): CallView | null {
   const b = m.body as CallBody | null;
@@ -222,7 +260,9 @@ export class CrewClient {
     banner: null,
     outbox: [],
     inbox: null,
-    memories: {}
+    memories: {},
+    archived: [],
+    newAgent: null
   };
   private listeners = new Set<() => void>();
   private handlers: { [K in keyof Handlers]: Set<Handlers[K]> } = {
@@ -234,7 +274,8 @@ export class CrewClient {
     open: new Set(),
     ack: new Set(),
     moved: new Set(),
-    missedQuestions: new Set()
+    missedQuestions: new Set(),
+    removed: new Set()
   };
   private ws: WebSocket | null = null;
   private attempt = 0;
@@ -247,6 +288,9 @@ export class CrewClient {
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
   private secretWaits = new Map<string, SecretWait>();
+  private agentWaits = new Map<string, AgentWait>();
+  private landing = new Map<string, Landing>();
+  private resyncDue = false;
   private lastRx = 0;
   private started = false;
   private url: string;
@@ -321,6 +365,7 @@ export class CrewClient {
       void 0;
     }
     this.failSecrets(SECRET_DROPPED);
+    this.failAgentWaits(AGENT_DROPPED);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.attempt = 0;
@@ -371,6 +416,7 @@ export class CrewClient {
       if (this.ws !== ws) return;
       this.ws = null;
       this.failSecrets(SECRET_DROPPED);
+      this.failAgentWaits(AGENT_DROPPED);
       this.set({ conn: this.attempt >= 2 ? "closed" : "connecting" });
       this.scheduleRetry();
     };
@@ -591,6 +637,73 @@ export class CrewClient {
     for (const nonce of [...this.secretWaits.keys()]) this.settleSecret(nonce, error);
   }
 
+  createAgent(name: string, look: Look, area: string, persona: string | null): Promise<string> {
+    return this.agentRequest((nonce) => ({ t: "agent.create", nonce, name, look, area, persona }), CREATE_TIMEOUT, "present", null);
+  }
+
+  setLook(agentId: string, look: Look): Promise<string> {
+    return this.agentRequest((nonce) => ({ t: "agent.look", nonce, agentId, look }), AGENT_TIMEOUT, "present", agentId);
+  }
+
+  archiveAgent(agentId: string): Promise<string> {
+    return this.agentRequest((nonce) => ({ t: "agent.archive", nonce, agentId }), AGENT_TIMEOUT, "absent", agentId);
+  }
+
+  restoreAgent(agentId: string): Promise<string> {
+    return this.agentRequest((nonce) => ({ t: "agent.restore", nonce, agentId }), AGENT_TIMEOUT, "present", agentId);
+  }
+
+  private agentRequest(frame: (nonce: string) => ClientFrame, timeout: number, expect: Expect, agentId: string | null): Promise<string> {
+    if (!this.isOpen()) return Promise.reject(new Error(AGENT_OFFLINE));
+    const nonce = newClientId();
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => this.settleAgent(nonce, null, AGENT_NO_ANSWER), timeout);
+      this.agentWaits.set(nonce, { resolve, reject, timer, expect, agentId });
+      if (!this.rawSend(frame(nonce))) this.settleAgent(nonce, null, AGENT_OFFLINE);
+    });
+  }
+
+  private settleAgent(nonce: string, agentId: string | null, error: string | null): void {
+    const wait = this.agentWaits.get(nonce);
+    if (!wait) return;
+    this.agentWaits.delete(nonce);
+    clearTimeout(wait.timer);
+    const id = agentId ?? wait.agentId;
+    if (error !== null || id === null) wait.reject(new Error(error ?? AGENT_NO_ANSWER));
+    else this.land(nonce, { agentId: id, expect: wait.expect, resolve: wait.resolve, timer: setTimeout(() => this.landed(nonce), AGENT_FRAME_WAIT) });
+    if (this.agentWaits.size === 0) this.resyncIfDue();
+  }
+
+  private land(nonce: string, landing: Landing): void {
+    this.landing.set(nonce, landing);
+    this.checkLanding();
+  }
+
+  private landed(nonce: string): void {
+    const l = this.landing.get(nonce);
+    if (!l) return;
+    clearTimeout(l.timer);
+    this.landing.delete(nonce);
+    l.resolve(l.agentId);
+  }
+
+  private checkLanding(): void {
+    for (const [nonce, l] of this.landing) {
+      const there = this.state.agents.some((a) => a.id === l.agentId);
+      if ((l.expect === "present") === there) this.landed(nonce);
+    }
+  }
+
+  private failAgentWaits(error: string): void {
+    for (const nonce of [...this.agentWaits.keys()]) this.settleAgent(nonce, null, error);
+  }
+
+  private resyncIfDue(): void {
+    if (!this.resyncDue || this.agentWaits.size > 0) return;
+    this.resyncDue = false;
+    if (this.isOpen()) setTimeout(() => this.forceReconnect(), 0);
+  }
+
   setVoice(agentId: string, voiceId: string): boolean {
     return this.rawSend({ t: "agent.voice", agentId, voiceId });
   }
@@ -716,7 +829,9 @@ export class CrewClient {
   private handle(frame: ServerFrame): void {
     switch (frame.t) {
       case "snapshot":
-        this.applySnapshot(frame.agents ?? [], frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox));
+        this.applySnapshot((frame.agents ?? []).map(agentOf), frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox));
+        this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent) });
+        this.checkLanding();
         return;
       case "inbox": {
         const inbox = inboxOf(frame.items);
@@ -745,13 +860,40 @@ export class CrewClient {
         this.reloadIfNewer();
         return;
       case "agent": {
+        if (!frame.agent || typeof frame.agent.id !== "string") return;
+        const agent = agentOf(frame.agent);
         const agents = this.state.agents.slice();
-        const idx = agents.findIndex((a) => a.id === frame.agent.id);
-        if (idx >= 0) agents[idx] = frame.agent;
-        else agents.push(frame.agent);
+        const idx = agents.findIndex((a) => a.id === agent.id);
+        if (idx >= 0) agents[idx] = agent;
+        else {
+          agents.push(agent);
+          if (this.state.archived.some((a) => a.id === agent.id) && !this.state.messages[agent.id]?.length) {
+            this.resyncDue = true;
+            queueMicrotask(() => this.resyncIfDue());
+          }
+        }
         this.set({ agents: sortAgents(agents) });
+        this.checkLanding();
         return;
       }
+      case "agent.removed": {
+        if (typeof frame.agentId !== "string") return;
+        const agentId = frame.agentId;
+        if (!this.state.agents.some((a) => a.id === agentId)) return;
+        this.set({ agents: this.state.agents.filter((a) => a.id !== agentId) });
+        this.checkLanding();
+        this.emit("removed", agentId);
+        return;
+      }
+      case "archived":
+        this.set({ archived: archivedOf(frame.archived) });
+        return;
+      case "agent.result":
+        if (typeof frame.nonce === "string") {
+          const error = frame.ok === true ? null : typeof frame.error === "string" && frame.error ? frame.error : "Crew refused it. Try again.";
+          this.settleAgent(frame.nonce, error === null && typeof frame.agentId === "string" ? frame.agentId : null, error);
+        }
+        return;
       case "message":
         this.applyMessage(frame.message);
         return;
