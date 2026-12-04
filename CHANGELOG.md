@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Sheets open much larger, sized to the window: Settings, New agent, Look, Name and Character and the answer sheet take over half its width and most of its height, Select Text and files opened from a sheet even more.
+
 ## 0.1.0 (26) - 2026-12-04
 
 ### iPhone

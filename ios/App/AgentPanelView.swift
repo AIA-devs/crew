@@ -811,6 +811,12 @@ struct ProfileEditor: View {
     @State private var failed: String? = nil
     @FocusState private var nameFocused: Bool
 
+    #if targetEnvironment(macCatalyst)
+    private let characterLines: ClosedRange<Int> = 12...30
+    #else
+    private let characterLines: ClosedRange<Int> = 4...12
+    #endif
+
     private var agent: AgentView? {
         model.state.agent(agentId)
     }
@@ -867,7 +873,7 @@ struct ProfileEditor: View {
             }
             Section {
                 TextField("A few traits, for fun: how it talks, what it’s like", text: $draft.character, axis: .vertical)
-                    .lineLimit(4...12)
+                    .lineLimit(characterLines)
             } header: {
                 CrewSectionHeader(title: "Character")
             } footer: {

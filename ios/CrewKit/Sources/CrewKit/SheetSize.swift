@@ -28,9 +28,9 @@ public struct SheetSize: Equatable, Sendable {
     static func rule(_ kind: SheetKind) -> Rule {
         switch kind {
         case .form:
-            return Rule(widthShare: 0.58, widthFloor: 720, widthCap: 1120, heightShare: 0.88, heightFloor: 640, heightCap: 1200)
+            return Rule(widthShare: 0.58, widthFloor: 800, widthCap: 1120, heightShare: 0.88, heightFloor: 640, heightCap: 1200)
         case .document:
-            return Rule(widthShare: 0.72, widthFloor: 780, widthCap: 1500, heightShare: 0.9, heightFloor: 640, heightCap: 1400)
+            return Rule(widthShare: 0.72, widthFloor: 880, widthCap: 1500, heightShare: 0.9, heightFloor: 640, heightCap: 1400)
         case .compact:
             return Rule(widthShare: 0.46, widthFloor: 640, widthCap: 900, heightShare: 0.64, heightFloor: 520, heightCap: 840)
         }
