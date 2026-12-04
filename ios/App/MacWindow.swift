@@ -382,6 +382,7 @@ struct MacChatDeck: View {
                 ChatView(agentId: id, active: shown)
                     .environment(\.macChatWidth, shown ? chatWidth : deckWidth)
                     .frame(width: shown ? nil : deckWidth)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
                     .accessibilityHidden(!shown)
