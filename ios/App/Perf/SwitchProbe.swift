@@ -21,6 +21,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         var frame: CFTimeInterval?
         var move: CFTimeInterval?
         var ticks: [CFTimeInterval] = []
+        var pings: [[CFTimeInterval]] = []
         var counts: [String: Int] = [:]
         var spent: [String: CFTimeInterval] = [:]
     }
@@ -29,6 +30,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
     private var trial: Trial?
     private var serial: Int = 0
     private var link: CADisplayLink?
+    private var pinger: DispatchSourceTimer?
     private var shown: String?
     private var down: CFTimeInterval?
     private var up: CFTimeInterval?
@@ -75,6 +77,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         }
         trial = next
         startLink()
+        startPinger()
     }
 
     func moved() {
@@ -144,10 +147,43 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         link = nil
     }
 
+    private func startPinger() {
+        guard pinger == nil else { return }
+        let next: DispatchSourceTimer = SwitchProbe.makePinger()
+        next.resume()
+        pinger = next
+    }
+
+    private func stopPinger() {
+        pinger?.cancel()
+        pinger = nil
+    }
+
+    nonisolated private static func makePinger() -> DispatchSourceTimer {
+        let timer: DispatchSourceTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(4), leeway: .milliseconds(1))
+        timer.setEventHandler {
+            let sent: CFTimeInterval = CACurrentMediaTime()
+            DispatchQueue.main.async {
+                let received: CFTimeInterval = CACurrentMediaTime()
+                MainActor.assumeIsolated {
+                    SwitchProbe.shared.pinged(sent: sent, received: received)
+                }
+            }
+        }
+        return timer
+    }
+
+    private func pinged(sent: CFTimeInterval, received: CFTimeInterval) {
+        guard trial != nil, received - sent > 0.008 else { return }
+        trial?.pings.append([sent, received - sent])
+    }
+
     @objc private func tick(_ sender: CADisplayLink) {
         let now: CFTimeInterval = CACurrentMediaTime()
         guard var current = trial else {
             stopLink()
+            stopPinger()
             return
         }
         current.ticks.append(now)
@@ -166,6 +202,7 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
         guard let current = trial else { return }
         trial = nil
         stopLink()
+        stopPinger()
         report(current)
     }
 
@@ -218,6 +255,9 @@ final class SwitchProbe: NSObject, UIGestureRecognizerDelegate {
             record["move"] = ms(trial.move)
             record["ticks"] = trial.ticks.map { (tick: CFTimeInterval) -> Double in
                 ((tick - origin) * 10_000).rounded() / 10
+            }
+            record["pings"] = trial.pings.map { (ping: [CFTimeInterval]) -> [Double] in
+                [((ping[0] - origin) * 10_000).rounded() / 10, (ping[1] * 10_000).rounded() / 10]
             }
         }
         emit(record)

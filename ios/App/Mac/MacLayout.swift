@@ -14,6 +14,10 @@ private struct MacChatWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
+private struct MacDeckWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
 extension EnvironmentValues {
     var macBubbleCap: CGFloat? {
         get { self[MacBubbleCapKey.self] }
@@ -23,6 +27,11 @@ extension EnvironmentValues {
     var macChatWidth: CGFloat? {
         get { self[MacChatWidthKey.self] }
         set { self[MacChatWidthKey.self] = newValue }
+    }
+
+    var macDeckWidth: CGFloat? {
+        get { self[MacDeckWidthKey.self] }
+        set { self[MacDeckWidthKey.self] = newValue }
     }
 }
 

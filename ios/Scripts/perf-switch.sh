@@ -148,8 +148,8 @@ pane_toggles() {
         sleep 1.6
       done
     done
+    hang_check "$launch" || { wait "$sampler"; return 1; }
     wait "$sampler"
-    hang_check "$launch" || return 1
   fi
   for way in open close; do
     record "mac-$label-$tag-$way" 3

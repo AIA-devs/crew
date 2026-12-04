@@ -104,7 +104,9 @@ function moveStats(probe) {
     if (tick > probe.move && tick <= end) moveFrames += 1;
     previous = tick;
   }
-  return { moveFrames, moveDropped, moveWorst, period };
+  const blocked = (from, to) =>
+    (probe.pings ?? []).reduce((longest, [sent, latency]) => Math.max(longest, Math.min(sent + latency, to) - Math.max(sent, from)), 0);
+  return { moveFrames, moveDropped, moveWorst, period, blockBefore: blocked(0, probe.move), blockMove: blocked(probe.move, end) };
 }
 
 function quantile(values, q) {
@@ -148,15 +150,15 @@ lines.push("");
 if (panes.length) {
   lines.push("## Agent page toggle");
   lines.push("");
-  lines.push(`Milliseconds from the click on the agent name to the first frame and to the start of the move, the display-link frames in the ${moveLength} ms move, the frames it dropped and its longest frame, and main-thread stalls over 25 ms in the 1.5 s after the click. Plain toggles run alone; video and stills toggles run while screencapture records. Median / p90.`);
+  lines.push(`Milliseconds from the click on the agent name to the first frame and to the start of the move, the display-link frames in the ${moveLength} ms move, the frames it dropped and its longest frame, the longest time the main thread was blocked before the move and during it (a ping from another thread every 4 ms), and display-link gaps over 25 ms in the 1.5 s after the click. Plain toggles run alone; sampled ones while sample profiles the app; video and stills toggles while screencapture records. Median / p90.`);
   lines.push("");
-  lines.push("| Build | Variant | Toggle | Way | n | to first frame | move starts | frames in move | dropped in move | longest frame in move | stalls total | longest stall | last stall ends |");
-  lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  lines.push("| Build | Variant | Toggle | Way | n | to first frame | move starts | frames in move | dropped in move | longest frame in move | main thread blocked before move | main thread blocked in move | gaps total | longest gap |");
+  lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   const paneKeys = [...new Set(panes.map((p) => `${p.label}|${p.variant}|${p.kind}|${p.agent}`))];
   for (const key of paneKeys) {
     const [label, variant, kind, way] = key.split("|");
     const list = panes.filter((p) => p.label === label && p.variant === variant && p.kind === kind && p.agent === way);
-    lines.push(`| ${label} | ${variant} | ${kind} | ${way} | ${list.length} | ${pair(list.map((t) => t.frame))} | ${pair(list.map((t) => t.move))} | ${pair(list.map((t) => t.moveFrames))} | ${pair(list.map((t) => t.moveDropped))} | ${pair(list.map((t) => t.moveWorst))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} | ${pair(list.map((t) => t.settled))} |`);
+    lines.push(`| ${label} | ${variant} | ${kind} | ${way} | ${list.length} | ${pair(list.map((t) => t.frame))} | ${pair(list.map((t) => t.move))} | ${pair(list.map((t) => t.moveFrames))} | ${pair(list.map((t) => t.moveDropped))} | ${pair(list.map((t) => t.moveWorst))} | ${pair(list.map((t) => t.blockBefore))} | ${pair(list.map((t) => t.blockMove))} | ${pair(list.map((t) => t.busy))} | ${pair(list.map((t) => t.longest))} |`);
   }
   const periods = panes.map((p) => p.period).filter((value) => typeof value === "number");
   if (periods.length) lines.push(`\nDisplay-link frame: median ${quantile(periods, 0.5).toFixed(1)} ms.`);

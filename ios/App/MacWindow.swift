@@ -47,6 +47,7 @@ final class MacRouter {
     var selection: CrewRoute? = nil
     var showInfo: Bool = false
     var pageHeld: Bool = false
+    var deckNarrow: Bool = false
     @ObservationIgnored private var pageWaiting: Bool = false
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
@@ -87,6 +88,7 @@ final class MacRouter {
             } completion: { [weak self] in
                 guard let self, !self.showInfo, !self.pageWaiting else { return }
                 self.pageHeld = false
+                self.deckNarrow = false
             }
         } else if pageWaiting {
             pageWaiting = false
@@ -96,9 +98,7 @@ final class MacRouter {
             #if CREW_PERF
             SwitchProbe.shared.moved()
             #endif
-            withAnimation(MacRouter.pageAnimation) {
-                showInfo = true
-            }
+            openPage()
         } else {
             pageWaiting = true
             pageHeld = true
@@ -115,8 +115,15 @@ final class MacRouter {
         #if CREW_PERF
         SwitchProbe.shared.moved()
         #endif
+        openPage()
+    }
+
+    private func openPage() {
         withAnimation(MacRouter.pageAnimation) {
             showInfo = true
+        } completion: { [weak self] in
+            guard let self, self.showInfo else { return }
+            self.deckNarrow = true
         }
     }
 
@@ -163,6 +170,7 @@ struct MacSplitView: View {
                     HStack(spacing: 0) {
                         chatColumn
                             .environment(\.macChatWidth, width > 0 ? width - (info.wrappedValue || held ? MacChrome.page : 0) : nil)
+                            .environment(\.macDeckWidth, width > 0 ? width - (router.deckNarrow ? MacChrome.page : 0) : nil)
                         MacPageColumn(width: info.wrappedValue ? MacChrome.page : 0, held: held, agentId: path.first?.chatId)
                     }
                     .frame(width: width, height: proxy.size.height, alignment: .leading)
@@ -364,6 +372,7 @@ struct MacChatDeck: View {
     let agentId: String
     @Environment(MacRouter.self) private var router
     @Environment(\.macChatWidth) private var chatWidth: CGFloat?
+    @Environment(\.macDeckWidth) private var deckWidth: CGFloat?
 
     var body: some View {
         let ids: [String] = router.deck(showing: agentId)
@@ -371,7 +380,8 @@ struct MacChatDeck: View {
             ForEach(ids.sorted(), id: \.self) { (id: String) in
                 let shown: Bool = id == agentId
                 ChatView(agentId: id, active: shown)
-                    .frame(width: shown ? nil : chatWidth)
+                    .environment(\.macChatWidth, shown ? chatWidth : deckWidth)
+                    .frame(width: shown ? nil : deckWidth)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
                     .accessibilityHidden(!shown)
