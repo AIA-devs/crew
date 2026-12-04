@@ -14,11 +14,11 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (20) - 2026-12-04
+## 0.1.0 (21) - 2026-12-04
 
 ### Mac
 
-- Fixed: the agent page slides out the moment you click the agent's name, and the chat no longer jumps: messages keep their width and place while the page slides in over the right of the chat. Before, the chat re-wrapped first and the page came about a second later. Question and secret cards are never wider than the chat beside the page. TestFlight shows it as Mac build 0.1.0 (21).
+- Fixed: the agent page slides out the moment you click the agent's name, and the chat no longer jumps: messages keep their width and place while the page slides in over the right of the chat. Before, the chat re-wrapped first and the page came about a second later. Question and secret cards are never wider than the chat beside the page. TestFlight shows it as Mac build 0.1.0 (20).
 
 ## 0.1.0 (18) - 2026-12-04
 
