@@ -101,7 +101,7 @@ export function watchInput(): void {
       setTimeout(() => {
         const after = composer()?.value ?? null;
         note(`after paste len=${len()}`);
-        if (after !== before || target instanceof HTMLInputElement || (files > 0 && size <= 0)) return;
+        if (after !== before || target instanceof HTMLInputElement || (files > 0 && (size <= 0 || handled))) return;
         if (handled || size > 0) report("paste-no-text");
         else if (types.includes("text/plain")) report("paste-empty");
       }, 200);
