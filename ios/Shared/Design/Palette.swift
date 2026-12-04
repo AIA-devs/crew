@@ -34,21 +34,29 @@ extension Color {
     }
 }
 
+enum PaletteUI {
+    static let muted: UIColor = UIColor.crew(light: 0xE9E9E5, dark: 0x2A2A2F)
+    static let separator: UIColor = UIColor.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
+    static let text: UIColor = UIColor.crew(light: 0x18181B, dark: 0xEDEDEF)
+    static let text2: UIColor = UIColor.crew(light: 0x6C6C74, dark: 0xA1A1AA)
+    static let accentText: UIColor = UIColor.crew(light: 0x4747C2, dark: 0xA9A9FF)
+}
+
 enum Palette {
     static let canvas: Color = Color.crew(light: 0xF2F2EF, dark: 0x0E0E10)
     static let surface: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
     static let cell: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
-    static let muted: Color = Color.crew(light: 0xE9E9E5, dark: 0x2A2A2F)
-    static let separator: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
+    static let muted: Color = Color(uiColor: PaletteUI.muted)
+    static let separator: Color = Color(uiColor: PaletteUI.separator)
     static let pressed: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.06)
 
-    static let text: Color = Color.crew(light: 0x18181B, dark: 0xEDEDEF)
-    static let text2: Color = Color.crew(light: 0x6C6C74, dark: 0xA1A1AA)
+    static let text: Color = Color(uiColor: PaletteUI.text)
+    static let text2: Color = Color(uiColor: PaletteUI.text2)
     static let text3: Color = Color.crew(light: 0x9E9EA6, dark: 0x6E6E77)
 
     static let accent: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF)
     static let accentSoft: Color = Color.crew(light: 0xECECFC, dark: 0x26264D)
-    static let accentText: Color = Color.crew(light: 0x4747C2, dark: 0xA9A9FF)
+    static let accentText: Color = Color(uiColor: PaletteUI.accentText)
     static let onAccent: Color = Color.white
 
     static let me: Color = Color.crew(light: 0xE4E4FA, dark: 0x30305E)

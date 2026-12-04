@@ -317,6 +317,19 @@ case "clicks":
     clicks(CGPoint(x: x, y: y), count: count)
     print("clicked \(count) times at \(Int(x)),\(Int(y))")
 
+case "scroll":
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let total = Int32(arguments[3]) else { fail("usage: scroll <x> <y> <pixels, positive scrolls up>") }
+    let point = CGPoint(x: x, y: y)
+    pointer(.mouseMoved, point)
+    usleep(150_000)
+    for _ in 0..<10 {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / 10, wheel2: 0, wheel3: 0)
+        event?.location = point
+        event?.post(tap: .cghidEventTap)
+        usleep(16_000)
+    }
+    print("scrolled \(total) at \(Int(x)),\(Int(y))")
+
 case "frame":
     guard arguments.count >= 3 else { fail("usage: frame <pid> <label prefix>") }
     guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
@@ -372,5 +385,5 @@ case "clickin":
     print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|menu|offsets|clickin|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|menu|offsets|clickin|type|key")
 }
