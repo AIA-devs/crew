@@ -45,11 +45,52 @@ final class MacZoomAnchor: UIView {
 
     private var baked: UIEdgeInsets? = nil
     private var bakedZoom: CGFloat = 0
+    private var applying: Bool = false
+    private var pending: Bool = false
+    private weak var watchedHost: UIView?
+    private var watches: [NSKeyValueObservation] = []
+
+    private func watch(_ host: UIView) {
+        guard watchedHost !== host, !UserDefaults.standard.bool(forKey: "crew.debug.noHostWatch") else { return }
+        watchedHost = host
+        let moved: (CALayer, NSKeyValueObservedChange<CGRect>) -> Void = { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CGRect>) in
+            MainActor.assumeIsolated {
+                self?.hostMoved()
+            }
+        }
+        watches = [
+            host.layer.observe(\.bounds, changeHandler: moved),
+            host.layer.observe(\.position) { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CGPoint>) in
+                MainActor.assumeIsolated {
+                    self?.hostMoved()
+                }
+            },
+            host.layer.observe(\.transform) { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CATransform3D>) in
+                MainActor.assumeIsolated {
+                    self?.hostMoved()
+                }
+            },
+        ]
+    }
+
+    private func hostMoved() {
+        guard !applying, !pending else { return }
+        MacWindowTrace.log("host-moved", window, force: true)
+        pending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pending = false
+            self.apply()
+        }
+    }
 
     func apply() {
         guard let window, let controller = window.rootViewController, let host = controller.view, host !== self else { return }
         let size: CGSize = window.bounds.size
         guard size.width > 0, size.height > 0, zoom > 0 else { return }
+        watch(host)
+        applying = true
+        defer { applying = false }
         MacWindowTrace.log("apply-in", window, force: true)
         let safe: UIEdgeInsets = window.safeAreaInsets
         if baked != safe || bakedZoom != zoom {

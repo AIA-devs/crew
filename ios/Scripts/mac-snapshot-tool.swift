@@ -577,6 +577,17 @@ case "hidpi":
     fflush(stdout)
     RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 
+case "setmode":
+    guard arguments.count >= 5, let id = UInt32(arguments[1]), let width = Int(arguments[2]), let height = Int(arguments[3]), let pixels = Int(arguments[4]) else { fail("usage: setmode <display id> <width> <height> <pixel width>") }
+    let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+    let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+    guard let mode = modes.first(where: { $0.width == width && $0.height == height && $0.pixelWidth == pixels }) else { fail("no mode \(width)x\(height)@\(pixels)") }
+    var config: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&config)
+    CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
+    let result = CGCompleteDisplayConfiguration(config, .forSession)
+    print("set \(id) \(width)x\(height)@\(pixels): \(result == .success ? "ok" : "error \(result.rawValue)")")
+
 case "setattr":
     guard arguments.count >= 4 else { fail("usage: setattr <pid> <AXMinimized|AXFullScreen> <true|false>") }
     let app = application(pid(arguments[1]))

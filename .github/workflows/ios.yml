@@ -105,7 +105,7 @@ jobs:
           CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" CREW_PROJECTS_DIR="$RUNNER_TEMP/projects" \
             CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$SNAPSHOT_DIR/server.log" 2>&1 &
-          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" --new-agents \
+          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" --new-agents --history 40 \
             --projects "$RUNNER_TEMP/projects" --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |
@@ -117,7 +117,7 @@ jobs:
           xcodebuild build \
             -project ios/Crew.xcodeproj \
             -scheme Crew \
-            -configuration Debug \
+            -configuration Release \
             -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
             -derivedDataPath build-mac \
             CODE_SIGN_IDENTITY=- \

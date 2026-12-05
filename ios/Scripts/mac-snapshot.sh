@@ -772,14 +772,46 @@ screen_diag() {
   quit_app
 }
 
+screen_events() {
+  local mode="$1" watch="$2" id="$3" agent="${agents[1]:-${agents[0]:-}}" holder=""
+  quit_app
+  if [ "$watch" = off ]; then defaults write "$prefs" crew.debug.noHostWatch -bool true; else defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true; fi
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  maximised_frame
+  fit_launch "$mode" "ev-$watch-launch"
+  note "$(run_tool setmode "$id" 1470 956 1470)"
+  sleep 4
+  fit_check "ev-$watch-scale-1x"
+  shot "41-screen-ev-$watch-scale-1x-$mode"
+  note "$(run_tool setmode "$id" 1470 956 2940)"
+  sleep 4
+  fit_check "ev-$watch-scale-2x"
+  shot "41-screen-ev-$watch-scale-2x-$mode"
+  note "$(run_tool setmode "$id" 1280 832 1280)"
+  sleep 4
+  fit_check "ev-$watch-mode-1280"
+  shot "41-screen-ev-$watch-mode-1280-$mode"
+  note "$(run_tool setmode "$id" 1470 956 2940)"
+  sleep 4
+  fit_check "ev-$watch-mode-back"
+  shot "41-screen-ev-$watch-mode-back-$mode"
+  note "display sleep: $(pmset displaysleepnow 2>&1)"
+  sleep 6
+  note "wake: $(caffeinate -u -t 2 2>&1)"
+  sleep 5
+  fit_check "ev-$watch-display-wake"
+  shot "41-screen-ev-$watch-display-wake-$mode"
+  quit_app
+}
+
 screen_diagnose() {
-  local mode="$1" holder
+  local mode="$1" holder vid
   look "$mode"
   quit_app
   defaults write "$prefs" crew.debug.windowTrace -bool true
   note "display 1x: $(run_tool display 1600 900 | tail -1)"
   sleep 3
-  screen_diag "$mode" x1
   "$tool" hidpi 1470 956 900 > "$out/hidpi.txt" 2>&1 &
   holder=$!
   sleep 8
@@ -787,6 +819,10 @@ screen_diagnose() {
   note "windows: $(run_tool windows | tr '\n' ';')"
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
+    vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
+    screen_events "$mode" off "$vid"
+    screen_events "$mode" on "$vid"
+    defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
     screen_diag "$mode" x2
   fi
   kill "$holder" 2> /dev/null || true
