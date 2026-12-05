@@ -812,7 +812,7 @@ labelled() {
     fi
     sleep 1
   done
-  rm -f "$tree"
+  mv "$tree" "$out/ui-tree-not-found-$(date +%H%M%S).txt"
   echo "not found: $needle"
   return 1
 }
