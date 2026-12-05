@@ -527,16 +527,6 @@ zoom() {
   shot "$tag-zoom-115-typed-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-115-typed.txt"
   note "typed before keys in the tree: $(grep -c "Before keys" "$out/ui-tree-$tag-zoom-115-typed.txt")"
-  note "$(run_tool key i command)"
-  sleep 1.5
-  note "$(run_tool key i command)"
-  sleep 1.5
-  note "composer after cmd-i: $(run_tool click "$(app_pid)" "Message")"
-  sleep 1
-  note "$(run_tool type " after I")"
-  sleep 1
-  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-115-typed-i.txt"
-  note "typed after cmd-i in the tree: $(grep -c "after I" "$out/ui-tree-$tag-zoom-115-typed-i.txt")"
   zoom_key minus command
   zoom_key minus command
   shot "$tag-zoom-100-$mode"
@@ -545,9 +535,27 @@ zoom() {
   note "$(run_tool type "At 100")"
   sleep 1
   shot "$tag-zoom-100-typed-$mode"
+  if [ "$mode" = dark ] && file_link "~/crew-snapshot/release-plan.md"; then
+    sleep 2
+    shot "$tag-zoom-100-file-$mode"
+    zoom_key equal command
+    zoom_key equal command+shift
+    for _ in 1 2 3 4; do zoom_key equal command; done
+    note "file open while zooming to 150, the app answers: $(run_tool press "$(app_pid)" "Close the file")"
+    sleep 1.5
+    shot "$tag-zoom-150-file-closed-$mode"
+    zoom_key 0 command+shift
+    zoom_key minus command
+    zoom_key minus command
+  fi
   zoom_key equal command
   zoom_key equal command+shift
   for _ in 1 2 3 4; do zoom_key equal command; done
+  note "resize at 150: $(run_tool arrange "$(app_pid)" 40 40 1100 760)"
+  sleep 2
+  shot "$tag-zoom-150-resized-$mode"
+  note "resize back: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+  sleep 2
   note "window at 150: $(run_tool window "$process" | head -1)"
   shot "$tag-zoom-150-$mode"
   if [ -n "$other" ] && [ "$other" != "$agent" ]; then

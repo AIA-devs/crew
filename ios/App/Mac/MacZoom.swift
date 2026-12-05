@@ -43,12 +43,22 @@ final class MacZoomAnchor: UIView {
         apply()
     }
 
-    private var settling: Int = 0
+    private var baked: UIEdgeInsets? = nil
+    private var bakedZoom: CGFloat = 0
 
     func apply() {
-        guard let window, let host = window.rootViewController?.view, host !== self else { return }
+        guard let window, let controller = window.rootViewController, let host = controller.view, host !== self else { return }
         let size: CGSize = window.bounds.size
         guard size.width > 0, size.height > 0, zoom > 0 else { return }
+        let safe: UIEdgeInsets = window.safeAreaInsets
+        if baked != safe || bakedZoom != zoom {
+            baked = safe
+            bakedZoom = zoom
+            host.transform = .identity
+            host.frame = CGRect(origin: .zero, size: size)
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: safe.top / zoom - safe.top, left: safe.left / zoom - safe.left, bottom: safe.bottom / zoom - safe.bottom, right: safe.right / zoom - safe.right)
+            NSLog("CREWZOOM bake zoom=%.2f windowSafe=%@ hostSafe=%@", zoom, NSCoder.string(for: safe), NSCoder.string(for: host.safeAreaInsets))
+        }
         let transform: CGAffineTransform = zoom == 1 ? .identity : CGAffineTransform(scaleX: zoom, y: zoom)
         if host.transform != transform {
             host.transform = transform
@@ -64,32 +74,7 @@ final class MacZoomAnchor: UIView {
         if MacWindowMetrics.shared.size != size {
             MacWindowMetrics.shared.size = size
         }
-        var changed: Bool = false
-        if let controller = window.rootViewController {
-            let safe: UIEdgeInsets = window.safeAreaInsets
-            for _ in 0..<3 {
-                let extra: UIEdgeInsets = controller.additionalSafeAreaInsets
-                let shown: UIEdgeInsets = host.safeAreaInsets
-                let next: UIEdgeInsets = UIEdgeInsets(
-                    top: safe.top / zoom - (shown.top - extra.top),
-                    left: safe.left / zoom - (shown.left - extra.left),
-                    bottom: safe.bottom / zoom - (shown.bottom - extra.bottom),
-                    right: safe.right / zoom - (shown.right - extra.right)
-                )
-                guard abs(next.top - extra.top) > 0.01 || abs(next.left - extra.left) > 0.01 || abs(next.bottom - extra.bottom) > 0.01 || abs(next.right - extra.right) > 0.01 else { break }
-                controller.additionalSafeAreaInsets = next
-                changed = true
-            }
-            NSLog("CREWZOOM apply zoom=%.2f window=%@ windowSafe=%@ hostSafe=%@ extra=%@", zoom, NSCoder.string(for: size), NSCoder.string(for: safe), NSCoder.string(for: host.safeAreaInsets), NSCoder.string(for: controller.additionalSafeAreaInsets))
-        }
-        if changed && settling < 4 {
-            settling += 1
-            DispatchQueue.main.async { [weak self] in
-                self?.apply()
-            }
-        } else if !changed {
-            settling = 0
-        }
+        NSLog("CREWZOOM apply zoom=%.2f window=%@ hostSafe=%@", zoom, NSCoder.string(for: size), NSCoder.string(for: host.safeAreaInsets))
     }
 }
 
