@@ -14,6 +14,24 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (32) - 2026-12-05
+
+### Mac
+
+- A file of any type copied in Finder attaches with ⌘V, as a picture does; before, ⌘V pasted its name. "+" → Files and File → Attach File… (⇧⌘A) take any file too.
+- Return sends a voice message while it records, also a question card's voice answer.
+- The chat list shows a light grey background under the pointer on every chat but the selected one. TestFlight shows it as Mac build 0.1.0 (33).
+
+### Web
+
+- Return sends a voice message while it records; a file copied in Finder and pasted into the chat attaches instead of pasting its name.
+
+## 0.1.0 (30) - 2026-12-05
+
+### Mac
+
+- Sheets open much larger, sized to the window: Settings, New agent, Look, Name and Character and the answer sheet take over half its width and most of its height, Select Text and files opened from a sheet even more. TestFlight shows it as Mac build 0.1.0 (31).
+
 ## 0.1.0 (28) - 2026-12-04
 
 ### Mac

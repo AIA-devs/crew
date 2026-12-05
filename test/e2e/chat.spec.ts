@@ -125,7 +125,7 @@ async function readAll(request: APIRequestContext, agentId: string): Promise<voi
   await request.post("/__mock/unread", { data: { agentId, count: 0 } });
 }
 
-test("sending a text, a voice message or a card answer scrolls the chat to the bottom", async ({ page, request }) => {
+test("sending a text, a voice message (Enter while recording sends it) or a card answer scrolls the chat to the bottom", async ({ page, request }) => {
   await fill(request, "heartbit", 25);
   await readAll(request, "heartbit");
   await open(page, "#/heartbit");
@@ -140,9 +140,11 @@ test("sending a text, a voice message or a card answer scrolls the chat to the b
   await scrollTop(page);
   await page.getByRole("button", { name: "Record a voice message" }).click();
   await expect(page.locator(".composer .recording")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send voice message" })).toBeEnabled();
   await page.waitForTimeout(800);
-  await page.getByRole("button", { name: "Send voice message" }).click();
+  await page.keyboard.press("Enter");
   await expectFrame(request, { t: "voice.message", agentId: "heartbit" });
+  await expect(page.locator(".composer .recording")).toBeHidden();
   await expect.poll(() => atBottom(page)).toBe(true);
 
   await fill(request, "rvn", 25);
@@ -588,7 +590,7 @@ test("files attach with the paperclip, upload at once as tiles and go with the m
   await shot(page, "desktop-light-attachments-photos");
 });
 
-test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes stay text; a failed upload holds the message until retried; Enter during an upload sends when it is done; a voice message takes the attachments", async ({ page, context, request }) => {
+test("a picture or a file copied in Finder pasted with Cmd+V, or a file dropped on the chat, attaches; text pastes stay text; a failed upload holds the message until retried; Enter during an upload sends when it is done; a voice message takes the attachments", async ({ page, context, request }) => {
   test.setTimeout(90_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page, "#/heartbit");
@@ -606,6 +608,15 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
   await page.keyboard.press("ControlOrMeta+V");
   await expect(input).toHaveValue("Продиктовал");
   await expect(tiles).toHaveCount(1);
+  await input.evaluate((field) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["PK"], "report.zip", { type: "application/zip" }));
+    data.setData("text/plain", "report.zip");
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.last()).toContainText("report.zip");
+  await expect(input).toHaveValue("Продиктовал");
 
   await page.locator(".chat").evaluate((chat) => {
     const data = new DataTransfer();
@@ -619,11 +630,11 @@ test("a picture pasted with Cmd+V or dropped on the chat attaches; text pastes s
     chat.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
   });
   await expect(page.locator(".drop-zone")).toBeHidden();
-  await expect(tiles).toHaveCount(2);
-  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(2);
+  await expect(tiles).toHaveCount(3);
+  await expect(page.locator('.att-draft[data-draft="ready"]')).toHaveCount(3);
   await input.press("Enter");
-  const both = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Продиктовал" });
-  expect((both.attachments as string[]).length).toBe(2);
+  const all = await expectFrame(request, { t: "send", agentId: "heartbit", text: "Продиктовал" });
+  expect((all.attachments as string[]).length).toBe(3);
   expect((await frames(request)).filter((f) => f.t === "diag")).toEqual([]);
 
   await request.post("/__mock/config", { data: { uploadFail: 1 } });
