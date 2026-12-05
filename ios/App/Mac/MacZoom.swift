@@ -43,13 +43,79 @@ final class MacZoomAnchor: UIView {
         apply()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
+        guard let scene = window?.windowScene else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated), name: UIScene.didActivateNotification, object: scene)
+        #if DEBUG
+        resetRootForTest()
+        #endif
+    }
+
+    @objc private func sceneActivated() {
+        apply()
+    }
+
     private var baked: UIEdgeInsets? = nil
     private var bakedZoom: CGFloat = 0
+    private var applying: Bool = false
+    private var recheck: Bool = false
+    private weak var watched: UIView?
+    private var watches: [NSKeyValueObservation] = []
+
+    private func watch(_ host: UIView) {
+        guard watched !== host else { return }
+        watched = host
+        let layer: CALayer = host.layer
+        watches = [
+            layer.observe(\.bounds) { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CGRect>) in
+                MainActor.assumeIsolated {
+                    self?.hostChanged()
+                }
+            },
+            layer.observe(\.position) { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CGPoint>) in
+                MainActor.assumeIsolated {
+                    self?.hostChanged()
+                }
+            },
+            layer.observe(\.transform) { [weak self] (_: CALayer, _: NSKeyValueObservedChange<CATransform3D>) in
+                MainActor.assumeIsolated {
+                    self?.hostChanged()
+                }
+            },
+        ]
+    }
+
+    private func hostChanged() {
+        guard !applying, !recheck else { return }
+        recheck = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.recheck = false
+            self.apply()
+        }
+    }
+
+    #if DEBUG
+    private func resetRootForTest() {
+        let delay: Double = UserDefaults.standard.double(forKey: "crewResetRootAfter")
+        guard delay > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let window = self?.window, let host = window.rootViewController?.view else { return }
+            host.bounds = CGRect(origin: .zero, size: window.bounds.size)
+            host.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        }
+    }
+    #endif
 
     func apply() {
         guard let window, let controller = window.rootViewController, let host = controller.view, host !== self else { return }
         let size: CGSize = window.bounds.size
         guard size.width > 0, size.height > 0, zoom > 0 else { return }
+        watch(host)
+        applying = true
+        defer { applying = false }
         let safe: UIEdgeInsets = window.safeAreaInsets
         if baked != safe || bakedZoom != zoom {
             baked = safe

@@ -617,6 +617,7 @@ zoom() {
 }
 
 reply_failed=""
+screen_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -624,8 +625,90 @@ verdict() {
     double-click-*|single-click-no-reply-*|reply-*|escape-drops-reply-*)
       [[ "$2" == FAIL* ]] && reply_failed+=" $1"
       ;;
+    fits-screen-*)
+      [[ "$2" == FAIL* ]] && screen_failed+=" $1"
+      ;;
   esac
   return 0
+}
+
+fit_check() {
+  local tag="$1" result
+  shift
+  result="$(run_tool fit "$(app_pid)" "$@")"
+  echo "$result" > "$out/fit-$tag.txt"
+  note "fit $tag: $(tr '\n' ';' <<< "$result")"
+  if [ "$(tail -1 <<< "$result")" = fits ]; then
+    verdict "fits-screen-$tag" pass
+  else
+    verdict "fits-screen-$tag" "FAIL ($(tail -1 <<< "$result"))"
+  fi
+}
+
+maximised_frame() {
+  local vx vy vw vh
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $vy $vw $vh $vx $vy $vw $vh "
+}
+
+fit_launch() {
+  local mode="$1" tag="$2" agent="${agents[1]:-${agents[0]:-}}"
+  shift 2
+  quit_app
+  note "launch $tag: zoom $(zoom_level), saved frame $(defaults read "$prefs" "NSWindow Frame MainSceneWindow" 2>/dev/null || echo unset)"
+  launch "$mode-screen-$tag" "$@" || return 1
+  wait_connected || note "no client connected ($tag)"
+  sleep 4
+  note "window after launch ($tag): $(run_tool window "$process" | head -1)"
+  shot "41-screen-$tag-$mode"
+  fit_check "$tag-at-launch" "Settings" "New agent"
+  [ -n "$agent" ] || return 0
+  open_chat "$agent" chat 3
+  fit_check "$tag-chat" "Settings" "New agent" "Show the agent page" "Attach" "Message"
+  shot "41-screen-$tag-chat-$mode"
+}
+
+screen_fit() {
+  local mode="$1" holder="" ready=""
+  look "$mode"
+  quit_app
+  note "display: $(run_tool display 1600 900 | tail -1)"
+  sleep 2
+  "$tool" hidpi 1470 956 900 > "$out/hidpi.txt" 2>&1 &
+  holder=$!
+  for _ in $(seq 1 30); do
+    grep -q '^ready' "$out/hidpi.txt" 2>/dev/null && { ready=1; break; }
+    sleep 0.5
+  done
+  sleep 3
+  if [ -n "$ready" ]; then
+    note "2x display: $(grep '^ready' "$out/hidpi.txt")"
+  else
+    note "no 2x display ($(tr '\n' ' ' < "$out/hidpi.txt")): the step runs on the 1600 x 900 display"
+  fi
+  note "screen: $(run_tool screen | tr '\n' ';')"
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  maximised_frame
+  fit_launch "$mode" "max-115"
+  defaults write "$prefs" crew.mac.zoom -float 1.5
+  maximised_frame
+  fit_launch "$mode" "max-150"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  fit_launch "$mode" "relaunched-150"
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults delete "$prefs" crew.mac.windowSized > /dev/null 2>&1 || true
+  defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+  fit_launch "$mode" "fresh-115"
+  maximised_frame
+  fit_launch "$mode" "root-reset-115" --args -crewResetRootAfter 2
+  quit_app
+  [ -n "$holder" ] && kill "$holder" 2> /dev/null
+  sleep 3
+  defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+  note "display after the screen step: $(run_tool display 1920 1200 | tail -1)"
+  sleep 3
 }
 
 seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
@@ -1553,6 +1636,9 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
+if want screen; then
+  screen_fit dark
+fi
 if want zoom; then
   zoom dark 33-wide 1470 920
   zoom light 34-default "$width" "$height"
@@ -1627,7 +1713,12 @@ look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
 ls -1 "$out" | tee -a "$notes"
+if [ -n "$screen_failed" ]; then
+  note "screen checks failed:$screen_failed"
+fi
 if [ -n "$reply_failed" ]; then
   note "reply checks failed:$reply_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ]; then
   exit 1
 fi
