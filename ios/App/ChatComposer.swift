@@ -201,7 +201,7 @@ struct ChatComposer: View {
     @ViewBuilder
     private func messageField(reply: ReplyRef?) -> some View {
         #if targetEnvironment(macCatalyst)
-        MacComposerField(text: $text, focusToken: model.replyTargets.request(for: agentId), active: active, onReturn: {
+        MacComposerField(text: $text, focusToken: model.replyTargets.request(for: agentId), active: active, replying: reply != nil, onReturn: {
             if hasText || !model.uploads.list(for: agentId).isEmpty {
                 send()
             }

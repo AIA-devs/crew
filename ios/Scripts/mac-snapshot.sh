@@ -790,6 +790,33 @@ select_text() {
   quit_app
 }
 
+labelled() {
+  local needle="$1" pick="${2:-min}" tree found
+  tree="$(mktemp)"
+  for _ in 1 2 3; do
+    run_tool tree "$(app_pid)" > "$tree"
+    if found="$(awk -v needle="$needle" -v pick="$pick" '
+      {
+        i = index($0, "] ")
+        if (i == 0) next
+        if (index(substr($0, i + 2), needle) != 1) next
+        if (!match($0, /\[-?[0-9]+,-?[0-9]+ [0-9]+x[0-9]+\]/)) next
+        split(substr($0, RSTART + 1, RLENGTH - 2), box, /[ ,x]/)
+        w = box[3] + 0
+        if (best == "" || (pick == "min" && w < bw) || (pick == "max" && w > bw)) { best = box[1] " " box[2] " " box[3] " " box[4]; bw = w }
+      }
+      END { if (best == "") exit 2; print best }' "$tree")"; then
+      rm -f "$tree"
+      echo "$found"
+      return 0
+    fi
+    sleep 1
+  done
+  rm -f "$tree"
+  echo "not found: $needle"
+  return 1
+}
+
 reply_shown() {
   local found
   found="$(run_tool frame "$(app_pid)" "=Cancel reply")"
@@ -811,7 +838,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh at x y width height x0 y0 bx focused copied original quoted typed mine
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx focused copied original quoted typed mine
   [ -n "$agent" ] || return 0
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
@@ -830,17 +857,19 @@ replies() {
   note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
   sleep 1
   shot "$tag-reply-chat-$mode"
-  at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
-  note "report text: $at"
-  read -r x y width height _ <<< "$at"
-  if ! [ "$width" -eq "$width" ] 2>/dev/null; then
+  row="$(labelled "Собрал Mac-версию" max)"
+  at="$(labelled "Собрал Mac-версию" min)"
+  note "report row: $row, text: $at"
+  read -r rx _ rw _ <<< "$row"
+  read -r x y width height <<< "$at"
+  if ! [ "$width" -eq "$width" ] 2>/dev/null || ! [ "$rw" -eq "$rw" ] 2>/dev/null; then
     verdict "double-click-text-replies-$mode" "not checkable: no report text ($at)"
     quit_app
     return 0
   fi
   x0=$((x + 40))
   y0=$((y + 14))
-  bx=$((x + width * 4 / 5))
+  bx=$((rx + rw * 4 / 5))
   note "$(run_tool clicks "$x0" "$y0" 1)"
   sleep 1.2
   if reply_shown; then verdict "single-click-no-reply-$mode" FAIL; note "$(run_tool key escape)"; sleep 0.6; else verdict "single-click-no-reply-$mode" pass; fi
@@ -859,8 +888,14 @@ replies() {
   if [ -z "$copied" ]; then verdict "double-click-leaves-no-selection-$mode" pass; else verdict "double-click-leaves-no-selection-$mode" "FAIL (copied [$(printf '%s' "$copied" | head -c 200 | tr '\n' '|')])"; fi
   note "$(run_tool key escape)"
   sleep 0.8
-  if reply_shown; then verdict "escape-drops-reply-$mode" FAIL; else verdict "escape-drops-reply-$mode" pass; fi
-  note "beside the bubble: $bx,$y0 (row $x..$((x + width)), window $wx..$((wx + ww)))"
+  if reply_shown; then
+    verdict "escape-drops-reply-$mode" FAIL
+    press "=Cancel reply" || true
+    sleep 0.8
+  else
+    verdict "escape-drops-reply-$mode" pass
+  fi
+  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), window $wx..$((wx + ww)))"
   note "$(run_tool clicks "$bx" "$y0" 2)"
   sleep 1.2
   shot "$tag-reply-beside-$mode"
@@ -877,11 +912,11 @@ replies() {
   if [ -n "$original" ] && [ "$original" != none ] && [ "$quoted" = "$original" ]; then verdict "reply-sends-quote-$mode" pass; else verdict "reply-sends-quote-$mode" FAIL; fi
   sleep 2
   shot "$tag-reply-sent-$mode"
-  at="$(run_tool frame "$(app_pid)" "$typed")"
-  note "own message: $at"
-  read -r x y width height _ <<< "$at"
+  at="$(labelled "$typed" max)"
+  note "own message row: $at"
+  read -r x y width height <<< "$at"
   if [ "$width" -eq "$width" ] 2>/dev/null; then
-    note "$(run_tool clicks "$((x + width / 2))" "$((y + height / 2))" 2)"
+    note "$(run_tool clicks "$((x + width - 120))" "$((y + height - 16))" 2)"
     sleep 1.2
     shot "$tag-reply-own-$mode"
     mine="$(run_tool frame "$(app_pid)" "Reply to yourself")"
