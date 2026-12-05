@@ -97,6 +97,20 @@ export const SERVER_FILE_ERRORS = {
   unwritable: "Crew can’t write this file.",
 } as const;
 
+export const SERVER_FOLDER_ERRORS = {
+  off: "Crew shows no folders on this server.",
+  outside: (places: string) => `Crew shows folders only inside ${places}.`,
+  unreadable: "Crew can’t read this folder.",
+} as const;
+
+export const WORKSPACE_NAMES = {
+  workspace: "Workspace",
+  projects: "Projects",
+  worktrees: "Worktrees",
+  memory: "Agent memory",
+  temp: "Temp",
+} as const;
+
 export const TRANSCRIPT_ERRORS = {
   failed: "Transcription failed.",
   refused: "ElevenLabs refused the key, or its credits ran out.",

@@ -258,6 +258,15 @@ struct AgentPageList: View {
         HStack(spacing: 8) {
             callTile
             AgentPinTile(agent: agent)
+            if let dir = agent.projectDir, let files = ServerFileLink.url(path: dir, line: nil) {
+                Button {
+                    openURL(files)
+                } label: {
+                    AgentActionTile(systemImage: "folder", title: "Files")
+                }
+                .buttonStyle(PressScale(scale: 0.97))
+                .accessibilityLabel("Files of \(agent.name)")
+            }
             if let link = panel.link {
                 Button {
                     openURL(link)

@@ -240,6 +240,16 @@ struct MacSidebarHeader: View {
             HStack(spacing: 4) {
                 MacSearchField(query: $query, focused: $searching)
                     .padding(.trailing, 4)
+                Button {
+                    router?.openWorkspace()
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(Palette.text2)
+                }
+                .buttonStyle(MacIconButtonStyle())
+                .disabled(model.serverURL == nil)
+                .accessibilityLabel("Workspace files")
                 sleepButton
                 Button {
                     openSettings()

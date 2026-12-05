@@ -80,6 +80,7 @@ export type Config = {
   voicesFile: string;
   elevenLabsKeyFile: string;
   fileRoots: string[] | null;
+  workspace: string[] | null;
   allowedOrigins: string[];
   rulesDir: string;
   webDist: string;
@@ -269,6 +270,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     voicesFile: absolute(env.CREW_VOICES || "config/voices.json", repoRoot),
     elevenLabsKeyFile: absolute(env.CREW_ELEVENLABS_KEY_FILE || join(config, "keys", "elevenlabs.key"), process.cwd()),
     fileRoots: fileRoots(env.CREW_FILE_ROOTS),
+    workspace: fileRoots(env.CREW_WORKSPACE),
     allowedOrigins: list(env.CREW_ALLOWED_ORIGINS),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),

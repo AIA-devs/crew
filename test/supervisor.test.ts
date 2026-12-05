@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { classifyActivity } from "../server/activity.ts";
 import { type AgentView, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
@@ -601,7 +602,7 @@ describe("agent view: names, activity, the list to discuss, pins and the order o
     const { alpha } = await boot(app);
     assert.equal(app.agents.setProfile("alpha", "Кеша", "Шутит"), "changed");
     const view = app.supervisor.agentView("alpha");
-    assert.deepEqual([view.name, view.projectName, view.alias, view.persona], ["Кеша", "Alpha", "Кеша", "Шутит"]);
+    assert.deepEqual([view.name, view.projectName, view.projectDir, view.alias, view.persona], ["Кеша", "Alpha", join(app.fx.dir, "projects/alpha"), "Кеша", "Шутит"]);
     await app.agents.kick("alpha");
     assert.match(app.fake.sentTo(alpha).at(-1)!, /^\[Crew · profile · Tue 2026-12-01 10:00\]\nAndrei named you Кеша/);
     app.fake.reply(alpha, "(silent)");

@@ -31,6 +31,37 @@ struct ServerFileAsk: Identifiable {
     let action: @MainActor () -> Void
 }
 
+enum ServerFolderFetch {
+    case folder(ServerFolder)
+    case failed(String)
+
+    static func run(_ path: String, socket: URL?) async -> ServerFolderFetch {
+        guard let socket, let url = path.isEmpty ? ServerFileEndpoint.workspace(socket: socket) : ServerFileEndpoint.view(socket: socket, path: path, folder: true) else {
+            return .failed("No server yet. Set its address in Settings.")
+        }
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 30
+        let result: (Data, URLResponse)
+        do {
+            result = try await URLSession.shared.data(for: request)
+        } catch {
+            return .failed("Crew couldn’t reach the server. Check the connection and try again.")
+        }
+        switch ServerFileResponse.decode(result.0) {
+        case .folder(let folder):
+            return .folder(folder)
+        case .refused(let refusal):
+            return .failed(refusal.error)
+        case .file:
+            return .failed("This is a file, not a folder.")
+        case nil:
+            let status: Int = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            return .failed(status == 404 ? "This Crew server can’t show folders yet." : "The server’s answer wasn’t understood. Try again.")
+        }
+    }
+}
+
 enum ServerPDFState {
     case idle
     case loading(Double)
@@ -58,12 +89,14 @@ final class ServerFileSession: Identifiable {
     var shareURL: URL? = nil
     var downloadFailed: Bool = false
     private(set) var pdf: ServerPDFState = .idle
+    private(set) var tree: ServerFolderTree? = nil
     @ObservationIgnored private(set) var draft: String = ""
     @ObservationIgnored private var previewed: String = ""
     @ObservationIgnored private var loadedAttempt: Int? = nil
     @ObservationIgnored private var downloadTask: Task<Void, Never>? = nil
     @ObservationIgnored private var pdfTask: Task<Void, Never>? = nil
     @ObservationIgnored private var parseTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var folderTasks: [String: Task<Void, Never>] = [:]
 
     init(id: Int, target: ServerFileTarget) {
         self.id = id
@@ -79,15 +112,29 @@ final class ServerFileSession: Identifiable {
         file?.editable == true
     }
 
+    var isFolder: Bool {
+        tree != nil || target.isWorkspace
+    }
+
     var name: String {
+        if let tree { return tree.name }
         if let file { return file.name }
+        if target.isWorkspace { return ServerFolderText.workspace }
         return target.path.split(separator: "/").last.map(String.init) ?? target.path
     }
 
     var display: String {
+        if let tree { return tree.display }
         if let file { return file.display }
         if case .refused(let refusal) = phase, let shown = refusal.display ?? refusal.path { return shown }
+        if target.isWorkspace { return ServerFolderText.workspace }
         return target.path
+    }
+
+    var copyPath: String? {
+        if let tree { return tree.isWorkspace ? nil : tree.display }
+        if let file { return file.display }
+        return target.isWorkspace ? nil : target.path
     }
 
     func retry() {
@@ -96,7 +143,7 @@ final class ServerFileSession: Identifiable {
 
     func load(socket: URL?) async {
         guard loadedAttempt != attempt else { return }
-        guard let socket, let url = ServerFileEndpoint.view(socket: socket, path: target.path) else {
+        guard let socket, let url = target.isWorkspace ? ServerFileEndpoint.workspace(socket: socket) : ServerFileEndpoint.view(socket: socket, path: target.path, folder: true) else {
             phase = .failed("No server yet. Set its address in Settings.")
             return
         }
@@ -117,13 +164,23 @@ final class ServerFileSession: Identifiable {
         }
         guard let answer = ServerFileResponse.decode(result.0) else {
             let status: Int = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-            phase = .failed(status == 404 ? "This Crew server can’t open files yet." : "The server’s answer wasn’t understood. Try again.")
+            let missing: String = target.isWorkspace ? "This Crew server can’t show folders yet." : "This Crew server can’t open files yet."
+            phase = .failed(status == 404 ? missing : "The server’s answer wasn’t understood. Try again.")
             return
         }
         switch answer {
         case .refused(let refusal):
             phase = .refused(refusal)
             loadedAttempt = attempt
+        case .folder(let folder):
+            if tree == nil {
+                tree = ServerFolderTree(root: folder)
+            } else {
+                tree?.loaded(folder, asked: tree?.rootPath ?? folder.path)
+            }
+            phase = .folder
+            loadedAttempt = attempt
+            fetchPending(socket: socket)
         case .file(let opened):
             let prepared: ServerFileContent = await Task.detached(priority: .userInitiated) {
                 ServerFileContent.make(opened)
@@ -136,6 +193,66 @@ final class ServerFileSession: Identifiable {
             revision += 1
             phase = .loaded(opened, prepared)
             loadedAttempt = attempt
+        }
+    }
+
+    func toggle(_ path: String, socket: URL?) {
+        guard tree?.toggle(path) == true else { return }
+        fetch(path, socket: socket)
+    }
+
+    func retryFolder(_ path: String, socket: URL?) {
+        guard tree?.retry(path) == true else { return }
+        fetch(path, socket: socket)
+    }
+
+    func reroot(_ path: String, socket: URL?) {
+        guard let tree else { return }
+        guard path != tree.rootPath else { return }
+        if self.tree?.reroot(path) == true {
+            fetch(path, socket: socket)
+        } else {
+            fetchPending(socket: socket)
+        }
+    }
+
+    func refresh(socket: URL?) async {
+        guard let tree else {
+            retry()
+            return
+        }
+        let tasks: [Task<Void, Never>] = tree.refreshPaths.map { (path: String) -> Task<Void, Never> in
+            fetch(path, socket: socket)
+        }
+        for task in tasks {
+            await task.value
+        }
+    }
+
+    @discardableResult
+    private func fetch(_ path: String, socket: URL?) -> Task<Void, Never> {
+        folderTasks[path]?.cancel()
+        tree?.begin(path)
+        let task: Task<Void, Never> = Task { @MainActor in
+            let answer: ServerFolderFetch = await ServerFolderFetch.run(path, socket: socket)
+            guard !Task.isCancelled else { return }
+            self.folderTasks[path] = nil
+            switch answer {
+            case .folder(let folder):
+                self.tree?.loaded(folder, asked: path)
+            case .failed(let message):
+                self.tree?.failed(path, message: message)
+            }
+            self.fetchPending(socket: socket)
+        }
+        folderTasks[path] = task
+        return task
+    }
+
+    private func fetchPending(socket: URL?) {
+        guard let pending = tree?.pending else { return }
+        for path in pending where folderTasks[path] == nil {
+            fetch(path, socket: socket)
         }
     }
 
@@ -271,6 +388,10 @@ final class ServerFileSession: Identifiable {
         downloadTask?.cancel()
         pdfTask?.cancel()
         parseTask?.cancel()
+        for task in folderTasks.values {
+            task.cancel()
+        }
+        folderTasks = [:]
     }
 }
 

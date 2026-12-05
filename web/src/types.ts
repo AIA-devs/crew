@@ -53,6 +53,7 @@ export type AgentView = {
   link: string | null;
   subagents: SubView[];
   projectName?: string;
+  projectDir?: string;
   alias?: string | null;
   persona?: string | null;
   activity?: AgentActivity | null;
