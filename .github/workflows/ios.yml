@@ -13,7 +13,11 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (zoom, overview, chats, question, select, attach, call, keys, files, folders, voice, sheets, agents); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (zoom, overview, chats, question, select, attach, sends, call, keys, files, folders, voice, sheets, agents); empty runs all
+        type: string
+        default: ""
+      send_rounds:
+        description: Rounds of the sends step (a pasted file, a pasted image and a plain message each, per launch); empty means 6
         type: string
         default: ""
       perf:
@@ -78,7 +82,7 @@ jobs:
   mac-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       CREW_PORT: "4831"
       SNAPSHOT_DIR: mac-snapshot
@@ -130,7 +134,7 @@ jobs:
       - name: Run the app and take screenshots
         run: |
           app=$(find build-mac/Build/Products -maxdepth 2 -name Crew.app | head -1)
-          CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" SNAPSHOT_STEPS="${{ inputs.snapshot_steps || 'all' }}" bash ios/Scripts/mac-snapshot.sh "$app" "$SNAPSHOT_DIR" "$SNAPSHOT_DIR/seed.json"
+          CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" SNAPSHOT_STEPS="${{ inputs.snapshot_steps || 'all' }}" SEND_ROUNDS="${{ inputs.send_rounds || '6' }}" bash ios/Scripts/mac-snapshot.sh "$app" "$SNAPSHOT_DIR" "$SNAPSHOT_DIR/seed.json"
       - name: Save the server events
         if: ${{ always() }}
         run: |
