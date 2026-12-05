@@ -39,6 +39,7 @@ struct IncomingCallView: View {
                 model.calls.replyWithMessage(call, text: text)
             }
             .presentationDetents([.medium, .large])
+            .sheetSize(.compact)
         }
     }
 

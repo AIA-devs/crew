@@ -7,7 +7,7 @@ import { outgoingTick, type Tick as TickState } from "../ticks.ts";
 import type { Message, QuestionBody } from "../types.ts";
 import { cls, isYesAnswer, plainText, prefersReducedMotion, truncate } from "../util.ts";
 import { recorder, useRecorder } from "../voiceRecorder.ts";
-import { LevelBars, RecTimer } from "./Composer.tsx";
+import { LevelBars, RecTimer, useEnterSends } from "./Composer.tsx";
 import { ArrowUpIcon, CheckIcon, ClockIcon, CloseIcon, MicIcon } from "./icons.tsx";
 import { Tick } from "./Tick.tsx";
 
@@ -149,6 +149,7 @@ export function QuestionCard({
   };
 
   const startRec = () => void recorder.start(owner, () => void stopRec());
+  useEnterSends(!!mine && mine.since !== null, () => void stopRec());
 
   const yesAnswer = isYesAnswer(b.answer);
   const answerLabel = yesAnswer ? "Yes" : (b.answer ?? "").trim();

@@ -280,7 +280,9 @@ struct ChatListScreen: View {
         Button {
             path.append(.inbox)
         } label: {
-            WaitingForYouRow(page: inbox)
+            HoverRow(selected: isSelected(.inbox)) { (_: Bool) in
+                WaitingForYouRow(page: inbox)
+            }
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .listRowBackground(rowBackground(.inbox))
@@ -303,10 +305,13 @@ struct ChatListScreen: View {
     }
 
     private func row(_ item: ChatListItem, last: Bool) -> some View {
-        Button {
+        let selected: Bool = isSelected(.chat(item.id))
+        return Button {
             open(item.id)
         } label: {
-            AgentRowView(item: item, ring: isSelected(.chat(item.id)) ? Palette.accentSoft : Palette.canvas)
+            HoverRow(selected: selected) { (hovered: Bool) in
+                AgentRowView(item: item, ring: selected ? Palette.accentSoft : hovered ? Palette.rowHover : Palette.canvas)
+            }
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .listRowBackground(rowBackground(.chat(item.id)))
@@ -577,6 +582,29 @@ struct CrewLogoView: View {
             .scaledToFit()
             .frame(height: height)
             .accessibilityLabel("Crew")
+    }
+}
+
+struct HoverRow<Content: View>: View {
+    let selected: Bool
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hovered: Bool = false
+
+    var body: some View {
+        let shown: Bool = hovered && !selected
+        content(shown)
+            .background {
+                if shown {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.rowHover)
+                        .padding(.horizontal, -8)
+                }
+            }
+            #if targetEnvironment(macCatalyst)
+            .onHover { (inside: Bool) in
+                hovered = inside
+            }
+            #endif
     }
 }
 
