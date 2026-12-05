@@ -21,6 +21,15 @@ How to keep it:
 ### Server and agents
 
 - Crew checks the Claude limits (with Claude Code's sign-in on the server) and the ElevenLabs credits every 5 minutes and keeps 8 days of readings for the 24-hour figure; `CREW_USAGE=off` turns it off.
+## 0.1.0 (34) - 2026-12-05
+
+### iPhone
+
+- The agent page's voice row opens the list of voices: listen to each in Russian or English straight from the app, even offline, and pick the agent's voice. Also on the Mac.
+
+### Mac
+
+- The voice list on the agent page, as on the iPhone: the samples are inside the app and play at once. TestFlight shows it as Mac build 0.1.0 (35).
 
 ## 0.1.0 (32) - 2026-12-05
 
