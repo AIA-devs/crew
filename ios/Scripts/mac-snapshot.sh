@@ -938,6 +938,22 @@ screen_tile() {
   quit_app
 }
 
+screen_stall() {
+  local mode="$1" which="$2"
+  quit_app
+  defaults write "$prefs" crew.debug.noHostWatch -bool true
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  defaults write "$prefs" "crew.debug.$which" -float 2.5
+  maximised_frame
+  fit_launch "$mode" "$which-max"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  fit_launch "$mode" "$which-relaunched"
+  defaults delete "$prefs" "crew.debug.$which" > /dev/null 2>&1 || true
+  quit_app
+}
+
 screen_diagnose() {
   local mode="$1" holder vid
   look "$mode"
@@ -955,6 +971,8 @@ screen_diagnose() {
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
     screen_tile "$mode" unset
     screen_tile "$mode" 1.3
+    screen_stall "$mode" stallBefore
+    screen_stall "$mode" stallAfter
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
   fi

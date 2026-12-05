@@ -60,6 +60,18 @@ enum MacWindowTrace {
         guard enabled, !started else { return }
         started = true
         log("start", window, force: true)
+        let before: Double = UserDefaults.standard.double(forKey: "crew.debug.stallBefore")
+        if before > 0 {
+            Thread.sleep(forTimeInterval: before)
+            log("stalled-before", window, force: true)
+        }
+        let after: Double = UserDefaults.standard.double(forKey: "crew.debug.stallAfter")
+        if after > 0 {
+            DispatchQueue.main.async { [weak window] in
+                Thread.sleep(forTimeInterval: after)
+                log("stalled-after", window, force: true)
+            }
+        }
         var ticks: Int = 0
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak window] (timer: Timer) in
             ticks += 1
