@@ -186,7 +186,6 @@ ring() {
 call() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[0]:-}" ringer="${agents[2]:-}" name
   [ -n "$agent" ] || return 0
-  name="$(agent_name "$agent")"
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
@@ -659,6 +658,270 @@ select_text() {
   quit_app
 }
 
+sheets() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh at x y width height
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  if press "Settings" AXButton; then
+    sleep 2.5
+    shot "$tag-sheet-settings-$mode"
+    press "=Done" || note "$(run_tool key escape)"
+    sleep 1.5
+  fi
+  if press "New agent" AXButton; then
+    sleep 3
+    shot "$tag-sheet-new-agent-$mode"
+    if [ "$tag" = 25-wide ]; then
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1100 700)"
+      sleep 2
+      shot "$tag-sheet-new-agent-window-resized-$mode"
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+      sleep 2
+    fi
+    press "Cancel" || true
+    sleep 1.5
+  fi
+  if [ -n "$question_agent" ] && [ -n "$question_id" ]; then
+    open_chat "$question_agent" "$question_id" 4
+    shot "$tag-sheet-answer-$mode"
+    note "$(run_tool key escape)"
+    sleep 1.5
+  fi
+  [ -n "$agent" ] || { quit_app; return 0; }
+  open_chat "$agent" chat 3
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    sleep 1
+  fi
+  at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
+  read -r x y width height _ <<< "$at"
+  if [ -n "$height" ] && [ "$width" -eq "$width" ] 2>/dev/null; then
+    run_tool pointer rightdown "$((x + 40))" "$((y + 14))" > /dev/null
+    sleep 0.1
+    run_tool pointer rightup "$((x + 40))" "$((y + 14))" > /dev/null
+    sleep 1.2
+    note "$(run_tool key down)"
+    note "$(run_tool key down)"
+    note "$(run_tool key down)"
+    note "$(run_tool key return)"
+    sleep 2
+    shot "$tag-sheet-select-text-$mode"
+    press "=Done" || note "$(run_tool key escape)"
+    sleep 1.5
+  else
+    note "report text not found: $at"
+  fi
+  if press "Show the agent page"; then
+    sleep 2
+    if press "Edits the name and character"; then
+      sleep 2
+      shot "$tag-sheet-name-character-$mode"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+    if press "Change the look of"; then
+      sleep 3
+      shot "$tag-sheet-look-$mode"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+  fi
+  note "other windows: $(others)"
+  quit_app
+}
+
+crash_report() {
+  local tag="$1" report
+  sleep 3
+  report="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'Crew*.ips' -newer "$out/.before-$tag" 2>/dev/null | head -1)"
+  if [ -n "$report" ]; then
+    cp "$report" "$out/crash-$tag.ips"
+    note "crash report: crash-$tag.ips"
+  else
+    note "no crash report for $tag"
+  fi
+  note "last fatal error: $(grep -h "Fatal error" "$out"/app-*.err.log 2>/dev/null | tail -1)"
+}
+
+other_answer_click() {
+  local where="$1" mode="$2" tag="$3" clicked
+  touch "$out/.before-$tag-$where"
+  clicked="$(run_tool click "$(app_pid)" "Other answer" AXButton)"
+  note "click Other answer ($where): $clicked"
+  sleep 3
+  if [ -z "$(app_pid)" ]; then
+    verdict "other-answer-$where-$mode" "FAIL (the app quit)"
+    crash_report "$tag-$where"
+    return 1
+  fi
+  shot "$tag-other-answer-$where-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-other-answer-$where.txt"
+  if grep -q "Yes · " "$out/ui-tree-$tag-other-answer-$where.txt"; then
+    verdict "other-answer-$where-$mode" pass
+  else
+    verdict "other-answer-$where-$mode" "FAIL (no answer sheet)"
+  fi
+  press "Close" AXButton && sleep 1.5
+}
+
+other_answer() {
+  local mode="$1" tag="$2" w="$3" h="$4"
+  [ -n "$question_agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$question_agent" chat 3
+  shot "$tag-question-chat-$mode"
+  if other_answer_click chat "$mode" "$tag" && press "Waiting for you"; then
+    sleep 2
+    other_answer_click waiting "$mode" "$tag"
+  fi
+  quit_app
+}
+
+db() {
+  node --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    const row = db.prepare(process.argv[2]).get(...process.argv.slice(3));
+    console.log(row ? Object.values(row).map((value) => value ?? "null").join(" ") : "none");
+  ' "${CREW_HOME:-}/crew.sqlite" "$@" 2>&1
+}
+
+file_row() { db "SELECT mime, size, message_id FROM files WHERE name = ? ORDER BY created_at DESC LIMIT 1" "$1"; }
+
+sent_file() {
+  local name="$1" row=""
+  for _ in $(seq 1 20); do
+    row="$(file_row "$name")"
+    local message
+    read -r _ _ message <<< "$row"
+    if [ -n "${message:-}" ] && [ "$message" != null ]; then
+      echo "$row"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "${row:-none}"
+  return 1
+}
+
+hover_row() {
+  local label="$1" shot_name="$2" at x y
+  at="$(run_tool center "$(app_pid)" "$label")"
+  note "row $label: $at"
+  read -r x y <<< "$at"
+  [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null || return 1
+  run_tool pointer move "$((x - 20))" "$y" > /dev/null
+  sleep 0.2
+  run_tool pointer move "$x" "$y" > /dev/null
+  sleep 0.6
+  shot "$shot_name"
+}
+
+attach() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" hovered="${agents[0]:-}" dir="$HOME/crew-snapshot/attach" zip csv before after prompt row at x y
+  [ -n "$agent" ] || return 0
+  mkdir -p "$dir"
+  zip="$dir/report-$tag.zip"
+  csv="$HOME/Documents/table-$tag.csv"
+  mkdir -p "$HOME/Documents"
+  (cd "$here" && /usr/bin/zip -q -j "$zip" mac-snapshot.sh) || head -c 30000 /dev/urandom > "$zip"
+  printf 'id,value\n1,42\n' > "$csv"
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if [ -n "$hovered" ] && [ "$hovered" != "$agent" ]; then
+    hover_row "$(agent_name "$hovered")," "$tag-hover-row-$mode" || note "hover over a row skipped"
+  fi
+  hover_row "$(agent_name "$agent")," "$tag-hover-selected-$mode" || note "hover over the selected row skipped"
+  hover_row "Waiting for you" "$tag-hover-inbox-$mode" || true
+  run_tool pointer move 5 5 > /dev/null
+
+  open -R "$zip"
+  sleep 2.5
+  note "finder copy: $(run_tool key c command)"
+  sleep 1
+  note "pasteboard: $(limit 10 osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types).join(",")' 2>&1)"
+  limit 10 osascript -e "tell application id \"$bundle_id\" to activate" > /dev/null 2>&1 || true
+  sleep 1
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  note "$(run_tool key v command)"
+  sleep 3
+  shot "$tag-attach-pasted-$mode"
+  note "pasted file: $(file_row "$(basename "$zip")")"
+  note "$(run_tool key return)"
+  if row="$(sent_file "$(basename "$zip")")"; then verdict paste-finder-file-sends pass; else verdict paste-finder-file-sends "FAIL ($row)"; fi
+  sleep 1
+  shot "$tag-attach-pasted-sent-$mode"
+
+  note "$(run_tool key a command+shift)"
+  sleep 3
+  shot "$tag-attach-panel-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-attach-panel.txt"
+  at="$(run_tool center "$(app_pid)" "$(basename "$csv")")"
+  note "picked row: $at"
+  read -r x y <<< "$at"
+  if [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+    note "$(run_tool clicks "$x" "$y" 2)"
+  else
+    note "$(run_tool type "$csv")"
+    sleep 1.5
+    shot "$tag-attach-goto-$mode"
+    note "$(run_tool key return)"
+    sleep 1.5
+    note "$(run_tool key return)"
+  fi
+  sleep 3
+  shot "$tag-attach-picked-$mode"
+  if [ -n "$(file_row "$(basename "$csv")" | grep -v none)" ]; then :; else
+    press "=Open" AXButton || true
+    sleep 2
+  fi
+  if [ "$(file_row "$(basename "$csv")")" = none ]; then
+    note "nothing picked, closing the panel: $(run_tool key escape)"
+    sleep 1.5
+  fi
+  note "picked file: $(file_row "$(basename "$csv")")"
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  note "$(run_tool key return)"
+  if row="$(sent_file "$(basename "$csv")")"; then verdict attach-file-menu-sends pass; else verdict attach-file-menu-sends "FAIL ($row)"; fi
+  sleep 1
+  shot "$tag-attach-picked-sent-$mode"
+
+  before="$(db "SELECT count(*) FROM messages WHERE agent_id = ? AND role <> 'agent'" "$agent")"
+  note "$(run_tool key r command)"
+  sleep 2.5
+  prompt="$(pgrep -x UserNotificationCenter | head -1)"
+  if [ -n "$prompt" ]; then
+    run_tool tree "$prompt" > "$out/ui-tree-$tag-mic-prompt.txt"
+    note "microphone prompt: $(run_tool press "$prompt" "=Allow" || run_tool press "$prompt" "=OK")"
+    sleep 2
+    limit 10 osascript -e "tell application id \"$bundle_id\" to activate" > /dev/null 2>&1 || true
+  fi
+  sleep 2
+  shot "$tag-record-$mode"
+  note "$(run_tool key return)"
+  sleep 4
+  shot "$tag-record-return-$mode"
+  after="$(db "SELECT count(*) FROM messages WHERE agent_id = ? AND role <> 'agent'" "$agent")"
+  if [ "$after" -gt "$before" ] 2>/dev/null; then
+    verdict return-sends-voice pass
+  else
+    verdict return-sends-voice "not checkable or FAIL: his messages $before -> $after (see $tag-record-$mode: the microphone may not start on the runner)"
+    note "$(run_tool key escape)"
+  fi
+  note "other windows: $(others)"
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -698,9 +961,17 @@ if want chats; then
   chats light
   chats dark
 fi
+if want question; then
+  other_answer dark 22-wide 1470 920
+  other_answer light 23-default "$width" "$height"
+fi
 if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
+fi
+if want attach; then
+  attach light 24-default "$width" "$height"
+  attach dark 28-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
@@ -718,8 +989,13 @@ if want files; then
   files dark 15-narrow 900 600
 fi
 if want folders; then
-  folders dark 22-wide 1470 920
-  folders light 23-narrow 900 600
+  folders dark 29-wide 1470 920
+  folders light 30-narrow 900 600
+fi
+if want sheets; then
+  sheets dark 25-wide 1470 920
+  sheets light 26-default "$width" "$height"
+  sheets light 27-narrow 900 600
 fi
 if want agents; then
   new_agent dark 16-wide 1470 920 full

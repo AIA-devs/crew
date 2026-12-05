@@ -6,6 +6,13 @@ import CrewKit
 
 struct ChatComposer: View {
     static let limitText: String = "At most 10 attachments per message"
+    #if targetEnvironment(macCatalyst)
+    static let pasteTitle: String = "Paste"
+    static let nothingToPaste: String = "No file or image to paste"
+    #else
+    static let pasteTitle: String = "Paste Image"
+    static let nothingToPaste: String = "No image to paste"
+    #endif
 
     let agentId: String
     let agentName: String
@@ -151,9 +158,9 @@ struct ChatComposer: View {
                 Label("Files", systemImage: "folder")
             }
             Button {
-                pasteImages()
+                pasteAttachments()
             } label: {
-                Label("Paste Image", systemImage: "doc.on.clipboard")
+                Label(ChatComposer.pasteTitle, systemImage: "doc.on.clipboard")
             }
         } label: {
             Image(systemName: "plus")
@@ -202,8 +209,8 @@ struct ChatComposer: View {
             guard model.replyTargets.reply(for: agentId) != nil else { return false }
             model.clearReply(agentId: agentId)
             return true
-        }, onPasteImages: {
-            pasteImages()
+        }, onPasteAttachments: {
+            pasteAttachments()
         })
         .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -400,14 +407,19 @@ struct ChatComposer: View {
         }
     }
 
-    private func pasteImages() {
+    private func pasteAttachments() {
         if model.uploads.room(for: agentId) <= 0 {
             onToast(ChatComposer.limitText)
             return
         }
+        #if targetEnvironment(macCatalyst)
+        if MacDropLoader.pasteFiles(agentId: agentId, uploads: model.uploads, onToast: onToast) {
+            return
+        }
+        #endif
         let found: [PreparedFile] = ComposerNames.pasted(UIPasteboard.general)
         guard !found.isEmpty else {
-            onToast("No image to paste")
+            onToast(ChatComposer.nothingToPaste)
             return
         }
         let uploads: AttachmentUploads = model.uploads

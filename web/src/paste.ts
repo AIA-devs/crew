@@ -65,6 +65,22 @@ function pastedFiles(data: DataTransfer | null): File[] {
   return files;
 }
 
+function namesOnly(text: string, files: File[]): boolean {
+  if (files.length === 0) return false;
+  const names = new Set(files.map((file) => file.name).filter(Boolean));
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  return (
+    lines.length > 0 &&
+    lines.every((line) => {
+      let plain = line;
+      try {
+        plain = decodeURI(line);
+      } catch {}
+      return names.has(plain) || names.has(plain.slice(plain.lastIndexOf("/") + 1));
+    })
+  );
+}
+
 export function watchPaste(): void {
   window.addEventListener(
     "keydown",
@@ -81,10 +97,10 @@ export function watchPaste(): void {
     (e) => {
       if (e.defaultPrevented) return;
       const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
-      if (!text) {
-        const files = pastedFiles(e.clipboardData);
+      const files = pastedFiles(e.clipboardData);
+      if (!text || namesOnly(text, files)) {
         if (files.length > 0 && chatComposer() && takeFiles(files)) e.preventDefault();
-        return;
+        if (!text || e.defaultPrevented) return;
       }
       const active = document.activeElement;
       let field = textField(e.target) ?? textField(active);

@@ -12,7 +12,7 @@ struct MacComposerField: UIViewRepresentable {
     var active: Bool = true
     let onReturn: () -> Void
     let onEscape: () -> Bool
-    let onPasteImages: () -> Void
+    let onPasteAttachments: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, focusToken: focusToken, active: active)
@@ -95,7 +95,7 @@ struct MacComposerField: UIViewRepresentable {
         view.tintColor = UIColor(Palette.accent)
         view.onReturn = onReturn
         view.onEscape = onEscape
-        view.onPasteImages = onPasteImages
+        view.onPasteAttachments = onPasteAttachments
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -122,7 +122,7 @@ struct MacComposerField: UIViewRepresentable {
 final class MacComposerTextView: UITextView {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Bool)?
-    var onPasteImages: (() -> Void)?
+    var onPasteAttachments: (() -> Void)?
     var autofocus: Bool = true
     private var consumed: Set<UIKeyboardHIDUsage> = []
     private var focusedOnce: Bool = false
@@ -199,23 +199,27 @@ final class MacComposerTextView: UITextView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), MacComposerTextView.pastesImages {
+        if action == #selector(paste(_:)), MacComposerTextView.pastesAttachments {
             return true
         }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
-        if MacComposerTextView.pastesImages, let onPasteImages {
-            onPasteImages()
+        if MacComposerTextView.pastesAttachments, let onPasteAttachments {
+            onPasteAttachments()
             return
         }
         super.paste(sender)
     }
 
-    static var pastesImages: Bool {
+    static var pastesAttachments: Bool {
         let board: UIPasteboard = UIPasteboard.general
-        return board.hasImages && !board.hasStrings
+        return pastesFiles || (board.hasImages && !board.hasStrings)
+    }
+
+    static var pastesFiles: Bool {
+        UIPasteboard.general.contains(pasteboardTypes: [UTType.fileURL.identifier])
     }
 }
 
@@ -247,16 +251,7 @@ struct MacFileDrop: ViewModifier {
             MacDropKind.of(provider).map { (provider, $0) }
         }
         guard !files.isEmpty else { return false }
-        let uploads: AttachmentUploads = model.uploads
-        for (provider, kind) in files {
-            let name: String = MacDropKind.provisionalName(provider, kind: kind)
-            let mime: String = AttachmentPreparer.mime(for: kind.type, name: name)
-            guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
-                onToast(ChatComposer.limitText)
-                break
-            }
-            MacDropLoader.load(provider, kind: kind, id: id, uploads: uploads)
-        }
+        MacDropLoader.attach(files, agentId: agentId, uploads: model.uploads, onToast: onToast)
         return true
     }
 }
@@ -325,6 +320,30 @@ enum MacDropKind {
 
 enum MacDropLoader {
     static let readFailed: String = "Couldn’t read the file"
+
+    @MainActor
+    static func attach(_ files: [(NSItemProvider, MacDropKind)], agentId: String, uploads: AttachmentUploads, onToast: (String) -> Void) {
+        for (provider, kind) in files {
+            let name: String = MacDropKind.provisionalName(provider, kind: kind)
+            let mime: String = AttachmentPreparer.mime(for: kind.type, name: name)
+            guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
+                onToast(ChatComposer.limitText)
+                break
+            }
+            load(provider, kind: kind, id: id, uploads: uploads)
+        }
+    }
+
+    @MainActor
+    static func pasteFiles(agentId: String, uploads: AttachmentUploads, onToast: (String) -> Void) -> Bool {
+        guard MacComposerTextView.pastesFiles else { return false }
+        let files: [(NSItemProvider, MacDropKind)] = UIPasteboard.general.itemProviders.compactMap { (provider: NSItemProvider) -> (NSItemProvider, MacDropKind)? in
+            provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? (provider, .fileURL) : nil
+        }
+        guard !files.isEmpty else { return false }
+        attach(files, agentId: agentId, uploads: uploads, onToast: onToast)
+        return true
+    }
 
     @MainActor
     static func load(_ provider: NSItemProvider, kind: MacDropKind, id: String, uploads: AttachmentUploads) {

@@ -1270,6 +1270,7 @@ struct SelectTextSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheetSize(.document)
     }
 }
 
