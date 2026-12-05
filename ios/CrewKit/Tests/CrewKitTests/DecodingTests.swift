@@ -16,7 +16,7 @@ final class DecodingTests: XCTestCase {
     }
 
     func testSnapshot() throws {
-        guard case .snapshot(let agents, let messages, _, _, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _, _, _, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
         XCTAssertGreaterThanOrEqual(agents.count, 3)
         let rvn = try XCTUnwrap(agents.first { $0.id == "rvn" })
         XCTAssertEqual(rvn.name, "RVN")
@@ -31,9 +31,19 @@ final class DecodingTests: XCTestCase {
     }
 
     func testEmptySnapshot() throws {
-        guard case .snapshot(let agents, let messages, _, _, _, _, _) = try Fixture.frame("snapshot-empty.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _, _, _, _, _, _) = try Fixture.frame("snapshot-empty.json") else { return XCTFail("not a snapshot") }
         XCTAssertFalse(agents.isEmpty)
         XCTAssertTrue(messages.values.allSatisfy { $0.isEmpty })
+    }
+
+    func testTheSnapshotCarriesUsageAndAnOlderOneDoesNot() throws {
+        let text = #"{"t":"snapshot","agents":[],"messages":{},"usage":[{"id":"claude","name":"Claude","leftPercent":81.4,"severity":"warning","spent24h":19.2,"pace":true,"limits":[],"checkedAt":"2026-12-03T07:58:00.000Z","error":null},{"id":"broken"}]}"#
+        guard case .snapshot(_, _, _, _, _, _, _, let usage) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
+        XCTAssertEqual(usage, [UsageMeter(id: "claude", name: "Claude", leftPercent: 81.4, severity: .warning, spent24h: 19.2, pace: true, checkedAt: "2026-12-03T07:58:00.000Z")])
+        guard case .snapshot(_, _, _, _, _, _, _, let old) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
+        XCTAssertNil(old)
+        guard case .snapshot(_, _, _, _, _, _, _, let broken) = try XCTUnwrap(ServerFrame.decode(#"{"t":"snapshot","agents":[],"messages":{},"usage":"soon"}"#)) else { return XCTFail("not a snapshot") }
+        XCTAssertNil(broken)
     }
 
     func testVoices() throws {
@@ -150,7 +160,7 @@ final class DecodingTests: XCTestCase {
 
     func testLenientFields() throws {
         let text = #"{"t":"snapshot","agents":[{"id":"a","status":"brand-new"},{"name":"no id"}],"messages":{"a":[{"id":2,"agentId":"a","role":"agent","kind":"poll","body":{"n":1.5,"ok":true,"list":[1,"x",null]},"createdAt":"2026-12-01T10:00:00Z"},{"broken":true}]}}"#
-        guard case .snapshot(let agents, let messages, _, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, let messages, _, _, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
         XCTAssertEqual(agents.count, 1)
         XCTAssertEqual(agents[0].status.rawValue, "brand-new")
         XCTAssertEqual(agents[0].name, "a")

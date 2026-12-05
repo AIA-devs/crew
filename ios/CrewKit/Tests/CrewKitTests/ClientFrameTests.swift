@@ -86,6 +86,12 @@ final class ClientFrameTests: XCTestCase {
         XCTAssertNil(ClientFrame.pong.clientId)
     }
 
+    func testUsageRefresh() {
+        XCTAssertEqual(ClientFrame.usageRefresh.encoded(), #"{"t":"usage.refresh"}"#)
+        XCTAssertNil(ClientFrame.usageRefresh.clientId)
+        XCTAssertEqual(ClientFrame.usageRefresh.with(clientId: "x"), .usageRefresh)
+    }
+
     func testClientIdsAreUnique() {
         let ids = Set((0..<200).map { _ in ClientID.make() })
         XCTAssertEqual(ids.count, 200)

@@ -34,6 +34,7 @@ import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
+import { type Fetcher, Usage } from "./usage.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
@@ -56,6 +57,7 @@ export type AppOverrides = {
   random?: () => number;
   push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
   prRunner?: Runner;
+  usageFetch?: Fetcher;
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
   git?: GitRun;
@@ -76,6 +78,7 @@ export type App = {
   supervisor: Supervisor;
   prompts: Prompts;
   pullRequests: PullRequests;
+  usage: Usage;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
@@ -343,6 +346,17 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     run: overrides.prRunner,
     now: () => clock().getTime(),
   });
+  const usage: Usage = new Usage({
+    enabled: cfg.usage,
+    pollMs: cfg.usagePollMs,
+    claudeCredentials: cfg.claudeCredentials,
+    elevenLabsKey: () => readElevenLabsKey(cfg.elevenLabsKeyFile),
+    samples: store,
+    onChange: () => broadcast({ t: "usage", meters: usage.meters() }),
+    log: (kind, detail) => store.addEvent(kind, null, detail),
+    fetch: overrides.usageFetch,
+    now: () => clock().getTime(),
+  });
   supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at) });
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
@@ -413,6 +427,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     answerSecret: (input) => prompts.answer(input),
     inbox: () => supervisor!.inbox(),
     refreshInbox: () => void pullRequests.refresh(),
+    usage: () => usage.meters(),
+    refreshUsage: () => void usage.refresh(),
     memory,
     archived: () => roster.archived(),
     newAgent: () => roster.newAgentInfo(),
@@ -481,6 +497,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     supervisor,
     prompts,
     pullRequests,
+    usage,
     watchdog,
     api,
     ws: wsServer,
@@ -509,6 +526,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       started = true;
       supervisor!.start();
       pullRequests.start();
+      usage.start();
       watchdog.start();
       schedules!.start();
       push!.start();
@@ -521,6 +539,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       if (pruner) clearInterval(pruner);
       supervisor!.stop();
       pullRequests.stop();
+      usage.stop();
       watchdog.stop();
       schedules!.stop();
       await transcripts.stop();

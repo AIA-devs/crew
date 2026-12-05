@@ -65,6 +65,9 @@ export type Config = {
   bgEffort: string;
   prQuery: string | null;
   prPollMs: number;
+  usage: boolean;
+  usagePollMs: number;
+  claudeCredentials: string;
   keepWarmMs: number;
   turnHoldMs: number;
   keepAliveEveryMs: number;
@@ -190,6 +193,13 @@ export function prQuery(value: string | undefined, fake: boolean): string | null
   return fake ? null : DEFAULT_PR_QUERY;
 }
 
+export function usageOn(value: string | undefined, fake: boolean): boolean {
+  const text = (value ?? "").trim().toLowerCase();
+  if (text === "off") return false;
+  if (text) return true;
+  return !fake;
+}
+
 function list(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")
@@ -210,6 +220,7 @@ export function fileRoots(value: string | undefined): string[] | null {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = configDir(env);
   const t3Home = absolute(env.T3_HOME || env.T3CODE_HOME || "~/.t3", process.cwd());
+  const claudeDir = absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd());
   return {
     configDir: config,
     ownerName: cleanOwnerName(env.CREW_OWNER_NAME),
@@ -222,7 +233,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
-    claudeTranscripts: join(absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd()), "projects"),
+    claudeTranscripts: join(claudeDir, "projects"),
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
     ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
@@ -242,6 +253,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",
     prQuery: prQuery(env.CREW_PR_QUERY, env.CREW_T3 === "fake"),
     prPollMs: Math.max(60_000, int(env.CREW_PR_POLL_MS, 300000)),
+    usage: usageOn(env.CREW_USAGE, env.CREW_T3 === "fake"),
+    usagePollMs: Math.max(60_000, int(env.CREW_USAGE_POLL_MS, 300000)),
+    claudeCredentials: join(claudeDir, ".credentials.json"),
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     turnHoldMs: int(env.CREW_TURN_HOLD_MS, 600000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),

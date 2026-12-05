@@ -4,7 +4,7 @@ import XCTest
 
 final class ProfileAgendaSleepTests: XCTestCase {
     func v17() throws -> (agents: [AgentView], messages: [String: [Message]], sleep: SleepState?) {
-        guard case .snapshot(let agents, let messages, _, let sleep, _, _, _) = try Fixture.frame("snapshot-v17.json") else {
+        guard case .snapshot(let agents, let messages, _, let sleep, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else {
             throw XCTSkip("snapshot-v17.json is not a snapshot")
         }
         return (agents, messages, sleep)
@@ -79,7 +79,7 @@ final class ProfileAgendaSleepTests: XCTestCase {
         XCTAssertNil(old.lastMessageAt)
         XCTAssertNil(old.deliveredUpTo)
         XCTAssertNil(old.readUpTo)
-        guard case .snapshot(_, _, _, let sleep, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, _, let sleep, _, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
         XCTAssertNil(sleep)
     }
 
@@ -198,7 +198,7 @@ final class AgentOrderTests: XCTestCase {
     }
 
     func testSnapshotFixtureIsAlreadyInListOrder() throws {
-        guard case .snapshot(let agents, _, _, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, _, _, _, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
         let expected = ["claude-workers", "rvn", "recapp", "heartbit", "yourproblemsuka"]
         XCTAssertEqual(agents.map(\.id), expected)
         XCTAssertEqual(AgentOrder.sorted(agents.reversed()).map(\.id), expected)

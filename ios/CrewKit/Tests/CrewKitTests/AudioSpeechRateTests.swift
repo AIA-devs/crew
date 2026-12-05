@@ -30,11 +30,11 @@ final class AudioSpeechRateTests: XCTestCase {
 
     func testTheSnapshotCarriesTheRate() throws {
         let text = #"{"t":"snapshot","agents":[],"messages":{},"speechRate":1.3}"#
-        guard case .snapshot(_, _, let rate, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, let rate, _, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(text)) else { return XCTFail("not a snapshot") }
         XCTAssertEqual(rate, 1.3)
-        guard case .snapshot(_, _, let missing, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(#"{"t":"snapshot","agents":[],"messages":{}}"#)) else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, let missing, _, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(#"{"t":"snapshot","agents":[],"messages":{}}"#)) else { return XCTFail("not a snapshot") }
         XCTAssertEqual(missing, 1)
-        guard case .snapshot(_, _, let high, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(#"{"t":"snapshot","agents":[],"messages":{},"speechRate":9}"#)) else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, let high, _, _, _, _, _) = try XCTUnwrap(ServerFrame.decode(#"{"t":"snapshot","agents":[],"messages":{},"speechRate":9}"#)) else { return XCTFail("not a snapshot") }
         XCTAssertEqual(high, 2)
     }
 

@@ -117,7 +117,7 @@ export function policyFromConfig(cfg: Config, agents: AgentConfig[]): FilePolicy
     roots,
     openFolders: [cfg.configDir, ...projects, join(cfg.t3Home, "worktrees"), join(cfg.t3Home, "userdata", "attachments")],
     closedFolders: [cfg.t3Home],
-    secretFiles: [cfg.elevenLabsKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token")],
+    secretFiles: [cfg.elevenLabsKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token"), cfg.claudeCredentials],
   });
 }
 
