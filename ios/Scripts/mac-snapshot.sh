@@ -805,6 +805,36 @@ screen_events() {
   quit_app
 }
 
+screen_reopen() {
+  local mode="$1" watch="$2" zoom_value="$3" agent="${agents[1]:-${agents[0]:-}}" tag
+  tag="re-$watch-$zoom_value"
+  quit_app
+  if [ "$watch" = off ]; then defaults write "$prefs" crew.debug.noHostWatch -bool true; else defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true; fi
+  if [ "$zoom_value" = unset ]; then defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true; else defaults write "$prefs" crew.mac.zoom -float "$zoom_value"; fi
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  maximised_frame
+  fit_launch "$mode" "$tag-launch"
+  note "$(run_tool closewindow "$(app_pid)")"
+  sleep 3
+  note "after closing: pid $(app_pid), windows $(run_tool windows | grep -c "^$process ")"
+  open -a "$app"
+  sleep 5
+  note "window after reopening: $(run_tool window "$process" | head -1)"
+  shot "41-screen-$tag-reopened-launch-$mode"
+  [ -n "$agent" ] && open_chat "$agent" chat 3
+  fit_check "$tag-reopened"
+  shot "41-screen-$tag-reopened-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-reopened.txt"
+  note "$(run_tool key w command)"
+  sleep 3
+  note "after command-w: pid $(app_pid), windows $(run_tool windows | grep -c "^$process ")"
+  [ -n "$agent" ] && open_chat "$agent" chat 5
+  note "window after the link: $(run_tool window "$process" | head -1)"
+  fit_check "$tag-link-reopened"
+  shot "41-screen-$tag-link-reopened-$mode"
+  quit_app
+}
+
 screen_diagnose() {
   local mode="$1" holder vid
   look "$mode"
@@ -820,10 +850,11 @@ screen_diagnose() {
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
-    screen_events "$mode" off "$vid"
-    screen_events "$mode" on "$vid"
+    screen_reopen "$mode" off unset
+    screen_reopen "$mode" off 1.5
+    screen_reopen "$mode" on unset
+    screen_reopen "$mode" on 1.5
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
-    screen_diag "$mode" x2
   fi
   kill "$holder" 2> /dev/null || true
   sleep 3

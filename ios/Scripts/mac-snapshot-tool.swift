@@ -577,6 +577,14 @@ case "hidpi":
     fflush(stdout)
     RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 
+case "closewindow":
+    guard arguments.count >= 2 else { fail("usage: closewindow <pid>") }
+    let app = application(pid(arguments[1]))
+    guard let window = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else { fail("no window") }
+    guard let button = attribute(window, kAXCloseButtonAttribute).map({ $0 as! AXUIElement }) else { fail("no close button") }
+    let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+    print("close: \(result == .success ? "ok" : "AX error \(result.rawValue)")")
+
 case "setmode":
     guard arguments.count >= 5, let id = UInt32(arguments[1]), let width = Int(arguments[2]), let height = Int(arguments[3]), let pixels = Int(arguments[4]) else { fail("usage: setmode <display id> <width> <height> <pixel width>") }
     let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
