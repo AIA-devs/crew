@@ -34,7 +34,7 @@ import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
-import { type Fetcher, Usage } from "./usage.ts";
+import { FAKE_CLAUDE_CREDENTIALS, fakeUsageFetch, type Fetcher, Usage } from "./usage.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
@@ -350,11 +350,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     enabled: cfg.usage,
     pollMs: cfg.usagePollMs,
     claudeCredentials: cfg.claudeCredentials,
-    elevenLabsKey: () => readElevenLabsKey(cfg.elevenLabsKeyFile),
+    elevenLabsKey: () => (cfg.usageFake ? "fake" : readElevenLabsKey(cfg.elevenLabsKeyFile)),
     samples: store,
     onChange: () => broadcast({ t: "usage", meters: usage.meters() }),
     log: (kind, detail) => store.addEvent(kind, null, detail),
-    fetch: overrides.usageFetch,
+    fetch: overrides.usageFetch ?? (cfg.usageFake ? fakeUsageFetch(() => clock().getTime()) : undefined),
+    readCredentials: cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined,
     now: () => clock().getTime(),
   });
   supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at) });

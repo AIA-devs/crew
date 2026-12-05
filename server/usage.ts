@@ -337,6 +337,33 @@ export type UsageDeps = {
 
 export const USAGE_METERS: readonly UsageMeterId[] = ["claude", "elevenlabs"];
 
+function fakeAnswer(body: unknown): Promise<Response> {
+  return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+}
+
+export function fakeUsageFetch(clock: () => number): Fetcher {
+  return (url) => fakeUsageAnswer(url, clock());
+}
+
+function fakeUsageAnswer(url: string, now: number): Promise<Response> {
+  if (url === CLAUDE_USAGE_URL) {
+    const resetsAt = new Date(now + 6 * DAY + 8 * HOUR).toISOString();
+    return fakeAnswer({
+      five_hour: null,
+      seven_day: { utilization: 19, utilization_precise: 18.6, resets_at: resetsAt },
+      limits: [{ kind: "weekly_all", group: "weekly", percent: 19, percent_precise: 18.6, severity: "normal", resets_at: resetsAt, scope: null, is_active: true }],
+    });
+  }
+  if (url === ELEVENLABS_SUBSCRIPTION_URL) {
+    return fakeAnswer({ character_count: 62061, character_limit: 131840, next_character_count_reset_unix: Math.round((now + 19 * DAY) / 1000), character_refresh_period: "monthly_period" });
+  }
+  const hour = Math.floor(now / HOUR) * HOUR;
+  return fakeAnswer({ time: [hour - 20 * HOUR, hour - 6 * HOUR, hour], usage: { All: [4200, 2100, 1600] } });
+}
+
+export const FAKE_CLAUDE_CREDENTIALS = JSON.stringify({ claudeAiOauth: { accessToken: "fake", expiresAt: null } });
+
+
 type Outcome = { ok: true; meter: UsageMeter } | { ok: false; error: string } | null;
 
 type MeterState = { meter: UsageMeter | null; running: Promise<void> | null; lastAt: number; lastError: string | null };

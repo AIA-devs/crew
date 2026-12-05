@@ -564,6 +564,31 @@ describe("usage: configuration", () => {
     assert.equal(loadConfig({ CLAUDE_CONFIG_DIR: "/srv/claude" }).claudeCredentials, "/srv/claude/.credentials.json");
     assert.equal(loadConfig({ CLAUDE_CONFIG_DIR: "/srv/claude" }).claudeTranscripts, "/srv/claude/projects");
   });
+
+  test("CREW_USAGE=fake turns it on with sample meters and no network, also with CREW_T3=fake", async (t) => {
+    assert.deepEqual(
+      [{}, { CREW_USAGE: "on" }, { CREW_USAGE: " Fake " }, { CREW_T3: "fake", CREW_USAGE: "fake" }].map((env) => [loadConfig(env).usage, loadConfig(env).usageFake]),
+      [[true, false], [true, false], [true, true], [true, true]],
+    );
+    const fetched: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      fetched.push(String(url));
+      throw new Error("no network in tests");
+    });
+    const app = makeApp({ env: { CREW_USAGE: "fake" } });
+    try {
+      await app.usage.check();
+      const meters = app.usage.meters();
+      assert.deepEqual(meters.map((meter) => [meter.id, meter.leftPercent, meter.error]), [["claude", 81.4, null], ["elevenlabs", 52.9, null]]);
+      assert.equal(meters[0]!.spent24h, 18.6);
+      assert.ok(meters[0]!.spentSince);
+      assert.equal(meters[1]!.detail, "62,061 of 131,840 credits used");
+      assert.ok(meters[1]!.spent24h! > 0);
+      assert.deepEqual(fetched, []);
+    } finally {
+      await app.cleanup();
+    }
+  });
 });
 
 type Frame = { t: string; meters?: UsageMeter[]; usage?: UsageMeter[] };

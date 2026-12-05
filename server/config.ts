@@ -66,6 +66,7 @@ export type Config = {
   prQuery: string | null;
   prPollMs: number;
   usage: boolean;
+  usageFake: boolean;
   usagePollMs: number;
   claudeCredentials: string;
   keepWarmMs: number;
@@ -254,6 +255,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     prQuery: prQuery(env.CREW_PR_QUERY, env.CREW_T3 === "fake"),
     prPollMs: Math.max(60_000, int(env.CREW_PR_POLL_MS, 300000)),
     usage: usageOn(env.CREW_USAGE, env.CREW_T3 === "fake"),
+    usageFake: (env.CREW_USAGE ?? "").trim().toLowerCase() === "fake",
     usagePollMs: Math.max(60_000, int(env.CREW_USAGE_POLL_MS, 300000)),
     claudeCredentials: join(claudeDir, ".credentials.json"),
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
