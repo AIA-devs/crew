@@ -616,7 +616,17 @@ zoom() {
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
 }
 
-verdict() { note "check $1: $2"; }
+reply_failed=""
+
+verdict() {
+  note "check $1: $2"
+  case "$1" in
+    double-click-*|single-click-no-reply-*|reply-*|escape-drops-reply-*)
+      [[ "$2" == FAIL* ]] && reply_failed+=" $1"
+      ;;
+  esac
+  return 0
+}
 
 seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
 
@@ -841,6 +851,7 @@ replies() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx focused copied original quoted typed mine
   [ -n "$agent" ] || return 0
   look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
   info="$(run_tool window "$process" | head -1)"
@@ -850,7 +861,7 @@ replies() {
   wh="${ww#*x}"
   ww="${ww%x*}"
   if ! [ "$wh" -eq "$wh" ] 2>/dev/null; then
-    verdict "double-click-text-replies-$mode" "not checkable: no window ($info)"
+    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no window $info)"
     quit_app
     return 0
   fi
@@ -863,7 +874,7 @@ replies() {
   read -r rx _ rw _ <<< "$row"
   read -r x y width height <<< "$at"
   if ! [ "$width" -eq "$width" ] 2>/dev/null || ! [ "$rw" -eq "$rw" ] 2>/dev/null; then
-    verdict "double-click-text-replies-$mode" "not checkable: no report text ($at)"
+    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no report text, $at)"
     quit_app
     return 0
   fi
@@ -1616,3 +1627,7 @@ look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
 ls -1 "$out" | tee -a "$notes"
+if [ -n "$reply_failed" ]; then
+  note "reply checks failed:$reply_failed"
+  exit 1
+fi
