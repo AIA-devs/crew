@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (36) - 2026-12-05
+## 0.1.0 (37) - 2026-12-05
 
 ### Web and iPhone
 
@@ -26,7 +26,7 @@ How to keep it:
 
 ### Mac
 
-- Folders open as a tree in the file pane beside the chat, as on the iPhone; the folder button in the sidebar and View → Files (⇧⌘E) open the Workspace. TestFlight shows it as Mac build 0.1.0 (37).
+- Folders open as a tree in the file pane beside the chat, as on the iPhone; the folder button in the sidebar and View → Files (⇧⌘E) open the Workspace. TestFlight shows it as Mac build 0.1.0 (36).
 
 ### Server and agents
 
