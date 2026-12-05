@@ -14,6 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- A link to a folder on the server opens it as a file tree: open folders in place, tap a file to view it, go up through the path bar to "Workspace", the agents' projects, worktrees, agent memory and temp files, never beyond them. The agent page has a Files button for the agent's project, and a file's menu has Show in Folder. Also on the Mac, in the file pane, with a folder button in the sidebar and View → Files (⇧⌘E).
+
+### Server and agents
+
+- Folders in the apps are limited to a workspace: every agent's project folder, `~/projects`, T3 worktrees, `~/crew/agents` and the temp folder (`CREW_WORKSPACE` changes it); keys, settings and hidden files are never listed.
+
 ## 0.1.0 (32) - 2026-12-05
 
 ### Mac
