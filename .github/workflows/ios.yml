@@ -13,13 +13,17 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (zoom, overview, chats, question, select, attach, sends, switches, call, keys, files, folders, voice, sheets, agents); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (zoom, overview, chats, question, select, reply, attach, sends, switches, call, keys, files, folders, voice, sheets, agents); empty runs all
         type: string
         default: ""
       send_rounds:
         description: Rounds of the sends step (a pasted file, a pasted image and a plain message each, per launch); empty means 6
         type: string
         default: ""
+      iphone_ui:
+        description: Run the iPhone UI tests (reply by double tap and swipe) in a simulator against a fake server
+        type: boolean
+        default: false
       perf:
         description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
         type: boolean
@@ -148,6 +152,83 @@ jobs:
         with:
           name: mac-snapshot
           path: ${{ env.SNAPSHOT_DIR }}
+          if-no-files-found: warn
+
+  iphone-ui:
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CREW_PORT: "4831"
+      UI_DIR: iphone-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the server dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+      - name: Start the fake server and seed it
+        run: |
+          mkdir -p "$UI_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config"
+          CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" \
+            CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
+            nohup node --no-warnings server/main.ts > "$UI_DIR/server.log" 2>&1 &
+          nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
+            --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+      - name: Boot an iPhone simulator
+        run: |
+          pick=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-")) | (.key | capture("iOS-(?<v>[0-9-]+)").v | split("-") | map(tonumber)) as $os | .value[] | select(.name | test("^iPhone")) | select(.name | test("SE") | not) | {os: $os, name, udid}] | sort_by(.os, .name) | last | "\(.udid) iOS \(.os | map(tostring) | join(".")) \(.name)"')
+          echo "simulator: $pick" | tee "$UI_DIR/simulator.txt"
+          udid="${pick%% *}"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$udid" > "$UI_DIR/sim-boot.log" 2>&1 &
+      - name: Build the app and its UI tests for the simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project ios/Crew.xcodeproj \
+            -scheme CrewUITests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath build-ui \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            | tee "$UI_DIR/build.log" | grep -E "error:|BUILD|TEST BUILD" || true
+          grep -qE "TEST BUILD SUCCEEDED|BUILD SUCCEEDED" "$UI_DIR/build.log"
+      - name: Wait for the seed
+        run: |
+          for _ in $(seq 1 180); do
+            if [ -s "$UI_DIR/seed.json" ]; then cat "$UI_DIR/seed.json"; exit 0; fi
+            if ! pgrep -f seed-snapshot.mjs > /dev/null; then break; fi
+            sleep 1
+          done
+          cat "$UI_DIR/seed.log"
+          exit 1
+      - name: Reply gestures in the simulator
+        run: |
+          xcrun simctl bootstatus "$SIM_UDID" -b > /dev/null 2>&1 || true
+          TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
+            -project ios/Crew.xcodeproj \
+            -scheme CrewUITests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath build-ui \
+            -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
+            | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
+          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
+      - name: Export the screenshots
+        if: ${{ always() }}
+        run: |
+          xcrun xcresulttool export attachments --path "$UI_DIR/ui-tests.xcresult" --output-path "$UI_DIR/shots" > /dev/null 2>&1 || true
+          ls "$UI_DIR/shots" 2>/dev/null || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: iphone-ui
+          path: ${{ env.UI_DIR }}
           if-no-files-found: warn
 
   perf:

@@ -10,6 +10,7 @@ struct MacComposerField: UIViewRepresentable {
     @Binding var text: String
     let focusToken: Int?
     var active: Bool = true
+    var replying: Bool = false
     let onReturn: () -> Void
     let onEscape: () -> Bool
     let onPasteAttachments: () -> Void
@@ -82,6 +83,7 @@ struct MacComposerField: UIViewRepresentable {
         view.tintColor = UIColor(Palette.accent)
         view.onReturn = onReturn
         view.onEscape = onEscape
+        view.replying = replying
         view.onPasteAttachments = onPasteAttachments
     }
 
@@ -109,6 +111,7 @@ struct MacComposerField: UIViewRepresentable {
 final class MacComposerTextView: UITextView {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Bool)?
+    var replying: Bool = false
     var onPasteAttachments: (() -> Void)?
     var autofocus: Bool = true
     private var consumed: Set<UIKeyboardHIDUsage> = []
@@ -158,7 +161,10 @@ final class MacComposerTextView: UITextView {
         let send: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnPressed))
         let shift: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLinePressed))
         let option: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(newLinePressed))
-        let commands: [UIKeyCommand] = [send, shift, option]
+        var commands: [UIKeyCommand] = [send, shift, option]
+        if replying {
+            commands.append(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed)))
+        }
         for command in commands {
             command.wantsPriorityOverSystemBehavior = true
         }
@@ -171,6 +177,10 @@ final class MacComposerTextView: UITextView {
             return
         }
         onReturn?()
+    }
+
+    @objc private func escapePressed() {
+        _ = onEscape?()
     }
 
     @objc private func newLinePressed() {

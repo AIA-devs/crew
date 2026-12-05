@@ -99,6 +99,15 @@ final class ReplyTests: XCTestCase {
         XCTAssertNil(targets.reply(for: "rvn"))
         XCTAssertEqual(targets.reply(for: "heartbit")?.id, 50)
 
+        let asked: Int? = targets.request(for: "heartbit")
+        let before: ReplyTargets = targets
+        targets.set(Message(id: 50, agentId: "heartbit", role: .andrei, kind: .text, body: ["text": "мой"], createdAt: ""))
+        XCTAssertEqual(targets.reply(for: "heartbit")?.id, 50)
+        XCTAssertNotEqual(targets.request(for: "heartbit"), asked)
+        XCTAssertNotEqual(targets, before)
+        XCTAssertEqual(targets.request(for: "rvn"), 1)
+        XCTAssertNil(targets.request(for: "recapp"))
+
         var drafts = ComposerDrafts()
         drafts.set("черновик", for: "rvn")
         drafts.set("другой", for: "heartbit")

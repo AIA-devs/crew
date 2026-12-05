@@ -616,7 +616,17 @@ zoom() {
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
 }
 
-verdict() { note "check $1: $2"; }
+reply_failed=""
+
+verdict() {
+  note "check $1: $2"
+  case "$1" in
+    double-click-*|single-click-no-reply-*|reply-*|escape-drops-reply-*)
+      [[ "$2" == FAIL* ]] && reply_failed+=" $1"
+      ;;
+  esac
+  return 0
+}
 
 seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
 
@@ -695,7 +705,7 @@ folders() {
 }
 
 select_text() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step copied menu word moved
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step copied menu moved
   [ -n "$agent" ] || return 0
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
@@ -761,15 +771,10 @@ select_text() {
       note "$(run_tool key escape)"
       sleep 0.8
     fi
-    printf '' | pbcopy
     note "$(run_tool clicks "$((x0 + 30))" "$y0" 2)"
-    sleep 0.6
-    shot "$tag-select-word-$mode"
-    note "$(run_tool key c command)"
-    sleep 0.6
-    word="$(pbpaste)"
-    note "copied after a double click: [$(printf '%s' "$word" | head -c 400 | tr '\n' '|')]"
-    if [ -n "$word" ] && [[ "$word" != *" "* ]]; then verdict double-click-selects-word pass; else verdict double-click-selects-word FAIL; fi
+    sleep 1
+    shot "$tag-select-double-click-$mode"
+    if reply_shown; then verdict double-click-replies pass; else verdict double-click-replies FAIL; fi
     note "$(run_tool key escape)"
     note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -80)"
     sleep 1
@@ -792,6 +797,147 @@ select_text() {
   else
     verdict file-link-opens-pane FAIL
   fi
+  quit_app
+}
+
+labelled() {
+  local needle="$1" pick="${2:-min}" tree found
+  tree="$(mktemp)"
+  for _ in 1 2 3; do
+    run_tool tree "$(app_pid)" > "$tree"
+    if found="$(awk -v needle="$needle" -v pick="$pick" '
+      {
+        i = index($0, "] ")
+        if (i == 0) next
+        if (index(substr($0, i + 2), needle) != 1) next
+        if (!match($0, /\[-?[0-9]+,-?[0-9]+ [0-9]+x[0-9]+\]/)) next
+        split(substr($0, RSTART + 1, RLENGTH - 2), box, /[ ,x]/)
+        w = box[3] + 0
+        if (best == "" || (pick == "min" && w < bw) || (pick == "max" && w > bw)) { best = box[1] " " box[2] " " box[3] " " box[4]; bw = w }
+      }
+      END { if (best == "") exit 2; print best }' "$tree")"; then
+      rm -f "$tree"
+      echo "$found"
+      return 0
+    fi
+    sleep 1
+  done
+  mv "$tree" "$out/ui-tree-not-found-$(date +%H%M%S).txt"
+  echo "not found: $needle"
+  return 1
+}
+
+reply_shown() {
+  local found
+  found="$(run_tool frame "$(app_pid)" "=Cancel reply")"
+  [ -n "$found" ] && [[ "$found" != "not found"* ]]
+}
+
+reply_sent() {
+  local agent="$1" text="$2" row=""
+  for _ in $(seq 1 20); do
+    row="$(db "SELECT json_extract(body_json, '\$.replyTo.id') FROM messages WHERE agent_id = ? AND role = 'andrei' AND json_extract(body_json, '\$.text') = ? ORDER BY id DESC LIMIT 1" "$agent" "$text")"
+    if [ -n "$row" ] && [ "$row" != none ] && [ "$row" != null ]; then
+      echo "$row"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "${row:-none}"
+  return 1
+}
+
+replies() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx focused copied original quoted typed mine
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if ! [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no window $info)"
+    quit_app
+    return 0
+  fi
+  note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+  sleep 1
+  shot "$tag-reply-chat-$mode"
+  row="$(labelled "Собрал Mac-версию" max)"
+  at="$(labelled "Собрал Mac-версию" min)"
+  note "report row: $row, text: $at"
+  read -r rx _ rw _ <<< "$row"
+  read -r x y width height <<< "$at"
+  if ! [ "$width" -eq "$width" ] 2>/dev/null || ! [ "$rw" -eq "$rw" ] 2>/dev/null; then
+    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no report text, $at)"
+    quit_app
+    return 0
+  fi
+  x0=$((x + 40))
+  y0=$((y + 14))
+  bx=$((rx + rw * 4 / 5))
+  note "$(run_tool clicks "$x0" "$y0" 1)"
+  sleep 1.2
+  if reply_shown; then verdict "single-click-no-reply-$mode" FAIL; note "$(run_tool key escape)"; sleep 0.6; else verdict "single-click-no-reply-$mode" pass; fi
+  printf '' | pbcopy
+  note "$(run_tool clicks "$x0" "$y0" 2)"
+  sleep 1.2
+  shot "$tag-reply-text-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-reply-text.txt"
+  if reply_shown; then verdict "double-click-text-replies-$mode" pass; else verdict "double-click-text-replies-$mode" FAIL; fi
+  focused="$(run_tool focused "$(app_pid)")"
+  note "focused after the double click: $focused"
+  if [[ "$focused" == AXText*Message* ]]; then verdict "reply-focuses-composer-$mode" pass; else verdict "reply-focuses-composer-$mode" "FAIL ($focused)"; fi
+  note "$(run_tool key c command)"
+  sleep 0.6
+  copied="$(pbpaste)"
+  if [ -z "$copied" ]; then verdict "double-click-leaves-no-selection-$mode" pass; else verdict "double-click-leaves-no-selection-$mode" "FAIL (copied [$(printf '%s' "$copied" | head -c 200 | tr '\n' '|')])"; fi
+  note "$(run_tool key escape)"
+  sleep 0.8
+  if reply_shown; then
+    verdict "escape-drops-reply-$mode" FAIL
+    press "=Cancel reply" || true
+    sleep 0.8
+  else
+    verdict "escape-drops-reply-$mode" pass
+  fi
+  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), window $wx..$((wx + ww)))"
+  note "$(run_tool clicks "$bx" "$y0" 2)"
+  sleep 1.2
+  shot "$tag-reply-beside-$mode"
+  if reply_shown; then verdict "double-click-beside-replies-$mode" pass; else verdict "double-click-beside-replies-$mode" FAIL; fi
+  original="$(db "SELECT id FROM messages WHERE agent_id = ? AND role = 'agent' AND body_json LIKE ? ORDER BY id LIMIT 1" "$agent" "%Собрал Mac-версию%")"
+  typed="Reply by double click $mode"
+  focused="$(run_tool focused "$(app_pid)")"
+  [[ "$focused" == AXText*Message* ]] || note "composer: $(run_tool click "$(app_pid)" "Message")"
+  note "$(run_tool type "$typed")"
+  sleep 0.5
+  note "$(run_tool key return)"
+  quoted="$(reply_sent "$agent" "$typed")"
+  note "sent reply quotes $quoted, the report is $original"
+  if [ -n "$original" ] && [ "$original" != none ] && [ "$quoted" = "$original" ]; then verdict "reply-sends-quote-$mode" pass; else verdict "reply-sends-quote-$mode" FAIL; fi
+  sleep 2
+  shot "$tag-reply-sent-$mode"
+  at="$(labelled "$typed" max)"
+  note "own message row: $at"
+  read -r x y width height <<< "$at"
+  if [ "$width" -eq "$width" ] 2>/dev/null; then
+    note "$(run_tool clicks "$((x + width - 120))" "$((y + height - 16))" 2)"
+    sleep 1.2
+    shot "$tag-reply-own-$mode"
+    mine="$(run_tool frame "$(app_pid)" "Reply to yourself")"
+    note "own reply bar: $mine"
+    if [ -n "$mine" ] && [[ "$mine" != "not found"* ]]; then verdict "double-click-own-message-replies-$mode" pass; else verdict "double-click-own-message-replies-$mode" FAIL; fi
+    note "$(run_tool key escape)"
+  else
+    verdict "double-click-own-message-replies-$mode" "not checkable: no own message ($at)"
+  fi
+  note "other windows: $(others)"
   quit_app
 }
 
@@ -1427,6 +1573,10 @@ if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
 fi
+if want reply; then
+  replies light 39-default "$width" "$height"
+  replies dark 40-wide 1470 920
+fi
 if want attach; then
   attach light 24-default "$width" "$height"
   attach dark 28-wide 1470 920
@@ -1477,3 +1627,7 @@ look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
 ls -1 "$out" | tee -a "$notes"
+if [ -n "$reply_failed" ]; then
+  note "reply checks failed:$reply_failed"
+  exit 1
+fi

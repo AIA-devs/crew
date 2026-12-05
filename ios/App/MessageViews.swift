@@ -483,11 +483,7 @@ struct TranscriptToggle: ViewModifier {
         if let action {
             content
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    if enabled {
-                        action()
-                    }
-                }
+                .gesture(TapGesture().onEnded { action() }, including: enabled ? .all : .subviews)
         } else {
             content
         }
@@ -579,6 +575,10 @@ struct ChatTextBubble: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .modifier(DoubleTapToReply(enabled: replyable) {
+            model.setReply(message)
+            CrewTextView.dropSelection()
+        })
         .modifier(SwipeToReply(enabled: replyable) {
             model.setReply(message)
         })
@@ -917,6 +917,62 @@ struct SwipeReplyPan: UIGestureRecognizerRepresentable {
             onEnd(0)
         default:
             break
+        }
+    }
+}
+
+struct DoubleTapToReply: ViewModifier {
+    let enabled: Bool
+    let onReply: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.gesture(DoubleTapReplyGesture(enabled: enabled, onReply: onReply))
+        } else {
+            content.simultaneousGesture(TapGesture(count: 2).onEnded { onReply() }, including: enabled ? .all : .subviews)
+        }
+    }
+}
+
+final class DoubleTapReplyRecognizer: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let text = touch.view as? CrewTextView else { return true }
+        return !text.hasLink(at: touch.location(in: text))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if otherGestureRecognizer.view is UIScrollView { return true }
+        var view: UIView? = otherGestureRecognizer.view
+        while let current = view {
+            if current is UITextView || current is CrewTextHost { return true }
+            view = current.superview
+        }
+        return false
+    }
+}
+
+@available(iOS 18.0, *)
+struct DoubleTapReplyGesture: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let onReply: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> DoubleTapReplyRecognizer {
+        let recognizer: DoubleTapReplyRecognizer = DoubleTapReplyRecognizer()
+        recognizer.numberOfTapsRequired = 2
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.delegate = recognizer
+        recognizer.isEnabled = enabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: DoubleTapReplyRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: DoubleTapReplyRecognizer, context: Context) {
+        if recognizer.state == .ended {
+            onReply()
         }
     }
 }

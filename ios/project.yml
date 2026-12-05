@@ -108,6 +108,27 @@ targets:
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+  CrewUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Crew
+    settings:
+      base:
+        PRODUCT_NAME: CrewUITests
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREW_BUNDLE_ID).uitests
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: KMW2MBWU83
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Crew
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
 schemes:
   Crew:
     build:
@@ -117,3 +138,12 @@ schemes:
       config: Debug
     archive:
       config: Release
+  CrewUITests:
+    build:
+      targets:
+        Crew: all
+        CrewUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - CrewUITests

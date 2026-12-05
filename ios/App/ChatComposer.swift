@@ -114,7 +114,7 @@ struct ChatComposer: View {
         .onChange(of: text) { _, newValue in
             model.setDraft(newValue, for: agentId)
         }
-        .onChange(of: reply?.id) { _, newValue in
+        .onChange(of: model.replyTargets.request(for: agentId)) { _, newValue in
             if newValue != nil {
                 focused = true
             }
@@ -201,7 +201,7 @@ struct ChatComposer: View {
     @ViewBuilder
     private func messageField(reply: ReplyRef?) -> some View {
         #if targetEnvironment(macCatalyst)
-        MacComposerField(text: $text, focusToken: reply?.id, active: active, onReturn: {
+        MacComposerField(text: $text, focusToken: model.replyTargets.request(for: agentId), active: active, replying: reply != nil, onReturn: {
             if hasText || !model.uploads.list(for: agentId).isEmpty {
                 send()
             }

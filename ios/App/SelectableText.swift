@@ -395,6 +395,26 @@ final class CrewTextView: UITextView {
         return became
     }
 
+    static func dropSelection() {
+        guard let view = active else { return }
+        view.selectedRange = NSRange(location: 0, length: 0)
+        DispatchQueue.main.async { [weak view] in
+            guard let view, view.selectedRange.length > 0 else { return }
+            view.selectedRange = NSRange(location: 0, length: 0)
+        }
+    }
+
+    func hasLink(at point: CGPoint) -> Bool {
+        let spot: CGPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let glyph: Int = layoutManager.glyphIndex(for: spot, in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs else { return false }
+        let box: CGRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard box.contains(spot) else { return false }
+        let index: Int = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < textStorage.length else { return false }
+        return textStorage.attribute(.link, at: index, effectiveRange: nil) != nil
+    }
+
     static func selection(owner: String) -> String? {
         guard let view = active, view.owner == owner, view.selectedRange.length > 0 else { return nil }
         let whole: NSString = view.attributedText.string as NSString
