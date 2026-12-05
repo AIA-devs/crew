@@ -172,6 +172,51 @@ func find(_ app: AXUIElement, _ needle: String, role: String? = nil) -> AXUIElem
     return found
 }
 
+func classMethod(_ name: String, _ selectorName: String) -> AnyObject? {
+    guard let cls: AnyClass = NSClassFromString(name) else { return nil }
+    let selector = NSSelectorFromString(selectorName)
+    guard let method = class_getClassMethod(cls, selector) else { return nil }
+    typealias Call = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
+    return unsafeBitCast(method_getImplementation(method), to: Call.self)(cls, selector).takeUnretainedValue()
+}
+
+func instanceCall(_ target: AnyObject, _ selectorName: String, _ argument: AnyObject) -> AnyObject? {
+    let selector = NSSelectorFromString(selectorName)
+    guard let method = class_getInstanceMethod(object_getClass(target), selector) else { return nil }
+    typealias Call = @convention(c) (AnyObject, Selector, AnyObject) -> Unmanaged<AnyObject>?
+    return unsafeBitCast(method_getImplementation(method), to: Call.self)(target, selector, argument)?.takeUnretainedValue()
+}
+
+var keptDisplay: AnyObject?
+
+func virtualDisplay(width: Int, height: Int) -> CGDirectDisplayID? {
+    guard let descriptor = classMethod("CGVirtualDisplayDescriptor", "new") as? NSObject,
+          let settings = classMethod("CGVirtualDisplaySettings", "new") as? NSObject,
+          let modeShell = classMethod("CGVirtualDisplayMode", "alloc"),
+          let displayShell = classMethod("CGVirtualDisplay", "alloc") else { return nil }
+    descriptor.setValue(DispatchQueue.global(), forKey: "queue")
+    descriptor.setValue("Crew HiDPI", forKey: "name")
+    descriptor.setValue(NSNumber(value: UInt32(width * 2)), forKey: "maxPixelsWide")
+    descriptor.setValue(NSNumber(value: UInt32(height * 2)), forKey: "maxPixelsHigh")
+    descriptor.setValue(NSValue(size: NSSize(width: 300, height: 195)), forKey: "sizeInMillimeters")
+    descriptor.setValue(NSNumber(value: UInt32(0xC4E1)), forKey: "productID")
+    descriptor.setValue(NSNumber(value: UInt32(0x1A2B)), forKey: "vendorID")
+    descriptor.setValue(NSNumber(value: UInt32(1)), forKey: "serialNum")
+    guard let display = instanceCall(displayShell, "initWithDescriptor:", descriptor) as? NSObject else { return nil }
+    let selector = NSSelectorFromString("initWithWidth:height:refreshRate:")
+    guard let method = class_getInstanceMethod(object_getClass(modeShell), selector) else { return nil }
+    typealias ModeInit = @convention(c) (AnyObject, Selector, UInt32, UInt32, Double) -> Unmanaged<AnyObject>
+    let mode = unsafeBitCast(method_getImplementation(method), to: ModeInit.self)(modeShell, selector, UInt32(width), UInt32(height), 60).takeUnretainedValue()
+    settings.setValue(NSNumber(value: UInt32(1)), forKey: "hiDPI")
+    settings.setValue([mode], forKey: "modes")
+    let apply = NSSelectorFromString("applySettings:")
+    guard let applyMethod = class_getInstanceMethod(object_getClass(display), apply) else { return nil }
+    typealias Apply = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+    guard unsafeBitCast(method_getImplementation(applyMethod), to: Apply.self)(display, apply, settings) else { return nil }
+    keptDisplay = display
+    return (display.value(forKey: "displayID") as? NSNumber)?.uint32Value
+}
+
 func pid(_ text: String) -> pid_t {
     guard let value = Int32(text) else { fail("bad pid \(text)") }
     return value
@@ -499,6 +544,46 @@ case "screen":
     let visible = screen.visibleFrame
     print("frame \(Int(full.minX)) \(Int(full.minY)) \(Int(full.width)) \(Int(full.height))")
     print("visible \(Int(visible.minX)) \(Int(visible.minY)) \(Int(visible.width)) \(Int(visible.height))")
+    print("scale \(screen.backingScaleFactor) screens \(NSScreen.screens.count)")
+
+case "hidpi":
+    guard arguments.count >= 4, let width = Int(arguments[1]), let height = Int(arguments[2]), let seconds = Double(arguments[3]) else { fail("usage: hidpi <width> <height> <seconds>: a virtual 2x display of that size in points, made the main display, kept while this runs") }
+    let physical = CGMainDisplayID()
+    guard let id = virtualDisplay(width: width, height: height) else { fail("no virtual display") }
+    var found = false
+    for _ in 0..<50 {
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &count)
+        var list = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetOnlineDisplayList(count, &list, &count)
+        if list.contains(id) { found = true; break }
+        usleep(100_000)
+    }
+    guard found else { fail("virtual display \(id) never came online") }
+    let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+    let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+    print("modes " + modes.map { "\($0.width)x\($0.height)@\($0.pixelWidth)x\($0.pixelHeight)" }.joined(separator: " "))
+    var config: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&config)
+    if let best = modes.filter({ $0.width == width && $0.height == height && $0.pixelWidth == width * 2 }).first {
+        CGConfigureDisplayWithDisplayMode(config, id, best, nil)
+    }
+    CGConfigureDisplayOrigin(config, id, 0, 0)
+    CGConfigureDisplayOrigin(config, physical, Int32(width), 0)
+    let result = CGCompleteDisplayConfiguration(config, .forSession)
+    if let current = CGDisplayCopyDisplayMode(id) {
+        print("ready \(id) main \(CGMainDisplayID() == id) \(current.width)x\(current.height) pixels \(current.pixelWidth)x\(current.pixelHeight) config \(result == .success ? "ok" : "error \(result.rawValue)")")
+    }
+    fflush(stdout)
+    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+
+case "setattr":
+    guard arguments.count >= 4 else { fail("usage: setattr <pid> <AXMinimized|AXFullScreen> <true|false>") }
+    let app = application(pid(arguments[1]))
+    guard let window = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else { fail("no window") }
+    let flag: CFBoolean = arguments[3] == "true" ? kCFBooleanTrue! : kCFBooleanFalse!
+    let result = AXUIElementSetAttributeValue(window, arguments[2] as CFString, flag)
+    print("set \(arguments[2]) \(arguments[3]): \(result == .success ? "ok" : "AX error \(result.rawValue)")")
 
 case "fit":
     guard arguments.count >= 2 else { fail("usage: fit <pid> [label prefix]...: the window and those elements against the screen's visible frame") }

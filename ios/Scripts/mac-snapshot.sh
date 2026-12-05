@@ -692,6 +692,111 @@ screen_fit() {
   sleep 3
 }
 
+maximised_frame() {
+  local vx vy vw vh
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $vy $vw $vh $vx $vy $vw $vh "
+}
+
+fill_window() {
+  local vx vy vw vh fh
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  read -r _ _ _ _ fh <<< "$(run_tool screen | grep '^frame')"
+  note "arrange to the visible frame: $(run_tool arrange "$(app_pid)" "$vx" "$((fh - vy - vh))" "$vw" "$vh")"
+}
+
+screen_diag() {
+  local mode="$1" prefix="$2" agent="${agents[1]:-${agents[0]:-}}"
+  note "screen ($prefix): $(run_tool screen | tr '\n' ';')"
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  maximised_frame
+  fit_launch "$mode" "$prefix-max-unset"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$prefix-max-unset.txt"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  fit_launch "$mode" "$prefix-relaunched-unset"
+  quit_app
+  defaults write "$prefs" crew.mac.zoom -float 1.5
+  maximised_frame
+  fit_launch "$mode" "$prefix-max-1.5"
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  quit_app
+  defaults delete "$prefs" crew.mac.windowSized > /dev/null 2>&1 || true
+  defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+  fit_launch "$mode" "$prefix-fresh-unset"
+  quit_app
+  maximised_frame
+  launch "$mode-screen-$prefix-early" || return 1
+  sleep 0.6
+  note "early arrange: $(run_tool arrange "$(app_pid)" 100 100 1000 600)"
+  sleep 0.6
+  fill_window
+  wait_connected || true
+  sleep 4
+  [ -n "$agent" ] && open_chat "$agent" chat 3
+  fit_check "$prefix-early-resize"
+  shot "41-screen-$prefix-early-resize-$mode"
+  open -a Finder
+  sleep 2
+  note "inactive arrange: $(run_tool arrange "$(app_pid)" 100 100 1000 600)"
+  sleep 1
+  fill_window
+  sleep 2
+  open -a "$app"
+  sleep 3
+  fit_check "$prefix-inactive-resize"
+  shot "41-screen-$prefix-inactive-resize-$mode"
+  note "$(run_tool setattr "$(app_pid)" AXMinimized true)"
+  sleep 3
+  note "$(run_tool setattr "$(app_pid)" AXMinimized false)"
+  sleep 3
+  fit_check "$prefix-unminimised"
+  shot "41-screen-$prefix-unminimised-$mode"
+  note "$(run_tool setattr "$(app_pid)" AXFullScreen true)"
+  sleep 5
+  fit_check "$prefix-full-screen"
+  shot "41-screen-$prefix-full-screen-$mode"
+  note "quit in full screen: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  launch "$mode-screen-$prefix-full-again" || return 1
+  wait_connected || true
+  sleep 6
+  note "window after the full-screen relaunch: $(run_tool window "$process" | head -1)"
+  fit_check "$prefix-full-screen-relaunched"
+  shot "41-screen-$prefix-full-screen-relaunched-$mode"
+  note "$(run_tool setattr "$(app_pid)" AXFullScreen false)"
+  sleep 5
+  fit_check "$prefix-full-screen-left"
+  shot "41-screen-$prefix-full-screen-left-$mode"
+  quit_app
+}
+
+screen_diagnose() {
+  local mode="$1" holder
+  look "$mode"
+  quit_app
+  defaults write "$prefs" crew.debug.windowTrace -bool true
+  note "display 1x: $(run_tool display 1600 900 | tail -1)"
+  sleep 3
+  screen_diag "$mode" x1
+  "$tool" hidpi 1470 956 900 > "$out/hidpi.txt" 2>&1 &
+  holder=$!
+  sleep 8
+  note "hidpi: $(tr '\n' ';' < "$out/hidpi.txt")"
+  note "windows: $(run_tool windows | tr '\n' ';')"
+  if grep -q '^ready' "$out/hidpi.txt"; then
+    screencapture -x "$out/41-screen-hidpi-empty.png"
+    screen_diag "$mode" x2
+  fi
+  kill "$holder" 2> /dev/null || true
+  sleep 3
+  defaults delete "$prefs" crew.debug.windowTrace > /dev/null 2>&1 || true
+  defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+  note "display after the screen step: $(run_tool display 1920 1200 | tail -1)"
+  sleep 3
+}
+
 reply_failed=""
 
 verdict() {
@@ -1630,7 +1735,7 @@ defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
 if want screen; then
-  screen_fit light
+  screen_diagnose light
 fi
 if want zoom; then
   zoom dark 33-wide 1470 920
