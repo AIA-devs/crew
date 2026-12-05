@@ -45,22 +45,13 @@ struct MacComposerField: UIViewRepresentable {
         if focusToken != context.coordinator.focusToken {
             context.coordinator.focusToken = focusToken
             if focusToken != nil {
-                DispatchQueue.main.async {
-                    view.becomeFirstResponder()
-                }
+                view.focusSoon()
             }
         }
         if active != context.coordinator.active {
             context.coordinator.active = active
             view.autofocus = active
-            if active {
-                DispatchQueue.main.async {
-                    guard view.window?.rootViewController?.presentedViewController == nil else { return }
-                    view.becomeFirstResponder()
-                }
-            } else if view.isFirstResponder {
-                view.resignFirstResponder()
-            }
+            view.settleFocusSoon()
         }
     }
 
@@ -141,9 +132,25 @@ final class MacComposerTextView: UITextView {
         }
         guard window != nil, !focusedOnce, autofocus else { return }
         focusedOnce = true
+        settleFocusSoon()
+    }
+
+    func focusSoon() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, window.rootViewController?.presentedViewController == nil else { return }
-            self.becomeFirstResponder()
+            _ = self?.becomeFirstResponder()
+        }
+    }
+
+    func settleFocusSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if !self.autofocus {
+                if self.isFirstResponder {
+                    _ = self.resignFirstResponder()
+                }
+            } else if let window = self.window, window.rootViewController?.presentedViewController == nil {
+                _ = self.becomeFirstResponder()
+            }
         }
     }
 
