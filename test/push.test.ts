@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Http2Server, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { after, afterEach, describe, test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { ApnsClient, APNS_HOSTS, deadToken, JWT_REFRESH_MS } from "../server/push/apns.ts";
 import { CARD_BURST_MS, CARD_PAYLOAD_MAX, CARD_RESTART_MS, type CardQuestion, cardDeck, endPayload, nextTimestamp, planCard, startPayload, updatePayload } from "../server/push/cards.ts";
@@ -90,17 +90,9 @@ class FakeApns {
   }
 }
 
-const keyDirs: string[] = [];
-
-after(() => {
-  for (const dir of keyDirs) rmSync(dir, { recursive: true, force: true });
-});
-
 function keyPair(): { file: string; publicKey: KeyObject } {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const dir = tempDir("crew-apns-");
-  keyDirs.push(dir);
-  const file = join(dir, "AuthKey_TEST123456.p8");
+  const file = join(tempDir("crew-apns-"), "AuthKey_TEST123456.p8");
   writeFileSync(file, privateKey.export({ type: "pkcs8", format: "pem" }));
   return { file, publicKey };
 }
