@@ -887,6 +887,28 @@ screen_vars() {
   quit_app
 }
 
+screen_background() {
+  local mode="$1" flag="$2" zoom_value="$3" tag
+  tag="bg$flag-$zoom_value"
+  quit_app
+  defaults write "$prefs" crew.debug.noHostWatch -bool true
+  if [ "$zoom_value" = unset ]; then defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true; else defaults write "$prefs" crew.mac.zoom -float "$zoom_value"; fi
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  maximised_frame
+  open -a Finder
+  sleep 2
+  open "$flag" -n -a "$app" --stdout "$out/app-$mode-screen-$tag.out.log" --stderr "$out/app-$mode-screen-$tag.err.log"
+  sleep 8
+  note "launched with $flag: pid $(app_pid), window $(run_tool window "$process" | head -1)"
+  shot "41-screen-$tag-background-$mode"
+  open -a "$app"
+  sleep 4
+  note "window after activating ($tag): $(run_tool window "$process" | head -1)"
+  shot "41-screen-$tag-launch-$mode"
+  fit_bare "$tag-at-launch"
+  quit_app
+}
+
 screen_diagnose() {
   local mode="$1" holder vid
   look "$mode"
@@ -902,7 +924,11 @@ screen_diagnose() {
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
-    screen_vars "$mode"
+    screen_background "$mode" -g unset
+    screen_background "$mode" -g 1.3
+    screen_background "$mode" -j unset
+    screen_background "$mode" -j 1.3
+    defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
   fi
   kill "$holder" 2> /dev/null || true
