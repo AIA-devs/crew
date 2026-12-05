@@ -8,6 +8,7 @@ import { errorText } from "./errors.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
 import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
+import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { T3, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
@@ -41,6 +42,7 @@ export type AgentView = {
   link: string | null;
   subagents: SubView[];
   projectName: string;
+  projectDir: string;
   alias: string | null;
   persona: string | null;
   activity: AgentActivity | null;
@@ -937,6 +939,7 @@ export class Supervisor {
       link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
       subagents,
       projectName: agent.name,
+      projectDir: homeDisplay(agent.projectRoot),
       alias: row.alias ?? null,
       persona: row.persona ?? null,
       activity,

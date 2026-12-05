@@ -523,6 +523,7 @@ export function App() {
               mode={narrow ? "phone" : left}
               inbox={state.inbox}
               inboxSelected={!narrow && inboxShown}
+              usage={state.usage}
               canCreate={state.newAgent !== null}
               onSelect={(id) => select(id)}
               onInbox={openInbox}

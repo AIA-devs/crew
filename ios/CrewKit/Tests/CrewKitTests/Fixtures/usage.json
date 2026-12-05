@@ -1,0 +1,39 @@
+{
+  "t": "usage",
+  "meters": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "leftPercent": 81.4,
+      "severity": "normal",
+      "resetsAt": "2026-12-03T11:00:00.000Z",
+      "spent24h": 19.2,
+      "spentSince": null,
+      "pace": false,
+      "limits": [
+        { "label": "Session (5 h)", "usedPercent": 18.6, "resetsAt": "2026-12-03T11:00:00.000Z", "severity": "normal" },
+        { "label": "Week, all models", "usedPercent": 41, "resetsAt": "2026-12-10T08:00:00.000Z", "severity": "warning" },
+        { "label": "Week, Fable only", "usedPercent": 92.5, "resetsAt": null, "severity": "critical" }
+      ],
+      "detail": null,
+      "checkedAt": "2026-12-03T07:58:00.000Z",
+      "error": null
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "leftPercent": 52.9,
+      "severity": "warning",
+      "resetsAt": "2026-12-28T00:00:00.000Z",
+      "spent24h": 3.6,
+      "spentSince": "2026-12-02T15:30:00.000Z",
+      "pace": true,
+      "limits": [
+        { "label": "Month", "usedPercent": 47.1, "resetsAt": "2026-12-28T00:00:00.000Z", "severity": "warning" }
+      ],
+      "detail": "62,061 of 131,840 credits used",
+      "checkedAt": "2026-12-03T07:20:00.000Z",
+      "error": "ElevenLabs did not answer."
+    }
+  ]
+}

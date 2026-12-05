@@ -36,6 +36,7 @@ struct CrewCommands: Commands {
         SidebarCommands()
         CommandGroup(after: .sidebar) {
             MacInfoItem(router: router)
+            MacFilesItem(router: router)
             Divider()
             MacZoomItems()
         }
@@ -69,6 +70,17 @@ struct MacInfoItem: View {
         }
         .keyboardShortcut("i", modifiers: .command)
         .disabled(router.selectedChat == nil)
+    }
+}
+
+struct MacFilesItem: View {
+    let router: MacRouter
+
+    var body: some View {
+        Button("Files") {
+            router.openWorkspace()
+        }
+        .keyboardShortcut("e", modifiers: [.command, .shift])
     }
 }
 

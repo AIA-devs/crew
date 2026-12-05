@@ -69,6 +69,20 @@ final class SnapshotStoreTests: XCTestCase {
         XCTAssertNil(store.load())
     }
 
+    func testTheCacheKeepsUsageAndAnOlderCacheHasNone() throws {
+        var state = try liveState()
+        state.apply(try Fixture.frame("usage.json"))
+        XCTAssertEqual(state.usage.count, 2)
+        let store = SnapshotStore(directory: directory)
+        try store.save(state, server: "wss://claude-box/ws")
+        let restored = try XCTUnwrap(store.load(server: "wss://claude-box/ws"))
+        XCTAssertEqual(restored.usage, state.usage)
+        let older = #"{"version":1,"savedAt":1800000000,"agents":[],"voices":[],"messages":{}}"#
+        let old = try SnapshotStore.decode(Data(older.utf8)).restored()
+        XCTAssertEqual(old.usage, [])
+        XCTAssertTrue(old.ready)
+    }
+
     func testOtherVersionIsIgnoredButItsServerIsKept() throws {
         var cache = CachedCrew(state: try liveState(), server: "wss://crew.example.ts.net:8443/ws")
         cache.version = 99

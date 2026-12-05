@@ -166,6 +166,8 @@ export type MemoryFixRow = { id: number; agentId: string; itemId: string; sectio
 
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
+export type UsageSampleRow = { at: string; used: number; resetsAt: string | null };
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS agent_threads(thread_id TEXT PRIMARY KEY, agent_id TEXT, started_at TEXT, ended_at TEXT, reason TEXT);
@@ -206,6 +208,8 @@ CREATE TABLE IF NOT EXISTS peer_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, c
 CREATE INDEX IF NOT EXISTS peer_messages_conversation_idx ON peer_messages(conversation, id);
 CREATE INDEX IF NOT EXISTS peer_messages_from_idx ON peer_messages(from_agent, created_at);
 CREATE INDEX IF NOT EXISTS peer_messages_to_idx ON peer_messages(to_agent, created_at);
+CREATE TABLE IF NOT EXISTS usage_samples(meter TEXT, at TEXT, used REAL, resets_at TEXT);
+CREATE INDEX IF NOT EXISTS usage_samples_meter_idx ON usage_samples(meter, at);
 `;
 
 const AFTER_MIGRATIONS = `
@@ -1139,6 +1143,20 @@ export class Store {
   closeSchedule(id: number, by: string, at: string = this.now()): boolean {
     const result = this.db.prepare("UPDATE schedules SET done_at = ?, done_by = ?, next_at = NULL, updated_at = ? WHERE id = ? AND done_at IS NULL").run(at, by, at, id);
     return Number(result.changes) > 0;
+  }
+
+  addUsageSample(meter: string, at: string, used: number, resetsAt: string | null): void {
+    this.db.prepare("INSERT INTO usage_samples(meter, at, used, resets_at) VALUES (?, ?, ?, ?)").run(meter, at, used, resetsAt);
+  }
+
+  usageSamples(meter: string, since: string): UsageSampleRow[] {
+    const before = this.db.prepare("SELECT at, used, resets_at FROM usage_samples WHERE meter = ? AND at <= ? ORDER BY at DESC LIMIT 1").all(meter, since);
+    const after = this.db.prepare("SELECT at, used, resets_at FROM usage_samples WHERE meter = ? AND at > ? ORDER BY at").all(meter, since);
+    return [...before, ...after].map((row) => ({ at: String(row.at), used: Number(row.used), resetsAt: row.resets_at == null ? null : String(row.resets_at) }));
+  }
+
+  pruneUsageSamples(before: string): number {
+    return Number(this.db.prepare("DELETE FROM usage_samples WHERE at < ?").run(before).changes);
   }
 
   dropOutbox(agentId: string, source: string): number {

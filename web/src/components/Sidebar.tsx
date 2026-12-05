@@ -5,7 +5,7 @@ import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { clock, duration, listTime } from "../time.ts";
-import type { AgentView, InboxItem, Message, SleepState } from "../types.ts";
+import type { AgentView, InboxItem, Message, SleepState, UsageMeter } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
@@ -14,6 +14,7 @@ import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { InboxGlyph } from "./Inbox.tsx";
 import { openMemory } from "./Memory.tsx";
 import { openNewAgent } from "./NewAgent.tsx";
+import { UsageButton } from "./Usage.tsx";
 import { RateSample } from "./VoicePicker.tsx";
 import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, PlusIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
@@ -650,6 +651,7 @@ export function Sidebar({
   mode,
   inbox,
   inboxSelected,
+  usage,
   canCreate,
   onSelect,
   onInbox,
@@ -667,6 +669,7 @@ export function Sidebar({
   mode: LeftPanel | "phone";
   inbox: InboxItem[] | null;
   inboxSelected: boolean;
+  usage: UsageMeter[];
   canCreate: boolean;
   onSelect: (id: string) => void;
   onInbox: () => void;
@@ -720,6 +723,7 @@ export function Sidebar({
     return (
       <aside className="sidebar sidebar-phone" aria-label="Crew">
         <div className="phone-top">
+          <UsageButton meters={usage} mode="phone" />
           <SleepPill sleep={sleep} icon={false} />
           <ConnIndicator conn={conn} />
           {canCreate && <NewAgentButton kind="phone" />}
@@ -762,6 +766,7 @@ export function Sidebar({
         {inbox && <InboxRow items={inbox} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}
         <footer className="sidebar-foot">
+          <UsageButton meters={usage} mode={rail ? "rail" : "open"} />
           <SleepPill sleep={sleep} icon={rail} />
           <ConnIndicator conn={conn} />
           <SettingsButton agentId={selectedId} />

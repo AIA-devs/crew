@@ -17,6 +17,36 @@ How to keep it:
 ### Mac
 
 - ⌘+ and ⌘− (View → Zoom In, Zoom Out) make the whole window larger or smaller, from 85 % to 200 %: text, icons, buttons, avatars, the call button, the composer, the file pane and sheets alike; the size stays after a restart. The default is now 115 %, a notch larger than before; ⇧⌘0 (Actual Size) returns to it.
+- Long text in the composer no longer freezes the window when the chat column is narrow, as with the file pane open or the window zoomed in.
+
+## 0.1.0 (37) - 2026-12-05
+
+### Web and iPhone
+
+- Small usage indicators beside the chat list: how much of the Claude subscription limit and of the ElevenLabs credits is left, and how much went in the last 24 hours, amber when that pace would use it up before the reset; a tap shows each limit, when it resets and when it was checked. Also on the Mac.
+
+### iPhone
+
+- A link to a folder on the server opens it as a file tree: open folders in place, tap a file to view it, go up through the path bar to "Workspace", the agents' projects, worktrees, agent memory and temp files, never beyond them. The agent page has a Files button for the agent's project, and a file's menu has Show in Folder.
+
+### Mac
+
+- Folders open as a tree in the file pane beside the chat, as on the iPhone; the folder button in the sidebar and View → Files (⇧⌘E) open the Workspace. TestFlight shows it as Mac build 0.1.0 (36).
+
+### Server and agents
+
+- Folders in the apps are limited to a workspace: every agent's project folder, `~/projects`, T3 worktrees, `~/crew/agents` and the temp folder (`CREW_WORKSPACE` changes it); keys, settings and hidden files are never listed.
+- Crew checks the Claude limits (with Claude Code's sign-in on the server) and the ElevenLabs credits every 5 minutes and keeps 8 days of readings for the 24-hour figure; `CREW_USAGE=off` turns it off.
+
+## 0.1.0 (34) - 2026-12-05
+
+### iPhone
+
+- The agent page's voice row opens the list of voices: listen to each in Russian or English straight from the app, even offline, and pick the agent's voice. Also on the Mac.
+
+### Mac
+
+- The voice list on the agent page, as on the iPhone: the samples are inside the app and play at once. TestFlight shows it as Mac build 0.1.0 (35).
 
 ## 0.1.0 (32) - 2026-12-05
 

@@ -376,6 +376,10 @@ final class CrewModel {
         await connection.setSpeechRate(rate)
     }
 
+    func setVoice(_ voiceId: String, agentId: String) async -> Bool {
+        await connection.setVoice(agentId: agentId, voiceId: voiceId)
+    }
+
     func setPinned(_ pinned: Bool, agentId: String) {
         let connection = self.connection
         Task { await connection.setPinned(agentId: agentId, pinned: pinned) }
@@ -432,6 +436,11 @@ final class CrewModel {
     func refreshInbox() {
         let connection = self.connection
         Task { await connection.refreshInbox() }
+    }
+
+    func refreshUsage() {
+        let connection = self.connection
+        Task { await connection.refreshUsage() }
     }
 
     func refreshMemory() {

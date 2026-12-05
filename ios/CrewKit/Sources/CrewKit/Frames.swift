@@ -22,9 +22,10 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil)
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil, usage: [UsageMeter]? = nil)
     case sleep(SleepState?)
     case inbox([InboxItem])
+    case usage([UsageMeter])
     case memory(agentId: String, view: MemoryView?)
     case voices([VoiceView])
     case settings(speechRate: Double)
@@ -50,6 +51,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .snapshot: return "snapshot"
         case .sleep: return "sleep"
         case .inbox: return "inbox"
+        case .usage: return "usage"
         case .memory: return "memory"
         case .voices: return "voices"
         case .settings: return "settings"
@@ -86,7 +88,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters
     }
 
     init(from decoder: Decoder) throws {
@@ -106,11 +108,14 @@ private struct RawFrame: Decodable {
             }
             let inbox = c.lenient([Lossy<InboxItem>].self, .inbox).map { $0.compactMap(\.value) }
             let archived = c.lenient([Lossy<ArchivedAgent>].self, .archived).map { $0.compactMap(\.value) }
-            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent))
+            let usage = c.lenient([Lossy<UsageMeter>].self, .usage).map { $0.compactMap(\.value) }
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent), usage: usage)
         case "sleep":
             return .sleep(c.lenient(SleepState.self, .sleep))
         case "inbox":
             return c.lenient([Lossy<InboxItem>].self, .items).map { .inbox($0.compactMap(\.value)) }
+        case "usage":
+            return c.lenient([Lossy<UsageMeter>].self, .meters).map { .usage($0.compactMap(\.value)) }
         case "memory":
             var view = c.lenient(MemoryView.self, .memory)
             let named = c.lenient(String.self, .agentId) ?? ""
@@ -250,6 +255,7 @@ public enum ClientFrame: Hashable, Sendable {
     case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
     case memoryGet(agentId: String?)
     case inboxRefresh
+    case usageRefresh
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
     case agentCreate(nonce: String, name: String, look: Look, area: String, persona: String?)
     case agentLook(nonce: String, agentId: String, look: Look)
@@ -377,6 +383,8 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "memory.get", "agentId": JSONValue(agentId)]
         case .inboxRefresh:
             return ["t": "inbox.refresh"]
+        case .usageRefresh:
+            return ["t": "usage.refresh"]
         case .memoryFix(let agentId, let itemId, let action, let text, let clientId):
             var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
             if action == .correct, let text { object["text"] = .string(text) }

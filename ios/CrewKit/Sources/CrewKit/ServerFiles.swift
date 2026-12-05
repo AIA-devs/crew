@@ -11,6 +11,12 @@ public struct ServerFileTarget: Hashable, Sendable {
         self.path = path
         self.line = line
     }
+
+    public static let workspace: ServerFileTarget = ServerFileTarget(path: "")
+
+    public var isWorkspace: Bool {
+        path.isEmpty
+    }
 }
 
 public struct ServerFilePathMatch: Hashable, Sendable {
@@ -199,9 +205,15 @@ public enum ServerFileLink {
 }
 
 public enum ServerFileEndpoint {
-    public static func view(socket: URL, path: String) -> URL? {
+    public static func view(socket: URL, path: String, folder: Bool = false) -> URL? {
         guard let base = FileEndpoint.httpBase(socket: socket) else { return nil }
-        return URL(string: "\(base.absoluteString)/api/fs?path=\(FileEndpoint.encodeComponent(path))")
+        let suffix = folder ? "&folder=1" : ""
+        return URL(string: "\(base.absoluteString)/api/fs?path=\(FileEndpoint.encodeComponent(path))\(suffix)")
+    }
+
+    public static func workspace(socket: URL) -> URL? {
+        guard let base = FileEndpoint.httpBase(socket: socket) else { return nil }
+        return URL(string: "\(base.absoluteString)/api/fs/workspace")
     }
 
     public static func raw(socket: URL, path: String, download: Bool = false) -> URL? {
@@ -380,16 +392,22 @@ public struct ServerFileRefusal: Hashable, Sendable, Decodable {
 
 public enum ServerFileResponse: Hashable, Sendable, Decodable {
     case file(ServerFile)
+    case folder(ServerFolder)
     case refused(ServerFileRefusal)
 
     private enum Keys: String, CodingKey {
-        case ok
+        case ok, kind
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         if try c.decode(Bool.self, forKey: .ok) {
-            self = .file(try ServerFile(from: decoder))
+            let kind: String? = c.lenient(String.self, .kind)
+            if kind == "folder" || kind == "workspace" {
+                self = .folder(try ServerFolder(from: decoder))
+            } else {
+                self = .file(try ServerFile(from: decoder))
+            }
         } else {
             self = .refused(try ServerFileRefusal(from: decoder))
         }
@@ -414,7 +432,7 @@ public enum ServerFileSaveResult: Hashable, Sendable {
                 return .changed(message: refusal.error, version: refusal.version)
             }
             return .refused(refusal.error)
-        case nil:
+        case .folder, nil:
             return .refused(ServerFileText.notUnderstood)
         }
     }

@@ -49,6 +49,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_PROJECTS_DIR` | Where an agent you create in the apps gets its project folder (`<folder>/<agent id>`). | `~/projects` |
 | `CREW_GIT_AUTHOR` | `Name <email>` for a new agent's repository: the author of its first commit and the repository's own `user.name` and `user.email`, so its sub-agents commit as you. | none: git's own identity, else your owner name at `crew@localhost` for the first commit only |
 | `CREW_FILE_ROOTS` | Comma-separated folders inside which a file path in an agent's message opens in the apps. Keys, tokens, `.env` files, `~/.ssh` and other hidden folders never open (`docs/ARCHITECTURE.md`, section 13.5). `off` turns it off. | your home folder, `/tmp`, `CREW_HOME` and every agent's project folder |
+| `CREW_WORKSPACE` | Comma-separated folders the file browser of the iPhone and Mac apps shows; it never goes outside them. Keys, `.env` files and hidden folders stay hidden (`docs/ARCHITECTURE.md`, section 13.6). `off` turns folders off. | every agent's project folder, `CREW_PROJECTS_DIR`, `~/.t3/worktrees`, `CREW_HOME/agents` and `/tmp` |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
@@ -57,6 +58,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `T3_BIN` | The `t3` binary. | the newest `~/.t3/runtime/versions/*/t3`, else `t3` on `PATH` |
 | `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
 | `CREW_PR_QUERY` | The GitHub search for the pull requests in "Waiting for you", run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
+| `CREW_USAGE` | The small usage indicators: how much of your Claude subscription limit and of your ElevenLabs credits is left, and the last 24 hours. Claude's comes from the Claude Code sign-in of the server's user (`~/.claude/.credentials.json`, or `CLAUDE_CONFIG_DIR`), ElevenLabs' from its key; `off` turns them off. | on |
 
 Every other setting (models, timings, token limits) is in `docs/ARCHITECTURE.md`, section 3; the defaults are meant to stay.
 

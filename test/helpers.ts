@@ -9,8 +9,16 @@ import type { CallDeps, CallView } from "../server/voice/call.ts";
 import { fakeTranscribeFile } from "../server/voice/longform.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
 
+const madeDirs = new Set<string>();
+
+process.once("exit", () => {
+  for (const dir of madeDirs) rmSync(dir, { recursive: true, force: true });
+});
+
 export function tempDir(prefix = "crew-test-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  madeDirs.add(dir);
+  return dir;
 }
 
 export type Fixture = { dir: string; home: string; agentsFile: string; rulesDir: string; cfg: Config };

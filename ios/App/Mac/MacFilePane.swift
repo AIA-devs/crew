@@ -185,7 +185,7 @@ struct MacFileHeader: View {
                         .foregroundStyle(Palette.text2)
                 }
                 .buttonStyle(MacIconButtonStyle())
-                .accessibilityLabel("Close the file")
+                .accessibilityLabel(session.isFolder ? "Close the folder" : "Close the file")
             }
         }
         .padding(.leading, depth > 1 ? 10 : 18)

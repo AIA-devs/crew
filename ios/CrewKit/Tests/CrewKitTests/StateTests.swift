@@ -85,6 +85,25 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(state, before)
     }
 
+    func testUsageKeepsTheNewestListAndAnOlderSnapshotClearsIt() throws {
+        var state = CrewState()
+        XCTAssertEqual(state.usage, [])
+        let claude = UsageMeter(id: "claude", name: "Claude", leftPercent: 81.4, spent24h: 19.2, checkedAt: "2026-12-03T07:58:00.000Z")
+        state.apply(.snapshot(agents: [], messages: [:], usage: [claude]))
+        XCTAssertEqual(state.usage, [claude])
+        state.apply(try Fixture.frame("usage.json"))
+        XCTAssertEqual(state.usage.map(\.id), ["claude", "elevenlabs"])
+        XCTAssertEqual(state.usage.first?.leftPercent, 81.4)
+        let fresher = UsageMeter(id: "claude", name: "Claude", leftPercent: 79, checkedAt: "2026-12-03T08:01:00.000Z")
+        state.apply(.usage([fresher]))
+        XCTAssertEqual(state.usage, [fresher])
+        state.apply(.usage([]))
+        XCTAssertEqual(state.usage, [])
+        state.apply(.usage([claude]))
+        state.apply(try Fixture.frame("snapshot-full.json"))
+        XCTAssertEqual(state.usage, [])
+    }
+
     func testMessageCap() {
         var state = CrewState()
         for id in (1...(CrewState.maxMessages + 5)).reversed() {
