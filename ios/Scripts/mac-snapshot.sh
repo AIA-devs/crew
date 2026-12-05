@@ -969,8 +969,6 @@ screen_diagnose() {
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
-    screen_tile "$mode" unset
-    screen_tile "$mode" 1.3
     screen_stall "$mode" stallBefore
     screen_stall "$mode" stallAfter
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
