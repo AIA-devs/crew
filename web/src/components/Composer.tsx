@@ -13,10 +13,28 @@ import { ArrowUpIcon, CloseIcon, FileIcon, MicIcon, PaperclipIcon, PhoneIcon, Re
 const drafts = new Map<string, string>();
 let focusHandled = 0;
 const BARS = 90;
+const FOCUS_TAKES_ENTER = "input, textarea, select, button, a[href], [contenteditable]:not([contenteditable=false]), [role=button]";
 
 export function RecTimer({ since }: { since: number | null }) {
   const now = useNow(250);
   return <span className="rec-time">{since === null ? "0:00" : duration(now - since)}</span>;
+}
+
+export function useEnterSends(active: boolean, send: () => void): void {
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (!active) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing || e.defaultPrevented) return;
+      const el = document.activeElement;
+      if (el instanceof HTMLElement && el !== document.body && !el.closest("[inert]") && el.matches(FOCUS_TAKES_ENTER)) return;
+      e.preventDefault();
+      sendRef.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [active]);
 }
 
 export function LevelBars({ active, count = BARS }: { active: boolean; count?: number }) {
@@ -242,6 +260,8 @@ export function Composer({
   const startRec = () => {
     void recorder.start(owner, () => void stopRec());
   };
+
+  useEnterSends(!!mine && mine.since !== null, () => void stopRec());
 
   const hasText = text.trim().length > 0;
   const filesOnly = !hasText && attached.length > 0;

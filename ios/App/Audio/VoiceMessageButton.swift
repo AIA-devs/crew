@@ -180,6 +180,7 @@ struct VoiceRecordingRow: View {
             }
             RoundIconButton(systemImage: "arrow.up", size: 32, iconSize: 15, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send voice message", action: onSend)
                 .disabled(!draft.recording)
+                .macSendKey()
         }
         .onAppear {
             withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
@@ -194,6 +195,15 @@ extension View {
     func macCancelKey() -> some View {
         #if targetEnvironment(macCatalyst)
         keyboardShortcut(.cancelAction)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macSendKey() -> some View {
+        #if targetEnvironment(macCatalyst)
+        keyboardShortcut(.defaultAction)
         #else
         self
         #endif

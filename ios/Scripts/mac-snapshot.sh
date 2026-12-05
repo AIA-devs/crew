@@ -704,6 +704,144 @@ other_answer() {
   quit_app
 }
 
+db() {
+  node --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    const row = db.prepare(process.argv[2]).get(...process.argv.slice(3));
+    console.log(row ? Object.values(row).map((value) => value ?? "null").join(" ") : "none");
+  ' "${CREW_HOME:-}/crew.sqlite" "$@" 2>&1
+}
+
+file_row() { db "SELECT mime, size, message_id FROM files WHERE name = ? ORDER BY created_at DESC LIMIT 1" "$1"; }
+
+sent_file() {
+  local name="$1" row=""
+  for _ in $(seq 1 20); do
+    row="$(file_row "$name")"
+    local message
+    read -r _ _ message <<< "$row"
+    if [ -n "${message:-}" ] && [ "$message" != null ]; then
+      echo "$row"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "${row:-none}"
+  return 1
+}
+
+hover_row() {
+  local label="$1" shot_name="$2" at x y
+  at="$(run_tool center "$(app_pid)" "$label")"
+  note "row $label: $at"
+  read -r x y <<< "$at"
+  [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null || return 1
+  run_tool pointer move "$((x - 20))" "$y" > /dev/null
+  sleep 0.2
+  run_tool pointer move "$x" "$y" > /dev/null
+  sleep 0.6
+  shot "$shot_name"
+}
+
+attach() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" hovered="${agents[0]:-}" dir="$HOME/crew-snapshot/attach" zip csv before after prompt row at x y
+  [ -n "$agent" ] || return 0
+  mkdir -p "$dir"
+  zip="$dir/report-$tag.zip"
+  csv="$HOME/Documents/table-$tag.csv"
+  mkdir -p "$HOME/Documents"
+  (cd "$here" && /usr/bin/zip -q -j "$zip" mac-snapshot.sh) || head -c 30000 /dev/urandom > "$zip"
+  printf 'id,value\n1,42\n' > "$csv"
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if [ -n "$hovered" ] && [ "$hovered" != "$agent" ]; then
+    hover_row "$(agent_name "$hovered")," "$tag-hover-row-$mode" || note "hover over a row skipped"
+  fi
+  hover_row "$(agent_name "$agent")," "$tag-hover-selected-$mode" || note "hover over the selected row skipped"
+  hover_row "Waiting for you" "$tag-hover-inbox-$mode" || true
+  run_tool pointer move 5 5 > /dev/null
+
+  open -R "$zip"
+  sleep 2.5
+  note "finder copy: $(run_tool key c command)"
+  sleep 1
+  note "pasteboard: $(limit 10 osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types).join(",")' 2>&1)"
+  limit 10 osascript -e "tell application id \"$bundle_id\" to activate" > /dev/null 2>&1 || true
+  sleep 1
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  note "$(run_tool key v command)"
+  sleep 3
+  shot "$tag-attach-pasted-$mode"
+  note "pasted file: $(file_row "$(basename "$zip")")"
+  note "$(run_tool key return)"
+  if row="$(sent_file "$(basename "$zip")")"; then verdict paste-finder-file-sends pass; else verdict paste-finder-file-sends "FAIL ($row)"; fi
+  sleep 1
+  shot "$tag-attach-pasted-sent-$mode"
+
+  note "$(run_tool key a command+shift)"
+  sleep 3
+  shot "$tag-attach-panel-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-attach-panel.txt"
+  at="$(run_tool center "$(app_pid)" "$(basename "$csv")")"
+  note "picked row: $at"
+  read -r x y <<< "$at"
+  if [ -n "$y" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+    note "$(run_tool clicks "$x" "$y" 2)"
+  else
+    note "$(run_tool type "$csv")"
+    sleep 1.5
+    shot "$tag-attach-goto-$mode"
+    note "$(run_tool key return)"
+    sleep 1.5
+    note "$(run_tool key return)"
+  fi
+  sleep 3
+  shot "$tag-attach-picked-$mode"
+  if [ -n "$(file_row "$(basename "$csv")" | grep -v none)" ]; then :; else
+    press "=Open" AXButton || true
+    sleep 2
+  fi
+  if [ "$(file_row "$(basename "$csv")")" = none ]; then
+    note "nothing picked, closing the panel: $(run_tool key escape)"
+    sleep 1.5
+  fi
+  note "picked file: $(file_row "$(basename "$csv")")"
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  note "$(run_tool key return)"
+  if row="$(sent_file "$(basename "$csv")")"; then verdict attach-file-menu-sends pass; else verdict attach-file-menu-sends "FAIL ($row)"; fi
+  sleep 1
+  shot "$tag-attach-picked-sent-$mode"
+
+  before="$(db "SELECT count(*) FROM messages WHERE agent_id = ? AND role <> 'agent'" "$agent")"
+  note "$(run_tool key r command)"
+  sleep 2.5
+  prompt="$(pgrep -x UserNotificationCenter | head -1)"
+  if [ -n "$prompt" ]; then
+    run_tool tree "$prompt" > "$out/ui-tree-$tag-mic-prompt.txt"
+    note "microphone prompt: $(run_tool press "$prompt" "=Allow" || run_tool press "$prompt" "=OK")"
+    sleep 2
+    limit 10 osascript -e "tell application id \"$bundle_id\" to activate" > /dev/null 2>&1 || true
+  fi
+  sleep 2
+  shot "$tag-record-$mode"
+  note "$(run_tool key return)"
+  sleep 4
+  shot "$tag-record-return-$mode"
+  after="$(db "SELECT count(*) FROM messages WHERE agent_id = ? AND role <> 'agent'" "$agent")"
+  if [ "$after" -gt "$before" ] 2>/dev/null; then
+    verdict return-sends-voice pass
+  else
+    verdict return-sends-voice "not checkable or FAIL: his messages $before -> $after (see $tag-record-$mode: the microphone may not start on the runner)"
+    note "$(run_tool key escape)"
+  fi
+  note "other windows: $(others)"
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -750,6 +888,10 @@ fi
 if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
+fi
+if want attach; then
+  attach light 24-default "$width" "$height"
+  attach dark 28-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
