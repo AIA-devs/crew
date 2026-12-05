@@ -57,6 +57,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `T3_BIN` | The `t3` binary. | the newest `~/.t3/runtime/versions/*/t3`, else `t3` on `PATH` |
 | `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
 | `CREW_PR_QUERY` | The GitHub search for the pull requests in "Waiting for you", run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
+| `CREW_USAGE` | The small usage indicators: how much of your Claude subscription limit and of your ElevenLabs credits is left, and the last 24 hours. Claude's comes from the Claude Code sign-in of the server's user (`~/.claude/.credentials.json`, or `CLAUDE_CONFIG_DIR`), ElevenLabs' from its key; `off` turns them off. | on |
 
 Every other setting (models, timings, token limits) is in `docs/ARCHITECTURE.md`, section 3; the defaults are meant to stay.
 

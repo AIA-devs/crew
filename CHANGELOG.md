@@ -14,6 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- Small usage indicators beside the chat list: how much of the Claude subscription limit and of the ElevenLabs credits is left, and how much went in the last 24 hours, amber when that pace would use it up before the reset; a tap shows each limit, when it resets and when it was checked. Also on the Mac.
+
+### Server and agents
+
+- Crew checks the Claude limits (with Claude Code's sign-in on the server) and the ElevenLabs credits every 5 minutes and keeps 8 days of readings for the 24-hour figure; `CREW_USAGE=off` turns it off.
+
 ## 0.1.0 (32) - 2026-12-05
 
 ### Mac
