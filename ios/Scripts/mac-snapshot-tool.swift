@@ -577,6 +577,25 @@ case "hidpi":
     fflush(stdout)
     RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 
+case "pressmenu":
+    guard arguments.count >= 4 else { fail("usage: pressmenu <pid> <menu title> <item title prefix>") }
+    let app = application(pid(arguments[1]))
+    guard let bar = attribute(app, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { fail("no menu bar") }
+    guard let item = children(bar).first(where: { text($0, kAXTitleAttribute) == arguments[2] }) else { fail("no menu \(arguments[2])") }
+    var titles: [String] = []
+    var pressed = false
+    for menu in children(item) {
+        for entry in children(menu) {
+            let name = text(entry, kAXTitleAttribute)
+            titles.append(name)
+            if !pressed, name.hasPrefix(arguments[3]) {
+                pressed = AXUIElementPerformAction(entry, kAXPressAction as CFString) == .success
+                print("pressed \(name): \(pressed)")
+            }
+        }
+    }
+    if !pressed { print("not pressed; items: \(titles.joined(separator: " | "))") }
+
 case "closewindow":
     guard arguments.count >= 2 else { fail("usage: closewindow <pid>") }
     let app = application(pid(arguments[1]))

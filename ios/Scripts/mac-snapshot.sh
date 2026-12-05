@@ -909,6 +909,35 @@ screen_background() {
   quit_app
 }
 
+screen_tile() {
+  local mode="$1" zoom_value="$2" tag vx vy vw vh
+  tag="tile-$zoom_value"
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  quit_app
+  defaults write "$prefs" crew.debug.noHostWatch -bool true
+  if [ "$zoom_value" = unset ]; then defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true; else defaults write "$prefs" crew.mac.zoom -float "$zoom_value"; fi
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "200 200 1000 600 $vx $vy $vw $vh "
+  launch "$mode-screen-$tag" || return 1
+  wait_connected || true
+  sleep 4
+  note "window before Fill ($tag): $(run_tool window "$process" | head -1)"
+  note "window menu: $(run_tool menu "$(app_pid)" Window | tr '\n' ';')"
+  note "$(run_tool pressmenu "$(app_pid)" Window Fill)"
+  sleep 3
+  note "window after Fill ($tag): $(run_tool window "$process" | head -1)"
+  fit_bare "$tag-filled"
+  shot "41-screen-$tag-filled-$mode"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  note "saved frame after Fill: $(defaults read "$prefs" "NSWindow Frame MainSceneWindow" 2>/dev/null)"
+  fit_launch "$mode" "$tag-relaunched"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  fit_launch "$mode" "$tag-relaunched-again"
+  quit_app
+}
+
 screen_diagnose() {
   local mode="$1" holder vid
   look "$mode"
@@ -924,10 +953,8 @@ screen_diagnose() {
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
-    screen_background "$mode" -g unset
-    screen_background "$mode" -g 1.3
-    screen_background "$mode" -j unset
-    screen_background "$mode" -j 1.3
+    screen_tile "$mode" unset
+    screen_tile "$mode" 1.3
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
   fi
