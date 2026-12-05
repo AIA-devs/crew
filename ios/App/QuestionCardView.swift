@@ -47,6 +47,7 @@ struct ChatQuestionCard: View {
             AnswerSheet(message: message, card: card, agentName: agentName) { (value: String) in
                 answer(value)
             }
+            .environment(model)
         }
         .task(id: SlowKey(clientId: pending?.clientId, acked: pending?.ackedAt != nil, failed: pending?.failed ?? false)) {
             slow = false
@@ -389,6 +390,7 @@ struct AnswerSheet: View {
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Radius.sheet)
         .modifier(SheetSurface())
+        .sheetSize(.form)
         .serverFileLinks(modal: true)
         .voiceAlerts(voice)
         .animation(.easeOut(duration: 0.2), value: voice.active)
