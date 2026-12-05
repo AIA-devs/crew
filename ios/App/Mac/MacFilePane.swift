@@ -70,7 +70,7 @@ struct MacFileDivider: View {
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+        DragGesture(minimumDistance: 1, coordinateSpace: .local)
             .updating($shift) { (value: DragGesture.Value, state: inout CGFloat?, _: inout Transaction) in
                 state = value.translation.width
             }

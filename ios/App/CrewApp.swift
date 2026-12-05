@@ -15,6 +15,7 @@ struct CrewApp: App {
                 .environment(delegate.model)
                 #if targetEnvironment(macCatalyst)
                 .environment(router)
+                .modifier(MacZoomed())
                 .modifier(MacWindow())
                 #endif
         }
