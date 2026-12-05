@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants, realpathSync, type Stats } from "node:fs";
-import { type FileHandle, open, realpath, rename, stat, unlink } from "node:fs/promises";
+import { constants, type Dirent, realpathSync, type Stats, statSync } from "node:fs";
+import { type FileHandle, lstat, open, readdir, realpath, rename, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -9,7 +9,11 @@ import { sendJson } from "./api.ts";
 import type { AgentConfig, Config } from "./config.ts";
 import { sniffImage } from "./files.ts";
 import { FILE_SANDBOX, originAllowed } from "./http.ts";
-import { SERVER_FILE_ERRORS } from "./texts.ts";
+import { SERVER_FILE_ERRORS, SERVER_FOLDER_ERRORS, WORKSPACE_NAMES } from "./texts.ts";
+
+export type PlaceKind = "project" | "projects" | "worktrees" | "memory" | "temp" | "folder";
+export type PlaceInput = { name: string; path: string; place: PlaceKind; agentId?: string };
+export type FilePlace = PlaceInput & { display: string };
 
 export type FilePolicy = {
   home: string;
@@ -19,6 +23,9 @@ export type FilePolicy = {
   closedFolders: string[];
   secretFiles: string[];
   rootsText: string;
+  places: FilePlace[];
+  placeRoots: { path: string; name: string }[];
+  workspaceText: string;
 };
 
 export type FileRefusal = "invalid" | "off" | "outside" | "denied" | "missing" | "folder" | "unreadable";
@@ -58,6 +65,8 @@ const AUDIO_TYPES: Record<string, string> = {
   ".weba": "audio/webm",
   ".webm": "audio/webm",
 };
+const FOLDER_MAX = 1000;
+const NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const STATUS: Record<SaveRefusal, number> = { invalid: 400, off: 403, outside: 403, denied: 403, missing: 404, folder: 400, unreadable: 403, readonly: 400, changed: 409, tooLarge: 413, unwritable: 403 };
 
 function within(path: string, folder: string): boolean {
@@ -92,20 +101,59 @@ function listText(items: string[]): string {
   return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "");
 }
 
-export function filePolicy(opts: { home: string; roots: string[]; openFolders?: string[]; closedFolders?: string[]; secretFiles?: string[] }): FilePolicy {
+function outermost(paths: string[]): string[] {
+  return paths.filter((path) => !paths.some((other) => other !== path && within(path, other)));
+}
+
+function placeFolder(policy: FilePolicy, path: string): boolean {
+  try {
+    return statSync(path).isDirectory() && !checkPath(policy, path, { folder: true }) && !checkPath(policy, realpathSync(path), { folder: true });
+  } catch {
+    return false;
+  }
+}
+
+function withPlaces(policy: FilePolicy, inputs: PlaceInput[]): FilePolicy {
+  const places: FilePlace[] = [];
+  for (const input of inputs) {
+    const path = resolve(input.path);
+    if (places.some((place) => place.path === path) || !placeFolder(policy, path)) continue;
+    places.push({ ...input, path, display: tilde(policy.homes, path) });
+  }
+  const placeRoots = places.flatMap((place) => withReal([place.path]).map((path) => ({ path, name: place.name })));
+  const shown = outermost(places.map((place) => place.path));
+  return { ...policy, places, placeRoots, workspaceText: listText(shown.map((path) => tilde(policy.homes, path))) };
+}
+
+export function filePolicy(opts: { home: string; roots: string[]; openFolders?: string[]; closedFolders?: string[]; secretFiles?: string[]; places?: PlaceInput[] }): FilePolicy {
   const home = resolve(opts.home);
   const homes = withReal([home]);
   const asked = [...new Set(opts.roots.map((root) => resolve(root)))];
-  const shown = asked.filter((root) => !asked.some((other) => other !== root && within(root, other)));
-  return {
+  const policy: FilePolicy = {
     home,
     homes,
     roots: withReal(asked),
     openFolders: withReal(opts.openFolders ?? []),
     closedFolders: withReal(opts.closedFolders ?? []),
     secretFiles: withReal(opts.secretFiles ?? []),
-    rootsText: listText(shown.map((root) => tilde(homes, root))),
+    rootsText: listText(outermost(asked).map((root) => tilde(homes, root))),
+    places: [],
+    placeRoots: [],
+    workspaceText: "",
   };
+  return withPlaces(policy, opts.places ?? []);
+}
+
+function workspacePlaces(cfg: Config, agents: AgentConfig[]): PlaceInput[] {
+  const defaults: PlaceInput[] = [
+    ...agents.map((agent): PlaceInput => ({ name: agent.name, path: agent.projectRoot, place: "project", agentId: agent.id })),
+    { name: WORKSPACE_NAMES.projects, path: cfg.projectsDir, place: "projects" },
+    { name: WORKSPACE_NAMES.worktrees, path: join(cfg.t3Home, "worktrees"), place: "worktrees" },
+    { name: WORKSPACE_NAMES.memory, path: join(cfg.home, "agents"), place: "memory" },
+    { name: WORKSPACE_NAMES.temp, path: tmpdir(), place: "temp" },
+  ];
+  if (!cfg.workspace) return defaults;
+  return cfg.workspace.map((path) => defaults.find((place) => resolve(place.path) === path) ?? { name: basename(path) || path, path, place: "folder" });
 }
 
 export function policyFromConfig(cfg: Config, agents: AgentConfig[]): FilePolicy | null {
@@ -118,6 +166,7 @@ export function policyFromConfig(cfg: Config, agents: AgentConfig[]): FilePolicy
     openFolders: [cfg.configDir, ...projects, join(cfg.t3Home, "worktrees"), join(cfg.t3Home, "userdata", "attachments")],
     closedFolders: [cfg.t3Home],
     secretFiles: [cfg.elevenLabsKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token")],
+    places: workspacePlaces(cfg, agents),
   });
 }
 
@@ -133,13 +182,18 @@ export function displayPath(policy: FilePolicy, path: string): string {
   return tilde(policy.homes, path);
 }
 
-function hiddenAllowed(part: string, last: boolean, name: string): boolean {
+export function homeDisplay(path: string): string {
+  return tilde(withReal([homedir()]), path);
+}
+
+function hiddenAllowed(part: string, last: boolean, name: string, folder: boolean): boolean {
   if (part === ".github") return true;
-  if ((part === ".claude" || part === ".codex") && /\.(md|markdown)$/i.test(name)) return true;
+  if ((part === ".claude" || part === ".codex") && (folder || /\.(md|markdown)$/i.test(name))) return true;
   return last && SAFE_DOTFILES.test(part);
 }
 
-export function checkPath(policy: FilePolicy, path: string): FileRefusal | null {
+export function checkPath(policy: FilePolicy, path: string, opts: { folder?: boolean } = {}): FileRefusal | null {
+  const isFolder = opts.folder === true;
   if (!policy.roots.some((root) => within(path, root))) return "outside";
   if (SYSTEM_FOLDERS.some((folder) => within(path, folder))) return "denied";
   if (policy.secretFiles.includes(path)) return "denied";
@@ -147,11 +201,11 @@ export function checkPath(policy: FilePolicy, path: string): FileRefusal | null 
   if (policy.closedFolders.some((closed) => within(path, closed) && !open.some((folder) => within(folder, closed)))) return "denied";
   const parts = path.split("/").filter(Boolean);
   const name = parts.at(-1) ?? "";
-  if (parts.some((part) => DENIED_FOLDERS.has(part.toLowerCase())) || DENIED_NAMES.some((pattern) => pattern.test(name))) return "denied";
+  if (parts.some((part) => DENIED_FOLDERS.has(part.toLowerCase())) || (!isFolder && DENIED_NAMES.some((pattern) => pattern.test(name)))) return "denied";
   const from = open.length > 0 ? Math.min(...open.map(depth)) : 0;
   for (let index = from; index < parts.length; index += 1) {
     const part = parts[index]!;
-    if (part.startsWith(".") && !hiddenAllowed(part, index === parts.length - 1, name)) return "denied";
+    if (part.startsWith(".") && !hiddenAllowed(part, index === parts.length - 1, name, isFolder)) return "denied";
   }
   return null;
 }
@@ -208,7 +262,8 @@ async function readHead(handle: FileHandle, size: number): Promise<Buffer> {
 }
 
 type Where = { path: string; display: string };
-type Opened = { ok: true; path: string; display: string; name: string; real: string; handle: FileHandle; stats: Stats; info: FileInfo } | { ok: false; reason: FileRefusal; path?: string; display?: string };
+type Found = Where & { real: string };
+type Opened = { ok: true; path: string; display: string; name: string; real: string; handle: FileHandle; stats: Stats; info: FileInfo } | { ok: false; reason: FileRefusal; path?: string; display?: string; folder?: Found };
 
 function failure(error: unknown): FileRefusal {
   const code = (error as NodeJS.ErrnoException).code;
@@ -224,23 +279,26 @@ async function inspectOpen(handle: FileHandle, where: Where, real: string): Prom
   return { ok: true, ...where, name, real, handle, stats, info };
 }
 
-async function openServerFile(policy: FilePolicy | null, raw: string | null): Promise<Opened> {
+async function openServerFile(policy: FilePolicy | null, raw: string | null, folders = false): Promise<Opened> {
   if (!policy) return { ok: false, reason: "off" };
   const path = expandPath(policy, raw);
   if (!path) return { ok: false, reason: "invalid" };
   const where: Where = { path, display: displayPath(policy, path) };
   const refuse = (reason: FileRefusal): Opened => ({ ok: false, reason, ...where });
   const asked = checkPath(policy, path);
-  if (asked) return refuse(asked);
+  if (asked && (!folders || checkPath(policy, path, { folder: true }))) return refuse(asked);
   let real: string;
   let stats: Stats;
   try {
     real = await realpath(path);
+    const early = folders ? await stat(real) : null;
+    if (early?.isDirectory()) return { ok: false, reason: "folder", ...where, folder: { ...where, real } };
+    if (asked) return refuse(asked);
     const target = checkPath(policy, real);
     if (target) return refuse(target);
-    stats = await stat(real);
+    stats = early ?? (await stat(real));
   } catch (error) {
-    return refuse(failure(error));
+    return refuse(asked ?? failure(error));
   }
   if (stats.isDirectory()) return refuse("folder");
   if (!stats.isFile()) return refuse("unreadable");
@@ -279,6 +337,134 @@ function contentName(name: string): string {
 
 function refusalText(policy: FilePolicy | null, reason: SaveRefusal): string {
   return reason === "outside" ? SERVER_FILE_ERRORS.outside(policy?.rootsText ?? "") : SERVER_FILE_ERRORS[reason];
+}
+
+function folderRefusalText(policy: FilePolicy | null, reason: FileRefusal): string {
+  if (reason === "off" || reason === "unreadable") return SERVER_FOLDER_ERRORS[reason];
+  if (reason === "outside") return SERVER_FOLDER_ERRORS.outside(policy?.workspaceText ?? "");
+  return refusalText(policy, reason);
+}
+
+function inWorkspace(policy: FilePolicy, path: string): boolean {
+  return policy.placeRoots.some((root) => within(path, root.path));
+}
+
+function folderAllowed(policy: FilePolicy, asked: string, real: string): boolean {
+  return !checkPath(policy, asked, { folder: true }) && !checkPath(policy, real, { folder: true });
+}
+
+function fileAllowed(policy: FilePolicy, asked: string, real: string): boolean {
+  return !checkPath(policy, asked) && !checkPath(policy, real);
+}
+
+type EntryKind = "folder" | "file";
+type Seen = { name: string; kind: EntryKind; link: boolean; stats?: Stats };
+type FolderEntry = { name: string; path: string; kind: EntryKind; link?: true; size?: number; modifiedAt: string };
+type Crumb = { name: string; path: string };
+type FolderAnswer = { ok: true; kind: "folder"; path: string; display: string; name: string; parent: string | null; crumbs: Crumb[]; entries: FolderEntry[]; total: number; hidden: number; truncated: boolean };
+
+async function linkedEntry(policy: FilePolicy, asked: string, real: string, name: string): Promise<Seen | null> {
+  try {
+    const target = await realpath(real);
+    const stats = await stat(target);
+    if (stats.isDirectory()) return folderAllowed(policy, asked, target) && inWorkspace(policy, target) ? { name, kind: "folder", link: true, stats } : null;
+    if (stats.isFile()) return fileAllowed(policy, asked, target) ? { name, kind: "file", link: true, stats } : null;
+  } catch {}
+  return null;
+}
+
+function seenEntry(policy: FilePolicy, folder: Found, dirent: Dirent): Seen | Promise<Seen | null> | null {
+  const asked = join(folder.path, dirent.name);
+  const real = join(folder.real, dirent.name);
+  if (dirent.isDirectory()) return folderAllowed(policy, asked, real) ? { name: dirent.name, kind: "folder", link: false } : null;
+  if (dirent.isFile()) return fileAllowed(policy, asked, real) ? { name: dirent.name, kind: "file", link: false } : null;
+  if (dirent.isSymbolicLink()) return linkedEntry(policy, asked, real, dirent.name);
+  return null;
+}
+
+function byKindAndName(a: Seen, b: Seen): number {
+  if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
+  return NAMES.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+async function folderEntry(folder: Found, seen: Seen): Promise<FolderEntry | null> {
+  try {
+    const stats = seen.stats ?? (await lstat(join(folder.real, seen.name)));
+    return {
+      name: seen.name,
+      path: join(folder.path, seen.name),
+      kind: seen.kind,
+      ...(seen.link ? { link: true as const } : {}),
+      ...(seen.kind === "file" ? { size: stats.size } : {}),
+      modifiedAt: stats.mtime.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parentOf(policy: FilePolicy, path: string): string | null {
+  const parent = dirname(path);
+  return parent !== path && inWorkspace(policy, parent) && !checkPath(policy, parent, { folder: true }) ? parent : null;
+}
+
+function crumbsOf(policy: FilePolicy, path: string): Crumb[] {
+  const outer = policy.placeRoots.filter((root) => within(path, root.path)).reduce<string | null>((best, root) => (best === null || depth(root.path) < depth(best) ? root.path : best), null);
+  if (outer === null) return [];
+  const crumbs: Crumb[] = [];
+  for (let at = path; ; at = dirname(at)) {
+    crumbs.unshift({ name: policy.placeRoots.find((root) => root.path === at)?.name ?? (basename(at) || at), path: at });
+    if (at === outer || at === dirname(at)) break;
+  }
+  return crumbs;
+}
+
+function folderRefusal(policy: FilePolicy, folder: Found): FileRefusal | null {
+  if (policy.places.length === 0) return "off";
+  const denied = checkPath(policy, folder.path, { folder: true }) ?? checkPath(policy, folder.real, { folder: true });
+  if (denied) return denied;
+  return inWorkspace(policy, folder.path) && inWorkspace(policy, folder.real) ? null : "outside";
+}
+
+async function listFolder(policy: FilePolicy, folder: Found): Promise<FolderAnswer | { ok: false; reason: FileRefusal }> {
+  const refusal = folderRefusal(policy, folder);
+  if (refusal) return { ok: false, reason: refusal };
+  let dirents: Dirent[];
+  try {
+    dirents = await readdir(folder.real, { withFileTypes: true });
+  } catch (error) {
+    return { ok: false, reason: failure(error) };
+  }
+  const seen = (await Promise.all(dirents.map((dirent) => seenEntry(policy, folder, dirent)))).filter((entry) => entry !== null).sort(byKindAndName);
+  const entries = (await Promise.all(seen.slice(0, FOLDER_MAX).map((entry) => folderEntry(folder, entry)))).filter((entry) => entry !== null);
+  return {
+    ok: true,
+    kind: "folder",
+    path: folder.path,
+    display: folder.display,
+    name: basename(folder.path) || folder.path,
+    parent: parentOf(policy, folder.path),
+    crumbs: crumbsOf(policy, folder.path),
+    entries,
+    total: seen.length,
+    hidden: dirents.length - seen.length,
+    truncated: seen.length > FOLDER_MAX,
+  };
+}
+
+async function serveFolder(policy: FilePolicy, res: ServerResponse, folder: Found, log?: (kind: string, detail: unknown) => void): Promise<void> {
+  const listed = await listFolder(policy, folder);
+  if (!listed.ok) {
+    log?.("server-file-refused", { reason: listed.reason, path: folder.path });
+    return sendJson(res, STATUS[listed.reason], { ok: false, reason: listed.reason, error: folderRefusalText(policy, listed.reason), path: folder.path, display: folder.display });
+  }
+  log?.("server-folder", { entries: listed.total, hidden: listed.hidden });
+  sendJson(res, 200, listed);
+}
+
+function foreign(req: IncomingMessage, allowedOrigins?: string[]): boolean {
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  return req.headers["sec-fetch-site"] === "cross-site" || !originAllowed(origin, req.headers.host, allowedOrigins);
 }
 
 function editable(file: Extract<Opened, { ok: true }>): boolean {
@@ -441,14 +627,14 @@ export async function handleServerFile(
   if (req.method !== "GET" && !saving && !(opts.raw && req.method === "HEAD")) return sendJson(res, 405, { ok: false, error: "method not allowed" });
   const asked = url.searchParams.get("path");
   const shown = asked?.slice(0, 500) ?? null;
-  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-  if (req.headers["sec-fetch-site"] === "cross-site" || !originAllowed(origin, req.headers.host, opts.allowedOrigins)) {
+  if (foreign(req, opts.allowedOrigins)) {
     opts.log?.(saving ? "server-file-save-refused" : "server-file-refused", { reason: "forbidden", path: shown });
     if (saving) req.resume();
     return sendJson(res, 403, { ok: false, reason: "denied", error: "forbidden" });
   }
   if (saving) return saveServerFile(policy, req, res, asked, opts.log);
-  const file = await openServerFile(policy, asked);
+  const file = await openServerFile(policy, asked, !opts.raw && url.searchParams.get("folder") === "1");
+  if (!file.ok && file.folder && policy) return serveFolder(policy, res, file.folder, opts.log);
   if (!file.ok) {
     opts.log?.("server-file-refused", { reason: file.reason, path: file.path ?? shown });
     return sendJson(res, STATUS[file.reason], { ok: false, reason: file.reason, error: refusalText(policy, file.reason), ...(file.path ? { path: file.path, display: file.display } : {}) });
@@ -458,4 +644,19 @@ export async function handleServerFile(
   if (opts.raw) return serveRaw(file, req, res, url);
   await file.handle.close();
   sendJson(res, 200, described(file));
+}
+
+export function handleServerWorkspace(policy: FilePolicy | null, req: IncomingMessage, res: ServerResponse, opts: { allowedOrigins?: string[]; log?(kind: string, detail: unknown): void } = {}): void {
+  if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+  if (foreign(req, opts.allowedOrigins)) {
+    opts.log?.("server-file-refused", { reason: "forbidden", path: null });
+    return sendJson(res, 403, { ok: false, reason: "denied", error: "forbidden" });
+  }
+  if (!policy || policy.places.length === 0) {
+    opts.log?.("server-file-refused", { reason: "off", path: null });
+    return sendJson(res, STATUS.off, { ok: false, reason: "off", error: SERVER_FOLDER_ERRORS.off });
+  }
+  const entries = policy.places.map((place) => ({ name: place.name, path: place.path, display: place.display, kind: "folder", place: place.place, ...(place.agentId ? { agentId: place.agentId } : {}) }));
+  opts.log?.("server-folder", { entries: entries.length, hidden: 0 });
+  sendJson(res, 200, { ok: true, kind: "workspace", path: "", display: WORKSPACE_NAMES.workspace, name: WORKSPACE_NAMES.workspace, parent: null, crumbs: [], entries, total: entries.length, hidden: 0, truncated: false });
 }

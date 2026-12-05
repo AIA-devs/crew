@@ -5,7 +5,7 @@ import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
 import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
 import { ART_PATH, ArtCache } from "./art.ts";
-import { type FilePolicy, handleServerFile } from "./serverFiles.ts";
+import { type FilePolicy, handleServerFile, handleServerWorkspace } from "./serverFiles.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import type { WsServer } from "./ws.ts";
 
@@ -302,6 +302,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/diag") return deps.api.diag(req, res);
       if (path === "/api/files") return uploadFile(deps, req, res, url);
       if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(serverFiles(), req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
+      if (path === "/api/fs/workspace") return handleServerWorkspace(serverFiles(), req, res, { allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path.startsWith("/api/cli/")) return deps.api.cli(req, res, path.slice("/api/cli/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
