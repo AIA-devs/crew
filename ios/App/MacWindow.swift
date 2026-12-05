@@ -492,7 +492,6 @@ struct MacWindow: ViewModifier {
                     .accessibilityHidden(true)
             }
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-            .modifier(MacWindowMeasure())
     }
 }
 
@@ -538,7 +537,7 @@ final class MacWindowProbe: UIView {
         guard let scene = window?.windowScene, configured !== scene else { return }
         configured = scene
         scene.title = "Crew"
-        if MacZoomMode.uikit, let window {
+        if let window {
             let anchor: MacZoomAnchor = MacZoomAnchor(frame: window.bounds)
             window.insertSubview(anchor, at: 0)
             self.anchor = anchor

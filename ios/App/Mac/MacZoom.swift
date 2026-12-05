@@ -3,29 +3,26 @@ import SwiftUI
 import UIKit
 import CrewKit
 
-enum MacZoomMode {
-    static let uikit: Bool = UserDefaults.standard.string(forKey: "crew.mac.zoomMode") != "swiftui"
+@MainActor
+@Observable
+final class MacZoomInsets {
+    static let shared: MacZoomInsets = MacZoomInsets()
+
+    var window: EdgeInsets = EdgeInsets()
 }
 
 struct MacZoomed: ViewModifier {
     @AppStorage(InterfaceZoom.key) private var stored: Double = InterfaceZoom.standard
 
     func body(content: Content) -> some View {
-        if MacZoomMode.uikit {
-            content
-                .background {
-                    MacZoomKeys()
-                }
-        } else {
-            Color.clear
-                .overlay {
-                    content
-                        .modifier(MacZoomFrame(zoom: CGFloat(InterfaceZoom.level(stored))))
-                }
-                .background {
-                    MacZoomKeys()
-                }
-        }
+        let zoom: CGFloat = CGFloat(InterfaceZoom.level(stored))
+        let insets: EdgeInsets = MacZoomInsets.shared.window
+        content
+            .safeAreaPadding(EdgeInsets(top: insets.top / zoom, leading: insets.leading / zoom, bottom: insets.bottom / zoom, trailing: insets.trailing / zoom))
+            .ignoresSafeArea()
+            .background {
+                MacZoomKeys()
+            }
     }
 }
 
@@ -55,6 +52,11 @@ final class MacZoomAnchor: UIView {
         apply()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        apply()
+    }
+
     func apply() {
         guard let window, let host = window.rootViewController?.view, host !== self else { return }
         let size: CGSize = window.bounds.size
@@ -70,6 +72,14 @@ final class MacZoomAnchor: UIView {
         let center: CGPoint = CGPoint(x: size.width / 2, y: size.height / 2)
         if host.center != center {
             host.center = center
+        }
+        if MacWindowMetrics.shared.size != size {
+            MacWindowMetrics.shared.size = size
+        }
+        let safe: UIEdgeInsets = window.safeAreaInsets
+        let insets: EdgeInsets = EdgeInsets(top: safe.top, leading: safe.left, bottom: safe.bottom, trailing: safe.right)
+        if MacZoomInsets.shared.window != insets {
+            MacZoomInsets.shared.window = insets
         }
     }
 }

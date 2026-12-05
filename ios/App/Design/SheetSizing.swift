@@ -10,20 +10,6 @@ final class MacWindowMetrics {
     var size: CGSize = .zero
 }
 
-struct MacWindowMeasure: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGSize.self) { (proxy: GeometryProxy) in
-                let insets: EdgeInsets = proxy.safeAreaInsets
-                return CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
-            } action: { (value: CGSize) in
-                if MacWindowMetrics.shared.size != value {
-                    MacWindowMetrics.shared.size = value
-                }
-            }
-    }
-}
-
 struct MacSheetSizing: ViewModifier {
     let kind: SheetKind
     @AppStorage(InterfaceZoom.key) private var zoom: Double = InterfaceZoom.standard
