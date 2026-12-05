@@ -254,27 +254,34 @@ struct ChatView: View {
     private func messageList(rows: [ChatRow], empty: Bool, agentName: String, proxy: ScrollViewProxy) -> some View {
         let lastKey: String = ChatView.lastKey(rows)
         let handlers: ChatActions = actions
+        let tail: Int = TracksBottom.byGeometry ? ChatTail.start(count: rows.count) : rows.count
         return ScrollView {
             LazyVStack(spacing: 0) {
                 if empty {
                     ChatIntro(agentId: agentId, agentName: agentName)
                 }
-                ForEach(rows) { (row: ChatRow) in
+                ForEach(rows[..<tail]) { (row: ChatRow) in
                     rowView(row, actions: handlers)
                         .id(row.id)
                 }
-                Color.clear
-                    .frame(height: 10)
-                    .id(ChatView.bottomId)
-                    .onAppear {
-                        guard !TracksBottom.byGeometry else { return }
-                        atBottom = true
-                        unseen = 0
+                VStack(spacing: 0) {
+                    ForEach(rows[tail...]) { (row: ChatRow) in
+                        rowView(row, actions: handlers)
+                            .id(row.id)
                     }
-                    .onDisappear {
-                        guard !TracksBottom.byGeometry else { return }
-                        atBottom = false
-                    }
+                    Color.clear
+                        .frame(height: 10)
+                        .id(ChatView.bottomId)
+                        .onAppear {
+                            guard !TracksBottom.byGeometry else { return }
+                            atBottom = true
+                            unseen = 0
+                        }
+                        .onDisappear {
+                            guard !TracksBottom.byGeometry else { return }
+                            atBottom = false
+                        }
+                }
             }
             .padding(.top, 4)
         }

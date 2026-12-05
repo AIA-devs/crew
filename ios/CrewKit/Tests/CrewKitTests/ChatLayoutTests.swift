@@ -159,6 +159,25 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(BubbleGrouping.layout([.typing]), ["typing": BubbleLayout(side: .theirs, groupStart: true, tail: true)])
     }
 
+    func testChatTailHoldsTheLastRowsAndMovesOnlyEveryTwentyFourRows() {
+        XCTAssertEqual(ChatTail.start(count: 0), 0)
+        XCTAssertEqual(ChatTail.start(count: 5), 0)
+        XCTAssertEqual(ChatTail.start(count: 47), 0)
+        XCTAssertEqual(ChatTail.start(count: 48), 24)
+        XCTAssertEqual(ChatTail.start(count: 600), 576)
+        var moves: [Int] = []
+        for count in 1...200 {
+            let start: Int = ChatTail.start(count: count)
+            XCTAssertGreaterThanOrEqual(count - start, min(count, ChatTail.rows))
+            XCTAssertLessThan(count - start, 2 * ChatTail.rows)
+            XCTAssertEqual(start % ChatTail.rows, 0)
+            if count > 1, start != ChatTail.start(count: count - 1) {
+                moves.append(count)
+            }
+        }
+        XCTAssertEqual(moves, [48, 72, 96, 120, 144, 168, 192])
+    }
+
     func testWideChatsCapBubblesAtHalfTheirWidth() {
         XCTAssertEqual(BubbleWidth.cap(chatWidth: 1600, gutter: 16, sideInset: 64), 800)
         XCTAssertEqual(BubbleWidth.cap(chatWidth: 910, gutter: 16, sideInset: 64), 455)

@@ -184,6 +184,14 @@ public enum PhotoLayout {
     }
 }
 
+public enum ChatTail {
+    public static let rows: Int = 24
+
+    public static func start(count: Int) -> Int {
+        max(0, (count - rows) / rows * rows)
+    }
+}
+
 public enum BubbleGrouping {
     public static func layout(_ items: [TimelineItem], breaks: Set<String> = []) -> [String: BubbleLayout] {
         let sides = items.map(\.bubbleSide)

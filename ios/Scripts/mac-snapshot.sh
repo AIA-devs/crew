@@ -902,12 +902,14 @@ send_one() {
       name="send-$tag-$i.zip"
       head -c $((3000 + i * 97)) /dev/urandom > "$sends_dir/$name"
       run_tool copyfile "$sends_dir/$name" > /dev/null
+      sleep 0.5
       run_tool key v command > /dev/null
       uploaded "SELECT count(*) FROM files WHERE name = '$name'" 1 || { echo "no upload of $name"; return 1; }
       ;;
     image)
       images="$(db "SELECT count(*) FROM files WHERE name LIKE 'Pasted image%'")"
       run_tool copyimage 1400 900 "$i" > /dev/null
+      sleep 0.5
       run_tool key v command > /dev/null
       uploaded "SELECT count(*) FROM files WHERE name LIKE 'Pasted image%'" $((images + 1)) || { echo "no upload of the pasted image"; return 1; }
       ;;
@@ -939,6 +941,10 @@ sends() {
   before="$(his_messages "$agent")"
   for i in $(seq 1 "$rounds"); do
     for kind in file image text; do
+      if [ $((i % 4)) -eq 0 ] && [ "$kind" = image ]; then
+        run_tool wheel "$((40 + w * 3 / 5))" "$((40 + h * 2 / 5))" "$((300 + i * 40))" 10 16 > /dev/null
+        sleep 0.4
+      fi
       if ! failed="$(send_one "$kind" "$i" "$tag")"; then
         missed=$((missed + 1))
         note "send $i $kind: $failed"
@@ -985,6 +991,11 @@ sends() {
     verdict "sends-no-update-loop-$mode" "FAIL ($warnings lines)"
   else
     verdict "sends-no-update-loop-$mode" pass
+  fi
+  if awk '$1 > 1000 { found = 1 } END { exit found ? 0 : 1 }' "$stalls"; then
+    verdict "sends-main-thread-$mode" "FAIL (a send blocked it for more than 1 s: $(sort -rn "$stalls" | head -3 | tr '\n' ';'))"
+  else
+    verdict "sends-main-thread-$mode" "pass (worst $(sort -rn "$stalls" | head -1 | awk '{ print $1 }') ms)"
   fi
 }
 
