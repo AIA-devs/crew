@@ -37,6 +37,8 @@ struct CrewCommands: Commands {
         CommandGroup(after: .sidebar) {
             MacInfoItem(router: router)
             MacFilesItem(router: router)
+            Divider()
+            MacZoomItems()
         }
         CommandMenu("Chats") {
             MacChatItems(router: router)

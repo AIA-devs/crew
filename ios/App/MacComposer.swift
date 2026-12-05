@@ -72,10 +72,6 @@ struct MacComposerField: UIViewRepresentable {
         let line: CGFloat = ceil(font.lineHeight)
         let limit: CGFloat = ceil(font.lineHeight * MacComposerField.maxLines)
         let measured: CGFloat = MacComposerField.contentHeight(uiView.text ?? "", font: font, width: width)
-        let scrolls: Bool = measured > limit
-        if uiView.isScrollEnabled != scrolls {
-            uiView.isScrollEnabled = scrolls
-        }
         return CGSize(width: width, height: min(max(measured, line), limit))
     }
 
@@ -126,6 +122,17 @@ final class MacComposerTextView: UITextView {
     var autofocus: Bool = true
     private var consumed: Set<UIKeyboardHIDUsage> = []
     private var focusedOnce: Bool = false
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0 else { return }
+        let font: UIFont = self.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let limit: CGFloat = ceil(font.lineHeight * MacComposerField.maxLines)
+        let scrolls: Bool = MacComposerField.contentHeight(text ?? "", font: font, width: bounds.width) > limit
+        if isScrollEnabled != scrolls {
+            isScrollEnabled = scrolls
+        }
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

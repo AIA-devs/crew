@@ -389,6 +389,31 @@ file_link() {
   [[ "$result" == clicked* ]]
 }
 
+reveal_link() {
+  local label="$1" info wx wy ww wh center y _
+  for _ in 1 2 3 4 5 6 7 8; do
+    info="$(run_tool window "$process" | head -1)"
+    read -r _ wx ww <<< "$info"
+    wy="${wx#*,}"
+    wx="${wx%,*}"
+    wh="${ww#*x}"
+    ww="${ww%x*}"
+    [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null || break
+    center="$(run_tool center "$(app_pid)" "$label")" || break
+    y="${center#* }"
+    [ "$y" -eq "$y" ] 2>/dev/null || break
+    if [ "$y" -lt $((wy + 100)) ]; then
+      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 250 > /dev/null
+    elif [ "$y" -gt $((wy + wh - 120)) ]; then
+      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -250 > /dev/null
+    else
+      break
+    fi
+    sleep 0.8
+  done
+  file_link "$label"
+}
+
 drag_divider() {
   local tag="$1" mode="$2" at x y
   at="$(run_tool center "$(app_pid)" "Resize the file pane")"
@@ -477,6 +502,118 @@ files() {
     shot "$tag-record-escape-$mode"
   fi
   quit_app
+}
+
+zoom_level() { defaults read "$prefs" crew.mac.zoom 2>/dev/null || echo unset; }
+
+zoom_key() {
+  local pressed
+  pressed="$(run_tool key "$@")"
+  sleep 1.2
+  note "$pressed: zoom $(zoom_level)"
+}
+
+
+zoom() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[2]:-}"
+  [ -n "$agent" ] || return 0
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  note "zoom at start: $(zoom_level); view menu: $(run_tool menu "$(app_pid)" View | tr '\n' ';')"
+  open_chat "$agent" chat 3
+  shot "$tag-zoom-115-$mode"
+  note "composer before keys: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type "Before keys")"
+  sleep 1
+  shot "$tag-zoom-115-typed-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-115-typed.txt"
+  note "typed before keys in the tree: $(grep -c "Before keys" "$out/ui-tree-$tag-zoom-115-typed.txt")"
+  zoom_key minus command
+  zoom_key minus command
+  shot "$tag-zoom-100-$mode"
+  note "composer at 100: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type "At 100")"
+  sleep 1
+  shot "$tag-zoom-100-typed-$mode"
+  if [ "$mode" = dark ] && reveal_link "~/crew-snapshot/release-plan.md"; then
+    sleep 2
+    shot "$tag-zoom-100-file-$mode"
+    zoom_key equal command
+    zoom_key equal command+shift
+    for _ in 1 2 3 4; do zoom_key equal command; done
+    note "file open while zooming to 150, the app answers: $(run_tool press "$(app_pid)" "Close the file")"
+    sleep 1.5
+    shot "$tag-zoom-150-file-closed-$mode"
+    zoom_key 0 command+shift
+    zoom_key minus command
+    zoom_key minus command
+  fi
+  zoom_key equal command
+  zoom_key equal command+shift
+  for _ in 1 2 3 4; do zoom_key equal command; done
+  note "resize at 150: $(run_tool arrange "$(app_pid)" 40 40 1100 760)"
+  sleep 2
+  shot "$tag-zoom-150-resized-$mode"
+  note "resize back: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+  sleep 2
+  note "window at 150: $(run_tool window "$process" | head -1)"
+  shot "$tag-zoom-150-$mode"
+  if [ -n "$other" ] && [ "$other" != "$agent" ]; then
+    note "click $(agent_name "$other") row at 150: $(run_tool click "$(app_pid)" "$(agent_name "$other"),")"
+    sleep 2.5
+    shot "$tag-zoom-150-row-clicked-$mode"
+    open_chat "$agent" chat 3
+  fi
+  note "composer at 150: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type "Zoomed in to 150")"
+  sleep 1
+  shot "$tag-zoom-150-typed-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-150-typed.txt"
+  note "typed text in the tree at 150: $(grep -c "Zoomed in to 150" "$out/ui-tree-$tag-zoom-150-typed.txt")"
+  local opened=""
+  if reveal_link "~/crew-snapshot/release-plan.md"; then
+    opened=1
+    sleep 2
+    shot "$tag-zoom-150-file-$mode"
+    note "file pane width before the drag: $(defaults read "$prefs" crew.mac.filePaneWidth 2>/dev/null || echo unset)"
+    drag_divider "$tag-zoom-150" "$mode" || note "divider drag skipped"
+    note "file pane width after dragging 140 points: $(defaults read "$prefs" crew.mac.filePaneWidth 2>/dev/null || echo unset)"
+  fi
+  for _ in 1 2 3 4; do zoom_key equal command; done
+  note "window at 200: $(run_tool window "$process" | head -1)"
+  shot "$tag-zoom-200-$mode"
+  if [ -n "$opened" ]; then
+    if press "Close the file"; then
+      verdict "zoom-200-with-file-and-text-$mode" pass
+      sleep 1.5
+    else
+      verdict "zoom-200-with-file-and-text-$mode" "FAIL (the app does not answer)"
+      limit 30 sample "$(app_pid)" 4 -mayDie -file "$out/$tag-zoom-200-sample.txt" > /dev/null 2>&1 || true
+    fi
+  elif limit 20 "$tool" tree "$(app_pid)" 2>/dev/null | grep -q "Zoomed in to 150"; then
+    verdict "zoom-200-with-text-$mode" pass
+  else
+    verdict "zoom-200-with-text-$mode" "FAIL (the app does not answer)"
+  fi
+  shot "$tag-zoom-200-closed-$mode"
+  zoom_key 0 command+shift
+  shot "$tag-zoom-reset-$mode"
+  for _ in 1 2 3 4 5; do zoom_key minus command; done
+  shot "$tag-zoom-85-$mode"
+  for _ in 1 2 3 4 5 6; do zoom_key equal command; done
+  quit_app
+  start "$mode-$tag-again" "$w" "$h" || return 1
+  note "zoom after relaunch: $(zoom_level)"
+  open_chat "$agent" chat 3
+  shot "$tag-zoom-130-relaunched-$mode"
+  quit_app
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
 }
 
 verdict() { note "check $1: $2"; }
@@ -648,7 +785,7 @@ select_text() {
       verdict wheel-scrolls-chat "FAIL (or the chat fits the window)"
     fi
   fi
-  if file_link "~/crew-snapshot/release-plan.md"; then
+  if reveal_link "~/crew-snapshot/release-plan.md"; then
     sleep 2
     shot "$tag-select-file-link-$mode"
     if press "Close the file"; then verdict file-link-opens-pane pass; sleep 1.5; else verdict file-link-opens-pane FAIL; fi
@@ -1185,6 +1322,10 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
+if want zoom; then
+  zoom dark 33-wide 1470 920
+  zoom light 34-default "$width" "$height"
+fi
 if want overview; then
   overview light
   overview dark
@@ -1206,8 +1347,8 @@ if want attach; then
   attach dark 28-wide 1470 920
 fi
 if want sends; then
-  sends light 33-default "$width" "$height"
-  sends dark 34-wide 1470 920
+  sends light 35-default "$width" "$height"
+  sends dark 36-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
