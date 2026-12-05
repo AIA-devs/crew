@@ -59,6 +59,7 @@ extension PlainText {
 
 public struct ReplyTargets: Hashable, Sendable {
     public private(set) var byAgent: [String: ReplyRef] = [:]
+    public private(set) var requests: [String: Int] = [:]
 
     public init() {}
 
@@ -66,10 +67,15 @@ public struct ReplyTargets: Hashable, Sendable {
         byAgent[agentId]
     }
 
+    public func request(for agentId: String) -> Int? {
+        requests[agentId]
+    }
+
     @discardableResult
     public mutating func set(_ message: Message) -> Bool {
         guard let ref = ReplyRef.of(message) else { return false }
         byAgent[message.agentId] = ref
+        requests[message.agentId, default: 0] += 1
         return true
     }
 

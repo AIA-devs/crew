@@ -313,7 +313,7 @@ final class CrewModel {
 
     func setReply(_ message: Message) {
         var next = replyTargets
-        guard next.set(message), next != replyTargets else { return }
+        guard next.set(message) else { return }
         replyTargets = next
     }
 
