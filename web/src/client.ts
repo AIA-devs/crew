@@ -1,6 +1,7 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
 import { parseLook } from "./brand/bird.ts";
-import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, VoiceView } from "./types.ts";
+import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, UsageMeter, VoiceView } from "./types.ts";
+import { usageOf } from "./usage.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -36,6 +37,7 @@ export type State = {
   banner: { level: "info" | "error"; text: string } | null;
   outbox: Outgoing[];
   inbox: InboxItem[] | null;
+  usage: UsageMeter[];
   memories: Record<string, MemoryView | null>;
   archived: ArchivedAgent[];
   newAgent: NewAgentInfo | null;
@@ -260,6 +262,7 @@ export class CrewClient {
     banner: null,
     outbox: [],
     inbox: null,
+    usage: [],
     memories: {},
     archived: [],
     newAgent: null
@@ -567,6 +570,10 @@ export class CrewClient {
     return this.rawSend({ t: "inbox.refresh" });
   }
 
+  refreshUsage(): boolean {
+    return this.rawSend({ t: "usage.refresh" });
+  }
+
   watchMemory(agentId: string | null): void {
     if (this.memoryWatch === agentId) return;
     this.memoryWatch = agentId;
@@ -826,7 +833,7 @@ export class CrewClient {
         const rejoin = this.freshSocket;
         this.freshSocket = false;
         this.applySnapshot((frame.agents ?? []).map(agentOf), frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox), rejoin);
-        this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent) });
+        this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent), usage: usageOf(frame.usage) });
         this.checkLanding();
         return;
       }
@@ -835,6 +842,9 @@ export class CrewClient {
         if (inbox) this.set({ inbox });
         return;
       }
+      case "usage":
+        if (Array.isArray(frame.meters)) this.set({ usage: usageOf(frame.meters) });
+        return;
       case "memory": {
         const agentId = frame.memory && typeof frame.memory.agentId === "string" ? frame.memory.agentId : typeof frame.agentId === "string" ? frame.agentId : null;
         if (!agentId) return;

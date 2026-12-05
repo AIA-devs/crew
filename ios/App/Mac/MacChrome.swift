@@ -231,7 +231,7 @@ struct MacSidebarHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
-                ChatListHeader(summary: summary, sleep: sleep, wake: wake)
+                ChatListHeader(summary: summary, sleep: sleep, usage: model.state.connection == .open && !model.state.usage.isEmpty, wake: wake)
                 if model.serverURL != nil && model.state.connection != .open {
                     ConnIndicator(status: model.state.connection, hint: true)
                         .padding(.top, 10)

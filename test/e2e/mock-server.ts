@@ -51,6 +51,9 @@ type PullRequest = { repo: string; number: number; title: string; url: string; c
 type OpenPr = { agentId: string | null; pr: PullRequest };
 type InboxItem = { id: string; agentId: string | null; kind: "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string }; pr?: PullRequest };
 type Prompt = { id: string; agentId: string; text: string; kind: string; link: string; at: string };
+type UsageSeverity = "normal" | "warning" | "critical";
+type UsageLimit = { label: string; usedPercent: number; resetsAt: string | null; severity: UsageSeverity };
+type UsageMeter = { id: "claude" | "elevenlabs"; name: string; leftPercent: number; severity: UsageSeverity; resetsAt: string | null; spent24h: number | null; spentSince: string | null; pace: boolean; limits: UsageLimit[]; detail: string | null; checkedAt: string; error: string | null };
 type MemoryKey = "rules" | "tasks" | "now" | "other" | "decisions";
 type MemoryFix = { action: "forget" | "correct"; text: string | null; at: string };
 type MemoryItem = { id: string; text: string; task?: string; title?: string; state?: string; date?: string; pending?: MemoryFix };
@@ -235,6 +238,10 @@ let prompts: Prompt[] = [];
 let prs: OpenPr[] = [];
 let prsOnRefresh: OpenPr[] | null = null;
 let refreshes = 0;
+let usage: UsageMeter[] = [];
+let usageOnRefresh: UsageMeter[] | null = null;
+let usageRefreshes = 0;
+let lastUsage = "";
 let promptSeq = 0;
 let lastInbox = "";
 let inboxQueued = false;
@@ -292,6 +299,10 @@ function reset(): void {
   prs = [];
   prsOnRefresh = null;
   refreshes = 0;
+  usage = sampleUsage();
+  usageOnRefresh = null;
+  usageRefreshes = 0;
+  lastUsage = JSON.stringify(usage);
   memory = seedMemory();
   memoryFixes = new Map();
   heldFixes = [];
@@ -584,6 +595,53 @@ function rank(item: InboxItem): number {
   return item.kind === "pr" ? 4 : 5;
 }
 
+function sampleUsage(): UsageMeter[] {
+  const week = ago(-3 * 24 * 60 - 140);
+  const month = ago(-19 * 24 * 60 - 300);
+  return [
+    {
+      id: "claude",
+      name: "Claude",
+      leftPercent: 81,
+      severity: "normal",
+      resetsAt: week,
+      spent24h: 19.2,
+      spentSince: null,
+      pace: false,
+      limits: [
+        { label: "Session (5 h)", usedPercent: 12.5, resetsAt: ago(-140), severity: "normal" },
+        { label: "Week, all models", usedPercent: 19, resetsAt: week, severity: "normal" },
+        { label: "Week, Fable only", usedPercent: 6.4, resetsAt: week, severity: "normal" }
+      ],
+      detail: null,
+      checkedAt: ago(2),
+      error: null
+    },
+    {
+      id: "elevenlabs",
+      name: "ElevenLabs",
+      leftPercent: 52.9,
+      severity: "normal",
+      resetsAt: month,
+      spent24h: 6.3,
+      spentSince: null,
+      pace: false,
+      limits: [{ label: "Month", usedPercent: 47.1, resetsAt: month, severity: "normal" }],
+      detail: "62,061 of 131,840 credits used",
+      checkedAt: ago(4),
+      error: null
+    }
+  ];
+}
+
+function setUsage(next: UsageMeter[]): void {
+  usage = next;
+  const json = JSON.stringify(usage);
+  if (json === lastUsage) return;
+  lastUsage = json;
+  for (const ws of clients) send(ws, { t: "usage", meters: usage });
+}
+
 function samplePrs(): OpenPr[] {
   const pr = (repo: string, number: number, title: string, hoursAgo: number, review: PullRequest["review"], checks: PullRequest["checks"], conflicts: boolean, author: string | null = null): PullRequest => ({
     repo,
@@ -792,7 +850,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems(), archived, newAgent: NEW_AGENT };
+  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems(), usage, archived, newAgent: NEW_AGENT };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -1119,6 +1177,14 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "pong":
       return;
+    case "usage.refresh":
+      usageRefreshes++;
+      if (usageOnRefresh) {
+        const next = usageOnRefresh;
+        usageOnRefresh = null;
+        setUsage(next);
+      }
+      return;
     case "inbox.refresh":
       refreshes++;
       if (prsOnRefresh) {
@@ -1397,6 +1463,12 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
         scheduleInbox();
       }
       return json(res, 200, { prs: next.map((x) => ({ id: `pr:${x.pr.repo}#${x.pr.number}`, agentId: x.agentId })), refreshes });
+    }
+    case "/__mock/usage": {
+      const next = body.clear ? [] : body.seed ? sampleUsage() : Array.isArray(body.meters) ? (body.meters as UsageMeter[]) : null;
+      if (next && body.onRefresh) usageOnRefresh = next;
+      else if (next) setUsage(next);
+      return json(res, 200, { meters: usage, refreshes: usageRefreshes });
     }
     case "/__mock/inbox-clear": {
       for (const m of messages) {

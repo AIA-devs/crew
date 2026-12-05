@@ -939,9 +939,11 @@ describe("server files configuration", () => {
         T3_HOME: join(dir, "t3"),
         CREW_ELEVENLABS_KEY_FILE: join(dir, "voice/eleven.txt"),
         CREW_APNS_KEY_FILE: join(dir, "push/apns.txt"),
+        CLAUDE_CONFIG_DIR: join(dir, "claude"),
       });
       const agents: AgentConfig[] = [{ id: "talk", name: "Talk", projectRoot: join(dir, "t3/projects/talk"), identity: "talk.md", worktrees: true }];
       const policy = policyFromConfig(cfg, agents)!;
+      assert.ok(policy.secretFiles.includes(join(dir, "claude/.credentials.json")), "Claude's sign-in file is a secret file");
       for (const folder of [homedir(), tmpdir(), join(dir, "crew"), join(dir, "t3/projects/talk")]) assert.ok(policy.roots.includes(folder), folder);
       const check = (path: string) => checkPath(policy, join(dir, path));
       assert.deepEqual(

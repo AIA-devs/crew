@@ -448,7 +448,7 @@ public struct CallMachine: Sendable {
     public mutating func receive(_ frame: ServerFrame, now: Date) -> [CallEffect] {
         run {
             switch frame {
-            case .snapshot(_, let lists, _, _, _, _, _):
+            case .snapshot(_, let lists, _, _, _, _, _, _):
                 let refresh: Bool = !$0.awaitingSnapshot
                 $0.awaitingSnapshot = false
                 let previous = $0.calls
