@@ -546,7 +546,7 @@ zoom_ab() {
   defaults write "$prefs" crew.mac.zoom -float "$level"
   look dark
   start "$tag" 1470 920 || return 1
-  for agent in rvn claude-workers heartbit; do
+  for agent in rvn heartbit claude-workers; do
     open_chat "$agent" chat 3
     shot "$tag-$agent"
   done
