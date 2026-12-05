@@ -182,7 +182,6 @@ ring() {
 call() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[0]:-}" ringer="${agents[2]:-}" name
   [ -n "$agent" ] || return 0
-  name="$(agent_name "$agent")"
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
@@ -579,6 +578,84 @@ select_text() {
   quit_app
 }
 
+sheets() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh at x y width height
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  if press "Settings" AXButton; then
+    sleep 2.5
+    shot "$tag-sheet-settings-$mode"
+    press "=Done" || note "$(run_tool key escape)"
+    sleep 1.5
+  fi
+  if press "New agent" AXButton; then
+    sleep 3
+    shot "$tag-sheet-new-agent-$mode"
+    if [ "$tag" = 25-wide ]; then
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 1100 700)"
+      sleep 2
+      shot "$tag-sheet-new-agent-window-resized-$mode"
+      note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+      sleep 2
+    fi
+    press "Cancel" || true
+    sleep 1.5
+  fi
+  if [ -n "$question_agent" ] && [ -n "$question_id" ]; then
+    open_chat "$question_agent" "$question_id" 4
+    shot "$tag-sheet-answer-$mode"
+    note "$(run_tool key escape)"
+    sleep 1.5
+  fi
+  [ -n "$agent" ] || { quit_app; return 0; }
+  open_chat "$agent" chat 3
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    sleep 1
+  fi
+  at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
+  read -r x y width height _ <<< "$at"
+  if [ -n "$height" ] && [ "$width" -eq "$width" ] 2>/dev/null; then
+    run_tool pointer rightdown "$((x + 40))" "$((y + 14))" > /dev/null
+    sleep 0.1
+    run_tool pointer rightup "$((x + 40))" "$((y + 14))" > /dev/null
+    sleep 1.2
+    note "$(run_tool key down)"
+    note "$(run_tool key down)"
+    note "$(run_tool key down)"
+    note "$(run_tool key return)"
+    sleep 2
+    shot "$tag-sheet-select-text-$mode"
+    press "=Done" || note "$(run_tool key escape)"
+    sleep 1.5
+  else
+    note "report text not found: $at"
+  fi
+  if press "Show the agent page"; then
+    sleep 2
+    if press "Edits the name and character"; then
+      sleep 2
+      shot "$tag-sheet-name-character-$mode"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+    if press "Change the look of"; then
+      sleep 3
+      shot "$tag-sheet-look-$mode"
+      press "Cancel" || true
+      sleep 1.5
+    fi
+  fi
+  note "other windows: $(others)"
+  quit_app
+}
+
 crash_report() {
   local tag="$1" report
   sleep 3
@@ -814,7 +891,7 @@ if want select; then
 fi
 if want attach; then
   attach light 24-default "$width" "$height"
-  attach dark 25-wide 1470 920
+  attach dark 28-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
@@ -830,6 +907,11 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
+fi
+if want sheets; then
+  sheets dark 25-wide 1470 920
+  sheets light 26-default "$width" "$height"
+  sheets light 27-narrow 900 600
 fi
 if want agents; then
   new_agent dark 16-wide 1470 920 full

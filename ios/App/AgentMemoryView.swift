@@ -325,7 +325,7 @@ struct MemoryCorrectionSheet: View {
                 }
             }
         }
-        .modifier(SheetTheme())
+        .modifier(SheetTheme(size: .compact))
         .presentationDetents([.medium, .large])
         .onAppear {
             guard !loaded else { return }
