@@ -484,32 +484,6 @@ zoom_key() {
   note "$pressed: zoom $(zoom_level)"
 }
 
-zoom_hang() {
-  local tag="32-min"
-  defaults write "$prefs" crew.mac.zoom -float 1
-  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
-  look dark
-  start "dark-$tag" 662 431 || return 1
-  note "window at the minimum: $(run_tool window "$process" | head -1)"
-  open_chat claude-workers chat 3
-  shot "$tag-zoom-100-min-dark"
-  if file_link "~/crew-snapshot/release-plan.md"; then
-    sleep 3
-    shot "$tag-zoom-100-min-file-dark"
-    limit 20 sample "$(app_pid)" 2 -file "$out/$tag-zoom-100-min-sample.txt" > /dev/null 2>&1 || true
-    note "min window with the file at 100: $(run_tool press "$(app_pid)" "Close the file")"
-  fi
-  quit_app
-  defaults write "$prefs" crew.mac.zoom -float 1.5
-  start "dark-$tag-steps" 1470 920 || return 1
-  open_chat claude-workers chat 3
-  for _ in 1 2 3; do zoom_key equal command; done
-  shot "$tag-zoom-200-nofile-dark"
-  note "zoom 200 without the file: $(run_tool press "$(app_pid)" "Show the agent page")"
-  quit_app
-  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
-}
-
 zoom() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[2]:-}"
   [ -n "$agent" ] || return 0
@@ -571,7 +545,9 @@ zoom() {
   shot "$tag-zoom-150-typed-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-150-typed.txt"
   note "typed text in the tree at 150: $(grep -c "Zoomed in to 150" "$out/ui-tree-$tag-zoom-150-typed.txt")"
+  local opened=""
   if file_link "~/crew-snapshot/release-plan.md"; then
+    opened=1
     sleep 2
     shot "$tag-zoom-150-file-$mode"
     note "file pane width before the drag: $(defaults read "$prefs" crew.mac.filePaneWidth 2>/dev/null || echo unset)"
@@ -581,8 +557,19 @@ zoom() {
   for _ in 1 2 3 4; do zoom_key equal command; done
   note "window at 200: $(run_tool window "$process" | head -1)"
   shot "$tag-zoom-200-$mode"
-  limit 30 sample "$(app_pid)" 4 -mayDie -file "$out/$tag-zoom-200-sample.txt" > /dev/null 2>&1 || note "sample at 200 failed"
-  press "Close the file" && sleep 1.5
+  if [ -n "$opened" ]; then
+    if press "Close the file"; then
+      verdict "zoom-200-with-file-and-text-$mode" pass
+      sleep 1.5
+    else
+      verdict "zoom-200-with-file-and-text-$mode" "FAIL (the app does not answer)"
+      limit 30 sample "$(app_pid)" 4 -mayDie -file "$out/$tag-zoom-200-sample.txt" > /dev/null 2>&1 || true
+    fi
+  elif limit 20 "$tool" tree "$(app_pid)" 2>/dev/null | grep -q "Zoomed in to 150"; then
+    verdict "zoom-200-with-text-$mode" pass
+  else
+    verdict "zoom-200-with-text-$mode" "FAIL (the app does not answer)"
+  fi
   shot "$tag-zoom-200-closed-$mode"
   zoom_key 0 command+shift
   shot "$tag-zoom-reset-$mode"
@@ -997,9 +984,6 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
-if want zoomhang; then
-  zoom_hang
-fi
 if want zoom; then
   zoom dark 30-wide 1470 920
   zoom light 31-default "$width" "$height"

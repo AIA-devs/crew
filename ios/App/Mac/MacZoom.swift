@@ -57,7 +57,6 @@ final class MacZoomAnchor: UIView {
             host.transform = .identity
             host.frame = CGRect(origin: .zero, size: size)
             controller.additionalSafeAreaInsets = UIEdgeInsets(top: safe.top / zoom - safe.top, left: safe.left / zoom - safe.left, bottom: safe.bottom / zoom - safe.bottom, right: safe.right / zoom - safe.right)
-            NSLog("CREWZOOM bake zoom=%.2f windowSafe=%@ hostSafe=%@", zoom, NSCoder.string(for: safe), NSCoder.string(for: host.safeAreaInsets))
         }
         let transform: CGAffineTransform = zoom == 1 ? .identity : CGAffineTransform(scaleX: zoom, y: zoom)
         if host.transform != transform {
@@ -74,7 +73,6 @@ final class MacZoomAnchor: UIView {
         if MacWindowMetrics.shared.size != size {
             MacWindowMetrics.shared.size = size
         }
-        NSLog("CREWZOOM apply zoom=%.2f window=%@ hostSafe=%@", zoom, NSCoder.string(for: size), NSCoder.string(for: host.safeAreaInsets))
     }
 }
 
