@@ -151,4 +151,66 @@ final class PanelAndRowTests: XCTestCase {
         XCTAssertEqual(VoiceWave.heights(seed: "12", count: 28).count, 28)
         XCTAssertNotEqual(VoiceWave.heights(seed: "12", count: 28), VoiceWave.heights(seed: "13", count: 28))
     }
+
+    func testVoiceChoiceWaitsForTheServerAndGivesUpAfterSixSeconds() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var choice = VoiceChoice()
+        XCTAssertFalse(choice.choose("a", current: "a", now: start))
+        XCTAssertTrue(choice.choose("b", current: "a", now: start))
+        XCTAssertEqual(choice.selected(current: "a"), "b")
+        XCTAssertFalse(choice.choose("b", current: "a", now: start))
+        XCTAssertFalse(choice.expire(now: start.addingTimeInterval(5.9)))
+        choice.confirm(current: "a")
+        XCTAssertEqual(choice.pending, "b")
+        choice.confirm(current: "b")
+        XCTAssertNil(choice.pending)
+        XCTAssertEqual(choice.selected(current: "b"), "b")
+
+        XCTAssertTrue(choice.choose("c", current: "b", now: start))
+        XCTAssertFalse(choice.choose("b", current: "b", now: start))
+        XCTAssertNil(choice.pending)
+        XCTAssertNil(choice.deadline)
+
+        XCTAssertTrue(choice.choose("c", current: "b", now: start))
+        XCTAssertEqual(choice.deadline, start.addingTimeInterval(VoiceChoice.confirmWindow))
+        XCTAssertTrue(choice.expire(now: start.addingTimeInterval(6)))
+        XCTAssertEqual(choice.selected(current: "b"), "b")
+        XCTAssertFalse(choice.expire(now: start.addingTimeInterval(7)))
+
+        XCTAssertTrue(choice.choose("d", current: nil, now: start))
+        choice.notSent()
+        XCTAssertNil(choice.selected(current: nil))
+    }
+
+    func testVoiceSamplesPlayFromTheAppAndFallBackToTheServer() throws {
+        let socket = try XCTUnwrap(URL(string: "wss://box.tail.ts.net:8443/ws"))
+        let ru = VoiceSampleKey(voiceId: "SAz9YHcvj6GT2YYXdXww", language: .ru)
+        let en = VoiceSampleKey(voiceId: "SAz9YHcvj6GT2YYXdXww", language: .en)
+        XCTAssertEqual(VoiceSamples.resourceName(ru), "voice-SAz9YHcvj6GT2YYXdXww-ru")
+        XCTAssertEqual(VoiceSamples.previewURL(socket: socket, ru)?.absoluteString, "https://box.tail.ts.net:8443/voices/SAz9YHcvj6GT2YYXdXww/preview")
+        XCTAssertEqual(VoiceSamples.previewURL(socket: socket, en)?.absoluteString, "https://box.tail.ts.net:8443/voices/SAz9YHcvj6GT2YYXdXww/preview?lang=en")
+        let file = URL(fileURLWithPath: "/app/voice-SAz9YHcvj6GT2YYXdXww-ru.mp3")
+        let bundle: (String) -> URL? = { $0 == "voice-SAz9YHcvj6GT2YYXdXww-ru" ? file : nil }
+        XCTAssertEqual(VoiceSamples.source(ru, socket: socket, bundled: bundle), .bundled(file))
+        XCTAssertEqual(VoiceSamples.source(en, socket: socket, bundled: bundle), .server(try XCTUnwrap(VoiceSamples.previewURL(socket: socket, en))))
+        XCTAssertNil(VoiceSamples.source(en, socket: nil, bundled: bundle))
+        XCTAssertEqual(VoiceSamples.playbackRate(1.5), 1.5)
+        XCTAssertEqual(VoiceSamples.playbackRate(9), 2)
+        XCTAssertEqual(VoiceSamples.genderLabel("female"), "Female")
+        XCTAssertEqual(VoiceSamples.genderLabel("robot"), "Neutral")
+    }
+
+    func testTheAppBundlesASampleForEveryCatalogueVoiceUnderTheNameItLooksFor() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let catalogue = try JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent("config/voices.json"))) as? [[String: Any]]
+        let ids = try XCTUnwrap(catalogue).compactMap { $0["id"] as? String }
+        XCTAssertFalse(ids.isEmpty)
+        let folder = repo.appendingPathComponent("ios/App/Voices")
+        for id in ids {
+            for language in VoiceSampleLanguage.allCases {
+                let name = VoiceSamples.resourceName(VoiceSampleKey(voiceId: id, language: language)) + "." + VoiceSamples.resourceExtension
+                XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path), name)
+            }
+        }
+    }
 }

@@ -5,11 +5,11 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSyn
 import { createServer, type IncomingHttpHeaders, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { type AgentConfig, fileRoots, loadConfig } from "../server/config.ts";
-import { checkPath, expandPath, type FilePolicy, filePolicy, handleServerFile, parseRange, policyFromConfig } from "../server/serverFiles.ts";
-import { makeApp, png, tempDir, type TestApp } from "./helpers.ts";
+import { checkPath, expandPath, type FilePolicy, filePolicy, handleServerFile, handleServerWorkspace, homeDisplay, parseRange, policyFromConfig } from "../server/serverFiles.ts";
+import { fixture, makeApp, png, tempDir, type TestApp } from "./helpers.ts";
 
 type Reply = { status: number; headers: IncomingHttpHeaders; body: Buffer };
 
@@ -37,11 +37,9 @@ function query(path: string): string {
 function serve(policy: FilePolicy | null, log: { kind: string; detail: unknown }[] = []): Promise<{ server: Server; port: number }> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://crew.local");
-    void handleServerFile(policy, req, res, url, {
-      raw: url.pathname === "/api/fs/raw",
-      allowedOrigins: ["https://crew.example.ts.net:8443"],
-      log: (kind, detail) => log.push({ kind, detail }),
-    });
+    const opts = { allowedOrigins: ["https://crew.example.ts.net:8443"], log: (kind: string, detail: unknown) => log.push({ kind, detail }) };
+    if (url.pathname === "/api/fs/workspace") return handleServerWorkspace(policy, req, res, opts);
+    void handleServerFile(policy, req, res, url, { raw: url.pathname === "/api/fs/raw", ...opts });
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, port: (server.address() as AddressInfo).port })));
 }
@@ -657,6 +655,271 @@ describe("server files", () => {
   });
 });
 
+describe("server folders", () => {
+  let root: string;
+  let home: string;
+  let temp: string;
+  let projects: string;
+  let crew: string;
+  let policy: FilePolicy;
+  let server: Server;
+  let port: number;
+  const log: { kind: string; detail: unknown }[] = [];
+  const put = (path: string, content: string | Buffer) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  };
+  const folder = async (path: string, headers: Record<string, string> = {}, at = port) => {
+    const reply = await call(at, `/api/fs${query(path)}&folder=1`, { headers });
+    return { status: reply.status, json: JSON.parse(reply.body.toString("utf8")) };
+  };
+  const names = (json: { entries: { name: string }[] }) => json.entries.map((entry) => entry.name);
+  const workspace = async (headers: Record<string, string> = {}, at = port, method = "GET") => {
+    const reply = await call(at, "/api/fs/workspace", { headers, method });
+    return { status: reply.status, json: reply.body.length ? JSON.parse(reply.body.toString("utf8")) : null };
+  };
+
+  before(async () => {
+    root = realpathSync(tempDir("crew-folders-"));
+    home = join(root, "home");
+    temp = join(root, "tmp");
+    projects = join(home, "projects");
+    crew = join(projects, "crew");
+    for (const name of ["MAC.md", "file10.md", "file2.md", "B.md", "a.md"]) put(join(crew, "docs", name), `# ${name}\n`);
+    for (const name of ["research", "Zeta", "alpha"]) mkdirSync(join(crew, "docs", name), { recursive: true });
+    put(join(crew, "README.md"), "# Crew\n");
+    put(join(crew, ".git/config"), "[core]\n");
+    put(join(crew, ".env"), "TOKEN=1\n");
+    put(join(crew, "keys/a.txt"), "k\n");
+    put(join(crew, "id_rsa"), "secret\n");
+    put(join(crew, "tokenizer/vocab.ts"), "export {};\n");
+    put(join(crew, ".claude/CLAUDE.md"), "# Rules\n");
+    put(join(crew, ".claude/settings.json"), "{}\n");
+    put(join(crew, ".claude/skills/x/SKILL.md"), "# Skill\n");
+    put(join(home, ".ssh/config"), "Host x\n");
+    put(join(home, "elsewhere/x.txt"), "x\n");
+    put(join(root, "outside/y.txt"), "y\n");
+    put(join(temp, "report.md"), "# Report\n");
+    for (let index = 1; index <= 1005; index += 1) put(join(projects, "big", `item-${index}.txt`), "");
+    symlinkSync(join(crew, "docs"), join(crew, "latest"));
+    symlinkSync(join(crew, "docs/MAC.md"), join(crew, "mac-link.md"));
+    symlinkSync(join(home, "elsewhere"), join(crew, "elsewhere-link"));
+    symlinkSync(join(home, "elsewhere/x.txt"), join(crew, "elsewhere.txt"));
+    symlinkSync(join(crew, "nothing"), join(crew, "broken"));
+    execFileSync("mkfifo", [join(crew, "pipe")]);
+    policy = filePolicy({
+      home,
+      roots: [home, temp],
+      openFolders: [crew],
+      places: [
+        { name: "Crew", path: crew, place: "project", agentId: "crew" },
+        { name: "Projects", path: `${projects}/`, place: "projects" },
+        { name: "Temp", path: temp, place: "temp" },
+        { name: "Again", path: crew, place: "folder" },
+        { name: "Gone", path: join(home, "gone"), place: "folder" },
+        { name: "File", path: join(crew, "README.md"), place: "folder" },
+        { name: "SSH", path: join(home, ".ssh"), place: "folder" },
+        { name: "Keys", path: join(crew, "keys"), place: "folder" },
+        { name: "Outside", path: join(root, "outside"), place: "folder" },
+      ],
+    });
+    ({ server, port } = await serve(policy, log));
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("the workspace lists the places in the folder shape; missing, file, denied, repeated and outside places are dropped", async () => {
+    const reply = await workspace();
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.json, {
+      ok: true,
+      kind: "workspace",
+      path: "",
+      display: "Workspace",
+      name: "Workspace",
+      parent: null,
+      crumbs: [],
+      entries: [
+        { name: "Crew", path: crew, display: "~/projects/crew", kind: "folder", place: "project", agentId: "crew" },
+        { name: "Projects", path: projects, display: "~/projects", kind: "folder", place: "projects" },
+        { name: "Temp", path: temp, display: temp, kind: "folder", place: "temp" },
+      ],
+      total: 3,
+      hidden: 0,
+      truncated: false,
+    });
+    assert.equal(policy.workspaceText, `~/projects and ${temp}`);
+  });
+
+  test("a folder lists one level: folders first, then names in natural order ignoring case; files with their size", async () => {
+    const reply = await folder("~/projects/crew/docs");
+    assert.equal(reply.status, 200);
+    const docs = join(crew, "docs");
+    assert.deepEqual({ ...reply.json, entries: [] }, {
+      ok: true,
+      kind: "folder",
+      path: docs,
+      display: "~/projects/crew/docs",
+      name: "docs",
+      parent: crew,
+      crumbs: [
+        { name: "Projects", path: projects },
+        { name: "Crew", path: crew },
+        { name: "docs", path: docs },
+      ],
+      entries: [],
+      total: 8,
+      hidden: 0,
+      truncated: false,
+    });
+    assert.deepEqual(names(reply.json), ["alpha", "research", "Zeta", "a.md", "B.md", "file2.md", "file10.md", "MAC.md"]);
+    const [research, mac] = [reply.json.entries[1], reply.json.entries[7]];
+    assert.deepEqual({ ...research, modifiedAt: "" }, { name: "research", path: join(docs, "research"), kind: "folder", modifiedAt: "" });
+    assert.deepEqual({ ...mac, modifiedAt: "" }, { name: "MAC.md", path: join(docs, "MAC.md"), kind: "file", size: 9, modifiedAt: "" });
+    assert.match(mac.modifiedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
+  test("parent is null at the outermost place and set below it; crumbs start at the outermost place and name the places", async () => {
+    const top = await folder("~/projects/");
+    assert.deepEqual([top.json.path, top.json.name, top.json.parent, top.json.crumbs], [projects, "projects", null, [{ name: "Projects", path: projects }]]);
+    const nested = await folder(crew);
+    assert.deepEqual([nested.json.name, nested.json.parent, nested.json.crumbs], ["crew", projects, [{ name: "Projects", path: projects }, { name: "Crew", path: crew }]]);
+    const tmp = await folder(temp);
+    assert.deepEqual([tmp.json.name, tmp.json.parent, tmp.json.crumbs, names(tmp.json)], ["tmp", null, [{ name: "Temp", path: temp }], ["report.md"]]);
+  });
+
+  test("keys, hidden files, links that lead out or nowhere and FIFOs are counted as hidden, not shown; a symlink takes its target's kind", { timeout: 5000 }, async () => {
+    const reply = await folder("~/projects/crew");
+    assert.deepEqual(names(reply.json), [".claude", "docs", "latest", "tokenizer", "elsewhere.txt", "mac-link.md", "README.md"]);
+    assert.deepEqual([reply.json.total, reply.json.hidden], [7, 7]);
+    const latest = reply.json.entries.find((entry: { name: string }) => entry.name === "latest");
+    assert.deepEqual({ ...latest, modifiedAt: "" }, { name: "latest", path: join(crew, "latest"), kind: "folder", link: true, modifiedAt: "" });
+    const link = reply.json.entries.find((entry: { name: string }) => entry.name === "mac-link.md");
+    assert.deepEqual({ ...link, modifiedAt: "" }, { name: "mac-link.md", path: join(crew, "mac-link.md"), kind: "file", link: true, size: 9, modifiedAt: "" });
+    const through = await folder("~/projects/crew/latest");
+    assert.deepEqual([through.json.path, through.json.parent, through.json.crumbs.at(-1), through.json.entries[0].path], [join(crew, "latest"), crew, { name: "latest", path: join(crew, "latest") }, join(crew, "latest/alpha")]);
+  });
+
+  test(".claude lists only Markdown files and its folders; a folder whose name only looks like a secret lists", async () => {
+    const claude = await folder("~/projects/crew/.claude");
+    assert.deepEqual([names(claude.json), claude.json.hidden], [["skills", "CLAUDE.md"], 1]);
+    const tokenizer = await folder("~/projects/crew/tokenizer");
+    assert.deepEqual([tokenizer.status, names(tokenizer.json)], [200, ["vocab.ts"]]);
+  });
+
+  test("the folder check: secret file names do not apply to folders, .claude and .codex open as folders, the rest as for files", () => {
+    const table: [string, string | null][] = [
+      ["tokenizer", null],
+      ["SecretCards", null],
+      ["api_token_prod", null],
+      [".claude", null],
+      [".claude/skills/x", null],
+      [".codex", null],
+      ["keys", "denied"],
+      ["Secrets", "denied"],
+      ["credentials/x", "denied"],
+      [".claude/.hidden", "denied"],
+      [".git", "denied"],
+      [".env", "denied"],
+      [".vscode", "denied"],
+    ];
+    assert.deepEqual(
+      table.map(([path]) => [path, checkPath(policy, join(crew, path), { folder: true })]),
+      table,
+    );
+    assert.deepEqual(["tokenizer", "SecretCards", ".claude", ".codex"].map((path) => checkPath(policy, join(crew, path))), ["denied", "denied", "denied", "denied"]);
+    assert.deepEqual([checkPath(policy, join(root, "outside"), { folder: true }), checkPath(filePolicy({ home, roots: ["/"] }), "/proc/self", { folder: true })], ["outside", "denied"]);
+  });
+
+  test("a folder outside the workspace, through a link that leads out, denied, missing or unreadable is refused with its sentence", async () => {
+    const outsideWorkspace = { ok: false, reason: "outside", error: `Crew shows folders only inside ~/projects and ${temp}.` };
+    assert.deepEqual(await folder("~/elsewhere"), { status: 403, json: { ...outsideWorkspace, path: join(home, "elsewhere"), display: "~/elsewhere" } });
+    assert.deepEqual(await folder("~"), { status: 403, json: { ...outsideWorkspace, path: home, display: "~" } });
+    assert.deepEqual(await folder("~/projects/crew/elsewhere-link"), { status: 403, json: { ...outsideWorkspace, path: join(crew, "elsewhere-link"), display: "~/projects/crew/elsewhere-link" } });
+    const roots = await folder(join(root, "outside"));
+    assert.deepEqual([roots.status, roots.json.reason, roots.json.error], [403, "outside", `Crew opens files only inside ~ and ${temp}.`]);
+    const denied = "Crew doesn’t open this file: it may hold a key, a token or a password.";
+    for (const path of ["~/projects/crew/keys", "~/projects/crew/.git", "~/.ssh"]) {
+      const reply = await folder(path);
+      assert.deepEqual([path, reply.status, reply.json.reason, reply.json.error], [path, 403, "denied", denied]);
+    }
+    assert.deepEqual(await folder("~/projects/crew/nothing"), { status: 404, json: { ok: false, reason: "missing", error: "There is no such file on the server.", path: join(crew, "nothing"), display: "~/projects/crew/nothing" } });
+    if (!isRoot) {
+      put(join(projects, "locked/a.txt"), "a\n");
+      chmodSync(join(projects, "locked"), 0o000);
+      try {
+        assert.deepEqual(await folder("~/projects/locked"), { status: 403, json: { ok: false, reason: "unreadable", error: "Crew can’t read this folder.", path: join(projects, "locked"), display: "~/projects/locked" } });
+      } finally {
+        chmodSync(join(projects, "locked"), 0o755);
+      }
+    }
+  });
+
+  test("with folder=1 a file answers as it always did; without it a folder is still the folder refusal; raw ignores it", async () => {
+    const plain = await call(port, `/api/fs${query("~/projects/crew/README.md")}`);
+    const asked = await call(port, `/api/fs${query("~/projects/crew/README.md")}&folder=1`);
+    assert.deepEqual([asked.status, JSON.parse(asked.body.toString())], [200, JSON.parse(plain.body.toString())]);
+    for (const path of ["~/projects/crew/id_rsa", "~/projects/crew/token", "~/projects/crew/.env", "~/projects/crew/pipe"]) {
+      const before = await call(port, `/api/fs${query(path)}`);
+      const after = await call(port, `/api/fs${query(path)}&folder=1`);
+      assert.deepEqual([path, after.status, JSON.parse(after.body.toString())], [path, before.status, JSON.parse(before.body.toString())]);
+    }
+    const old = await call(port, `/api/fs${query("~/projects/crew/docs")}`);
+    assert.deepEqual([old.status, JSON.parse(old.body.toString())], [400, { ok: false, reason: "folder", error: "This is a folder, not a file.", path: join(crew, "docs"), display: "~/projects/crew/docs" }]);
+    const rawFolder = await call(port, `/api/fs/raw${query("~/projects/crew/docs")}&folder=1`);
+    assert.deepEqual([rawFolder.status, JSON.parse(rawFolder.body.toString()).reason], [400, "folder"]);
+  });
+
+  test("a folder of more than 1000 entries answers the first 1000 in order with the total and truncated", async () => {
+    const reply = await folder("~/projects/big");
+    assert.deepEqual([reply.json.entries.length, reply.json.total, reply.json.truncated, reply.json.hidden], [1000, 1005, true, 0]);
+    assert.deepEqual([reply.json.entries[0].name, reply.json.entries[1].name, reply.json.entries.at(-1).name], ["item-1.txt", "item-2.txt", "item-1000.txt"]);
+  });
+
+  test("the workspace has the same Origin checks and methods as files; with no places folders are off", async () => {
+    const refused: Record<string, string>[] = [{ "sec-fetch-site": "cross-site" }, { origin: "https://evil.example" }];
+    for (const headers of refused) {
+      assert.deepEqual(await workspace(headers), { status: 403, json: { ok: false, reason: "denied", error: "forbidden" } });
+    }
+    assert.equal((await workspace({ origin: "https://crew.example.ts.net:8443" })).status, 200);
+    for (const method of ["POST", "HEAD", "PUT"]) assert.equal((await workspace({}, port, method)).status, 405);
+    const cross = await folder("~/projects/crew", { "sec-fetch-site": "cross-site" });
+    assert.deepEqual(cross, { status: 403, json: { ok: false, reason: "denied", error: "forbidden" } });
+    const off = { ok: false, reason: "off", error: "Crew shows no folders on this server." };
+    const none = await serve(filePolicy({ home, roots: [home] }));
+    const nothing = await serve(null);
+    try {
+      assert.deepEqual(await workspace({}, none.port), { status: 403, json: off });
+      assert.deepEqual(await folder("~/projects", {}, none.port), { status: 403, json: { ...off, path: projects, display: "~/projects" } });
+      assert.equal((await call(none.port, `/api/fs${query("~/projects/crew/README.md")}&folder=1`)).status, 200);
+      assert.deepEqual(await workspace({}, nothing.port), { status: 403, json: off });
+      assert.deepEqual(await folder("~/projects", {}, nothing.port), { status: 403, json: { ok: false, reason: "off", error: "Opening server files is turned off on this server." } });
+    } finally {
+      await new Promise<void>((resolve) => none.server.close(() => resolve()));
+      await new Promise<void>((resolve) => nothing.server.close(() => resolve()));
+    }
+  });
+
+  test("a listing is a server-folder event with the entries and hidden counts; a refused folder is server-file-refused", async () => {
+    log.length = 0;
+    await folder("~/projects/crew/docs");
+    await workspace();
+    await folder("~/projects/crew/keys");
+    await folder("~/elsewhere");
+    await workspace({ "sec-fetch-site": "cross-site" });
+    assert.deepEqual(log, [
+      { kind: "server-folder", detail: { entries: 8, hidden: 0 } },
+      { kind: "server-folder", detail: { entries: 3, hidden: 0 } },
+      { kind: "server-file-refused", detail: { reason: "denied", path: join(crew, "keys") } },
+      { kind: "server-file-refused", detail: { reason: "outside", path: join(home, "elsewhere") } },
+      { kind: "server-file-refused", detail: { reason: "forbidden", path: null } },
+    ]);
+  });
+});
+
 describe("server files configuration", () => {
   test("CREW_FILE_ROOTS: unset is the default, set replaces it, empty or off turns opening off", () => {
     assert.equal(loadConfig({}).fileRoots, null);
@@ -676,9 +939,11 @@ describe("server files configuration", () => {
         T3_HOME: join(dir, "t3"),
         CREW_ELEVENLABS_KEY_FILE: join(dir, "voice/eleven.txt"),
         CREW_APNS_KEY_FILE: join(dir, "push/apns.txt"),
+        CLAUDE_CONFIG_DIR: join(dir, "claude"),
       });
       const agents: AgentConfig[] = [{ id: "talk", name: "Talk", projectRoot: join(dir, "t3/projects/talk"), identity: "talk.md", worktrees: true }];
       const policy = policyFromConfig(cfg, agents)!;
+      assert.ok(policy.secretFiles.includes(join(dir, "claude/.credentials.json")), "Claude's sign-in file is a secret file");
       for (const folder of [homedir(), tmpdir(), join(dir, "crew"), join(dir, "t3/projects/talk")]) assert.ok(policy.roots.includes(folder), folder);
       const check = (path: string) => checkPath(policy, join(dir, path));
       assert.deepEqual(
@@ -707,6 +972,48 @@ describe("server files configuration", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("CREW_WORKSPACE: unset is the default places, set replaces them, empty or off turns folders off", () => {
+    assert.equal(loadConfig({}).workspace, null);
+    assert.deepEqual(loadConfig({ CREW_WORKSPACE: "" }).workspace, []);
+    assert.deepEqual(loadConfig({ CREW_WORKSPACE: " Off " }).workspace, []);
+    assert.deepEqual(loadConfig({ CREW_WORKSPACE: " ~/work/ , /srv//data/x/,, ~ " }).workspace, [join(homedir(), "work"), "/srv/data/x", homedir()]);
+  });
+
+  test("the workspace from the config: each agent's project, Projects, Worktrees, Agent memory and Temp; missing ones and those outside the roots dropped", () => {
+    const dir = realpathSync(tempDir("crew-fs-places-"));
+    try {
+      for (const folder of ["projects/talk", "t3/worktrees", "crew/agents", "data"]) mkdirSync(join(dir, folder), { recursive: true });
+      const env = { CREW_HOME: join(dir, "crew"), CREW_CONFIG_DIR: join(dir, ".config/crew"), T3_HOME: join(dir, "t3"), CREW_PROJECTS_DIR: join(dir, "projects") };
+      const agents: AgentConfig[] = [
+        { id: "talk", name: "Talk", projectRoot: join(dir, "projects/talk"), identity: "talk.md", worktrees: true },
+        { id: "gone", name: "Gone", projectRoot: join(dir, "projects/gone"), identity: "gone.md", worktrees: true },
+      ];
+      const places = (extra: Record<string, string> = {}) => policyFromConfig(loadConfig({ ...env, ...extra }), agents)!.places.map((place) => [place.name, place.path, place.place, place.agentId ?? null]);
+      assert.deepEqual(places(), [
+        ["Talk", join(dir, "projects/talk"), "project", "talk"],
+        ["Projects", join(dir, "projects"), "projects", null],
+        ["Worktrees", join(dir, "t3/worktrees"), "worktrees", null],
+        ["Agent memory", join(dir, "crew/agents"), "memory", null],
+        ["Temp", resolve(tmpdir()), "temp", null],
+      ]);
+      assert.deepEqual(places({ CREW_WORKSPACE: `${join(dir, "data")}, ${join(dir, "projects")}/, ${join(dir, "projects/talk")}, ${join(dir, "missing")}` }), [
+        ["data", join(dir, "data"), "folder", null],
+        ["Projects", join(dir, "projects"), "projects", null],
+        ["Talk", join(dir, "projects/talk"), "project", "talk"],
+      ]);
+      assert.deepEqual(places({ CREW_WORKSPACE: "off" }), []);
+      assert.deepEqual(places({ CREW_FILE_ROOTS: join(dir, "crew") }), [["Agent memory", join(dir, "crew/agents"), "memory", null]]);
+      rmSync(join(dir, "t3/worktrees"), { recursive: true });
+      assert.deepEqual(places().map(([name]) => name), ["Talk", "Projects", "Agent memory", "Temp"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a path under the home folder is shown with ~", () => {
+    assert.deepEqual([homeDisplay(homedir()), homeDisplay(join(homedir(), "projects/crew")), homeDisplay("/srv/x")], ["~", "~/projects/crew", "/srv/x"]);
   });
 
   test("roots in the sentence: nested ones dropped, the home folder as ~", () => {
@@ -749,5 +1056,24 @@ describe("server files in the app", () => {
     assert.equal(app.serverFiles, null);
     const offPort = await app.listen();
     assert.equal(JSON.parse((await call(offPort, `/api/fs${query(plan)}`)).body.toString()).reason, "off");
+  });
+
+  test("/api/fs/workspace and folders are routed too, with the agents' projects as places", async () => {
+    await app?.cleanup();
+    const fx = fixture();
+    const docs = join(fx.dir, "projects/alpha/docs");
+    mkdirSync(docs, { recursive: true });
+    writeFileSync(join(docs, "plan.md"), "# Plan\n");
+    app = makeApp({ fx });
+    const port = await app.listen();
+    const places = JSON.parse((await call(port, "/api/fs/workspace")).body.toString());
+    assert.deepEqual(places.entries.find((entry: { agentId?: string }) => entry.agentId === "alpha"), { name: "Alpha", path: join(app.fx.dir, "projects/alpha"), display: join(app.fx.dir, "projects/alpha"), kind: "folder", place: "project", agentId: "alpha" });
+    const listed = JSON.parse((await call(port, `/api/fs${query(docs)}&folder=1`)).body.toString());
+    assert.deepEqual([listed.kind, listed.entries.map((entry: { name: string }) => entry.name)], ["folder", ["plan.md"]]);
+    assert.equal(app.store.events("server-folder").length, 2);
+    await app.cleanup();
+    app = makeApp({ env: { CREW_WORKSPACE: "off" } });
+    const offPort = await app.listen();
+    assert.equal(JSON.parse((await call(offPort, "/api/fs/workspace")).body.toString()).reason, "off");
   });
 });

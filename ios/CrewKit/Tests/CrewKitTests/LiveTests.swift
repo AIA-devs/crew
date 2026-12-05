@@ -15,7 +15,7 @@ final class LiveTests: XCTestCase {
         let transport = URLSessionWebSocketTransport(url: url, openTimeout: 10)
         try await transport.connect()
         let first = try await transport.receive()
-        guard case .text(let text) = first, case .snapshot(let agents, _, _, _, _, _, _) = ServerFrame.decode(text) else {
+        guard case .text(let text) = first, case .snapshot(let agents, _, _, _, _, _, _, _) = ServerFrame.decode(text) else {
             return XCTFail("first frame is not a snapshot")
         }
         XCTAssertFalse(agents.isEmpty)

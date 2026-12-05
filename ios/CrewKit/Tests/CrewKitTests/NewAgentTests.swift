@@ -4,7 +4,7 @@ import XCTest
 
 final class NewAgentTests: XCTestCase {
     func v20() throws -> (agents: [AgentView], archived: [ArchivedAgent]?, newAgent: NewAgentInfo?) {
-        guard case .snapshot(let agents, _, _, _, _, let archived, let newAgent) = try Fixture.frame("snapshot-v20.json") else {
+        guard case .snapshot(let agents, _, _, _, _, let archived, let newAgent, _) = try Fixture.frame("snapshot-v20.json") else {
             throw XCTSkip("snapshot-v20.json is not a snapshot")
         }
         return (agents, archived, newAgent)
@@ -43,7 +43,7 @@ final class NewAgentTests: XCTestCase {
     }
 
     func testOlderServerDecodesWithoutTheNewFields() throws {
-        guard case .snapshot(let agents, _, _, _, _, let archived, let newAgent) = try Fixture.frame("snapshot-v19.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, _, _, _, _, let archived, let newAgent, _) = try Fixture.frame("snapshot-v19.json") else { return XCTFail("not a snapshot") }
         XCTAssertNil(archived)
         XCTAssertNil(newAgent)
         XCTAssertTrue(agents.allSatisfy { $0.look == nil && $0.baseLook == nil })
@@ -474,7 +474,7 @@ final class NewAgentTests: XCTestCase {
         state.apply(.callPhase(callId: "c9", phase: .thinking))
         state.apply(.callPhase(callId: "gone", phase: .speaking))
         XCTAssertEqual(state.calls["c9"], live)
-        guard case .snapshot(let agents, var lists, let rate, let sleep, let inbox, _, let newAgent) = try Fixture.frame("snapshot-v20.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, var lists, let rate, let sleep, let inbox, _, let newAgent, _) = try Fixture.frame("snapshot-v20.json") else { return XCTFail("not a snapshot") }
         lists["marketing"] = [callMessage]
         lists["sparrow"] = [Message(id: 5, agentId: "sparrow", role: .agent, kind: .text, body: ["text": "Я снова здесь"], createdAt: "2026-12-01T10:00:00.000Z")]
         var restoredAgents = agents

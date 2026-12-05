@@ -30,6 +30,8 @@ question_id=""
 created_agent=""
 created_name=""
 archived_name=""
+folder_agent=""
+folder_link=""
 agents=()
 if [ -n "$seed" ] && [ -f "$seed" ]; then
   question_agent="$(jq -r '.question.agentId // empty' "$seed")"
@@ -37,6 +39,8 @@ if [ -n "$seed" ] && [ -f "$seed" ]; then
   created_agent="$(jq -r '.newAgents.created.id // empty' "$seed")"
   created_name="$(jq -r '.newAgents.created.name // empty' "$seed")"
   archived_name="$(jq -r '.newAgents.archived.name // empty' "$seed")"
+  folder_agent="$(jq -r '.folder.agentId // empty' "$seed")"
+  folder_link="$(jq -r '.folder.folder // empty' "$seed")"
   while IFS= read -r id; do agents+=("$id"); done < <(jq -r '.agents[]' "$seed")
 fi
 
@@ -477,6 +481,82 @@ files() {
 
 verdict() { note "check $1: $2"; }
 
+seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
+
+folders() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="$folder_agent" link="$folder_link" name
+  if [ -z "$agent" ] || [ -z "$link" ]; then
+    note "no folder link in the seed: folders skipped"
+    return 0
+  fi
+  name="$(agent_name "$agent")"
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  note "folders $tag $mode: link $link"
+  if file_link "$link"; then
+    sleep 3
+    shot "$tag-folder-$mode"
+  fi
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder.txt"
+  if seen "=Workspace" && seen "=research" && seen "=plan.md"; then verdict folder-link-opens-tree pass; else verdict folder-link-opens-tree FAIL; fi
+  press "=research" || true
+  sleep 2.5
+  shot "$tag-folder-expanded-$mode"
+  if seen "=interviews.md" && seen "=survey.csv"; then verdict subfolder-expands pass; else verdict subfolder-expands FAIL; fi
+  press "=interviews.md" || true
+  sleep 3
+  shot "$tag-folder-file-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder-file.txt"
+  if seen "Back to the previous file" && seen "Interviews, December" && ! seen "=survey.csv"; then verdict file-opens-from-tree pass; else verdict file-opens-from-tree FAIL; fi
+  if press "=More"; then
+    sleep 1.2
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder-file-menu.txt"
+    if press "=Show in Folder"; then
+      sleep 3
+      shot "$tag-folder-show-in-folder-$mode"
+      if seen "=survey.csv" && ! seen "Interviews, December"; then verdict show-in-folder-opens-folder pass; else verdict show-in-folder-opens-folder FAIL; fi
+      press "Back to the previous file" || true
+      sleep 2
+    else
+      verdict show-in-folder-opens-folder FAIL
+      note "$(run_tool key escape)"
+      sleep 1
+    fi
+  fi
+  press "Back to the previous file" || true
+  sleep 2
+  shot "$tag-folder-back-$mode"
+  if seen "=interviews.md" && seen "=survey.csv" && seen "=research"; then verdict back-returns-to-tree pass; else verdict back-returns-to-tree FAIL; fi
+  press "=Workspace" || true
+  sleep 3
+  shot "$tag-workspace-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-workspace.txt"
+  if seen "=Projects" && seen "=$(agent_name "${agents[0]:-}")"; then verdict workspace-crumb-lists-places pass; else verdict workspace-crumb-lists-places FAIL; fi
+  if press "=Projects"; then
+    sleep 2.5
+    shot "$tag-workspace-projects-$mode"
+  fi
+  press "Close the folder" || true
+  sleep 1.5
+  if press "Show the agent page"; then
+    sleep 2
+    if press "Files of $name"; then
+      sleep 3
+      shot "$tag-agent-files-$mode"
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-files.txt"
+    fi
+  fi
+  note "view menu: $(run_tool menu "$(app_pid)" View | tr '\n' ';')"
+  press "Close the folder" || true
+  sleep 1
+  note "$(run_tool key e command+shift)"
+  sleep 3
+  shot "$tag-files-key-$mode"
+  quit_app
+}
+
 select_text() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" at x y width height x0 y0 x1 step copied menu word moved
   [ -n "$agent" ] || return 0
@@ -575,6 +655,81 @@ select_text() {
   else
     verdict file-link-opens-pane FAIL
   fi
+  quit_app
+}
+
+voice_of() {
+  node --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    console.log(db.prepare("SELECT voice_id FROM agents WHERE id = ?").get(process.argv[2])?.voice_id ?? "");
+  ' "${CREW_HOME:-}/crew.sqlite" "$1" 2>/dev/null
+}
+
+has_label() { run_tool tree "$(app_pid)" | grep -qF "$1"; }
+
+voices() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[0]:-}" before pick pick_id after
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if ! press "Show the agent page"; then
+    verdict voice-row-on-page "FAIL (no agent page)"
+    quit_app
+    return 0
+  fi
+  sleep 2
+  has_label "Change the voice of" || { scroll "Edits the name and character" 30; sleep 1.5; }
+  shot "$tag-voice-page-$mode"
+  before="$(voice_of "$agent")"
+  note "voice of $agent before: $before"
+  if [ "$before" = Jbte7ht1CqapnZvc4KpK ]; then pick="Marina"; pick_id=ymDCYd8puC7gYjxIamPt; else pick="Kari"; pick_id=Jbte7ht1CqapnZvc4KpK; fi
+  if ! press "Change the voice of"; then
+    verdict voice-row-on-page FAIL
+    quit_app
+    return 0
+  fi
+  verdict voice-row-on-page pass
+  sleep 2.5
+  shot "$tag-voice-sheet-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-voice-sheet.txt"
+  if grep -q "Play the River sample" "$out/ui-tree-$tag-voice-sheet.txt" && grep -q "$pick, Female" "$out/ui-tree-$tag-voice-sheet.txt"; then verdict voice-sheet-lists-voices pass; else verdict voice-sheet-lists-voices FAIL; fi
+  if press "Play the $pick sample"; then
+    sleep 0.6
+    shot "$tag-voice-playing-$mode"
+    if has_label "Stop the $pick sample"; then verdict voice-sample-plays-at-once pass; else verdict voice-sample-plays-at-once FAIL; fi
+    sleep 10
+    if has_label "Play the $pick sample"; then verdict voice-sample-ends pass; else verdict voice-sample-ends FAIL; fi
+  else
+    verdict voice-sample-plays-at-once "FAIL (no play button)"
+  fi
+  if press "English"; then
+    sleep 1
+    press "Play the $pick sample" > /dev/null
+    sleep 0.6
+    shot "$tag-voice-playing-english-$mode"
+    if has_label "Stop the $pick sample"; then verdict voice-sample-english pass; else verdict voice-sample-english FAIL; fi
+    press "Stop the $pick sample" > /dev/null || true
+    press "Russian" > /dev/null || true
+  fi
+  if press "=$pick, Female"; then
+    for _ in $(seq 1 20); do
+      after="$(voice_of "$agent")"
+      [ "$after" = "$pick_id" ] && break
+      sleep 0.5
+    done
+    note "voice of $agent after: $after"
+    if [ "$after" = "$pick_id" ]; then verdict voice-choice-saved pass; else verdict voice-choice-saved FAIL; fi
+    sleep 1
+    shot "$tag-voice-picked-$mode"
+  else
+    verdict voice-choice-saved "FAIL (no row for $pick)"
+  fi
+  press "Done" || true
+  sleep 1.5
+  shot "$tag-voice-page-after-$mode"
+  if has_label "Change the voice of" && run_tool tree "$(app_pid)" | grep -q "$pick"; then verdict voice-page-shows-choice pass; else verdict voice-page-shows-choice FAIL; fi
   quit_app
 }
 
@@ -1051,8 +1206,8 @@ if want attach; then
   attach dark 28-wide 1470 920
 fi
 if want sends; then
-  sends light 29-default "$width" "$height"
-  sends dark 30-wide 1470 920
+  sends light 33-default "$width" "$height"
+  sends dark 34-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
@@ -1068,6 +1223,14 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
+fi
+if want folders; then
+  folders dark 31-wide 1470 920
+  folders light 32-narrow 900 600
+fi
+if want voice; then
+  voices dark 29-wide 1470 920
+  voices light 30-narrow 900 600
 fi
 if want sheets; then
   sheets dark 25-wide 1470 920

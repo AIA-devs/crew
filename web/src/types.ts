@@ -53,6 +53,7 @@ export type AgentView = {
   link: string | null;
   subagents: SubView[];
   projectName?: string;
+  projectDir?: string;
   alias?: string | null;
   persona?: string | null;
   activity?: AgentActivity | null;
@@ -191,6 +192,27 @@ export type InboxItem = {
   pr?: PullRequest;
 };
 
+export type UsageSeverity = "normal" | "warning" | "critical";
+
+export type UsageLimit = { label: string; usedPercent: number; resetsAt: string | null; severity: UsageSeverity };
+
+export type UsageMeterId = "claude" | "elevenlabs";
+
+export type UsageMeter = {
+  id: UsageMeterId;
+  name: string;
+  leftPercent: number;
+  severity: UsageSeverity;
+  resetsAt: string | null;
+  spent24h: number | null;
+  spentSince: string | null;
+  pace: boolean;
+  limits: UsageLimit[];
+  detail: string | null;
+  checkedAt: string;
+  error: string | null;
+};
+
 export type MemoryAction = "forget" | "correct";
 
 export type MemoryItem = {
@@ -210,11 +232,12 @@ export type MemorySection = { key: MemorySectionKey; title: string; file: "index
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
   | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
   | { t: "agent.removed"; agentId: string }
   | { t: "archived"; archived: ArchivedAgent[] }
   | { t: "inbox"; items: InboxItem[] }
+  | { t: "usage"; meters: UsageMeter[] }
   | { t: "memory"; memory: MemoryView | null; agentId?: string }
   | { t: "sleep"; sleep: SleepState }
   | { t: "voices"; voices: VoiceView[] }
@@ -263,6 +286,7 @@ export type ClientFrame =
   | { t: "sleep.set"; on: boolean }
   | { t: "memory.get"; agentId: string | null }
   | { t: "inbox.refresh" }
+  | { t: "usage.refresh" }
   | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
   | { t: "agent.create"; nonce: string; name: string; look: Look; area: string; persona: string | null }
   | { t: "agent.look"; nonce: string; agentId: string; look: Look }

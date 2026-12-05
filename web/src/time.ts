@@ -100,6 +100,18 @@ export function untilShort(iso: string | null | undefined, now: number): string 
   return when.replace(/^(Tomorrow|Yesterday) /, (word) => word.toLowerCase());
 }
 
+export function resetsShort(iso: string | null | undefined, now: number): string {
+  const t = parseTime(iso);
+  if (t === null) return "";
+  const d = new Date(t);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const diff = Math.round((startOfDay(t) - startOfDay(now)) / 86400000);
+  if (diff <= 0) return time;
+  if (diff === 1) return `tomorrow ${time}`;
+  if (diff <= 6) return `${WEEKDAYS[d.getDay()]} ${time}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+}
+
 export function everyLabel(ms: number | null | undefined): string {
   if (typeof ms !== "number" || !(ms > 0)) return "";
   if (ms < 60000) return `every ${Math.max(1, Math.round(ms / 1000))} s`;

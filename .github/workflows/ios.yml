@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (overview, chats, question, select, attach, sends, call, keys, files, sheets, agents); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (overview, chats, question, select, attach, sends, call, keys, files, folders, voice, sheets, agents); empty runs all
         type: string
         default: ""
       send_rounds:
@@ -99,10 +99,10 @@ jobs:
           mkdir -p "$SNAPSHOT_DIR" "$RUNNER_TEMP/crew-home" "$RUNNER_TEMP/crew-config" "$RUNNER_TEMP/projects"
           echo "CREW_HOME=$RUNNER_TEMP/crew-home" >> "$GITHUB_ENV"
           CREW_CONFIG_DIR="$RUNNER_TEMP/crew-config" CREW_HOME="$RUNNER_TEMP/crew-home" CREW_PROJECTS_DIR="$RUNNER_TEMP/projects" \
-            CREW_T3=fake CREW_VOICE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
+            CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$SNAPSHOT_DIR/server.log" 2>&1 &
           nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" --new-agents \
-            --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
+            --projects "$RUNNER_TEMP/projects" --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)

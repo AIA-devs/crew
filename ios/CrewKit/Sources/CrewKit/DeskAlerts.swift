@@ -232,7 +232,7 @@ public struct DeskAlerts: Hashable, Sendable {
 
     public mutating func note(_ frame: ServerFrame) -> [DeskAlertEvent] {
         switch frame {
-        case .snapshot(let agents, let lists, _, _, _, _, _):
+        case .snapshot(let agents, let lists, _, _, _, _, _, _):
             names = [:]
             for agent in agents {
                 names[agent.id] = agent.name

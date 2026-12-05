@@ -81,10 +81,11 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.t, "snapshot");
     assert.deepEqual(snapshot.agents.map((a: { id: string }) => a.id), ["alpha", "beta"]);
     const view = snapshot.agents[0];
-    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "baseLook", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "look", "model", "name", "openQuestions", "persona", "pinnedAt", "projectName", "readMessageId", "readUpTo", "schedules", "status", "subagents", "unread", "voiceId"]);
+    assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "baseLook", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "look", "model", "name", "openQuestions", "persona", "pinnedAt", "projectDir", "projectName", "readMessageId", "readUpTo", "schedules", "status", "subagents", "unread", "voiceId"]);
     assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt, view.deliveredUpTo, view.readUpTo, view.look, view.baseLook], ["Alpha", "Alpha", null, null, null, [], null, null, null, null, null, null]);
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(snapshot.archived, []);
+    assert.deepEqual(snapshot.usage, []);
     assert.deepEqual(Object.keys(snapshot.newAgent).sort(), ["looks", "projectsDir"]);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
     const notice = snapshot.messages.alpha[0];

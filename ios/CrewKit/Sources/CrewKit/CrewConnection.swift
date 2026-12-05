@@ -324,6 +324,11 @@ public actor CrewConnection {
     }
 
     @discardableResult
+    public func refreshUsage() -> Bool {
+        rawSend(.usageRefresh)
+    }
+
+    @discardableResult
     public func refreshMemory() -> Bool {
         guard let agentId = memoryWatch else { return false }
         return rawSend(.memoryGet(agentId: agentId))
@@ -771,7 +776,7 @@ public actor CrewConnection {
         }
         state.apply(frame, refresh: refresh)
         switch frame {
-        case .snapshot(_, let lists, _, _, _, _, _):
+        case .snapshot(_, let lists, _, _, _, _, _, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
             outbox.settle(with: all)
         case .memory(_, let view):

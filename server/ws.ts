@@ -14,6 +14,7 @@ import type { SleepState } from "./sleep.ts";
 import { AGENT_ERRORS, humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
+import type { UsageMeter } from "./usage.ts";
 import type { VoiceView } from "./voice/voices.ts";
 
 export type Level = "info" | "error";
@@ -146,6 +147,8 @@ export type WsDeps = {
   answerSecret?(input: SecretAnswerInput): Promise<SecretResult>;
   inbox?(): InboxItem[];
   refreshInbox?(): void;
+  usage?(): UsageMeter[];
+  refreshUsage?(): void;
   memory?: Memory;
   archived?(): ArchivedAgent[];
   newAgent?(): NewAgentInfo;
@@ -198,13 +201,14 @@ export function parsePin(frame: Record<string, unknown>, agentIds: readonly stri
   return { agentId, pinned: frame.pinned };
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "archived" | "newAgent">): {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "usage" | "archived" | "newAgent">): {
   t: "snapshot";
   agents: AgentView[];
   messages: Record<string, Message[]>;
   speechRate?: number;
   sleep: SleepState;
   inbox: InboxItem[];
+  usage: UsageMeter[];
   archived: ArchivedAgent[];
   newAgent?: NewAgentInfo;
 } {
@@ -212,7 +216,7 @@ export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "sp
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
   const rate = deps.speechRate?.();
   const newAgent = deps.newAgent?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], usage: deps.usage?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
 }
 
 type MemoryWatch = { agentId: string; sig: string; json: string };
@@ -519,6 +523,9 @@ export class WsServer {
         return;
       case "inbox.refresh":
         this.deps.refreshInbox?.();
+        return;
+      case "usage.refresh":
+        this.deps.refreshUsage?.();
         return;
       case "memory.get":
         this.watchMemory(socket, frame.agentId === null ? null : frame.agentId);

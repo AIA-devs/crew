@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { bundledFiles, VOICES_DIR } from "../scripts/bundle-voice-samples.ts";
 import { repoRoot } from "../server/config.ts";
 import { cachePath } from "../server/voice/cache.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
@@ -68,6 +69,17 @@ describe("voice catalogue", () => {
       assert.ok(["female", "male", "neutral"].includes(voice.gender), voice.name);
       assert.ok(voice.description.length > 10, voice.name);
       for (const language of ["ru", "en"] as const) assert.ok(voice.samples[language]?.startsWith(join(repoRoot, "research/voice-samples/")), `${voice.name} ${language}`);
+    }
+  });
+
+  test("the iPhone and Mac app bundles both mp3 samples of every catalogue voice and nothing else", () => {
+    const voices = loadVoices(join(repoRoot, "config/voices.json"), repoRoot);
+    const bundled = readdirSync(VOICES_DIR).sort();
+    assert.deepEqual(bundled, bundledFiles(voices).sort(), "run node --no-warnings scripts/bundle-voice-samples.ts <folder with research/voice-samples>");
+    for (const file of bundled) {
+      const head = readFileSync(join(VOICES_DIR, file)).subarray(0, 3);
+      assert.ok(head.toString("latin1") === "ID3" || (head[0] === 0xff && (head[1]! & 0xe0) === 0xe0), `${file} is not an mp3`);
+      assert.ok(statSync(join(VOICES_DIR, file)).size > 20_000, `${file} is too short for a sample`);
     }
   });
 

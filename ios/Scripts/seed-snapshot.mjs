@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import WebSocket from "ws";
 
@@ -16,6 +16,7 @@ const missedCall = !args.includes("--no-missed-call");
 const history = Math.max(0, Number(option("--history", "0")) || 0);
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const newAgents = args.includes("--new-agents");
+const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -332,6 +333,38 @@ function writeSnapshotFiles() {
   return "~/crew-snapshot";
 }
 
+const tildePath = (path) => {
+  const home = homedir();
+  return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+};
+
+const atlasFiles = {
+  "README.md": "# Atlas\n\nПриложение для учёта поездок команды: маршруты, бюджеты, отчёты.\n\n- `docs/` планы и исследования\n- `src/` код\n",
+  "package.json": `${JSON.stringify({ name: "atlas", version: "0.4.0", private: true, scripts: { dev: "vite --host", test: "node --test" } }, null, 2)}\n`,
+  "docs/plan.md": "# План на декабрь\n\n1. Выгрузка отчётов в CSV\n2. Новый экран маршрута\n3. Интервью с пятью командами\n",
+  "docs/roadmap.pdf": () => buildReport(),
+  "docs/.draft.md": "# Черновик\n",
+  "docs/research/interviews.md": "# Interviews, December\n\nПять команд, по 30 минут. Главное: отчёты нужны раз в неделю, а не в месяц.\n\n| Команда | Поездок в месяц | Боль |\n|---|---|---|\n| Продажи | 14 | чеки теряются |\n| Поддержка | 3 | долгие согласования |\n",
+  "docs/research/survey.csv": "team,trips,score\nsales,14,3\nsupport,3,4\ndesign,2,5\n",
+  "docs/screenshots/home.png": () => phoneShot(),
+  "docs/screenshots/route.png": () => chart(),
+  "src/app.ts": "export function start() {\n  return \"atlas\";\n}\n",
+  "src/server.ts": "import { start } from \"./app.ts\";\n\nconsole.log(start());\n",
+  "src/components/Header.tsx": "export function Header() {\n  return <h1>Atlas</h1>;\n}\n",
+  "logs/build.log": `${Array.from({ length: 40 }, (_, n) => `2026-12-04 10:${String(n).padStart(2, "0")}:00  INFO  build: step ${n + 1} done`).join("\n")}\n`,
+};
+
+function writeAtlas() {
+  if (!projectsDir) return null;
+  const root = join(projectsDir, "atlas");
+  for (const [name, content] of Object.entries(atlasFiles)) {
+    const path = join(root, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, typeof content === "function" ? content() : content);
+  }
+  return `${tildePath(join(root, "docs"))}/`;
+}
+
 const reportCode = [
   "**Успеваем к пятнице.** Что сделано:",
   "",
@@ -473,9 +506,14 @@ const scenarios = [
     await agentSays(agentId, `${files}/release-plan.md`);
     await agentSays(agentId, `${files}/build-report.pdf`);
     await agentSays(agentId, `${files}/server.log`);
+    const folder = writeAtlas();
+    if (folder) {
+      await agentSays(agentId, "Документы Atlas лежат здесь:");
+      await agentSays(agentId, folder);
+    }
     await dev("subagent", { agentId, title: "Mac Catalyst", activity: "Собирает приложение для Mac", status: "running" });
     await dev("narrate", { agentId, text: "Читаю ios/project.yml и проверяю подпись" });
-    return {};
+    return folder ? { folder } : {};
   },
   async (agentId) => {
     await agentSays(agentId, "После обновления 2.4.1 пульс на Apple Watch прыгает у 3% пользователей. Нашёл причину: фильтр шумов включается до калибровки.");
@@ -604,6 +642,7 @@ try {
     socket: socketUrl,
     agents: agents.map((agent) => agent.id),
     question: ask ? { agentId: ask.agentId, questionId: ask.question, url: `crew://question?agent=${encodeURIComponent(ask.agentId)}&id=${encodeURIComponent(ask.question)}` } : null,
+    folder: results.find((result) => result.folder) ?? null,
     scenarios: results,
     newAgents: made,
   };

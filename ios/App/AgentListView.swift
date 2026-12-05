@@ -418,6 +418,11 @@ struct ChatListScreen: View {
                 ConnIndicator(status: model.state.connection, hint: true)
             }
         }
+        if model.state.connection == .open && !model.state.usage.isEmpty {
+            ToolbarItem(placement: .topBarLeading) {
+                UsageIndicators()
+            }
+        }
         ToolbarItem(placement: .principal) {
             CrewLogoView(height: 20)
                 .opacity(headerVisible || !query.isEmpty ? 0 : 1)
@@ -500,13 +505,21 @@ struct ListNote: View {
 struct ChatListHeader: View {
     let summary: String
     let sleep: String?
+    var usage: Bool = false
     let wake: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var logoHeight: CGFloat = 36
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CrewLogoView(height: logoHeight)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center, spacing: 8) {
+                CrewLogoView(height: logoHeight)
+                    .accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
+                if usage {
+                    Spacer(minLength: 0)
+                    UsageIndicators()
+                }
+            }
             if !summary.isEmpty {
                 Text(summary)
                     .font(.crew(.subheadline))
