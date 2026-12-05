@@ -517,12 +517,14 @@ final class MacWindowProbe: UIView {
 
     var zoom: Double = InterfaceZoom.standard {
         didSet {
+            anchor?.zoom = CGFloat(zoom)
             if zoom != oldValue && !sizing {
                 window?.windowScene?.sizeRestrictions?.minimumSize = minimum(MacWindowProbe.minimumSize)
             }
         }
     }
     private weak var configured: UIWindowScene?
+    private weak var anchor: MacZoomAnchor?
     private var sizing: Bool = false
 
     private func minimum(_ base: CGSize) -> CGSize {
@@ -536,6 +538,12 @@ final class MacWindowProbe: UIView {
         guard let scene = window?.windowScene, configured !== scene else { return }
         configured = scene
         scene.title = "Crew"
+        if MacZoomMode.uikit, let window {
+            let anchor: MacZoomAnchor = MacZoomAnchor(frame: window.bounds)
+            window.insertSubview(anchor, at: 0)
+            self.anchor = anchor
+            anchor.zoom = CGFloat(zoom)
+        }
         if let titlebar = scene.titlebar {
             titlebar.titleVisibility = .hidden
             titlebar.toolbar = nil

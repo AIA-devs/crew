@@ -540,6 +540,27 @@ zoom() {
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
 }
 
+zoom_ab() {
+  local zmode="$1" level="$2" tag="ab-$1-$2"
+  defaults write "$prefs" crew.mac.zoomMode -string "$zmode"
+  defaults write "$prefs" crew.mac.zoom -float "$level"
+  look dark
+  start "$tag" 1470 920 || return 1
+  for agent in rvn claude-workers heartbit; do
+    open_chat "$agent" chat 3
+    shot "$tag-$agent"
+  done
+  if [ "$level" = 2 ]; then
+    file_link "~/crew-snapshot/release-plan.md" && sleep 3 && shot "$tag-file"
+    note "ab $tag press after file: $(run_tool press "$(app_pid)" "Close the file")"
+  fi
+  sleep 2
+  note "ab $tag cycles: $(grep -c 'cycle detected' "$out/app-$tag.err.log" 2>/dev/null)"
+  quit_app
+  defaults delete "$prefs" crew.mac.zoomMode > /dev/null 2>&1 || true
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+}
+
 verdict() { note "check $1: $2"; }
 
 select_text() {
@@ -938,9 +959,17 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
+if want zoomab; then
+  zoom_ab swiftui 1
+  zoom_ab swiftui 1.15
+  zoom_ab uikit 1.15
+  zoom_ab uikit 1.5
+  zoom_ab uikit 2
+  zoom_ab swiftui 2
+fi
 if want zoom; then
-  zoom dark 28-wide 1470 920
-  zoom light 29-default "$width" "$height"
+  zoom dark 30-wide 1470 920
+  zoom light 31-default "$width" "$height"
 fi
 if want overview; then
   overview light

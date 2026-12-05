@@ -3,18 +3,74 @@ import SwiftUI
 import UIKit
 import CrewKit
 
+enum MacZoomMode {
+    static let uikit: Bool = UserDefaults.standard.string(forKey: "crew.mac.zoomMode") != "swiftui"
+}
+
 struct MacZoomed: ViewModifier {
     @AppStorage(InterfaceZoom.key) private var stored: Double = InterfaceZoom.standard
 
     func body(content: Content) -> some View {
-        Color.clear
-            .overlay {
-                content
-                    .modifier(MacZoomFrame(zoom: CGFloat(InterfaceZoom.level(stored))))
+        if MacZoomMode.uikit {
+            content
+                .background {
+                    MacZoomKeys()
+                }
+        } else {
+            Color.clear
+                .overlay {
+                    content
+                        .modifier(MacZoomFrame(zoom: CGFloat(InterfaceZoom.level(stored))))
+                }
+                .background {
+                    MacZoomKeys()
+                }
+        }
+    }
+}
+
+final class MacZoomAnchor: UIView {
+    var zoom: CGFloat = 1 {
+        didSet {
+            if zoom != oldValue {
+                apply()
             }
-            .background {
-                MacZoomKeys()
-            }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        accessibilityElementsHidden = true
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        apply()
+    }
+
+    func apply() {
+        guard let window, let host = window.rootViewController?.view, host !== self else { return }
+        let size: CGSize = window.bounds.size
+        guard size.width > 0, size.height > 0, zoom > 0 else { return }
+        let transform: CGAffineTransform = zoom == 1 ? .identity : CGAffineTransform(scaleX: zoom, y: zoom)
+        if host.transform != transform {
+            host.transform = transform
+        }
+        let bounds: CGRect = CGRect(x: 0, y: 0, width: size.width / zoom, height: size.height / zoom)
+        if host.bounds != bounds {
+            host.bounds = bounds
+        }
+        let center: CGPoint = CGPoint(x: size.width / 2, y: size.height / 2)
+        if host.center != center {
+            host.center = center
+        }
     }
 }
 
