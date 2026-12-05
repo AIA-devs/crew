@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fixed: the window could open with the interface larger than the window and cut off at the edges until it was resized.
+
 ## 0.1.0 (41) - 2026-12-05
 
 ### iPhone
