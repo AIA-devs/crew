@@ -14,9 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- A double tap on a message, or beside it, starts a reply to it, as a swipe does.
+
 ### Mac
 
 - Fixed: the window could freeze when you switched chats while typing in the composer.
+- A double click on a message, or beside it, starts a reply to it and puts the cursor in the composer; it no longer selects a word, a drag still selects text.
 
 ## 0.1.0 (39) - 2026-12-05
 
