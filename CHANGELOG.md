@@ -22,6 +22,16 @@ How to keep it:
 
 - Folders in the apps are limited to a workspace: every agent's project folder, `~/projects`, T3 worktrees, `~/crew/agents` and the temp folder (`CREW_WORKSPACE` changes it); keys, settings and hidden files are never listed.
 
+## 0.1.0 (34) - 2026-12-05
+
+### iPhone
+
+- The agent page's voice row opens the list of voices: listen to each in Russian or English straight from the app, even offline, and pick the agent's voice. Also on the Mac.
+
+### Mac
+
+- The voice list on the agent page, as on the iPhone: the samples are inside the app and play at once. TestFlight shows it as Mac build 0.1.0 (35).
+
 ## 0.1.0 (32) - 2026-12-05
 
 ### Mac
