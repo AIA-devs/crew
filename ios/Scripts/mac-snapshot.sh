@@ -916,14 +916,20 @@ send_one() {
       ;;
   esac
   sleep 0.3
-  run_tool key return > /dev/null
+}
+
+stall_summary() {
+  sort -n "$1" | awk '{ v[NR] = $1 } END { if (NR == 0) { print "no sends"; exit } over100 = 0; over250 = 0; over1000 = 0; for (i = 1; i <= NR; i++) { if (v[i] > 100) over100++; if (v[i] > 250) over250++; if (v[i] > 1000) over1000++ } printf "median %d ms, p90 %d ms, worst %d ms, over 100 ms %d, over 250 ms %d, over 1 s %d of %d sends\n", v[int((NR + 1) / 2)], v[int(NR * 0.9) > 0 ? int(NR * 0.9) : 1], v[NR], over100, over250, over1000, NR }'
 }
 
 sends() {
-  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SEND_ROUNDS:-6}" agent="${agents[4]:-${agents[0]:-}}" i kind failed sent=0 hangs=0 missed=0 before after since warnings answer
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SEND_ROUNDS:-6}" agent="${agents[4]:-${agents[0]:-}}" i kind failed sent=0 hangs=0 missed=0 before after since warnings watch worst stalls answer
   [ -n "$agent" ] || return 0
-  sends_dir="$HOME/crew-snapshot/sends"
+  sends_dir="$HOME/Library/Containers/$bundle_id/Data/tmp/crew-sends"
+  [ -d "$HOME/Library/Containers/$bundle_id" ] || sends_dir="$HOME/crew-snapshot/sends"
   mkdir -p "$sends_dir"
+  stalls="$out/sends-$tag-$mode.tsv"
+  : > "$stalls"
   look "$mode"
   since="$(date '+%Y-%m-%d %H:%M:%S')"
   start "$mode-$tag" "$w" "$h" || return 1
@@ -941,16 +947,25 @@ sends() {
         continue
       fi
       sent=$((sent + 1))
-      sleep "$(( (i + ${#kind}) % 3 )).$(( (i * 7) % 10 ))"
-      if ! answer="$(alive)"; then
-        hangs=$((hangs + 1))
-        note "send $i $kind: the app hung ($answer)"
-        hang_dump "$tag-$i-$kind"
-        start "$mode-$tag-again-$i" "$w" "$h" || return 1
-        open_chat "$agent" chat 3
-        note "composer: $(run_tool click "$(app_pid)" "Message")"
-        sleep 0.5
+      if watch="$(run_tool sendwatch "$(app_pid)" 1.5)"; then
+        worst="$(echo "$watch" | awk '{ print $2 }')"
+        echo "$worst $i $kind" >> "$stalls"
+        [ "${worst:-0}" -gt 250 ] 2>/dev/null && note "send $i $kind: $watch"
+        sleep "0.$(( (i * 7) % 10 ))"
+        continue
       fi
+      note "send $i $kind: $watch"
+      if answer="$(alive)"; then
+        echo "10000 $i $kind" >> "$stalls"
+        continue
+      fi
+      hangs=$((hangs + 1))
+      note "send $i $kind: the app hung ($answer)"
+      hang_dump "$tag-$i-$kind"
+      start "$mode-$tag-again-$i" "$w" "$h" || return 1
+      open_chat "$agent" chat 3
+      note "composer: $(run_tool click "$(app_pid)" "Message")"
+      sleep 0.5
     done
     [ "$i" -eq 1 ] && shot "$tag-sends-first-$mode"
   done
@@ -960,6 +975,7 @@ sends() {
   quit_app
   warnings="$(loop_warnings "$since")"
   note "sends $mode: $sent sent, $missed not pasted, his messages $before -> $after, $hangs hangs, $warnings 'multiple times per frame' lines in the app's log"
+  note "sends $mode main thread after Return: $(stall_summary "$stalls")"
   if [ "$hangs" -gt 0 ]; then
     verdict "sends-no-hang-$mode" "FAIL ($hangs of $sent sends hung the app)"
   else

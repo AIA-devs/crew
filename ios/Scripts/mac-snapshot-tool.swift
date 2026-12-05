@@ -421,6 +421,35 @@ case "ping":
         exit(1)
     }
 
+case "sendwatch":
+    guard arguments.count >= 3, let seconds = Double(arguments[2]) else { fail("usage: sendwatch <pid> <seconds>: presses Return, then asks the app for its focused window every 20 ms") }
+    let app = AXUIElementCreateApplication(pid(arguments[1]))
+    AXUIElementSetMessagingTimeout(app, 10)
+    pressKey(36, flags: [])
+    let start = Date()
+    var worst = 0
+    var slow = 0
+    var stalled = 0
+    var asks = 0
+    var hung = false
+    while Date().timeIntervalSince(start) < seconds {
+        let asked = Date()
+        var value: AnyObject?
+        let result = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value)
+        let took = Int(Date().timeIntervalSince(asked) * 1000)
+        asks += 1
+        worst = max(worst, took)
+        if took > 100 { slow += 1 }
+        if took > 250 { stalled += 1 }
+        if result != .success && result != .noValue {
+            hung = true
+            break
+        }
+        usleep(20_000)
+    }
+    print("worst \(worst) ms, over 100 ms \(slow), over 250 ms \(stalled), asks \(asks)\(hung ? ", no answer" : "")")
+    if hung { exit(1) }
+
 case "copyfile":
     guard arguments.count >= 2 else { fail("usage: copyfile <path>") }
     let board = NSPasteboard.general
@@ -446,5 +475,5 @@ case "copyimage":
     print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|copyfile|copyimage")
 }
