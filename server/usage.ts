@@ -82,7 +82,7 @@ function str(value: unknown): string | null {
 
 function isoTime(value: unknown): string | null {
   const ms = typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  return Number.isFinite(ms) ? new Date(Math.round(ms / MINUTE) * MINUTE).toISOString() : null;
 }
 
 export function round1(value: number): number {

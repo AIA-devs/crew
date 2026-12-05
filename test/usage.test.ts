@@ -58,6 +58,10 @@ function stats(now: number): unknown {
   return { time: [now - 25 * HOUR, now - 24 * HOUR, now - 12 * HOUR, now - HOUR], usage: { All: [5000, 1000, 2000, 1184] } };
 }
 
+function claudeWithReset(resetsAt: string): unknown {
+  return { ...CLAUDE_ANSWER, seven_day_breakdown: undefined, limits: [{ ...CLAUDE_ANSWER.limits[0], resets_at: resetsAt }] };
+}
+
 function claudeWeekly(used: number): unknown {
   return { ...CLAUDE_ANSWER, limits: [{ ...CLAUDE_ANSWER.limits[0], percent: Math.round(used), percent_precise: used }] };
 }
@@ -166,8 +170,8 @@ describe("usage: Claude's answer", () => {
   test("the real answer: only active limits, in the given order, percents to one decimal, the weekly limit is the main one and its window starts at the breakdown's start", () => {
     const reading = parseClaudeUsage(CLAUDE_ANSWER);
     assert.deepEqual(reading, {
-      limits: [{ label: "Week, all models", usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.451Z", severity: "normal" }],
-      main: { usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.451Z", windowStart: "2026-12-04T07:00:00.451Z" },
+      limits: [{ label: "Week, all models", usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.000Z", severity: "normal" }],
+      main: { usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.000Z", windowStart: "2026-12-04T07:00:00.000Z" },
       detail: null,
     });
   });
@@ -200,6 +204,7 @@ describe("usage: Claude's answer", () => {
       ],
     );
     assert.deepEqual(reading.main, { usedPercent: 91, resetsAt: "2026-12-11T07:00:00.000Z", windowStart: "2026-12-04T07:00:00.000Z" }, "without the breakdown the window starts 7 days before the reset");
+    assert.deepEqual(parseClaudeUsage(claudeWithReset("2026-12-11T06:59:59.552Z")).main!.resetsAt, "2026-12-11T07:00:00.000Z", "a reset a moment before the minute shows as that minute");
   });
 
   test("without limits the older fields are used, severity from the thresholds; an answer with neither is an error", () => {
@@ -346,11 +351,11 @@ describe("usage: checks", () => {
         name: "Claude",
         leftPercent: 81.4,
         severity: "normal",
-        resetsAt: "2026-12-11T07:00:00.451Z",
+        resetsAt: "2026-12-11T07:00:00.000Z",
         spent24h: 18.6,
-        spentSince: "2026-12-04T07:00:00.451Z",
+        spentSince: "2026-12-04T07:00:00.000Z",
         pace: true,
-        limits: [{ label: "Week, all models", usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.451Z", severity: "normal" }],
+        limits: [{ label: "Week, all models", usedPercent: 18.6, resetsAt: "2026-12-11T07:00:00.000Z", severity: "normal" }],
         detail: null,
         checkedAt: "2026-12-04T23:00:00.000Z",
         error: null,
@@ -387,7 +392,7 @@ describe("usage: checks", () => {
     h.state.claude = () => json(claudeWeekly(20));
     await h.usage.check();
     assert.equal(h.calls.filter((call) => call.url === CLAUDE_USAGE_URL).at(-1)!.headers.authorization, "Bearer sk-ant-oat01-renewed");
-    assert.deepEqual([meter(h, "claude").spent24h, meter(h, "claude").spentSince, meter(h, "claude").checkedAt], [20, "2026-12-04T07:00:00.451Z", "2026-12-05T00:00:00.000Z"]);
+    assert.deepEqual([meter(h, "claude").spent24h, meter(h, "claude").spentSince, meter(h, "claude").checkedAt], [20, "2026-12-04T07:00:00.000Z", "2026-12-05T00:00:00.000Z"]);
     assert.equal(h.reads.length, 3);
     assert.ok(h.changes() > changes);
   });
