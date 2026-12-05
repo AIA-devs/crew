@@ -1291,6 +1291,91 @@ sends() {
   fi
 }
 
+switches() {
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SWITCH_ROUNDS:-12}" gaps=(0.05 0.3 0.8 0.15 1.2 0.5) rows=() names=() needles=() agent name dx dy rest i k focused answer since cycles warnings logs switched=0 hangs=0 misses=0
+  look "$mode"
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  start "$mode-$tag" "$w" "$h" || return 1
+  for agent in ${agents[@]+"${agents[@]}"}; do
+    name="$(agent_name "$agent")"
+    [ -n "$name" ] && needles+=("$name,")
+  done
+  [ "${#needles[@]}" -gt 0 ] || { note "switches $mode: no agents"; quit_app; return 0; }
+  while read -r dx dy rest; do
+    [[ "$dx" =~ ^-?[0-9]+$ && "$dy" =~ ^-?[0-9]+$ ]] || continue
+    rows+=("$dx $dy")
+    names+=("${rest%,}")
+    [ "${#rows[@]}" -ge 3 ] && break
+  done < <(run_tool offsets "$(app_pid)" "$process" "${needles[@]}")
+  if [ "${#rows[@]}" -lt 3 ]; then
+    verdict "switches-no-hang-$mode" "FAIL (fewer than three sidebar rows found: ${names[*]:-none})"
+    quit_app
+    return 0
+  fi
+  for i in 0 1 2; do
+    run_tool clickin "$process" ${rows[$i]} > /dev/null
+    sleep 2
+    focused="$(run_tool focused "$(app_pid)")"
+    if [[ "$focused" != AXText*Message* ]]; then
+      note "switches: ${names[$i]} opened with the focus on '$focused'; composer: $(run_tool click "$(app_pid)" "Message")"
+      sleep 0.5
+    fi
+    run_tool type "Draft for ${names[$i]} " > /dev/null
+    sleep 0.5
+  done
+  shot "$tag-switches-drafts-$mode"
+  for k in $(seq 0 $((rounds * 3 - 1))); do
+    i=$((k % 3))
+    run_tool clickin "$process" ${rows[$i]} > /dev/null
+    sleep "${gaps[$((k % ${#gaps[@]}))]}"
+    [ $((k % 4)) -eq 3 ] && run_tool type "x" > /dev/null
+    if ! focused="$(run_tool focused "$(app_pid)")" && ! answer="$(alive)"; then
+      hangs=$((hangs + 1))
+      note "switch $k to ${names[$i]}: the app hung ($answer)"
+      hang_dump "$tag-switch-$k"
+      break
+    fi
+    switched=$((switched + 1))
+    if [[ "$focused" != *"Draft for ${names[$i]}"* ]]; then
+      sleep 0.6
+      focused="$(run_tool focused "$(app_pid)")"
+      if [[ "$focused" != *"Draft for ${names[$i]}"* ]]; then
+        misses=$((misses + 1))
+        note "switch $k to ${names[$i]}: the focus is on '$focused'"
+      fi
+    fi
+  done
+  [ "$hangs" -eq 0 ] && shot "$tag-switches-done-$mode"
+  quit_app
+  logs=("$out"/app-"$mode-$tag"*.err.log)
+  cycles="$(cat "${logs[@]}" 2>/dev/null | grep -c "AttributeGraph: cycle detected")"
+  for i in "${logs[@]}"; do
+    [ -f "$i" ] && [ "$(wc -c < "$i")" -gt 20000000 ] && { head -c 5000000 "$i" > "$i.head"; tail -c 1000000 "$i" > "$i.tail"; rm -f "$i"; }
+  done
+  warnings="$(loop_warnings "$since")"
+  note "switches $mode: $switched switches between ${names[*]} with a draft in each composer, $hangs hangs, $misses without the focus in the shown chat's composer, $cycles AttributeGraph cycle lines on stderr, $warnings 'multiple times per frame' lines in the app's log"
+  if [ "$hangs" -gt 0 ]; then
+    verdict "switches-no-hang-$mode" "FAIL (the app hung after $switched switches)"
+  else
+    verdict "switches-no-hang-$mode" "pass ($switched switches)"
+  fi
+  if [ "${cycles:-0}" -gt 0 ] 2>/dev/null; then
+    verdict "switches-no-graph-cycle-$mode" "FAIL ($cycles lines)"
+  else
+    verdict "switches-no-graph-cycle-$mode" pass
+  fi
+  if [ "$misses" -gt 0 ]; then
+    verdict "switches-focus-follows-$mode" "FAIL ($misses of $switched switches)"
+  else
+    verdict "switches-focus-follows-$mode" pass
+  fi
+  if [ "${warnings:-0}" -gt 0 ] 2>/dev/null; then
+    verdict "switches-no-update-loop-$mode" "FAIL ($warnings lines)"
+  else
+    verdict "switches-no-update-loop-$mode" pass
+  fi
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -1349,6 +1434,10 @@ fi
 if want sends; then
   sends light 35-default "$width" "$height"
   sends dark 36-wide 1470 920
+fi
+if want switches; then
+  switches light 37-default "$width" "$height"
+  switches dark 38-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920

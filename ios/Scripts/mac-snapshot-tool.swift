@@ -423,6 +423,23 @@ case "ping":
         exit(1)
     }
 
+case "focused":
+    guard arguments.count >= 2 else { fail("usage: focused <pid>: the role and labels of the app's focused element") }
+    let app = application(pid(arguments[1]))
+    var value: AnyObject?
+    let result = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
+    if result == .noValue || (result == .success && value == nil) {
+        print("none")
+        exit(0)
+    }
+    guard result == .success, let found = value else {
+        print("no answer (AX error \(result.rawValue))")
+        exit(1)
+    }
+    let element = found as! AXUIElement
+    let names = labels(element).map { $0.replacingOccurrences(of: "\n", with: " ").prefix(160) }.joined(separator: " | ")
+    print(text(element, kAXRoleAttribute) + (names.isEmpty ? "" : " " + names))
+
 case "sendwatch":
     guard arguments.count >= 3, let seconds = Double(arguments[2]) else { fail("usage: sendwatch <pid> <seconds>: presses Return, then asks the app for its focused window every 20 ms") }
     let app = AXUIElementCreateApplication(pid(arguments[1]))

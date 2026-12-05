@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fixed: the window could freeze when you switched chats while typing in the composer.
+
 ## 0.1.0 (39) - 2026-12-05
 
 ### Mac
