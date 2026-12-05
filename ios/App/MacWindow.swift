@@ -542,6 +542,7 @@ final class MacWindowProbe: UIView {
         configured = scene
         scene.title = "Crew"
         if let window {
+            MacWindowTrace.start(window)
             let anchor: MacZoomAnchor = MacZoomAnchor(frame: window.bounds)
             window.insertSubview(anchor, at: 0)
             self.anchor = anchor
@@ -552,6 +553,7 @@ final class MacWindowProbe: UIView {
             titlebar.toolbar = nil
         }
         guard let limits = scene.sizeRestrictions else { return }
+        MacWindowTrace.log("probe sized=\(UserDefaults.standard.bool(forKey: MacWindowProbe.sizedKey)) zoom=\(zoom)", window, force: true)
         let defaults: UserDefaults = UserDefaults.standard
         guard !defaults.bool(forKey: MacWindowProbe.sizedKey) else {
             limits.minimumSize = minimum(MacWindowProbe.minimumSize)

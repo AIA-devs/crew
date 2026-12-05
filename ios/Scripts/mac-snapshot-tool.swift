@@ -493,6 +493,49 @@ case "copyimage":
     board.clearContents()
     print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
 
+case "screen":
+    guard let screen = NSScreen.screens.first else { fail("no screen") }
+    let full = screen.frame
+    let visible = screen.visibleFrame
+    print("frame \(Int(full.minX)) \(Int(full.minY)) \(Int(full.width)) \(Int(full.height))")
+    print("visible \(Int(visible.minX)) \(Int(visible.minY)) \(Int(visible.width)) \(Int(visible.height))")
+
+case "fit":
+    guard arguments.count >= 2 else { fail("usage: fit <pid> [label prefix]...: the window and those elements against the screen's visible frame") }
+    let app = application(pid(arguments[1]))
+    guard let window = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first, let box = frame(window) else {
+        print("no window")
+        exit(2)
+    }
+    let primary = NSScreen.screens.first?.frame.height ?? 0
+    func flipped(_ rect: NSRect) -> CGRect { CGRect(x: rect.minX, y: primary - rect.maxY, width: rect.width, height: rect.height) }
+    let screen = NSScreen.screens.first(where: { flipped($0.frame).intersects(box) }) ?? NSScreen.screens.first
+    guard let screen else { fail("no screen") }
+    let visible = flipped(screen.visibleFrame)
+    func describe(_ rect: CGRect) -> String { "\(Int(rect.minX.rounded())),\(Int(rect.minY.rounded())) \(Int(rect.width.rounded()))x\(Int(rect.height.rounded()))" }
+    func outside(_ inner: CGRect, _ outer: CGRect) -> String? {
+        let parts = [("left", outer.minX - inner.minX), ("top", outer.minY - inner.minY), ("right", inner.maxX - outer.maxX), ("bottom", inner.maxY - outer.maxY)]
+            .filter { $0.1 > 1.5 }
+            .map { "\($0.0) by \(Int($0.1.rounded()))" }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+    print("screen \(describe(flipped(screen.frame)))")
+    print("visible \(describe(visible))")
+    print("window \(describe(box))")
+    var problems: [String] = []
+    if let beyond = outside(box, visible) { problems.append("the window is past the visible frame (\(beyond))") }
+    for needle in arguments.dropFirst(2) {
+        guard let element = find(window, needle), let rect = frame(element) else {
+            print("missing \(needle)")
+            problems.append("\(needle) not found")
+            continue
+        }
+        print("element \(describe(rect)) \(needle)")
+        if let beyond = outside(rect, box) { problems.append("\(needle) is past the window (\(beyond))") }
+        else if let beyond = outside(rect, visible) { problems.append("\(needle) is past the visible frame (\(beyond))") }
+    }
+    print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
+
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|copyfile|copyimage")
 }

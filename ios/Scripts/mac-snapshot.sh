@@ -616,6 +616,82 @@ zoom() {
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
 }
 
+fit_check() {
+  local tag="$1" result
+  result="$(run_tool fit "$(app_pid)" "Settings" "New agent" "Show the agent page" "Attach" "Message")"
+  echo "$result" > "$out/fit-$tag.txt"
+  note "fit $tag: $(tr '\n' ';' <<< "$result")"
+  if [ "$(tail -1 <<< "$result")" = fits ]; then
+    verdict "fits-screen-$tag" pass
+  else
+    verdict "fits-screen-$tag" "FAIL ($(tail -1 <<< "$result"))"
+  fi
+}
+
+fit_launch() {
+  local mode="$1" tag="$2" agent="${agents[1]:-${agents[0]:-}}"
+  quit_app
+  note "launch $tag: zoom $(zoom_level), sized $(defaults read "$prefs" crew.mac.windowSized 2>/dev/null || echo unset), saved frame $(defaults read "$prefs" "NSWindow Frame MainSceneWindow" 2>/dev/null || echo unset)"
+  launch "$mode-screen-$tag" || return 1
+  wait_connected || note "no client connected ($tag)"
+  sleep 4
+  note "window after launch ($tag): $(run_tool window "$process" | head -1)"
+  shot "41-screen-$tag-launch-$mode"
+  [ -n "$agent" ] && open_chat "$agent" chat 3
+  fit_check "$tag"
+  shot "41-screen-$tag-$mode"
+}
+
+screen_fit() {
+  local mode="$1" vx vy vw vh fh zoom_value
+  look "$mode"
+  quit_app
+  note "display for the screen step: $(run_tool display 1600 900 | tail -1)"
+  sleep 3
+  note "screen: $(run_tool screen | tr '\n' ';')"
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  read -r _ _ _ _ fh <<< "$(run_tool screen | grep '^frame')"
+  defaults write "$prefs" crew.debug.windowTrace -bool true
+  for zoom_value in unset 1.5 2; do
+    if [ "$zoom_value" = unset ]; then defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true; else defaults write "$prefs" crew.mac.zoom -float "$zoom_value"; fi
+    defaults write "$prefs" crew.mac.windowSized -bool true
+    defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $vy $vw $vh $vx $vy $vw $vh "
+    fit_launch "$mode" "max-$zoom_value"
+    defaults delete "$prefs" crew.mac.windowSized > /dev/null 2>&1 || true
+    defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+    fit_launch "$mode" "fresh-$zoom_value"
+  done
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "0 0 1900 1040 0 0 1920 1049 "
+  fit_launch "$mode" "big-unset"
+  note "arrange to the visible frame: $(run_tool arrange "$(app_pid)" "$vx" "$((fh - vy - vh))" "$vw" "$vh")"
+  sleep 2
+  fit_check "arranged-unset"
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  sleep 3
+  fit_launch "$mode" "relaunched-unset"
+  note "hide: $(limit 20 osascript -e "tell application \"System Events\" to set visible of process \"$process\" to false" 2>&1)"
+  sleep 2
+  open -a "$app"
+  sleep 3
+  fit_check "unhidden-unset"
+  shot "41-screen-unhidden-$mode"
+  note "display while running: $(run_tool display 1280 720 | tail -1)"
+  sleep 4
+  fit_check "display-1280x720-unset"
+  shot "41-screen-display-1280-$mode"
+  note "display back: $(run_tool display 1600 900 | tail -1)"
+  sleep 4
+  fit_check "display-back-unset"
+  shot "41-screen-display-back-$mode"
+  quit_app
+  defaults delete "$prefs" crew.debug.windowTrace > /dev/null 2>&1 || true
+  defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
+  note "display after the screen step: $(run_tool display 1920 1200 | tail -1)"
+  sleep 3
+}
+
 reply_failed=""
 
 verdict() {
@@ -1553,6 +1629,9 @@ fi
 defaults write "$prefs" crew.serverURL -string "$socket"
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
+if want screen; then
+  screen_fit light
+fi
 if want zoom; then
   zoom dark 33-wide 1470 920
   zoom light 34-default "$width" "$height"

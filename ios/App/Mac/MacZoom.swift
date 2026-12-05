@@ -50,6 +50,7 @@ final class MacZoomAnchor: UIView {
         guard let window, let controller = window.rootViewController, let host = controller.view, host !== self else { return }
         let size: CGSize = window.bounds.size
         guard size.width > 0, size.height > 0, zoom > 0 else { return }
+        MacWindowTrace.log("apply-in", window, force: true)
         let safe: UIEdgeInsets = window.safeAreaInsets
         if baked != safe || bakedZoom != zoom {
             baked = safe
@@ -73,6 +74,7 @@ final class MacZoomAnchor: UIView {
         if MacWindowMetrics.shared.size != size {
             MacWindowMetrics.shared.size = size
         }
+        MacWindowTrace.log("apply-out", window, force: true)
     }
 }
 
