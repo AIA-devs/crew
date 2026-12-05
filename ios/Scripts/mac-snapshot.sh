@@ -511,6 +511,21 @@ folders() {
   shot "$tag-folder-file-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder-file.txt"
   if seen "Back to the previous file" && seen "Interviews, December" && ! seen "=survey.csv"; then verdict file-opens-from-tree pass; else verdict file-opens-from-tree FAIL; fi
+  if press "=More"; then
+    sleep 1.2
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-folder-file-menu.txt"
+    if press "=Show in Folder"; then
+      sleep 3
+      shot "$tag-folder-show-in-folder-$mode"
+      if seen "=survey.csv" && ! seen "Interviews, December"; then verdict show-in-folder-opens-folder pass; else verdict show-in-folder-opens-folder FAIL; fi
+      press "Back to the previous file" || true
+      sleep 2
+    else
+      verdict show-in-folder-opens-folder FAIL
+      note "$(run_tool key escape)"
+      sleep 1
+    fi
+  fi
   press "Back to the previous file" || true
   sleep 2
   shot "$tag-folder-back-$mode"
