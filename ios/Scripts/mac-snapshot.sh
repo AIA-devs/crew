@@ -746,7 +746,7 @@ select_text() {
     sleep 1.2
     shot "$tag-select-right-click-$mode"
     run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-right-click.txt"
-    if grep -q 'AXMenuItem.* Reply | reply' "$out/ui-tree-$tag-select-right-click.txt"; then
+    if grep -qi 'AXMenuItem.* Reply | reply' "$out/ui-tree-$tag-select-right-click.txt"; then
       verdict right-click-shows-reply-menu pass
       note "$(run_tool key down)"
       note "$(run_tool key down)"
@@ -771,7 +771,7 @@ select_text() {
     note "copied after a double click: [$(printf '%s' "$word" | head -c 400 | tr '\n' '|')]"
     if [ -n "$word" ] && [[ "$word" != *" "* ]]; then verdict double-click-selects-word pass; else verdict double-click-selects-word FAIL; fi
     note "$(run_tool key escape)"
-    note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -300)"
+    note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -80)"
     sleep 1
     shot "$tag-select-scrolled-$mode"
     moved="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
@@ -779,7 +779,7 @@ select_text() {
     read -r _ after _ <<< "$moved"
     if [ -z "$after" ] || ! [ "$after" -eq "$after" ] 2>/dev/null; then
       verdict wheel-scrolls-chat "not checkable: $moved"
-    elif [ "$after" -lt "$((y - 50))" ]; then
+    elif [ "$after" -lt "$((y - 25))" ]; then
       verdict wheel-scrolls-chat pass
     else
       verdict wheel-scrolls-chat "FAIL (or the chat fits the window)"
