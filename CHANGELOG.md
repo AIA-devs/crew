@@ -14,13 +14,19 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (36) - 2026-12-05
+
 ### Web and iPhone
 
 - Small usage indicators beside the chat list: how much of the Claude subscription limit and of the ElevenLabs credits is left, and how much went in the last 24 hours, amber when that pace would use it up before the reset; a tap shows each limit, when it resets and when it was checked. Also on the Mac.
 
 ### iPhone
 
-- A link to a folder on the server opens it as a file tree: open folders in place, tap a file to view it, go up through the path bar to "Workspace", the agents' projects, worktrees, agent memory and temp files, never beyond them. The agent page has a Files button for the agent's project, and a file's menu has Show in Folder. Also on the Mac, in the file pane, with a folder button in the sidebar and View → Files (⇧⌘E).
+- A link to a folder on the server opens it as a file tree: open folders in place, tap a file to view it, go up through the path bar to "Workspace", the agents' projects, worktrees, agent memory and temp files, never beyond them. The agent page has a Files button for the agent's project, and a file's menu has Show in Folder.
+
+### Mac
+
+- Folders open as a tree in the file pane beside the chat, as on the iPhone; the folder button in the sidebar and View → Files (⇧⌘E) open the Workspace. TestFlight shows it as Mac build 0.1.0 (37).
 
 ### Server and agents
 
