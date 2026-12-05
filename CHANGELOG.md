@@ -14,11 +14,13 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (32) - 2026-12-05
+
 ### Mac
 
 - A file of any type copied in Finder attaches with ⌘V, as a picture does; before, ⌘V pasted its name. "+" → Files and File → Attach File… (⇧⌘A) take any file too.
 - Return sends a voice message while it records, also a question card's voice answer.
-- The chat list shows a light grey background under the pointer on every chat but the selected one.
+- The chat list shows a light grey background under the pointer on every chat but the selected one. TestFlight shows it as Mac build 0.1.0 (33).
 
 ### Web
 
