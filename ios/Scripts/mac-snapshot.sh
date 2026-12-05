@@ -628,6 +628,18 @@ fit_check() {
   fi
 }
 
+fit_bare() {
+  local tag="$1" result
+  result="$(run_tool fit "$(app_pid)" "Settings" "New agent")"
+  echo "$result" > "$out/fit-$tag.txt"
+  note "fit $tag: $(tr '\n' ';' <<< "$result")"
+  if [ "$(tail -1 <<< "$result")" = fits ]; then
+    verdict "fits-screen-$tag" pass
+  else
+    verdict "fits-screen-$tag" "FAIL ($(tail -1 <<< "$result"))"
+  fi
+}
+
 fit_launch() {
   local mode="$1" tag="$2" agent="${agents[1]:-${agents[0]:-}}"
   quit_app
@@ -637,6 +649,7 @@ fit_launch() {
   sleep 4
   note "window after launch ($tag): $(run_tool window "$process" | head -1)"
   shot "41-screen-$tag-launch-$mode"
+  fit_bare "$tag-at-launch"
   [ -n "$agent" ] && open_chat "$agent" chat 3
   fit_check "$tag"
   shot "41-screen-$tag-$mode"
@@ -835,6 +848,45 @@ screen_reopen() {
   quit_app
 }
 
+screen_vars() {
+  local mode="$1" z vx vy vw vh
+  read -r _ vx vy vw vh <<< "$(run_tool screen | grep '^visible')"
+  defaults write "$prefs" crew.mac.windowSized -bool true
+  defaults write "$prefs" crew.debug.noHostWatch -bool true
+  for z in 0.85 1 1.3 1.65 1.8 2; do
+    defaults write "$prefs" crew.mac.zoom -float "$z"
+    maximised_frame
+    fit_launch "$mode" "var-zoom-$z"
+  done
+  defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
+  defaults write "$prefs" crew.theme -string dark
+  maximised_frame
+  fit_launch "$mode" "var-theme-dark"
+  defaults write "$prefs" crew.theme -string light
+  limit 30 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' > /dev/null 2>&1
+  fit_launch "$mode" "var-theme-light-on-dark"
+  limit 30 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' > /dev/null 2>&1
+  defaults write "$prefs" crew.theme -string system
+  defaults write "$prefs" crew.mac.filePaneWidth -float 520
+  fit_launch "$mode" "var-file-pane-width"
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $((vy - 120)) $vw $((vh + 120)) $vx $vy $vw $vh "
+  fit_launch "$mode" "var-frame-taller"
+  defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $((vy - 120)) $((vw + 200)) $((vh + 160)) $vx $vy $vw $vh "
+  fit_launch "$mode" "var-frame-larger"
+  maximised_frame
+  defaults write "$prefs" crew.serverURL -string "ws://127.0.0.1:9/ws"
+  fit_launch "$mode" "var-offline"
+  defaults write "$prefs" crew.serverURL -string "$socket"
+  defaults write com.apple.dock autohide -bool false && killall Dock 2>/dev/null || true
+  sleep 3
+  note "screen with the Dock: $(run_tool screen | tr '\n' ';')"
+  fit_launch "$mode" "var-dock-shown"
+  defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
+  sleep 3
+  defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
+  quit_app
+}
+
 screen_diagnose() {
   local mode="$1" holder vid
   look "$mode"
@@ -850,10 +902,7 @@ screen_diagnose() {
   if grep -q '^ready' "$out/hidpi.txt"; then
     screencapture -x "$out/41-screen-hidpi-empty.png"
     vid="$(grep '^ready' "$out/hidpi.txt" | awk '{print $2}')"
-    screen_reopen "$mode" off unset
-    screen_reopen "$mode" off 1.5
-    screen_reopen "$mode" on unset
-    screen_reopen "$mode" on 1.5
+    screen_vars "$mode"
     defaults delete "$prefs" crew.debug.noHostWatch > /dev/null 2>&1 || true
   fi
   kill "$holder" 2> /dev/null || true

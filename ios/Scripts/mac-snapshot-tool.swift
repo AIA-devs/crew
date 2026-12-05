@@ -628,6 +628,12 @@ case "fit":
     print("window \(describe(box))")
     var problems: [String] = []
     if let beyond = outside(box, visible) { problems.append("the window is past the visible frame (\(beyond))") }
+    var budget = 400
+    _ = walk(window, budget: &budget) { element, depth in
+        guard depth >= 1, depth <= 3, text(element, kAXRoleAttribute) == "AXGroup", let rect = frame(element), rect.width > 0, rect.height > 0 else { return false }
+        if let beyond = outside(rect, box) { problems.append("a group at depth \(depth) \(describe(rect)) is past the window (\(beyond))") }
+        return false
+    }
     for needle in arguments.dropFirst(2) {
         guard let element = find(window, needle), let rect = frame(element) else {
             print("missing \(needle)")
