@@ -389,6 +389,31 @@ file_link() {
   [[ "$result" == clicked* ]]
 }
 
+reveal_link() {
+  local label="$1" info wx wy ww wh center y _
+  for _ in 1 2 3 4 5 6 7 8; do
+    info="$(run_tool window "$process" | head -1)"
+    read -r _ wx ww <<< "$info"
+    wy="${wx#*,}"
+    wx="${wx%,*}"
+    wh="${ww#*x}"
+    ww="${ww%x*}"
+    [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null || break
+    center="$(run_tool center "$(app_pid)" "$label")" || break
+    y="${center#* }"
+    [ "$y" -eq "$y" ] 2>/dev/null || break
+    if [ "$y" -lt $((wy + 100)) ]; then
+      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 250 > /dev/null
+    elif [ "$y" -gt $((wy + wh - 120)) ]; then
+      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -250 > /dev/null
+    else
+      break
+    fi
+    sleep 0.8
+  done
+  file_link "$label"
+}
+
 drag_divider() {
   local tag="$1" mode="$2" at x y
   at="$(run_tool center "$(app_pid)" "Resize the file pane")"
@@ -488,30 +513,6 @@ zoom_key() {
   note "$pressed: zoom $(zoom_level)"
 }
 
-zoom_link() {
-  local label="$1" info wx wy ww wh center y _
-  for _ in 1 2 3 4 5 6 7 8; do
-    info="$(run_tool window "$process" | head -1)"
-    read -r _ wx ww <<< "$info"
-    wy="${wx#*,}"
-    wx="${wx%,*}"
-    wh="${ww#*x}"
-    ww="${ww%x*}"
-    [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null || break
-    center="$(run_tool center "$(app_pid)" "$label")" || break
-    y="${center#* }"
-    [ "$y" -eq "$y" ] 2>/dev/null || break
-    if [ "$y" -lt $((wy + 100)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 250 > /dev/null
-    elif [ "$y" -gt $((wy + wh - 120)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -250 > /dev/null
-    else
-      break
-    fi
-    sleep 0.8
-  done
-  file_link "$label"
-}
 
 zoom() {
   local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-${agents[0]:-}}" other="${agents[2]:-}"
@@ -538,7 +539,7 @@ zoom() {
   note "$(run_tool type "At 100")"
   sleep 1
   shot "$tag-zoom-100-typed-$mode"
-  if [ "$mode" = dark ] && zoom_link "~/crew-snapshot/release-plan.md"; then
+  if [ "$mode" = dark ] && reveal_link "~/crew-snapshot/release-plan.md"; then
     sleep 2
     shot "$tag-zoom-100-file-$mode"
     zoom_key equal command
@@ -575,7 +576,7 @@ zoom() {
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-150-typed.txt"
   note "typed text in the tree at 150: $(grep -c "Zoomed in to 150" "$out/ui-tree-$tag-zoom-150-typed.txt")"
   local opened=""
-  if zoom_link "~/crew-snapshot/release-plan.md"; then
+  if reveal_link "~/crew-snapshot/release-plan.md"; then
     opened=1
     sleep 2
     shot "$tag-zoom-150-file-$mode"
@@ -784,7 +785,7 @@ select_text() {
       verdict wheel-scrolls-chat "FAIL (or the chat fits the window)"
     fi
   fi
-  if file_link "~/crew-snapshot/release-plan.md"; then
+  if reveal_link "~/crew-snapshot/release-plan.md"; then
     sleep 2
     shot "$tag-select-file-link-$mode"
     if press "Close the file"; then verdict file-link-opens-pane pass; sleep 1.5; else verdict file-link-opens-pane FAIL; fi
