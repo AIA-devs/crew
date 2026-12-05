@@ -494,6 +494,23 @@ zoom() {
   note "zoom at start: $(zoom_level); view menu: $(run_tool menu "$(app_pid)" View | tr '\n' ';')"
   open_chat "$agent" chat 3
   shot "$tag-zoom-115-$mode"
+  note "composer before keys: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type "Before keys")"
+  sleep 1
+  shot "$tag-zoom-115-typed-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-115-typed.txt"
+  note "typed before keys in the tree: $(grep -c "Before keys" "$out/ui-tree-$tag-zoom-115-typed.txt")"
+  note "$(run_tool key i command)"
+  sleep 1.5
+  note "$(run_tool key i command)"
+  sleep 1.5
+  note "composer after cmd-i: $(run_tool click "$(app_pid)" "Message")"
+  sleep 1
+  note "$(run_tool type " after I")"
+  sleep 1
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-zoom-115-typed-i.txt"
+  note "typed after cmd-i in the tree: $(grep -c "after I" "$out/ui-tree-$tag-zoom-115-typed-i.txt")"
   zoom_key minus command
   zoom_key minus command
   shot "$tag-zoom-100-$mode"
@@ -530,6 +547,7 @@ zoom() {
   for _ in 1 2 3 4; do zoom_key equal command; done
   note "window at 200: $(run_tool window "$process" | head -1)"
   shot "$tag-zoom-200-$mode"
+  limit 20 sample "$(app_pid)" 3 -file "$out/$tag-zoom-200-sample.txt" > /dev/null 2>&1 || note "sample at 200 failed"
   press "Close the file" && sleep 1.5
   shot "$tag-zoom-200-closed-$mode"
   zoom_key 0 command+shift

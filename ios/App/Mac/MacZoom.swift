@@ -76,6 +76,7 @@ final class MacZoomAnchor: UIView {
         if MacWindowMetrics.shared.size != size {
             MacWindowMetrics.shared.size = size
         }
+        NSLog("CREWZOOM apply zoom=%.2f window=%@ windowSafe=%@ hostSafe=%@ hostFrame=%@ extra=%@", zoom, NSCoder.string(for: size), NSCoder.string(for: window.safeAreaInsets), NSCoder.string(for: host.safeAreaInsets), NSCoder.string(for: host.frame), NSCoder.string(for: window.rootViewController?.additionalSafeAreaInsets ?? .zero))
         let safe: UIEdgeInsets = window.safeAreaInsets
         let insets: EdgeInsets = EdgeInsets(top: safe.top, leading: safe.left, bottom: safe.bottom, trailing: safe.right)
         if MacZoomInsets.shared.window != insets {

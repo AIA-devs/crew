@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- ⌘+ and ⌘− (View → Zoom In, Zoom Out) make the whole window larger or smaller, from 85 % to 200 %: text, icons, buttons, avatars, the call button, the composer, the file pane and sheets alike; the size stays after a restart. The default is now 115 %, a notch larger than before; ⇧⌘0 (Actual Size) returns to it.
+
 ## 0.1.0 (32) - 2026-12-05
 
 ### Mac
