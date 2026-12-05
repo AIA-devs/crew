@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fixed: the window could freeze right after you sent a message with an attachment or a pasted picture.
+
 ## 0.1.0 (36) - 2026-12-05
 
 ### Web and iPhone
