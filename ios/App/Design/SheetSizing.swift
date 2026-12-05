@@ -26,19 +26,21 @@ struct MacWindowMeasure: ViewModifier {
 
 struct MacSheetSizing: ViewModifier {
     let kind: SheetKind
+    @AppStorage(InterfaceZoom.key) private var zoom: Double = InterfaceZoom.standard
 
     func body(content: Content) -> some View {
         let window: CGSize = MacWindowMetrics.shared.size
+        let zoomed: ModifiedContent<Content, MacZoomFrame> = content.modifier(MacZoomFrame(zoom: CGFloat(InterfaceZoom.level(zoom))))
         if #available(iOS 18.0, *) {
             if let size = SheetSize.fitting(kind, windowWidth: Double(window.width), windowHeight: Double(window.height)) {
-                content
+                zoomed
                     .frame(minWidth: 0, idealWidth: CGFloat(size.width), maxWidth: .infinity, minHeight: 0, idealHeight: CGFloat(size.height), maxHeight: .infinity)
                     .presentationSizing(.fitted)
             } else {
-                content
+                zoomed
             }
         } else {
-            content
+            zoomed
         }
     }
 }

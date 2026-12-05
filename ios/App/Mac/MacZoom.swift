@@ -7,7 +7,21 @@ struct MacZoomed: ViewModifier {
     @AppStorage(InterfaceZoom.key) private var stored: Double = InterfaceZoom.standard
 
     func body(content: Content) -> some View {
-        let zoom: CGFloat = CGFloat(InterfaceZoom.level(stored))
+        Color.clear
+            .overlay {
+                content
+                    .modifier(MacZoomFrame(zoom: CGFloat(InterfaceZoom.level(stored))))
+            }
+            .background {
+                MacZoomKeys()
+            }
+    }
+}
+
+struct MacZoomFrame: ViewModifier {
+    let zoom: CGFloat
+
+    func body(content: Content) -> some View {
         GeometryReader { (proxy: GeometryProxy) in
             let insets: EdgeInsets = proxy.safeAreaInsets
             content
@@ -17,9 +31,6 @@ struct MacZoomed: ViewModifier {
                 .scaleEffect(zoom, anchor: .topLeading)
         }
         .ignoresSafeArea()
-        .background {
-            MacZoomKeys()
-        }
     }
 }
 
