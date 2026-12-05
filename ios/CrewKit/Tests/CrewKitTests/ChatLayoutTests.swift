@@ -197,6 +197,28 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(FilePaneWidth.pane(stored: 0, detail: 0), 360)
     }
 
+    func testInterfaceZoomStepsThroughFixedLevelsAndKeepsTheWindowUsable() {
+        XCTAssertEqual(InterfaceZoom.level(0), InterfaceZoom.standard)
+        XCTAssertEqual(InterfaceZoom.level(.nan), InterfaceZoom.standard)
+        XCTAssertEqual(InterfaceZoom.level(1.16), 1.15)
+        XCTAssertEqual(InterfaceZoom.level(9), 2)
+        XCTAssertEqual(InterfaceZoom.step(InterfaceZoom.standard, by: 1), 1.23)
+        XCTAssertEqual(InterfaceZoom.step(InterfaceZoom.standard, by: -2), 1)
+        XCTAssertEqual(InterfaceZoom.step(1.16, by: 1), 1.23)
+        XCTAssertEqual(InterfaceZoom.step(2, by: 1), 2)
+        XCTAssertEqual(InterfaceZoom.step(0.85, by: -1), 0.85)
+        XCTAssertFalse(InterfaceZoom.canStep(2, by: 1))
+        XCTAssertTrue(InterfaceZoom.canStep(2, by: -1))
+        XCTAssertFalse(InterfaceZoom.canStep(0.85, by: -1))
+        let base: (width: Double, height: Double) = (860, 560)
+        let wide: (width: Double, height: Double) = (1909, 1241)
+        XCTAssertTrue(InterfaceZoom.minimumWindow(base: base, zoom: 1, screen: wide) == (860, 560))
+        XCTAssertTrue(InterfaceZoom.minimumWindow(base: base, zoom: 1.5, screen: wide) == (1290, 840))
+        XCTAssertTrue(InterfaceZoom.minimumWindow(base: base, zoom: 2, screen: wide) == (1718, 1117))
+        XCTAssertTrue(InterfaceZoom.minimumWindow(base: base, zoom: 2, screen: (800, 500)) == (800, 500))
+        XCTAssertTrue(InterfaceZoom.minimumWindow(base: base, zoom: 1.5, screen: (0, 0)) == (1290, 840))
+    }
+
     func testPhotosFillTheBubbleWidthTheTextGives() {
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 40, limit: 600), 300)
         XCTAssertEqual(PhotoLayout.bubbleWidth(content: 900, limit: 600), 600)

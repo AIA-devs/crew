@@ -482,10 +482,12 @@ struct MacEmptyDetail: View {
 }
 
 struct MacWindow: ViewModifier {
+    @AppStorage(InterfaceZoom.key) private var zoom: Double = InterfaceZoom.standard
+
     func body(content: Content) -> some View {
         content
             .background {
-                MacWindowSetup()
+                MacWindowSetup(zoom: InterfaceZoom.level(zoom))
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
@@ -494,11 +496,17 @@ struct MacWindow: ViewModifier {
 }
 
 struct MacWindowSetup: UIViewRepresentable {
+    let zoom: Double
+
     func makeUIView(context: Context) -> MacWindowProbe {
-        MacWindowProbe()
+        let probe: MacWindowProbe = MacWindowProbe()
+        probe.zoom = zoom
+        return probe
     }
 
-    func updateUIView(_ uiView: MacWindowProbe, context: Context) {}
+    func updateUIView(_ uiView: MacWindowProbe, context: Context) {
+        uiView.zoom = zoom
+    }
 }
 
 final class MacWindowProbe: UIView {
@@ -506,7 +514,21 @@ final class MacWindowProbe: UIView {
     static let standardSize: CGSize = CGSize(width: 1240, height: 820)
     static let sizedKey: String = "crew.mac.windowSized"
 
+    var zoom: Double = InterfaceZoom.standard {
+        didSet {
+            if zoom != oldValue && !sizing {
+                window?.windowScene?.sizeRestrictions?.minimumSize = minimum(MacWindowProbe.minimumSize)
+            }
+        }
+    }
     private weak var configured: UIWindowScene?
+    private var sizing: Bool = false
+
+    private func minimum(_ base: CGSize) -> CGSize {
+        let screen: CGSize = window?.windowScene?.screen.bounds.size ?? .zero
+        let size: (width: Double, height: Double) = InterfaceZoom.minimumWindow(base: (Double(base.width), Double(base.height)), zoom: zoom, screen: (Double(screen.width), Double(screen.height)))
+        return CGSize(width: size.width, height: size.height)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -520,15 +542,18 @@ final class MacWindowProbe: UIView {
         guard let limits = scene.sizeRestrictions else { return }
         let defaults: UserDefaults = UserDefaults.standard
         guard !defaults.bool(forKey: MacWindowProbe.sizedKey) else {
-            limits.minimumSize = MacWindowProbe.minimumSize
+            limits.minimumSize = minimum(MacWindowProbe.minimumSize)
             return
         }
         defaults.set(true, forKey: MacWindowProbe.sizedKey)
-        limits.minimumSize = MacWindowProbe.standardSize
-        limits.maximumSize = MacWindowProbe.standardSize
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            limits.minimumSize = MacWindowProbe.minimumSize
+        let standard: CGSize = minimum(MacWindowProbe.standardSize)
+        sizing = true
+        limits.minimumSize = standard
+        limits.maximumSize = standard
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            limits.minimumSize = self?.minimum(MacWindowProbe.minimumSize) ?? MacWindowProbe.minimumSize
             limits.maximumSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            self?.sizing = false
         }
     }
 }

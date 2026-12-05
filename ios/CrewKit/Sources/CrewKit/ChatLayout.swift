@@ -134,6 +134,37 @@ public enum FilePaneWidth {
     }
 }
 
+public enum InterfaceZoom {
+    public static let key: String = "crew.mac.zoom"
+    public static let levels: [Double] = [0.85, 0.92, 1, 1.08, 1.15, 1.23, 1.3, 1.4, 1.5, 1.65, 1.8, 2]
+    public static let standard: Double = 1.15
+
+    public static func level(_ stored: Double) -> Double {
+        guard stored.isFinite, stored > 0 else { return standard }
+        return levels.min(by: { abs($0 - stored) < abs($1 - stored) }) ?? standard
+    }
+
+    public static func step(_ stored: Double, by offset: Int) -> Double {
+        let current: Double = level(stored)
+        let index: Int = levels.firstIndex(of: current) ?? 0
+        return levels[min(max(index + offset, 0), levels.count - 1)]
+    }
+
+    public static func canStep(_ stored: Double, by offset: Int) -> Bool {
+        step(stored, by: offset) != level(stored)
+    }
+
+    public static func minimumWindow(base: (width: Double, height: Double), zoom: Double, screen: (width: Double, height: Double)) -> (width: Double, height: Double) {
+        let factor: Double = level(zoom)
+        func side(_ wanted: Double, _ room: Double) -> Double {
+            let scaled: Double = (wanted * factor).rounded()
+            guard room > 0 else { return scaled }
+            return max(min(scaled, (room * 0.9).rounded()), min(wanted, room))
+        }
+        return (side(base.width, screen.width), side(base.height, screen.height))
+    }
+}
+
 public struct PhotoFrame: Hashable, Sendable {
     public var x: Double
     public var y: Double
