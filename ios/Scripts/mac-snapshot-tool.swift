@@ -1,6 +1,9 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let command = arguments.first ?? ""
@@ -403,6 +406,45 @@ case "clickin":
     let upAt = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
     print(String(format: "clicked %d,%d down %.4f up %.4f", Int(point.x), Int(point.y), downAt, upAt))
 
+case "ping":
+    guard arguments.count >= 2 else { fail("usage: ping <pid> [seconds]") }
+    let app = AXUIElementCreateApplication(pid(arguments[1]))
+    AXUIElementSetMessagingTimeout(app, Float(arguments.count > 2 ? Double(arguments[2]) ?? 3 : 3))
+    let started = Date()
+    var value: AnyObject?
+    let result = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value)
+    let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+    if result == .success || result == .noValue {
+        print("alive \(elapsed) ms")
+    } else {
+        print("no answer (AX error \(result.rawValue)) after \(elapsed) ms")
+        exit(1)
+    }
+
+case "copyfile":
+    guard arguments.count >= 2 else { fail("usage: copyfile <path>") }
+    let board = NSPasteboard.general
+    board.clearContents()
+    let url = URL(fileURLWithPath: arguments[1])
+    print(board.writeObjects([url as NSURL]) ? "copied \(url.lastPathComponent)" : "copy failed")
+
+case "copyimage":
+    guard arguments.count >= 4, let width = Int(arguments[1]), let height = Int(arguments[2]), let seed = Int(arguments[3]) else { fail("usage: copyimage <width> <height> <seed>") }
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fail("no context") }
+    let hue = CGFloat(seed % 12) / 12
+    context.setFillColor(NSColor(hue: hue, saturation: 0.6, brightness: 0.85, alpha: 1).cgColor)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(NSColor(white: 0.96, alpha: 1).cgColor)
+    context.fill(CGRect(x: width / 8, y: height / 8, width: width * 3 / 4, height: height / 2))
+    guard let image = context.makeImage() else { fail("no image") }
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { fail("no destination") }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { fail("no png") }
+    let board = NSPasteboard.general
+    board.clearContents()
+    print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
+
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key")
+    fail("usage: mac-snapshot-tool window|windows|display|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|copyfile|copyimage")
 }

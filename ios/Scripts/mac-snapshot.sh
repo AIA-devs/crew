@@ -842,6 +842,136 @@ attach() {
   quit_app
 }
 
+hang_dump() {
+  local tag="$1" pid stamp report
+  pid="$(app_pid)"
+  [ -n "$pid" ] || return 0
+  stamp="$(date +%H%M%S)"
+  shot "hang-$tag-$stamp"
+  limit 120 sample "$pid" 3 10 -mayDie -file "$out/hang-$tag-$stamp-sample.txt" > "$out/hang-$tag-$stamp-sample.log" 2>&1 || note "sample of the hung app failed"
+  limit 90 log show --last 3m --style compact --predicate "process == \"$process\"" 2>&1 | tail -c 3000000 > "$out/hang-$tag-$stamp-log.txt"
+  touch "$out/.before-hang-$stamp"
+  kill -ABRT "$pid" 2>/dev/null || true
+  report=""
+  for _ in $(seq 1 60); do
+    report="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'Crew*.ips' -newer "$out/.before-hang-$stamp" 2>/dev/null | head -1)"
+    [ -n "$report" ] && break
+    sleep 1
+  done
+  if [ -n "$report" ]; then
+    sleep 2
+    cp "$report" "$out/hang-$tag-$stamp.ips"
+    note "crash report of the hung app: hang-$tag-$stamp.ips"
+  else
+    note "no crash report of the hung app"
+  fi
+  quit_app
+}
+
+alive() {
+  local pid answer
+  pid="$(app_pid)"
+  [ -n "$pid" ] || { echo "the app quit"; return 1; }
+  answer="$(run_tool ping "$pid" 3)" && return 0
+  sleep 1
+  answer="$(run_tool ping "$pid" 5)" && return 0
+  echo "$answer"
+  return 1
+}
+
+loop_warnings() {
+  limit 120 log show --start "$1" --style compact --predicate "process == \"$process\" AND eventMessage CONTAINS \"multiple times per frame\"" 2>/dev/null | grep -c "multiple times per frame"
+}
+
+his_messages() { db "SELECT count(*) FROM messages WHERE agent_id = ? AND role <> 'agent'" "$1"; }
+
+uploaded() {
+  local query="$1" want="$2" count
+  for _ in $(seq 1 24); do
+    count="$(db "$query")"
+    [ "$count" -ge "$want" ] 2>/dev/null && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+send_one() {
+  local kind="$1" i="$2" tag="$3" name images
+  case "$kind" in
+    file)
+      name="send-$tag-$i.zip"
+      head -c $((3000 + i * 97)) /dev/urandom > "$sends_dir/$name"
+      run_tool copyfile "$sends_dir/$name" > /dev/null
+      run_tool key v command > /dev/null
+      uploaded "SELECT count(*) FROM files WHERE name = '$name'" 1 || { echo "no upload of $name"; return 1; }
+      ;;
+    image)
+      images="$(db "SELECT count(*) FROM files WHERE name LIKE 'Pasted image%'")"
+      run_tool copyimage 1400 900 "$i" > /dev/null
+      run_tool key v command > /dev/null
+      uploaded "SELECT count(*) FROM files WHERE name LIKE 'Pasted image%'" $((images + 1)) || { echo "no upload of the pasted image"; return 1; }
+      ;;
+    text)
+      run_tool type "Plain send $i" > /dev/null
+      ;;
+  esac
+  sleep 0.3
+  run_tool key return > /dev/null
+}
+
+sends() {
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SEND_ROUNDS:-6}" agent="${agents[4]:-${agents[0]:-}}" i kind failed sent=0 hangs=0 missed=0 before after since warnings answer
+  [ -n "$agent" ] || return 0
+  sends_dir="$HOME/crew-snapshot/sends"
+  mkdir -p "$sends_dir"
+  look "$mode"
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  before="$(his_messages "$agent")"
+  for i in $(seq 1 "$rounds"); do
+    for kind in file image text; do
+      if ! failed="$(send_one "$kind" "$i" "$tag")"; then
+        missed=$((missed + 1))
+        note "send $i $kind: $failed"
+        run_tool key escape > /dev/null
+        note "composer: $(run_tool click "$(app_pid)" "Message")"
+        continue
+      fi
+      sent=$((sent + 1))
+      sleep "$(( (i + ${#kind}) % 3 )).$(( (i * 7) % 10 ))"
+      if ! answer="$(alive)"; then
+        hangs=$((hangs + 1))
+        note "send $i $kind: the app hung ($answer)"
+        hang_dump "$tag-$i-$kind"
+        start "$mode-$tag-again-$i" "$w" "$h" || return 1
+        open_chat "$agent" chat 3
+        note "composer: $(run_tool click "$(app_pid)" "Message")"
+        sleep 0.5
+      fi
+    done
+    [ "$i" -eq 1 ] && shot "$tag-sends-first-$mode"
+  done
+  sleep 2
+  shot "$tag-sends-done-$mode"
+  after="$(his_messages "$agent")"
+  quit_app
+  warnings="$(loop_warnings "$since")"
+  note "sends $mode: $sent sent, $missed not pasted, his messages $before -> $after, $hangs hangs, $warnings 'multiple times per frame' lines in the app's log"
+  if [ "$hangs" -gt 0 ]; then
+    verdict "sends-no-hang-$mode" "FAIL ($hangs of $sent sends hung the app)"
+  else
+    verdict "sends-no-hang-$mode" "pass ($sent sends)"
+  fi
+  if [ "${warnings:-0}" -gt 0 ] 2>/dev/null; then
+    verdict "sends-no-update-loop-$mode" "FAIL ($warnings lines)"
+  else
+    verdict "sends-no-update-loop-$mode" pass
+  fi
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -892,6 +1022,10 @@ fi
 if want attach; then
   attach light 24-default "$width" "$height"
   attach dark 28-wide 1470 920
+fi
+if want sends; then
+  sends light 29-default "$width" "$height"
+  sends dark 30-wide 1470 920
 fi
 if want call; then
   call dark 07-wide 1470 920
