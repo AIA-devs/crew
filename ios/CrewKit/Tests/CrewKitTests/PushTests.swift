@@ -141,6 +141,60 @@ final class PushTests: XCTestCase {
         await connection.stop()
     }
 
+    func testVoIPTokenRegistersNowAndOnEveryReconnectNextToTheAPNsToken() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })
+        await connection.setVoIPToken("C0FFEE0123456789")
+        await connection.register(DeviceRegistration(deviceId: "d1", env: "production", bundleId: "dev.aiadevs.crew"))
+        await connection.start()
+        let first = await eventually { self.registrations(pool.transports.first).count == 1 }
+        XCTAssertTrue(first)
+        XCTAssertEqual(registrations(pool.transports.first).first?["voipToken"] as? String, "c0ffee0123456789")
+        XCTAssertNil(registrations(pool.transports.first).first?["apnsToken"])
+
+        await connection.setAPNsToken("abcdef0123456789")
+        await connection.setVoIPToken("C0FFEE0123456789")
+        let updated = await eventually { self.registrations(pool.transports.first).count == 2 }
+        XCTAssertTrue(updated)
+        let frame = try XCTUnwrap(registrations(pool.transports.first).last)
+        XCTAssertEqual(frame["apnsToken"] as? String, "abcdef0123456789")
+        XCTAssertEqual(frame["voipToken"] as? String, "c0ffee0123456789")
+
+        await connection.setVoIPToken("ba5eba11ba5eba11")
+        let changed = await eventually { self.registrations(pool.transports.first).count == 3 }
+        XCTAssertTrue(changed)
+        XCTAssertEqual(registrations(pool.transports.first).last?["voipToken"] as? String, "ba5eba11ba5eba11")
+
+        pool.transports.first?.close()
+        let replayed = await eventually { pool.transports.count >= 2 && self.registrations(pool.transports.last).count == 1 }
+        XCTAssertTrue(replayed)
+        XCTAssertEqual(registrations(pool.transports.last).first?["voipToken"] as? String, "ba5eba11ba5eba11")
+        await connection.stop()
+    }
+
+    func testADiagBeforeTheSocketOpensIsSentOnceItOpens() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })
+        for index in 0..<(CrewConnection.heldDiagLimit + 2) {
+            await connection.diag(event: "voip-push", detail: "n=\(index)")
+        }
+        await connection.start()
+        let sent = await eventually { (pool.transports.first?.sentTexts.filter { $0.contains("voip-push") }.count ?? 0) == CrewConnection.heldDiagLimit }
+        XCTAssertTrue(sent)
+        let details = (pool.transports.first?.sentTexts ?? []).map { jsonObject($0) }.filter { $0["t"] as? String == "diag" }.compactMap { $0["detail"] as? String }
+        XCTAssertEqual(details.first, "n=2")
+        XCTAssertEqual(details.last, "n=\(CrewConnection.heldDiagLimit + 1)")
+        await connection.diag(event: "voip-push", detail: "open")
+        let direct = await eventually { pool.transports.first?.sentTexts.contains { $0.contains("\"open\"") } ?? false }
+        XCTAssertTrue(direct)
+        pool.transports.first?.close()
+        let reopened = await eventually { await connection.state.connection == .open && pool.transports.count >= 2 }
+        XCTAssertTrue(reopened)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(pool.transports.dropFirst().contains { $0.sentTexts.contains { $0.contains("voip-push") } })
+        await connection.stop()
+    }
+
     func testTokenBeforeRegistrationIsSentWithIt() async throws {
         let pool = try snapshotPool()
         let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })

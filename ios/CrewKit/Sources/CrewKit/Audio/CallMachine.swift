@@ -136,15 +136,19 @@ public struct CallMachine: Sendable {
     public static let connectTimeout: TimeInterval = 15
     public static let reconnectGrace: TimeInterval = 15
     public static let abandonWindow: TimeInterval = 30
+    public static let answerTimeout: TimeInterval = 30
 
     public private(set) var session: CallSession?
     public private(set) var connected: Bool = false
     public private(set) var calls: [String: CallView] = [:]
     public private(set) var phases: [String: CallPhase] = [:]
     public private(set) var micToken: Int = 0
+    public private(set) var pendingDeclines: Set<String> = []
     public var client: String = "ios"
 
     private var startClientId: String?
+    private var answering: String?
+    private var answerDeadline: Date?
     private var connectDeadline: Date?
     private var ringbackDeadline: Date?
     private var abandoned: (agentId: String, at: Date)?
@@ -175,6 +179,8 @@ public struct CallMachine: Sendable {
     public var ringing: [CallView] {
         calls.values.filter { $0.status == .ringing && $0.direction == .outgoing }.sorted { $0.startedAt < $1.startedAt }
     }
+
+    public var hasPendingDeclines: Bool { !pendingDeclines.isEmpty }
 
     public func liveCall(agentId: String) -> CallView? {
         calls.values.first { $0.agentId == agentId && ($0.status == .active || $0.status == .ringing) }
@@ -209,6 +215,29 @@ public struct CallMachine: Sendable {
         }
     }
 
+    public mutating func answer(callId: String, agentId: String, now: Date) -> [CallEffect] {
+        run {
+            if let session = $0.session {
+                if session.callId == callId { return }
+                $0.effects.append(contentsOf: $0.hangUp(now: now))
+            }
+            $0.pendingDeclines.remove(callId)
+            if let call = $0.calls[callId], $0.connected, !$0.awaitingSnapshot {
+                guard call.status == .ringing else {
+                    $0.effects.append(.toast(call.status == .active ? "The call continues on another device" : "The call already ended"))
+                    return
+                }
+                $0.send(.callAccept(callId: callId))
+                $0.begin(agentId: call.agentId, callId: callId, now: now)
+                return
+            }
+            $0.begin(agentId: $0.calls[callId]?.agentId ?? agentId, callId: callId, now: now)
+            $0.session?.ringing = true
+            $0.answering = callId
+            $0.answerDeadline = now.addingTimeInterval(CallMachine.answerTimeout)
+        }
+    }
+
     public mutating func rejoin(_ call: CallView, now: Date) -> [CallEffect] {
         run {
             guard $0.session == nil else { return }
@@ -218,7 +247,17 @@ public struct CallMachine: Sendable {
     }
 
     public mutating func decline(_ call: CallView) -> [CallEffect] {
-        run { $0.send(.callDecline(callId: call.id)) }
+        decline(callId: call.id)
+    }
+
+    public mutating func decline(callId: String) -> [CallEffect] {
+        run {
+            if $0.connected {
+                $0.send(.callDecline(callId: callId))
+            } else {
+                $0.pendingDeclines.insert(callId)
+            }
+        }
     }
 
     public mutating func endRemote(_ call: CallView) -> [CallEffect] {
@@ -258,6 +297,11 @@ public struct CallMachine: Sendable {
             }
             $0.session?.muted = muted
         }
+    }
+
+    public mutating func setMuted(_ muted: Bool) -> [CallEffect] {
+        guard let session, session.muted != muted else { return [] }
+        return toggleMute()
     }
 
     public mutating func micOpened(token: Int) -> [CallEffect] {
@@ -316,7 +360,7 @@ public struct CallMachine: Sendable {
         run {
             if first {
                 $0.streamSamples = []
-                let open: Bool = $0.session?.callId != nil && $0.session?.muted == false && $0.connected
+                let open: Bool = $0.session?.callId != nil && $0.answering == nil && $0.session?.muted == false && $0.connected
                 $0.stream = open ? (streamId ?? ClientID.make()) : nil
             }
             guard $0.stream != nil else { return }
@@ -358,7 +402,7 @@ public struct CallMachine: Sendable {
         run {
             $0.cues.quiet(now: now.timeIntervalSince1970)
             $0.bargedIn = false
-            guard let session = $0.session, let callId = session.callId, !session.muted else { return }
+            guard let session = $0.session, let callId = session.callId, $0.answering != callId, !session.muted else { return }
             $0.greetingOpen = false
             if playing || $0.phases[callId] == .speaking {
                 $0.effects.append(.stopPlayback)
@@ -431,6 +475,11 @@ public struct CallMachine: Sendable {
 
     public mutating func tick(now: Date, playing: Bool = false, userSpeaking: Bool = false) -> [CallEffect] {
         run {
+            if $0.answering != nil, let deadline = $0.answerDeadline, now >= deadline {
+                $0.effects.append(.toast("Couldn’t reach the call"))
+                $0.teardown()
+                return
+            }
             if let deadline = $0.ringbackDeadline, now >= deadline { $0.pickUp() }
             if let session = $0.session, session.callId != nil {
                 let busy: Bool = session.ringing || playing || userSpeaking
@@ -482,6 +531,9 @@ public struct CallMachine: Sendable {
                 $0.effects.append(contentsOf: $0.moved(callId: callId))
             default:
                 break
+            }
+            if let callId = $0.answering, $0.connected, !$0.awaitingSnapshot, let call = $0.calls[callId] {
+                $0.confirmAnswer(call, now: now)
             }
             if let callId = $0.session?.callId, let call = $0.calls[callId], call.transcript.count != $0.seenLines {
                 $0.trackTranscript(call)
@@ -584,7 +636,7 @@ public struct CallMachine: Sendable {
     }
 
     private mutating func flushUtterances(now: Date) {
-        if let callId = session?.callId {
+        if let callId = session?.callId, answering != callId {
             while let first = buffered.first, connected {
                 send(.callUtterance(callId: callId, mime: Wav.mime, stream: first.stream), first.wav)
                 buffered.removeFirst()
@@ -617,6 +669,7 @@ public struct CallMachine: Sendable {
             return
         }
         if let session, session.callId == call.id {
+            if answering == call.id { return }
             if call.status != .active && call.status != .ringing {
                 let recent = reconnectedAt.map { now.timeIntervalSince($0) < CallMachine.reconnectGrace } ?? false
                 finishRemote(lost: dropped || recent)
@@ -635,8 +688,12 @@ public struct CallMachine: Sendable {
                 send(.callEnd(callId: callId))
                 pendingEnds.remove(callId)
             }
+            for callId in pendingDeclines.sorted() {
+                send(.callDecline(callId: callId))
+            }
+            pendingDeclines = []
         }
-        guard let callId = session?.callId else { return }
+        guard let callId = session?.callId, answering != callId else { return }
         guard let call = calls[callId], call.status == .active || call.status == .ringing else {
             finishRemote(lost: true)
             return
@@ -645,6 +702,18 @@ public struct CallMachine: Sendable {
         dropped = false
         send(.callAccept(callId: callId))
         flushUtterances(now: now)
+    }
+
+    private mutating func confirmAnswer(_ call: CallView, now: Date) {
+        answering = nil
+        answerDeadline = nil
+        if call.status == .ringing {
+            send(.callAccept(callId: call.id))
+            flushUtterances(now: now)
+            return
+        }
+        teardown()
+        effects.append(.toast(call.status == .active ? "The call continues on another device" : "The call already ended"))
     }
 
     private mutating func onRefresh() {
@@ -700,6 +769,8 @@ public struct CallMachine: Sendable {
         connectDeadline = nil
         ringbackDeadline = nil
         startClientId = nil
+        answering = nil
+        answerDeadline = nil
         effects.append(.closeMic)
         effects.append(.stopPlayback)
         buffered = []

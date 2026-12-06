@@ -165,7 +165,10 @@ export class Push {
       callMessageId: (callId) => this.deps.store.findCall(callId)?.id ?? null,
     });
     if (f?.t === "call" && f.call && typeof f.call.id === "string") this.rememberCall(f.call);
-    if (!this.sender) return;
+    if (!this.sender) {
+      for (const plan of plans) if (plan.type === "voip") this.ringSkipped(plan, null, "push is off");
+      return;
+    }
     let carded = false;
     for (const plan of plans) {
       const clients = [...this.deps.clients()];
@@ -277,8 +280,13 @@ export class Push {
   private dispatch(plan: PushPlan, quiet = false, targets?: DeviceRow[], note: Record<string, unknown> = {}): void {
     const bundleId = this.deps.cfg.iosBundleId;
     if (plan.type === "voip") {
-      for (const device of this.devices()) {
-        if (!device.voipToken) continue;
+      const devices = this.devices();
+      if (devices.length === 0) this.ringSkipped(plan, null, "no device gets pushes");
+      for (const device of devices) {
+        if (!device.voipToken) {
+          this.ringSkipped(plan, device, "no VoIP token");
+          continue;
+        }
         this.track(
           this.deliver(device, "voip", device.voipToken, plan.agentId, { purpose: plan.purpose, callId: plan.payload.callId }, {
             token: device.voipToken,
@@ -316,6 +324,11 @@ export class Push {
         }),
       );
     }
+  }
+
+  private ringSkipped(plan: Extract<PushPlan, { type: "voip" }>, device: DeviceRow | null, why: string): void {
+    const where = device ? { device: device.deviceId, env: device.env } : { device: null };
+    this.deps.log("push-skipped", plan.agentId, { purpose: plan.purpose, callId: plan.payload.callId, ...where, why });
   }
 
   scheduleBadge(): void {

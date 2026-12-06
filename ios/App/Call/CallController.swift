@@ -14,6 +14,16 @@ struct ChatRequest: Identifiable, Equatable {
     var questionId: String? = nil
 }
 
+@MainActor
+protocol CallSystem: AnyObject {
+    func rings(_ callId: String) -> Bool
+    func requestAnswer(_ callId: String) -> Bool
+    func requestEnd(_ callId: String) -> Bool
+    func requestMute(_ callId: String, muted: Bool) -> Bool
+    func audioReady(for callId: String) -> Bool
+    func callsChanged()
+}
+
 private struct OutgoingCallFrame: Sendable {
     let frame: ClientFrame
     let binary: Data?
@@ -43,6 +53,9 @@ final class CallController {
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var otherRingId: String?
+    @ObservationIgnored private var heldMic: Int?
+    @ObservationIgnored private var declinedEarly: [String: Date] = [:]
+    @ObservationIgnored weak var system: CallSystem?
 
     init(connection: CrewConnection) {
         crew = connection
@@ -82,6 +95,10 @@ final class CallController {
     }
 
     var playbackLevel: Double { engine.playbackLevel }
+
+    var knownCalls: [String: CallView] { machine.calls }
+
+    var hasPendingDeclines: Bool { machine.hasPendingDeclines }
 
     var incoming: CallView? {
         guard session == nil else { return nil }
@@ -132,6 +149,7 @@ final class CallController {
     }
 
     func accept(_ call: CallView) {
+        if system?.requestAnswer(call.id) == true { return }
         minimized = false
         apply(machine.accept(call, now: Date()))
     }
@@ -143,6 +161,10 @@ final class CallController {
 
     func decline(_ call: CallView) {
         declined.insert(call.id)
+        if system?.requestEnd(call.id) == true {
+            sync()
+            return
+        }
         apply(machine.decline(call))
     }
 
@@ -151,16 +173,55 @@ final class CallController {
     }
 
     func end() {
+        if let callId = session?.callId, system?.requestEnd(callId) == true { return }
         apply(machine.hangUp(now: Date()))
     }
 
     func endAndAnswer(_ call: CallView) {
+        if system?.requestAnswer(call.id) == true { return }
         apply(machine.hangUp(now: Date()))
         accept(call)
     }
 
     func toggleMute() {
+        if let session, let callId = session.callId, system?.requestMute(callId, muted: !session.muted) == true { return }
         apply(machine.toggleMute())
+    }
+
+    func systemAnswered(callId: String, agentId: String) {
+        minimized = false
+        apply(machine.answer(callId: callId, agentId: agentId, now: Date()))
+    }
+
+    func systemDeclined(callId: String) {
+        declined.insert(callId)
+        declinedEarly[callId] = Date()
+        apply(machine.decline(callId: callId))
+    }
+
+    func isDeclined(_ callId: String) -> Bool {
+        declined.contains(callId) || declinedEarly[callId] != nil
+    }
+
+    func systemEnded(callId: String) {
+        guard session?.callId == callId else { return }
+        apply(machine.hangUp(now: Date()))
+    }
+
+    func systemMuted(_ muted: Bool) {
+        apply(machine.setMuted(muted))
+    }
+
+    func systemAudioActivated() {
+        guard let token = heldMic else { return }
+        heldMic = nil
+        guard token == machine.micToken, session != nil else { return }
+        apply(machine.diag("mic-held", "CallKit audio active"))
+        startEngine(token)
+    }
+
+    func systemChanged() {
+        sync()
     }
 
     func retryMic() {
@@ -252,6 +313,14 @@ final class CallController {
         let ring = machine.ringing
         if ring != ringing { ringing = ring }
         let live = Set(ring.map(\.id))
+        let now = Date()
+        for (callId, at) in declinedEarly {
+            if live.contains(callId) {
+                if !declined.contains(callId) { declined.insert(callId) }
+            } else if machine.calls[callId] != nil || now.timeIntervalSince(at) > 120 {
+                declinedEarly[callId] = nil
+            }
+        }
         if !declined.isSubset(of: live) { declined.formIntersection(live) }
         let active = session != nil
         if active != wasActive {
@@ -267,7 +336,7 @@ final class CallController {
                 tickTask = nil
             }
         }
-        if incoming != nil {
+        if let incoming, system?.rings(incoming.id) != true {
             TonePlayer.shared.startRingtone()
         } else {
             TonePlayer.shared.stopRingtone()
@@ -280,6 +349,7 @@ final class CallController {
                 TonePlayer.shared.vibrate()
             }
         }
+        system?.callsChanged()
     }
 
     private func openMic(_ token: Int) {
@@ -292,6 +362,23 @@ final class CallController {
                 self.apply(self.machine.micFailed(token: token, problem: .denied))
                 return
             }
+            if let callId = self.machine.session?.callId, self.system?.audioReady(for: callId) == false {
+                self.holdMic(token)
+                return
+            }
+            self.startEngine(token)
+        }
+    }
+
+    private func holdMic(_ token: Int) {
+        heldMic = token
+        apply(machine.diag("mic-held", "waiting for CallKit audio"))
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, self.heldMic == token else { return }
+            self.heldMic = nil
+            guard token == self.machine.micToken, self.session != nil else { return }
+            self.apply(self.machine.diag("mic-held", "no CallKit audio after 3 s, starting anyway"))
             self.startEngine(token)
         }
     }
@@ -321,6 +408,7 @@ final class CallController {
     private func closeMic() {
         micTask?.cancel()
         micTask = nil
+        heldMic = nil
         capture = nil
         micLevel = 0
         engine.resetPlayback()

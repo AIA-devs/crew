@@ -103,6 +103,15 @@ enum AudioSession {
         return notes
     }
 
+    static func prepareCall(speaker: Bool = true) -> String? {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: callOptions(speaker: speaker))
+            return nil
+        } catch {
+            return AudioDiag.error(error)
+        }
+    }
+
     static func reactivate() throws {
         do {
             try AVAudioSession.sharedInstance().setActive(true)

@@ -966,7 +966,7 @@ describe("push to the iPhone app", () => {
     assert.equal(again.stdout.trimEnd().split("\n")[2], "client web · visible · chat alpha · last frame 0.0 s ago");
   });
 
-  test("crew push-log prints the last push, push-suppressed, push-config and client-diag events in Tbilisi time, one line each", async () => {
+  test("crew push-log prints the last push, push-suppressed, push-skipped, push-config and client-diag events in Tbilisi time, one line each", async () => {
     const { app, apns } = await start({ badgeDelayMs: 60_000, env: { CREW_TZ: "Asia/Tbilisi" } });
     const env = await cliEnv(app);
     const empty = makeApp({ fx: fixture({ CREW_TZ: "Asia/Tbilisi" }), overrides: { push: { badgeDelayMs: 60_000 } } });
@@ -1046,10 +1046,11 @@ describe("push to the iPhone app", () => {
     assert.equal(app.store.device("phone")!.lastBadge, 0);
   });
 
-  test("a ring sends a VoIP push to devices with a VoIP token even while Andrei is looking; a missed ring alerts once", async () => {
+  test("a ring sends a VoIP push to devices with a VoIP token even while Andrei is looking and logs each device it skips; a missed ring alerts once", async () => {
     const { app, apns } = await start({ badgeDelayMs: 60_000 });
     register(app, "phone", { apnsToken: APNS, voipToken: VOIP });
     register(app, "old", { apnsToken: OTHER });
+    register(app, "free-build", { bundleId: "com.example.crew", voipToken: "9876".repeat(16) });
     const ws = await socket(app);
     ws.send(JSON.stringify({ t: "presence", visible: true, agentId: "alpha" }));
     await waitFor(() => app.hub.presences().some((p) => p.visible));
@@ -1062,6 +1063,12 @@ describe("push to the iPhone app", () => {
     assert.equal(voip.headers["apns-priority"], "10");
     assert.equal(voip.headers["apns-expiration"], String(Math.floor(app.clock.ms / 1000) + 60));
     assert.deepEqual(voip.body, { callId: ringing.id, agentId: "alpha", agentName: "Alpha", reason: "Deploy is stuck" });
+    assert.deepEqual(
+      app.store.events("push-skipped").map((event) => ({ agentId: event.agentId, ...(event.detail as Record<string, unknown>) })),
+      [{ agentId: "alpha", purpose: "ring", callId: ringing.id, device: "old", env: "sandbox", why: "no VoIP token" }],
+    );
+    const log = await crewCli(["push-log", "2"], await cliEnv(app));
+    assert.match(log.stdout, / · push-skipped · alpha · ring · no VoIP token · old sandbox\n.* · push · alpha · ring · 200 OK · phone sandbox\n$/);
     const missed = { ...app.stub.calls.get(ringing.id)!, status: "missed" as const, endedAt: new Date(app.clock.ms).toISOString() };
     app.stub.calls.set(ringing.id, missed);
     app.stub.deps.saveCall({ ...missed });
@@ -1084,6 +1091,27 @@ describe("push to the iPhone app", () => {
     app.stub.deps.saveCall({ ...missed });
     await pause(300);
     assert.equal(apns.seen.length, 3);
+    assert.equal(app.store.events("push-skipped").length, 1, "a missed call is an alert, not a ring");
+  });
+
+  test("a ring that reaches no iPhone is logged: no device that gets pushes, or push off", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000 });
+    register(app, "free-build", { bundleId: "com.example.crew", voipToken: VOIP });
+    const ringing = app.actions.ring("alpha", "Deploy is stuck");
+    await waitFor(() => app.store.events("push-skipped").length === 1);
+    assert.deepEqual(app.store.events("push-skipped")[0]!.detail, { purpose: "ring", callId: ringing.id, device: null, why: "no device gets pushes" });
+    const log = await crewCli(["push-log", "1"], await cliEnv(app));
+    assert.match(log.stdout, / · push-skipped · alpha · ring · no device gets pushes\n$/);
+    assert.equal(apns.seen.length, 0);
+    const off = makeApp({ fx: fixture({}), overrides: { push: { badgeDelayMs: 60_000 } } });
+    try {
+      off.store.registerDevice({ deviceId: "phone", platform: "ios", env: "production", bundleId: BUNDLE, voipToken: VOIP });
+      const call = off.actions.ring("alpha", "Prod is down");
+      await waitFor(() => off.store.events("push-skipped").length === 1);
+      assert.deepEqual(off.store.events("push-skipped")[0]!.detail, { purpose: "ring", callId: call.id, device: null, why: "push is off" });
+    } finally {
+      await off.cleanup();
+    }
   });
 
   test("while Andrei sleeps message and card alerts arrive quietly under the agent's display name; a ring and a missed call still sound", async () => {

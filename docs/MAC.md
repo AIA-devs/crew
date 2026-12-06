@@ -70,7 +70,7 @@ Code: `ios/App/Mac/DeskSession.swift`, `Mac/DeskInput.swift`; the rules in CrewK
 
 ## 5. Not on the Mac
 
-Question cards on the lock screen (ActivityKit does not exist in Mac Catalyst), the notification content extension (its card on a long press), APNs pushes when the app is closed, the Speaker button, swipe back and swipe to reply. Calls with the app closed are M2 for both.
+Question cards on the lock screen (ActivityKit does not exist in Mac Catalyst), the notification content extension (its card on a long press), APNs pushes when the app is closed, the Speaker button, swipe back and swipe to reply, and calls through CallKit: on the iPhone an agent's ring reaches a closed app through a VoIP push since 2026-12-06, the Mac app rings only while it runs.
 
 ## 6. Build and checks
 

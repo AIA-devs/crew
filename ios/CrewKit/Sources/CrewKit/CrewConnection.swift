@@ -130,6 +130,7 @@ public actor CrewConnection {
     private var registration: DeviceRegistration?
     private var presence: (visible: Bool, agentId: String?, why: String?)?
     private var apnsToken: String?
+    private var voipToken: String?
     private var liveActivityToken: String?
     private var liveActivities: Bool?
     public private(set) var memoryWatch: String?
@@ -141,6 +142,8 @@ public actor CrewConnection {
     private var agentWaiters: [String: AgentWaiter] = [:]
     private var landings: [String: AgentLandingWait] = [:]
     private var snapshotOnSocket = false
+    private var heldDiags: [ClientFrame] = []
+    public static let heldDiagLimit = 20
 
     public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -402,6 +405,7 @@ public actor CrewConnection {
     public func register(_ device: DeviceRegistration) {
         var device = device
         if device.apnsToken == nil { device.apnsToken = apnsToken }
+        if device.voipToken == nil { device.voipToken = voipToken }
         if device.liveActivityToken == nil { device.liveActivityToken = liveActivityToken }
         if device.liveActivities == nil { device.liveActivities = liveActivities }
         registration = device
@@ -414,6 +418,16 @@ public actor CrewConnection {
         apnsToken = token
         guard var device = registration else { return }
         device.apnsToken = token
+        registration = device
+        _ = rawSend(.deviceRegister(device))
+    }
+
+    public func setVoIPToken(_ token: String) {
+        let token = token.lowercased()
+        guard !token.isEmpty, token != voipToken else { return }
+        voipToken = token
+        guard var device = registration else { return }
+        device.voipToken = token
         registration = device
         _ = rawSend(.deviceRegister(device))
     }
@@ -438,7 +452,10 @@ public actor CrewConnection {
     }
 
     public func diag(event: String, detail: String, agentId: String? = nil) {
-        _ = rawSend(.diag(agentId: agentId, event: event, detail: detail))
+        let frame: ClientFrame = .diag(agentId: agentId, event: event, detail: detail)
+        guard !rawSend(frame) else { return }
+        heldDiags.append(frame)
+        if heldDiags.count > CrewConnection.heldDiagLimit { heldDiags.removeFirst(heldDiags.count - CrewConnection.heldDiagLimit) }
     }
 
     public func waitForAck(clientId: String, timeout: TimeInterval) async -> AckResult {
@@ -678,6 +695,9 @@ public actor CrewConnection {
         if let registration { _ = rawSend(.deviceRegister(registration)) }
         if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId, why: presence.why)) }
         if let memoryWatch { _ = rawSend(.memoryGet(agentId: memoryWatch)) }
+        let diags = heldDiags
+        heldDiags = []
+        for frame in diags { _ = rawSend(frame) }
         let resend = outbox.prepareResend(now: now())
         transmit(resend.map(\.clientId))
         publish()

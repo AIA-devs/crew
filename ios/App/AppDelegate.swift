@@ -6,12 +6,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private(set) lazy var push: PushCenter = PushCenter(model: self.model)
     #if !targetEnvironment(macCatalyst)
     private(set) lazy var cards: CardCenter = CardCenter(model: self.model, push: self.push)
+    private(set) lazy var callKit: CallKitCenter = CallKitCenter(model: self.model)
     #endif
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         push.install()
         #if !targetEnvironment(macCatalyst)
         cards.install()
+        callKit.install()
         #endif
         return true
     }

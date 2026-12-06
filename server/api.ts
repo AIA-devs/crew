@@ -41,7 +41,7 @@ type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
 
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
-const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-config", "client-diag"];
+const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-skipped", "push-config", "client-diag"];
 const PUSH_LOG_DEFAULT = 20;
 const PUSH_LOG_MAX = 500;
 const DIAG_KINDS = ["call-diag", "client-diag", "call-turn"];
@@ -593,6 +593,10 @@ export class Api {
         const by = Array.isArray(detail.by) ? (detail.by as Looker[]) : [];
         const why = by.length > 0 ? `Andrei looks: ${by.map((looker) => lookerText(looker)).join("; ")}` : leftText(detail) ? `held back: ${leftText(detail)}` : "a visible presence (no details recorded)";
         return [`${head} · ${agent} · ${str(detail.purpose) || "-"} · ${why}`, by.length > 0 ? "" : nobodyText(detail)].filter(Boolean).join(" · ");
+      }
+      case "push-skipped": {
+        const where = detail.device ? `${shortId(str(detail.device))} ${str(detail.env)}` : "";
+        return [`${head} · ${agent} · ${str(detail.purpose) || "-"} · ${str(detail.why) || "skipped"}`, where].filter(Boolean).join(" · ");
       }
       case "push-config": {
         const missing = Array.isArray(detail.missing) ? detail.missing.map(String) : [];

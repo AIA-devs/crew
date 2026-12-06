@@ -544,6 +544,133 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertEqual(machine.liveCall(agentId: "hb")?.id, "c9")
     }
 
+    func ring(_ status: CallStatus = .ringing) -> CallView {
+        call("c9", agentId: "hb", direction: .outgoing, status: status)
+    }
+
+    func testAnAnswerFromTheLockScreenWaitsForTheSocketThenAcceptsTheRingOnce() {
+        var machine = CallMachine()
+        let answered = machine.answer(callId: "c9", agentId: "hb", now: t0)
+        XCTAssertEqual(calls(answered), [])
+        XCTAssertTrue(answered.contains(.openMic(token: 1)))
+        XCTAssertEqual(machine.session?.callId, "c9")
+        XCTAssertEqual(machine.session?.agentId, "hb")
+        XCTAssertEqual(CallStagePhase.of(machine.session!, phase: nil, offline: false), .connecting)
+        _ = machine.connection(.open)
+        let synced = machine.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(), id: 9)]]), now: at(2))
+        XCTAssertEqual(calls(synced), [.callAccept(callId: "c9")])
+        XCTAssertEqual(toasts(synced), [])
+        XCTAssertEqual(machine.session?.ringing, false)
+        let active = machine.receive(.call(ring(.active)), now: at(3))
+        XCTAssertEqual(calls(active), [])
+        XCTAssertEqual(machine.session?.callId, "c9")
+        XCTAssertEqual(machine.answer(callId: "c9", agentId: "hb", now: at(4)), [])
+        XCTAssertNil(machine.tick(now: at(60)).first { if case .toast = $0 { return true }; return false })
+        XCTAssertNotNil(machine.session)
+    }
+
+    func testWhatHeSaysBeforeTheAnsweredCallIsAcceptedGoesOutRightAfterTheAccept() {
+        var machine = CallMachine()
+        _ = machine.answer(callId: "c9", agentId: "hb", now: t0)
+        _ = machine.micOpened(token: machine.micToken)
+        let wav = Wav.encode([0.3])
+        XCTAssertEqual(calls(machine.utterance(wav, now: at(1))), [])
+        _ = machine.connection(.open)
+        XCTAssertEqual(calls(machine.speechStarted(playing: false, now: at(1.5))), [])
+        XCTAssertEqual(calls(machine.speechFrames([0.1, 0.2], first: true)), [])
+        XCTAssertEqual(calls(machine.utterance(wav, now: at(2))), [])
+        XCTAssertEqual(machine.session?.queued, 2)
+        let synced = machine.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(), id: 9)]]), now: at(3))
+        XCTAssertEqual(calls(synced), [.callAccept(callId: "c9"), .callUtterance(callId: "c9", mime: Wav.mime), .callUtterance(callId: "c9", mime: Wav.mime)])
+        XCTAssertEqual(machine.session?.queued, 0)
+    }
+
+    func testAnAnswerForACallTakenElsewhereOrAlreadyOverAcceptsNothing() {
+        var elsewhere = CallMachine()
+        _ = elsewhere.answer(callId: "c9", agentId: "hb", now: t0)
+        _ = elsewhere.connection(.open)
+        let moved = elsewhere.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(.active), id: 9)]]), now: at(2))
+        XCTAssertEqual(calls(moved), [])
+        XCTAssertEqual(toasts(moved), ["The call continues on another device"])
+        XCTAssertNil(elsewhere.session)
+
+        var late = CallMachine()
+        _ = late.answer(callId: "c9", agentId: "hb", now: t0)
+        _ = late.connection(.open)
+        let missed = late.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(.missed), id: 9)]]), now: at(2))
+        XCTAssertEqual(calls(missed), [])
+        XCTAssertEqual(toasts(missed), ["The call already ended"])
+        XCTAssertNil(late.session)
+
+        var open = online()
+        _ = open.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(.declined), id: 9)]]), now: t0)
+        let over = open.answer(callId: "c9", agentId: "hb", now: at(1))
+        XCTAssertEqual(calls(over), [])
+        XCTAssertEqual(toasts(over), ["The call already ended"])
+        XCTAssertNil(open.session)
+    }
+
+    func testAnAnswerOnAnOpenSocketAcceptsAKnownRingAtOnceOrWhenItsFrameArrives() {
+        var known = online()
+        _ = known.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(), id: 9)]]), now: t0)
+        XCTAssertEqual(calls(known.answer(callId: "c9", agentId: "hb", now: at(1))), [.callAccept(callId: "c9")])
+        XCTAssertEqual(known.session?.callId, "c9")
+
+        var early = online()
+        _ = early.receive(.snapshot(agents: [], messages: [:]), now: t0)
+        XCTAssertEqual(calls(early.answer(callId: "c9", agentId: "hb", now: at(1))), [])
+        XCTAssertEqual(calls(early.receive(.message(callMessage(ring(), id: 9)), now: at(1.5))), [.callAccept(callId: "c9")])
+        XCTAssertEqual(early.session?.callId, "c9")
+    }
+
+    func testAnAnswerThatNeverReachesTheServerGivesUp() {
+        var machine = CallMachine()
+        _ = machine.answer(callId: "c9", agentId: "hb", now: t0)
+        _ = machine.tick(now: at(CallMachine.answerTimeout - 1))
+        XCTAssertNotNil(machine.session)
+        let gaveUp = machine.tick(now: at(CallMachine.answerTimeout))
+        XCTAssertEqual(toasts(gaveUp), ["Couldn’t reach the call"])
+        XCTAssertTrue(gaveUp.contains(.closeMic))
+        XCTAssertNil(machine.session)
+    }
+
+    func testAnAnswerDuringAnotherCallHangsThatOneUpFirst() {
+        var machine = linked()
+        _ = machine.receive(.snapshot(agents: [], messages: ["rvn": [callMessage(call())], "hb": [callMessage(ring(), id: 9)]]), now: at(5))
+        let effects = machine.answer(callId: "c9", agentId: "hb", now: at(6))
+        XCTAssertEqual(calls(effects), [.callEnd(callId: "c7"), .callAccept(callId: "c9")])
+        XCTAssertEqual(machine.session?.callId, "c9")
+    }
+
+    func testADeclineBeforeTheSocketConnectsGoesOutWithTheFirstSnapshot() {
+        var machine = CallMachine()
+        XCTAssertEqual(machine.decline(callId: "c9"), [])
+        XCTAssertTrue(machine.hasPendingDeclines)
+        _ = machine.connection(.open)
+        let synced = machine.receive(.snapshot(agents: [], messages: ["hb": [callMessage(ring(), id: 9)]]), now: t0)
+        XCTAssertEqual(calls(synced), [.callDecline(callId: "c9")])
+        XCTAssertFalse(machine.hasPendingDeclines)
+        XCTAssertEqual(calls(machine.receive(.snapshot(agents: [], messages: [:]), now: at(1))), [])
+        XCTAssertEqual(machine.decline(callId: "c9"), [.send(.callDecline(callId: "c9"), nil)])
+    }
+
+    func testAnAnswerCancelsADeclineStillWaiting() {
+        var machine = CallMachine()
+        _ = machine.decline(callId: "c9")
+        _ = machine.answer(callId: "c9", agentId: "hb", now: t0)
+        XCTAssertFalse(machine.hasPendingDeclines)
+    }
+
+    func testSetMutedChangesOnlyWhatDiffers() {
+        var machine = linked()
+        XCTAssertEqual(machine.setMuted(false), [])
+        XCTAssertEqual(machine.setMuted(true), [.setMuted(true), .duck(false)])
+        XCTAssertEqual(machine.setMuted(true), [])
+        XCTAssertEqual(machine.session?.muted, true)
+        var idle = CallMachine()
+        XCTAssertEqual(idle.setMuted(true), [])
+    }
+
     func cues(_ effects: [CallEffect]) -> [ThinkingCue] {
         effects.compactMap { effect in
             if case .playCue(let cue) = effect { return cue }
