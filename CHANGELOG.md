@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (43) - 2026-12-06
+
 ### iPhone
 
 - Fixed: an agent's call never rang the iPhone; it now comes as a real phone call, on the lock screen and with Crew closed, and you answer or decline it right there.
@@ -22,7 +24,7 @@ How to keep it:
 ### Mac
 
 - Fixed: the window could open with the interface larger than the window and cut off at the edges until it was resized.
-- Fixed: a click on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button shows only while you are scrolled up.
+- Fixed: a click on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button shows only while you are scrolled up. TestFlight shows it as Mac build 0.1.0 (42).
 
 ### Server and agents
 
