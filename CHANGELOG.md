@@ -17,10 +17,12 @@ How to keep it:
 ### iPhone
 
 - Fixed: an agent's call never rang the iPhone; it now comes as a real phone call, on the lock screen and with Crew closed, and you answer or decline it right there.
+- Fixed: a tap on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button goes away as soon as the chat is at the bottom.
 
 ### Mac
 
 - Fixed: the window could open with the interface larger than the window and cut off at the edges until it was resized.
+- Fixed: a click on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button shows only while you are scrolled up.
 
 ### Server and agents
 
