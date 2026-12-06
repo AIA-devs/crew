@@ -1,18 +1,6 @@
 import XCTest
 
-final class ReplyGestureTests: XCTestCase {
-    private var app: XCUIApplication = XCUIApplication()
-    private let springboard: XCUIApplication = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-
-    override func setUpWithError() throws {
-        continueAfterFailure = false
-        let socket: String = ProcessInfo.processInfo.environment["CREW_SOCKET"] ?? "ws://127.0.0.1:4831/ws"
-        app = XCUIApplication()
-        app.launchArguments = ["-crew.serverURL", socket]
-        app.launch()
-        dismissAlerts()
-    }
-
+final class ReplyGestureTests: CrewUITestCase {
     func testDoubleTapOnAndBesideAMessageAndASwipeStartAReply() throws {
         openChat("Claude Workers")
         let cancel: XCUIElement = app.buttons["Cancel reply"]
@@ -50,17 +38,6 @@ final class ReplyGestureTests: XCTestCase {
         clear(cancel)
     }
 
-    private func openChat(_ name: String) {
-        let row: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "no chat row for \(name)")
-        dismissAlerts()
-        row.tap()
-    }
-
-    private func message(_ prefix: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-    }
-
     private func reveal(_ element: XCUIElement) {
         let height: CGFloat = app.windows.firstMatch.frame.height
         for _ in 0..<12 {
@@ -82,23 +59,5 @@ final class ReplyGestureTests: XCTestCase {
         if app.keyboards.firstMatch.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
         }
-    }
-
-    private func dismissAlerts() {
-        for _ in 0..<3 {
-            let alert: XCUIElement = springboard.alerts.firstMatch
-            guard alert.waitForExistence(timeout: 2) else { return }
-            for title in ["Allow", "Don’t Allow", "OK"] where alert.buttons[title].exists {
-                alert.buttons[title].tap()
-                break
-            }
-        }
-    }
-
-    private func attach(_ name: String) {
-        let shot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
     }
 }

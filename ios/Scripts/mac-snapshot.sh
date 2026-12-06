@@ -618,6 +618,7 @@ zoom() {
 
 reply_failed=""
 screen_failed=""
+jump_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -627,6 +628,9 @@ verdict() {
       ;;
     fits-screen-*)
       [[ "$2" == FAIL* ]] && screen_failed+=" $1"
+      ;;
+    jump-*)
+      [[ "$2" == FAIL* ]] && jump_failed+=" $1"
       ;;
   esac
   return 0
@@ -880,6 +884,116 @@ select_text() {
   else
     verdict file-link-opens-pane FAIL
   fi
+  quit_app
+}
+
+jump_label="Scroll to the latest message"
+
+newest_bottom() {
+  local left="$1"
+  run_tool tree "$(app_pid)" | awk -v left="$left" '
+    /AXGenericElement \[/ {
+      if (!match($0, /\[-?[0-9]+,-?[0-9]+ [0-9]+x[0-9]+\]/)) next
+      split(substr($0, RSTART + 1, RLENGTH - 2), box, /[ ,x]/)
+      if (box[1] + 0 < left) next
+      bottom = box[2] + box[4]
+      if (best == "" || bottom > best) best = bottom
+    }
+    END { if (best == "") exit 2; print best }'
+}
+
+chat_place() {
+  local attach ax ay newest
+  attach="$(run_tool frame "$(app_pid)" "=Attach")"
+  read -r ax ay _ <<< "$attach"
+  if ! [ "$ay" -eq "$ay" ] 2>/dev/null; then
+    echo "unknown no composer"
+    return
+  fi
+  newest="$(newest_bottom "$ax")"
+  if ! [ "$newest" -eq "$newest" ] 2>/dev/null; then
+    echo "unknown no rows"
+    return
+  fi
+  if [ "$newest" -le $((ay + 4)) ]; then
+    echo "bottom newest row ends at $newest, composer at $ay"
+  else
+    echo "away newest row ends at $newest, composer at $ay"
+  fi
+}
+
+jump_check() {
+  local name="$1" want_button="$2" want_place="$3" place shown=no
+  place="$(chat_place)"
+  seen "$jump_label" && shown=yes
+  note "$name: button $shown ($(run_tool frame "$(app_pid)" "$jump_label")), chat $place"
+  if [[ "$place" == unknown* ]]; then
+    verdict "$name" "FAIL (not checkable: $place)"
+  elif [ "$shown" = "$want_button" ] && [[ "$place" == "$want_place"* ]]; then
+    verdict "$name" pass
+  else
+    verdict "$name" "FAIL (button $shown, chat $place)"
+  fi
+}
+
+jump() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh at cx cy
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if ! [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    verdict "jump-click-scrolls-down-$mode" "FAIL (not checkable: no window $info)"
+    quit_app
+    return 0
+  fi
+  note "$(run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -3000)"
+  sleep 1.5
+  shot "$tag-jump-bottom-$mode"
+  jump_check "jump-hidden-at-bottom-$mode" no bottom
+  note "$(run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 3000)"
+  sleep 1.5
+  shot "$tag-jump-up-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-jump-up.txt"
+  jump_check "jump-shown-away-$mode" yes away
+  at="$(run_tool center "$(app_pid)" "$jump_label")"
+  read -r cx cy <<< "$at"
+  if ! [ "$cy" -eq "$cy" ] 2>/dev/null; then
+    verdict "jump-click-scrolls-down-$mode" "FAIL (no button: $at)"
+    quit_app
+    return 0
+  fi
+  run_tool pointer move "$((cx + 9))" "$((cy + 9))" > /dev/null
+  sleep 0.3
+  note "click inside the circle beside the arrow: $(run_tool clicks "$((cx + 9))" "$((cy + 9))" 1)"
+  sleep 1.5
+  shot "$tag-jump-clicked-$mode"
+  jump_check "jump-click-scrolls-down-$mode" no bottom
+  note "$(run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 3000)"
+  sleep 1.5
+  at="$(run_tool center "$(app_pid)" "$jump_label")"
+  read -r cx cy <<< "$at"
+  if [ "$cy" -eq "$cy" ] 2>/dev/null; then
+    note "click on the arrow: $(run_tool clicks "$cx" "$cy" 1)"
+    sleep 1.5
+    shot "$tag-jump-arrow-clicked-$mode"
+    jump_check "jump-arrow-click-scrolls-down-$mode" no bottom
+  else
+    verdict "jump-arrow-click-scrolls-down-$mode" "FAIL (no button after scrolling up again: $at)"
+  fi
+  note "$(run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 3000)"
+  sleep 1
+  note "$(run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -6000)"
+  sleep 1.5
+  shot "$tag-jump-wheeled-down-$mode"
+  jump_check "jump-hidden-after-wheel-down-$mode" no bottom
   quit_app
 }
 
@@ -1659,6 +1773,10 @@ if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
 fi
+if want jump; then
+  jump dark 42-wide 1470 560
+  jump light 43-narrow 1000 520
+fi
 if want reply; then
   replies light 39-default "$width" "$height"
   replies dark 40-wide 1470 920
@@ -1719,6 +1837,9 @@ fi
 if [ -n "$reply_failed" ]; then
   note "reply checks failed:$reply_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ]; then
+if [ -n "$jump_failed" ]; then
+  note "jump-down checks failed:$jump_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ]; then
   exit 1
 fi

@@ -8,8 +8,14 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            content
-                .glassEffect(GlassSurface.glass(interactive: interactive, tint: tint), in: shape)
+            if interactive {
+                content
+                    .glassEffect(GlassSurface.glass(interactive: true, tint: tint), in: shape)
+                    .contentShape(shape)
+            } else {
+                content
+                    .glassEffect(GlassSurface.glass(interactive: false, tint: tint), in: shape)
+            }
         } else {
             content
                 .background { fallback }

@@ -644,26 +644,27 @@ struct JumpDownButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Palette.text)
-                .frame(width: Metrics.glassButton, height: Metrics.glassButton)
-                .glassSurface(Circle(), interactive: true)
-                .overlay(alignment: .top) {
-                    if count > 0 {
-                        BadgeView(count: count, kind: .unread)
-                            .offset(y: -9)
-                    }
+        ZStack {
+            if visible {
+                Button(action: action) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Palette.text)
+                        .frame(width: Metrics.glassButton, height: Metrics.glassButton)
+                        .glassSurface(Circle(), interactive: true)
+                        .overlay(alignment: .top) {
+                            if count > 0 {
+                                BadgeView(count: count, kind: .unread)
+                                    .offset(y: -9)
+                            }
+                        }
                 }
+                .buttonStyle(PressScale(scale: 0.92))
+                .accessibilityLabel(count > 0 ? Text("\(count) new messages, scroll down") : Text("Scroll to the latest message"))
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
         }
-        .buttonStyle(PressScale(scale: 0.92))
-        .opacity(visible ? 1 : 0)
-        .scaleEffect(visible ? 1 : 0.85)
-        .allowsHitTesting(visible)
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: visible)
-        .accessibilityHidden(!visible)
-        .accessibilityLabel(count > 0 ? Text("\(count) new messages, scroll down") : Text("Scroll to the latest message"))
     }
 }
 
