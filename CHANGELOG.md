@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (43) - 2026-12-06
+## 0.1.0 (42) - 2026-12-06
 
 ### iPhone
 
@@ -24,7 +24,7 @@ How to keep it:
 ### Mac
 
 - Fixed: the window could open with the interface larger than the window and cut off at the edges until it was resized.
-- Fixed: a click on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button shows only while you are scrolled up. TestFlight shows it as Mac build 0.1.0 (42).
+- Fixed: a click on the round ↓ button in a chat did nothing; it now scrolls to the newest message, and the button shows only while you are scrolled up. TestFlight shows it as Mac build 0.1.0 (43).
 
 ### Server and agents
 
