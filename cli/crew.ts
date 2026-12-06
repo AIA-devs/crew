@@ -67,7 +67,7 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew push-test --card [question]        from any local tool: a test question card on the lock screen of every
                                           iPhone that can show one, ended after 2 minutes; one line per device
   crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
-                                          push-config and client-diag events, one line each
+                                          push-skipped, push-config and client-diag events, one line each
   crew diag [N] [--call <callId>|--agent <id>]
                                           from any local tool: the last N (default 40) call-diag, client-diag
                                           and call-turn events, one line each, for one call or agent if given

@@ -14,9 +14,17 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: an agent's call never rang the iPhone; it now comes as a real phone call, on the lock screen and with Crew closed, and you answer or decline it right there.
+
 ### Mac
 
 - Fixed: the window could open with the interface larger than the window and cut off at the edges until it was resized.
+
+### Server and agents
+
+- `crew push-log` shows when an agent's call could not ring an iPhone and why (no VoIP token, no device, push off).
 
 ## 0.1.0 (41) - 2026-12-05
 
