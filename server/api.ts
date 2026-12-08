@@ -14,7 +14,7 @@ import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
-import type { T3 } from "./t3/types.ts";
+import { type T3, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
 
 export type ApiDeps = {
@@ -37,7 +37,7 @@ export type ApiDeps = {
 
 type Body = Record<string, unknown>;
 type Result = Record<string, unknown> & { text: string };
-type Handler = (agentId: string, body: Body) => Promise<Result> | Result;
+type Handler = (agentId: string, body: Body, threadId: string) => Promise<Result> | Result;
 
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
@@ -175,6 +175,19 @@ export class Api {
       say: (agentId, body) => {
         const message = deps.actions.say(agentId, str(body.text));
         return { text: "sent", messageId: message.id };
+      },
+      original: async (agentId, body, threadId) => {
+        const sourceThreadId = deps.agents.config(agentId).sourceThreadId;
+        const agent = deps.agents.row(agentId);
+        if (!sourceThreadId || agent.current_thread_id !== threadId || agent.stale || sourceThreadId === threadId) {
+          throw new UserError("This command is available from the active copy of a linked voice chat.", 403);
+        }
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!text || text.length > 120_000) throw new UserError("Supply a prompt of up to 120,000 characters.");
+        if (threadGone(deps.t3.thread(sourceThreadId))) throw new UserError("The original T3 Code thread is unavailable or archived.", 409);
+        const sent = await deps.agents.withThread(sourceThreadId, () => deps.t3.send(sourceThreadId, text));
+        deps.store.addEvent("voice-chat-prompt-sent", agentId, { sourceThreadId, runId: sent.runId, delivery: sent.delivery });
+        return { text: sent.delivery === "queued" ? "queued in the original thread" : "sent to the original thread", runId: sent.runId };
       },
       ask: (agentId, body) => {
         const message = deps.actions.ask(agentId, body as Partial<QuestionInput>);
@@ -413,7 +426,7 @@ export class Api {
       if (!handler) return sendJson(res, 404, { ok: false, error: `unknown command ${command}` });
       if (req.method !== "POST" && req.method !== "GET") return sendJson(res, 405, { ok: false, error: "use POST" });
       const body = req.method === "POST" ? await readBody(req) : {};
-      const result = await handler(agentId, body);
+      const result = await handler(agentId, body, threadId);
       this.deps.store.addEvent("cli", agentId, { command, threadId });
       sendJson(res, 200, { ok: true, ...result });
     } catch (error) {

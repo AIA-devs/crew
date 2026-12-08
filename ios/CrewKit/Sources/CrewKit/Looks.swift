@@ -187,20 +187,23 @@ public struct LookCatalog: Codable, Hashable, Sendable {
 public struct NewAgentInfo: Codable, Hashable, Sendable {
     public var projectsDir: String
     public var looks: LookCatalog
+    public var voiceChats: Bool
 
-    public init(projectsDir: String, looks: LookCatalog) {
+    public init(projectsDir: String, looks: LookCatalog, voiceChats: Bool = false) {
         self.projectsDir = projectsDir
         self.looks = looks
+        self.voiceChats = voiceChats
     }
 
     enum CodingKeys: String, CodingKey {
-        case projectsDir, looks
+        case projectsDir, looks, voiceChats
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         projectsDir = c.lenient(String.self, .projectsDir) ?? ""
         looks = try c.decode(LookCatalog.self, forKey: .looks)
+        voiceChats = c.lenient(Bool.self, .voiceChats) ?? false
     }
 }
 

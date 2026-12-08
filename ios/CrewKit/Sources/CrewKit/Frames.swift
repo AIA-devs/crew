@@ -257,7 +257,7 @@ public enum ClientFrame: Hashable, Sendable {
     case inboxRefresh
     case usageRefresh
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
-    case agentCreate(nonce: String, name: String, look: Look, area: String, persona: String?)
+    case agentCreate(nonce: String, name: String, look: Look, area: String, persona: String?, threadUrl: String? = nil)
     case agentLook(nonce: String, agentId: String, look: Look)
     case agentArchive(nonce: String, agentId: String)
     case agentRestore(nonce: String, agentId: String)
@@ -389,8 +389,10 @@ public enum ClientFrame: Hashable, Sendable {
             var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
             if action == .correct, let text { object["text"] = .string(text) }
             return .object(object)
-        case .agentCreate(let nonce, let name, let look, let area, let persona):
-            return ["t": "agent.create", "nonce": .string(nonce), "name": .string(name), "look": look.json, "area": .string(area), "persona": JSONValue(persona)]
+        case .agentCreate(let nonce, let name, let look, let area, let persona, let threadUrl):
+            var object: [String: JSONValue] = ["t": "agent.create", "nonce": .string(nonce), "name": .string(name), "look": look.json, "area": .string(area), "persona": JSONValue(persona)]
+            if let threadUrl { object["threadUrl"] = .string(threadUrl) }
+            return .object(object)
         case .agentLook(let nonce, let agentId, let look):
             return ["t": "agent.look", "nonce": .string(nonce), "agentId": .string(agentId), "look": look.json]
         case .agentArchive(let nonce, let agentId):

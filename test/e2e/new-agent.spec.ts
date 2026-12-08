@@ -24,6 +24,20 @@ async function fill(dialog: Locator, name: string, area: string): Promise<void> 
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("voice chat creation accepts a T3 Code link and fills in a discussion role", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    await page.locator(".sidebar-head").getByRole("button", { name: "New agent" }).click();
+    const dialog = dialogOf(page);
+    await dialog.getByRole("checkbox", { name: "Voice chat" }).check();
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Project discussion");
+    const threadUrl = "https://app.t3.codes/threads/env-mock/example";
+    await dialog.getByRole("textbox", { name: /T3 Code thread link/ }).fill(threadUrl);
+    await dialog.getByRole("button", { name: "Create" }).click();
+    const sent = await expectFrame(request, { t: "agent.create", name: "Project discussion", threadUrl });
+    expect(sent.area).toContain("voice calls");
+    await expect(page).toHaveURL(/#\/project-discussion$/);
+  });
+
   test("the header + opens New agent: Create stays disabled until the name and what it does are filled, the folder line follows the name, an error keeps everything typed, and success opens the new chat with the generated bird", async ({ page, request }) => {
     await open(page, "#/rvn");
     const plus = page.locator(".sidebar-head").getByRole("button", { name: "New agent" });

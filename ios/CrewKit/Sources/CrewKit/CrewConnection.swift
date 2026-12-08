@@ -518,7 +518,7 @@ public actor CrewConnection {
 
     public func createAgent(_ request: NewAgentRequest) async -> AgentResult {
         await agentRequest(timeout: settings.createTimeout, agentId: nil, landing: .present) { nonce in
-            .agentCreate(nonce: nonce, name: request.name, look: request.look, area: request.area, persona: request.persona)
+            .agentCreate(nonce: nonce, name: request.name, look: request.look, area: request.area, persona: request.persona, threadUrl: request.threadUrl)
         }
     }
 

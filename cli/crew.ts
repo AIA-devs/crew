@@ -7,6 +7,7 @@ import { applyEnvFile, cleanOwnerName } from "../server/config.ts";
 const help = (owner: string) => `crew: talk to Crew from a super agent thread
 
   crew say <text>|-                       post a message to ${owner} right now (mid-turn)
+  crew original <prompt>|-               send the requested prompt to this voice chat's original T3 thread
   crew ask                                post a question card (JSON on stdin), prints its id
   crew close <qid> --answer <text>        close a card ${owner} answered in conversation
   crew call --reason <text>               ring ${owner} (blocked or urgent only), prints the call id
@@ -169,6 +170,8 @@ async function main(argv: string[]): Promise<string> {
   switch (command) {
     case "say":
       return call("say", { text: await textArg(rest, "message") });
+    case "original":
+      return call("original", { text: await textArg(rest, "prompt") });
     case "notify": {
       const parsed = parse(rest, ["from", "re"]);
       const [agent, ...words] = parsed.positional;

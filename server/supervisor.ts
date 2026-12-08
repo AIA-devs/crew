@@ -901,8 +901,10 @@ export class Supervisor {
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
     let activity: AgentActivity | null = null;
+    let model = agent.sourceThreadId ? "T3 Code" : row.model || DEFAULT_MODEL;
     if (row.current_thread_id) {
       try {
+        if (agent.sourceThreadId) model = this.deps.t3.thread(row.current_thread_id)?.model || model;
         const latest = this.deps.t3.latestRun(row.current_thread_id);
         const running = latest !== null && !isTerminal(latest.status);
         const inflight = this.deps.agents.inflightFor(row.current_thread_id) > 0;
@@ -934,7 +936,7 @@ export class Supervisor {
       openQuestions,
       attention: openQuestions + blocked + ringing + missedUnseen,
       contextTokens: this.tokens.get(agentId) ?? null,
-      model: row.model || DEFAULT_MODEL,
+      model,
       voiceId: row.voice_id ?? null,
       link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
       subagents,

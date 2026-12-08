@@ -325,6 +325,14 @@ export class T3Reader {
     return row ? String(row.project_id) : null;
   }
 
+  projectRootForThread(threadId: string): string | null {
+    const row = this.query((sql) => sql(`
+      SELECT p.workspace_root FROM orchestration_v2_projection_threads t
+      JOIN projection_projects p ON p.project_id = t.project_id AND p.deleted_at IS NULL
+      WHERE t.thread_id = ?`).get(threadId));
+    return str(row?.workspace_root);
+  }
+
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null {
     const row = this.query((sql) =>
       sql(

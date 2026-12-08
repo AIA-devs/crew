@@ -76,7 +76,7 @@ export type LookCatalogue = {
   version: number;
 };
 
-export type NewAgentInfo = { projectsDir: string; looks?: LookCatalogue };
+export type NewAgentInfo = { projectsDir: string; looks?: LookCatalogue; voiceChats?: boolean };
 
 export type SleepState = { since: string; by: string | null } | null;
 
@@ -288,7 +288,7 @@ export type ClientFrame =
   | { t: "inbox.refresh" }
   | { t: "usage.refresh" }
   | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
-  | { t: "agent.create"; nonce: string; name: string; look: Look; area: string; persona: string | null }
+  | { t: "agent.create"; nonce: string; name: string; look: Look; area: string; persona: string | null; threadUrl?: string }
   | { t: "agent.look"; nonce: string; agentId: string; look: Look }
   | { t: "agent.archive"; nonce: string; agentId: string }
   | { t: "agent.restore"; nonce: string; agentId: string }

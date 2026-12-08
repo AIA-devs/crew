@@ -110,6 +110,7 @@ export interface T3 {
   warmSecretAnswer?(): void;
   backgroundTasks(threadId: string): number;
   projectIdForRoot(root: string): string | null;
+  projectRootForThread?(threadId: string): string | null;
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
@@ -119,6 +120,7 @@ export interface T3 {
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   link(threadId: string): string;
   startThread(input: StartInput): Promise<StartResult>;
+  forkThread?(sourceThreadId: string, title: string): Promise<string>;
   send(threadId: string, message: string, opts?: SendOptions): Promise<SendOutcome>;
   restart?(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }>;
   steer?(threadId: string, message: string): Promise<{ runId: string | null }>;

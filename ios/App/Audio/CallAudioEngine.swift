@@ -521,6 +521,12 @@ final class CallAudioEngine {
         engine.connect(stretch, to: voice, format: playback)
         engine.connect(voice, to: engine.mainMixerNode, format: playback)
         engine.connect(tones, to: engine.mainMixerNode, format: playback)
+        #if targetEnvironment(macCatalyst)
+        if voiceProcessing {
+            // VoiceProcessingIO needs the same client format on both sides of the Mac's aggregate device.
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        }
+        #endif
         stretch.rate = Float(speechRate)
         stretch.bypass = speechRate <= SpeechRate.min
         voice.outputVolume = Float(queue.gain)

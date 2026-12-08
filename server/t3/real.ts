@@ -109,6 +109,10 @@ export class RealT3 implements T3 {
     return this.reader.projectIdForRoot(root);
   }
 
+  projectRootForThread(threadId: string): string | null {
+    return this.reader.projectRootForThread(threadId);
+  }
+
   async addProject(root: string, title: string): Promise<{ projectId: string | null }> {
     const added = await this.cli.addProject(root, title);
     try {
@@ -178,6 +182,16 @@ export class RealT3 implements T3 {
     }
     const fallback = await this.startWithCli(input, wanted);
     return createError ? { ...fallback, selectionError: [createError, fallback.selectionError].filter(Boolean).join("; ") } : fallback;
+  }
+
+  async forkThread(sourceThreadId: string, title: string): Promise<string> {
+    const targetThreadId = `crew:${randomUUID()}`;
+    try {
+      await this.organizer.forkThread(sourceThreadId, targetThreadId, title);
+    } catch (error) {
+      if (!this.exists(targetThreadId)) throw error;
+    }
+    return targetThreadId;
   }
 
   private async createAndSend(input: StartInput, wanted: ModelSelection, projectId: string): Promise<StartResult> {
