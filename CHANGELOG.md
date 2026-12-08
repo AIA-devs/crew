@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Fixed: prompts sent back to a Crew bird during a context refresh now wait for its new T3 Code thread.
+
 ## 0.1.0 (44) - 2026-12-08
 
 ### Web and iPhone

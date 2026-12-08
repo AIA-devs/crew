@@ -184,6 +184,14 @@ export class Api {
         }
         const text = typeof body.text === "string" ? body.text.trim() : "";
         if (!text || text.length > 120_000) throw new UserError("Supply a prompt of up to 120,000 characters.");
+        const sourceAgentId = deps.store.agentForThread(sourceThreadId);
+        if (sourceAgentId) {
+          if (sourceAgentId === agentId || !deps.agents.has(sourceAgentId)) throw new UserError("The original Crew agent is unavailable or archived.", 409);
+          const sent = await deps.agents.sendToAgent(sourceAgentId, text, "other", { payload: { fromVoiceChat: agentId } });
+          if (!sent.ok) throw new UserError(sent.error, 409);
+          deps.store.addEvent(sent.queued ? "voice-chat-prompt-queued" : "voice-chat-prompt-sent", agentId, { sourceThreadId, sourceAgentId, runId: sent.runId });
+          return { text: sent.queued ? "queued for the original Crew agent" : "sent to the original Crew agent", runId: sent.runId };
+        }
         if (threadGone(deps.t3.thread(sourceThreadId))) throw new UserError("The original T3 Code thread is unavailable or archived.", 409);
         const sent = await deps.agents.withThread(sourceThreadId, () => deps.t3.send(sourceThreadId, text));
         deps.store.addEvent("voice-chat-prompt-sent", agentId, { sourceThreadId, runId: sent.runId, delivery: sent.delivery });

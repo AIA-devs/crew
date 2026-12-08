@@ -1401,7 +1401,7 @@ Server → the sender: `{ t: "agent.result", nonce, ok: true, agentId }` or `{ t
 
 Crew asks T3 for a native `thread.fork` from the latest stable point. It records both thread IDs in the agent definition and binds the Crew chat to the copy in its store. The copy inherits the source's workspace and model through T3. T3 transfers context using its provider's fork or portable handoff path. The linked voice chat keeps the same copy across calls, restarts and Crew archive/restore. Crew uses the copy for both voice and text and skips its usual context rotation for that chat.
 
-When the owner asks the bird to send a prompt to the original, it can use `crew original <prompt>|-`. The authenticated CLI handler accepts calls from the currently bound copy and queues only that prompt in the original. An archived, deleted or unavailable original returns an error to the bird.
+When the owner asks the bird to send a prompt to the original, it can use `crew original <prompt>|-`. The authenticated CLI handler accepts calls from the currently bound copy. For a T3 thread that belongs to a Crew bird, the handler resolves that bird from the current or historical thread mapping and uses its outbox. During a context refresh the prompt waits for the new thread. A standalone T3 thread receives the prompt directly. An archived Crew bird or an unavailable standalone T3 thread returns an error to the copy.
 
 ### 21.4 Web (section 14)
 
