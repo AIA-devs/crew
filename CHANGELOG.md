@@ -18,7 +18,7 @@ How to keep it:
 
 - Fixed: prompts sent back to a Crew bird during a context refresh now wait for its new T3 Code thread.
 
-## 0.1.0 (44) - 2026-12-08
+## 0.1.0 (45) - 2026-12-08
 
 ### Web and iPhone
 
@@ -26,7 +26,7 @@ How to keep it:
 
 ### Mac
 
-- Fixed: Crew could lose access to audio during calls when the microphone and speaker formats differed. This is included in Mac build 0.1.0 (45).
+- Fixed: Crew could lose access to audio during calls when the microphone and speaker formats differed. This is included in Mac build 0.1.0 (44).
 
 ## 0.1.0 (42) - 2026-12-06
 
