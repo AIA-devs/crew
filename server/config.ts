@@ -19,6 +19,8 @@ export type AgentConfig = {
   linkLaunched?: boolean;
   baseLook?: Look;
   createdAt?: string;
+  sourceThreadId?: string;
+  forkThreadId?: string;
 };
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -340,6 +342,8 @@ export function readAppAgent(home: string, id: string): AgentConfig {
     identity: appAreaFile(home, id),
     worktrees: raw.worktrees !== false,
     ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
+    ...(typeof raw.sourceThreadId === "string" && raw.sourceThreadId ? { sourceThreadId: raw.sourceThreadId } : {}),
+    ...(typeof raw.forkThreadId === "string" && raw.forkThreadId ? { forkThreadId: raw.forkThreadId } : {}),
   };
 }
 

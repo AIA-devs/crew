@@ -25,6 +25,19 @@ How to keep it:
 ### Server and agents
 
 - `crew app-log --since 17:50` shows what the Mac and iPhone apps reported about their window, hangs, memory and crashes for a time window; kept 30 days.
+### Server and agents
+
+- Fixed: prompts sent back to a Crew bird during a context refresh now wait for its new T3 Code thread.
+
+## 0.1.0 (45) - 2026-12-08
+
+### Web and iPhone
+
+- Create a voice chat from New Agent, with an optional T3 Code thread link to discuss a separate copy and send requested prompts to the original. This is also available on Mac.
+
+### Mac
+
+- Fixed: Crew could lose access to audio during calls when the microphone and speaker formats differed. This is included in Mac build 0.1.0 (44).
 
 ## 0.1.0 (42) - 2026-12-06
 

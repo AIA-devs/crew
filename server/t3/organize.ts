@@ -102,6 +102,19 @@ export class T3Organizer {
     );
   }
 
+  forkThread(sourceThreadId: string, targetThreadId: string, title: string): Promise<void> {
+    return this.serial(() => this.dispatch({
+      type: "thread.fork",
+      commandId: `crew:fork:${targetThreadId}`,
+      sourceThreadId,
+      targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      title,
+      createdBy: "user",
+      creationSource: "server",
+    }));
+  }
+
   sendMessage(input: { threadId: string; messageId: string; text: string; mode: DispatchMode; modelSelection?: Record<string, unknown>; images?: UploadImage[] }): Promise<DispatchOutcome> {
     const images = input.images ?? [];
     return this.call(

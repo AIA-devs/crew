@@ -243,6 +243,14 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(create["look"] as? [String: String], ["shape": "round", "color": "orange", "crest": "fan"])
         let withPersona = jsonObject(ClientFrame.agentCreate(nonce: "n1", name: "M", look: look, area: "A", persona: "Calm").encoded())
         XCTAssertEqual(withPersona["persona"] as? String, "Calm")
+        let link = "https://app.t3.codes/threads/local/example"
+        var voiceDraft = NewAgentDraft(name: "Discussion", look: look)
+        voiceDraft.voiceChat = true
+        voiceDraft.threadUrl = link
+        XCTAssertEqual(voiceDraft.request?.threadUrl, link)
+        XCTAssertFalse(voiceDraft.request?.area.isEmpty ?? true)
+        let linked = jsonObject(ClientFrame.agentCreate(nonce: "n1", name: "Discussion", look: look, area: "Discuss.", persona: nil, threadUrl: link).encoded())
+        XCTAssertEqual(linked["threadUrl"] as? String, link)
 
         let looked = jsonObject(ClientFrame.agentLook(nonce: "n2", agentId: "rvn", look: look).encoded())
         XCTAssertEqual(Set(looked.keys), ["t", "nonce", "agentId", "look"])

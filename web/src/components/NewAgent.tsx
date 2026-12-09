@@ -159,6 +159,8 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
   const [persona, setPersona] = useState("");
+  const [voiceChat, setVoiceChat] = useState(false);
+  const [threadUrl, setThreadUrl] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLFormElement>(null);
@@ -172,7 +174,9 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
   const folded = cleanAgentName(name);
   const slug = agentSlug(folded);
   const dir = info?.projectsDir || DEFAULT_DIR;
-  const ready = agentNameValid(folded) && slug.length > 0 && area.trim().length > 0;
+  const voiceMode = info?.voiceChats === true && voiceChat;
+  const sourceThreadUrl = voiceMode ? threadUrl.trim() : "";
+  const ready = agentNameValid(folded) && slug.length > 0 && (voiceMode || area.trim().length > 0);
 
   useLayoutEffect(() => {
     nameField.current?.focus({ preventScroll: true });
@@ -201,7 +205,8 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
     setPending(true);
     setError(null);
     const text = persona.trim();
-    client.createAgent(folded, look, area.trim(), text ? text : null).then(
+    const purpose = area.trim() || "Discuss ideas and help me think through tasks in voice calls.";
+    client.createAgent(folded, look, purpose, text || null, sourceThreadUrl).then(
       (agentId) => {
         if (!alive.current) return;
         closeNewAgent();
@@ -249,6 +254,32 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
         <div className="na-scroll" ref={scrollRef}>
           <LookStage look={look} size={narrow ? 136 : 128} disabled={pending} onShuffle={() => setLook((l) => shuffledLook(l))} />
           <div className="na-fields">
+            {info?.voiceChats && (
+              <label>
+                <input type="checkbox" checked={voiceChat} disabled={pending} onChange={(e) => {
+                  setVoiceChat(e.target.checked);
+                  setError(null);
+                }} /> Voice chat
+              </label>
+            )}
+            {voiceMode && (
+              <label className="pf-field">
+                <span className="pf-field-label">T3 Code thread link <span className="na-optional">optional</span></span>
+                <input
+                  className="pf-field-input"
+                  type="url"
+                  placeholder="https://app.t3.codes/threads/…"
+                  value={threadUrl}
+                  maxLength={2048}
+                  readOnly={pending}
+                  onChange={(e) => {
+                    setThreadUrl(e.target.value);
+                    setError(null);
+                  }}
+                />
+                <span className="na-folder">Use Copy Thread in T3 Code on the same server. Crew opens a separate copy for the conversation.</span>
+              </label>
+            )}
             <div className="pf-field">
               <label className="pf-field-label" htmlFor={nameId}>
                 Name
@@ -268,19 +299,19 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
                 readOnly={pending}
                 autoComplete="off"
                 spellCheck={false}
-                aria-describedby={folderId}
+                aria-describedby={sourceThreadUrl ? undefined : folderId}
                 aria-invalid={name.trim() !== "" && !slug ? true : undefined}
               />
-              <span className={cls("na-folder", name.trim() === "" && "is-example", name.trim() !== "" && !slug && "is-warn")} id={folderId}>
+              {!sourceThreadUrl && <span className={cls("na-folder", name.trim() === "" && "is-example", name.trim() !== "" && !slug && "is-warn")} id={folderId}>
                 {folderLine}
-              </span>
+              </span>}
             </div>
             <div className="na-look" role="group" aria-label="Look">
               <span className="pf-field-label">Look</span>
               <LookPicker look={look} disabled={pending} onChange={setLook} />
             </div>
             <label className="pf-field">
-              <span className="pf-field-label">What it does</span>
+              <span className="pf-field-label">What it does{voiceMode && <span className="na-optional"> optional</span>}</span>
               <textarea
                 className="pf-field-input pf-field-area"
                 value={area}
@@ -292,8 +323,7 @@ function Dialog({ req, narrow, now, onCreated }: { req: Request; narrow: boolean
                 rows={narrow ? 5 : 4}
                 placeholder="Its area in your words: what it looks after, where, what matters"
                 readOnly={pending}
-                required
-                aria-required="true"
+                required={!voiceMode}
               />
               <Counter length={area.length} max={AGENT_AREA_MAX} />
             </label>

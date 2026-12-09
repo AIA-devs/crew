@@ -8,6 +8,8 @@ The Mac app is the iPhone app built with Mac Catalyst: the same target `Crew`, t
 
 App Store Connect keeps one app record, "AIA Crew", with two platforms: iOS and macOS (added 2026-12-03 through the API, `POST /v1/appStoreVersions` with `platform: MAC_OS`). One purchase covers both (universal purchase); TestFlight lists the iPhone and the Mac builds separately.
 
+During a call, the Mac audio mixer feeds VoiceProcessingIO in the format of the microphone tap. This keeps the input and output formats aligned on the aggregate device. Crew can retry with standard I/O if voice processing fails to start.
+
 ## 2. Why Mac Catalyst
 
 | | Mac Catalyst (chosen) | A separate macOS SwiftUI target |

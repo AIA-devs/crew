@@ -329,15 +329,19 @@ export class Agents {
   }
 
   private setUp(agent: AgentConfig): void {
-    this.deps.store.ensureAgent(agent.id, agent.name);
+    const { store } = this.deps;
+    const row = store.ensureAgent(agent.id, agent.name);
+    if (agent.sourceThreadId && agent.forkThreadId && row.current_thread_id === null && agent.forkThreadId !== agent.sourceThreadId) {
+      store.addAgentThread(agent.forkThreadId, agent.id, "voice chat fork");
+      store.updateAgent(agent.id, { current_thread_id: agent.forkThreadId, stale: 0 });
+    }
     this.renderFolder(agent);
     try {
-      if (applyConnectors(agent.projectRoot, agent.connectors) === "written") this.deps.store.addEvent("connectors", agent.id, { projectRoot: agent.projectRoot, keep: agent.connectors ?? null });
+      if (!agent.sourceThreadId && applyConnectors(agent.projectRoot, agent.connectors) === "written") this.deps.store.addEvent("connectors", agent.id, { projectRoot: agent.projectRoot, keep: agent.connectors ?? null });
     } catch (error) {
       this.deps.store.addEvent("connectors-failed", agent.id, { projectRoot: agent.projectRoot, error: errorText(error) });
     }
-    const row = this.deps.store.agent(agent.id);
-    const last = row?.last_andrei_at ?? this.deps.store.lastAndreiAt(agent.id);
+    const last = row.last_andrei_at ?? store.lastAndreiAt(agent.id);
     if (last) this.lastAndrei.set(agent.id, Date.parse(last));
   }
 
@@ -689,6 +693,15 @@ export class Agents {
         continue;
       }
       if (!usable) {
+        if (this.config(agentId).sourceThreadId) {
+          const error = "The T3 Code copy for this voice chat is unavailable.";
+          this.deps.store.tx(() => {
+            for (const item of unit.items) this.deps.store.dequeue(item.id);
+          });
+          if (ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, error);
+          for (const item of unit.items) this.settle(item.id, { ok: false, error });
+          continue;
+        }
         const retryAt = this.retryAt.get(agentId);
         if (!force && retryAt && now < retryAt) return;
         if (!(await this.bootstrap(agentId, unit))) return;
@@ -850,6 +863,7 @@ export class Agents {
   }
 
   selectionFor(agentId: string): ModelSelection | null {
+    if (this.config(agentId).sourceThreadId) return null;
     const model = this.row(agentId).model || DEFAULT_MODEL;
     if (model !== DEFAULT_MODEL) return null;
     return { instanceId: this.provider(), model, options: [{ id: "effort", value: CHAT_EFFORT }] };
@@ -1088,6 +1102,7 @@ export class Agents {
   }
 
   requestReset(agentId: string, reason: string): void {
+    if (this.config(agentId).sourceThreadId) throw new UserError("This voice chat keeps its T3 Code copy.", 409);
     this.deps.store.updateAgent(agentId, { reset_requested_at: this.deps.clock().toISOString(), reset_reason: reason || "reset requested" });
     this.deps.store.addEvent("reset-requested", agentId, { reason });
   }
@@ -1203,6 +1218,7 @@ export class Agents {
   }
 
   setModel(agentId: string, model: string): string {
+    if (this.config(agentId).sourceThreadId) throw new UserError("Choose the model for this voice chat in its T3 Code copy.", 409);
     const slug = MODEL_SLUGS[model] ?? (Object.values(MODEL_SLUGS).includes(model) ? model : null);
     if (!slug) throw new UserError(`unknown model ${model} (use opus or fable)`);
     this.deps.store.updateAgent(agentId, { model: slug });
@@ -1283,6 +1299,7 @@ export class Agents {
   }
 
   async checkTriggers(agentId: string): Promise<ContextDecision> {
+    if (this.config(agentId).sourceThreadId) return { action: "none" };
     if (this.refreshing.has(agentId) || this.checking.has(agentId)) return { action: "none" };
     this.checking.add(agentId);
     try {

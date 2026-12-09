@@ -86,7 +86,8 @@ describe("WebSocket protocol", () => {
     assert.equal(snapshot.sleep, null);
     assert.deepEqual(snapshot.archived, []);
     assert.deepEqual(snapshot.usage, []);
-    assert.deepEqual(Object.keys(snapshot.newAgent).sort(), ["looks", "projectsDir"]);
+    assert.deepEqual(Object.keys(snapshot.newAgent).sort(), ["looks", "projectsDir", "voiceChats"]);
+    assert.equal(snapshot.newAgent.voiceChats, true);
     assert.deepEqual(Object.keys(snapshot.messages).sort(), ["alpha", "beta"]);
     const notice = snapshot.messages.alpha[0];
     assert.deepEqual(Object.keys(notice).sort(), ["agentId", "body", "createdAt", "id", "kind", "role", "topic"]);

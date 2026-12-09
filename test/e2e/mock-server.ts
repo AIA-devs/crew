@@ -754,6 +754,7 @@ function profile(id: string, name: string, extra: Partial<AgentView> = {}): Pick
 
 const NEW_AGENT = {
   projectsDir: "~/projects",
+  voiceChats: true,
   looks: { shapes: LOOK_SHAPES.map((s) => ({ ...s })), colors: LOOK_COLORS.map((c) => ({ ...c })), crests: LOOK_CRESTS.map((c) => ({ ...c })), version: BIRD_VERSION }
 };
 

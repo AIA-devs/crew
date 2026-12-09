@@ -1399,6 +1399,14 @@ Server → the sender: `{ t: "agent.result", nonce, ok: true, agentId }` or `{ t
 - **Restore** (`agent.restore`): an id that is not archived: "<id> is not archived." (unknown: "There is no agent <id>."). Clears `archived_at` and adds the agent back from its source (its agents-file entry, else its `agent.json`; neither → "<id> has no definition any more: it was removed from the agents file."), as a start would (its voice is kept unless another active agent has it now). Event `agent-restored`; answers `ok`, broadcasts `agent` and `archived`, then sends the full snapshot to every connected client (21.2).
 - All four frames run one at a time (a queue), so two creates with the same name cannot both pass step 2.
 
+### Voice chats with a T3 Code thread
+
+`newAgent.voiceChats` advertises the Voice chat option on web, iPhone and Mac. A standalone voice chat uses the usual agent creation flow with a default discussion role when the form's description is empty. A linked voice chat includes `threadUrl` in `agent.create`. Crew parses a copied `https://app.t3.codes/threads/<environment>/<thread>` link and resolves it on its configured T3 Code server. The source needs a stable turn that T3 can fork.
+
+Crew asks T3 for a native `thread.fork` from the latest stable point. It records both thread IDs in the agent definition and binds the Crew chat to the copy in its store. The copy inherits the source's workspace and model through T3. T3 transfers context using its provider's fork or portable handoff path. The linked voice chat keeps the same copy across calls, restarts and Crew archive/restore. Crew uses the copy for both voice and text and skips its usual context rotation for that chat.
+
+When the owner asks the bird to send a prompt to the original, it can use `crew original <prompt>|-`. The authenticated CLI handler accepts calls from the currently bound copy. For a T3 thread that belongs to a Crew bird, the handler resolves that bird from the current or historical thread mapping and uses its outbox. During a context refresh the prompt waits for the new thread. A standalone T3 thread receives the prompt directly. An archived Crew bird or an unavailable standalone T3 thread returns an error to the copy.
+
 ### 21.4 Web (section 14)
 
 - **"+"**: a "New agent" icon button in the left panel's header (hidden in the rail), a dashed "+" circle after the last avatar in the rail, and a "+" in the phone list's top bar beside the settings. They show only when the snapshot carries `newAgent`. Each opens the "New agent" dialog (centred, 560 px wide, at most 820 px high; full screen on the phone); the page behind it is inert.

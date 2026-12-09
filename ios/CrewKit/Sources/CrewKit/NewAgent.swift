@@ -137,6 +137,8 @@ public struct NewAgentDraft: Hashable, Sendable {
     public var look: Look?
     public var area: String
     public var persona: String
+    public var voiceChat = false
+    public var threadUrl = ""
 
     public init(name: String = "", look: Look? = nil, area: String = "", persona: String = "") {
         self.name = name
@@ -148,9 +150,10 @@ public struct NewAgentDraft: Hashable, Sendable {
     public var cleanName: String? { AgentProfileText.cleanAlias(name) }
     public var cleanArea: String? { AgentProfileText.clean(area) }
     public var cleanPersona: String? { AgentProfileText.clean(persona) }
+    public var sourceThreadUrl: String? { voiceChat ? AgentProfileText.clean(threadUrl) : nil }
     public var slug: String { AgentSlug.of(cleanName ?? "") }
 
-    public var isFilled: Bool { cleanName != nil && !slug.isEmpty && cleanArea != nil }
+    public var isFilled: Bool { cleanName != nil && !slug.isEmpty && (voiceChat || cleanArea != nil) }
 
     public func canCreate(creating: Bool) -> Bool {
         !creating && isFilled && look != nil
@@ -167,11 +170,14 @@ public struct NewAgentDraft: Hashable, Sendable {
         if area != self.area { self.area = area }
         let persona = NewAgentText.capped(self.persona, limit: NewAgentText.personaLimit)
         if persona != self.persona { self.persona = persona }
+        let threadUrl = NewAgentText.capped(self.threadUrl, limit: 2048)
+        if threadUrl != self.threadUrl { self.threadUrl = threadUrl }
     }
 
     public var request: NewAgentRequest? {
-        guard let name = cleanName, let area = cleanArea, let look else { return nil }
-        return NewAgentRequest(name: name, look: look, area: area, persona: cleanPersona)
+        guard isFilled, let name = cleanName, let look else { return nil }
+        let area = cleanArea ?? "Discuss ideas and help me think through tasks in voice calls."
+        return NewAgentRequest(name: name, look: look, area: area, persona: cleanPersona, threadUrl: sourceThreadUrl)
     }
 }
 
@@ -180,12 +186,14 @@ public struct NewAgentRequest: Hashable, Sendable {
     public var look: Look
     public var area: String
     public var persona: String?
+    public var threadUrl: String?
 
-    public init(name: String, look: Look, area: String, persona: String?) {
+    public init(name: String, look: Look, area: String, persona: String?, threadUrl: String? = nil) {
         self.name = name
         self.look = look
         self.area = area
         self.persona = persona
+        self.threadUrl = threadUrl
     }
 }
 

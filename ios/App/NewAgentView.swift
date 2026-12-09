@@ -77,6 +77,22 @@ struct NewAgentSheet: View {
                 }
             }
             .listRowBackground(Color.clear)
+            if info?.voiceChats == true {
+                Section {
+                    Toggle("Voice chat", isOn: $draft.voiceChat)
+                    if draft.voiceChat {
+                        TextField("Paste a T3 Code thread link (optional)", text: $draft.threadUrl)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("T3 Code thread link")
+                    }
+                } footer: {
+                    if draft.voiceChat {
+                        Text("Use Copy Thread in T3 Code on the same server. Crew opens a separate copy for the conversation.")
+                    }
+                }
+            }
             Section {
                 TextField(NewAgentText.namePlaceholder, text: $draft.name)
                     .textInputAutocapitalization(.words)
@@ -87,7 +103,9 @@ struct NewAgentSheet: View {
             } header: {
                 CrewSectionHeader(title: "Name")
             } footer: {
-                FolderLineView(line: draft.folder(projectsDir: info?.projectsDir ?? ""))
+                if draft.sourceThreadUrl == nil {
+                    FolderLineView(line: draft.folder(projectsDir: info?.projectsDir ?? ""))
+                }
             }
             if let catalog = info?.looks {
                 Section {
@@ -101,7 +119,7 @@ struct NewAgentSheet: View {
                     .lineLimit(4...10)
                     .accessibilityLabel("What it does")
             } header: {
-                CrewSectionHeader(title: "What it does")
+                CrewSectionHeader(title: "What it does", detail: draft.voiceChat ? "optional" : nil)
             } footer: {
                 CounterLine(text: NewAgentText.counter(draft.area, limit: NewAgentText.areaLimit), full: draft.area.utf16.count >= NewAgentText.areaLimit)
             }
@@ -147,6 +165,8 @@ struct NewAgentSheet: View {
         .onChange(of: draft.area) {
             error = nil
         }
+        .onChange(of: draft.voiceChat) { error = nil }
+        .onChange(of: draft.threadUrl) { error = nil }
     }
 
     private func show(toast text: String) {
@@ -212,7 +232,7 @@ struct NewAgentSheet: View {
     }
 
     private func create() {
-        guard !creating, let request = draft.request else { return }
+        guard !creating, !draft.voiceChat || info?.voiceChats == true, let request = draft.request else { return }
         error = nil
         creating = true
         Task { @MainActor in

@@ -226,6 +226,11 @@ export class FakeT3 implements T3 {
     return this.projects.get(root) ?? null;
   }
 
+  projectRootForThread(threadId: string): string | null {
+    this.readCheck();
+    return this.threads.get(threadId)?.projectRoot ?? null;
+  }
+
   async addProject(root: string, title: string): Promise<{ projectId: string | null }> {
     if (this.failNextAddProject) {
       const error = this.failNextAddProject;
@@ -264,6 +269,18 @@ export class FakeT3 implements T3 {
       throw new Error(message);
     }
     return { threadId, runId, link: this.link(threadId) };
+  }
+
+  async forkThread(sourceThreadId: string, title: string): Promise<string> {
+    const source = this.threads.get(sourceThreadId);
+    if (!source || source.deletedAt) throw new Error("T3 thread not found");
+    const threadId = this.createThread({ ...source, title, threadId: randomUUID(), parentThreadId: sourceThreadId, launchedBy: null });
+    const stableRuns = this.runs(sourceThreadId).filter((run) => isTerminal(run.status));
+    const stableIds = new Set(stableRuns.map((run) => run.runId));
+    this.messageList.set(threadId, this.messages(sourceThreadId)
+      .filter((message) => !message.streaming && (message.runId === null || stableIds.has(message.runId)))
+      .map((message) => ({ ...message, id: randomUUID(), threadId, runId: null })));
+    return threadId;
   }
 
   async restart(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }> {

@@ -9,7 +9,7 @@ import { agentSlug } from "../web/src/agentSlug.ts";
 import { forgetUnknownFakeThreads } from "../server/main.ts";
 import { type AgentCommand, checkCreate, runGit } from "../server/roster.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import { boot, Clock, makeApp, sentTo, startSub, type TestApp, waitFor } from "./helpers.ts";
+import { boot, Clock, makeApp, sentTo, startSub, type TestApp, userMessages, waitFor } from "./helpers.ts";
 
 type Frame = { t: string; [key: string]: any };
 
@@ -153,6 +153,111 @@ describe("new agents from the apps", () => {
     await client.find((frame) => frame.t === "snapshot");
     return client;
   }
+
+  async function sendOriginal(threadId: string, text: string): Promise<Response> {
+    const port = (app.server.address() as { port: number }).port;
+    return fetch(`http://127.0.0.1:${port}/api/cli/original`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": threadId, "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  test("a linked voice chat inherits the source history and sends only the requested prompt back", async () => {
+    app = makeApp();
+    const source = app.fake.createThread({ title: "Design", projectRoot: app.fx.dir, model: "gpt-5" });
+    await app.fake.send(source, "The timeout is 30 seconds.");
+    app.fake.reply(source, "We agreed to preserve the retry budget.");
+    const stable = app.fake.messages(source);
+    const working = await app.fake.send(source, "Continue a separate task in the original.");
+    const before = app.fake.messages(source);
+    const client = await connect();
+    const resultFor = (nonce: string) => client.find((frame) => frame.t === "agent.result" && frame.nonce === nonce);
+    client.send(createCommand("Foreign", { nonce: "foreign", threadUrl: app.fake.link(source).replace("fake-env", "another-host") }));
+    assert.equal((await resultFor("foreign")).ok, false);
+    assert.equal(app.store.agent("foreign"), null);
+    client.send(createCommand("Review", { nonce: "review", threadUrl: app.fake.link(source) }));
+    assert.equal((await resultFor("review")).ok, true);
+    const fork = app.store.agent("review")!.current_thread_id!;
+    assert.notEqual(fork, source);
+    assert.equal(app.fake.thread(fork)?.parentThreadId, source);
+    assert.deepEqual(app.fake.messages(fork).slice(0, stable.length).map((message) => message.text), stable.map((message) => message.text));
+    assert.equal(app.fake.messages(fork).some((message) => message.runId === null && message.text === before.at(-1)?.text), false);
+    assert.equal(app.agents.config("review").sourceThreadId, source);
+    assert.equal(existsSync(join(app.cfg.projectsDir, "review")), false);
+    await app.actions.andreiVoice("review", Buffer.from("FAKE:Что решили про таймаут?"), "audio/wav");
+    assert.ok(sentTo(app, fork).some((text) => text.includes("Что решили про таймаут?")));
+    assert.deepEqual(app.fake.messages(source), before);
+    assert.ok(app.fake.selections.filter((send) => send.threadId === fork).every((send) => send.modelSelection === null));
+
+    assert.equal((await sendOriginal(source, "Unbound sender")).status, 403);
+    assert.equal((await sendOriginal(fork, "   ")).status, 400);
+    const prompt = "Set the retry timeout to 30 seconds.";
+    const forwarded = await sendOriginal(fork, prompt);
+    assert.equal(forwarded.status, 200);
+    assert.equal((await forwarded.json()).text, "queued in the original thread");
+    assert.deepEqual(sentTo(app, source), [before[0]!.text, before.at(-1)!.text, prompt]);
+    assert.equal(app.fake.runs(source).find((run) => run.runId === working.runId)?.status, "running");
+
+    await app.stop();
+    app = makeApp({ fx: app.fx, fake: app.fake });
+    assert.equal(app.agents.config("review").sourceThreadId, source);
+    assert.equal(app.store.agent("review")!.current_thread_id, fork);
+  });
+
+  test("a manually created bird refreshes its context and receives prompts from a linked voice chat in its new thread", async () => {
+    app = makeApp();
+    const client = await connect();
+    client.send(createCommand("Working bird", { nonce: "working" }));
+    assert.equal((await client.find((frame) => frame.t === "agent.result" && frame.nonce === "working")).ok, true);
+    const original = await waitFor(() => app.store.agent("working-bird")?.current_thread_id);
+    app.fake.reply(original, "[[topic: review]]\nThe current draft is ready.");
+    await app.supervisor.poll();
+    const originalInput = sentTo(app, original);
+
+    client.send(createCommand("Discussion", { nonce: "discussion", threadUrl: app.fake.link(original) }));
+    assert.equal((await client.find((frame) => frame.t === "agent.result" && frame.nonce === "discussion")).ok, true);
+    const copy = app.store.agent("discussion")!.current_thread_id!;
+    await app.agents.kick("discussion");
+    app.fake.reply(copy, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, original), originalInput);
+    assert.equal(app.fake.thread(copy)?.parentThreadId, original);
+
+    app.fake.setTokens(original, app.cfg.capTokens + 1);
+    app.clock.advance(180_000);
+    await app.supervisor.poll();
+    const checkpoint = app.store.agent("working-bird")!.prepare_run_id;
+    assert.ok(checkpoint);
+    const beforeArchive = sentTo(app, original);
+    const prompt = "Apply the changes to the draft.";
+    const queued = await sendOriginal(copy, prompt);
+    assert.equal(queued.status, 200);
+    assert.match((await queued.json()).text, /^queued/);
+    assert.deepEqual(sentTo(app, original), beforeArchive);
+    await app.fake.archive(original);
+    app.fake.reply(original, null, "failed");
+    await app.supervisor.poll();
+    const fresh = await waitFor(() => {
+      const thread = app.store.agent("working-bird")?.current_thread_id;
+      return thread && thread !== original ? thread : null;
+    });
+    assert.ok(userMessages(app, fresh)[0]?.endsWith(prompt));
+    assert.equal(app.store.agent("discussion")!.current_thread_id, copy);
+    assert.equal(app.fake.thread(copy)?.parentThreadId, original);
+    assert.deepEqual(sentTo(app, original), beforeArchive);
+
+    app.fake.reply(fresh, "(silent)");
+    await app.supervisor.poll();
+    const followUp = "Run the tests.";
+    assert.equal((await sendOriginal(copy, followUp)).status, 200);
+    assert.equal(sentTo(app, fresh).at(-1), followUp);
+    assert.equal((await app.roster.run({ t: "agent.archive", nonce: "archive", agentId: "working-bird" })).ok, true);
+    assert.equal((await sendOriginal(copy, "Do not wake an archived bird.")).status, 409);
+    await app.actions.andreiText("discussion", "Keep discussing the draft.");
+    assert.ok(sentTo(app, copy).at(-1)?.endsWith("Keep discussing the draft."));
+    assert.equal(sentTo(app, fresh).at(-1), followUp);
+  });
 
   test("agent.create: a git repository with one commit, a T3 project, the agent running with its rules and memory, in the views, the snapshot and the file roots", async () => {
     app = makeApp();

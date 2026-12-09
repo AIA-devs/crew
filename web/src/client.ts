@@ -110,9 +110,9 @@ function archivedOf(value: unknown): ArchivedAgent[] {
 
 function newAgentOf(value: unknown): NewAgentInfo | null {
   if (!value || typeof value !== "object") return null;
-  const v = value as { projectsDir?: unknown; looks?: NewAgentInfo["looks"] };
+  const v = value as { projectsDir?: unknown; looks?: NewAgentInfo["looks"]; voiceChats?: unknown };
   if (typeof v.projectsDir !== "string") return null;
-  return { projectsDir: v.projectsDir, looks: v.looks };
+  return { projectsDir: v.projectsDir, looks: v.looks, ...(v.voiceChats === true ? { voiceChats: true } : {}) };
 }
 
 export function callFromBody(m: Message): CallView | null {
@@ -645,8 +645,8 @@ export class CrewClient {
     for (const nonce of [...this.secretWaits.keys()]) this.settleSecret(nonce, error);
   }
 
-  createAgent(name: string, look: Look, area: string, persona: string | null): Promise<string> {
-    return this.agentRequest((nonce) => ({ t: "agent.create", nonce, name, look, area, persona }), CREATE_TIMEOUT, "present", null);
+  createAgent(name: string, look: Look, area: string, persona: string | null, threadUrl?: string): Promise<string> {
+    return this.agentRequest((nonce) => ({ t: "agent.create", nonce, name, look, area, persona, ...(threadUrl ? { threadUrl } : {}) }), CREATE_TIMEOUT, "present", null);
   }
 
   setLook(agentId: string, look: Look): Promise<string> {
