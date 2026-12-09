@@ -282,7 +282,7 @@ public enum PreviousRun {
         public var lines: [String]
     }
 
-    public static func judge(_ record: RunRecord, crash: CrashMark?, exception: String?, platform: String, now: Date, bootTime: Double?) -> Verdict {
+    public static func judge(_ record: RunRecord, crash: CrashMark?, exception: String?, platform: String, now: Date, bootTime: Double?, crashAt: Double? = nil) -> Verdict {
         let ran: String = AppDiagText.duration((record.beatAt - record.startedAt) / 1000)
         let silent: String = AppDiagText.duration(now.timeIntervalSince1970 - record.beatAt / 1000)
         let device: String = platform == "mac" ? "Mac" : "iPhone"
@@ -299,6 +299,8 @@ public enum PreviousRun {
         if restarted { context.append("the \(device) restarted since") }
         if let crash {
             let name: String = CrashMark.name(crash.signal)
+            let end: Double = crashAt.flatMap { (at: Double) -> Double? in at >= record.beatAt && at <= now.timeIntervalSince1970 * 1000 ? at : nil } ?? record.beatAt
+            let ran: String = AppDiagText.duration((end - record.startedAt) / 1000)
             if crash.signal == 15 {
                 let quiet: Bool = platform != "mac" && record.phase == "background"
                 return Verdict(outcome: .terminated, summary: "terminated by \(name) after running \(ran), while \(record.phase)", report: !quiet, lines: context)

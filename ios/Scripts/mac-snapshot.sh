@@ -800,7 +800,7 @@ health() {
   echo "$log" > "$out/app-log-health-hung-kill.txt"
   health_check "health-hang-sample-logged" "$log" "hang-sample: still blocked after [56]\\.[0-9] s"
   block="$(event_block "previous-run: ended while the main thread was hung" <<< "$log")"
-  health_check "health-previous-hung" "$block" "previous-run: ended while the main thread was hung for at least [0-9]+ s \\(force quit or killed\\)"
+  health_check "health-previous-hung" "$block" "previous-run: ended while the main thread was hung for at least [0-9]+(\\.[0-9])? s \\(force quit or killed\\)"
   health_check "health-previous-hung-stack" "$block" "crewDiagTestSpin"
 
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -812,6 +812,7 @@ health() {
   echo "$log" > "$out/app-log-health-crash.txt"
   block="$(event_block "previous-run: crashed" <<< "$log")"
   health_check "health-previous-crash" "$block" "previous-run: crashed: SIGTRAP "
+  health_check "health-previous-crash-ran" "$block" "after running [1-9][0-9]*(\\.[0-9])? s, while active"
   health_check "health-previous-crash-stack" "$block" "crewDiagTestCrash"
 
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

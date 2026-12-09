@@ -54,6 +54,9 @@ final class AppHealth: @unchecked Sendable {
         let exceptionURL: URL? = file("exception.txt")
         let previous: RunRecord? = runURL.flatMap { RunRecord.load($0) }
         let crash: CrashMark? = crashURL.flatMap { try? Data(contentsOf: $0) }.flatMap { CrashMark.parse($0) }
+        let crashAt: Double? = crash == nil ? nil : crashURL.flatMap { (url: URL) -> Double? in
+            (try? manager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date).map { ($0.timeIntervalSince1970 * 1000).rounded() }
+        }
         let exception: String? = exceptionURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         if let exceptionURL {
             try? manager.removeItem(at: exceptionURL)
@@ -76,7 +79,7 @@ final class AppHealth: @unchecked Sendable {
         }
         persist()
         let verdict: PreviousRun.Verdict? = previous.map { (before: RunRecord) -> PreviousRun.Verdict in
-            PreviousRun.judge(before, crash: crash, exception: exception, platform: app, now: Date(), bootTime: boot)
+            PreviousRun.judge(before, crash: crash, exception: exception, platform: app, now: Date(), bootTime: boot, crashAt: crashAt)
         }
         log("launch", launchText(image: image, previous: verdict))
         if let previous, let verdict, verdict.report {

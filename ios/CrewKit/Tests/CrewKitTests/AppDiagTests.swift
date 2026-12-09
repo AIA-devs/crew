@@ -169,6 +169,15 @@ final class AppDiagTests: XCTestCase {
         XCTAssertEqual(mac.outcome, .vanished)
     }
 
+    func testACrashBeforeTheFirstHeartbeatCountsUpToTheCrashTime() {
+        var early = record(phase: "active")
+        early.beatAt = early.startedAt
+        let verdict = PreviousRun.judge(early, crash: CrashMark(signal: 5, frames: []), exception: nil, platform: "mac", now: later, bootTime: nil, crashAt: early.startedAt + 4_200)
+        XCTAssertTrue(verdict.summary.hasSuffix("after running 4.2 s, while active"))
+        let stale = PreviousRun.judge(early, crash: CrashMark(signal: 5, frames: []), exception: nil, platform: "mac", now: later, bootTime: nil, crashAt: early.startedAt - 60_000)
+        XCTAssertTrue(stale.summary.hasSuffix("after running 0 ms, while active"))
+    }
+
     func testSIGTERMIsATerminationNotACrash() {
         let verdict = PreviousRun.judge(record(phase: "inactive"), crash: CrashMark(signal: 15, frames: []), exception: nil, platform: "mac", now: later, bootTime: nil)
         XCTAssertEqual(verdict.outcome, .terminated)
