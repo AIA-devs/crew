@@ -14,19 +14,19 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (46) - 2026-12-09
+
 ### Web and iPhone
 
 - The iPhone app reports to Crew when it hangs, crashes or is killed while in front, so a problem can be traced from its log afterwards. Also on the Mac.
 
 ### Mac
 
-- The Mac app also logs the window's size, position, screen and zoom at launch and whenever they change, so a window that opens at the wrong size can be traced afterwards.
+- The Mac app also logs the window's size, position, screen and zoom at launch and whenever they change, so a window that opens at the wrong size can be traced afterwards. TestFlight shows it as Mac build 0.1.0 (47).
 
 ### Server and agents
 
 - `crew app-log --since 17:50` shows what the Mac and iPhone apps reported about their window, hangs, memory and crashes for a time window; kept 30 days.
-### Server and agents
-
 - Fixed: prompts sent back to a Crew bird during a context refresh now wait for its new T3 Code thread.
 
 ## 0.1.0 (45) - 2026-12-08
