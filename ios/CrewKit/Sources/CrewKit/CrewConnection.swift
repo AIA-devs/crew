@@ -144,6 +144,7 @@ public actor CrewConnection {
     private var snapshotOnSocket = false
     private var heldDiags: [ClientFrame] = []
     public static let heldDiagLimit = 20
+    private var appDiags: AppDiagOutbox?
 
     public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
@@ -458,6 +459,19 @@ public actor CrewConnection {
         if heldDiags.count > CrewConnection.heldDiagLimit { heldDiags.removeFirst(heldDiags.count - CrewConnection.heldDiagLimit) }
     }
 
+    public func attachAppDiags(_ outbox: AppDiagOutbox) {
+        appDiags = outbox
+        flushAppDiags()
+    }
+
+    public func flushAppDiags() {
+        guard let appDiags else { return }
+        while let event = appDiags.first {
+            guard rawSend(.appDiag(event)) else { return }
+            appDiags.sent(event)
+        }
+    }
+
     public func waitForAck(clientId: String, timeout: TimeInterval) async -> AckResult {
         if let result = ackResult(clientId) { return result }
         nextWaiter += 1
@@ -698,6 +712,7 @@ public actor CrewConnection {
         let diags = heldDiags
         heldDiags = []
         for frame in diags { _ = rawSend(frame) }
+        flushAppDiags()
         let resend = outbox.prepareResend(now: now())
         transmit(resend.map(\.clientId))
         publish()

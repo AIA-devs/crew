@@ -65,6 +65,7 @@ struct RootView: View {
                 model.receiveShared(url)
             }
             .onChange(of: model.state.connection, initial: true) { _, status in
+                AppHealth.shared.crumb("socket \(status)")
                 if status == .open {
                     push.connected()
                 }

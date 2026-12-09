@@ -246,6 +246,7 @@ public enum ClientFrame: Hashable, Sendable {
     case deviceRegister(DeviceRegistration)
     case presence(visible: Bool, agentId: String?, why: String? = nil)
     case diag(agentId: String?, event: String, detail: String)
+    case appDiag(AppDiagEvent)
     case settingsSpeechRate(rate: Double)
     case agentProfile(agentId: String, alias: String?, persona: String?)
     case agendaDone(agentId: String, itemId: String)
@@ -363,6 +364,8 @@ public enum ClientFrame: Hashable, Sendable {
             return .object(object)
         case .diag(let agentId, let event, let detail):
             return ["t": "diag", "agentId": JSONValue(agentId), "event": .string(event), "detail": .string(detail)]
+        case .appDiag(let event):
+            return ["t": "app.diag", "app": .string(event.app), "build": .string(event.build), "launch": .string(event.launch), "seq": .number(Double(event.seq)), "at": .number(event.at), "event": .string(event.event), "detail": .string(event.detail)]
         case .settingsSpeechRate(let rate):
             return ["t": "settings.speechRate", "rate": .number(rate)]
         case .agentProfile(let agentId, let alias, let persona):

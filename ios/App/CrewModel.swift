@@ -130,6 +130,7 @@ final class CrewModel {
     }
 
     func openChat(_ agentId: String) {
+        AppHealth.shared.crumb("chat \(agentId)")
         openAgentId = agentId
         markRead(agentId)
         sendPresence()
