@@ -220,6 +220,12 @@ jobs:
             -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
           grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
+      - name: Check the app diagnostics
+        if: ${{ always() }}
+        run: |
+          CREW_HOME="$RUNNER_TEMP/crew-home" node --no-warnings cli/crew.ts app-log 2000 --iphone > "$UI_DIR/app-log.txt" 2>&1 || true
+          head -40 "$UI_DIR/app-log.txt"
+          grep -q " · launch: Crew [0-9.]* ([0-9]*) iphone · " "$UI_DIR/app-log.txt"
       - name: Export the screenshots
         if: ${{ always() }}
         run: |

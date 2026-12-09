@@ -71,6 +71,11 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew diag [N] [--call <callId>|--agent <id>]
                                           from any local tool: the last N (default 40) call-diag, client-diag
                                           and call-turn events, one line each, for one call or agent if given
+  crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]
+                                          from any local tool: app diagnostics of the Mac and iPhone apps
+                                          (window, hangs, crashes) for a time window, oldest first, the last N
+                                          (default 200); <when>: 90s, 30m, 2h or 3d ago, the last 14:05[:30],
+                                          2026-12-04 14:05[:30] in Crew's time zone, or ISO with Z or an offset
 ask JSON: {"task", "context", "question", "options": [..], "recommendation", "ifNoAnswer", "urgent": false}`;
 
 class CliError extends Error {}
@@ -195,6 +200,17 @@ async function main(argv: string[]): Promise<string> {
       if (parsed.positional.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError(usage);
       if ([...parsed.flags.keys()].some((name) => name !== "call" && name !== "agent")) throw new CliError(usage);
       return post("/api/diag", { ...(count === undefined ? {} : { limit: Number(count) }), callId: flag(parsed, "call") ?? null, agentId: flag(parsed, "agent") ?? null }, {});
+    }
+    case "app-log": {
+      const usage = "usage: crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]";
+      const parsed = parse(rest, ["since", "until", "launch"]);
+      const count = parsed.positional[0];
+      if (parsed.positional.length > 1 || (count !== undefined && !/^[1-9]\d{0,5}$/.test(count))) throw new CliError(usage);
+      if ([...parsed.flags.entries()].some(([name, value]) => (name === "mac" || name === "iphone" ? value !== true : !["since", "until", "launch"].includes(name)))) throw new CliError(usage);
+      const mac = parsed.flags.has("mac");
+      const iphone = parsed.flags.has("iphone");
+      if (mac && iphone) throw new CliError(usage);
+      return post("/api/app-log", { ...(count === undefined ? {} : { limit: Number(count) }), since: flag(parsed, "since") ?? null, until: flag(parsed, "until") ?? null, app: mac ? "mac" : iphone ? "iphone" : null, launch: flag(parsed, "launch") ?? null }, {});
     }
     case "ask": {
       const raw = await readStdin("question JSON");

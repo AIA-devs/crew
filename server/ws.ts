@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
-import { ACKED_FRAMES, CallSockets, Liveness, LOOKING_PING_MS, movedFrame, PING_FRAME } from "./delivery.ts";
+import { ACKED_FRAMES, CallSockets, Liveness, LOOKING_PING_MS, movedFrame, PING_FRAME, RecentKeys } from "./delivery.ts";
 import { errorText } from "./errors.ts";
 import type { InboxItem } from "./inbox.ts";
 import type { Memory } from "./memory.ts";
@@ -164,6 +164,17 @@ type Frame = Record<string, unknown> & { t?: unknown };
 
 const BINARY_FRAMES = new Set(["voice.message", "call.utterance", "call.stream"]);
 
+const APP_DIAG_LIMIT = 600;
+const APP_DIAG_WINDOW_MS = 10 * 60 * 1000;
+const APP_DIAG_SEEN = 5000;
+const APP_DIAG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const APP_DIAG_PAST_MS = 40 * 24 * 60 * 60 * 1000;
+const APP_DIAG_AHEAD_MS = 24 * 60 * 60 * 1000;
+const APP_DIAG_PRUNE_MS = 60 * 60 * 1000;
+const APP_DIAG_DROPPED = `more than ${APP_DIAG_LIMIT} app diagnostics in 10 minutes from this app; the rest of this window is dropped`;
+
+export type AppDiag = { app: "mac" | "iphone"; build: string; launch: string; seq: number; clientAt: string; event: string; detail: string };
+
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -201,6 +212,15 @@ export function parsePin(frame: Record<string, unknown>, agentIds: readonly stri
   return { agentId, pinned: frame.pinned };
 }
 
+export function parseAppDiag(frame: Record<string, unknown>, now: number): AppDiag | null {
+  const app = frame.app === "mac" || frame.app === "iphone" ? frame.app : null;
+  const event = str(frame.event).trim().slice(0, 40);
+  if (!app || !event) return null;
+  const seq = typeof frame.seq === "number" && Number.isSafeInteger(frame.seq) && frame.seq >= 0 ? frame.seq : 0;
+  const at = typeof frame.at === "number" && Number.isFinite(frame.at) && frame.at >= now - APP_DIAG_PAST_MS && frame.at <= now + APP_DIAG_AHEAD_MS ? frame.at : now;
+  return { app, build: str(frame.build).slice(0, 40), launch: str(frame.launch).slice(0, 16), seq, clientAt: new Date(at).toISOString(), event, detail: str(frame.detail).slice(0, 8000) };
+}
+
 export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "usage" | "archived" | "newAgent">): {
   t: "snapshot";
   agents: AgentView[];
@@ -229,6 +249,9 @@ export class WsServer {
   private readonly memoryTimer: ReturnType<typeof setInterval>;
   readonly memoryWatch = new Map<WebSocket, MemoryWatch>();
   private readonly lookingPinger: ReturnType<typeof setInterval>;
+  private readonly appDiagSeen = new RecentKeys(APP_DIAG_SEEN);
+  private readonly appDiagWindows = new Map<WebSocket, { start: number; count: number }>();
+  private appDiagPrunedAt = 0;
 
   constructor(deps: WsDeps) {
     this.deps = deps;
@@ -402,6 +425,7 @@ export class WsServer {
     this.deps.hub.forget(socket);
     this.liveness.forget(socket);
     this.memoryWatch.delete(socket);
+    this.appDiagWindows.delete(socket);
     for (const callId of this.deps.hub.unbindSocket(socket)) {
       try {
         this.deps.calls().clientGone?.(callId);
@@ -480,6 +504,37 @@ export class WsServer {
       }
     }
     this.sendJson(socket, { t: "agent.result", nonce, ...result });
+  }
+
+  private appDiag(socket: WebSocket, frame: Frame): void {
+    const now = this.now();
+    const diag = parseAppDiag(frame, now);
+    if (!diag) return;
+    const key = `${diag.launch}:${diag.seq}`;
+    if (this.appDiagSeen.has(key)) return;
+    let window = this.appDiagWindows.get(socket);
+    if (!window || now - window.start >= APP_DIAG_WINDOW_MS) {
+      window = { start: now, count: 0 };
+      this.appDiagWindows.set(socket, window);
+    }
+    window.count += 1;
+    if (window.count > APP_DIAG_LIMIT) {
+      if (window.count === APP_DIAG_LIMIT + 1) this.deps.log("app-diag", null, { ...diag, seq: -1, clientAt: new Date(now).toISOString(), event: "dropped", detail: APP_DIAG_DROPPED });
+      return;
+    }
+    this.appDiagSeen.add(key);
+    this.deps.log("app-diag", null, diag);
+    this.pruneAppDiag(now);
+  }
+
+  private pruneAppDiag(now: number): void {
+    if (now - this.appDiagPrunedAt < APP_DIAG_PRUNE_MS) return;
+    this.appDiagPrunedAt = now;
+    try {
+      this.deps.store.pruneEvents("app-diag", new Date(now - APP_DIAG_KEEP_MS).toISOString());
+    } catch (error) {
+      this.deps.log("ws-error", null, { frame: "app.diag", error: errorText(error) });
+    }
   }
 
   private async handle(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
@@ -616,6 +671,9 @@ export class WsServer {
       }
       case "diag":
         this.deps.log("client-diag", this.deps.agentIds().includes(agentId) ? agentId : null, { event: str(frame.event).slice(0, 60), detail: str(frame.detail).slice(0, 4000) });
+        return;
+      case "app.diag":
+        this.appDiag(socket, frame);
         return;
       default:
         return;

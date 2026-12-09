@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { type CheckResult, runShellCheck } from "../server/schedules.ts";
-import { nextAfter, nextWeekly, parseAt, parseDuration, parseEvery, repeatText, type Rule } from "../server/when.ts";
+import { nextAfter, nextWeekly, parseAt, parseDuration, parseEvery, parseWhen, repeatText, type Rule } from "../server/when.ts";
 import { boot, makeApp, sentTo, type TestApp } from "./helpers.ts";
 
 const NOW = new Date("2026-12-01T10:00:00.000Z");
@@ -56,6 +56,34 @@ describe("when: times and rules in the owner's time zone", () => {
     assert.match(atError("25:00"), /^cannot read/);
     assert.match(atError("+0m"), /^cannot read/);
     assert.match(atError(""), /^--at is empty/);
+  });
+
+  test("--since and --until of crew app-log read times ago, the last clock time, dates and ISO, in the time zone", () => {
+    const when = (text: string, timeZone = "UTC") => {
+      const parsed = parseWhen(text, NOW, timeZone);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.value.toISOString();
+    };
+    assert.equal(when("90s"), "2026-12-01T09:58:30.000Z");
+    assert.equal(when("30m"), "2026-12-01T09:30:00.000Z");
+    assert.equal(when("2h"), "2026-12-01T08:00:00.000Z");
+    assert.equal(when("3d"), "2026-11-28T10:00:00.000Z");
+    assert.equal(when("09:15"), "2026-12-01T09:15:00.000Z");
+    assert.equal(when("09:15:42"), "2026-12-01T09:15:42.000Z");
+    assert.equal(when("10:00"), "2026-12-01T10:00:00.000Z", "this very minute is today");
+    assert.equal(when("10:00:01"), "2026-11-30T10:00:01.000Z", "a time still ahead today is yesterday's");
+    assert.equal(when("13:30", "Asia/Tbilisi"), "2026-12-01T09:30:00.000Z", "14:00 in Tbilisi now");
+    assert.equal(when("15:00", "Asia/Tbilisi"), "2026-11-30T11:00:00.000Z");
+    assert.equal(when("2026-11-30 23:05", "Asia/Tbilisi"), "2026-11-30T19:05:00.000Z");
+    assert.equal(when("2026-11-30T23:05:09", "Asia/Tbilisi"), "2026-11-30T19:05:09.000Z");
+    assert.equal(when("2026-11-30T23:05:09Z", "Asia/Tbilisi"), "2026-11-30T23:05:09.000Z");
+    assert.equal(when("2026-11-30T23:05:09.250+02:00", "Asia/Tbilisi"), "2026-11-30T21:05:09.250Z");
+    assert.equal(when("2026-03-29 03:30:15", "Europe/Berlin"), "2026-03-29T01:30:15.000Z");
+    for (const bad of ["", "yesterday", "-30m", "1h30m", "25:00", "10:60", "10:00:60", "2026-02-30 10:00", "2026-11-30", "2026-11-30T23:05+0x", "99999999999d"]) {
+      const parsed = parseWhen(bad, NOW, "UTC");
+      assert.equal(parsed.ok, false, bad);
+      assert.ok(!parsed.ok && parsed.error.startsWith(`cannot read "${bad}": use "90s", "30m", "2h" or "3d" (that long ago)`), bad);
+    }
   });
 
   test("--every reads weekdays, lists, ranges, daily, weekdays, weekends and intervals", () => {

@@ -66,6 +66,7 @@ final class MacWindowDiag {
     private var lastAt: Double = 0
     private var trailing: String? = nil
     private var resizing: Bool = false
+    private var resizeAt: Double = 0
     private var launched: Bool = false
     private var lastMove: Double = 0
     private var moves: Int = 0
@@ -108,7 +109,9 @@ final class MacWindowDiag {
         }
         observers.append(center.addObserver(forName: Notification.Name("NSWindowWillStartLiveResizeNotification"), object: nil, queue: .main) { [weak self] (_: Notification) in
             MainActor.assumeIsolated {
-                self?.resizing = true
+                guard let self else { return }
+                self.resizing = true
+                self.resizeAt = self.uptime()
                 AppHealth.shared.crumb("resize")
             }
         })
@@ -141,6 +144,9 @@ final class MacWindowDiag {
         let now: Date = Date()
         let gap: Double = now.timeIntervalSince(lastTick)
         lastTick = now
+        if resizing && uptime() - resizeAt > 30 {
+            resizing = false
+        }
         if gap > 60 {
             AppHealth.shared.crumb("woke after \(AppDiagText.duration(gap))")
             note("after-sleep", force: true)
