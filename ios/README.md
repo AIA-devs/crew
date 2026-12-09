@@ -147,7 +147,7 @@ The Linux `URLSessionWebSocketTask` needs a libcurl with WebSocket support. Ubun
 
 ## iPhone UI tests in CI
 
-`UITests/` is the UI test target `CrewUITests` (scheme `CrewUITests`). The job `iphone-ui` runs it on every push to `main` and on `gh workflow run ios.yml --ref <branch> -f iphone_ui=true`: a fake-mode server seeded by `ios/Scripts/seed-snapshot.mjs` on a macOS 15 runner, the app in the newest iPhone simulator with `-crew.serverURL ws://127.0.0.1:4831/ws` (`TEST_RUNNER_CREW_SOCKET` sets another). `ReplyGestureTests` opens the Claude Workers chat and checks that a single tap on a message starts no reply, and that a double tap on it, a double tap beside its bubble, a swipe left and a double tap on his own message each show the reply bar ("Cancel reply"); `JumpDownTests` scrolls the same chat to the bottom (no ↓ button), up (the button), back down by hand (no button), up again and taps the button (the newest message right above the composer, no button); the artifact `iphone-ui` has the result bundle, a screenshot after each gesture and each ↓ step (`shots/`), the server log and the test log.
+`UITests/` is the UI test target `CrewUITests` (scheme `CrewUITests`). The job `iphone-ui` runs it on every push to `main` and on `gh workflow run ios.yml --ref <branch> -f iphone_ui=true`: a fake-mode server seeded by `ios/Scripts/seed-snapshot.mjs` on a macOS 15 runner, the app in the newest iPhone simulator with `-crew.serverURL ws://127.0.0.1:4831/ws` (`TEST_RUNNER_CREW_SOCKET` sets another). `ReplyGestureTests` opens the Claude Workers chat and checks that a single tap on a message starts no reply, and that a double tap on it, a double tap beside its bubble, a swipe left and a double tap on his own message each show the reply bar ("Cancel reply"); `JumpDownTests` scrolls the same chat to the bottom (no ↓ button), up (the button), back down by hand (no button), up again and taps the button (the newest message right above the composer, no button); after the tests the job saves `crew app-log 2000 --iphone` as `app-log.txt` and fails when it has no `launch` line from the iPhone app (the diagnostics below, added 2026-12-09); the artifact `iphone-ui` has the result bundle, a screenshot after each gesture and each ↓ step (`shots/`), the server log, the test log and that app log.
 
 ## Regenerate the Xcode project
 
@@ -181,6 +181,10 @@ On the iPhone only (`App/Call/CallKitCenter.swift`, added 2026-12-06). Until the
 - The socket and the background task are released 1.5 s after the last system call ends (up to 15 s more while a decline waits to be sent).
 - Every step sends a `diag` frame, logged by the server as `client-diag` and shown by `crew push-log`: `voip-push`, `callkit-report-failed`, `callkit-answer`, `callkit-end`, `callkit-ended`, `callkit-request-failed`, `callkit-reset`, `voip-token-invalidated` (`ARCHITECTURE.md` section 13); the microphone's wait is `mic-held` in the call's `call-diag`.
 - Not through CallKit (decided 2026-12-06): calls Andrei starts, Recents in the Phone app, and the Mac.
+
+## Diagnostics
+
+Added 2026-12-09, on the iPhone and the Mac (`App/Health/`, `docs/MAC.md` section 9): the app sends `app.diag` frames about itself (`launch`, how the previous run ended, hangs of the main thread over 1 s with its stack, memory, MetricKit crashes and hangs, and on the Mac the window's geometry), kept on disk until the socket is open; `crew app-log --since <when>` on the server reads them. Its own signal and exception handlers record a crash in the app's container and re-raise it, so the system crash report is still written. Debug builds take `-crewDiagHang <seconds>`, `-crewDiagCrash YES` and `-crewDiagException YES` to try it.
 
 ## Push notifications (M1b)
 

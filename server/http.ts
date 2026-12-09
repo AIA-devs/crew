@@ -300,6 +300,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/push-test") return deps.api.pushTest(req, res);
       if (path === "/api/push-log") return deps.api.pushLog(req, res);
       if (path === "/api/diag") return deps.api.diag(req, res);
+      if (path === "/api/app-log") return deps.api.appLog(req, res);
       if (path === "/api/files") return uploadFile(deps, req, res, url);
       if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(serverFiles(), req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path === "/api/fs/workspace") return handleServerWorkspace(serverFiles(), req, res, { allowedOrigins: deps.allowedOrigins, log: deps.log });

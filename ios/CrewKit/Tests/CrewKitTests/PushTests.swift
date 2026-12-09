@@ -195,6 +195,32 @@ final class PushTests: XCTestCase {
         await connection.stop()
     }
 
+    func testAppDiagnosticsWaitForTheSocketAndGoOutOnceInOrder() async throws {
+        let pool = try snapshotPool()
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })
+        let outbox = AppDiagOutbox(app: "mac", build: "44", launch: "l")
+        outbox.add("launch", "first")
+        outbox.add("previous-run", "second")
+        await connection.attachAppDiags(outbox)
+        XCTAssertEqual(outbox.pending.count, 2)
+        await connection.start()
+        let sent = await eventually { (pool.transports.first?.sentTexts.filter { $0.contains("app.diag") }.count ?? 0) == 2 }
+        XCTAssertTrue(sent)
+        XCTAssertTrue(outbox.pending.isEmpty)
+        outbox.add("hang", "third")
+        await connection.flushAppDiags()
+        let third = await eventually { (pool.transports.first?.sentTexts.filter { $0.contains("app.diag") }.count ?? 0) == 3 }
+        XCTAssertTrue(third)
+        let details: [String] = (pool.transports.first?.sentTexts ?? []).map { jsonObject($0) }.filter { $0["t"] as? String == "app.diag" }.compactMap { $0["detail"] as? String }
+        XCTAssertEqual(details, ["first", "second", "third"])
+        pool.transports.first?.close()
+        let reopened = await eventually { await connection.state.connection == .open && pool.transports.count >= 2 }
+        XCTAssertTrue(reopened)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(pool.transports.dropFirst().contains { $0.sentTexts.contains { $0.contains("app.diag") } })
+        await connection.stop()
+    }
+
     func testTokenBeforeRegistrationIsSentWithIt() async throws {
         let pool = try snapshotPool()
         let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), factory: { pool.make($0) })

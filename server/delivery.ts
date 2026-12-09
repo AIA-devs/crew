@@ -86,6 +86,24 @@ export class Liveness<T> {
   }
 }
 
+export class RecentKeys {
+  private readonly keys = new Set<string>();
+  private readonly max: number;
+
+  constructor(max: number) {
+    this.max = max;
+  }
+
+  has(key: string): boolean {
+    return this.keys.has(key);
+  }
+
+  add(key: string): void {
+    this.keys.add(key);
+    if (this.keys.size > this.max) this.keys.delete(this.keys.values().next().value!);
+  }
+}
+
 export class CallSockets<T> {
   private readonly byCall = new Map<string, T>();
 

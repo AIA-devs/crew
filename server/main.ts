@@ -403,7 +403,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
     git: overrides.git,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers });
   const wsServer = new WsServer({
     hub,
     store,

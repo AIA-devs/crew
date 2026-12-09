@@ -738,7 +738,7 @@ export class Store {
     }));
   }
 
-  eventsOfKinds(kinds: string[], limit: number, filter: { agentId?: string | null; callId?: string | null } = {}): EventRow[] {
+  eventsOfKinds(kinds: string[], limit: number, filter: { agentId?: string | null; callId?: string | null; since?: string | null } = {}): EventRow[] {
     if (kinds.length === 0) return [];
     const where = [`kind IN (${kinds.map(() => "?").join(", ")})`];
     const args: string[] = [...kinds];
@@ -750,6 +750,10 @@ export class Store {
       where.push("json_extract(detail_json, '$.callId') = ?");
       args.push(filter.callId);
     }
+    if (filter.since) {
+      where.push("at >= ?");
+      args.push(filter.since);
+    }
     const rows = this.db.prepare(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args, limit);
     return rows.map((row) => ({
       id: Number(row.id),
@@ -758,6 +762,10 @@ export class Store {
       agentId: row.agent_id == null ? null : String(row.agent_id),
       detail: parse(row.detail_json),
     }));
+  }
+
+  pruneEvents(kind: string, before: string): number {
+    return Number(this.db.prepare("DELETE FROM events WHERE kind = ? AND at < ?").run(kind, before).changes);
   }
 
   registerDevice(input: DeviceInput): DeviceRow {

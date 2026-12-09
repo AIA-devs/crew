@@ -16,7 +16,8 @@ final class MacZoomAnchor: UIView {
     var zoom: CGFloat = 1 {
         didSet {
             if zoom != oldValue {
-                apply()
+                AppHealth.shared.crumb("zoom \(InterfaceZoom.level(Double(zoom)))")
+                apply("zoom")
             }
         }
     }
@@ -35,12 +36,12 @@ final class MacZoomAnchor: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        apply()
+        apply("layout")
     }
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        apply()
+        apply("safe-area")
     }
 
     override func didMoveToWindow() {
@@ -48,13 +49,14 @@ final class MacZoomAnchor: UIView {
         NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
         guard let scene = window?.windowScene else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated), name: UIScene.didActivateNotification, object: scene)
+        MacWindowDiag.shared.attach(self)
         #if DEBUG
         resetRootForTest()
         #endif
     }
 
     @objc private func sceneActivated() {
-        apply()
+        apply("activated")
     }
 
     private var baked: UIEdgeInsets? = nil
@@ -90,10 +92,11 @@ final class MacZoomAnchor: UIView {
     private func hostChanged() {
         guard !applying, !recheck else { return }
         recheck = true
+        MacWindowDiag.shared.rootMoved()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.recheck = false
-            self.apply()
+            self.apply("root-fixed")
         }
     }
 
@@ -109,7 +112,7 @@ final class MacZoomAnchor: UIView {
     }
     #endif
 
-    func apply() {
+    func apply(_ reason: String = "layout") {
         guard let window, let controller = window.rootViewController, let host = controller.view, host !== self else { return }
         let size: CGSize = window.bounds.size
         guard size.width > 0, size.height > 0, zoom > 0 else { return }
@@ -139,6 +142,7 @@ final class MacZoomAnchor: UIView {
         if MacWindowMetrics.shared.size != size {
             MacWindowMetrics.shared.size = size
         }
+        MacWindowDiag.shared.applied(reason)
     }
 }
 

@@ -190,6 +190,51 @@ export function parseAt(input: string, now: Date, timeZone: string): Parsed<Date
   return { ok: true, value: at };
 }
 
+const WHEN_HELP = 'use "90s", "30m", "2h" or "3d" (that long ago), "14:05" or "14:05:30" (today, or yesterday while that time is still ahead), "2026-12-04 14:05[:30]" or "2026-12-04T14:05[:30]" (all in your time zone), or ISO with Z or an offset ("2026-12-04T10:05:00Z")';
+
+const AGO_UNITS: Record<string, number> = { s: 1000, m: MINUTE, h: HOUR, d: DAY };
+
+function wallClock(hh: string, mm: string, ss: string | undefined): { hh: number; mm: number; ss: number } | null {
+  const time = { hh: Number(hh), mm: Number(mm), ss: Number(ss ?? 0) };
+  return time.hh < 24 && time.mm < 60 && time.ss < 60 ? time : null;
+}
+
+function zonedSeconds(y: number, m: number, d: number, time: { hh: number; mm: number; ss: number }, timeZone: string): Date {
+  return new Date(zoned(y, m, d, time.hh, time.mm, timeZone).getTime() + time.ss * 1000);
+}
+
+export function parseWhen(input: string, now: Date, timeZone: string): Parsed<Date> {
+  const text = input.trim().toLowerCase();
+  const fail: Parsed<Date> = { ok: false, error: `cannot read "${input}": ${WHEN_HELP}` };
+  const ago = /^(\d+)([smhd])$/.exec(text);
+  if (ago) {
+    const value = new Date(now.getTime() - Number(ago[1]) * AGO_UNITS[ago[2]!]!);
+    return Number.isNaN(value.getTime()) ? fail : { ok: true, value };
+  }
+  if (/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}(:\d{2}(\.\d+)?)?(z|[+-]\d{2}:?\d{2})$/.test(text)) {
+    const ms = Date.parse(text.toUpperCase());
+    return Number.isNaN(ms) ? fail : { ok: true, value: new Date(ms) };
+  }
+  const dated = /^(\d{4})-(\d{2})-(\d{2})[ t](\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (dated) {
+    const time = wallClock(dated[4]!, dated[5]!, dated[6]);
+    const y = Number(dated[1]);
+    const m = Number(dated[2]);
+    const d = Number(dated[3]);
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (!time || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return fail;
+    return { ok: true, value: zonedSeconds(y, m, d, time, timeZone) };
+  }
+  const bare = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  const time = bare ? wallClock(bare[1]!, bare[2]!, bare[3]) : null;
+  if (!time) return fail;
+  const today = localParts(now, timeZone);
+  const candidate = zonedSeconds(today.y, today.m, today.d, time, timeZone);
+  if (candidate.getTime() <= now.getTime()) return { ok: true, value: candidate };
+  const day = shiftDay(today.y, today.m, today.d, -1);
+  return { ok: true, value: zonedSeconds(day.y, day.m, day.d, time, timeZone) };
+}
+
 const EVERY_HELP = 'use "mon 10:00", "mon,thu 09:30", "mon-fri 09:00", "daily 09:00", "weekdays 09:00", "weekends 10:00" (in your time zone) or an interval such as "2h", "30m", "1d"';
 
 export function parseEvery(input: string): Parsed<Rule> {

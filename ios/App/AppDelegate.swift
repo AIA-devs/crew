@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     #endif
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        AppHealth.shared.start(connection: model.connection)
         push.install()
         #if !targetEnvironment(macCatalyst)
         cards.install()

@@ -14,6 +14,18 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- The iPhone app reports to Crew when it hangs, crashes or is killed while in front, so a problem can be traced from its log afterwards. Also on the Mac.
+
+### Mac
+
+- The Mac app also logs the window's size, position, screen and zoom at launch and whenever they change, so a window that opens at the wrong size can be traced afterwards.
+
+### Server and agents
+
+- `crew app-log --since 17:50` shows what the Mac and iPhone apps reported about their window, hangs, memory and crashes for a time window; kept 30 days.
+
 ## 0.1.0 (42) - 2026-12-06
 
 ### iPhone

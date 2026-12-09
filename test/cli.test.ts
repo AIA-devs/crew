@@ -44,7 +44,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]", "crew app-log [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -147,6 +147,81 @@ describe("crew CLI", () => {
       }
       const tooMany = await crew(["diag", "501"], { env: ownEnv });
       assert.deepEqual([tooMany.code, tooMany.stderr], [1, "crew: N must be a whole number from 1 to 500\n"]);
+    } finally {
+      await own.cleanup();
+    }
+  });
+
+  test("crew app-log prints the Mac and iPhone app diagnostics by the app's own time in Tbilisi time, stacks indented, late arrivals noted, for a time window", async () => {
+    const clock = new Clock("2026-12-01T23:54:00.000Z");
+    const own = makeApp({ env: { CREW_TZ: "Asia/Tbilisi" }, clock });
+    try {
+      const port = await own.listen();
+      const ownEnv = { CREW_HOME: own.fx.home, CREW_PORT: String(port) };
+      const empty = await crew(["app-log"], { env: ownEnv });
+      assert.deepEqual([empty.code, empty.stdout, empty.stderr], [0, "no app diagnostics\n", ""]);
+      const log = (app: string, build: string, launch: string, seq: number, clientAt: string, event: string, detail: string) => {
+        own.store.addEvent("app-diag", null, { app, build, launch, seq, clientAt, event, detail });
+        clock.advance(1_000);
+      };
+      log("mac", "0.1.0 (43)", "aaaa1111", 0, "2026-12-01T23:53:59.120Z", "launch", "cold start 1.8 s");
+      log("iphone", "0.1.0 (42)", "bbbb2222", 4, "2026-12-01T19:30:00.250Z", "hang", "main thread blocked 2.4 s\n0  Crew     0x1000 ChatView.body\n1  SwiftUI  0x2000 render\n");
+      log("mac", "0.1.0 (43)", "aaaa1111", 1, "2026-12-01T23:48:00.005Z", "win", "1280x800 → 1680x1050");
+      log("iphone", "0.1.0 (42)", "bbbb2222", 3, "2026-12-01T19:30:00.250Z", "hang-sample", "");
+      const all = await crew(["app-log"], { env: ownEnv });
+      assert.equal(all.code, 0, all.stderr);
+      const D = "Tue 2026-12-01 23:30:00.250 · iphone 0.1.0 (42) · bbbb2222 · hang-sample · arrived Wed 2026-12-02 03:54:03";
+      const B = ["Tue 2026-12-01 23:30:00.250 · iphone 0.1.0 (42) · bbbb2222 · hang: main thread blocked 2.4 s · arrived Wed 2026-12-02 03:54:01", "    0  Crew     0x1000 ChatView.body", "    1  SwiftUI  0x2000 render"];
+      const C = "Wed 2026-12-02 03:48:00.005 · mac 0.1.0 (43) · aaaa1111 · win: 1280x800 → 1680x1050 · arrived 03:54:02";
+      const A = "Wed 2026-12-02 03:53:59.120 · mac 0.1.0 (43) · aaaa1111 · launch: cold start 1.8 s";
+      const out = (...lines: (string | string[])[]) => `${lines.flat().join("\n")}\n`;
+      assert.equal(all.stdout, out(D, B, C, A));
+      const cases: [string[], string][] = [
+        [["app-log", "2"], out("… 2 earlier events not shown (raise N or narrow --since)", C, A)],
+        [["app-log", "3"], out("… 1 earlier event not shown (raise N or narrow --since)", B, C, A)],
+        [["app-log", "--since", "30m"], out(C, A)],
+        [["app-log", "--since", "03:50"], out(A)],
+        [["app-log", "--since", "23:00", "--until", "23:59:59"], out(D, B)],
+        [["app-log", "--until", "2026-12-02 03:50"], out(D, B, C)],
+        [["app-log", "--since=2026-12-01T23:48:00Z"], out(C, A)],
+        [["app-log", "--since", "2026-12-02T03:48:00.006+04:00"], out(A)],
+        [["app-log", "--mac"], out(C, A)],
+        [["app-log", "1", "--iphone"], out("… 1 earlier event not shown (raise N or narrow --since)", B)],
+        [["app-log", "--launch", "bbbb2222"], out(D, B)],
+        [["app-log", "--since", "90s", "--mac", "--launch", "zzzz"], "no app diagnostics since Wed 2026-12-02 03:52:34 from mac of launch zzzz\n"],
+        [["app-log", "--until", "2026-12-01 12:00", "--iphone"], "no app diagnostics until Tue 2026-12-01 12:00:00 from iphone\n"],
+      ];
+      for (const [args, expected] of cases) {
+        const run = await crew(args, { env: ownEnv });
+        assert.deepEqual([run.code, run.stdout, run.stderr], [0, expected, ""], args.join(" "));
+      }
+      own.store.addEvent("app-diag", null, { app: "mac", build: "0.1.0 (43)", launch: "cccc3333", seq: 0, clientAt: new Date(clock.ms + 5 * 60_000).toISOString(), event: "launch", detail: "clock 5 min ahead" });
+      clock.advance(60_000);
+      const ahead = await crew(["app-log", "--since", "30s"], { env: ownEnv });
+      assert.equal(ahead.stdout, "Wed 2026-12-02 03:59:04.000 · mac 0.1.0 (43) · cccc3333 · launch: clock 5 min ahead\n", "a server time up to 10 minutes before --since still counts");
+      const response = await fetch(`http://127.0.0.1:${port}/api/app-log`, { method: "POST", headers: { authorization: `Bearer ${own.token}` }, body: JSON.stringify({ limit: 1, app: "mac", launch: "aaaa1111" }) });
+      assert.deepEqual(((await response.json()) as { events: unknown }).events, [{ at: "2026-12-01T23:54:00.000Z", clientAt: "2026-12-01T23:53:59.120Z", app: "mac", build: "0.1.0 (43)", launch: "aaaa1111", seq: 0, event: "launch", detail: "cold start 1.8 s" }]);
+      const noToken = await fetch(`http://127.0.0.1:${port}/api/app-log`, { method: "POST", body: "{}" });
+      assert.equal(noToken.status, 401);
+      const help = 'use "90s", "30m", "2h" or "3d" (that long ago), "14:05" or "14:05:30" (today, or yesterday while that time is still ahead), "2026-12-04 14:05[:30]" or "2026-12-04T14:05[:30]" (all in your time zone), or ISO with Z or an offset ("2026-12-04T10:05:00Z")';
+      const errors: [string[], string][] = [
+        [["app-log", "--since", "yesterday"], `crew: --since: cannot read "yesterday": ${help}\n`],
+        [["app-log", "--until", "25:00"], `crew: --until: cannot read "25:00": ${help}\n`],
+        [["app-log", "--since", "10m", "--until", "1h"], "crew: --since is after --until\n"],
+        [["app-log", "5001"], "crew: N must be a whole number from 1 to 5000\n"],
+      ];
+      for (const args of [["app-log", "zero"], ["app-log", "1", "2"], ["app-log", "--mac", "--iphone"], ["app-log", "--mac=yes"], ["app-log", "--call", "c1"]]) {
+        errors.push([args, "crew: usage: crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]\n"]);
+      }
+      for (const [args, expected] of errors) {
+        const bad = await crew(args, { env: ownEnv });
+        assert.deepEqual([bad.code, bad.stderr], [1, expected], args.join(" "));
+      }
+      const diag = await crew(["diag"], { env: ownEnv });
+      assert.equal(diag.stdout, "no diagnostic events yet\n");
+      const pushLog = await crew(["push-log"], { env: ownEnv });
+      assert.equal(pushLog.code, 0, pushLog.stderr);
+      assert.equal(pushLog.stdout.includes("aaaa1111"), false);
     } finally {
       await own.cleanup();
     }

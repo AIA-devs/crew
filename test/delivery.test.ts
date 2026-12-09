@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, test } from "node:test";
 import { renderChatLine, tickOf } from "../server/agents.ts";
-import { CallSockets, Liveness, movedFrame } from "../server/delivery.ts";
+import { CallSockets, Liveness, movedFrame, RecentKeys } from "../server/delivery.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { AUDIO_MAX_BYTES } from "../server/files.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
@@ -23,6 +23,14 @@ describe("Liveness and call sockets", () => {
     assert.equal(live.size, 1, "a dropped socket is not revived by touch");
     now = 200_000;
     assert.deepEqual(live.sweep(), { ping: [], drop: ["a"] });
+  });
+
+  test("recent keys remember the last ones up to their bound and forget the oldest first", () => {
+    const keys = new RecentKeys(3);
+    for (const key of ["a1b2c3d4:0", "a1b2c3d4:1", "a1b2c3d4:2"]) keys.add(key);
+    assert.deepEqual(["a1b2c3d4:0", "a1b2c3d4:1", "a1b2c3d4:2", "e5f6a7b8:0"].map((key) => keys.has(key)), [true, true, true, false]);
+    keys.add("e5f6a7b8:0");
+    assert.deepEqual(["a1b2c3d4:0", "a1b2c3d4:1", "a1b2c3d4:2", "e5f6a7b8:0"].map((key) => keys.has(key)), [false, true, true, true]);
   });
 
   test("binding a call to another socket returns the previous one for call.moved", () => {

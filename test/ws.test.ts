@@ -360,6 +360,129 @@ describe("WebSocket protocol", () => {
     assert.equal((latest!.detail as { detail: string }).detail.length, 4000);
   });
 
+  type AppDiagDetail = { app: string; build: string; launch: string; seq: number; clientAt: string; event: string; detail: string };
+
+  function appDiags(): AppDiagDetail[] {
+    return app.store
+      .events("app-diag", 10_000)
+      .reverse()
+      .map((event) => event.detail as AppDiagDetail);
+  }
+
+  async function settle(socket: Client): Promise<void> {
+    const before = socket.frames.filter((f) => f.t === "memory").length;
+    socket.send({ t: "memory.get", agentId: "nobody" });
+    await waitFor(() => socket.frames.filter((f) => f.t === "memory").length > before);
+  }
+
+  const appFrame = (seq: number, extra: object = {}) => ({ t: "app.diag", app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq, event: "hang-sample", detail: `sample ${seq}`, ...extra });
+
+  test("app diagnostics from the Mac and iPhone apps are logged as app-diag with the app's own time, trimmed; a bad app or an empty event is ignored", async () => {
+    const { client } = await connect();
+    const now = app.clock.ms;
+    const day = 24 * 60 * 60 * 1000;
+    client.send({ t: "app.diag", app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 0, at: now - 3_600_000, event: "  hang  ", detail: "main thread blocked 2.4 s\n0 Crew main\n1 SwiftUI body" });
+    client.send({ t: "app.diag", app: "watch", build: "1", launch: "a1b2c3d4", seq: 1, at: now, event: "hang", detail: "" });
+    client.send({ t: "app.diag", build: "1", launch: "a1b2c3d4", seq: 2, at: now, event: "hang", detail: "" });
+    client.send({ t: "app.diag", app: "iphone", build: "1", launch: "a1b2c3d4", seq: 3, at: now, event: "   ", detail: "x" });
+    client.send({ t: "app.diag", app: "iphone", build: "b".repeat(60), launch: "c".repeat(30), seq: -4, at: now - 41 * day, event: "e".repeat(60), detail: "d".repeat(9000) });
+    client.send({ t: "app.diag", app: "iphone", build: "0.1.0 (42)", launch: "e5f6a7b8", seq: 2.5, at: now + 2 * day, event: "memory", detail: "" });
+    client.send({ t: "app.diag", app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 7, at: now - 39 * day, event: "previous-run", detail: "ended cleanly" });
+    client.send({ t: "app.diag", app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 8, at: "soon", event: "win", detail: "1280x800" });
+    await settle(client);
+    assert.deepEqual(appDiags(), [
+      { app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 0, clientAt: new Date(now - 3_600_000).toISOString(), event: "hang", detail: "main thread blocked 2.4 s\n0 Crew main\n1 SwiftUI body" },
+      { app: "iphone", build: "b".repeat(40), launch: "c".repeat(16), seq: 0, clientAt: new Date(now).toISOString(), event: "e".repeat(40), detail: "d".repeat(8000) },
+      { app: "iphone", build: "0.1.0 (42)", launch: "e5f6a7b8", seq: 0, clientAt: new Date(now).toISOString(), event: "memory", detail: "" },
+      { app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 7, clientAt: new Date(now - 39 * day).toISOString(), event: "previous-run", detail: "ended cleanly" },
+      { app: "mac", build: "0.1.0 (43)", launch: "a1b2c3d4", seq: 8, clientAt: new Date(now).toISOString(), event: "win", detail: "1280x800" },
+    ]);
+    assert.ok(app.store.events("app-diag").every((event) => event.agentId === null));
+    assert.deepEqual(app.store.events("client-diag"), []);
+  });
+
+  test("an app diagnostic is logged once per launch and seq, across sockets and reconnects", async () => {
+    const { client } = await connect();
+    const other = new Client(Number(new URL(client.socket.url).port));
+    await other.open();
+    try {
+      client.send(appFrame(0, { detail: "queued" }));
+      client.send(appFrame(0, { detail: "again" }));
+      await settle(client);
+      other.send(appFrame(0, { detail: "resent after a reconnect" }));
+      other.send(appFrame(1, { detail: "queued" }));
+      other.send(appFrame(0, { launch: "e5f6a7b8", detail: "another launch" }));
+      await settle(other);
+      assert.deepEqual(
+        appDiags().map((d) => `${d.launch}:${d.seq} ${d.detail}`),
+        ["a1b2c3d4:0 queued", "a1b2c3d4:1 queued", "e5f6a7b8:0 another launch"],
+      );
+    } finally {
+      other.close();
+    }
+  });
+
+  test("one socket may send 600 app diagnostics per 10 minutes: the first one over logs one dropped event, the rest of the window is dropped", async () => {
+    const { client } = await connect();
+    const other = new Client(Number(new URL(client.socket.url).port));
+    await other.open();
+    try {
+      for (let seq = 0; seq < 610; seq += 1) client.send(appFrame(seq));
+      await settle(client);
+      other.send(appFrame(0, { app: "iphone", launch: "e5f6a7b8", detail: "own limit" }));
+      await settle(other);
+      const logged = appDiags();
+      assert.equal(logged.length, 602);
+      assert.deepEqual(logged.slice(0, 600).map((d) => d.seq), Array.from({ length: 600 }, (_, seq) => seq));
+      assert.deepEqual(logged[600], {
+        app: "mac",
+        build: "0.1.0 (43)",
+        launch: "a1b2c3d4",
+        seq: -1,
+        clientAt: new Date(app.clock.ms).toISOString(),
+        event: "dropped",
+        detail: "more than 600 app diagnostics in 10 minutes from this app; the rest of this window is dropped",
+      });
+      assert.equal(logged[601]!.detail, "own limit");
+      app.clock.advance(10 * 60_000 - 1);
+      client.send(appFrame(610));
+      await settle(client);
+      assert.equal(appDiags().length, 602);
+      app.clock.advance(1);
+      client.send(appFrame(605));
+      client.send(appFrame(0));
+      await settle(client);
+      assert.deepEqual(appDiags().slice(602).map((d) => `${d.seq} ${d.event}`), ["605 hang-sample"]);
+    } finally {
+      other.close();
+    }
+  });
+
+  test("app diagnostics older than 30 days are pruned when new ones come in, at most once an hour; other events stay", async () => {
+    const { client } = await connect();
+    const start = app.clock.ms;
+    const day = 24 * 60 * 60 * 1000;
+    app.store.addEvent("app-diag", null, { event: "old" });
+    app.store.addEvent("client-diag", null, { event: "old" });
+    app.clock.set(new Date(start + day).toISOString());
+    app.store.addEvent("app-diag", null, { event: "recent" });
+    app.clock.set(new Date(start + 30 * day + 1).toISOString());
+    client.send(appFrame(0));
+    await settle(client);
+    assert.deepEqual(appDiags().map((d) => d.event), ["recent", "hang-sample"]);
+    assert.equal(app.store.events("client-diag").length, 1);
+    app.clock.set(new Date(start).toISOString());
+    app.store.addEvent("app-diag", null, { event: "late old" });
+    app.clock.set(new Date(start + 30 * day + 1 + 60 * 60_000 - 1).toISOString());
+    client.send(appFrame(1));
+    await settle(client);
+    assert.deepEqual(appDiags().map((d) => d.event), ["recent", "hang-sample", "late old", "hang-sample"]);
+    app.clock.advance(1);
+    client.send(appFrame(2));
+    await settle(client);
+    assert.deepEqual(appDiags().map((d) => d.event), ["recent", "hang-sample", "hang-sample", "hang-sample"]);
+  });
+
   test("call frames are routed to the CallManager; audio goes as JSON then binary", async () => {
     const { client } = await connect();
     client.send({ t: "call.start", agentId: "alpha" });

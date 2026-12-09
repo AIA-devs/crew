@@ -16,6 +16,7 @@ import type { Supervisor } from "./supervisor.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import type { T3 } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
+import { parseWhen } from "./when.ts";
 
 export type ApiDeps = {
   token: () => string;
@@ -27,6 +28,7 @@ export type ApiDeps = {
   supervisor: Supervisor;
   watchdog: Watchdog;
   clock: () => Date;
+  timezone: string;
   fake: FakeT3 | null;
   push: Push;
   clients(): ClientState[];
@@ -48,6 +50,13 @@ const DIAG_KINDS = ["call-diag", "client-diag", "call-turn"];
 const DIAG_DEFAULT = 40;
 const DIAG_MAX = 500;
 const DIAG_DETAIL = 300;
+const APP_LOG_DEFAULT = 200;
+const APP_LOG_MAX = 5000;
+const APP_LOG_SCAN = 20000;
+const APP_LOG_EARLY_MS = 10 * 60 * 1000;
+const APP_LOG_LATE_MS = 60 * 1000;
+
+type AppLogEvent = { at: string; clientAt: string; app: string; build: string; launch: string; seq: number; event: string; detail: string };
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -644,6 +653,61 @@ export class Api {
       return {
         text: events.length > 0 ? events.map((event) => this.diagLine(event)).join("\n") : `no diagnostic events${scope ? ` for ${scope}` : " yet"}`,
         events: events.map((event) => ({ at: event.at, kind: event.kind, agentId: event.agentId, detail: event.detail })),
+      };
+    });
+  }
+
+  private when(name: string, value: unknown): Date | null {
+    if (value === undefined || value === null) return null;
+    const parsed = parseWhen(str(value), this.deps.clock(), this.deps.timezone);
+    if (!parsed.ok) throw new UserError(`--${name}: ${parsed.error}`);
+    return parsed.value;
+  }
+
+  private appLogEvent(event: EventRow): AppLogEvent {
+    const detail = (event.detail && typeof event.detail === "object" ? event.detail : {}) as Record<string, unknown>;
+    const clientAt = Number.isNaN(Date.parse(str(detail.clientAt))) ? event.at : str(detail.clientAt);
+    return { at: event.at, clientAt, app: str(detail.app), build: str(detail.build), launch: str(detail.launch), seq: typeof detail.seq === "number" ? detail.seq : 0, event: str(detail.event), detail: str(detail.detail) };
+  }
+
+  private appLogLines(event: AppLogEvent): string[] {
+    const sent = new Date(event.clientAt);
+    const stamp = this.deps.agents.stamp(sent, true);
+    const [first = "", ...rest] = event.detail.replace(/\s+$/, "").split(/\r?\n/);
+    let arrived = "";
+    if (Date.parse(event.at) - sent.getTime() > APP_LOG_LATE_MS) {
+      const got = this.deps.agents.stamp(new Date(event.at), true);
+      arrived = ` · arrived ${got.slice(0, -9) === stamp.slice(0, -9) ? got.slice(-8) : got}`;
+    }
+    const head = `${stamp}.${String(sent.getUTCMilliseconds()).padStart(3, "0")} · ${event.app}${event.build ? ` ${event.build}` : ""} · ${event.launch || "-"} · ${event.event}${first ? `: ${first}` : ""}${arrived}`;
+    return [head, ...rest.map((line) => `    ${line}`)];
+  }
+
+  appLog(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, (body) => {
+      const limit = body.limit === undefined || body.limit === null ? APP_LOG_DEFAULT : Number(body.limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > APP_LOG_MAX) throw new UserError(`N must be a whole number from 1 to ${APP_LOG_MAX}`);
+      const since = this.when("since", body.since);
+      const until = this.when("until", body.until);
+      if (since && until && since.getTime() > until.getTime()) throw new UserError("--since is after --until");
+      const app = str(body.app).trim() || null;
+      if (app !== null && app !== "mac" && app !== "iphone") throw new UserError("app must be mac or iphone");
+      const launch = str(body.launch).trim() || null;
+      const rows = this.deps.store.eventsOfKinds(["app-diag"], APP_LOG_SCAN, { since: since ? new Date(since.getTime() - APP_LOG_EARLY_MS).toISOString() : null }).reverse();
+      const matched = rows
+        .map((row) => this.appLogEvent(row))
+        .filter((event) => {
+          const at = Date.parse(event.clientAt);
+          return (!since || at >= since.getTime()) && (!until || at <= until.getTime()) && (!app || event.app === app) && (!launch || event.launch === launch);
+        })
+        .sort((a, b) => Date.parse(a.clientAt) - Date.parse(b.clientAt) || a.seq - b.seq);
+      const events = matched.slice(-limit);
+      const hidden = matched.length - events.length;
+      const scope = [since ? ` since ${this.deps.agents.stamp(since, true)}` : "", until ? ` until ${this.deps.agents.stamp(until, true)}` : "", app ? ` from ${app}` : "", launch ? ` of launch ${launch}` : ""].join("");
+      const lines = [...(hidden > 0 ? [`… ${hidden} earlier event${hidden === 1 ? "" : "s"} not shown (raise N or narrow --since)`] : []), ...events.flatMap((event) => this.appLogLines(event))];
+      return {
+        text: events.length > 0 ? lines.join("\n") : `no app diagnostics${scope}`,
+        events,
       };
     });
   }

@@ -619,6 +619,7 @@ zoom() {
 reply_failed=""
 screen_failed=""
 jump_failed=""
+health_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -631,6 +632,9 @@ verdict() {
       ;;
     jump-*)
       [[ "$2" == FAIL* ]] && jump_failed+=" $1"
+      ;;
+    health-*)
+      [[ "$2" == FAIL* ]] && health_failed+=" $1"
       ;;
   esac
   return 0
@@ -713,6 +717,135 @@ screen_fit() {
   defaults delete "$prefs" "NSWindow Frame MainSceneWindow" > /dev/null 2>&1 || true
   note "display after the screen step: $(run_tool display 1920 1200 | tail -1)"
   sleep 3
+}
+
+app_log() {
+  limit 30 node --no-warnings "$here/../../cli/crew.ts" app-log "${2:-400}" --mac --since "$1" 2>&1
+}
+
+event_block() {
+  awk -v pattern="$1" '
+    /^[A-Z][a-z][a-z] [0-9]/ { inside = index($0, pattern) > 0 }
+    inside { print }
+  '
+}
+
+health_check() {
+  local name="$1" text="$2" pattern="$3"
+  if grep -qE -- "$pattern" <<< "$text"; then
+    verdict "$name" pass
+  else
+    verdict "$name" "FAIL (no line matching: $pattern)"
+  fi
+}
+
+wait_gone() {
+  for _ in $(seq 1 "${1:-80}"); do
+    [ -z "$(app_pid)" ] && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+quit_clean() {
+  note "quit: $(limit 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)"
+  wait_gone 60 || quit_app
+}
+
+health_launch() {
+  local tag="$1" settle="$2"
+  shift 2
+  launch "$tag" "$@" || return 1
+  wait_connected || note "no client connected ($tag)"
+  sleep "$settle"
+}
+
+health() {
+  local mode="$1" begin since log block
+  look "$mode"
+  defaults write com.apple.CrashReporter DialogType none
+  quit_app
+  begin="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  health_launch "$mode-health-clean" 6
+  quit_clean
+  health_launch "$mode-health-after-quit" 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-clean.txt"
+  health_check "health-launch-logged" "$log" " · launch: Crew [0-9.]+ \\([0-9]+\\) mac · "
+  health_check "health-win-fits-at-launch" "$log" "win: launch · fits · zoom "
+  health_check "health-win-settled-fits" "$log" "win: settled · fits · "
+  health_check "health-previous-quit" "$log" "previous run: quit normally after running "
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  quit_clean
+  health_launch "$mode-health-hang" 12 --args -crewDiagHang 3
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-hang.txt"
+  block="$(event_block "hang: main thread blocked" <<< "$log")"
+  health_check "health-hang-logged" "$block" "hang: main thread blocked for [0-9]+\\.[0-9] s · main thread running"
+  health_check "health-hang-stack-names-function" "$block" "crewDiagTestSpin"
+  health_check "health-hang-end-logged" "$log" "hang-end: main thread answered after [234]\\.[0-9] s"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  quit_clean
+  health_launch "$mode-health-hung-kill" 12 --args -crewDiagHang 60
+  shot "44-health-hung-$mode"
+  note "kill -9 while hung: $(app_pid)"
+  pkill -9 -x "$process" || true
+  wait_gone 40
+  health_launch "$mode-health-after-hung" 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-hung-kill.txt"
+  health_check "health-hang-sample-logged" "$log" "hang-sample: still blocked after [56]\\.[0-9] s"
+  block="$(event_block "previous-run: ended while the main thread was hung" <<< "$log")"
+  health_check "health-previous-hung" "$block" "previous-run: ended while the main thread was hung for at least [0-9]+(\\.[0-9])? s \\(force quit or killed\\)"
+  health_check "health-previous-hung-stack" "$block" "crewDiagTestSpin"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  quit_clean
+  health_launch "$mode-health-crash" 2 --args -crewDiagCrash YES
+  wait_gone 80 || note "the app did not crash within 20 s"
+  health_launch "$mode-health-after-crash" 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-crash.txt"
+  block="$(event_block "previous-run: crashed" <<< "$log")"
+  health_check "health-previous-crash" "$block" "previous-run: crashed: SIGTRAP "
+  health_check "health-previous-crash-ran" "$block" "after running [1-9][0-9]*(\\.[0-9])? s, while active"
+  health_check "health-previous-crash-stack" "$block" "crewDiagTestCrash"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  quit_clean
+  health_launch "$mode-health-exception" 2 --args -crewDiagException YES
+  wait_gone 80 || note "the app did not stop on the exception within 20 s"
+  health_launch "$mode-health-after-exception" 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-exception.txt"
+  block="$(event_block "previous-run: crashed" <<< "$log")"
+  health_check "health-previous-exception" "$block" "previous-run: crashed: SIGABRT "
+  health_check "health-previous-exception-text" "$block" "exception: NSInvalidArgumentException: crew diag test exception"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  note "kill -9 while idle: $(app_pid)"
+  pkill -9 -x "$process" || true
+  wait_gone 40
+  health_launch "$mode-health-after-kill" 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-kill.txt"
+  health_check "health-previous-vanished" "$log" "previous-run: ended without quitting while [a-z]+ \\(force quit"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  quit_clean
+  health_launch "$mode-health-root-reset" 7 --args -crewResetRootAfter 2
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-health-root-reset.txt"
+  health_check "health-root-moved-logged" "$log" "win: root-moved[^·]* · MISMATCH · "
+  health_check "health-root-fixed-logged" "$(sed -n '/win: root-moved/,$p' <<< "$log")" "win: [a-z-]+ · fits · "
+  quit_clean
+
+  app_log "$begin" 2000 > "$out/app-log-health.txt"
+  note "app-log lines for the health step: $(wc -l < "$out/app-log-health.txt")"
 }
 
 seen() { [[ "$(run_tool frame "$(app_pid)" "$1")" != "not found"* ]]; }
@@ -1753,6 +1886,9 @@ note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 if want screen; then
   screen_fit dark
 fi
+if want health; then
+  health dark
+fi
 if want zoom; then
   zoom dark 33-wide 1470 920
   zoom light 34-default "$width" "$height"
@@ -1840,6 +1976,9 @@ fi
 if [ -n "$jump_failed" ]; then
   note "jump-down checks failed:$jump_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ]; then
+if [ -n "$health_failed" ]; then
+  note "health checks failed:$health_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ]; then
   exit 1
 fi
