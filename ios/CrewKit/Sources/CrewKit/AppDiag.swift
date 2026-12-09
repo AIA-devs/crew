@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public struct AppDiagEvent: Codable, Hashable, Sendable {
     public var app: String
