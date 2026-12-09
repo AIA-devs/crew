@@ -335,7 +335,7 @@ public enum MetricStack {
     }
 }
 
-public struct WindowGeometry: Equatable, Sendable {
+public struct WindowGeometry: Sendable {
     public static let catalystScale: Double = 0.77
 
     public var zoom: Double
