@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (46) - 2026-12-09
+## 0.1.0 (47) - 2026-12-09
 
 ### Web and iPhone
 
@@ -22,7 +22,7 @@ How to keep it:
 
 ### Mac
 
-- The Mac app also logs the window's size, position, screen and zoom at launch and whenever they change, so a window that opens at the wrong size can be traced afterwards. TestFlight shows it as Mac build 0.1.0 (47).
+- The Mac app also logs the window's size, position, screen and zoom at launch and whenever they change, so a window that opens at the wrong size can be traced afterwards. TestFlight shows it as Mac build 0.1.0 (46).
 
 ### Server and agents
 
