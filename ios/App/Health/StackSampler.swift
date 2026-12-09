@@ -97,7 +97,22 @@ enum StackSampler {
         return unsafeBitCast(symbol, to: Demangler.self)
     }()
 
+    private typealias CxxDemangler = @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<Int>?, UnsafeMutablePointer<Int32>?) -> UnsafeMutablePointer<CChar>?
+
+    private static let cxxDemangler: CxxDemangler? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__cxa_demangle") else { return nil }
+        return unsafeBitCast(symbol, to: CxxDemangler.self)
+    }()
+
     static func demangle(_ name: String) -> String {
+        if name.hasPrefix("_Z"), let cxxDemangler {
+            return name.withCString { (pointer: UnsafePointer<CChar>) -> String in
+                var status: Int32 = 0
+                guard let result = cxxDemangler(pointer, nil, nil, &status), status == 0 else { return name }
+                defer { free(result) }
+                return String(cString: result)
+            }
+        }
         guard name.hasPrefix("$s") || name.hasPrefix("_$s") || name.hasPrefix("$S"), let demangler else { return name }
         return name.withCString { (pointer: UnsafePointer<CChar>) -> String in
             guard let result = demangler(pointer, strlen(pointer), nil, nil, 0) else { return name }

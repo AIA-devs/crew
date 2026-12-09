@@ -173,6 +173,10 @@ final class AppDiagTests: XCTestCase {
         let verdict = PreviousRun.judge(record(phase: "inactive"), crash: CrashMark(signal: 15, frames: []), exception: nil, platform: "mac", now: later, bootTime: nil)
         XCTAssertEqual(verdict.outcome, .terminated)
         XCTAssertEqual(verdict.summary, "terminated by SIGTERM after running 12m 34s, while inactive")
+        XCTAssertTrue(verdict.report)
+        let background = PreviousRun.judge(record(phase: "background"), crash: CrashMark(signal: 15, frames: []), exception: nil, platform: "iphone", now: later, bootTime: nil)
+        XCTAssertEqual(background.outcome, .terminated)
+        XCTAssertFalse(background.report)
     }
 
     func testDurationsReadLikeAPerson() {

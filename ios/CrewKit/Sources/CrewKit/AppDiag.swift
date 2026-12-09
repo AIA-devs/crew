@@ -300,7 +300,8 @@ public enum PreviousRun {
         if let crash {
             let name: String = CrashMark.name(crash.signal)
             if crash.signal == 15 {
-                return Verdict(outcome: .terminated, summary: "terminated by \(name) after running \(ran), while \(record.phase)", report: true, lines: context)
+                let quiet: Bool = platform != "mac" && record.phase == "background"
+                return Verdict(outcome: .terminated, summary: "terminated by \(name) after running \(ran), while \(record.phase)", report: !quiet, lines: context)
             }
             return Verdict(outcome: .crash, summary: "crashed: \(name) (\(CrashMark.meaning(crash.signal))) after running \(ran), while \(record.phase)", report: true, lines: context)
         }
