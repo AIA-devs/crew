@@ -9,10 +9,12 @@ import CrewKit
 final class CrewModel {
     static let urlKey = "crew.serverURL"
     static let deviceKey = "crew.deviceId"
+    static let environmentsKey = "crew.environments"
 
     private(set) var state: CrewState = CrewState()
     private(set) var outbox: [OutboxItem] = []
     private(set) var serverURL: URL?
+    private(set) var environments: [EnvironmentChoice] = []
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
@@ -31,6 +33,7 @@ final class CrewModel {
     @ObservationIgnored private var seenOutbox: SeenOutbox = SeenOutbox()
     @ObservationIgnored private var cachedState: CrewState?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var environmentsTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycle: SocketLifecycle = SocketLifecycle()
     @ObservationIgnored private var parkTask: Task<Void, Never>?
     @ObservationIgnored private var cardSweep: CardSweep = CardSweep()
@@ -50,6 +53,7 @@ final class CrewModel {
             UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
         }
         serverURL = url
+        environments = Environments.stored(UserDefaults.standard.data(forKey: CrewModel.environmentsKey))
         let connection = CrewConnection(url: url ?? ServerAddress.unset)
         self.connection = connection
         calls = CallController(connection: connection)
@@ -83,6 +87,7 @@ final class CrewModel {
         #endif
         let cached: CrewState? = cachedState
         let hasServer: Bool = serverURL != nil
+        refreshEnvironments()
         Task {
             if let cached {
                 await connection.restore(cached)
@@ -494,7 +499,32 @@ final class CrewModel {
                 await connection.start()
             }
         }
+        refreshEnvironments()
         return true
+    }
+
+    var currentEnvironment: EnvironmentChoice? {
+        Environments.current(environments, socket: serverURL)
+    }
+
+    func switchEnvironment(_ choice: EnvironmentChoice) {
+        guard choice.id != currentEnvironment?.id else { return }
+        _ = setServerURL(choice.socket.absoluteString)
+    }
+
+    func refreshEnvironments() {
+        environmentsTask?.cancel()
+        guard let serverURL, let endpoint = Environments.endpoint(socket: serverURL) else { return }
+        environmentsTask = Task { [weak self] in
+            var request = URLRequest(url: endpoint)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = 15
+            guard let result = try? await URLSession.shared.data(for: request), !Task.isCancelled else { return }
+            guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let choices = Environments.decode(result.0) else { return }
+            guard let self, self.serverURL == serverURL, choices != self.environments else { return }
+            self.environments = choices
+            UserDefaults.standard.set(Environments.store(choices), forKey: CrewModel.environmentsKey)
+        }
     }
 
     static func deviceRegistration() -> DeviceRegistration {

@@ -17,3 +17,9 @@ export function pcmToWav(pcm: Buffer, sampleRate: number): Buffer {
   header.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([header, pcm]);
 }
+
+export function wavMs(wav: Buffer): number {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF") return 0;
+  const byteRate = wav.readUInt32LE(28);
+  return byteRate > 0 ? ((wav.length - 44) * 1000) / byteRate : 0;
+}

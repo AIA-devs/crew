@@ -54,6 +54,7 @@ final class CallAudioEngine {
     private var tapFormat: AVAudioFormat?
     private var queue = PlaybackQueue()
     private var levels = PlaybackLevels()
+    private var report = PlaybackReport()
     private var outputDelay: TimeInterval = 0
     private var echo = EchoGuardState()
     private var buffers: [Int: AVAudioPCMBuffer] = [:]
@@ -101,11 +102,13 @@ final class CallAudioEngine {
     var summary: String {
         let input: String = tapFormat.map { AudioDiag.format($0) } ?? "-"
         let output: String = engine.map { AudioDiag.format($0.outputNode.outputFormat(forBus: 0)) } ?? "-"
-        return "rate=\(Int(inputRate)) vp=\(voiceProcessing) in=\(input) out=\(output) \(AudioDiag.session) \(AudioSession.routeDescription)"
+        let mix: String = engine.map { AudioDiag.format($0.mainMixerNode.outputFormat(forBus: 0)) } ?? "-"
+        return "rate=\(Int(inputRate)) vp=\(voiceProcessing) in=\(input) out=\(output) mix=\(mix) \(AudioDiag.session) \(AudioSession.routeDescription)"
     }
 
     func start() throws {
         reset()
+        report = PlaybackReport()
         active = true
         observeSession()
         let notes: [String]
@@ -153,7 +156,12 @@ final class CallAudioEngine {
 
     func duck(_ on: Bool) {
         queue.duck(on)
+        report.duck(on, now: now)
         applyGain()
+    }
+
+    func flushPlaybackReport() {
+        emit(report.tick(now: now))
     }
 
     func startRingback() {
@@ -249,6 +257,8 @@ final class CallAudioEngine {
 
     func play(_ data: Data, header: CallAudioHeader, greeting: Bool) {
         guard let token = queue.enqueue(seq: header.seq, greeting: greeting) else { return }
+        let arrivedAt: TimeInterval = now
+        emit(report.arrived(item: header.item, token: token, now: arrivedAt))
         signal()
         let buffer = AudioDecoding.buffer(data, mime: header.mime)
         if let buffer {
@@ -257,6 +267,7 @@ final class CallAudioEngine {
             onDiag?("decode-failed", "mime=\(header.mime) bytes=\(data.count)")
         }
         let duration: TimeInterval? = buffer.map { Double($0.frameLength) / $0.format.sampleRate }
+        report.decoded(token: token, duration: duration, decodeSeconds: now - arrivedAt)
         for start in queue.decoded(token: token, duration: duration, now: now) {
             schedule(start.token)
         }
@@ -264,6 +275,7 @@ final class CallAudioEngine {
     }
 
     func stopPlayback() {
+        emit(report.stopped(now: now))
         let hadSources = !queue.playingTokens.isEmpty
         queue.stopAll()
         buffers.removeAll()
@@ -289,6 +301,7 @@ final class CallAudioEngine {
     private func suspendPlayback() {
         let hadSources = !queue.playingTokens.isEmpty
         let resumes: [PlaybackQueue.Resume] = queue.rearm(now: (soundLostAt ?? now) - outputDelay)
+        report.suspended(Dictionary(resumes.map { ($0.from, $0.token) }, uniquingKeysWith: { first, _ in first }))
         var kept: [Int: AVAudioPCMBuffer] = [:]
         for resume in resumes {
             guard let buffer = buffers[resume.from] else { continue }
@@ -331,17 +344,20 @@ final class CallAudioEngine {
     private func schedule(_ token: Int) {
         if !deferred.isEmpty || !ready || ringing || queue.isHeld(now: now) {
             deferred.append(token)
+            report.deferred(token: token)
             waitForHold()
             return
         }
         guard let player, let buffer = buffers[token], let sink = finishedSink else {
             buffers[token] = nil
             queue.ended(token: token)
+            emit(report.ended(token: token, now: now, idle: !queue.busy))
             return
         }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack, completionHandler: AudioTaps.finished(sink, token: token))
         if !player.isPlaying, engine?.isRunning == true { player.play() }
         queue.scheduled(token: token, now: now)
+        report.scheduled(token: token, now: now)
         measure(buffer)
     }
 
@@ -452,7 +468,18 @@ final class CallAudioEngine {
         guard queue.playingTokens.contains(token) else { return }
         buffers[token] = nil
         queue.ended(token: token)
+        emit(report.ended(token: token, now: now, idle: !queue.busy))
         settle()
+    }
+
+    private func emit(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        let session = AVAudioSession.sharedInstance()
+        let mix: String = engine.map { AudioDiag.format($0.mainMixerNode.outputFormat(forBus: 0)) } ?? "-"
+        let context: String = "rate=\(String(format: "%.2f", speechRate)) vol=\(String(format: "%.2f", session.outputVolume)) gain=\(String(format: "%.2f", queue.gain)) mix=\(mix) vp=\(voiceProcessing) lat=\(Int((outputDelay * 1000).rounded()))ms"
+        for line in lines {
+            onDiag?("playback", "\(line) \(context)")
+        }
     }
 
     private func signal() {
