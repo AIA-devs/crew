@@ -5,12 +5,14 @@ public struct CallAudioHeader: Hashable, Sendable {
     public var seq: Int
     public var mime: String
     public var kind: String?
+    public var item: Int?
 
-    public init(callId: String, seq: Int, mime: String, kind: String? = nil) {
+    public init(callId: String, seq: Int, mime: String, kind: String? = nil, item: Int? = nil) {
         self.callId = callId
         self.seq = seq
         self.mime = mime
         self.kind = kind
+        self.item = item
     }
 }
 
@@ -88,7 +90,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters
     }
 
     init(from decoder: Decoder) throws {
@@ -142,7 +144,8 @@ private struct RawFrame: Decodable {
                 callId: callId,
                 seq: c.lenient(Int.self, .seq) ?? 0,
                 mime: c.lenient(String.self, .mime) ?? "audio/mpeg",
-                kind: c.lenient(String.self, .kind)
+                kind: c.lenient(String.self, .kind),
+                item: c.lenient(Int.self, .item)
             )
             return .callAudio(header)
         case "call.stopAudio":

@@ -14,7 +14,14 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Calls report how each piece of the agent's voice arrived and played (breaks, delays, lowered volume, the system volume), so choppy or quiet sound in a call can be traced afterwards. Also on the Mac.
+
 ### Server and agents
+
+- Calls log where the time of every spoken answer goes: when the agent's text came, how fast ElevenLabs answered each sentence, how sending kept up with playback, the network backlog and the server load; `crew diag --call <id>` shows it as `call-say` lines.
+- Fixed: in `crew diag`, an agent's answer that waited while Andrei kept talking and was then dropped showed as `silent`, as if the agent had said nothing; it now shows as `dropped`.
 
 - Agents now propose a fix to the agent that maintains Crew (`"maintainsCrew": true` in the agents file) when a Crew feature works badly, the same Crew problem keeps coming back or a Crew rule gets in their way; without such an agent they bring it to you.
 - Fixed: in a call the agent stopped after four sentences and said «Подробности в чате» instead of the rest, while the call screen showed the whole text. Now it says its whole answer, adds nothing, and the call screen shows exactly the words it says.

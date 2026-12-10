@@ -140,6 +140,7 @@ final class DecodingTests: XCTestCase {
     func testFramesFromTheProtocolText() {
         XCTAssertEqual(ServerFrame.decode(#"{"t":"call.phase","callId":"c1","phase":"thinking"}"#), .callPhase(callId: "c1", phase: .thinking))
         XCTAssertEqual(ServerFrame.decode(#"{"t":"call.audio","callId":"c1","seq":3,"mime":"audio/wav"}"#), .callAudio(CallAudioHeader(callId: "c1", seq: 3, mime: "audio/wav")))
+        XCTAssertEqual(ServerFrame.decode(#"{"t":"call.audio","callId":"c1","seq":4,"mime":"audio/wav","item":7}"#), .callAudio(CallAudioHeader(callId: "c1", seq: 4, mime: "audio/wav", item: 7)))
         XCTAssertEqual(ServerFrame.decode(#"{"t":"call.stopAudio","callId":"c1"}"#), .callStopAudio(callId: "c1"))
         XCTAssertEqual(ServerFrame.decode(#"{"t":"call.moved","callId":"c1"}"#), .callMoved(callId: "c1"))
         XCTAssertEqual(ServerFrame.decode(#"{"t":"banner","level":"error","text":"Down"}"#), .banner(level: .error, text: "Down"))

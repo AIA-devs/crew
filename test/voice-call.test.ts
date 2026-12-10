@@ -7,6 +7,7 @@ import { cachePath } from "../server/voice/cache.ts";
 import { setOwnerName } from "../server/protocol.ts";
 import { CallManager, estimateMs, type CallView, joinPieces, unfinished } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
+import { pcmToWav } from "../server/voice/wav.ts";
 
 type Entry =
   | { kind: "agent"; agentId: string; text: string; source: string; callId: string; steer: boolean }
@@ -14,7 +15,7 @@ type Entry =
   | { kind: "missed"; agentId: string; reason: string }
   | { kind: "broadcast"; msg: Record<string, unknown> }
   | { kind: "banner"; key: string; text: string | null }
-  | { kind: "audio"; callId: string; seq: number; mime: string; text: string }
+  | { kind: "audio"; callId: string; seq: number; mime: string; text: string; item: number }
   | { kind: "event"; event: string; agentId: string; detail: Record<string, unknown> };
 
 type Options = {
@@ -94,7 +95,7 @@ function scriptedVoice(options: { speakDelayMs?: number; failSpeak?: (text: stri
 type Stream = { text: string; voiceId: string | null; signal: AbortSignal | undefined; push(count?: number): void; end(): void; fail(error: Error): void };
 type StreamingVoice = ScriptedVoice & { streams: Stream[]; stream(text: string): Stream | undefined };
 
-function streamingVoice(options: { manual?: boolean } = {}): StreamingVoice {
+function streamingVoice(options: { manual?: boolean; chunkMs?: number } = {}): StreamingVoice {
   const base = scriptedVoice();
   const streams: Stream[] = [];
   return Object.assign(base, {
@@ -130,7 +131,7 @@ function streamingVoice(options: { manual?: boolean } = {}): StreamingVoice {
         const next = queue.shift()!;
         if (next === null) return;
         if (next instanceof Error) throw next;
-        yield { mime: "audio/wav", bytes: Buffer.from(next) };
+        yield { mime: "audio/wav", bytes: options.chunkMs ? pcmToWav(Buffer.alloc((24 * options.chunkMs) * 2), 24_000) : Buffer.from(next) };
       }
     },
   });
@@ -176,7 +177,7 @@ function harness(options: Options = {}) {
       if (options.failAudio) throw new Error("socket closed");
       assert.equal(header.t, "call.audio");
       assert.equal(header.callId, callId);
-      log.push({ kind: "audio", callId, seq: header.seq, mime: header.mime, text: bytes.toString("utf8").replace(/^AUDIO:/, "") });
+      log.push({ kind: "audio", callId, seq: header.seq, mime: header.mime, text: bytes.toString("utf8").replace(/^AUDIO:/, ""), item: header.item });
     },
     now: () => new Date((clock += 1000)),
     ringTimeoutMs: options.ringTimeoutMs ?? 60_000,
@@ -392,6 +393,21 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.agentReply(call.id, "Готова, отчёты смотрю.");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Готова, отчёты смотрю."]);
+  });
+
+  test("an early text held while he talks and then dropped logs its turn as dropped, not silent, with the run id of the send", async () => {
+    const h = harness({ runId: (text) => (text.includes("Что с рассылкой?") ? "run-1" : "run-2") });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что с рассылкой?"), "audio/wav");
+    h.manager.hearing(call.id);
+    h.manager.agentInterim(call.id, "Рассылка готова.", "run-1");
+    await h.manager.agentReply(call.id, "(silent)", { runId: "run-1", requestedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+    assert.deepEqual(h.events("call-turn"), [], "its text still waits for him to stop");
+    await h.manager.utterance(call.id, speech("И ещё, проверь отчёты"), "audio/wav");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.replies(), []);
+    assert.deepEqual(h.events("call-turn").map((entry) => [entry.detail.runId, entry.detail.outcome]), [["run-1", "dropped"]]);
+    assert.deepEqual(h.events("call-say"), [h.events("call-say")[0]], "only the greeting was spoken");
   });
 
   test("when he speaks while the agent thinks the screen says listening, and thinking again once his words are sent", async () => {
@@ -1072,7 +1088,8 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.settled(call.id);
     await pause(30);
     assert.deepEqual(h.replies(), ["Первое."]);
-    assert.deepEqual(h.log.slice(endIndex).filter((entry) => entry.kind !== "agent"), []);
+    const afterEnd = h.log.slice(endIndex).filter((entry) => entry.kind !== "agent");
+    assert.deepEqual(afterEnd.map((entry) => (entry.kind === "event" ? [entry.event, entry.detail.outcome] : entry.kind)), [["call-say", "cut"]], "only the log line of the reply the end cut");
     assert.equal(h.lastSave()!.status, "ended");
     assert.match(h.agent().at(-1)!.text, /^\[Andrei · call ended\]/);
   });
@@ -1514,6 +1531,56 @@ describe("CallManager: streamed speech", () => {
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Первое.#1"]);
     assert.ok(voice.streams[0]!.signal?.aborted);
+  });
+
+  test("every spoken item logs a call-say event: its item id in the audio header, when its text came, the TTS times of each sentence and how the sending kept up with playback", async () => {
+    const voice = streamingVoice({ manual: true, chunkMs: 200 });
+    const h = harness({ voice, speechRate: 1, runId: () => "run-1" });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что нового?"), "audio/wav");
+    await pause(40);
+    await h.manager.agentReply(call.id, "Один. Два.", { runId: "run-1", requestedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+    await waitFor(() => voice.streams.length === 2);
+    voice.stream("Один.")!.push();
+    await waitFor(() => h.replies().length === 1);
+    await pause(500);
+    voice.stream("Один.")!.push();
+    voice.stream("Один.")!.end();
+    voice.stream("Два.")!.push();
+    voice.stream("Два.")!.end();
+    await h.manager.settled(call.id);
+    assert.deepEqual([...new Set(h.audio().map((frame) => frame.item))], [1, 2], "the greeting is item 1, every chunk of the reply item 2");
+    const [greeting, reply] = h.events("call-say").map((entry) => entry.detail);
+    assert.deepEqual([greeting!.item, greeting!.source, greeting!.outcome, (greeting!.tts as { mime: string }[])[0]!.mime], [1, "greeting", "done", "audio/mpeg"]);
+    assert.equal(h.events("call-say")[1]!.agentId, "heartbit");
+    assert.deepEqual([reply!.callId, reply!.item, reply!.source, reply!.outcome, reply!.chars, reply!.sentences, reply!.held, reply!.rate], [call.id, 2, "reply", "done", 10, 2, false, 1]);
+    assert.ok((reply!.textMs as number) >= 30, `text came 40 ms after his words were sent: ${reply!.textMs}`);
+    assert.equal(reply!.audioMs, 600);
+    assert.equal(reply!.stalls, 1, "the second chunk came 0.3 s after the first had played out");
+    assert.ok((reply!.lateMs as number) >= 200, `late ${reply!.lateMs}`);
+    assert.ok((reply!.sendMs as number) >= 500);
+    assert.equal(typeof reply!.load, "number");
+    const tts = reply!.tts as { chars: number; firstMs: number; doneMs: number; audioMs: number; chunks: number; mime: string }[];
+    assert.deepEqual(tts.map((part) => [part.chars, part.chunks, part.audioMs, part.mime]), [
+      [5, 2, 400, "audio/wav"],
+      [4, 1, 200, "audio/wav"],
+    ]);
+    assert.ok(tts[0]!.doneMs >= 500 && tts[0]!.firstMs <= tts[0]!.doneMs);
+  });
+
+  test("a reply held while he talks logs how long it waited", async () => {
+    const voice = streamingVoice({ chunkMs: 100 });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Как дела?"), "audio/wav");
+    h.manager.hearing(call.id);
+    await h.manager.agentReply(call.id, "Всё хорошо.");
+    await pause(120);
+    await h.manager.utterance(call.id, speech("м"), "audio/wav");
+    await h.manager.settled(call.id);
+    const reply = h.events("call-say").at(-1)!.detail;
+    assert.deepEqual([reply.source, reply.held, reply.outcome], ["reply", true, "done"]);
+    assert.ok((reply.waitMs as number) >= 100, `waited ${reply.waitMs}`);
   });
 
   test("a stream that breaks after its first chunk stops the reply with the voice banner", async () => {

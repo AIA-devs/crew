@@ -121,6 +121,29 @@ describe("crew CLI", () => {
       log("client-diag", null, { event: "apns-register-failed", detail: "x".repeat(400) });
       log("call-turn", "alpha", { callId: "c1", runId: "r1", outcome: "replied", stt: "привет", sttMs: 820, sendMs: null, totalMs: 4100 });
       log("call-diag", "beta", { callId: "c2", event: "interrupted", detail: "Another call or app took the audio" });
+      log("call-say", "alpha", {
+        callId: "c1",
+        item: 3,
+        source: "reply",
+        outcome: "done",
+        chars: 42,
+        sentences: 2,
+        textMs: 1200,
+        waitMs: 0,
+        held: false,
+        firstMs: 290,
+        sendMs: 1010,
+        audioMs: 4200,
+        rate: 1.4,
+        stalls: 0,
+        lateMs: 0,
+        bufferedKB: 0,
+        load: 0.5,
+        tts: [
+          { chars: 20, firstMs: 284, doneMs: 600, audioMs: 2000, chunks: 9, mime: "audio/wav" },
+          { chars: 22, firstMs: 150, doneMs: null, audioMs: 2200, chunks: 1, mime: "audio/mpeg" },
+        ],
+      });
       const all = await crew(["diag"], { env: ownEnv });
       assert.equal(all.code, 0, all.stderr);
       assert.equal(
@@ -130,13 +153,14 @@ describe("crew CLI", () => {
           `Wed 2026-12-02 03:54:02 · client-diag · - · apns-register-failed: ${"x".repeat(299)}…`,
           "Wed 2026-12-02 03:54:03 · call-turn · alpha · call c1 · replied: runId=r1 stt=привет sttMs=820 totalMs=4100",
           "Wed 2026-12-02 03:54:05 · call-diag · beta · call c2 · interrupted: Another call or app took the audio",
+          "Wed 2026-12-02 03:54:06 · call-say · alpha · call c1 · reply/done: item=3 chars=42 sentences=2 textMs=1200 waitMs=0 held=false firstMs=290 sendMs=1010 audioMs=4200 rate=1.4 stalls=0 lateMs=0 bufferedKB=0 load=0.5 tts=20:284/600/2000,22:150/-/2200mp3",
           "",
         ].join("\n"),
       );
       const last = await crew(["diag", "2"], { env: ownEnv });
-      assert.deepEqual(last.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-turn", "call-diag"]);
+      assert.deepEqual(last.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-diag", "call-say"]);
       const call = await crew(["diag", "--call", "c1"], { env: ownEnv });
-      assert.deepEqual(call.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-diag", "call-turn"]);
+      assert.deepEqual(call.stdout.trimEnd().split("\n").map((line) => line.split(" · ")[1]), ["call-diag", "call-turn", "call-say"]);
       const agent = await crew(["diag", "--agent", "beta"], { env: ownEnv });
       assert.equal(agent.stdout, "Wed 2026-12-02 03:54:05 · call-diag · beta · call c2 · interrupted: Another call or app took the audio\n");
       const none = await crew(["diag", "--call", "c9"], { env: ownEnv });
