@@ -84,6 +84,7 @@ export type Config = {
   fileRoots: string[] | null;
   workspace: string[] | null;
   allowedOrigins: string[];
+  environments: Environment[];
   rulesDir: string;
   webDist: string;
   repoRoot: string;
@@ -211,6 +212,25 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+export type Environment = { name: string; url: string };
+
+const MAX_ENVIRONMENT_NAME = 24;
+
+export function parseEnvironments(value: string | undefined): Environment[] {
+  const found: Environment[] = [];
+  for (const item of (value ?? "").split(",")) {
+    const at = item.indexOf("=");
+    if (at < 1) continue;
+    const name = item.slice(0, at).trim().slice(0, MAX_ENVIRONMENT_NAME);
+    const url = item.slice(at + 1).trim().replace(/\/+$/, "");
+    if (!name || !URL.canParse(url)) continue;
+    const protocol = new URL(url).protocol;
+    if (protocol !== "https:" && protocol !== "http:") continue;
+    found.push({ name, url });
+  }
+  return found;
+}
+
 export function fileRoots(value: string | undefined): string[] | null {
   if (value === undefined) return null;
   if (value.trim().toLowerCase() === "off") return [];
@@ -274,6 +294,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fileRoots: fileRoots(env.CREW_FILE_ROOTS),
     workspace: fileRoots(env.CREW_WORKSPACE),
     allowedOrigins: list(env.CREW_ALLOWED_ORIGINS),
+    environments: parseEnvironments(env.CREW_ENVIRONMENTS),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),
     repoRoot,

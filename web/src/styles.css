@@ -960,6 +960,64 @@ a {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
+.env-switch {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--muted);
+}
+.env-switch-side {
+  margin: 0 12px 10px;
+}
+.env-switch-phone {
+  margin: 4px 16px 12px;
+}
+.env-item {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text2);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--d-fade) var(--ease-standard), color var(--d-fade) var(--ease-standard);
+}
+a.env-item:hover {
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  color: var(--text);
+}
+a.env-item:active {
+  background: var(--surface);
+}
+a.env-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.env-item.is-on {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.env-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .switch-row {
   display: flex;
   align-items: center;
