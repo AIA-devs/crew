@@ -14,9 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (50) - 2026-12-10
+
 ### Web and iPhone
 
-- A switch above the agent list moves between your Crew servers, for an owner who runs more than one: list them in `CREW_ENVIRONMENTS` on each server. Also on the Mac.
+- A switch above the agent list moves between your Crew servers, for an owner who runs more than one: list them in `CREW_ENVIRONMENTS` on each server. Also on the Mac, where TestFlight shows it as build 0.1.0 (51).
 
 ## 0.1.0 (48) - 2026-12-10
 
