@@ -176,6 +176,14 @@ press() {
   [[ "$pressed" == pressed* || "$pressed" == clicked* ]]
 }
 
+show_page() {
+  if seen "=Hide the agent page"; then
+    note "agent page already open"
+    return 0
+  fi
+  press "Show the agent page"
+}
+
 agent_name() { jq -r --arg id "$1" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json"; }
 
 ring() {
@@ -198,7 +206,7 @@ call() {
       shot "$tag-call-strip-$mode"
     fi
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     shot "$tag-agent-page-$mode"
     [ "$mode" = dark ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page.txt"
@@ -298,7 +306,7 @@ new_agent() {
     press "Decline call" || true
     sleep 2
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     shot "$tag-agent-page-$mode"
     [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page-look.txt"
@@ -368,7 +376,7 @@ new_agent_flow() {
   fi
   if [ -n "$made" ]; then
     open_chat "$made" chat 3
-    if press "Show the agent page"; then
+    if show_page; then
       sleep 2
       scroll "Change the look of" 40
       sleep 1.5
@@ -473,7 +481,7 @@ files() {
       sleep 2
       shot "$tag-file-text-$mode"
     fi
-    if press "Show the agent page"; then
+    if show_page; then
       sleep 2
       shot "$tag-file-agent-page-$mode"
       run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-file-agent-page.txt"
@@ -698,21 +706,21 @@ fit_launch() {
   [ -n "$agent" ] || return 0
   note "click $(agent_name "$agent") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$agent"),")"
   sleep 3
-  fit_check "$tag-chat" "Settings" "New agent" "Show the agent page" "Attach" "Message" "Record a voice message"
+  fit_check "$tag-chat" "Settings" "New agent" "Hide the agent page" "Attach" "Message" "Record a voice message"
   pane_check "$tag-chat" "$since" "$agent"
   shot "41-screen-$tag-chat-$mode"
   [ "$tag" = max-115 ] || return 0
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   note "click $(agent_name "$other") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$other"),")"
   sleep 3
-  fit_check "$tag-other-chat" "Show the agent page" "Attach" "Message" "Record a voice message"
+  fit_check "$tag-other-chat" "Hide the agent page" "Attach" "Message" "Record a voice message"
   pane_check "$tag-other-chat" "$since" "$other"
   shot "41-screen-$tag-other-chat-$mode"
-  note "agent page ($tag): $(run_tool press "$(app_pid)" "Show the agent page")"
-  sleep 2
-  fit_check "$tag-agent-page" "Attach" "Message" "Record a voice message"
-  shot "41-screen-$tag-agent-page-$mode"
   note "agent page closed ($tag): $(run_tool press "$(app_pid)" "Hide the agent page")"
+  sleep 2
+  fit_check "$tag-page-closed" "Show the agent page" "Attach" "Message" "Record a voice message"
+  shot "41-screen-$tag-page-closed-$mode"
+  note "agent page ($tag): $(run_tool press "$(app_pid)" "Show the agent page")"
   sleep 1
 }
 
@@ -947,7 +955,7 @@ folders() {
   fi
   press "Close the folder" || true
   sleep 1.5
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     if press "Files of $name"; then
       sleep 3
@@ -1327,7 +1335,7 @@ voices() {
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
-  if ! press "Show the agent page"; then
+  if ! show_page; then
     verdict voice-row-on-page "FAIL (no agent page)"
     quit_app
     return 0
@@ -1445,7 +1453,7 @@ sheets() {
   else
     note "report text not found: $at"
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     if press "Edits the name and character"; then
       sleep 2

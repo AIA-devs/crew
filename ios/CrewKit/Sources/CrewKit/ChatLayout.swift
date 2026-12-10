@@ -134,6 +134,31 @@ public enum FilePaneWidth {
     }
 }
 
+public enum ComposerLayout {
+    public static let maxLines: Double = 6
+
+    public static func height(content: Double, lineHeight: Double, maxLines: Double = ComposerLayout.maxLines) -> Double {
+        let line: Double = lineHeight.rounded(.up)
+        let limit: Double = (lineHeight * maxLines).rounded(.up)
+        return min(max(content.rounded(.up), line), limit)
+    }
+
+    public static func offset(current: Double, content: Double, visible: Double, caret: ClosedRange<Double>? = nil) -> Double {
+        let end: Double = max(0, content - visible)
+        var next: Double = min(max(current, 0), end)
+        if let caret {
+            if caret.upperBound > next + visible {
+                next = caret.upperBound - visible
+            }
+            if caret.lowerBound < next {
+                next = caret.lowerBound
+            }
+            next = min(max(next, 0), end)
+        }
+        return next
+    }
+}
+
 public enum InterfaceZoom {
     public static let key: String = "crew.mac.zoom"
     public static let levels: [Double] = [0.85, 0.92, 1, 1.08, 1.15, 1.23, 1.3, 1.4, 1.5, 1.65, 1.8, 2]

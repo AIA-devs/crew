@@ -125,17 +125,3 @@ public struct ComposerDrafts: Hashable, Sendable {
         }
     }
 }
-
-public enum ReturnKey {
-    public static func typed(old: String, new: String) -> String? {
-        let before: [Character] = Array(old)
-        let after: [Character] = Array(new)
-        guard after.count == before.count + 1 else { return nil }
-        var index: Int = 0
-        while index < before.count && before[index] == after[index] {
-            index += 1
-        }
-        guard after[index] == "\n", Array(after[(index + 1)...]) == Array(before[index...]) else { return nil }
-        return old
-    }
-}
