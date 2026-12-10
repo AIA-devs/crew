@@ -28,7 +28,7 @@ public final class AppDiagOutbox: @unchecked Sendable {
     public static let detailLimit: Int = 7000
     public static let launchLimit: Int = 600
     public static let defaultCap: Int = 60
-    public static let caps: [String: Int] = ["win": 240, "hang": 30, "hang-sample": 40, "hang-end": 30, "memory": 8, "memory-pressure": 12]
+    public static let caps: [String: Int] = ["win": 240, "pane": 120, "hang": 30, "hang-sample": 40, "hang-end": 30, "memory": 8, "memory-pressure": 12]
 
     public let app: String
     public let build: String
@@ -361,8 +361,9 @@ public struct WindowGeometry: Sendable {
     public var fullScreen: Bool
     public var minimum: CGSize?
     public var windows: Int
+    public var inside: CGRect?
 
-    public init(zoom: Double, window: CGSize, safeTop: Double, rootFrame: CGRect, rootBounds: CGSize, rootScale: Double, screen: CGSize, screenScale: Double, state: String, nsFrame: CGRect? = nil, nsContent: CGSize? = nil, nsScreen: CGRect? = nil, nsVisible: CGRect? = nil, nsBacking: Double? = nil, fullScreen: Bool = false, minimum: CGSize? = nil, windows: Int = 1) {
+    public init(zoom: Double, window: CGSize, safeTop: Double, rootFrame: CGRect, rootBounds: CGSize, rootScale: Double, screen: CGSize, screenScale: Double, state: String, nsFrame: CGRect? = nil, nsContent: CGSize? = nil, nsScreen: CGRect? = nil, nsVisible: CGRect? = nil, nsBacking: Double? = nil, fullScreen: Bool = false, minimum: CGSize? = nil, windows: Int = 1, inside: CGRect? = nil) {
         self.zoom = zoom
         self.window = window
         self.safeTop = safeTop
@@ -380,6 +381,7 @@ public struct WindowGeometry: Sendable {
         self.fullScreen = fullScreen
         self.minimum = minimum
         self.windows = windows
+        self.inside = inside
     }
 
     public var problems: [String] {
@@ -394,6 +396,9 @@ public struct WindowGeometry: Sendable {
         }
         if abs(rootBounds.width * zoom - window.width) > tolerance || abs(rootBounds.height * zoom - window.height) > tolerance {
             found.append("root bounds \(WindowGeometry.size(rootBounds)) × zoom is not the window \(WindowGeometry.size(window))")
+        }
+        if let inside, let beyond = WindowGeometry.beyond(inside, CGRect(origin: .zero, size: rootBounds), tolerance: 1.5) {
+            found.append("the root's content \(WindowGeometry.rect(inside)) is past the root bounds \(WindowGeometry.size(rootBounds)) (\(beyond))")
         }
         if let ratio = ratios {
             if abs(ratio.width - ratio.height) > 0.01 || abs(ratio.width - WindowGeometry.catalystScale) > 0.02 {
@@ -420,6 +425,7 @@ public struct WindowGeometry: Sendable {
         parts.append("zoom \(WindowGeometry.number(zoom))")
         parts.append("ui \(WindowGeometry.size(window))")
         parts.append("root \(WindowGeometry.rect(rootFrame)) bounds \(WindowGeometry.size(rootBounds)) ×\(WindowGeometry.number(rootScale))")
+        if let inside { parts.append("inside \(WindowGeometry.rect(inside))") }
         parts.append("safe-top \(WindowGeometry.number(safeTop))")
         if let frame = nsFrame { parts.append("ns \(WindowGeometry.rect(frame))") }
         if let content = nsContent { parts.append("content \(WindowGeometry.size(content))") }
@@ -437,6 +443,17 @@ public struct WindowGeometry: Sendable {
         var copy: WindowGeometry = self
         if let frame = copy.nsFrame { copy.nsFrame = CGRect(origin: .zero, size: frame.size) }
         return copy.line
+    }
+
+    static func beyond(_ inner: CGRect, _ outer: CGRect, tolerance: Double) -> String? {
+        let edges: [(String, Double)] = [
+            ("left", Double(outer.minX - inner.minX)),
+            ("top", Double(outer.minY - inner.minY)),
+            ("right", Double(inner.maxX - outer.maxX)),
+            ("bottom", Double(inner.maxY - outer.maxY)),
+        ]
+        let past: [String] = edges.filter { $0.1 > tolerance }.map { "\($0.0) by \(number($0.1))" }
+        return past.isEmpty ? nil : past.joined(separator: ", ")
     }
 
     static func close(_ a: CGRect, _ b: CGRect, _ tolerance: Double) -> Bool {
@@ -459,5 +476,68 @@ public struct WindowGeometry: Sendable {
 
     static func rect(_ rect: CGRect) -> String {
         "\(number(Double(rect.minX))),\(number(Double(rect.minY))) \(size(rect.size))"
+    }
+}
+
+public struct ChatPaneGeometry: Sendable, Equatable {
+    public struct Part: Sendable, Equatable {
+        public var name: String
+        public var frame: CGRect
+
+        public init(name: String, frame: CGRect) {
+            self.name = name
+            self.frame = frame
+        }
+    }
+
+    public static let tolerance: Double = 1.5
+
+    public var zoom: Double
+    public var root: CGSize
+    public var parts: [Part]
+    public var listContent: Double?
+    public var listWidth: Double?
+    public var chain: [Part]
+
+    public init(zoom: Double, root: CGSize, parts: [Part], listContent: Double? = nil, listWidth: Double? = nil, chain: [Part] = []) {
+        self.zoom = zoom
+        self.root = root
+        self.parts = parts
+        self.listContent = listContent
+        self.listWidth = listWidth
+        self.chain = chain
+    }
+
+    public var problems: [String] {
+        var found: [String] = []
+        let space: CGRect = CGRect(origin: .zero, size: root)
+        for part in parts {
+            if let beyond = WindowGeometry.beyond(part.frame, space, tolerance: ChatPaneGeometry.tolerance) {
+                found.append("\(part.name) \(WindowGeometry.rect(part.frame)) is past the root \(WindowGeometry.size(root)) (\(beyond))")
+            }
+        }
+        if let content = listContent, let width = listWidth, content > width + ChatPaneGeometry.tolerance {
+            found.append("the list's content is \(WindowGeometry.number(content)) wide, wider than the list's \(WindowGeometry.number(width))")
+        }
+        if !found.isEmpty {
+            let outside: [Part] = chain.filter { WindowGeometry.beyond($0.frame, space, tolerance: ChatPaneGeometry.tolerance) != nil }
+            if !outside.isEmpty {
+                found.append("past the root above the chat: " + outside.map { "\($0.name) \(WindowGeometry.rect($0.frame))" }.joined(separator: " < "))
+            }
+        }
+        return found
+    }
+
+    public var line: String {
+        var pieces: [String] = []
+        pieces.append("zoom \(WindowGeometry.number(zoom))")
+        pieces.append("root \(WindowGeometry.size(root))")
+        for part in parts {
+            pieces.append("\(part.name) \(WindowGeometry.rect(part.frame))")
+        }
+        if let content = listContent, let width = listWidth {
+            pieces.append("list content \(WindowGeometry.number(content)) in \(WindowGeometry.number(width))")
+        }
+        return pieces.joined(separator: " · ")
     }
 }

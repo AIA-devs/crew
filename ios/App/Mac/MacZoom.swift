@@ -128,10 +128,14 @@ final class MacZoomAnchor: UIView {
             controller.additionalSafeAreaInsets = UIEdgeInsets(top: safe.top / zoom - safe.top, left: safe.left / zoom - safe.left, bottom: safe.bottom / zoom - safe.bottom, right: safe.right / zoom - safe.right)
         }
         let transform: CGAffineTransform = zoom == 1 ? .identity : CGAffineTransform(scaleX: zoom, y: zoom)
+        let bounds: CGRect = CGRect(x: 0, y: 0, width: size.width / zoom, height: size.height / zoom)
+        if host.bounds.size != bounds.size {
+            host.transform = .identity
+            host.frame = bounds
+        }
         if host.transform != transform {
             host.transform = transform
         }
-        let bounds: CGRect = CGRect(x: 0, y: 0, width: size.width / zoom, height: size.height / zoom)
         if host.bounds != bounds {
             host.bounds = bounds
         }

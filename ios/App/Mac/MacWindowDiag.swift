@@ -74,6 +74,10 @@ final class MacWindowDiag {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
 
+    var isResizing: Bool {
+        resizing
+    }
+
     private func uptime() -> Double {
         ProcessInfo.processInfo.systemUptime
     }
@@ -190,10 +194,17 @@ final class MacWindowDiag {
             screen: scene?.screen.bounds.size ?? .zero,
             screenScale: Double(scene?.screen.scale ?? 0),
             state: MacWindowDiag.stateName(scene?.activationState),
-            minimum: scene?.sizeRestrictions?.minimumSize
+            minimum: scene?.sizeRestrictions?.minimumSize,
+            inside: MacWindowDiag.inside(host)
         )
         MacAppKit.fill(&geometry)
         return geometry
+    }
+
+    private static func inside(_ host: UIView) -> CGRect? {
+        let frames: [CGRect] = host.subviews.map(\.frame).filter { $0.width >= 120 && $0.height >= 120 }
+        guard let first = frames.first else { return nil }
+        return frames.dropFirst().reduce(first) { $0.union($1) }
     }
 
     private static func stateName(_ state: UIScene.ActivationState?) -> String {
@@ -207,8 +218,16 @@ final class MacWindowDiag {
         }
     }
 
-    func note(_ reason: String, force: Bool = false) {
+    func note(_ reason: String, force: Bool = false, tries: Int = 0) {
         if resizing && !force { return }
+        if tries < 5, anchor?.window?.rootViewController?.view.layer.needsLayout() == true {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.note(reason, force: force, tries: tries + 1)
+                }
+            }
+            return
+        }
         guard let geometry = current() else { return }
         let problems: [String] = geometry.problems
         if !force && geometry.key == lastKey && problems == lastProblems { return }

@@ -14,6 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fixed: on macOS 27 the window's content came out larger than the window at launch, so an opened chat ran past the window's right and bottom edges, with the call and agent page buttons and the message field cut off, until the window was resized.
+- The Mac app also logs where the chat, its header, its messages and its message field lie in the window when a chat opens, so a chat that does not fit can be traced afterwards.
+
 ## 0.1.0 (47) - 2026-12-09
 
 ### Web and iPhone

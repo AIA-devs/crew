@@ -109,11 +109,14 @@ struct ChatView: View {
                 show(toast: text)
             })
             .macTrailPadding(active)
+            .macPaneProbe(agentId, .composer)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ChatTopBar(agentId: agentId)
                 .macTrailPadding(active)
+                .macPaneProbe(agentId, .header)
         }
+        .macPaneProbe(agentId, .chat)
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) {
             if let toast {
@@ -151,10 +154,18 @@ struct ChatView: View {
             if model.questionRequest?.agentId == agentId {
                 model.questionRequest = nil
             }
+            #if targetEnvironment(macCatalyst)
+            MacPaneDiag.shared.closed(agentId)
+            #endif
         }
         .onAppear {
             #if CREW_PERF
             SwitchProbe.shared.appeared(agentId)
+            #endif
+            #if targetEnvironment(macCatalyst)
+            if active {
+                MacPaneDiag.shared.opened(agentId)
+            }
             #endif
             if divider == nil {
                 divider = currentDivider
@@ -184,6 +195,13 @@ struct ChatView: View {
             model.markRead(agentId)
         }
         .onChange(of: active) { _, shown in
+            #if targetEnvironment(macCatalyst)
+            if shown {
+                MacPaneDiag.shared.opened(agentId)
+            } else {
+                MacPaneDiag.shared.closed(agentId)
+            }
+            #endif
             guard shown else { return }
             #if CREW_PERF
             SwitchProbe.shared.appeared(agentId)
@@ -286,6 +304,8 @@ struct ChatView: View {
             .padding(.top, 4)
         }
         .defaultScrollAnchor(.bottom)
+        .macPaneProbe(agentId, .list)
+        .macPaneListWidth(agentId)
         .macBubbleCapReader()
         .macTrailIndicators(active)
         .modifier(KeepsBottomOnResize())
