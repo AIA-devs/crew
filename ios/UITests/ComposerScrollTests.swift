@@ -37,6 +37,10 @@ final class ComposerScrollTests: CrewUITestCase {
         settle()
         let typed: String = try read(field, name: "composer-pasted-typed")
         XCTAssertTrue(typed.contains("AFTER"), "the word typed after the paste is not in the composer, which shows: \(typed)")
+        field.typeText(" and more words until this last line wraps onto a new one WRAPPED")
+        settle()
+        let wrapped: String = try read(field, name: "composer-pasted-wrapped")
+        XCTAssertTrue(wrapped.contains("WRAPPED"), "the line typed past the wrap after the paste is not in the composer, which shows: \(wrapped)")
     }
 
     private func composer() -> XCUIElement {

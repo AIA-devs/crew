@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: typing right after pasting a long text could leave the line you type on hidden under the bottom edge of the message field; the field now keeps the end of what you type, paste or dictate in view.
+
 ### Mac
 
 - Fixed: a long text pasted or dictated into the message field left the field on its first lines, and the field jumped as a long message passed six lines; now it scrolls to the end of the added text and keeps the caret in view.
