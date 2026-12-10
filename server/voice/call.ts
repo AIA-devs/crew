@@ -38,7 +38,7 @@ type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number; key: string | null };
-type Said = { sentences: number; chars: number; full: boolean; line: number | null; language: string | null };
+type Said = { line: number | null; language: string | null };
 type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean; runId: string | null; over: Turn | null; answered: "spoke" | "silent" | null };
 type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; hangup?: boolean; key?: string | null };
 type Heard = { heard: { text: string; language: string | null; turnProbability?: number } | null; error: Error | null; via?: "live" | "batch" };
@@ -75,8 +75,6 @@ type Live = {
 };
 
 const LOOKAHEAD = 2;
-const MAX_SPOKEN_CHARS = 500;
-const MAX_SPOKEN_SENTENCES = 4;
 const KEEP_FINISHED = 20;
 const KEEP_ITEMS = 12;
 const KEEP_SAID = 20;
@@ -104,7 +102,6 @@ const TYPED_END = "(he said the first part and typed the rest in the call)";
 const CUT_MARK = TEXT.callCut;
 const GREETING: Record<string, string> = { ru: "Да, слушаю.", en: "Yes, I'm listening." };
 const APOLOGY: Record<string, string> = { ru: "Не расслышал, повтори, пожалуйста.", en: "Sorry, I didn't catch that. Please say it again." };
-const DETAILS: Record<string, string> = { ru: "Подробности в чате.", en: "Details are in the chat." };
 const CYRILLIC_LANGUAGES = new Set(["ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "tg", "mn"]);
 
 export function unfinished(text: string, turnProbability?: number): boolean {
@@ -182,10 +179,8 @@ function commonLength(a: string[], b: string[]): number {
   return previous[b.length]!;
 }
 
-function clip(sentence: string): string {
-  const head = sentence.slice(0, MAX_SPOKEN_CHARS);
-  const space = head.lastIndexOf(" ");
-  return `${(space > MAX_SPOKEN_CHARS / 2 ? head.slice(0, space) : head).replace(/[\s,;:.!?…-]+$/u, "")}…`;
+function plan(text: string): Part[] {
+  return splitSentences(speakable(text)).map((sentence) => ({ text: sentence, fixed: false }));
 }
 
 export function estimateMs(text: string, rate = 1): number {
@@ -828,7 +823,8 @@ export class CallManager {
 
   private async speakNow(live: Live, request: Request, generation: number): Promise<void> {
     if (live.view.status !== "active") return;
-    const item: Item = { kind: request.kind, text: request.text, spoken: [], line: null, cut: false, ends: Date.now(), key: request.key ?? null };
+    const parts = request.fixed ? [{ text: request.text, fixed: true }] : plan(request.text);
+    const item: Item = { kind: request.kind, text: parts.map((part) => part.text).join(" "), spoken: [], line: null, cut: false, ends: Date.now(), key: request.key ?? null };
     let outcome: Outcome = "done";
     try {
       if (live.generation !== generation) {
@@ -839,7 +835,6 @@ export class CallManager {
       const own = request.fixed ? phraseLanguage(request.language) : speechLanguage(request.text, request.language);
       const language = said?.language && !/\p{Script=Cyrillic}/u.test(request.text) ? said.language : own;
       if (said) said.language = language;
-      const parts = request.fixed ? [{ text: request.text, fixed: true }] : this.plan(request.text, language, said);
       if (parts.length === 0) return;
       this.track(live, item);
       this.setPhase(live, "speaking");
@@ -855,37 +850,11 @@ export class CallManager {
     if (key === null) return null;
     let said = live.said.get(key);
     if (!said) {
-      said = { sentences: 0, chars: 0, full: false, line: null, language: null };
+      said = { line: null, language: null };
       live.said.set(key, said);
       if (live.said.size > KEEP_SAID) live.said.delete(live.said.keys().next().value!);
     }
     return said;
-  }
-
-  private plan(text: string, language: string, said: Said | null = null): Part[] {
-    if (said?.full) return [];
-    const sentences = splitSentences(speakable(text));
-    const parts: Part[] = [];
-    let count = said?.sentences ?? 0;
-    let used = said?.chars ?? 0;
-    let clipped = false;
-    for (const sentence of sentences) {
-      if (count >= MAX_SPOKEN_SENTENCES) break;
-      if (count > 0 && used + sentence.length > MAX_SPOKEN_CHARS) break;
-      const piece = sentence.length > MAX_SPOKEN_CHARS ? clip(sentence) : sentence;
-      clipped ||= piece !== sentence;
-      parts.push({ text: piece, fixed: false });
-      used += piece.length;
-      count += 1;
-    }
-    const over = clipped || parts.length < sentences.length;
-    if (over && (parts.length > 0 || said !== null)) parts.push({ text: DETAILS[phraseLanguage(language)]!, fixed: true });
-    if (said) {
-      said.sentences = count;
-      said.chars = used;
-      said.full = over;
-    }
-    return parts;
   }
 
   private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null, turn?: Turn): Promise<Outcome> {
@@ -938,7 +907,7 @@ export class CallManager {
 
   private afterSpeech(live: Live, item: Item, outcome: Outcome): void {
     if (live.view.status !== "active") return;
-    if (item.kind === "reply" || item.kind === "reason" || item.kind === "greeting") {
+    if ((item.kind === "reply" || item.kind === "reason" || item.kind === "greeting") && item.text !== "") {
       const cut = item.kind !== "greeting" && (outcome === "cut" || item.cut);
       if (cut) {
         item.cut = true;
@@ -1096,7 +1065,7 @@ export class CallManager {
   private warm(agentId: string): void {
     const voiceId = this.voiceFor(agentId);
     for (const language of ["ru", "en"] as const) {
-      const phrases = [GREETING[language]!, APOLOGY[language]!, DETAILS[language]!];
+      const phrases = [GREETING[language]!, APOLOGY[language]!];
       if (this.fillerDelayMs > 0) phrases.push(fillerPhrase(language));
       for (const text of phrases) {
         cachedSpeech(this.deps.voice, this.deps.home, text, language, voiceId).catch((error: Error) => {
