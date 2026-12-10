@@ -11,6 +11,7 @@ import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
+import { EnvSwitcher } from "./EnvSwitcher.tsx";
 import { InboxGlyph } from "./Inbox.tsx";
 import { openMemory } from "./Memory.tsx";
 import { openNewAgent } from "./NewAgent.tsx";
@@ -732,6 +733,7 @@ export function Sidebar({
         <h1 className="phone-title">
           <CrewLogo kind="lockup" height={34} />
         </h1>
+        <EnvSwitcher kind="phone" />
         {inbox
           ? (
               <button type="button" className={cls("waiting-row", (inbox.length === 0 || inboxTone(inbox) === "quiet") && "is-quiet")} onClick={onInbox}>
@@ -763,6 +765,7 @@ export function Sidebar({
           </span>
           {canCreate && !rail && <NewAgentButton kind="head" />}
         </header>
+        {!rail && <EnvSwitcher kind="side" />}
         {inbox && <InboxRow items={inbox} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}
         <footer className="sidebar-foot">
