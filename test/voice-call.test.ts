@@ -408,6 +408,11 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), []);
     assert.deepEqual(h.events("call-turn").map((entry) => [entry.detail.runId, entry.detail.outcome]), [["run-1", "dropped"]]);
     assert.deepEqual(h.events("call-say"), [h.events("call-say")[0]], "only the greeting was spoken");
+    h.manager.hearing(call.id);
+    h.manager.agentInterim(call.id, "Отчёты в порядке.", "run-2");
+    await h.manager.agentReply(call.id, "(silent)", { runId: "run-2", requestedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
+    h.manager.end(call.id);
+    assert.deepEqual(h.events("call-turn").map((entry) => [entry.detail.runId, entry.detail.outcome]), [["run-1", "dropped"], ["run-2", "dropped"]], "a text still held when the call ends was not said either");
   });
 
   test("when he speaks while the agent thinks the screen says listening, and thinking again once his words are sent", async () => {

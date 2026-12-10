@@ -840,6 +840,7 @@ export class CallManager {
     live.generation += 1;
     live.abort?.abort();
     live.fillerToken += 1;
+    for (const request of [...live.held, ...live.stale]) if (request.turn) this.logTurn(live, request.turn, null, "dropped");
     live.pending = [];
     live.stale = [];
     for (const streamId of [...live.streams.keys()]) this.dropStream(live, streamId);
