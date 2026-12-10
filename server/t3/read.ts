@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
 import { T3ReadError, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -370,6 +370,17 @@ export class T3Reader {
       command: typeof row.command === "string" ? row.command : null,
       path: typeof row.path === "string" ? row.path : null,
     };
+  }
+
+  usageLimit(runId: string): T3Limit | null {
+    const row = this.query((sql) =>
+      sql(
+        "SELECT json_extract(payload_json, '$.failure.resetAt') AS reset_at, json_extract(payload_json, '$.failure.message') AS message FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'error' AND json_extract(payload_json, '$.failure.class') = 'usage_limit' ORDER BY ordinal DESC LIMIT 1",
+      ).get(runId),
+    );
+    if (!row) return null;
+    const resetAt = typeof row.reset_at === "string" && Number.isFinite(Date.parse(row.reset_at)) ? new Date(Date.parse(row.reset_at)).toISOString() : null;
+    return { resetAt, message: String(row.message ?? "") };
   }
 
   interruptReason(runId: string): string | null {

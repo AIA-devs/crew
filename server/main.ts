@@ -35,6 +35,7 @@ import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import type { T3 } from "./t3/types.ts";
 import { FAKE_CLAUDE_CREDENTIALS, fakeUsageFetch, type Fetcher, Usage } from "./usage.ts";
+import { Limits } from "./limits.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
@@ -79,6 +80,7 @@ export type App = {
   prompts: Prompts;
   pullRequests: PullRequests;
   usage: Usage;
+  limits: Limits;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
@@ -237,6 +239,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       supervisor?.pushAgent(agentId);
     } catch {}
   };
+  const limits = new Limits({ store, clock, timeZone: cfg.timezone, meters: () => usage.meters(), notice: (agentId, text) => void chat.notice(agentId, text), banner: (text) => banner("limit", "info", text) });
   const fileAgents = overrides.agents ?? loadAgents(cfg);
   const fileIds = new Set(fileAgents.map((agent) => agent.id));
   const made = loadAppAgents(cfg.home, fileIds);
@@ -263,6 +266,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     sleep: () => sleep.state(),
     voices,
     random: overrides.random,
+    limits,
   });
   agents.init();
   agents.assignVoices();
@@ -335,7 +339,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
-  const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs });
+  const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs, limited: (threadId) => limits.paused(threadId) });
   const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, active: (agentId) => agents.has(agentId), wake: (how) => sleep.wake(how) });
   const pullRequests = new PullRequests({
     query: cfg.prQuery,
@@ -358,9 +362,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     readCredentials: cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined,
     now: () => clock().getTime(),
   });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at) });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits });
+  limits.refreshBanner();
   chat.onAgentChange = pushAgent;
-  const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner });
+  const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
     try {
       store.addEvent(kind, agentId, detail);
@@ -501,6 +506,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     prompts,
     pullRequests,
     usage,
+    limits,
     watchdog,
     api,
     ws: wsServer,

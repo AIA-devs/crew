@@ -8,6 +8,7 @@ import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
+import { limitHit } from "./limits.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
 import type { SleepState } from "./sleep.ts";
@@ -87,6 +88,7 @@ export type SendSource =
   | "schedule"
   | "schedule-removed"
   | "created"
+  | "resume"
   | "other";
 
 export type SendResult = { ok: true; runId: string | null; queued: boolean; merged?: boolean } | { ok: false; error: string };
@@ -97,7 +99,7 @@ const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "
 const NO_CONTEXT: ReadonlySet<string> = new Set(["profile", "schedule-removed"]);
 const QUIET_SOURCES: ReadonlySet<string> = new Set(["keepalive"]);
 const ANDREI_INPUT: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer"]);
-const STEER_INTO: ReadonlySet<string> = new Set([...ANDREI_INPUT, "andrei-memory", ...EVENT_SOURCES]);
+const STEER_INTO: ReadonlySet<string> = new Set([...ANDREI_INPUT, "andrei-memory", "resume", ...EVENT_SOURCES]);
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
 type ItemOutcome = "delivered" | "retry";
@@ -255,7 +257,10 @@ export type AgentsDeps = {
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
+  limits?: { held(threadId: string): boolean; paused(threadId: string): boolean };
 };
+
+const LIMIT_PASS: ReadonlySet<string> = new Set([...ANDREI_SOURCES, "call-control"]);
 
 export class Agents {
   readonly refreshing = new Set<string>();
@@ -710,8 +715,14 @@ export class Agents {
         this.deps.store.addEvent("drain-read-failed", agentId, { error: errorText(error) });
         return;
       }
-      const unit = this.nextUnit(items, holdEvents, inCall, quietCall);
+      let limited = false;
+      try {
+        limited = usable && this.deps.limits?.held(threadId!) === true;
+      } catch {}
+      const pool = limited ? items.filter((item) => LIMIT_PASS.has(item.source) || item.first_attempt_at) : items;
+      const unit = this.nextUnit(pool, holdEvents || limited, inCall, quietCall);
       if (!unit) return;
+      if (limited && !unit.items.every((item) => LIMIT_PASS.has(item.source) || item.first_attempt_at)) return;
       const now = this.deps.clock().getTime();
       if (!usable && unit.items.every((item) => NO_CONTEXT.has(item.source))) {
         this.deps.store.tx(() => {
@@ -1287,7 +1298,7 @@ export class Agents {
       const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
       runActive = runs.some((run) => !isTerminal(run.status)) || this.inflightFor(threadId) > 0;
       unprocessed = runs.some((run) => isTerminal(run.status) && !store.isProcessed(run.runId));
-      failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "")));
+      failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "") && limitHit(t3, run) === null));
       contextUsed = t3.contextTokens(threadId)?.used ?? null;
       const expires = t3.cacheExpiresAt(threadId);
       cacheExpiresAt = expires ? Date.parse(expires) : null;
@@ -1316,6 +1327,7 @@ export class Agents {
       resetRequested: row.reset_requested_at !== null,
       resetReason: row.reset_reason,
       lastTwoFailed: failedTwice,
+      limitPaused: threadId !== null && row.stale === 0 && this.deps.limits?.paused(threadId) === true,
       contextUsed,
       rulesChanged,
       cacheExpiresAt,
@@ -1346,6 +1358,14 @@ export class Agents {
     } finally {
       this.checking.delete(agentId);
     }
+  }
+
+  resumeAfterLimit(agentId: string, threadId: string, text: string): Promise<SendResult> {
+    return this.chain(`agent:${agentId}`, async () => {
+      const row = this.row(agentId);
+      if (row.current_thread_id !== threadId || row.stale !== 0 || this.gone.has(agentId)) return { ok: false, error: "context changed" };
+      return this.rawSend(agentId, threadId, stampHeader(text, this.stamp()), "resume", null, { text });
+    });
   }
 
   private sendControl(agentId: string, text: string, source: "checkpoint" | "prepare" | "keepalive", reason: string | null): Promise<boolean> {

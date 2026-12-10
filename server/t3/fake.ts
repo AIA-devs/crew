@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
 import { isTerminal, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
-type FakeRun = T3Run & { interruptReason: string | null };
+type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
@@ -94,7 +94,7 @@ export class FakeT3 implements T3 {
   }
 
   private runView(run: FakeRun): T3Run {
-    const { interruptReason: _reason, ...view } = run;
+    const { interruptReason: _reason, limit: _limit, ...view } = run;
     return { ...view };
   }
 
@@ -244,6 +244,15 @@ export class FakeT3 implements T3 {
     return { projectId };
   }
 
+  usageLimit(runId: string): T3Limit | null {
+    this.readCheck();
+    for (const runs of this.runList.values()) {
+      const run = runs.find((r) => r.runId === runId);
+      if (run) return run.limit ? { ...run.limit } : null;
+    }
+    return null;
+  }
+
   interruptReason(runId: string): string | null {
     this.readCheck();
     for (const runs of this.runList.values()) {
@@ -351,7 +360,7 @@ export class FakeT3 implements T3 {
     const thread = this.threads.get(threadId);
     if (!thread || thread.deletedAt) throw new Error(`t3 thread send failed (exit 1): thread ${threadId} not found`);
     if (thread.archivedAt) throw new Error(`t3 thread send failed (exit 1): thread ${threadId} is archived`);
-    const busy = this.activeRun(threadId) !== null;
+    const busy = this.busy(threadId);
     const runId = this.enqueueRun(threadId, message);
     thread.settled = null;
     if (this.failAfterSend) {
@@ -431,7 +440,19 @@ export class FakeT3 implements T3 {
   }
 
   activeRun(threadId: string): FakeRun | null {
-    return (this.runList.get(threadId) ?? []).find((run) => !isTerminal(run.status)) ?? null;
+    const runs = this.runList.get(threadId) ?? [];
+    return runs.find((run) => run.status === "running") ?? runs.find((run) => !isTerminal(run.status)) ?? null;
+  }
+
+  private busy(threadId: string): boolean {
+    const runs = this.runList.get(threadId) ?? [];
+    if (runs.some((run) => !isTerminal(run.status) && run.status !== "queued")) return true;
+    return runs.some((run) => run.status === "queued") && !this.limitHeld(threadId);
+  }
+
+  private limitHeld(threadId: string): boolean {
+    const executed = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued");
+    return executed.at(-1)?.limit != null;
   }
 
   inject(threadId: string, text: string, createdBy = "agent"): string {
@@ -442,7 +463,7 @@ export class FakeT3 implements T3 {
     const runs = this.runList.get(threadId)!;
     const ordinal = runs.length + 1;
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
-    const busy = this.activeRun(threadId) !== null;
+    const busy = this.busy(threadId);
     const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null };
     runs.push(run);
     this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
@@ -469,11 +490,13 @@ export class FakeT3 implements T3 {
     this.timers.add(timer);
   }
 
-  private finishRun(run: FakeRun, text: string | null, status: string, interruptReason: string | null = null): void {
+  private finishRun(run: FakeRun, text: string | null, status: string, interruptReason: string | null = null, limit: T3Limit | null = null): void {
     if (text !== null) this.messageList.get(run.threadId)!.push({ id: randomUUID(), threadId: run.threadId, runId: run.runId, role: "assistant", text, createdAt: this.iso(), streaming: false });
     run.status = status;
     run.completedAt = this.iso();
     run.interruptReason = interruptReason;
+    run.limit = limit;
+    if (limit) return;
     const next = (this.runList.get(run.threadId) ?? []).find((r) => r.status === "queued");
     if (next) {
       next.status = "running";
@@ -485,6 +508,13 @@ export class FakeT3 implements T3 {
     const run = this.activeRun(threadId);
     if (!run) throw new Error(`fake T3: no active run on ${threadId}`);
     this.finishRun(run, text, status);
+    return run.runId;
+  }
+
+  hitLimit(threadId: string, resetAt: string | null, text = "You've hit your limit · resets 7am (UTC). Switch to another model, or manage usage credits to continue."): string {
+    const run = this.activeRun(threadId);
+    if (!run || run.status !== "running") throw new Error(`fake T3: no running run on ${threadId}`);
+    this.finishRun(run, text, "failed", null, { resetAt, message: "Claude API rate limit reached. Try again later." });
     return run.runId;
   }
 

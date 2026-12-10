@@ -73,6 +73,8 @@ describe("decideContext", () => {
   test("reset and two failures drop without a checkpoint; the size cap prepares first, even while warm", () => {
     assert.deepEqual(decideContext({ ...base, resetRequested: true, resetReason: "topic mixed up" }), { action: "stale", reason: "topic mixed up" });
     assert.deepEqual(decideContext({ ...base, lastTwoFailed: true }), { action: "stale", reason: "two failed runs in a row" });
+    assert.deepEqual(decideContext({ ...base, lastTwoFailed: true, limitPaused: true }), { action: "none" }, "turns stopped by Claude's usage limit wait for the reset, the context stays");
+    assert.deepEqual(decideContext({ ...base, prepareRunId: "r", prepareRunStatus: "failed", prepareRunRequestedAt: T0, limitPaused: true }), { action: "none" }, "a checkpoint the limit stopped is finished after the reset, not dropped");
     assert.deepEqual(decideContext({ ...base, contextUsed: 180_000 }), { action: "prepare" });
     assert.deepEqual(decideContext({ ...base, contextUsed: 179_999 }), { action: "none" });
   });
