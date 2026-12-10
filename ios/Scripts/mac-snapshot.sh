@@ -1908,7 +1908,7 @@ composer_look() {
   read -r x y w h _ <<< "$rect"
   if [ "${w:-x}" -eq "${w:-x}" ] 2>/dev/null; then
     screencapture -x -R "$x,$y,$w,$h" "$out/$name.png" || true
-    look_ocr="$(run_tool ocr "$out/$name.png" | tr '\n' ' ')"
+    look_ocr="$(run_tool ocr "$out/$name.png" | grep -v IOServiceMatching | tr '\n' ' ')"
   else
     look_ocr="ocr failed: no composer ($rect)"
   fi
@@ -1930,29 +1930,28 @@ in_view() {
 }
 
 composer_expect() {
-  local check="$1" want="$2" unwanted="${3:-}" end start
+  local check="$1" want="$2" unwanted="${3:-}" end start read="ocr failed"
   if [ -n "$look_ocr" ] && [[ "$look_ocr" != "ocr failed"* ]]; then
-    if [[ "$look_ocr" != *"$want"* ]]; then
-      verdict "$check" "FAIL ($want is not in view; the composer shows: $look_ocr)"
-    elif [ -n "$unwanted" ] && [[ "$look_ocr" == *"$unwanted"* ]]; then
-      verdict "$check" "FAIL ($unwanted is still in view; the composer shows: $look_ocr)"
-    else
-      verdict "$check" "pass ($look_ocr)"
-    fi
-    return 0
+    read="reads $want"
+    [[ "$look_ocr" == *"$want"* ]] || read="does not read $want"
+    [ -n "$unwanted" ] && [[ "$look_ocr" == *"$unwanted"* ]] && read+=", reads $unwanted"
   fi
   in_view last
   end=$?
   in_view first
   start=$?
   if [ "$end" -eq 2 ]; then
-    verdict "$check" "FAIL (not checkable: $look_ocr; $look_caret)"
+    if [[ "$read" == "reads $want" ]]; then
+      verdict "$check" "pass (ocr: $look_ocr)"
+    else
+      verdict "$check" "FAIL (accessibility gives no character bounds and ocr $read: $look_ocr; $look_caret)"
+    fi
   elif [ "$end" -ne 0 ]; then
-    verdict "$check" "FAIL (the last character is not in view: $look_caret)"
+    verdict "$check" "FAIL (the last character is not in view: $look_caret; ocr $read: $look_ocr)"
   elif [ -n "$unwanted" ] && [ "$start" -eq 0 ]; then
-    verdict "$check" "FAIL (the first character is still in view: $look_caret)"
+    verdict "$check" "FAIL (the first character is still in view: $look_caret; ocr $read: $look_ocr)"
   else
-    verdict "$check" "pass (by accessibility: $look_caret)"
+    verdict "$check" "pass (the last character is in view: $look_caret; ocr $read)"
   fi
 }
 
