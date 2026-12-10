@@ -41,7 +41,7 @@ final class ComposerScrollTests: CrewUITestCase {
 
     private func composer() -> XCUIElement {
         let kinds: [UInt] = [XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue]
-        return app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@ AND (label == %@ OR placeholderValue == %@)", kinds, "Message", "Message")).firstMatch
+        return app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@ AND (label == %@ OR placeholderValue == %@ OR value BEGINSWITH %@ OR value BEGINSWITH %@)", kinds, "Message", "Message", "101 ", "ALPHA ")).firstMatch
     }
 
     private func paste(into field: XCUIElement) {
@@ -77,16 +77,26 @@ final class ComposerScrollTests: CrewUITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        let request: VNRecognizeTextRequest = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: crop, options: [:]).perform([request])
-        let lines: [String] = (request.results ?? []).compactMap { (observation: VNRecognizedTextObservation) -> String? in
-            observation.topCandidates(1).first?.string
+        var failures: [String] = []
+        for level in [VNRequestTextRecognitionLevel.accurate, .fast] {
+            let request: VNRecognizeTextRequest = VNRecognizeTextRequest()
+            request.recognitionLevel = level
+            request.usesLanguageCorrection = false
+            do {
+                try VNImageRequestHandler(cgImage: crop, options: [:]).perform([request])
+            } catch {
+                failures.append("\(error)")
+                continue
+            }
+            let lines: [String] = (request.results ?? []).compactMap { (observation: VNRecognizedTextObservation) -> String? in
+                observation.topCandidates(1).first?.string
+            }
+            let text: String = lines.joined(separator: " | ")
+            print("composer text \(name) at \(box): \(text)")
+            return text
         }
-        let text: String = lines.joined(separator: " | ")
-        print("composer text \(name) at \(box): \(text)")
-        return text
+        XCTFail("Vision could not read \(name): \(failures.joined(separator: "; "))")
+        return ""
     }
 
     private func settle() {

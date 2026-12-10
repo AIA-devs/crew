@@ -77,6 +77,17 @@ final class ReplyTests: XCTestCase {
         XCTAssertEqual(PlainText.truncate("ab cd", to: 4), "ab…")
     }
 
+    func testReturnKeyIsOneTypedLineBreak() {
+        XCTAssertEqual(ReturnKey.typed(old: "Привет", new: "Привет\n"), "Привет")
+        XCTAssertEqual(ReturnKey.typed(old: "one two", new: "one\n two"), "one two")
+        XCTAssertEqual(ReturnKey.typed(old: "", new: "\n"), "")
+        XCTAssertEqual(ReturnKey.typed(old: "a\n", new: "a\n\n"), "a\n")
+        XCTAssertNil(ReturnKey.typed(old: "one", new: "one!"))
+        XCTAssertNil(ReturnKey.typed(old: "one", new: "one\ntwo"))
+        XCTAssertNil(ReturnKey.typed(old: "one\n", new: "one"))
+        XCTAssertNil(ReturnKey.typed(old: "one", new: "on\n"))
+    }
+
     func testTargetsAndDraftsAreKeptPerAgent() throws {
         var targets = ReplyTargets()
         XCTAssertTrue(targets.set(try Fixture.message("message-agent-text.json")))

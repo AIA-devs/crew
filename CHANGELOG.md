@@ -14,12 +14,9 @@ How to keep it:
 
 ## Unreleased
 
-### iPhone
-
-- Fixed: a long text pasted or dictated into the message field left the field on its first lines; now the field scrolls to the end of the added text, and typing a long message keeps its end in view without jumping. Also on the Mac.
-
 ### Mac
 
+- Fixed: a long text pasted or dictated into the message field left the field on its first lines, and the field jumped as a long message passed six lines; now it scrolls to the end of the added text and keeps the caret in view.
 - The agent page on the right is open by default: every launch starts with it open in every chat. Closed, it stays closed until you open it again or restart the app, and closing a file brings it back.
 
 ### Server and agents
