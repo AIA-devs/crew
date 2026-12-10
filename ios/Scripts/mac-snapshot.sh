@@ -1228,7 +1228,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx focused copied original quoted typed mine
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1260,7 +1260,11 @@ replies() {
   fi
   x0=$((x + 40))
   y0=$((y + 14))
+  edge=$((rx + rw))
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null && [ $((cx + cw)) -lt "$edge" ]; then edge=$((cx + cw)); fi
   bx=$((rx + rw * 4 / 5))
+  [ "$bx" -lt $((edge - 10)) ] || bx=$((edge - 10))
   note "$(run_tool clicks "$x0" "$y0" 1)"
   sleep 1.2
   if reply_shown; then verdict "single-click-no-reply-$mode" FAIL; note "$(run_tool key escape)"; sleep 0.6; else verdict "single-click-no-reply-$mode" pass; fi
@@ -1286,7 +1290,7 @@ replies() {
   else
     verdict "escape-drops-reply-$mode" pass
   fi
-  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), window $wx..$((wx + ww)))"
+  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), chat up to $edge, window $wx..$((wx + ww)))"
   note "$(run_tool clicks "$bx" "$y0" 2)"
   sleep 1.2
   shot "$tag-reply-beside-$mode"
@@ -1307,7 +1311,9 @@ replies() {
   note "own message row: $at"
   read -r x y width height <<< "$at"
   if [ "$width" -eq "$width" ] 2>/dev/null; then
-    note "$(run_tool clicks "$((x + width - 120))" "$((y + height - 16))" 2)"
+    ox=$((x + width - 120))
+    [ "$ox" -lt $((edge - 40)) ] || ox=$((edge - 40))
+    note "$(run_tool clicks "$ox" "$((y + height - 16))" 2)"
     sleep 1.2
     shot "$tag-reply-own-$mode"
     mine="$(run_tool frame "$(app_pid)" "Reply to yourself")"
