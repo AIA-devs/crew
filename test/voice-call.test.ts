@@ -45,8 +45,6 @@ const FIXED = new Set([
   "One moment, let me check.",
   "Не расслышал, повтори, пожалуйста.",
   "Sorry, I didn't catch that. Please say it again.",
-  "Подробности в чате.",
-  "Details are in the chat.",
 ]);
 const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do. When he says goodbye and nothing is left open, say a short goodbye and put [[hangup]] on its own last line.)";
 setOwnerName("Andrei");
@@ -343,7 +341,7 @@ describe("CallManager: Andrei calls", () => {
     assert.ok(listening > lastAudio);
     assert.deepEqual(h.transcript(call.id).slice(1), [
       ["andrei", "Как дела?"],
-      ["agent", "Всё идёт по плану. Рассылка готова на **80%**! Осталось проверить тексты?"],
+      ["agent", "Всё идёт по плану. Рассылка готова на 80%! Осталось проверить тексты?"],
     ]);
     assert.deepEqual(h.lastSave()!.transcript, h.manager.get(call.id)!.transcript);
     assert.ok(h.voice.spoken.filter((line) => !FIXED.has(line.text)).every((line) => line.language === "ru"));
@@ -856,24 +854,23 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.said(), ["Да, слушаю.", "Хорошо."]);
   });
 
-  test("long replies are capped at four sentences or about 500 characters, then point to the chat", async () => {
+  test("a long reply is spoken whole, the call transcript shows exactly the spoken words, and nothing is added", async () => {
     const h = harness();
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Расскажи подробно"), "audio/wav");
     await h.manager.agentReply(call.id, "Раз. Два. Три. Четыре. Пять. Шесть.");
     await h.manager.settled(call.id);
-    assert.deepEqual(h.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Подробности в чате."]);
+    assert.deepEqual(h.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Пять.", "Шесть."]);
     assert.equal(h.transcript(call.id).at(-1)![1], "Раз. Два. Три. Четыре. Пять. Шесть.");
+    assert.ok(!h.voice.spoken.some((line) => line.text === "Подробности в чате."), "no pointer to the chat is synthesised either");
     const en = harness();
     const second = await en.begin();
     await en.manager.utterance(second.id, speech("Tell me everything"), "audio/wav");
-    const long = `${"word ".repeat(130).trim()}. Second sentence.`;
-    await en.manager.agentReply(second.id, long);
+    const sentence = `${"word ".repeat(130).trim()}.`;
+    await en.manager.agentReply(second.id, `${sentence} Second sentence.`);
     await en.manager.settled(second.id);
-    const spoken = en.said().slice(1);
-    assert.equal(spoken.length, 2);
-    assert.ok(spoken[0]!.length <= 501 && spoken[0]!.endsWith("…"));
-    assert.equal(spoken[1], "Details are in the chat.");
+    assert.deepEqual(en.said().slice(1), [sentence, "Second sentence."], "a sentence over 500 characters is not clipped");
+    assert.equal(en.transcript(second.id).at(-1)![1], `${sentence} Second sentence.`);
     const parts = harness();
     const third = await parts.begin();
     await parts.manager.utterance(third.id, speech("Расскажи подробно"), "audio/wav");
@@ -881,15 +878,23 @@ describe("CallManager: Andrei calls", () => {
     parts.manager.agentInterim(third.id, " Три. Четыре. Пять.", null, "m1");
     await parts.manager.agentReply(third.id, " Шесть.", null, "m1");
     await parts.manager.settled(third.id);
-    assert.deepEqual(parts.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Подробности в чате."], "pieces of one message written while it streams share the cap");
-    assert.deepEqual(parts.transcript(third.id).filter(([who]) => who === "agent").slice(1), [["agent", "Раз. Два. Три. Четыре. Пять. Шесть."]], "and one line of the transcript");
+    assert.deepEqual(parts.said().slice(1), ["Раз.", "Два.", "Три.", "Четыре.", "Пять.", "Шесть."], "pieces of one message written while it streams are all spoken");
+    assert.deepEqual(parts.transcript(third.id).filter(([who]) => who === "agent").slice(1), [["agent", "Раз. Два. Три. Четыре. Пять. Шесть."]], "in one line of the transcript");
     const mixed = harness();
     const fourth = await mixed.begin();
     await mixed.manager.utterance(fourth.id, speech("Что с пул-реквестом?"), "audio/wav");
     mixed.manager.agentInterim(fourth.id, "Раз. Два. Три.", null, "m2");
     await mixed.manager.agentReply(fourth.id, " Pull request merged. Done.", null, "m2");
     await mixed.manager.settled(fourth.id);
-    assert.deepEqual(mixed.said().slice(1), ["Раз.", "Два.", "Три.", "Pull request merged.", "Подробности в чате."], "a piece without Cyrillic keeps the language of the message");
+    assert.deepEqual(mixed.said().slice(1), ["Раз.", "Два.", "Три.", "Pull request merged.", "Done."]);
+    assert.deepEqual(mixed.voice.spoken.filter((line) => !FIXED.has(line.text)).map((line) => line.language), ["ru", "ru", "ru", "ru", "ru"], "a piece without Cyrillic keeps the language of the message");
+    const marked = harness();
+    const fifth = await marked.begin();
+    await marked.manager.utterance(fifth.id, speech("Где отчёт?"), "audio/wav");
+    await marked.manager.agentReply(fifth.id, "Отчёт готов, вот [ссылка](https://example.com/r) и `код`.\n\n```ts\nconst x = 1;\n```\nПодробности в чате.");
+    await marked.manager.settled(fifth.id);
+    assert.deepEqual(marked.said().slice(1), ["Отчёт готов, вот ссылка и код.", "Подробности в чате."], "the agent's own pointer to the chat is spoken like any sentence");
+    assert.equal(marked.transcript(fifth.id).at(-1)![1], marked.said().slice(1).join(" "), "the line shows what was said, without links, code or markup");
   });
 
   test("barge-in drops the audio not yet sent, marks the line as cut off and tells the agent next time", async () => {
@@ -1454,16 +1459,17 @@ describe("CallManager: streamed speech", () => {
     assert.equal(h.phases().at(-1), "listening");
   });
 
-  test("a long streamed reply keeps the cap and ends with the cached pointer to the chat", async () => {
+  test("a long streamed reply is streamed whole, in order, with nothing added", async () => {
     const voice = streamingVoice();
     const h = harness({ voice });
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Расскажи всё"), "audio/wav");
     await h.manager.agentReply(call.id, "Раз. Два. Три. Четыре. Пять. Шесть.");
     await h.manager.settled(call.id);
-    assert.deepEqual(h.said().slice(1), ["Раз.#1", "Раз.#2", "Два.#1", "Два.#2", "Три.#1", "Три.#2", "Четыре.#1", "Четыре.#2", "Подробности в чате."]);
-    assert.deepEqual(h.audio().map((frame) => frame.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    assert.ok(!voice.streams.some((stream) => stream.text === "Пять."));
+    assert.deepEqual(h.said().slice(1), ["Раз.#1", "Раз.#2", "Два.#1", "Два.#2", "Три.#1", "Три.#2", "Четыре.#1", "Четыре.#2", "Пять.#1", "Пять.#2", "Шесть.#1", "Шесть.#2"]);
+    assert.deepEqual(h.audio().map((frame) => frame.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert.deepEqual(voice.streams.map((stream) => stream.text), ["Раз.", "Два.", "Три.", "Четыре.", "Пять.", "Шесть."]);
+    assert.equal(h.transcript(call.id).at(-1)![1], "Раз. Два. Три. Четыре. Пять. Шесть.");
   });
 
   test("barge-in mid-stream stops the chunks, aborts the open streams and marks the line", async () => {
