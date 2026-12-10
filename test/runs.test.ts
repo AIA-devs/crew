@@ -147,6 +147,96 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Всё чисто." }]);
   });
 
+  test("in a call turn his new words cut short, the cut-off text is not spoken when the agent starts the same sentence again", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nоборот через Юлю"), "audio/wav");
+    const cut = app.fake.narrate(alpha, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в", { streaming: true });
+    await app.supervisor.pollCalls();
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nсверху НДС", "andrei-call", { callId: call.id, payload: { steer: true } });
+    app.fake.stream(alpha, cut, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в год, идёт через ИП Юли, она", false);
+    await app.supervisor.pollCalls();
+    assert.equal(app.stub.interims.length, 0, "the cut-off text waits for what comes next");
+    const again = app.fake.narrate(alpha, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в год, идёт через ИП Юли, она на упрощёнке и сверху платит НДС. То есть", { streaming: true });
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в год, идёт через ИП Юли, она на упрощёнке и сверху платит НДС."]);
+    app.fake.stream(alpha, again, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в год, идёт через ИП Юли, она на упрощёнке и сверху платит НДС. То есть Юля наш клиент.", false);
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.length, 1);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "То есть Юля наш клиент." }]);
+  });
+
+  test("in a steered call turn, the part of a cut-off text already spoken is not said again by the retold text", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nчто с оборотом?"), "audio/wav");
+    const cut = app.fake.narrate(alpha, "Ясно. Основной оборот идёт через", { streaming: true });
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Ясно."]);
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи НДС", "andrei-call", { callId: call.id, payload: { steer: true } });
+    app.fake.stream(alpha, cut, "Ясно. Основной оборот идёт через ИП Юли, она", false);
+    const again = app.fake.narrate(alpha, "Ясно. Основной", { streaming: true });
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.length, 1, "too little of the new text to tell yet");
+    app.fake.stream(alpha, again, "Ясно. Основной оборот идёт через ИП Юли, и сверху она платит НДС. Дальше.", false);
+    app.fake.reply(alpha, null);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Ясно."]);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Основной оборот идёт через ИП Юли, и сверху она платит НДС. Дальше." }]);
+  });
+
+  test("in a steered call turn, a lead-in ending in a colon is spoken at once, a cut-off text followed by a different one is spoken before it, and one with nothing after it is spoken after a pause", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпосмотри логи"), "audio/wav");
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи базу", "andrei-call", { callId: call.id, payload: { steer: true } });
+    app.fake.narrate(alpha, "Смотрю логи:");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Смотрю логи:"]);
+    app.fake.narrate(alpha, "В логах пусто, а база");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.length, 1);
+    app.fake.narrate(alpha, "Базу тоже открою.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text).slice(1), ["В логах пусто, а база", "Базу тоже открою."]);
+    app.fake.narrate(alpha, "И ещё проверю очередь");
+    await app.supervisor.pollCalls();
+    app.clock.advance(2000);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.length, 3, "held while the agent may still go on");
+    app.clock.advance(600);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.at(-1)!.text, "И ещё проверю очередь");
+  });
+
+  test("a cut-off text still held when the steered call turn ends is dropped if the final text retells it, and the final text is spoken once", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nвторое", "andrei-call", { callId: call.id, payload: { steer: true } });
+    app.fake.narrate(alpha, "[[topic: x]]\nОтвечаю сразу на оба, первое");
+    await app.supervisor.pollCalls();
+    app.fake.reply(alpha, "[[topic: x]]\nОтвечаю сразу на оба: первое сделаю, второе тоже.");
+    await app.supervisor.pollCalls();
+    assert.equal(app.stub.interims.length, 0);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Отвечаю сразу на оба: первое сделаю, второе тоже." }]);
+  });
+
+  test("in a call turn nobody steered, text without an ending is spoken as soon as it is written", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nчто там?"), "audio/wav");
+    app.fake.narrate(alpha, "Смотрю логи");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Смотрю логи"]);
+  });
+
   test("words steered into a running call turn are not sent again, and the agent answers them once in that turn", async () => {
     app = makeApp();
     const { alpha } = await boot(app);

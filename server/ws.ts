@@ -78,15 +78,18 @@ export class Hub {
     return this.callSockets.release(client);
   }
 
-  sendAudio(callId: string, header: object, bytes: Buffer): void {
+  sendAudio(callId: string, header: object, bytes: Buffer): number {
     const bound = this.callSockets.get(callId);
     const targets = bound && bound.readyState === WebSocket.OPEN ? [bound] : [...this.clients];
     const json = JSON.stringify(header);
+    let buffered = 0;
     for (const client of targets) {
       if (client.readyState !== WebSocket.OPEN) continue;
       client.send(json);
       client.send(bytes, { binary: true });
+      buffered = Math.max(buffered, client.bufferedAmount);
     }
+    return buffered;
   }
 
   bannerFrame(): { t: "banner"; level: Level; text: string } {

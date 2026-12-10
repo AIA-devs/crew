@@ -36,6 +36,12 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew reply <t-id> [--task <slug>] <text>|-
                                           answer in that conversation; at most 12 messages per conversation,
                                           20 per hour from you
+  crew agent create --name <id> --project <path> [--title "<display name>"] [--thread <T3 thread id or link>]
+                    [--description "<one line>"] [--model opus|fable] [--brief]
+                                          a new super agent, only when ${owner} asks for a separate agent: in
+                                          your project folder or a folder inside it; --thread makes an existing
+                                          thread of yours its conversation (else it starts a fresh one);
+                                          --brief reads a first brief from stdin into its memory
   crew agenda add [--task <slug>] <text>|-
                                           put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
@@ -70,8 +76,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
                                           push-skipped, push-config and client-diag events, one line each
   crew diag [N] [--call <callId>|--agent <id>]
-                                          from any local tool: the last N (default 40) call-diag, client-diag
-                                          and call-turn events, one line each, for one call or agent if given
+                                          from any local tool: the last N (default 40) call-diag, client-diag,
+                                          call-turn and call-say events, one line each, for one call or agent if given
   crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]
                                           from any local tool: app diagnostics of the Mac and iPhone apps
                                           (window, hangs, crashes) for a time window, oldest first, the last N
@@ -284,6 +290,23 @@ async function main(argv: string[]): Promise<string> {
       const text = words.length === 0 ? await readStdin("message") : await textArg(words, "message");
       if (!text.trim()) throw new CliError(usage);
       return call("reply", { id, task: flag(parsed, "task") ?? null, text });
+    }
+    case "agent": {
+      const usage = 'usage: crew agent create --name <id> --project <path> [--title "<display name>"] [--thread <T3 thread id or link>] [--description "<one line>"] [--model opus|fable] [--brief]';
+      const valued = ["name", "title", "project", "thread", "description", "model"];
+      const parsed = parse(rest.slice(1), valued);
+      if (rest[0] !== "create" || parsed.positional.length > 0) throw new CliError(usage);
+      if ([...parsed.flags.entries()].some(([name, value]) => (name === "brief" ? value !== true : !valued.includes(name) || typeof value !== "string"))) throw new CliError(usage);
+      if (!flag(parsed, "name")?.trim() || !flag(parsed, "project")?.trim()) throw new CliError(usage);
+      const model = flag(parsed, "model");
+      if (model !== undefined && model !== "opus" && model !== "fable") throw new CliError("--model must be opus or fable");
+      let brief: string | null = null;
+      if (parsed.flags.has("brief")) {
+        brief = await readStdin("brief");
+        if (!brief.trim()) throw new CliError("the brief on stdin is empty");
+      }
+      const project = flag(parsed, "project")!.trim();
+      return call("agent/create", { name: flag(parsed, "name"), title: flag(parsed, "title") ?? null, project: project.startsWith("~") || isAbsolute(project) ? project : resolve(project), thread: flag(parsed, "thread") ?? null, description: flag(parsed, "description") ?? null, model: model ?? null, brief });
     }
     case "agenda":
       return agenda(rest);

@@ -1,15 +1,16 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { AGENT_AREA_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../web/src/agentSlug.ts";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { AGENT_AREA_MAX, AGENT_ID_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../web/src/agentSlug.ts";
 import { BIRD_VERSION, LOOK_COLORS, LOOK_CRESTS, LOOK_SHAPES, type Look, lookFromKey, lookKey, parseLook } from "../web/src/brand/bird.ts";
 import type { Agents } from "./agents.ts";
-import { type AgentConfig, appAgentFile, appAreaFile, type Config, readAppAgent } from "./config.ts";
-import { errorText } from "./errors.ts";
+import { AGENT_ID, type AgentConfig, appAgentFile, appAreaFile, type Config, readAppAgent } from "./config.ts";
+import { errorText, UserError } from "./errors.ts";
 import { CREW_MESSAGES, ownerHeader, ownerName } from "./protocol.ts";
 import type { Store } from "./store.ts";
-import type { T3 } from "./t3/types.ts";
+import { type T3, threadGone } from "./t3/types.ts";
 import { AGENT_ERRORS } from "./texts.ts";
 
 export type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look | null; baseLook: Look | null };
@@ -22,6 +23,13 @@ export type AgentCommand =
   | { t: "agent.archive"; nonce: string; agentId: string }
   | { t: "agent.restore"; nonce: string; agentId: string };
 export type GitRun = (args: string[], cwd: string) => Promise<string>;
+export type AgentCreateRequest = { name: unknown; title?: unknown; project: unknown; thread?: unknown; description?: unknown; model?: unknown; brief?: unknown };
+export type AgentCreated = { agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean };
+type CheckedRequest = { id: string; name: string; project: string; thread: string | null; area: string | null; model: string | null; brief: string | null };
+
+export const BRIEF_MAX = 20_000;
+export const CREATE_MODELS: ReadonlySet<string> = new Set(["opus", "fable"]);
+export const CREATE_USAGE = 'usage: crew agent create --name <id> --project <path> [--title "<display name>"] [--thread <T3 thread id or link>] [--description "<one line>"] [--model opus|fable] [--brief]';
 
 export const AGENT_FRAMES: ReadonlySet<string> = new Set(["agent.create", "agent.look", "agent.archive", "agent.restore"]);
 export const NONCE_MAX = 100;
@@ -42,8 +50,61 @@ export type RosterDeps = {
   rootsChanged(): void;
   resync?(): void;
   log(kind: string, agentId: string | null, detail: unknown): void;
+  notice?(agentId: string, text: string): void;
   git?: GitRun;
 };
+
+export function expandTilde(path: string, home: string = homedir()): string {
+  return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
+}
+
+export function insideFolder(folder: string, root: string): boolean {
+  const rel = relative(root, folder);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function realFolder(path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    return statSync(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+export function threadIdOf(ref: string): { threadId: string; environmentId: string | null } | null {
+  const raw = ref.trim();
+  if (!raw || raw.length > 2048) return null;
+  if (/^https?:\/\//i.test(raw)) {
+    const linked = threadReference(raw);
+    return linked ? { threadId: linked.threadId, environmentId: linked.environmentId } : null;
+  }
+  const scheme = /^t3-thread:\/\/v\d+\/([^/]+)\/([^?#\s]+)$/.exec(raw);
+  try {
+    if (scheme) return { threadId: decodeURIComponent(scheme[2]!), environmentId: decodeURIComponent(scheme[1]!) };
+  } catch {
+    return null;
+  }
+  return /[\s/\u0000-\u001f\u007f]/u.test(raw) ? null : { threadId: raw, environmentId: null };
+}
+
+export function freeLook(id: string, taken: ReadonlySet<string>): Look {
+  const all: Look[] = [];
+  for (const crest of LOOK_CRESTS) for (const color of LOOK_COLORS) for (const shape of LOOK_SHAPES) all.push({ shape: shape.id, color: color.id, crest: crest.id });
+  const start = createHash("sha256").update(id).digest().readUInt32BE(0) % all.length;
+  for (let i = 0; i < all.length; i += 1) {
+    const look = all[(start + i) % all.length]!;
+    if (!taken.has(lookKey(look))) return look;
+  }
+  return all[start]!;
+}
+
+export function indexWithBrief(index: string, creator: string, at: string): string {
+  const task = `- start · Brief from ${creator} · open`;
+  const now = `- ${at}: created by ${creator}; the brief is in tasks/start.md.`;
+  const withTask = index.includes("## Open tasks\n") ? index.replace("## Open tasks\n", `## Open tasks\n\n${task}\n`) : `${index.trimEnd()}\n\n## Open tasks\n\n${task}\n`;
+  return withTask.includes("## Now\n") ? withTask.replace("## Now\n", `## Now\n\n${now}\n`) : `${withTask.trimEnd()}\n\n## Now\n\n${now}\n`;
+}
 
 export function parseAgentCommand(frame: Record<string, unknown>): AgentCommand | null {
   const t = frame.t;
@@ -332,6 +393,162 @@ export class Roster {
     agents.queue(id, setup, "created", { summary: `created: voice chat with ${source.title}` });
     void agents.kick(id).catch((error) => this.deps.log("agent-greeting-failed", id, { error: errorText(error) }));
     return { ok: true, agentId: id };
+  }
+
+  createByAgent(creatorId: string, raw: AgentCreateRequest): Promise<AgentCreated> {
+    const next = this.chain.then(() => this.createFor(creatorId, raw));
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  private deny(creatorId: string, error: string, status = 400): never {
+    this.deps.log("agent-refused", creatorId, { frame: "cli agent create", error });
+    throw new UserError(error, status);
+  }
+
+  private checkRequest(creatorId: string, raw: AgentCreateRequest): CheckedRequest {
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    const id = text(raw.name);
+    if (!id || id.length > AGENT_ID_MAX || !AGENT_ID.test(id) || id.endsWith("-")) this.deny(creatorId, `--name is the new agent's id: lowercase letters, digits and dashes, up to ${AGENT_ID_MAX} characters. ${CREATE_USAGE}`);
+    const name = cleanAgentName(text(raw.title) || id);
+    if (!agentNameValid(name)) this.deny(creatorId, `--title: ${AGENT_ERRORS.name}`);
+    const area = text(raw.description);
+    if (area.length > AGENT_AREA_MAX) this.deny(creatorId, `--description: up to ${AGENT_AREA_MAX} characters.`);
+    const model = text(raw.model);
+    if (model && !CREATE_MODELS.has(model)) this.deny(creatorId, "--model must be opus or fable");
+    const brief = text(raw.brief);
+    if (brief.length > BRIEF_MAX) this.deny(creatorId, `The brief is too long: up to ${BRIEF_MAX} characters. Put the rest into files and name them in the brief.`);
+    const project = text(raw.project);
+    if (!project) this.deny(creatorId, `--project <path> is required: your project folder or a folder inside it. ${CREATE_USAGE}`);
+    return { id, name, project, thread: text(raw.thread) || null, area: area || null, model: model || null, brief: brief || null };
+  }
+
+  private ownedFolder(creatorId: string, path: string): string {
+    const creator = this.deps.agents.config(creatorId);
+    const own = realFolder(creator.projectRoot);
+    const wanted = expandTilde(path);
+    const folder = isAbsolute(wanted) ? realFolder(resolve(wanted)) : null;
+    if (!own || !folder || !insideFolder(folder, own)) this.deny(creatorId, `--project must be your project folder ${tildePath(creator.projectRoot)} or an existing folder inside it, as a full path.`, 403);
+    return folder!;
+  }
+
+  private bindable(creatorId: string, ref: string): { threadId: string; link: string; title: string; ownSub: boolean } {
+    const { store, t3, agents } = this.deps;
+    const parsed = threadIdOf(ref);
+    if (!parsed) this.deny(creatorId, "--thread takes a T3 thread id or a T3 thread link.");
+    const { threadId, environmentId } = parsed!;
+    if (environmentId && environmentId !== threadReference(t3.link(threadId))?.environmentId) this.deny(creatorId, "That thread link is from another T3 environment: Crew binds only threads of this server's T3.");
+    const holder = store.agentForThread(threadId);
+    if (holder) this.deny(creatorId, `${threadId} is already a thread of the super agent ${holder}: a thread belongs to one agent.`, 409);
+    const thread = t3.thread(threadId);
+    const gone = threadGone(thread);
+    if (gone) this.deny(creatorId, `${threadId}: ${gone} in T3`, 404);
+    const sub = store.sub(threadId);
+    if (sub && sub.agent_id !== creatorId) this.deny(creatorId, `${threadId} is a sub-agent or linked thread of ${sub.agent_id}: only that agent can hand it over.`, 403);
+    if (!sub || sub.linked) {
+      const own = realFolder(agents.config(creatorId).projectRoot);
+      const root = t3.projectRootForThread?.(threadId) ?? null;
+      const folder = root && isAbsolute(root) ? realFolder(root) : null;
+      if (!own || !folder || !insideFolder(folder, own)) this.deny(creatorId, `${threadId} is not a thread of your project ${tildePath(agents.config(creatorId).projectRoot)} and not a sub-agent you started.`, 403);
+    }
+    return { threadId, link: thread!.link || t3.link(threadId), title: thread!.title, ownSub: sub !== null && sub !== undefined };
+  }
+
+  private async ensureProject(creatorId: string, root: string, name: string): Promise<void> {
+    const { t3 } = this.deps;
+    try {
+      if (t3.projectIdForRoot(root)) return;
+      if (!t3.addProject) throw new Error("this T3 cannot add projects");
+      await t3.addProject(root, name);
+    } catch (error) {
+      this.deny(creatorId, AGENT_ERRORS.t3Refused(reasonOf(error)), 502);
+    }
+  }
+
+  private async isRepository(root: string): Promise<boolean> {
+    try {
+      return (await this.git(["rev-parse", "--is-inside-work-tree"], root)).trim() === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  private async createFor(creatorId: string, raw: AgentCreateRequest): Promise<AgentCreated> {
+    const { cfg, store, agents } = this.deps;
+    if (!agents.has(creatorId)) this.deny(creatorId, AGENT_ERRORS.noAgent(creatorId), 403);
+    if (agents.config(creatorId).sourceThreadId) this.deny(creatorId, "A voice chat cannot create agents.", 403);
+    const input = this.checkRequest(creatorId, raw);
+    const { id } = input;
+    if (this.idTaken(id)) this.deny(creatorId, AGENT_ERRORS.idTaken(id), 409);
+    const sameName = agents.list.find((agent) => agents.displayName(agent.id).toLowerCase() === input.name.toLowerCase());
+    if (sameName) this.deny(creatorId, `There is already an agent named ${input.name} (${sameName.id}): pick another --title.`, 409);
+    const root = this.ownedFolder(creatorId, input.project);
+    const bound = input.thread ? this.bindable(creatorId, input.thread) : null;
+    await this.ensureProject(creatorId, root, input.name);
+    const creatorName = agents.displayName(creatorId);
+    const area = input.area ?? `A separate agent for ${input.name}, split off from ${creatorName}.`;
+    const worktrees = await this.isRepository(root);
+    const at = this.deps.clock().toISOString();
+    const taken = new Set(agents.list.map((agent) => store.agent(agent.id)?.look ?? "").filter(Boolean));
+    const look = freeLook(id, taken);
+    const dir = join(cfg.home, "agents", id);
+    const definition: AgentConfig = { id, name: input.name, projectRoot: root, identity: appAreaFile(cfg.home, id), worktrees, createdAt: at, createdBy: creatorId, ...(bound ? { boundThreadId: bound.threadId } : {}) };
+    let madeDir = false;
+    try {
+      mkdirSync(join(cfg.home, "agents"), { recursive: true });
+      mkdirSync(dir);
+      madeDir = true;
+      writeFileSync(definition.identity, [`## Your area: {{name}}`, "", area, "", `Your project folder is \`{{projectRoot}}\`${worktrees ? "" : " (a plain folder, not a git repository)"}. Its \`CLAUDE.md\` and \`AGENTS.md\`, where they exist, are binding for you and every sub-agent. ${creatorName} (\`${creatorId}\`) created you at {{owner}}'s request and works in the same folder: agree with it over \`crew tell ${creatorId}\` before you change what it holds.`, ""].join("\n"));
+      const { identity: _identity, ...saved } = definition;
+      writeFileSync(appAgentFile(cfg.home, id), `${JSON.stringify(saved, null, 2)}\n`);
+      const earlier = bound ? this.deps.t3.runs(bound.threadId, 0) : [];
+      store.tx(() => {
+        store.ensureAgent(id, input.name);
+        store.updateAgent(id, { look: lookKey(look), archived_at: null });
+        agents.add(definition);
+        if (input.model) agents.setModel(id, input.model);
+        if (input.brief) {
+          const memory = agents.memoryDir(id);
+          writeFileSync(join(memory, "tasks", "start.md"), `# start: brief from ${creatorName}\n\nWritten by ${creatorName} (${creatorId}) when it created this agent, ${agents.stamp()}.\n\n${input.brief}\n`);
+          writeFileSync(join(memory, "index.md"), indexWithBrief(readFileSync(join(memory, "index.md"), "utf8"), creatorName, agents.stamp()));
+        }
+        const text = bound
+          ? agents.adoptionText(id, CREW_MESSAGES.boundHeader(agents.stamp(), input.name, creatorName), CREW_MESSAGES.boundStart(creatorName, area, input.brief))
+          : CREW_MESSAGES.createdByAgent(agents.stamp(), input.name, creatorName, area, root, input.brief);
+        if (bound) {
+          for (const run of earlier) {
+            store.markProcessed(run.runId, bound.threadId);
+            store.markProcessed(`direct:${run.runId}`, bound.threadId);
+          }
+          store.addAgentThread(bound.threadId, id, `bound by ${creatorId}`, agents.rulesVersion(definition));
+          store.updateAgent(id, { current_thread_id: bound.threadId, stale: 0 });
+          if (bound.ownSub) {
+            store.updateSub(bound.threadId, { state: "done" });
+            store.dropSubQueue(bound.threadId);
+          }
+        }
+        store.addEvent("agent-created", id, { id, name: input.name, projectRoot: root, look: lookKey(look), createdBy: creatorId, boundThreadId: bound?.threadId ?? null, model: input.model, brief: input.brief !== null });
+        store.addEvent("agent-created-by-agent", creatorId, { id, name: input.name, projectRoot: root, threadId: bound?.threadId ?? null });
+        if (bound?.ownSub) store.addEvent("subagent-handed-over", creatorId, { threadId: bound.threadId, to: id });
+        agents.queue(id, text, "created", { summary: `created: ${creatorName} created you in Crew` });
+      });
+    } catch (error) {
+      agents.remove(id);
+      if (madeDir) rmSync(dir, { recursive: true, force: true });
+      this.deps.log("agent-create-failed", creatorId, { id, step: "setup", root, error: errorText(error) });
+      throw new UserError(AGENT_ERRORS.setupFailed(reasonOf(error)), 500);
+    }
+    try {
+      this.deps.rootsChanged();
+      this.deps.announce(id);
+      if (bound?.ownSub) this.deps.announce(creatorId);
+      this.deps.notice?.(id, bound ? `Created by ${creatorName} from the T3 thread “${bound.title}”.` : `Created by ${creatorName}.`);
+      this.deps.notice?.(creatorId, bound ? `Created the agent ${input.name} from the T3 thread “${bound.title}”.` : `Created the agent ${input.name}.`);
+    } catch (error) {
+      this.deps.log("agent-create-failed", id, { id, step: "announce", error: errorText(error) });
+    }
+    void agents.kick(id).catch((error) => this.deps.log("agent-greeting-failed", id, { error: errorText(error) }));
+    return { agentId: id, name: input.name, projectRoot: root, threadId: bound?.threadId ?? null, link: bound?.link ?? null, handedOver: bound?.ownSub === true };
   }
 
   setLook(agentId: string, raw: unknown): AgentResult {
