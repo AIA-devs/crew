@@ -16,6 +16,14 @@ on:
         description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, question, select, jump, reply, attach, sends, switches, call, keys, files, folders, voice, sheets, agents); empty runs all
         type: string
         default: ""
+      snapshot_runner:
+        description: The runner for mac_snapshot (xcode-27 is macOS 27 with Xcode 27, as on Andrei's Mac; macos-26 the system before)
+        type: string
+        default: xcode-27
+      snapshot_history:
+        description: Older messages the seed writes into every chat before the scenarios (0 by default)
+        type: string
+        default: ""
       send_rounds:
         description: Rounds of the sends step (a pasted file, a pasted image and a plain message each, per launch); empty means 6
         type: string
@@ -85,7 +93,7 @@ jobs:
 
   mac-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.snapshot_runner || 'xcode-27' }}
     timeout-minutes: 50
     env:
       CREW_PORT: "4831"
@@ -106,10 +114,11 @@ jobs:
             CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$SNAPSHOT_DIR/server.log" 2>&1 &
           nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" --new-agents \
-            --projects "$RUNNER_TEMP/projects" --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
-      - name: Select Xcode 26
+            --projects "$RUNNER_TEMP/projects" --history "${{ inputs.snapshot_history || '0' }}" --out "$SNAPSHOT_DIR/seed.json" > "$SNAPSHOT_DIR/seed.log" 2>&1 &
+      - name: Select the newest Xcode
         run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sw_vers
+          xcode=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -iv beta | sort -V | tail -1)
           if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
           xcodebuild -version
       - name: Build the Mac app signed ad hoc

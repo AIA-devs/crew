@@ -659,11 +659,28 @@ maximised_frame() {
   defaults write "$prefs" "NSWindow Frame MainSceneWindow" -string "$vx $vy $vw $vh $vx $vy $vw $vh "
 }
 
+pane_check() {
+  local tag="$1" since="$2" agent="$3" log lines
+  sleep 4
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-pane-$tag.txt"
+  lines="$(grep -E " · pane: [a-z-]+ · chat $agent · " <<< "$log")"
+  note "pane $tag: $(tail -1 <<< "$lines")"
+  if [ -z "$lines" ]; then
+    verdict "fits-screen-$tag-pane" "FAIL (no pane line for $agent)"
+  elif grep -q " · MISMATCH · " <<< "$lines"; then
+    verdict "fits-screen-$tag-pane" "FAIL ($(grep -A3 " · MISMATCH · " <<< "$log" | tail -3 | tr '\n' ';'))"
+  else
+    verdict "fits-screen-$tag-pane" pass
+  fi
+}
+
 fit_launch() {
-  local mode="$1" tag="$2" agent="${agents[1]:-${agents[0]:-}}"
+  local mode="$1" tag="$2" agent="${agents[1]:-${agents[0]:-}}" other="${agents[2]:-${agents[0]:-}}" since
   shift 2
   quit_app
   note "launch $tag: zoom $(zoom_level), saved frame $(defaults read "$prefs" "NSWindow Frame MainSceneWindow" 2>/dev/null || echo unset)"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   launch "$mode-screen-$tag" "$@" || return 1
   wait_connected || note "no client connected ($tag)"
   sleep 4
@@ -671,9 +688,24 @@ fit_launch() {
   shot "41-screen-$tag-$mode"
   fit_check "$tag-at-launch" "Settings" "New agent"
   [ -n "$agent" ] || return 0
-  open_chat "$agent" chat 3
-  fit_check "$tag-chat" "Settings" "New agent" "Show the agent page" "Attach" "Message"
+  note "click $(agent_name "$agent") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$agent"),")"
+  sleep 3
+  fit_check "$tag-chat" "Settings" "New agent" "Show the agent page" "Attach" "Message" "Record a voice message"
+  pane_check "$tag-chat" "$since" "$agent"
   shot "41-screen-$tag-chat-$mode"
+  [ "$tag" = max-115 ] || return 0
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  note "click $(agent_name "$other") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$other"),")"
+  sleep 3
+  fit_check "$tag-other-chat" "Show the agent page" "Attach" "Message" "Record a voice message"
+  pane_check "$tag-other-chat" "$since" "$other"
+  shot "41-screen-$tag-other-chat-$mode"
+  note "agent page ($tag): $(run_tool press "$(app_pid)" "Show the agent page")"
+  sleep 2
+  fit_check "$tag-agent-page" "Attach" "Message" "Record a voice message"
+  shot "41-screen-$tag-agent-page-$mode"
+  note "agent page closed ($tag): $(run_tool press "$(app_pid)" "Hide the agent page")"
+  sleep 1
 }
 
 screen_fit() {

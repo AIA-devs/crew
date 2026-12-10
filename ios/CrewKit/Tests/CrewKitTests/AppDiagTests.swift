@@ -266,10 +266,60 @@ final class AppDiagTests: XCTestCase {
         XCTAssertEqual(geometry.problems, ["window 400,200 1239.7x820.05 partly off the screen's visible 0,0 1470x923"])
     }
 
+    func testRootContentLaidOutAtTheWindowsSizeIsAProblem() {
+        var geometry: WindowGeometry = fitting()
+        geometry.inside = CGRect(x: 0, y: 0, width: 1400, height: 926.09)
+        XCTAssertEqual(geometry.problems, [])
+        XCTAssertTrue(geometry.line.contains(" · inside 0,0 1400x926.09 · "))
+        geometry.inside = CGRect(x: 0, y: 0, width: 1610, height: 1065)
+        XCTAssertEqual(geometry.problems, ["the root's content 0,0 1610x1065 is past the root bounds 1400x926.09 (right by 210, bottom by 138.91)"])
+    }
+
     func testTheDedupKeyIgnoresWhereTheWindowIs() {
         var moved: WindowGeometry = fitting()
         moved.nsFrame = CGRect(x: 10, y: 20, width: 1239.7, height: 820.05)
         XCTAssertEqual(moved.key, fitting().key)
         XCTAssertNotEqual(moved.line, fitting().line)
+    }
+    private func pane() -> ChatPaneGeometry {
+        ChatPaneGeometry(
+            zoom: 1.15,
+            root: CGSize(width: 1660.87, height: 1042.61),
+            parts: [
+                ChatPaneGeometry.Part(name: "chat", frame: CGRect(x: 287, y: 0, width: 1373.87, height: 1042.61)),
+                ChatPaneGeometry.Part(name: "composer", frame: CGRect(x: 287, y: 970, width: 1373.87, height: 72.61)),
+            ],
+            listContent: 1373.87,
+            listWidth: 1373.87,
+            chain: [ChatPaneGeometry.Part(name: "UIView", frame: CGRect(x: 287, y: 0, width: 1373.87, height: 1042.61))]
+        )
+    }
+
+    func testAChatPaneInsideTheRootHasNoProblems() {
+        XCTAssertEqual(pane().problems, [])
+        XCTAssertEqual(pane().line, "zoom 1.15 · root 1660.87x1042.61 · chat 287,0 1373.87x1042.61 · composer 287,970 1373.87x72.61 · list content 1373.87 in 1373.87")
+    }
+
+    func testAChatPanePastTheRootSaysWhichEdgeAndWhatAboveItOverflows() {
+        var geometry: ChatPaneGeometry = pane()
+        geometry.parts[0].frame = CGRect(x: 287, y: 0, width: 1623.87, height: 1042.61)
+        geometry.parts[1].frame = CGRect(x: 287, y: 970, width: 1623.87, height: 80)
+        geometry.chain = [
+            ChatPaneGeometry.Part(name: "UIView", frame: CGRect(x: 287, y: 0, width: 1623.87, height: 1042.61)),
+            ChatPaneGeometry.Part(name: "UILayoutContainerView", frame: CGRect(x: 0, y: 0, width: 1660.87, height: 1042.61)),
+        ]
+        XCTAssertEqual(geometry.problems, [
+            "chat 287,0 1623.87x1042.61 is past the root 1660.87x1042.61 (right by 250)",
+            "composer 287,970 1623.87x80 is past the root 1660.87x1042.61 (right by 250, bottom by 7.39)",
+            "past the root above the chat: UIView 287,0 1623.87x1042.61",
+        ])
+    }
+
+    func testAListWhoseContentIsWiderThanItIsAProblem() {
+        var geometry: ChatPaneGeometry = pane()
+        geometry.listContent = 1600
+        XCTAssertEqual(geometry.problems, ["the list's content is 1600 wide, wider than the list's 1373.87"])
+        geometry.listContent = 1374.5
+        XCTAssertEqual(geometry.problems, [])
     }
 }
