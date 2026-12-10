@@ -28,6 +28,8 @@ struct MacComposerField: UIViewRepresentable {
         view.alwaysBounceVertical = false
         view.showsHorizontalScrollIndicator = false
         view.accessibilityLabel = "Message"
+        view.textColor = PaletteUI.text
+        view.tintColor = UIColor(Palette.accent)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         view.autofocus = active
@@ -66,8 +68,6 @@ struct MacComposerField: UIViewRepresentable {
     }
 
     private func apply(to view: MacComposerTextView) {
-        view.textColor = UIColor(Palette.text)
-        view.tintColor = UIColor(Palette.accent)
         view.onReturn = onReturn
         view.onEscape = onEscape
         view.replying = replying
@@ -116,6 +116,7 @@ final class MacComposerTextView: UITextView {
     private var placedVersion: Int = -1
     private var placedSize: CGSize = .zero
     private var heights: [Measure: CGFloat] = [:]
+    private var line: (size: CGFloat, height: CGFloat)?
     private var consumed: Set<UIKeyboardHIDUsage> = []
     private var focusedOnce: Bool = false
 
@@ -139,7 +140,8 @@ final class MacComposerTextView: UITextView {
         view.storage = storage
         view.storageObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main) { [weak view] _ in
             MainActor.assumeIsolated {
-                view?.onStorageEdit?()
+                guard let view, view.textStorage.editedMask.contains(.editedCharacters) else { return }
+                view.onStorageEdit?()
             }
         }
         return view
@@ -171,7 +173,17 @@ final class MacComposerTextView: UITextView {
     func fittingHeight(width: CGFloat) -> CGFloat {
         let font: UIFont = self.font ?? UIFont.preferredFont(forTextStyle: .body)
         let content: CGFloat = contentHeight(width: width, font: font)
-        return CGFloat(ComposerLayout.height(content: Double(content), lineHeight: Double(layoutManager.defaultLineHeight(for: font))))
+        return CGFloat(ComposerLayout.height(content: Double(content), lineHeight: Double(lineHeight(font))))
+    }
+
+    private func lineHeight(_ font: UIFont) -> CGFloat {
+        if let line, line.size == font.pointSize {
+            return line.height
+        }
+        let measured: CGFloat = MacComposerTextView.measure(NSAttributedString(string: "W", attributes: [.font: font]), width: 1000, padding: 0)
+        let height: CGFloat = measured > 0 ? measured : font.lineHeight
+        line = (font.pointSize, height)
+        return height
     }
 
     private func contentHeight(width: CGFloat, font: UIFont) -> CGFloat {
