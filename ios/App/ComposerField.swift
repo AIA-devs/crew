@@ -32,6 +32,10 @@ struct ComposerField: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         view.autofocus = autofocus
+        view.onStorageEdit = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator, let view else { return }
+            coordinator.sync(view)
+        }
         apply(to: view)
         return view
     }
@@ -87,6 +91,13 @@ struct ComposerField: UIViewRepresentable {
             }
             (textView as? ComposerTextView)?.edited()
         }
+
+        func sync(_ view: ComposerTextView) {
+            let value: String = view.text ?? ""
+            guard text.wrappedValue != value else { return }
+            text.wrappedValue = value
+            view.edited()
+        }
     }
 }
 
@@ -96,7 +107,9 @@ final class ComposerTextView: UITextView {
     var replying: Bool = false
     var onPasteAttachments: (() -> Void)?
     var autofocus: Bool = false
+    var onStorageEdit: (() -> Void)?
     private var storage: NSTextStorage?
+    private var storageObserver: NSObjectProtocol?
     private var version: Int = 0
     private var revealPending: Bool = false
     private var placedVersion: Int = -1
@@ -125,7 +138,18 @@ final class ComposerTextView: UITextView {
         manager.addTextContainer(container)
         let view: ComposerTextView = ComposerTextView(frame: .zero, textContainer: container)
         view.storage = storage
+        view.storageObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main) { [weak view] _ in
+            MainActor.assumeIsolated {
+                view?.onStorageEdit?()
+            }
+        }
         return view
+    }
+
+    deinit {
+        if let storageObserver {
+            NotificationCenter.default.removeObserver(storageObserver)
+        }
     }
 
     override var text: String! {

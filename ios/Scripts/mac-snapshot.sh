@@ -629,6 +629,8 @@ screen_failed=""
 jump_failed=""
 health_failed=""
 composer_failed=""
+look_ocr=""
+look_caret=""
 page_failed=""
 
 verdict() {
@@ -1900,26 +1902,57 @@ switches() {
   fi
 }
 
-composer_text() {
+composer_look() {
   local name="$1" rect x y w h
   rect="$(run_tool frame "$(app_pid)" "=Message")"
   read -r x y w h _ <<< "$rect"
-  if ! [ "${w:-x}" -eq "${w:-x}" ] 2>/dev/null; then
-    echo "no composer ($rect)"
-    return 1
+  if [ "${w:-x}" -eq "${w:-x}" ] 2>/dev/null; then
+    screencapture -x -R "$x,$y,$w,$h" "$out/$name.png" || true
+    look_ocr="$(run_tool ocr "$out/$name.png" | tr '\n' ' ')"
+  else
+    look_ocr="ocr failed: no composer ($rect)"
   fi
-  screencapture -x -R "$x,$y,$w,$h" "$out/$name.png" || { echo "no capture of $rect"; return 1; }
-  run_tool ocr "$out/$name.png" | tr '\n' ' '
+  look_caret="$(run_tool caret "$(app_pid)")"
+  note "composer $name: ocr: $look_ocr; caret: $look_caret"
+}
+
+in_view() {
+  local which="$1" re fy fh y h
+  re="frame (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+)"
+  [[ "$look_caret" =~ $re ]] || return 2
+  fy="${BASH_REMATCH[2]}"
+  fh="${BASH_REMATCH[4]}"
+  re="$which (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+)"
+  [[ "$look_caret" =~ $re ]] || return 2
+  y="${BASH_REMATCH[2]}"
+  h="${BASH_REMATCH[4]}"
+  [ "$y" -ge $((fy - 2)) ] && [ $((y + h)) -le $((fy + fh + 2)) ]
 }
 
 composer_expect() {
-  local check="$1" seen="$2" want="$3" unwanted="${4:-}"
-  if [[ "$seen" != *"$want"* ]]; then
-    verdict "$check" "FAIL ($want is not in view; the composer shows: $seen)"
-  elif [ -n "$unwanted" ] && [[ "$seen" == *"$unwanted"* ]]; then
-    verdict "$check" "FAIL ($unwanted is still in view; the composer shows: $seen)"
+  local check="$1" want="$2" unwanted="${3:-}" end start
+  if [ -n "$look_ocr" ] && [[ "$look_ocr" != "ocr failed"* ]]; then
+    if [[ "$look_ocr" != *"$want"* ]]; then
+      verdict "$check" "FAIL ($want is not in view; the composer shows: $look_ocr)"
+    elif [ -n "$unwanted" ] && [[ "$look_ocr" == *"$unwanted"* ]]; then
+      verdict "$check" "FAIL ($unwanted is still in view; the composer shows: $look_ocr)"
+    else
+      verdict "$check" "pass ($look_ocr)"
+    fi
+    return 0
+  fi
+  in_view last
+  end=$?
+  in_view first
+  start=$?
+  if [ "$end" -eq 2 ]; then
+    verdict "$check" "FAIL (not checkable: $look_ocr; $look_caret)"
+  elif [ "$end" -ne 0 ]; then
+    verdict "$check" "FAIL (the last character is not in view: $look_caret)"
+  elif [ -n "$unwanted" ] && [ "$start" -eq 0 ]; then
+    verdict "$check" "FAIL (the first character is still in view: $look_caret)"
   else
-    verdict "$check" "pass ($seen)"
+    verdict "$check" "pass (by accessibility: $look_caret)"
   fi
 }
 
@@ -1930,18 +1963,18 @@ composer_clear() {
 }
 
 composer_scroll() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" round seen lines n long
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" round lines n long
   [ -n "$agent" ] || return 0
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
-  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
   sleep 0.5
   for round in 1 2 3 4 5 6; do
     run_tool type "Round $round of typing: the quick brown fox jumps over the lazy dog while the message grows line by line MARK$round " > /dev/null
     sleep 1
-    seen="$(composer_text "$tag-composer-typed-$round-$mode")"
-    composer_expect "composer-typing-shows-end-$round-$mode" "$seen" "MARK$round"
+    composer_look "$tag-composer-crop-typed-$round-$mode"
+    composer_expect "composer-typing-shows-end-$round-$mode" "MARK$round"
   done
   shot "$tag-composer-typed-$mode"
   composer_clear
@@ -1951,8 +1984,8 @@ composer_scroll() {
   printf '%s' "$lines" | pbcopy
   run_tool key v command > /dev/null
   sleep 1.5
-  seen="$(composer_text "$tag-composer-pasted-$mode")"
-  composer_expect "composer-paste-shows-end-$mode" "$seen" OMEGAEND ALPHASTART
+  composer_look "$tag-composer-crop-pasted-$mode"
+  composer_expect "composer-paste-shows-end-$mode" OMEGAEND ALPHASTART
   shot "$tag-composer-pasted-$mode"
   lines="SECONDSTART pasted again"
   for n in $(seq 2 19); do lines+=$'\n'"Second paste line $n"; done
@@ -1960,22 +1993,36 @@ composer_scroll() {
   printf '%s' "$lines" | pbcopy
   run_tool key v command > /dev/null
   sleep 1.5
-  seen="$(composer_text "$tag-composer-pasted-again-$mode")"
-  composer_expect "composer-second-paste-shows-end-$mode" "$seen" SECONDEND SECONDSTART
+  composer_look "$tag-composer-crop-pasted-again-$mode"
+  composer_expect "composer-second-paste-shows-end-$mode" SECONDEND SECONDSTART
   run_tool type " TYPEDAFTER" > /dev/null
   sleep 1
-  seen="$(composer_text "$tag-composer-typed-after-paste-$mode")"
-  composer_expect "composer-typing-after-paste-shows-end-$mode" "$seen" TYPEDAFTER
+  composer_look "$tag-composer-crop-typed-after-paste-$mode"
+  composer_expect "composer-typing-after-paste-shows-end-$mode" TYPEDAFTER
+  composer_clear
+  long="PHRASESTART"
+  for n in $(seq 1 70); do long+=" dictated word $n"; done
+  long+=" PHRASEEND"
+  note "phrase insert: $(run_tool insert "$long")"
+  sleep 1.5
+  composer_look "$tag-composer-crop-inserted-$mode"
+  composer_expect "composer-insert-shows-end-$mode" PHRASEEND PHRASESTART
+  if seen "=Send"; then verdict "composer-insert-enables-send-$mode" pass; else verdict "composer-insert-enables-send-$mode" "FAIL (no Send button after the insert)"; fi
+  shot "$tag-composer-inserted-$mode"
   composer_clear
   long="AXSTART"
   for n in $(seq 1 70); do long+=" dictated word $n"; done
   long+=" AXEND"
-  note "dictation-like insert: $(run_tool axinsert "$(app_pid)" "$long")"
+  note "accessibility insert: $(run_tool axinsert "$(app_pid)" "$long")"
   sleep 1.5
-  seen="$(composer_text "$tag-composer-inserted-$mode")"
-  composer_expect "composer-insert-shows-end-$mode" "$seen" AXEND AXSTART
-  if seen "=Send"; then verdict "composer-insert-enables-send-$mode" pass; else verdict "composer-insert-enables-send-$mode" "FAIL (no Send button after the insert)"; fi
-  shot "$tag-composer-inserted-$mode"
+  composer_look "$tag-composer-crop-ax-inserted-$mode"
+  if [[ "$look_caret" =~ length\ ([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -gt 0 ]; then
+    verdict "ax-insert-keeps-text-$mode" "pass (${BASH_REMATCH[1]} characters)"
+    if seen "=Send"; then verdict "ax-insert-enables-send-$mode" pass; else verdict "ax-insert-enables-send-$mode" "FAIL (no Send button)"; fi
+  else
+    verdict "ax-insert-keeps-text-$mode" "FAIL (the composer is empty: $look_caret)"
+  fi
+  shot "$tag-composer-ax-inserted-$mode"
   composer_clear
   shot "$tag-composer-cleared-$mode"
   quit_app

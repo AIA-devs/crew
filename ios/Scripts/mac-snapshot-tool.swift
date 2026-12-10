@@ -506,19 +506,74 @@ case "axinsert":
 case "ocr":
     guard arguments.count >= 2 else { fail("usage: ocr <png>: the lines of text Vision reads in the picture") }
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = false
-    do {
-        try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
-    } catch {
-        fail("ocr failed: \(error)")
-    }
-    for observation in request.results ?? [] {
-        if let line = observation.topCandidates(1).first?.string {
-            print(line)
+    var errors: [String] = []
+    var recognized: [String]? = nil
+    for (level, cpu) in [(VNRequestTextRecognitionLevel.accurate, false), (.fast, false), (.accurate, true), (.fast, true)] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = false
+        request.usesCPUOnly = cpu
+        do {
+            try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
+            recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            break
+        } catch {
+            errors.append("\(level == .accurate ? "accurate" : "fast")\(cpu ? " cpu" : ""): \(error)")
         }
     }
+    guard let lines = recognized else { fail("ocr failed: " + errors.joined(separator: "; ")) }
+    for line in lines {
+        print(line)
+    }
+
+case "caret":
+    guard arguments.count >= 2 else { fail("usage: caret <pid>: the focused text area's frame, length, visible range and the bounds of its first and last character") }
+    let app = application(pid(arguments[1]))
+    var value: AnyObject?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success, let found = value else {
+        print("no focused element")
+        exit(2)
+    }
+    let element = found as! AXUIElement
+    func axValue(_ object: AnyObject?) -> AXValue? {
+        guard let object, CFGetTypeID(object) == AXValueGetTypeID() else { return nil }
+        return (object as! AXValue)
+    }
+    func describe(_ rect: CGRect) -> String { "\(Int(rect.minX.rounded())) \(Int(rect.minY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))" }
+    func bounds(_ location: Int) -> String {
+        var range = CFRange(location: location, length: 1)
+        guard location >= 0, let parameter = AXValueCreate(.cfRange, &range) else { return "none" }
+        var result: AnyObject?
+        guard AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &result) == .success, let box = axValue(result) else { return "none" }
+        var rect = CGRect.zero
+        return AXValueGetValue(box, .cgRect, &rect) ? describe(rect) : "none"
+    }
+    let length = (attribute(element, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue ?? text(element, kAXValueAttribute).utf16.count
+    var visible = "none"
+    if let range = axValue(attribute(element, kAXVisibleCharacterRangeAttribute)) {
+        var shown = CFRange()
+        if AXValueGetValue(range, .cfRange, &shown) { visible = "\(shown.location) \(shown.length)" }
+    }
+    print("role \(text(element, kAXRoleAttribute)) frame \(frame(element).map(describe) ?? "none") length \(length) visible \(visible) first \(bounds(0)) last \(bounds(length - 1))")
+
+case "insert":
+    guard arguments.count >= 2 else { fail("usage: insert <text>: types the text 20 characters per key event, as an input method or dictation puts in a phrase") }
+    let units: [UniChar] = Array(arguments[1].utf16)
+    var start = 0
+    while start < units.count {
+        var end = min(start + 20, units.count)
+        if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+        var chunk: [UniChar] = Array(units[start..<end])
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            event?.flags = []
+            event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
+            event?.post(tap: .cghidEventTap)
+            usleep(20_000)
+        }
+        start = end
+    }
+    print("inserted \(arguments[1].count) characters")
 
 case "sendwatch":
     guard arguments.count >= 3, let seconds = Double(arguments[2]) else { fail("usage: sendwatch <pid> <seconds>: presses Return, then asks the app for its focused window every 20 ms") }
@@ -655,5 +710,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|ocr|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage")
 }
