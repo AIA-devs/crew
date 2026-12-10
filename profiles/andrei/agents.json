@@ -45,7 +45,8 @@
     "look": "tri-violet-gear",
     "projectRoot": "/home/orchestrator/projects/claude-workers",
     "identity": "claude-workers.md",
-    "worktrees": true
+    "worktrees": true,
+    "maintainsCrew": true
   },
   {
     "id": "chats",
