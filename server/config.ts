@@ -21,6 +21,8 @@ export type AgentConfig = {
   createdAt?: string;
   sourceThreadId?: string;
   forkThreadId?: string;
+  createdBy?: string;
+  boundThreadId?: string;
 };
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -365,6 +367,8 @@ export function readAppAgent(home: string, id: string): AgentConfig {
     ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
     ...(typeof raw.sourceThreadId === "string" && raw.sourceThreadId ? { sourceThreadId: raw.sourceThreadId } : {}),
     ...(typeof raw.forkThreadId === "string" && raw.forkThreadId ? { forkThreadId: raw.forkThreadId } : {}),
+    ...(typeof raw.createdBy === "string" && raw.createdBy ? { createdBy: raw.createdBy } : {}),
+    ...(typeof raw.boundThreadId === "string" && raw.boundThreadId ? { boundThreadId: raw.boundThreadId } : {}),
   };
 }
 

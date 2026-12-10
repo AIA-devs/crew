@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- A super agent can create another super agent when you ask it for a separate agent: `crew agent create`, in its own project folder, optionally bound to an existing T3 thread that becomes the new agent's conversation, with a first brief in its memory. The new agent's chat says who created it.
+
 ## 0.1.0 (50) - 2026-12-10
 
 ### Web and iPhone

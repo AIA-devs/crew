@@ -35,6 +35,7 @@ export type ApiDeps = {
   sleep?: Sleep;
   schedules?: Scheduler;
   peers?: Peers;
+  roster?: { createByAgent(creatorId: string, raw: Record<string, unknown> & { name: unknown; project: unknown }): Promise<{ agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean }> };
 };
 
 type Body = Record<string, unknown>;
@@ -304,6 +305,12 @@ export class Api {
         if (typeof body.on !== "boolean") throw new UserError("usage: crew sleep on|off");
         const { sleep } = deps.sleep.set(body.on, agentId, "agent");
         return { text: sleep ? `sleep on since ${deps.agents.stamp(new Date(sleep.since))}` : "sleep off", sleep };
+      },
+      "agent/create": async (agentId, body) => {
+        if (!deps.roster) throw new UserError("creating agents is not available", 503);
+        const made = await deps.roster.createByAgent(agentId, { name: body.name, title: body.title, project: body.project, thread: body.thread, description: body.description, model: body.model, brief: body.brief });
+        const where = made.threadId ? `bound to the thread ${made.threadId}${made.handedOver ? " (no longer your sub-agent: Crew stopped following it for you)" : ""}` : "its first thread starts now";
+        return { text: [`created ${made.agentId} «${made.name}» in ${made.projectRoot} · ${where}`, `${ownerName()} sees it in his list; write to it with crew tell ${made.agentId}`, ...(made.link ? [made.link] : [])].join("\n"), ...made };
       },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text), body.force === true);
