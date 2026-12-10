@@ -620,6 +620,8 @@ reply_failed=""
 screen_failed=""
 jump_failed=""
 health_failed=""
+composer_failed=""
+page_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -635,6 +637,12 @@ verdict() {
       ;;
     health-*)
       [[ "$2" == FAIL* ]] && health_failed+=" $1"
+      ;;
+    composer-*)
+      [[ "$2" == FAIL* ]] && composer_failed+=" $1"
+      ;;
+    page-*)
+      [[ "$2" == FAIL* ]] && page_failed+=" $1"
       ;;
   esac
   return 0
@@ -1884,6 +1892,108 @@ switches() {
   fi
 }
 
+composer_text() {
+  local name="$1" rect x y w h
+  rect="$(run_tool frame "$(app_pid)" "=Message")"
+  read -r x y w h _ <<< "$rect"
+  if ! [ "${w:-x}" -eq "${w:-x}" ] 2>/dev/null; then
+    echo "no composer ($rect)"
+    return 1
+  fi
+  screencapture -x -R "$x,$y,$w,$h" "$out/$name.png" || { echo "no capture of $rect"; return 1; }
+  run_tool ocr "$out/$name.png" | tr '\n' ' '
+}
+
+composer_expect() {
+  local check="$1" seen="$2" want="$3" unwanted="${4:-}"
+  if [[ "$seen" != *"$want"* ]]; then
+    verdict "$check" "FAIL ($want is not in view; the composer shows: $seen)"
+  elif [ -n "$unwanted" ] && [[ "$seen" == *"$unwanted"* ]]; then
+    verdict "$check" "FAIL ($unwanted is still in view; the composer shows: $seen)"
+  else
+    verdict "$check" "pass ($seen)"
+  fi
+}
+
+composer_clear() {
+  run_tool key a command > /dev/null
+  run_tool key delete > /dev/null
+  sleep 0.8
+}
+
+composer_scroll() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" round seen lines n long
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  for round in 1 2 3 4 5 6; do
+    run_tool type "Round $round of typing: the quick brown fox jumps over the lazy dog while the message grows line by line MARK$round " > /dev/null
+    sleep 1
+    seen="$(composer_text "$tag-composer-typed-$round-$mode")"
+    composer_expect "composer-typing-shows-end-$round-$mode" "$seen" "MARK$round"
+  done
+  shot "$tag-composer-typed-$mode"
+  composer_clear
+  lines="ALPHASTART first pasted line"
+  for n in $(seq 2 39); do lines+=$'\n'"Pasted line $n of a long text"; done
+  lines+=$'\n'"OMEGAEND last pasted line"
+  printf '%s' "$lines" | pbcopy
+  run_tool key v command > /dev/null
+  sleep 1.5
+  seen="$(composer_text "$tag-composer-pasted-$mode")"
+  composer_expect "composer-paste-shows-end-$mode" "$seen" OMEGAEND ALPHASTART
+  shot "$tag-composer-pasted-$mode"
+  lines="SECONDSTART pasted again"
+  for n in $(seq 2 19); do lines+=$'\n'"Second paste line $n"; done
+  lines+=$'\n'"SECONDEND last line"
+  printf '%s' "$lines" | pbcopy
+  run_tool key v command > /dev/null
+  sleep 1.5
+  seen="$(composer_text "$tag-composer-pasted-again-$mode")"
+  composer_expect "composer-second-paste-shows-end-$mode" "$seen" SECONDEND SECONDSTART
+  run_tool type " TYPEDAFTER" > /dev/null
+  sleep 1
+  seen="$(composer_text "$tag-composer-typed-after-paste-$mode")"
+  composer_expect "composer-typing-after-paste-shows-end-$mode" "$seen" TYPEDAFTER
+  composer_clear
+  long="AXSTART"
+  for n in $(seq 1 70); do long+=" dictated word $n"; done
+  long+=" AXEND"
+  note "dictation-like insert: $(run_tool axinsert "$(app_pid)" "$long")"
+  sleep 1.5
+  seen="$(composer_text "$tag-composer-inserted-$mode")"
+  composer_expect "composer-insert-shows-end-$mode" "$seen" AXEND AXSTART
+  if seen "=Send"; then verdict "composer-insert-enables-send-$mode" pass; else verdict "composer-insert-enables-send-$mode" "FAIL (no Send button after the insert)"; fi
+  shot "$tag-composer-inserted-$mode"
+  composer_clear
+  shot "$tag-composer-cleared-$mode"
+  quit_app
+}
+
+page_default() {
+  local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
+  [ -n "$first" ] && [ -n "$second" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$first" chat 3
+  shot "$tag-page-at-launch-$mode"
+  if seen "=Hide the agent page"; then verdict "page-open-at-launch-$mode" pass; else verdict "page-open-at-launch-$mode" "FAIL (no Hide the agent page button)"; fi
+  press "Hide the agent page" || true
+  sleep 1.5
+  open_chat "$second" chat 3
+  shot "$tag-page-closed-other-chat-$mode"
+  if seen "=Show the agent page"; then verdict "page-stays-closed-in-other-chat-$mode" pass; else verdict "page-stays-closed-in-other-chat-$mode" "FAIL (no Show the agent page button)"; fi
+  quit_app
+  start "$mode-$tag-again" "$w" "$h" || return 1
+  open_chat "$second" chat 3
+  shot "$tag-page-after-relaunch-$mode"
+  if seen "=Hide the agent page"; then verdict "page-open-after-relaunch-$mode" pass; else verdict "page-open-after-relaunch-$mode" "FAIL (no Hide the agent page button)"; fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -1957,6 +2067,13 @@ if want sends; then
   sends light 35-default "$width" "$height"
   sends dark 36-wide 1470 920
 fi
+if want composer; then
+  composer_scroll light 44-default "$width" "$height"
+  composer_scroll dark 45-wide 1470 920
+fi
+if want page; then
+  page_default light 46-default "$width" "$height"
+fi
 if want switches; then
   switches light 37-default "$width" "$height"
   switches dark 38-wide 1470 920
@@ -2011,6 +2128,12 @@ fi
 if [ -n "$health_failed" ]; then
   note "health checks failed:$health_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ]; then
+if [ -n "$composer_failed" ]; then
+  note "composer checks failed:$composer_failed"
+fi
+if [ -n "$page_failed" ]; then
+  note "agent page checks failed:$page_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ]; then
   exit 1
 fi

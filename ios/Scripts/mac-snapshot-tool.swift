@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let command = arguments.first ?? ""
@@ -485,6 +486,40 @@ case "focused":
     let names = labels(element).map { $0.replacingOccurrences(of: "\n", with: " ").prefix(160) }.joined(separator: " | ")
     print(text(element, kAXRoleAttribute) + (names.isEmpty ? "" : " " + names))
 
+case "axinsert":
+    guard arguments.count >= 3 else { fail("usage: axinsert <pid> <text>: puts the text in place of the focused element's selection through accessibility, as dictation apps do") }
+    let app = application(pid(arguments[1]))
+    var value: AnyObject?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success, let found = value else {
+        print("no focused element")
+        exit(2)
+    }
+    let element = found as! AXUIElement
+    let result = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, arguments[2] as CFString)
+    if result == .success {
+        print("inserted \(arguments[2].count) characters into \(text(element, kAXRoleAttribute))")
+    } else {
+        print("AX error \(result.rawValue) on \(text(element, kAXRoleAttribute))")
+        exit(1)
+    }
+
+case "ocr":
+    guard arguments.count >= 2 else { fail("usage: ocr <png>: the lines of text Vision reads in the picture") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    do {
+        try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
+    } catch {
+        fail("ocr failed: \(error)")
+    }
+    for observation in request.results ?? [] {
+        if let line = observation.topCandidates(1).first?.string {
+            print(line)
+        }
+    }
+
 case "sendwatch":
     guard arguments.count >= 3, let seconds = Double(arguments[2]) else { fail("usage: sendwatch <pid> <seconds>: presses Return, then asks the app for its focused window every 20 ms") }
     let app = AXUIElementCreateApplication(pid(arguments[1]))
@@ -620,5 +655,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|ocr|copyfile|copyimage")
 }
