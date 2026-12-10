@@ -21,6 +21,7 @@ export type ContextInput = {
   resetRequested: boolean;
   resetReason: string | null;
   lastTwoFailed: boolean;
+  limitPaused?: boolean;
   contextUsed: number | null;
   rulesChanged: boolean;
   cacheExpiresAt: number | null;
@@ -45,6 +46,7 @@ const NONE: ContextDecision = { action: "none" };
 export function decideContext(input: ContextInput): ContextDecision {
   if (!input.hasThread || input.stale) return NONE;
   if (input.threadGone) return { action: "stale", reason: input.threadGone };
+  if (input.limitPaused) return NONE;
   if (input.prepareRunId) {
     if (input.prepareRunStatus !== null && isTerminal(input.prepareRunStatus)) return { action: "stale", reason: input.prepareReason ?? "checkpoint" };
     if (input.prepareRunRequestedAt !== null && input.now - input.prepareRunRequestedAt >= CHECKPOINT_TIMEOUT_MS) return { action: "stale", reason: "checkpoint took too long" };

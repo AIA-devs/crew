@@ -16,6 +16,7 @@ How to keep it:
 
 ### Server and agents
 
+- When Claude's usage limit runs out, the agents and their sub-agents pause instead of failing: one short notice and a banner say until when, nothing else is sent to them meanwhile, and right after the reset Crew tells each stopped one to continue where it left off and says so.
 - Agents now propose a fix to the agent that maintains Crew (`"maintainsCrew": true` in the agents file) when a Crew feature works badly, the same Crew problem keeps coming back or a Crew rule gets in their way; without such an agent they bring it to you.
 - Fixed: in a call the agent stopped after four sentences and said «Подробности в чате» instead of the rest, while the call screen showed the whole text. Now it says its whole answer, adds nothing, and the call screen shows exactly the words it says.
 

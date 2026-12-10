@@ -8,7 +8,7 @@ export const INTERRUPTED_GRACE_MS = 10 * 60_000;
 export const BACKGROUND_CAP_MS = 4 * 60 * 60_000;
 export const CALL_HOLD_MS = 5 * 60_000;
 
-export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean; turnHoldMs?: number };
+export type SettlerDeps = { store: Store; t3: T3; clock: () => Date; inCall?: (agentId: string) => boolean; turnHoldMs?: number; limited?: (threadId: string) => boolean };
 
 export class Settler {
   private readonly deps: SettlerDeps;
@@ -41,7 +41,7 @@ export class Settler {
     const run = t3.latestRun(threadId);
     if (this.hold(threadId, now, run)) return null;
     if (!run) return null;
-    if (run.status === "failed" && thread.limitAutoResume) return null;
+    if (run.status === "failed" && (thread.limitAutoResume || this.deps.limited?.(threadId) === true)) return null;
     if (run.status === "interrupted") {
       const endedAt = Date.parse(run.completedAt ?? run.requestedAt);
       if (!(now - endedAt >= INTERRUPTED_GRACE_MS)) return null;
