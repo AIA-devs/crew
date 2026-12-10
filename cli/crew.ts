@@ -76,8 +76,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew push-log [N]                       from any local tool: the last N (default 20) push, push-suppressed,
                                           push-skipped, push-config and client-diag events, one line each
   crew diag [N] [--call <callId>|--agent <id>]
-                                          from any local tool: the last N (default 40) call-diag, client-diag
-                                          and call-turn events, one line each, for one call or agent if given
+                                          from any local tool: the last N (default 40) call-diag, client-diag,
+                                          call-turn and call-say events, one line each, for one call or agent if given
   crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]
                                           from any local tool: app diagnostics of the Mac and iPhone apps
                                           (window, hangs, crashes) for a time window, oldest first, the last N

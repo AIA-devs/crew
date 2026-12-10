@@ -11,7 +11,7 @@ import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
-import type { T3, T3Limit, T3Run } from "./t3/types.ts";
+import type { T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
@@ -108,6 +108,37 @@ export const MAX_RESUMES = 3;
 const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call", "andrei-memory"]);
 const SILENT = "(silent)";
 const WHOLE = -1;
+const FRAGMENT_MS = 2500;
+const FRAGMENT_WORDS = 3;
+const MARKERS = /\[\[[^\]\n]*\]\]/gu;
+const LEADING_MARKERS = /^\s*(?:\[\[[^\]\n]*\]\]\s*)*/u;
+const FINISHED_END = /[.!?…:;][»"”')\]]*$/u;
+
+function unfinished(text: string): boolean {
+  const plain = text.replace(MARKERS, "").trim();
+  return plain.length > 0 && !FINISHED_END.test(plain);
+}
+
+function words(text: string): string[] {
+  return text.replace(MARKERS, " ").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function retold(fragment: string, from: number, next: T3Message | undefined, final: boolean): boolean | null {
+  if (!next) return null;
+  const head = words(fragment).slice(0, FRAGMENT_WORDS);
+  const start = words(next.text);
+  const open = next.streaming && !final;
+  if (start.length < head.length) return open ? null : false;
+  if (!head.every((word, index) => word === start[index])) return false;
+  return open && start.length < words(fragment.slice(0, from)).length ? null : true;
+}
+
+function saidAgain(fragment: string, from: number, next: string): number {
+  const said = fragment.slice(0, from).replace(MARKERS, "").trim();
+  if (!said) return 0;
+  const start = LEADING_MARKERS.exec(next)![0].length;
+  return next.startsWith(said, start) ? start + said.length : 0;
+}
 
 export type Finding = { at: string; count: number };
 export type Watch = { resumes?: number; resumedRun?: string; found?: Record<string, Finding | string> };
@@ -160,6 +191,7 @@ export class Supervisor {
   private stopped = false;
   private readonly direct = new Map<string, number>();
   private readonly spokenEarly = new Map<string, Map<string, number>>();
+  private readonly fragments = new Map<string, { id: string; since: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private callTimer: ReturnType<typeof setInterval> | null = null;
@@ -294,10 +326,25 @@ export class Supervisor {
     const send = this.deps.store.send(latest.runId);
     if (!send || send.call_id !== call.id) return;
     const spoken = this.spokenEarly.get(latest.runId) ?? new Map<string, number>();
-    for (const message of this.deps.t3.messages(threadId, { runId: latest.runId })) {
-      if (message.role !== "assistant") continue;
+    const messages = this.deps.t3.messages(threadId, { runId: latest.runId });
+    const steered = messages.filter((message) => message.role === "user").length > 1;
+    const replies = messages.filter((message) => message.role === "assistant");
+    for (const [index, message] of replies.entries()) {
       const from = spoken.get(message.id) ?? 0;
       if (from === WHOLE || isSilent(message.text) || (!message.streaming && isLimitText(message.text))) continue;
+      if (steered && !message.streaming && unfinished(message.text)) {
+        const fate = this.fragmentFate(latest.runId, message, from, replies[index + 1]);
+        if (fate === "wait") {
+          spoken.set(message.id, from);
+          this.spokenEarly.set(latest.runId, spoken);
+          break;
+        }
+        if (fate === "retold") {
+          this.dropFragment(spoken, message, from, replies[index + 1]!);
+          this.spokenEarly.set(latest.runId, spoken);
+          continue;
+        }
+      }
       const upTo = !message.streaming ? message.text.length : send.source === "andrei-call" ? finishedSentences(message.text, from) : from;
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
@@ -312,11 +359,18 @@ export class Supervisor {
   private finishEarly(threadId: string, runId: string, callId: string, source: string): void {
     const spoken = this.spokenEarly.get(runId);
     if (!spoken) return;
+    this.fragments.delete(runId);
     const calls = this.deps.calls();
-    const messages = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant");
-    for (const message of messages.slice(0, -1)) {
+    const messages = this.deps.t3.messages(threadId, { runId });
+    const steered = messages.filter((message) => message.role === "user").length > 1;
+    const replies = messages.filter((message) => message.role === "assistant");
+    for (const [index, message] of replies.slice(0, -1).entries()) {
       const from = spoken.get(message.id);
       if (from === undefined || from === WHOLE || isSilent(message.text)) continue;
+      if (steered && unfinished(message.text) && retold(message.text, from, replies[index + 1], true) === true) {
+        this.dropFragment(spoken, message, from, replies[index + 1]!);
+        continue;
+      }
       spoken.set(message.id, WHOLE);
       const piece = message.text.slice(from);
       if (!piece.trim()) continue;
@@ -328,11 +382,31 @@ export class Supervisor {
   private spokenRest(threadId: string, runId: string): { key: string; rest: string } | null {
     const spoken = this.spokenEarly.get(runId);
     this.spokenEarly.delete(runId);
+    this.fragments.delete(runId);
     if (!spoken) return null;
     const last = this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant").at(-1);
     const from = last ? spoken.get(last.id) : undefined;
-    if (!last || from === undefined) return null;
+    if (!last || from === undefined || from === 0) return null;
     return { key: last.id, rest: from === WHOLE ? "" : last.text.slice(from) };
+  }
+
+  private fragmentFate(runId: string, message: T3Message, from: number, next: T3Message | undefined): "wait" | "retold" | "speak" {
+    const now = this.deps.clock().getTime();
+    const held = this.fragments.get(runId);
+    const since = held?.id === message.id ? held.since : now;
+    const late = now - since >= FRAGMENT_MS;
+    const verdict = retold(message.text, from, next, late);
+    if (verdict === null && !late) {
+      this.fragments.set(runId, { id: message.id, since });
+      return "wait";
+    }
+    this.fragments.delete(runId);
+    return verdict === true ? "retold" : "speak";
+  }
+
+  private dropFragment(spoken: Map<string, number>, message: T3Message, from: number, next: T3Message): void {
+    spoken.set(message.id, WHOLE);
+    if (!spoken.has(next.id)) spoken.set(next.id, saidAgain(message.text, from, next.text));
   }
 
   private setDb(ok: boolean, error: string | null): void {
@@ -718,6 +792,7 @@ export class Supervisor {
   private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, callId: string | null, hit: T3Limit): Promise<void> {
     const limits = this.deps.limits!;
     this.spokenEarly.delete(run.runId);
+    this.fragments.delete(run.runId);
     this.deps.store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, limit: true });
     const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive" });
     const when = limits.label(limits.shownAt(pause));

@@ -47,7 +47,7 @@ const NOTIFY_MAX = 8000;
 const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-skipped", "push-config", "client-diag"];
 const PUSH_LOG_DEFAULT = 20;
 const PUSH_LOG_MAX = 500;
-const DIAG_KINDS = ["call-diag", "client-diag", "call-turn"];
+const DIAG_KINDS = ["call-diag", "client-diag", "call-turn", "call-say"];
 const DIAG_DEFAULT = 40;
 const DIAG_MAX = 500;
 const DIAG_DETAIL = 300;
@@ -58,6 +58,12 @@ const APP_LOG_EARLY_MS = 10 * 60 * 1000;
 const APP_LOG_LATE_MS = 60 * 1000;
 
 type AppLogEvent = { at: string; clientAt: string; app: string; build: string; launch: string; seq: number; event: string; detail: string };
+
+function ttsPart(value: unknown): string {
+  const part = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const ms = (key: string) => (typeof part[key] === "number" ? String(part[key]) : "-");
+  return `${ms("chars")}:${ms("firstMs")}/${ms("doneMs")}/${ms("audioMs")}${part.mime === "audio/mpeg" ? "mp3" : ""}`;
+}
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -660,12 +666,14 @@ export class Api {
     const detail = (event.detail && typeof event.detail === "object" ? event.detail : {}) as Record<string, unknown>;
     const callId = str(detail.callId);
     const head = `${this.deps.agents.stamp(new Date(event.at), true)} · ${event.kind} · ${event.agentId ?? "-"}${callId ? ` · call ${callId}` : ""}`;
-    if (event.kind === "call-turn") {
+    if (event.kind === "call-turn" || event.kind === "call-say") {
+      const say = event.kind === "call-say";
       const rest = Object.entries(detail)
-        .filter(([key, value]) => key !== "callId" && key !== "outcome" && value !== null && value !== undefined && value !== "")
-        .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
+        .filter(([key, value]) => key !== "callId" && key !== "outcome" && (!say || key !== "source") && value !== null && value !== undefined && value !== "")
+        .map(([key, value]) => `${key}=${say && key === "tts" && Array.isArray(value) ? value.map(ttsPart).join(",") : typeof value === "string" ? value : JSON.stringify(value)}`)
         .join(" ");
-      return `${head} · ${str(detail.outcome) || "-"}: ${short(rest, DIAG_DETAIL)}`;
+      const label = say ? `${str(detail.source) || "-"}/${str(detail.outcome) || "-"}` : str(detail.outcome) || "-";
+      return `${head} · ${label}: ${short(rest, DIAG_DETAIL)}`;
     }
     return `${head} · ${str(detail.event) || "-"}: ${short(str(detail.detail), DIAG_DETAIL)}`;
   }

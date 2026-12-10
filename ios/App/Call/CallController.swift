@@ -480,6 +480,7 @@ final class CallController {
     private func tick() {
         apply(machine.tick(now: Date(), playing: engine.isPlaying, userSpeaking: capture?.pipeline.inSpeech ?? false))
         engine.watch()
+        engine.flushPlaybackReport()
         guard let capture, !engine.suspended else { return }
         let token = machine.micToken
         for event in capture.watch(now: ProcessInfo.processInfo.systemUptime) {
