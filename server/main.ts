@@ -450,6 +450,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const server = createHttpServer({
     webDist: cfg.webDist,
     allowedOrigins: cfg.allowedOrigins,
+    environments: cfg.environments,
     api,
     ws: wsServer,
     files,

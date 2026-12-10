@@ -237,6 +237,7 @@ struct MacSidebarHeader: View {
                         .padding(.top, 10)
                 }
             }
+            EnvironmentSwitch()
             HStack(spacing: 4) {
                 MacSearchField(query: $query, focused: $searching)
                     .padding(.trailing, 4)
