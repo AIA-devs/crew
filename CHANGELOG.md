@@ -25,6 +25,7 @@ How to keep it:
 - Fixed: in a call, when Andrei added words while the agent was answering, the agent said the cut-off start of its answer and then the whole answer again from the beginning; now the cut-off start is not said.
 - Agents now propose a fix to the agent that maintains Crew (`"maintainsCrew": true` in the agents file) when a Crew feature works badly, the same Crew problem keeps coming back or a Crew rule gets in their way; without such an agent they bring it to you.
 - Fixed: in a call the agent stopped after four sentences and said «Подробности в чате» instead of the rest, while the call screen showed the whole text. Now it says its whole answer, adds nothing, and the call screen shows exactly the words it says.
+- A super agent can create another super agent when you ask it for a separate agent: `crew agent create`, in its own project folder, optionally bound to an existing T3 thread that becomes the new agent's conversation, with a first brief in its memory. The new agent's chat says who created it.
 
 ## 0.1.0 (50) - 2026-12-10
 
