@@ -17,6 +17,7 @@ export type AgentConfig = {
   worktrees: boolean;
   connectors?: string[];
   linkLaunched?: boolean;
+  maintainsCrew?: boolean;
   baseLook?: Look;
   createdAt?: string;
   sourceThreadId?: string;
@@ -294,6 +295,8 @@ export function loadAgents(cfg: Config): AgentConfig[] {
   if (!Array.isArray(raw)) throw new Error(`${cfg.agentsFile}: expected an array of agents`);
   const seen = new Set<string>();
   const baseDir = dirname(cfg.agentsFile);
+  const maintainers = raw.filter((entry) => (entry as Record<string, unknown> | null)?.maintainsCrew === true).map((entry) => String((entry as Record<string, unknown>).id ?? ""));
+  if (maintainers.length > 1) throw new Error(`${cfg.agentsFile}: "maintainsCrew": true is set on ${maintainers.join(", ")}; only one agent maintains Crew`);
   return raw.map((entry, index) => {
     const item = entry as Record<string, unknown>;
     const id = String(item.id ?? "");
@@ -314,6 +317,7 @@ export function loadAgents(cfg: Config): AgentConfig[] {
       worktrees: item.worktrees !== false,
       ...(Array.isArray(item.connectors) ? { connectors: item.connectors.map((name) => String(name)) } : {}),
       ...(item.linkLaunched === true ? { linkLaunched: true } : {}),
+      ...(item.maintainsCrew === true ? { maintainsCrew: true } : {}),
       ...(baseLook ? { baseLook } : {}),
     };
   });

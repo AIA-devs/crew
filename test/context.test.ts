@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { budgetIndex, INDEX_TEMPLATE } from "../server/agents.ts";
+import { budgetIndex, INDEX_TEMPLATE, renderSections } from "../server/agents.ts";
+import { repoRoot } from "../server/config.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader, stripControl } from "../server/protocol.ts";
 import { repositoryNow } from "../server/repo.ts";
@@ -111,6 +112,14 @@ describe("decideContext", () => {
 });
 
 describe("protocol helpers", () => {
+  test("rules sections: {{#flag}} keeps its text when the flag is set, {{^flag}} when it is not, nested ones too; an unknown flag stays as written", () => {
+    const text = "A\n\n{{^me}}\n## B\n\n{{#other}}\n- tell other\n{{/other}}\n{{^other}}\n- tell owner\n{{/other}}\n- always\n{{/me}}\n\n## C {{#other}}inline{{/other}}\n{{#typo}}\nkept\n{{/typo}}\n";
+    assert.equal(renderSections(text, { me: false, other: true }), "A\n\n## B\n\n- tell other\n- always\n\n## C inline\n{{#typo}}\nkept\n{{/typo}}\n");
+    assert.equal(renderSections(text, { me: false, other: false }), "A\n\n## B\n\n- tell owner\n- always\n\n## C \n{{#typo}}\nkept\n{{/typo}}\n");
+    assert.equal(renderSections(text, { me: true, other: false }), "A\n\n## C \n{{#typo}}\nkept\n{{/typo}}\n");
+    assert.equal(renderSections("no sections {{name}}\n\n\n", { me: true }), "no sections {{name}}\n\n\n");
+  });
+
   test("time stamps are EEE yyyy-MM-dd HH:mm in the configured zone", () => {
     assert.equal(formatStamp(new Date("2026-12-01T09:14:00.000Z"), "UTC"), "Tue 2026-12-01 09:14");
     assert.equal(formatStamp(new Date("2026-12-01T22:30:00.000Z"), "Europe/Minsk"), "Wed 2026-12-02 01:30");
@@ -434,6 +443,30 @@ describe("new contexts", () => {
     } finally {
       setOwnerName("Andrei");
     }
+  });
+
+  test("the agent that maintains Crew (\"maintainsCrew\" in the agents file) gets Crew's faults and fix proposals from the others; it gets no such rule itself; without one the others tell Andrei", async () => {
+    const rulesDir = join(repoRoot, "agents");
+    app = makeApp({ fx: fixture({ CREW_RULES_DIR: rulesDir }, (defaults) => [{ ...defaults[0], maintainsCrew: true }, defaults[1]!]) });
+    const heading = "## When Crew itself gets in your way";
+    const beta = app.agents.renderRules(app.agents.config("beta"));
+    assert.ok(beta.includes(heading));
+    assert.ok(beta.includes("- Write to `alpha`, the super agent whose area Crew is: `crew tell alpha <<'EOF' … EOF`"));
+    assert.ok(beta.includes("- Each proposal says what happened, how often"));
+    assert.doesNotMatch(beta, /Tell Andrei: put it on your list|\{\{/);
+    const alpha = app.agents.renderRules(app.agents.config("alpha"));
+    assert.ok(!alpha.includes(heading) && !alpha.includes("crew tell alpha"));
+    assert.doesNotMatch(alpha, /\{\{|\n\n\n/);
+    assert.ok(alpha.includes("Write to him only when he has to act.\n\n## Checkpoints\n"));
+    assert.match(app.agents.subagentPreamble("beta"), /Crew itself counts too \(these rules, the thread and worktree Crew gave you\): when it gets in your way, put one example and the fix you propose in your report\./);
+    const withMaintainer = app.agents.rulesVersion(app.agents.config("beta"));
+    await app.cleanup();
+    app = makeApp({ fx: fixture({ CREW_RULES_DIR: rulesDir }) });
+    const alone = app.agents.renderRules(app.agents.config("beta"));
+    assert.ok(alone.includes(heading));
+    assert.ok(alone.includes("- Tell Andrei: put it on your list to discuss (`crew agenda add --task <slug> \"Crew: <a few words>\"`)"));
+    assert.doesNotMatch(alone, /crew tell alpha|Write to `|\{\{/);
+    assert.notEqual(app.agents.rulesVersion(app.agents.config("beta")), withMaintainer, "naming the agent that maintains Crew is a rules change");
   });
 
   test("a new context is told to archive the thread it replaces, unless that thread already archived itself", async () => {

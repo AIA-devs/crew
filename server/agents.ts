@@ -157,6 +157,25 @@ export function withProfile(rules: string, profile: Profile, projectName: string
   return `${text}\n`;
 }
 
+const SECTION = /\{\{([#^])([A-Za-z]\w*)\}\}(\n?)((?:(?!\{\{[#^][A-Za-z]\w*\}\})[\s\S])*?)\{\{\/\2\}\}(\n?)/g;
+
+export function renderSections(text: string, flags: Readonly<Record<string, boolean>>): string {
+  let out = text;
+  let removed = false;
+  for (;;) {
+    const next = out.replace(SECTION, (whole: string, kind: string, name: string, open: string, body: string, close: string) => {
+      if (!Object.hasOwn(flags, name)) return whole;
+      const keep = flags[name] === (kind === "#");
+      if (!keep) removed = true;
+      if (open && (body === "" || body.endsWith("\n"))) return keep ? body : "";
+      return `${keep ? open + body : ""}${close}`;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return removed ? out.replace(/\n{3,}/g, "\n\n") : out;
+}
+
 export function agendaLine(item: AgendaRow): string {
   return `a${item.id} · ${item.task ?? "-"} · ${item.text}`;
 }
@@ -379,15 +398,22 @@ export class Agents {
     }
   }
 
+  crewMaintainer(): string | null {
+    return this.current.find((item) => item.maintainsCrew)?.id ?? null;
+  }
+
   fill(agent: AgentConfig, text: string): string {
     const name = this.displayName(agent.id);
-    return text
+    const maintainer = this.crewMaintainer();
+    const other = maintainer !== null && maintainer !== agent.id ? maintainer : "";
+    return renderSections(text, { maintainsCrew: maintainer === agent.id, crewMaintainer: other !== "" })
       .replaceAll("{{name}}", () => name)
       .replaceAll("{{id}}", agent.id)
       .replaceAll("{{projectRoot}}", agent.projectRoot)
       .replaceAll("{{memoryDir}}", this.memoryDir(agent.id))
       .replaceAll("{{provider}}", this.provider())
       .replaceAll("{{subProvider}}", this.deps.cfg.subProvider || "claudeAgent")
+      .replaceAll("{{crewMaintainer}}", other)
       .replaceAll("{{owner}}", ownerName());
   }
 
@@ -424,7 +450,9 @@ export class Agents {
 
   rulesVersion(agent: AgentConfig): string {
     const { shared, identity } = this.ruleSources(agent);
-    return createHash("sha256").update(shared).update("\0").update(identity).digest("hex").slice(0, 16);
+    const maintainer = this.crewMaintainer();
+    const crew = maintainer === null ? "" : maintainer === agent.id ? "\0maintains Crew" : `\0Crew: ${maintainer}`;
+    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).digest("hex").slice(0, 16);
   }
 
   writeRules(agent: AgentConfig): void {

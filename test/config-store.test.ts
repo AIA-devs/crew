@@ -123,6 +123,7 @@ describe("config", () => {
     for (const agent of agents) assert.equal(agent.identity, join(repoRoot, "profiles/andrei", `${agent.id}.md`));
     for (const agent of agents) assert.ok(readFileSync(agent.identity, "utf8").startsWith("## Your area: "), agent.id);
     assert.deepEqual(agents.map((a) => a.worktrees), [true, true, false, false, true, false]);
+    assert.deepEqual(agents.filter((a) => a.maintainsCrew).map((a) => a.id), ["claude-workers"]);
     assert.deepEqual(agents.map((a) => a.baseLook && lookKey(a.baseLook)), ["round-pink-heart", "tri-teal-antenna", "tri-blue-sail", "round-green-bubble", "tri-violet-gear", "round-orange-sprout"]);
     const example = loadAgents(loadConfig({ CREW_AGENTS: "config/agents.example.json" }));
     assert.deepEqual(example.map((a) => [a.id, a.projectRoot]), [["my-project", join(homedir(), "projects/my-project")]]);
@@ -152,6 +153,15 @@ describe("config", () => {
     assert.equal(agents[0]!.worktrees, true);
     writeFileSync(join(dir, "cfg", "bad.json"), JSON.stringify([{ id: "Bad Id", projectRoot: "/p" }]));
     assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: join(dir, "cfg", "bad.json") })), /invalid id/);
+  });
+
+  test("one agent may maintain Crew (\"maintainsCrew\": true); two stop the start naming them; any other value is no", () => {
+    mkdirSync(join(dir, "maintainer"), { recursive: true });
+    const file = join(dir, "maintainer", "agents.json");
+    writeFileSync(file, JSON.stringify([{ id: "x", projectRoot: "/p", maintainsCrew: true }, { id: "y", projectRoot: "/p", maintainsCrew: "yes" }, { id: "z", projectRoot: "/p" }]));
+    assert.deepEqual(loadAgents(loadConfig({ CREW_AGENTS: file })).map((a) => a.maintainsCrew ?? false), [true, false, false]);
+    writeFileSync(file, JSON.stringify([{ id: "x", projectRoot: "/p", maintainsCrew: true }, { id: "y", projectRoot: "/p" }, { id: "z", projectRoot: "/p", maintainsCrew: true }]));
+    assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: file })), /agents\.json: "maintainsCrew": true is set on x, z; only one agent maintains Crew/);
   });
 
   test("an agents file entry may carry a look, its baseLook; an invalid one stops the start naming the agent", () => {
