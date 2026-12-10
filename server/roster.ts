@@ -445,13 +445,24 @@ export class Roster {
     if (gone) this.deny(creatorId, `${threadId}: ${gone} in T3`, 404);
     const sub = store.sub(threadId);
     if (sub && sub.agent_id !== creatorId) this.deny(creatorId, `${threadId} is a sub-agent or linked thread of ${sub.agent_id}: only that agent can hand it over.`, 403);
-    if (!sub) {
+    if (!sub || sub.linked) {
       const own = realFolder(agents.config(creatorId).projectRoot);
       const root = t3.projectRootForThread?.(threadId) ?? null;
       const folder = root && isAbsolute(root) ? realFolder(root) : null;
-      if (!own || !folder || !insideFolder(folder, own)) this.deny(creatorId, `${threadId} is not a thread of your project ${tildePath(agents.config(creatorId).projectRoot)} and not your sub-agent.`, 403);
+      if (!own || !folder || !insideFolder(folder, own)) this.deny(creatorId, `${threadId} is not a thread of your project ${tildePath(agents.config(creatorId).projectRoot)} and not a sub-agent you started.`, 403);
     }
     return { threadId, link: thread!.link || t3.link(threadId), title: thread!.title, ownSub: sub !== null && sub !== undefined };
+  }
+
+  private async ensureProject(creatorId: string, root: string, name: string): Promise<void> {
+    const { t3 } = this.deps;
+    try {
+      if (t3.projectIdForRoot(root)) return;
+      if (!t3.addProject) throw new Error("this T3 cannot add projects");
+      await t3.addProject(root, name);
+    } catch (error) {
+      this.deny(creatorId, AGENT_ERRORS.t3Refused(reasonOf(error)), 502);
+    }
   }
 
   private async isRepository(root: string): Promise<boolean> {
@@ -473,6 +484,7 @@ export class Roster {
     if (sameName) this.deny(creatorId, `There is already an agent named ${input.name} (${sameName.id}): pick another --title.`, 409);
     const root = this.ownedFolder(creatorId, input.project);
     const bound = input.thread ? this.bindable(creatorId, input.thread) : null;
+    await this.ensureProject(creatorId, root, input.name);
     const creatorName = agents.displayName(creatorId);
     const area = input.area ?? `A separate agent for ${input.name}, split off from ${creatorName}.`;
     const worktrees = await this.isRepository(root);
@@ -482,7 +494,6 @@ export class Roster {
     const dir = join(cfg.home, "agents", id);
     const definition: AgentConfig = { id, name: input.name, projectRoot: root, identity: appAreaFile(cfg.home, id), worktrees, createdAt: at, createdBy: creatorId, ...(bound ? { boundThreadId: bound.threadId } : {}) };
     let madeDir = false;
-    let text: string;
     try {
       mkdirSync(join(cfg.home, "agents"), { recursive: true });
       mkdirSync(dir);
@@ -490,45 +501,52 @@ export class Roster {
       writeFileSync(definition.identity, [`## Your area: {{name}}`, "", area, "", `Your project folder is \`{{projectRoot}}\`${worktrees ? "" : " (a plain folder, not a git repository)"}. Its \`CLAUDE.md\` and \`AGENTS.md\`, where they exist, are binding for you and every sub-agent. ${creatorName} (\`${creatorId}\`) created you at {{owner}}'s request and works in the same folder: agree with it over \`crew tell ${creatorId}\` before you change what it holds.`, ""].join("\n"));
       const { identity: _identity, ...saved } = definition;
       writeFileSync(appAgentFile(cfg.home, id), `${JSON.stringify(saved, null, 2)}\n`);
+      const earlier = bound ? this.deps.t3.runs(bound.threadId, 0) : [];
       store.tx(() => {
         store.ensureAgent(id, input.name);
         store.updateAgent(id, { look: lookKey(look), archived_at: null });
         agents.add(definition);
-      });
-      if (input.model) agents.setModel(id, input.model);
-      if (input.brief) {
-        const memory = agents.memoryDir(id);
-        writeFileSync(join(memory, "tasks", "start.md"), `# start: brief from ${creatorName}\n\nWritten by ${creatorName} (${creatorId}) when it created this agent, ${agents.stamp()}.\n\n${input.brief}\n`);
-        writeFileSync(join(memory, "index.md"), indexWithBrief(readFileSync(join(memory, "index.md"), "utf8"), creatorName, agents.stamp()));
-      }
-      text = bound
-        ? agents.adoptionText(id, CREW_MESSAGES.boundHeader(agents.stamp(), input.name, creatorName), CREW_MESSAGES.boundStart(creatorName, area, input.brief))
-        : CREW_MESSAGES.createdByAgent(agents.stamp(), input.name, creatorName, area, root, input.brief);
-      if (bound) {
-        store.tx(() => {
+        if (input.model) agents.setModel(id, input.model);
+        if (input.brief) {
+          const memory = agents.memoryDir(id);
+          writeFileSync(join(memory, "tasks", "start.md"), `# start: brief from ${creatorName}\n\nWritten by ${creatorName} (${creatorId}) when it created this agent, ${agents.stamp()}.\n\n${input.brief}\n`);
+          writeFileSync(join(memory, "index.md"), indexWithBrief(readFileSync(join(memory, "index.md"), "utf8"), creatorName, agents.stamp()));
+        }
+        const text = bound
+          ? agents.adoptionText(id, CREW_MESSAGES.boundHeader(agents.stamp(), input.name, creatorName), CREW_MESSAGES.boundStart(creatorName, area, input.brief))
+          : CREW_MESSAGES.createdByAgent(agents.stamp(), input.name, creatorName, area, root, input.brief);
+        if (bound) {
+          for (const run of earlier) {
+            store.markProcessed(run.runId, bound.threadId);
+            store.markProcessed(`direct:${run.runId}`, bound.threadId);
+          }
           store.addAgentThread(bound.threadId, id, `bound by ${creatorId}`, agents.rulesVersion(definition));
           store.updateAgent(id, { current_thread_id: bound.threadId, stale: 0 });
           if (bound.ownSub) {
             store.updateSub(bound.threadId, { state: "done" });
             store.dropSubQueue(bound.threadId);
           }
-        });
-      }
+        }
+        store.addEvent("agent-created", id, { id, name: input.name, projectRoot: root, look: lookKey(look), createdBy: creatorId, boundThreadId: bound?.threadId ?? null, model: input.model, brief: input.brief !== null });
+        store.addEvent("agent-created-by-agent", creatorId, { id, name: input.name, projectRoot: root, threadId: bound?.threadId ?? null });
+        if (bound?.ownSub) store.addEvent("subagent-handed-over", creatorId, { threadId: bound.threadId, to: id });
+        agents.queue(id, text, "created", { summary: `created: ${creatorName} created you in Crew` });
+      });
     } catch (error) {
       agents.remove(id);
       if (madeDir) rmSync(dir, { recursive: true, force: true });
       this.deps.log("agent-create-failed", creatorId, { id, step: "setup", root, error: errorText(error) });
       throw new UserError(AGENT_ERRORS.setupFailed(reasonOf(error)), 500);
     }
-    this.deps.rootsChanged();
-    store.addEvent("agent-created", id, { id, name: input.name, projectRoot: root, look: lookKey(look), createdBy: creatorId, boundThreadId: bound?.threadId ?? null, model: input.model, brief: input.brief !== null });
-    store.addEvent("agent-created-by-agent", creatorId, { id, name: input.name, projectRoot: root, threadId: bound?.threadId ?? null });
-    if (bound?.ownSub) store.addEvent("subagent-handed-over", creatorId, { threadId: bound.threadId, to: id });
-    this.deps.announce(id);
-    if (bound?.ownSub) this.deps.announce(creatorId);
-    this.deps.notice?.(id, bound ? `Created by ${creatorName} from the T3 thread “${bound.title}”.` : `Created by ${creatorName}.`);
-    this.deps.notice?.(creatorId, bound ? `Created the agent ${input.name} from the T3 thread “${bound.title}”.` : `Created the agent ${input.name}.`);
-    agents.queue(id, text, "created", { summary: `created: ${creatorName} created you in Crew` });
+    try {
+      this.deps.rootsChanged();
+      this.deps.announce(id);
+      if (bound?.ownSub) this.deps.announce(creatorId);
+      this.deps.notice?.(id, bound ? `Created by ${creatorName} from the T3 thread “${bound.title}”.` : `Created by ${creatorName}.`);
+      this.deps.notice?.(creatorId, bound ? `Created the agent ${input.name} from the T3 thread “${bound.title}”.` : `Created the agent ${input.name}.`);
+    } catch (error) {
+      this.deps.log("agent-create-failed", id, { id, step: "announce", error: errorText(error) });
+    }
     void agents.kick(id).catch((error) => this.deps.log("agent-greeting-failed", id, { error: errorText(error) }));
     return { agentId: id, name: input.name, projectRoot: root, threadId: bound?.threadId ?? null, link: bound?.link ?? null, handedOver: bound?.ownSub === true };
   }

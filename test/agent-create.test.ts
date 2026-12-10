@@ -160,6 +160,8 @@ describe("crew agent create", () => {
     assert.equal(app.fake.messages(sub).slice(0, history).some((message) => message.text.includes("The importer reads CSV files.")), true);
     assert.deepEqual(notices(app, "importer").filter((text) => text.startsWith("Created")), ["Created by Alpha from the T3 thread “Importer”."]);
 
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.recentMessages("importer", 20).filter((m) => m.kind !== "notice"), [], "nothing the thread said or was told before the hand-over lands in the new chat");
     app.fake.reply(sub, "[[topic: general]]\nI am the importer agent now.");
     await app.supervisor.poll();
     assert.ok(app.store.recentMessages("importer", 20).some((m) => m.role === "agent" && String(m.body.text ?? "").includes("I am the importer agent now.")));
@@ -180,6 +182,11 @@ describe("crew agent create", () => {
     assert.equal(run.code, 0, run.stderr);
     assert.equal(app.store.agent("research")!.current_thread_id, plain);
     assert.equal(app.store.sub(plain), null);
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.recentMessages("research", 20).filter((m) => m.kind !== "notice"), [], "the thread's earlier turns stay out of the new chat");
+    app.fake.reply(plain, "[[topic: general]]\nI hold the parser research.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.store.recentMessages("research", 20).filter((m) => m.role === "agent").map((m) => m.body.text), ["I hold the parser research."]);
   });
 
   test("refused, with nothing created: a taken id, a taken name, a bound thread, a folder or thread that is not the creator's, a missing thread, another agent's sub-agent, a foreign link, a caller that is no super agent", async () => {
@@ -207,15 +214,40 @@ describe("crew agent create", () => {
     await refused(["--name", "again", "--project", root, "--thread", app.fake.link(mine).replace("fake-env", "other-env")], /another T3 environment/);
     await refused(["--name", "again", "--project", root, "--thread", "https://example.com/x"], /T3 thread id or a T3 thread link/);
     await refused(["--name", "again", "--project", root], /is not a Crew super agent/, as(mine));
+    const linked = app.fake.createThread({ title: "Linked elsewhere", projectRoot: app.agents.config("beta").projectRoot });
+    app.subs.link("alpha", linked);
+    await refused(["--name", "again", "--project", root, "--thread", linked], /not a thread of your project/);
+    assert.equal(app.store.sub(linked)!.state, "active");
+    assert.equal(app.agents.agentForThread(linked), null);
     assert.equal(app.agents.list.length, before);
     assert.equal(app.store.agent("again"), null);
     assert.equal(existsSync(join(app.fx.home, "agents", "again")), false);
     assert.equal(app.store.sub(betaSub)!.state, "active");
   });
 
+  test("a failure during setup leaves nothing behind, and the same name works afterwards", async () => {
+    const thread = app.fake.createThread({ title: "Retry", projectRoot: root });
+    const setModel = app.agents.setModel;
+    app.agents.setModel = () => {
+      throw new Error("boom");
+    };
+    try {
+      await assert.rejects(app.roster.createByAgent("alpha", { name: "retry", project: root, thread, model: "fable" }), /Could not set up the agent: boom/);
+    } finally {
+      app.agents.setModel = setModel;
+    }
+    assert.equal(app.store.agent("retry"), null);
+    assert.equal(app.agents.has("retry"), false);
+    assert.equal(app.agents.agentForThread(thread), null);
+    assert.equal(existsSync(join(app.fx.home, "agents", "retry")), false);
+    const made = await app.roster.createByAgent("alpha", { name: "retry", project: root, thread, model: "fable" });
+    assert.equal(made.threadId, thread);
+    assert.equal(app.store.agentThreadRules(thread), app.agents.rulesVersion(app.agents.config("retry")));
+  });
+
   test("every creation and refusal is logged, and a restart keeps the bound agent on its thread", async () => {
     const kinds = (kind: string) => app.store.events(kind).reverse();
-    assert.deepEqual(kinds("agent-created-by-agent").map((event) => [event.agentId, (event.detail as { id: string }).id]), [["alpha", "docs"], ["alpha", "importer"], ["alpha", "research"]]);
+    assert.deepEqual(kinds("agent-created-by-agent").map((event) => [event.agentId, (event.detail as { id: string }).id]), [["alpha", "docs"], ["alpha", "importer"], ["alpha", "research"], ["alpha", "retry"]]);
     assert.ok(kinds("agent-refused").length >= 10);
     assert.equal(kinds("subagent-handed-over").length, 1);
     const bound = app.store.agent("importer")!.current_thread_id!;
