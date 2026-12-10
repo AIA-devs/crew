@@ -406,9 +406,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     resync: () => void ws?.broadcastSnapshot(),
     log,
+    notice: (agentId, text) => void chat.notice(agentId, text),
     git: overrides.git,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster });
   const wsServer = new WsServer({
     hub,
     store,
@@ -455,6 +456,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const server = createHttpServer({
     webDist: cfg.webDist,
     allowedOrigins: cfg.allowedOrigins,
+    environments: cfg.environments,
     api,
     ws: wsServer,
     files,

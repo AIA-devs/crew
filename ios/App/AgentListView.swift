@@ -250,6 +250,7 @@ struct ChatListScreen: View {
             if !page.searching {
                 #if !targetEnvironment(macCatalyst)
                 header(page)
+                environmentRow
                 #endif
                 inboxRow(inbox)
             }
@@ -273,6 +274,16 @@ struct ChatListScreen: View {
             if path.isEmpty {
                 headerVisible = false
             }
+        }
+    }
+
+    @ViewBuilder
+    private var environmentRow: some View {
+        if model.environments.count >= 2 {
+            EnvironmentSwitch()
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
         }
     }
 

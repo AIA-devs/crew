@@ -959,7 +959,11 @@ export class Agents {
     return lines.slice(-SINCE_LINES);
   }
 
-  bootstrapText(agentId: string, unit: Unit): string {
+  adoptionText(agentId: string, header: string[], text: string): string {
+    return this.bootstrapText(agentId, { items: [], text, source: "created", callId: null, payload: {} }, header);
+  }
+
+  bootstrapText(agentId: string, unit: Unit, header: string[] | null = null): string {
     const agent = this.config(agentId);
     const store = this.deps.store;
     const queued = store.outbox(agentId);
@@ -998,8 +1002,7 @@ export class Agents {
       }
     }
     return [
-      `[Crew · new context · ${this.stamp()}]`,
-      ...archive,
+      ...(header ?? [`[Crew · new context · ${this.stamp()}]`, ...archive]),
       this.renderRules(agent).trim(),
       "",
       "## index.md, as it is now",

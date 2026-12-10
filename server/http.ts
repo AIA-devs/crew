@@ -42,6 +42,7 @@ export type HttpDeps = {
   log(kind: string, detail: unknown): void;
   voicePreview?(voiceId: string, language: string | null): Promise<Buffer | null>;
   allowedOrigins?: string[];
+  environments?: { name: string; url: string }[];
   files?: Files;
   agentIds?(): string[];
   serverFiles?: FilePolicy | null | (() => FilePolicy | null);
@@ -294,6 +295,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     const path = url.pathname;
     const handle = async () => {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
+      if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: deps.environments ?? [] });
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
       if (path === "/api/notify") return deps.api.notify(req, res);
       if (path === "/api/devices") return deps.api.devices(req, res);

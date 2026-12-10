@@ -1,0 +1,54 @@
+import { useEffect, useState } from "react";
+
+export type EnvironmentLink = { name: string; url: string; current: boolean };
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function environmentsOf(body: unknown, origin: string): EnvironmentLink[] {
+  const raw = body && typeof body === "object" ? (body as { environments?: unknown }).environments : null;
+  if (!Array.isArray(raw)) return [];
+  const links: EnvironmentLink[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const { name, url } = item as { name?: unknown; url?: unknown };
+    if (typeof name !== "string" || typeof url !== "string" || !name) continue;
+    const target = originOf(url);
+    if (target === null) continue;
+    links.push({ name, url, current: target === origin });
+  }
+  return links.length < 2 ? [] : links;
+}
+
+let cached: Promise<EnvironmentLink[]> | null = null;
+
+function load(): Promise<EnvironmentLink[]> {
+  cached ??= fetch("/api/environments", { headers: { accept: "application/json" }, cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((body) => environmentsOf(body, window.location.origin))
+    .catch((error: unknown) => {
+      cached = null;
+      console.warn("crew: could not load environments", error);
+      return [];
+    });
+  return cached;
+}
+
+export function useEnvironments(): EnvironmentLink[] {
+  const [links, setLinks] = useState<EnvironmentLink[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void load().then((found) => {
+      if (alive) setLinks(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return links;
+}

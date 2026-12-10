@@ -83,6 +83,27 @@ export const CREW_MESSAGES = {
       `Your project folder ${projectRoot} is a new git repository with only a README; T3 has it as a project.`,
       `Greet ${owner} now in your chat: one short message in his language: who you are, how you understood your area in a sentence, and the one or two things you need from him first. Start no work yet.`,
     ].join("\n"),
+  createdByAgent: (stamp: string, name: string, creator: string, area: string, projectRoot: string, brief: string | null) =>
+    [
+      `[Crew · created · ${stamp}]`,
+      `${creator}, another of ${owner}'s super agents, just created you in Crew at ${owner}'s request. Your name: ${name}.`,
+      `Your area: ${area}`,
+      `Your project folder is ${projectRoot}.`,
+      ...(brief ? [`${creator} left you a brief: it is the open task "start" in your memory (tasks/start.md). Read it first.`] : []),
+      `Greet ${owner} now in your chat: one short message in his language: who you are, how you understood your area in a sentence, and what you will do first. Start no work yet.`,
+    ].join("\n"),
+  boundHeader: (stamp: string, name: string, creator: string) => [
+    `[Crew · you are now a super agent · ${stamp}]`,
+    `At ${owner}'s request ${creator} made this thread a separate Crew super agent. From this message on you are ${name}: ${owner} talks to you in your own Crew chat, and the final text of each of your turns goes to him, not to ${creator}. Everything above this message is your earlier work in this thread: keep its context. The rules below replace any earlier role, brief or reporting rules you had here.`,
+    "",
+  ],
+  boundStart: (creator: string, area: string, brief: string | null) =>
+    [
+      `Your area: ${area}`,
+      ...(brief ? [`${creator} left you a brief: it is the open task "start" in your memory (tasks/start.md). Read it first.`] : []),
+      `Write what matters from this thread into your memory now (index.md, a task file per open task): a later context starts from the memory, not from this thread.`,
+      `Then greet ${owner} in your chat: one short message in his language: who you are now, what you hold from this thread, and what comes next. Start no new work yet.`,
+    ].join("\n"),
 } as const;
 
 export function formatStamp(date: Date, timeZone: string, seconds = false): string {

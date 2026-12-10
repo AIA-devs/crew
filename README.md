@@ -45,6 +45,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_PORT` | HTTP port. Check it is free: `ss -ltnp`. | `4830` |
 | `CREW_HOME` | Crew's data: the chat database, the agents' memory, the agents you create in the apps, the CLI token, the audio cache. Back it up. | `~/crew` |
 | `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
+| `CREW_ENVIRONMENTS` | Your Crew servers, for the switch above the agent list of the web page: comma-separated `Name=address`, e.g. `Work=https://box-a.<tailnet>.ts.net:8443,Home=https://box-b.<tailnet>.ts.net:8443`. Give every server the same list; the page marks the one it was loaded from and a click on another opens it. Fewer than two entries: no switch. | none |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
 | `CREW_PROJECTS_DIR` | Where an agent you create in the apps gets its project folder (`<folder>/<agent id>`). | `~/projects` |
 | `CREW_GIT_AUTHOR` | `Name <email>` for a new agent's repository: the author of its first commit and the repository's own `user.name` and `user.email`, so its sub-agents commit as you. | none: git's own identity, else your owner name at `crew@localhost` for the first commit only |
