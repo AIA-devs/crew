@@ -221,27 +221,15 @@ jobs:
       - name: UI tests in the simulator
         run: |
           xcrun simctl bootstatus "$SIM_UDID" -b > /dev/null 2>&1 || true
-          passed=true
-          TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
-            -project ios/Crew.xcodeproj \
-            -scheme CrewUITests \
-            -destination "platform=iOS Simulator,id=$SIM_UDID" \
-            -derivedDataPath build-ui \
-            -skip-testing:CrewUITests/FlockTests \
-            -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
-            | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
-          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log" || passed=false
           node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
           TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
             -project ios/Crew.xcodeproj \
             -scheme CrewUITests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" \
             -derivedDataPath build-ui \
-            -only-testing:CrewUITests/FlockTests \
-            -resultBundlePath "$UI_DIR/flock-tests.xcresult" \
-            | tee "$UI_DIR/flock-test.log" | grep -E "Test Case|error:|\*\* TEST" || true
-          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/flock-test.log" || passed=false
-          $passed
+            -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
+            | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
+          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
       - name: Check the app diagnostics
         if: ${{ always() }}
         run: |

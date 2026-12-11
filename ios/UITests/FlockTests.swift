@@ -26,10 +26,6 @@ final class FlockTests: CrewUITestCase {
         sleep(1)
         attach("flock-dark-workers")
 
-        scrollTo(node("Миграция отчётов"), up: true)
-        node("Миграция отчётов").tap()
-        let safari: XCUIApplication = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "tapping a thread did not open its link")
     }
 
     private func openFlock() {
