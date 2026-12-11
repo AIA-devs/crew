@@ -289,7 +289,6 @@ struct ChatView: View {
                     }
                     Color.clear
                         .frame(height: 10)
-                        .id(ChatView.bottomId)
                         .onAppear {
                             guard !TracksBottom.byGeometry else { return }
                             atBottom = true
@@ -300,6 +299,7 @@ struct ChatView: View {
                             atBottom = false
                         }
                 }
+                .id(ChatView.bottomId)
             }
             .padding(.top, 4)
         }
