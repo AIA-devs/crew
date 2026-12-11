@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Health, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Thread, T3TurnItem } from "./types.ts";
-import { isTerminal, T3ReadError, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Thread, T3TurnItem } from "./types.ts";
+import { groupSenders, helperOrder, isTerminal, openItem, T3ReadError, threadLink, toSecret } from "./types.ts";
 
-type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null };
+type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
+type FakeHelper = T3Helper & { ordinal: number };
+type FakeTask = T3BackgroundTask & { threadId: string };
+export type HelperInput = { title: string; origin?: string; status?: string; progress?: string | null; result?: string | null; child?: boolean; startedAt?: string };
+export type HelperFields = Partial<Pick<T3Helper, "title" | "status" | "progress" | "result">>;
+
+const HELPER_RUN_END: Record<string, string> = { completed: "completed", failed: "failed", cancelled: "cancelled", interrupted: "interrupted", stopped: "interrupted" };
 export type FakeSecretAnswer = { threadId: string; id: string; type: "save" | "decline"; secret?: string };
 
 export type FakeCall = { kind: "start"; input: StartInput } | { kind: "send"; threadId: string; message: string };
@@ -62,7 +68,7 @@ export class FakeT3 implements T3 {
   }
 
   private threadView(thread: FakeThread): T3Thread {
-    const { projectRoot: _root, launchedBy: _launcher, ...view } = thread;
+    const { projectRoot: _root, launchedBy: _launcher, rootThreadId: _rootThread, ...view } = thread;
     return { ...view };
   }
 
@@ -177,10 +183,104 @@ export class FakeT3 implements T3 {
   }
 
   readonly background = new Map<string, number>();
+  readonly helperItems: FakeHelper[] = [];
+  readonly taskList: FakeTask[] = [];
+  readonly senderOf = new Map<string, string>();
 
   backgroundTasks(threadId: string): number {
     this.readCheck();
-    return this.background.get(threadId) ?? 0;
+    const helpers = this.helperItems.filter((item) => item.threadId === threadId && openItem(this.helperStatus(item))).length;
+    const tasks = this.taskList.filter((task) => task.threadId === threadId).length;
+    return (this.background.get(threadId) ?? 0) + helpers + tasks;
+  }
+
+  helpers(threadId: string): T3Helper[] {
+    this.readCheck();
+    return this.helperItems
+      .filter((item) => item.threadId === threadId)
+      .sort(helperOrder)
+      .map(({ ordinal: _ordinal, ...item }) => ({ ...item, status: this.helperStatus(item) }));
+  }
+
+  backgroundTaskList(threadId: string): T3BackgroundTask[] {
+    this.readCheck();
+    return this.taskList.filter((task) => task.threadId === threadId && task.kind !== "subagent").map(({ threadId: _thread, ...task }) => ({ ...task }));
+  }
+
+  threadSenders(threadId: string, since: string): T3Sender[] {
+    this.readCheck();
+    const rows = (this.messageList.get(threadId) ?? [])
+      .filter((m) => m.role === "user")
+      .slice(-200)
+      .map((m) => ({ sender: this.senderOf.get(m.id) ?? null, at: m.createdAt }));
+    return groupSenders(rows, threadId, since);
+  }
+
+  private helperStatus(item: T3Helper): string {
+    const run = item.runId ? (this.runList.get(item.threadId) ?? []).find((r) => r.runId === item.runId) : null;
+    return run?.status === "rolled_back" ? "stopped" : item.status;
+  }
+
+  addHelper(parentThreadId: string, input: HelperInput): { id: string; childThreadId: string | null } {
+    const parent = this.threads.get(parentThreadId);
+    if (!parent) throw new Error(`fake T3: no thread ${parentThreadId}`);
+    const origin = input.origin ?? "provider_native";
+    const status = input.status ?? "running";
+    const delegated = origin === "app_owned";
+    const childThreadId = input.child === false ? null : delegated ? `thread:delegated-task:fake-${randomUUID()}` : `thread:subagent:${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const run = this.activeRun(parentThreadId) ?? (this.runList.get(parentThreadId) ?? []).at(-1) ?? null;
+    const id = `turn-item:fake:subagent:${randomUUID()}`;
+    this.helperItems.push({
+      id,
+      threadId: parentThreadId,
+      runId: run?.runId ?? null,
+      childThreadId,
+      title: input.title,
+      origin,
+      status,
+      progress: input.progress ?? null,
+      result: input.result ?? null,
+      startedAt: input.startedAt ?? this.iso(),
+      completedAt: openItem(status) ? null : this.iso(),
+      ordinal: this.helperItems.length + 1,
+    });
+    if (childThreadId) this.startChild(parent, childThreadId, input.title, delegated, status);
+    return { id, childThreadId };
+  }
+
+  private startChild(parent: FakeThread, childThreadId: string, title: string, delegated: boolean, status: string): void {
+    this.createThread({ title, projectRoot: parent.projectRoot, threadId: childThreadId, parentThreadId: parent.threadId, rootThreadId: parent.rootThreadId ?? parent.threadId });
+    if (!delegated) {
+      const id = randomUUID();
+      this.messageList.get(childThreadId)!.push({ id, threadId: childThreadId, runId: null, role: "user", text: title, createdAt: this.iso(), streaming: false, createdBy: "agent" });
+      this.senderOf.set(id, parent.threadId);
+      return;
+    }
+    this.inject(childThreadId, title, "agent", parent.threadId);
+    const run = this.activeRun(childThreadId);
+    if (run && !openItem(status)) this.finishRun(run, null, HELPER_RUN_END[status] ?? "completed");
+  }
+
+  setHelper(id: string, fields: HelperFields): void {
+    const helper = this.helperItems.find((item) => item.id === id);
+    if (!helper) throw new Error(`fake T3: no helper ${id}`);
+    for (const [key, value] of Object.entries(fields)) if (value !== undefined) Object.assign(helper, { [key]: value });
+    if (fields.status === undefined) return;
+    const open = openItem(fields.status);
+    helper.completedAt = open ? null : (helper.completedAt ?? this.iso());
+    const run = helper.childThreadId ? this.activeRun(helper.childThreadId) : null;
+    if (run && !open) this.finishRun(run, helper.result, HELPER_RUN_END[fields.status] ?? "completed");
+  }
+
+  addBackgroundTask(threadId: string, input: { kind?: string; command?: string | null; description?: string | null } = {}): string {
+    const taskId = `b${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    this.taskList.push({ threadId, taskId, kind: input.kind ?? "command", command: input.command ?? null, description: input.description ?? null });
+    return taskId;
+  }
+
+  endBackgroundTask(threadId: string, taskId: string): void {
+    const at = this.taskList.findIndex((task) => task.threadId === threadId && task.taskId === taskId);
+    if (at >= 0) this.taskList.splice(at, 1);
   }
 
   pendingRequests(threadId: string): T3Request[] {
@@ -399,7 +499,7 @@ export class FakeT3 implements T3 {
     this.timers.clear();
   }
 
-  createThread(opts: { title: string; projectRoot?: string; model?: string; branch?: string | null; worktreePath?: string | null; threadId?: string; launchedBy?: string | null; parentThreadId?: string | null }): string {
+  createThread(opts: { title: string; projectRoot?: string; model?: string; branch?: string | null; worktreePath?: string | null; threadId?: string; launchedBy?: string | null; parentThreadId?: string | null; rootThreadId?: string | null }): string {
     const threadId = opts.threadId ?? randomUUID();
     const projectRoot = opts.projectRoot ?? "/fake/project";
     this.threads.set(threadId, {
@@ -418,6 +518,7 @@ export class FakeT3 implements T3 {
       projectRoot,
       launchedBy: opts.launchedBy ?? null,
       parentThreadId: opts.parentThreadId ?? null,
+      rootThreadId: opts.rootThreadId ?? null,
     });
     this.runList.set(threadId, []);
     this.messageList.set(threadId, []);
@@ -455,18 +556,21 @@ export class FakeT3 implements T3 {
     return executed.at(-1)?.limit != null;
   }
 
-  inject(threadId: string, text: string, createdBy = "agent"): string {
-    return this.enqueueRun(threadId, text, createdBy);
+  inject(threadId: string, text: string, createdBy = "agent", senderThreadId: string | null = null): string {
+    return this.enqueueRun(threadId, text, createdBy, senderThreadId);
   }
 
-  private enqueueRun(threadId: string, userText: string, createdBy = "user"): string {
+  private enqueueRun(threadId: string, userText: string, createdBy = "user", senderThreadId: string | null = null): string {
     const runs = this.runList.get(threadId)!;
+    const sender = senderThreadId ?? (runs.length === 0 ? (this.threads.get(threadId)?.launchedBy ?? null) : null);
     const ordinal = runs.length + 1;
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     const busy = this.busy(threadId);
     const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null };
     runs.push(run);
-    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
+    const messageId = randomUUID();
+    this.messageList.get(threadId)!.push({ id: messageId, threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
+    if (sender) this.senderOf.set(messageId, sender);
     if (!busy) this.scheduleAutoReply(run);
     return runId;
   }

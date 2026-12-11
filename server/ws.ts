@@ -14,6 +14,7 @@ import type { SleepState } from "./sleep.ts";
 import { AGENT_ERRORS, humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
+import { type CrewTree, TREE_POLL_MS, treeKey } from "./tree.ts";
 import type { UsageMeter } from "./usage.ts";
 import type { VoiceView } from "./voice/voices.ts";
 
@@ -157,6 +158,8 @@ export type WsDeps = {
   newAgent?(): NewAgentInfo;
   agentCommand?(command: AgentCommand): Promise<AgentResult>;
   memoryPollMs?: number;
+  tree?(): CrewTree;
+  treePollMs?: number;
   now?(): number;
   pingMs?: number;
   deadMs?: number;
@@ -251,6 +254,8 @@ export class WsServer {
   private readonly pinger: ReturnType<typeof setInterval>;
   private readonly memoryTimer: ReturnType<typeof setInterval>;
   readonly memoryWatch = new Map<WebSocket, MemoryWatch>();
+  private readonly treeTimer: ReturnType<typeof setInterval>;
+  readonly treeWatch = new Map<WebSocket, string>();
   private readonly lookingPinger: ReturnType<typeof setInterval>;
   private readonly appDiagSeen = new RecentKeys(APP_DIAG_SEEN);
   private readonly appDiagWindows = new Map<WebSocket, { start: number; count: number }>();
@@ -265,6 +270,8 @@ export class WsServer {
     this.pinger.unref?.();
     this.memoryTimer = setInterval(() => this.memoryTick(), deps.memoryPollMs ?? 1500);
     this.memoryTimer.unref?.();
+    this.treeTimer = setInterval(() => this.treeTick(), deps.treePollMs ?? TREE_POLL_MS);
+    this.treeTimer.unref?.();
     this.lookingPinger = setInterval(() => this.pingLooking(), deps.lookingPingMs ?? LOOKING_PING_MS);
     this.lookingPinger.unref?.();
   }
@@ -293,6 +300,42 @@ export class WsServer {
       }
       if (sig !== watch.sig) this.sendMemory(socket, watch.agentId);
     }
+  }
+
+  treeTick(): number {
+    for (const socket of this.treeWatch.keys()) if (!this.deps.hub.clients.has(socket)) this.treeWatch.delete(socket);
+    if (this.treeWatch.size === 0 || !this.deps.tree) return 0;
+    const tree = this.buildTree();
+    if (!tree) return 0;
+    const key = treeKey(tree);
+    let sent = 0;
+    for (const [socket, last] of this.treeWatch) {
+      if (last === key) continue;
+      this.treeWatch.set(socket, key);
+      this.sendJson(socket, { t: "tree", tree });
+      sent += 1;
+    }
+    return sent;
+  }
+
+  private buildTree(): CrewTree | null {
+    try {
+      return this.deps.tree?.() ?? null;
+    } catch (error) {
+      this.deps.log("tree-error", null, { error: errorText(error) });
+      return null;
+    }
+  }
+
+  private watchTree(socket: WebSocket, on: boolean): void {
+    if (!on) {
+      this.treeWatch.delete(socket);
+      return;
+    }
+    if (!this.deps.hub.clients.has(socket) || !this.deps.tree) return;
+    const tree = this.buildTree();
+    this.treeWatch.set(socket, tree ? treeKey(tree) : "");
+    if (tree) this.sendJson(socket, { t: "tree", tree });
   }
 
   broadcastSnapshot(): number {
@@ -374,6 +417,7 @@ export class WsServer {
   close(): void {
     clearInterval(this.pinger);
     clearInterval(this.memoryTimer);
+    clearInterval(this.treeTimer);
     clearInterval(this.lookingPinger);
     for (const client of this.wss.clients) client.terminate();
     this.wss.close();
@@ -428,6 +472,7 @@ export class WsServer {
     this.deps.hub.forget(socket);
     this.liveness.forget(socket);
     this.memoryWatch.delete(socket);
+    this.treeWatch.delete(socket);
     this.appDiagWindows.delete(socket);
     for (const callId of this.deps.hub.unbindSocket(socket)) {
       try {
@@ -587,6 +632,13 @@ export class WsServer {
         return;
       case "memory.get":
         this.watchMemory(socket, frame.agentId === null ? null : frame.agentId);
+        return;
+      case "tree.watch":
+        if (typeof frame.on !== "boolean") {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad tree frame" });
+          return;
+        }
+        this.watchTree(socket, frame.on);
         return;
       case "settings.speechRate":
         this.deps.setSpeechRate?.(frame.rate);

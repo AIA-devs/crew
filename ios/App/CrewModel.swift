@@ -439,6 +439,11 @@ final class CrewModel {
         Task { await connection.watchMemory(agentId: agentId) }
     }
 
+    func watchTree(_ on: Bool) {
+        let connection = self.connection
+        Task { await connection.watchTree(on) }
+    }
+
     func refreshInbox() {
         let connection = self.connection
         Task { await connection.refreshInbox() }

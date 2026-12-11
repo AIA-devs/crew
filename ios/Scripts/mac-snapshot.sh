@@ -659,6 +659,9 @@ verdict() {
     page-*)
       [[ "$2" == FAIL* ]] && page_failed+=" $1"
       ;;
+    flock-*)
+      [[ "$2" == FAIL* ]] && flock_failed+=" $1"
+      ;;
   esac
   return 0
 }
@@ -1077,6 +1080,59 @@ select_text() {
 }
 
 jump_label="Scroll to the latest message"
+
+flock_seeded=""
+flock_failed=""
+
+flock_seed() {
+  [ -n "$flock_seeded" ] && return 0
+  flock_seeded=yes
+  limit 120 node "$here/seed-snapshot.mjs" --url "$server" --flock --out "$out/flock.json" >> "$out/flock-seed.log" 2>&1 || note "flock seed failed: $(tail -3 "$out/flock-seed.log" | tr '\n' ' ')"
+  curl -s --max-time 5 -X POST -H 'content-type: application/json' -d '{}' "$server/api/dev/tree" > "$out/flock-tree.json" || true
+  note "flock tree: $(jq -r '"\(.tree.nodes | length) nodes, \(.tree.links | length) links"' "$out/flock-tree.json" 2>/dev/null)"
+}
+
+flock_seen() {
+  local dump="$1"
+  run_tool tree "$(app_pid)" > "$dump"
+  grep -q "Миграция отчётов" "$dump" && grep -q "Measure the T3 queries" "$dump"
+}
+
+flock_view() {
+  local mode="$1" tag="$2" w="$3" h="$4" how="${5:-button}"
+  flock_seed
+  look "$mode"
+  start "$mode-$tag-flock" "$w" "$h" || return 1
+  if [ "$how" = keys ]; then
+    note "$(run_tool key l command+shift)"
+  else
+    press "=Flock" || press "Flock" || true
+  fi
+  sleep 4
+  shot "$tag-flock-$mode"
+  if flock_seen "$out/ui-tree-flock-$tag-$mode.txt"; then
+    verdict "flock-$how-$tag-$mode" "PASS: the Flock shows the seeded sub-agents"
+  else
+    verdict "flock-$how-$tag-$mode" "FAIL: no seeded sub-agents in the window"
+  fi
+  if [ "$how" = button ]; then
+    local at x y width height
+    at="$(run_tool frame "$(app_pid)" "Карта птиц")"
+    read -r x y width height _ <<< "$at"
+    if [ -n "$height" ] && [ "$width" -eq "$width" ] 2>/dev/null; then
+      run_tool pointer rightdown "$((x + width / 2))" "$((y + height / 2))" > /dev/null
+      sleep 0.1
+      run_tool pointer rightup "$((x + width / 2))" "$((y + height / 2))" > /dev/null
+      sleep 1.5
+      shot "$tag-flock-menu-$mode"
+      note "$(run_tool key escape)"
+      sleep 1
+    else
+      note "no Карта птиц node: $at"
+    fi
+  fi
+  quit_app
+}
 
 newest_bottom() {
   local left="$1"
@@ -2232,6 +2288,11 @@ if want agents; then
   new_agent light 18-narrow 900 600
   new_agent_flow light 19-default "$width" "$height"
 fi
+if want flock; then
+  flock_view dark 47-wide 1470 920
+  flock_view light 48-default "$width" "$height" keys
+  flock_view light 49-narrow 900 600
+fi
 look light
 
 limit 180 log show --style compact --last 15m --predicate "process == \"$process\"" > "$out/app-unified.log" 2>&1 || true
@@ -2254,6 +2315,9 @@ fi
 if [ -n "$page_failed" ]; then
   note "agent page checks failed:$page_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ]; then
+if [ -n "$flock_failed" ]; then
+  note "flock checks failed:$flock_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ]; then
   exit 1
 fi

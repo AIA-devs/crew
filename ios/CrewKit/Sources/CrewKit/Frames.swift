@@ -29,6 +29,7 @@ public enum ServerFrame: Hashable, Sendable {
     case inbox([InboxItem])
     case usage([UsageMeter])
     case memory(agentId: String, view: MemoryView?)
+    case tree(FlockTree)
     case voices([VoiceView])
     case settings(speechRate: Double)
     case agent(AgentView)
@@ -55,6 +56,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .inbox: return "inbox"
         case .usage: return "usage"
         case .memory: return "memory"
+        case .tree: return "tree"
         case .voices: return "voices"
         case .settings: return "settings"
         case .agent: return "agent"
@@ -90,7 +92,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree
     }
 
     init(from decoder: Decoder) throws {
@@ -125,6 +127,8 @@ private struct RawFrame: Decodable {
             guard !agentId.isEmpty else { return nil }
             if view?.agentId.isEmpty == true { view?.agentId = agentId }
             return .memory(agentId: agentId, view: view)
+        case "tree":
+            return c.lenient(FlockTree.self, .tree).map { .tree($0) }
         case "voices":
             return .voices((c.lenient([Lossy<VoiceView>].self, .voices) ?? []).compactMap(\.value))
         case "settings":
@@ -258,6 +262,7 @@ public enum ClientFrame: Hashable, Sendable {
     case sleepSet(on: Bool)
     case secretAnswer(agentId: String, messageId: Int, answer: SecretAnswer, nonce: String)
     case memoryGet(agentId: String?)
+    case treeWatch(on: Bool)
     case inboxRefresh
     case usageRefresh
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
@@ -387,6 +392,8 @@ public enum ClientFrame: Hashable, Sendable {
             return .object(object)
         case .memoryGet(let agentId):
             return ["t": "memory.get", "agentId": JSONValue(agentId)]
+        case .treeWatch(let on):
+            return ["t": "tree.watch", "on": .bool(on)]
         case .inboxRefresh:
             return ["t": "inbox.refresh"]
         case .usageRefresh:

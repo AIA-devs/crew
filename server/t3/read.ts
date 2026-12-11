@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
-import { T3ReadError, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
+import { groupSenders, helperOrder, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -42,6 +42,43 @@ export const BACKGROUND_TASKS_SQL = `SELECT COUNT(DISTINCT task) AS n FROM (
     AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id = i.run_id AND r.status = 'rolled_back')
 ) WHERE task IS NOT NULL AND task <> ''`;
 
+export const HELPER_ITEMS_SQL = `SELECT i.turn_item_id, i.run_id, i.ordinal, i.status, i.updated_at,
+  (SELECT r.status FROM orchestration_v2_projection_runs r WHERE r.run_id = i.run_id) AS run_status
+FROM orchestration_v2_projection_turn_items i WHERE i.thread_id = ? AND i.type = 'subagent'`;
+
+export const ITEM_PAYLOAD_SQL = "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ?";
+
+export const BACKGROUND_TASK_LIST_SQL = `SELECT p.payload_json FROM orchestration_v2_projection_provider_threads p
+WHERE p.thread_id = ? AND p.provider_thread_id = COALESCE((SELECT json_extract(t.payload_json, '$.activeProviderThreadId') FROM orchestration_v2_projection_threads t WHERE t.thread_id = ?), p.provider_thread_id)`;
+
+export const SENDER_ITEMS_SQL =
+  "SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'user_message' AND ordinal > ? ORDER BY ordinal DESC LIMIT 200";
+
+export const SENDER_SQL =
+  "SELECT json_extract(payload_json, '$.senderThreadId') AS sender, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ?";
+
+const RESULT_KEPT = 2000;
+const CACHED_MAX = 5000;
+const SENDERS_KEPT = 200;
+const SENDERS_RESCAN = 1_000_000;
+
+type SenderRow = { id: string; ordinal: number; sender: string | null; at: string };
+
+type HelperFields = { key: string; childThreadId: string | null; title: string; origin: string; progress: string | null; result: string | null; startedAt: string | null; completedAt: string | null };
+
+function helperFields(key: string, payload: Record<string, any>): HelperFields {
+  return {
+    key,
+    childThreadId: textOrNull(payload.childThreadId),
+    title: String(payload.title ?? ""),
+    origin: String(payload.origin ?? ""),
+    progress: textOrNull(payload.progress),
+    result: textOrNull(payload.result)?.slice(0, RESULT_KEPT) ?? null,
+    startedAt: textOrNull(payload.startedAt),
+    completedAt: textOrNull(payload.completedAt),
+  };
+}
+
 const PROMPT_TYPES = new Set<string>(["secret_request", "approval_request", "user_input_request", "link_request"]);
 
 function stillWaiting(type: string, payload: Record<string, any>): boolean {
@@ -55,6 +92,8 @@ export class T3Reader {
   private readonly environmentIdFile: string;
   private db: DatabaseSync | null = null;
   private statements = new Map<string, StatementSync>();
+  private senderRows = new Map<string, SenderRow[]>();
+  private helperItems = new Map<string, HelperFields>();
   private environmentId: string | null = null;
   lastError: string | null = null;
 
@@ -298,6 +337,68 @@ export class T3Reader {
   backgroundTasks(threadId: string): number {
     const row = this.query((sql) => sql(BACKGROUND_TASKS_SQL).get(threadId, threadId, threadId));
     return row ? Number(row.n ?? 0) : 0;
+  }
+
+  helpers(threadId: string): T3Helper[] {
+    const helpers = this.query((sql) =>
+      sql(HELPER_ITEMS_SQL)
+        .all(threadId)
+        .map((row) => {
+          const id = String(row.turn_item_id);
+          const fields = this.helperItem(id, `${String(row.updated_at)}|${String(row.status)}`, sql);
+          const { key: _key, ...rest } = fields;
+          return { id, threadId, runId: str(row.run_id), ...rest, status: row.run_status === "rolled_back" ? "stopped" : String(row.status), ordinal: Number(row.ordinal ?? 0) };
+        }),
+    );
+    return helpers.sort(helperOrder).map(({ ordinal: _ordinal, ...helper }) => helper);
+  }
+
+  private helperItem(id: string, key: string, sql: (sql: string) => StatementSync): HelperFields {
+    const cached = this.helperItems.get(id);
+    if (cached && cached.key === key) return cached;
+    const fields = helperFields(key, json(sql(ITEM_PAYLOAD_SQL).get(id)?.payload_json) ?? {});
+    if (!cached && this.helperItems.size >= CACHED_MAX) this.helperItems.clear();
+    this.helperItems.set(id, fields);
+    return fields;
+  }
+
+  backgroundTaskList(threadId: string): T3BackgroundTask[] {
+    const rows = this.query((sql) => sql(BACKGROUND_TASK_LIST_SQL).all(threadId, threadId));
+    const seen = new Set<string>();
+    const tasks: T3BackgroundTask[] = [];
+    for (const row of rows) {
+      const roster = json(row.payload_json)?.pendingBackgroundTasks;
+      if (!Array.isArray(roster)) continue;
+      for (const entry of roster) {
+        const taskId = textOrNull(entry?.taskId);
+        const kind = String(entry?.kind ?? "");
+        if (!taskId || kind === "subagent" || seen.has(taskId)) continue;
+        seen.add(taskId);
+        tasks.push({ taskId, kind, command: textOrNull(entry.command), description: textOrNull(entry.description) });
+      }
+    }
+    return tasks;
+  }
+
+  threadSenders(threadId: string, since: string): T3Sender[] {
+    const cached = this.senderRows.get(threadId) ?? [];
+    const after = cached.length > 0 ? cached[0]!.ordinal - SENDERS_RESCAN : -1;
+    const known = new Map(cached.map((row) => [row.id, row]));
+    const rows = this.query((sql) => {
+      const items = sql(SENDER_ITEMS_SQL).all(threadId, after);
+      const fresh = items.map((item) => {
+        const id = String(item.turn_item_id);
+        const found = known.get(id);
+        if (found) return found;
+        const row = sql(SENDER_SQL).get(id);
+        return { id, ordinal: Number(item.ordinal), sender: textOrNull(row?.sender), at: String(row?.at ?? "") };
+      });
+      const ids = new Set(fresh.map((row) => row.id));
+      return [...fresh, ...cached.filter((row) => !ids.has(row.id))].sort((a, b) => b.ordinal - a.ordinal).slice(0, SENDERS_KEPT);
+    });
+    if (!this.senderRows.has(threadId) && this.senderRows.size >= CACHED_MAX) this.senderRows.clear();
+    this.senderRows.set(threadId, rows);
+    return groupSenders(rows, threadId, since);
   }
 
   messageRun(threadId: string, messageId: string): { runId: string | null } | null {

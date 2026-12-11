@@ -34,6 +34,7 @@ public struct CrewState: Hashable, Sendable {
     public var usage: [UsageMeter] = []
     public var memory: [String: MemoryView] = [:]
     public var memoryMissing: Set<String> = []
+    public var tree: FlockTree?
     public var archived: [ArchivedAgent] = []
     public var newAgent: NewAgentInfo?
     public private(set) var snapshotCount: Int = 0
@@ -107,6 +108,8 @@ public struct CrewState: Hashable, Sendable {
                 memory[agentId] = nil
                 memoryMissing.insert(agentId)
             }
+        case .tree(let tree):
+            self.tree = tree
         case .voices(let voices):
             self.voices = voices
         case .settings(let rate):

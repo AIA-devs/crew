@@ -17,6 +17,7 @@ const history = Math.max(0, Number(option("--history", "0")) || 0);
 const historyAgents = option("--history-agents", "").split(",").map((id) => id.trim()).filter(Boolean);
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const newAgents = args.includes("--new-agents");
+const flockOnly = args.includes("--flock");
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
@@ -587,6 +588,54 @@ async function waitMissed(agentId, callId) {
   await socket.waitFor((f) => f.t === "call" && f.call.id === callId && f.call.status === "missed", `${agentId} missed call`, 90000);
 }
 
+async function ensureThread(agentId) {
+  const agent = (await agentsNow()).find((item) => item.id === agentId);
+  if (agent?.threadId) return agent.threadId;
+  await andreiText(agentId, "Как дела?");
+  return threadOf(agentId);
+}
+
+async function seedFlock(agents) {
+  const ids = agents.map((agent) => agent.id);
+  const pick = (id, n) => (ids.includes(id) ? id : ids[n % ids.length]);
+  const rvn = pick("rvn", 0);
+  const workers = pick("claude-workers", 1);
+  const heartbit = pick("heartbit", 2);
+  const recapp = pick("recapp", 3);
+  const soft = (label) => (error) => log(`${label}: ${error.message}`);
+
+  const migration = await dev("subagent", { agentId: rvn, title: "Миграция отчётов на новый API", activity: "Прогоняю тесты после переноса эндпоинтов", status: "running" });
+  await dev("helper", { threadId: migration.threadId, title: "Review the migration diff", status: "running", progress: "Running npm test -- reports" });
+  await dev("helper", { threadId: migration.threadId, title: "Check the November export", status: "completed", result: "**Сверка сходится** до копейки, дублей нет" });
+  await dev("bg-task", { threadId: migration.threadId, description: "Wait for CI on the migration branch", command: "gh run watch 4821 --exit-status" });
+  const orchestrator = await dev("thread", { agentId: rvn, title: "RVN orchestrator", running: true, text: "Следи за тикетами" });
+  for (const text of ["Статус по миграции?", "Андрей просит показать план до вечера", "Ок, жду PR"]) {
+    await dev("thread-message", { threadId: migration.threadId, fromThreadId: orchestrator.threadId, text }).catch(soft("thread-message"));
+  }
+
+  const workersThread = await ensureThread(workers);
+  const flock = await dev("subagent", { agentId: workers, title: "Карта птиц: дерево тредов", activity: "Рисую ветки и связи", status: "running" });
+  const server = await dev("helper", { threadId: flock.threadId, title: "Server: tree endpoint", origin: "app_owned", status: "running", progress: "Running node --test test/tree.test.ts" });
+  if (server.childThreadId) await dev("helper", { threadId: server.childThreadId, title: "Measure the T3 queries", status: "running", progress: "Timing 200 tree builds" });
+  await dev("helper", { threadId: flock.threadId, title: "Review the layout", status: "completed", result: "Two must-fix, three minor" });
+  await dev("bg-task", { threadId: flock.threadId, description: "Wait for the iOS build", command: "gh run watch --exit-status" });
+  await dev("helper", { threadId: workersThread, title: "Research T3 child threads", status: "running", progress: "Reading the T3 client bundle" });
+  await dev("thread-message", { threadId: migration.threadId, fromThreadId: workersThread, text: "Проверь отчёты после миграции" }).catch(soft("thread-message"));
+
+  const heartbitThread = await ensureThread(heartbit);
+  await dev("helper", { threadId: heartbitThread, title: "Hotfix 2.4.2: App Store review notes", status: "waiting", progress: "Waiting for the App Store Connect key" });
+  await dev("helper", { threadId: heartbitThread, title: "Reproduce the pulse jumps", status: "failed", result: "Simulator has no heart sensor" });
+
+  const recappThread = await ensureThread(recapp);
+  const drafts = ["Draft the demo script", "Record the walkthrough", "Cut the intro", "Check the subtitles", "Export the poster", "Collect the PR links", "Write the recap", "Upload the video"];
+  for (const title of drafts) await dev("helper", { threadId: recappThread, title, status: "completed", result: "Готово" });
+
+  await dev("peer", { from: rvn, to: workers, text: "Можно ли показывать дерево тредов в Crew?" }).catch(soft("peer"));
+  await dev("peer", { from: workers, to: rvn, text: "Да, делаю" }).catch(soft("peer"));
+  await dev("peer", { from: recapp, to: heartbit, text: "Пришли скриншоты пульса для демо" }).catch(soft("peer"));
+  return { rvn, workers, heartbit, recapp, migration: migration.threadId, orchestrator: orchestrator.threadId };
+}
+
 async function keepBusy(agents, seconds) {
   await dev("auto-reply-delay", { ms: 60 * 60 * 1000 });
   for (const agent of agents) await andreiText(agent.id, "Проверь сборку и тесты, пожалуйста");
@@ -611,6 +660,16 @@ try {
   if (busy > 0) {
     await keepBusy(agents, busy);
     socket.ws.close();
+    process.exit(0);
+  }
+  if (flockOnly) {
+    await dev("auto-reply-delay", { ms: 6 * 60 * 60 * 1000 });
+    const flock = await seedFlock(agents);
+    await dev("auto-reply-delay", { ms: 1000 });
+    socket.ws.close();
+    const text = JSON.stringify({ server: base, flock }, null, 2);
+    if (out) writeFileSync(out, `${text}\n`);
+    console.log(text);
     process.exit(0);
   }
   await dev("auto-reply-delay", { ms: 6 * 60 * 60 * 1000 });

@@ -360,6 +360,11 @@ export class Store {
     return rows.map((row) => String(row.id));
   }
 
+  threadOwners(): Map<string, string> {
+    const rows = this.db.prepare("SELECT thread_id AS thread, agent_id AS agent FROM agent_threads UNION ALL SELECT current_thread_id, id FROM agents WHERE current_thread_id IS NOT NULL").all();
+    return new Map(rows.map((row) => [String(row.thread), String(row.agent)]));
+  }
+
   agentForThread(threadId: string): string | null {
     const current = this.db.prepare("SELECT id FROM agents WHERE current_thread_id = ?").get(threadId);
     if (current) return String(current.id);
@@ -693,6 +698,10 @@ export class Store {
     return rows as unknown as SubRow[];
   }
 
+  recentSubs(since: string): SubRow[] {
+    return this.db.prepare("SELECT * FROM subagents WHERE state IN ('active', 'queued') OR updated_at >= ? ORDER BY created_at, thread_id").all(since) as unknown as SubRow[];
+  }
+
   activeSubs(agentId?: string): SubRow[] {
     const rows = agentId
       ? this.db.prepare("SELECT * FROM subagents WHERE state = 'active' AND agent_id = ? ORDER BY created_at, thread_id").all(agentId)
@@ -1024,6 +1033,11 @@ export class Store {
       .prepare("SELECT * FROM peer_messages WHERE from_agent = ? AND created_at >= ? ORDER BY id")
       .all(from, since)
       .map((row) => this.toPeer(row));
+  }
+
+  peerPairsSince(agentIds: readonly string[], since: string): { from: string; to: string; count: number; lastAt: string }[] {
+    const stmt = this.db.prepare("SELECT to_agent, COUNT(*) AS n, MAX(created_at) AS last_at FROM peer_messages WHERE from_agent = ? AND created_at >= ? GROUP BY to_agent ORDER BY to_agent");
+    return agentIds.flatMap((from) => stmt.all(from, since).map((row) => ({ from, to: String(row.to_agent), count: Number(row.n), lastAt: String(row.last_at) })));
   }
 
   peerConversationsSince(agentId: string, since: string): PeerMessageRow[] {

@@ -13,6 +13,7 @@ import type { StartResult, Subagents } from "./subagents.ts";
 import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
+import type { CrewTree } from "./tree.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import { type T3, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
@@ -35,6 +36,7 @@ export type ApiDeps = {
   sleep?: Sleep;
   schedules?: Scheduler;
   peers?: Peers;
+  tree?: () => CrewTree;
   roster?: { createByAgent(creatorId: string, raw: Record<string, unknown> & { name: unknown; project: unknown }): Promise<{ agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean }> };
 };
 
@@ -48,6 +50,7 @@ const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-skipped", "push-config"
 const PUSH_LOG_DEFAULT = 20;
 const PUSH_LOG_MAX = 500;
 const DIAG_KINDS = ["call-diag", "client-diag", "call-turn", "call-say"];
+const DEV_HELPER_STATUSES = new Set(["running", "completed", "failed", "waiting"]);
 const DIAG_DEFAULT = 40;
 const DIAG_MAX = 500;
 const DIAG_DETAIL = 300;
@@ -829,6 +832,56 @@ export class Api {
           result = { threadId, link: fake.link(threadId) };
           break;
         }
+        case "helper": {
+          const status = str(body.status) || "running";
+          if (!DEV_HELPER_STATUSES.has(status)) throw new UserError("status must be running, completed, failed or waiting");
+          result = fake.addHelper(body.parentThreadId ? str(body.parentThreadId) : threadOf(), {
+            title: str(body.title) || "Тестовый помощник",
+            origin: body.origin === "app_owned" ? "app_owned" : "provider_native",
+            status,
+            progress: body.progress ? str(body.progress) : null,
+            result: body.result ? str(body.result) : null,
+          });
+          break;
+        }
+        case "helper-status": {
+          const status = str(body.status);
+          if (!DEV_HELPER_STATUSES.has(status)) throw new UserError("status must be running, completed, failed or waiting");
+          fake.setHelper(str(body.id), { status, ...(body.progress !== undefined ? { progress: str(body.progress) || null } : {}), ...(body.result !== undefined ? { result: str(body.result) || null } : {}) });
+          result = {};
+          break;
+        }
+        case "bg-task":
+          result = { taskId: fake.addBackgroundTask(threadOf(), { kind: str(body.kind) || "command", command: body.command ? str(body.command) : null, description: body.description ? str(body.description) : null }) };
+          break;
+        case "bg-task-end":
+          fake.endBackgroundTask(str(body.threadId), str(body.taskId));
+          result = {};
+          break;
+        case "thread": {
+          const agent = deps.agents.config(agentId);
+          const threadId = fake.createThread({ title: str(body.title) || "Тред вне Crew", projectRoot: agent.projectRoot });
+          if (body.running === true) fake.inject(threadId, str(body.text) || "Тестовая задача.", "user");
+          result = { threadId, link: fake.link(threadId) };
+          break;
+        }
+        case "thread-message": {
+          const from = str(body.fromThreadId);
+          if (!from) throw new UserError("fromThreadId is missing");
+          result = { runId: fake.inject(threadOf(), str(body.text) || "Сообщение из другого треда.", "agent", from) };
+          break;
+        }
+        case "peer": {
+          const from = str(body.from);
+          const to = str(body.to);
+          if (!deps.agents.has(from) || !deps.agents.has(to) || from === to) throw new UserError("from and to must be two different agents");
+          const row = deps.store.addPeerMessage({ conversation: null, from, to, text: str(body.text) || "Тестовое сообщение.", task: null });
+          result = { id: `t${row.conversation}`, messageId: row.id };
+          break;
+        }
+        case "tree":
+          result = { tree: deps.tree?.() ?? null };
+          break;
         case "complete": {
           const threadId = threadOf();
           const runId = fake.reply(threadId, body.text === undefined ? "Готово." : str(body.text), str(body.status) || "completed");

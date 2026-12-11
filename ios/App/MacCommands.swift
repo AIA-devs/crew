@@ -37,6 +37,7 @@ struct CrewCommands: Commands {
         CommandGroup(after: .sidebar) {
             MacInfoItem(router: router)
             MacFilesItem(router: router)
+            MacFlockItem(router: router)
             Divider()
             MacZoomItems()
         }
@@ -81,6 +82,17 @@ struct MacFilesItem: View {
             router.openWorkspace()
         }
         .keyboardShortcut("e", modifiers: [.command, .shift])
+    }
+}
+
+struct MacFlockItem: View {
+    let router: MacRouter
+
+    var body: some View {
+        Button("Flock") {
+            router.perform(.select(.flock))
+        }
+        .keyboardShortcut("l", modifiers: [.command, .shift])
     }
 }
 

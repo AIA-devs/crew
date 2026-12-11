@@ -251,6 +251,17 @@ struct MacSidebarHeader: View {
                 .buttonStyle(MacIconButtonStyle())
                 .disabled(model.serverURL == nil)
                 .accessibilityLabel("Workspace files")
+                Button {
+                    router?.perform(.select(.flock))
+                } label: {
+                    Image(systemName: "bird")
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(router?.selection == .flock ? Palette.accentText : Palette.text2)
+                }
+                .buttonStyle(MacIconButtonStyle(on: router?.selection == .flock))
+                .disabled(model.serverURL == nil)
+                .accessibilityLabel("Flock")
+                .accessibilityIdentifier("flock.open")
                 sleepButton
                 Button {
                     openSettings()

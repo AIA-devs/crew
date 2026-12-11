@@ -28,6 +28,12 @@ export type T3Limit = { resetAt: string | null; message: string };
 
 export type T3TurnItem = { type: string; status: string; at: string; toolName: string | null; command: string | null; path: string | null };
 
+export type T3Helper = { id: string; threadId: string; runId: string | null; childThreadId: string | null; title: string; origin: string; status: string; progress: string | null; result: string | null; startedAt: string | null; completedAt: string | null };
+
+export type T3BackgroundTask = { taskId: string; kind: string; command: string | null; description: string | null };
+
+export type T3Sender = { senderThreadId: string; count: number; lastAt: string };
+
 export type PromptType = "secret_request" | "approval_request" | "user_input_request" | "link_request";
 
 export type SecretStatus = "pending" | "saved" | "declined" | "cancelled";
@@ -40,7 +46,7 @@ export type SecretAnswer = { type: "save"; secret: string } | { type: "decline" 
 
 const SECRET_STATUSES = new Set<string>(["pending", "saved", "declined", "cancelled"]);
 
-function text(value: unknown): string | null {
+export function textOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
@@ -60,10 +66,10 @@ export function toSecret(id: string, threadId: string, runId: string | null, pay
     id,
     threadId,
     runId,
-    label: text(payload.label) ?? "Secret",
+    label: textOrNull(payload.label) ?? "Secret",
     reason: typeof payload.reason === "string" ? payload.reason : "",
     url: webUrl(payload.url),
-    placeholder: text(payload.placeholder),
+    placeholder: textOrNull(payload.placeholder),
     delivery: payload.delivery === "file" ? "file" : "ref",
     status: SECRET_STATUSES.has(status) ? (status as SecretStatus) : "cancelled",
     startedAt: String(payload.startedAt ?? payload.updatedAt ?? ""),
@@ -111,6 +117,9 @@ export interface T3 {
   answerSecret?(threadId: string, id: string, answer: SecretAnswer): Promise<void>;
   warmSecretAnswer?(): void;
   backgroundTasks(threadId: string): number;
+  helpers?(threadId: string): T3Helper[];
+  backgroundTaskList?(threadId: string): T3BackgroundTask[];
+  threadSenders?(threadId: string, since: string): T3Sender[];
   projectIdForRoot(root: string): string | null;
   projectRootForThread?(threadId: string): string | null;
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
@@ -147,10 +156,37 @@ export function threadGone(thread: T3Thread | null): "thread missing" | "thread 
   return null;
 }
 
+export function groupSenders(rows: { sender: unknown; at: unknown }[], threadId: string, since: string): T3Sender[] {
+  const groups = new Map<string, T3Sender>();
+  for (const row of rows) {
+    const sender = textOrNull(row.sender);
+    const at = String(row.at ?? "");
+    if (!sender || sender === threadId || at < since) continue;
+    const group = groups.get(sender);
+    if (!group) groups.set(sender, { senderThreadId: sender, count: 1, lastAt: at });
+    else {
+      group.count += 1;
+      if (at > group.lastAt) group.lastAt = at;
+    }
+  }
+  return [...groups.values()].sort((a, b) => (a.senderThreadId < b.senderThreadId ? -1 : a.senderThreadId > b.senderThreadId ? 1 : 0));
+}
+
+export function helperOrder(a: { startedAt: string | null; ordinal: number }, b: { startedAt: string | null; ordinal: number }): number {
+  const left = a.startedAt ?? "";
+  const right = b.startedAt ?? "";
+  if (left !== right) return left < right ? -1 : 1;
+  return a.ordinal - b.ordinal;
+}
+
 export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
 
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
 const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+
+export function openItem(status: string): boolean {
+  return OPEN_ITEMS.has(status);
+}
 
 export function waitsOnPrompt(item: { type: string; status: string } | null): boolean {
   return item !== null && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status);

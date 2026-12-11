@@ -6,12 +6,13 @@ enum CrewRoute: Hashable {
     case chat(String)
     case info(String)
     case inbox
+    case flock
 
     var agentId: String? {
         switch self {
         case .chat(let id): return id
         case .info(let id): return id
-        case .inbox: return nil
+        case .inbox, .flock: return nil
         }
     }
 
@@ -148,6 +149,8 @@ struct AgentListView: View {
             AgentPanelView(agentId: agentId)
         case .inbox:
             InboxView(path: $path)
+        case .flock:
+            FlockView(openChat: { (agentId: String) in path.append(.chat(agentId)) })
         }
     }
 
@@ -441,6 +444,15 @@ struct ChatListScreen: View {
                 .accessibilityHidden(headerVisible)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                path.append(.flock)
+            } label: {
+                Image(systemName: "bird")
+            }
+            .disabled(model.serverURL == nil)
+            .accessibilityLabel("Flock")
+            .accessibilityHint("Shows every agent with its sub-agents and threads")
+            .accessibilityIdentifier("flock.open")
             sleepButton
             Button {
                 showSettings = true
