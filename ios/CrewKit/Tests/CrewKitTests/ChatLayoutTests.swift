@@ -352,4 +352,23 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertNil(state.typingActivity(agentId: "idle"))
         XCTAssertEqual(state.typingActivity(agentId: "odd")?.tone, .accent)
     }
+
+    func testComposerGrowsToSixLinesThenScrolls() {
+        XCTAssertEqual(ComposerLayout.height(content: 0, lineHeight: 20.3), 21)
+        XCTAssertEqual(ComposerLayout.height(content: 40.6, lineHeight: 20.3), 41)
+        XCTAssertEqual(ComposerLayout.height(content: 121.8, lineHeight: 20.3), 122)
+        XCTAssertEqual(ComposerLayout.height(content: 4000, lineHeight: 20.3), 122)
+    }
+
+    func testComposerKeepsTheCaretInViewAndNeverScrollsPastTheText() {
+        XCTAssertEqual(ComposerLayout.offset(current: 0, content: 812, visible: 122, caret: 792...812), 690)
+        XCTAssertEqual(ComposerLayout.offset(current: 790, content: 812, visible: 122, caret: 792...812), 690)
+        XCTAssertEqual(ComposerLayout.offset(current: 300, content: 812, visible: 122, caret: 100...120), 100)
+        XCTAssertEqual(ComposerLayout.offset(current: 300, content: 812, visible: 122, caret: 340...360), 300)
+        XCTAssertEqual(ComposerLayout.offset(current: 300, content: 812, visible: 122), 300)
+        XCTAssertEqual(ComposerLayout.offset(current: 20, content: 61, visible: 61, caret: 40...61), 0)
+        XCTAssertEqual(ComposerLayout.offset(current: 150, content: 200, visible: 122), 78)
+        XCTAssertEqual(ComposerLayout.offset(current: -8, content: 812, visible: 122), 0)
+        XCTAssertEqual(ComposerLayout.offset(current: 0, content: 812, visible: 10, caret: 790...812), 790)
+    }
 }

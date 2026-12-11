@@ -176,6 +176,19 @@ press() {
   [[ "$pressed" == pressed* || "$pressed" == clicked* ]]
 }
 
+show_page() {
+  if seen "=Hide the agent page"; then
+    note "agent page already open"
+    return 0
+  fi
+  press "Show the agent page"
+}
+
+hide_page() {
+  seen "=Show the agent page" && return 0
+  press "Hide the agent page" && sleep 1
+}
+
 agent_name() { jq -r --arg id "$1" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json"; }
 
 ring() {
@@ -198,7 +211,7 @@ call() {
       shot "$tag-call-strip-$mode"
     fi
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     shot "$tag-agent-page-$mode"
     [ "$mode" = dark ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page.txt"
@@ -298,7 +311,7 @@ new_agent() {
     press "Decline call" || true
     sleep 2
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     shot "$tag-agent-page-$mode"
     [ -n "$full" ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-agent-page-look.txt"
@@ -368,7 +381,7 @@ new_agent_flow() {
   fi
   if [ -n "$made" ]; then
     open_chat "$made" chat 3
-    if press "Show the agent page"; then
+    if show_page; then
       sleep 2
       scroll "Change the look of" 40
       sleep 1.5
@@ -473,7 +486,7 @@ files() {
       sleep 2
       shot "$tag-file-text-$mode"
     fi
-    if press "Show the agent page"; then
+    if show_page; then
       sleep 2
       shot "$tag-file-agent-page-$mode"
       run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-file-agent-page.txt"
@@ -620,6 +633,10 @@ reply_failed=""
 screen_failed=""
 jump_failed=""
 health_failed=""
+composer_failed=""
+look_ocr=""
+look_caret=""
+page_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -635,6 +652,12 @@ verdict() {
       ;;
     health-*)
       [[ "$2" == FAIL* ]] && health_failed+=" $1"
+      ;;
+    composer-*)
+      [[ "$2" == FAIL* ]] && composer_failed+=" $1"
+      ;;
+    page-*)
+      [[ "$2" == FAIL* ]] && page_failed+=" $1"
       ;;
   esac
   return 0
@@ -690,21 +713,21 @@ fit_launch() {
   [ -n "$agent" ] || return 0
   note "click $(agent_name "$agent") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$agent"),")"
   sleep 3
-  fit_check "$tag-chat" "Settings" "New agent" "Show the agent page" "Attach" "Message" "Record a voice message"
+  fit_check "$tag-chat" "Settings" "New agent" "Hide the agent page" "Attach" "Message" "Record a voice message"
   pane_check "$tag-chat" "$since" "$agent"
   shot "41-screen-$tag-chat-$mode"
   [ "$tag" = max-115 ] || return 0
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   note "click $(agent_name "$other") row ($tag): $(run_tool click "$(app_pid)" "$(agent_name "$other"),")"
   sleep 3
-  fit_check "$tag-other-chat" "Show the agent page" "Attach" "Message" "Record a voice message"
+  fit_check "$tag-other-chat" "Hide the agent page" "Attach" "Message" "Record a voice message"
   pane_check "$tag-other-chat" "$since" "$other"
   shot "41-screen-$tag-other-chat-$mode"
-  note "agent page ($tag): $(run_tool press "$(app_pid)" "Show the agent page")"
-  sleep 2
-  fit_check "$tag-agent-page" "Attach" "Message" "Record a voice message"
-  shot "41-screen-$tag-agent-page-$mode"
   note "agent page closed ($tag): $(run_tool press "$(app_pid)" "Hide the agent page")"
+  sleep 2
+  fit_check "$tag-page-closed" "Show the agent page" "Attach" "Message" "Record a voice message"
+  shot "41-screen-$tag-page-closed-$mode"
+  note "agent page ($tag): $(run_tool press "$(app_pid)" "Show the agent page")"
   sleep 1
 }
 
@@ -939,7 +962,7 @@ folders() {
   fi
   press "Close the folder" || true
   sleep 1.5
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     if press "Files of $name"; then
       sleep 3
@@ -962,6 +985,7 @@ select_text() {
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
+  hide_page
   shot "$tag-select-opened-$mode"
   local info wx wy ww wh
   info="$(run_tool window "$process" | head -1)"
@@ -1210,7 +1234,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx focused copied original quoted typed mine
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1242,7 +1266,11 @@ replies() {
   fi
   x0=$((x + 40))
   y0=$((y + 14))
+  edge=$((rx + rw))
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null && [ $((cx + cw)) -lt "$edge" ]; then edge=$((cx + cw)); fi
   bx=$((rx + rw * 4 / 5))
+  [ "$bx" -lt $((edge - 10)) ] || bx=$((edge - 10))
   note "$(run_tool clicks "$x0" "$y0" 1)"
   sleep 1.2
   if reply_shown; then verdict "single-click-no-reply-$mode" FAIL; note "$(run_tool key escape)"; sleep 0.6; else verdict "single-click-no-reply-$mode" pass; fi
@@ -1268,7 +1296,7 @@ replies() {
   else
     verdict "escape-drops-reply-$mode" pass
   fi
-  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), window $wx..$((wx + ww)))"
+  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), chat up to $edge, window $wx..$((wx + ww)))"
   note "$(run_tool clicks "$bx" "$y0" 2)"
   sleep 1.2
   shot "$tag-reply-beside-$mode"
@@ -1289,7 +1317,9 @@ replies() {
   note "own message row: $at"
   read -r x y width height <<< "$at"
   if [ "$width" -eq "$width" ] 2>/dev/null; then
-    note "$(run_tool clicks "$((x + width - 120))" "$((y + height - 16))" 2)"
+    ox=$((x + width - 120))
+    [ "$ox" -lt $((edge - 40)) ] || ox=$((edge - 40))
+    note "$(run_tool clicks "$ox" "$((y + height - 16))" 2)"
     sleep 1.2
     shot "$tag-reply-own-$mode"
     mine="$(run_tool frame "$(app_pid)" "Reply to yourself")"
@@ -1319,7 +1349,7 @@ voices() {
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
-  if ! press "Show the agent page"; then
+  if ! show_page; then
     verdict voice-row-on-page "FAIL (no agent page)"
     quit_app
     return 0
@@ -1437,7 +1467,7 @@ sheets() {
   else
     note "report text not found: $at"
   fi
-  if press "Show the agent page"; then
+  if show_page; then
     sleep 2
     if press "Edits the name and character"; then
       sleep 2
@@ -1884,6 +1914,152 @@ switches() {
   fi
 }
 
+composer_look() {
+  local name="$1" rect x y w h
+  rect="$(run_tool frame "$(app_pid)" "=Message")"
+  read -r x y w h _ <<< "$rect"
+  if [ "${w:-x}" -eq "${w:-x}" ] 2>/dev/null; then
+    screencapture -x -R "$x,$y,$w,$h" "$out/$name.png" || true
+    look_ocr="$(run_tool ocr "$out/$name.png" | grep -v IOServiceMatching | tr '\n' ' ')"
+  else
+    look_ocr="ocr failed: no composer ($rect)"
+  fi
+  look_caret="$(run_tool caret "$(app_pid)")"
+  note "composer $name: ocr: $look_ocr; caret: $look_caret"
+}
+
+in_view() {
+  local which="$1" re fy fh y h
+  re="frame (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+)"
+  [[ "$look_caret" =~ $re ]] || return 2
+  fy="${BASH_REMATCH[2]}"
+  fh="${BASH_REMATCH[4]}"
+  re="$which (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+)"
+  [[ "$look_caret" =~ $re ]] || return 2
+  y="${BASH_REMATCH[2]}"
+  h="${BASH_REMATCH[4]}"
+  [ "$y" -ge $((fy - 2)) ] && [ $((y + h)) -le $((fy + fh + 2)) ]
+}
+
+composer_expect() {
+  local check="$1" want="$2" unwanted="${3:-}" end start read="ocr failed"
+  if [ -n "$look_ocr" ] && [[ "$look_ocr" != "ocr failed"* ]]; then
+    read="reads $want"
+    [[ "$look_ocr" == *"$want"* ]] || read="does not read $want"
+    [ -n "$unwanted" ] && [[ "$look_ocr" == *"$unwanted"* ]] && read+=", reads $unwanted"
+  fi
+  in_view last
+  end=$?
+  in_view first
+  start=$?
+  if [ "$end" -eq 2 ]; then
+    if [[ "$read" == "reads $want" ]]; then
+      verdict "$check" "pass (ocr: $look_ocr)"
+    else
+      verdict "$check" "FAIL (accessibility gives no character bounds and ocr $read: $look_ocr; $look_caret)"
+    fi
+  elif [ "$end" -ne 0 ]; then
+    verdict "$check" "FAIL (the last character is not in view: $look_caret; ocr $read: $look_ocr)"
+  elif [ -n "$unwanted" ] && [ "$start" -eq 0 ]; then
+    verdict "$check" "FAIL (the first character is still in view: $look_caret; ocr $read: $look_ocr)"
+  else
+    verdict "$check" "pass (the last character is in view: $look_caret; ocr $read)"
+  fi
+}
+
+composer_clear() {
+  run_tool key a command > /dev/null
+  run_tool key delete > /dev/null
+  sleep 0.8
+}
+
+composer_scroll() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-${agents[0]:-}}" round lines n long
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.5
+  for round in 1 2 3 4 5 6; do
+    run_tool type "Round $round of typing: the quick brown fox jumps over the lazy dog while the message grows line by line MARK$round " > /dev/null
+    sleep 1
+    composer_look "$tag-composer-crop-typed-$round-$mode"
+    composer_expect "composer-typing-shows-end-$round-$mode" "MARK$round"
+  done
+  shot "$tag-composer-typed-$mode"
+  composer_clear
+  lines="ALPHASTART first pasted line"
+  for n in $(seq 2 39); do lines+=$'\n'"Pasted line $n of a long text"; done
+  lines+=$'\n'"OMEGAEND last pasted line"
+  printf '%s' "$lines" | pbcopy
+  run_tool key v command > /dev/null
+  sleep 1.5
+  composer_look "$tag-composer-crop-pasted-$mode"
+  composer_expect "composer-paste-shows-end-$mode" OMEGAEND ALPHASTART
+  shot "$tag-composer-pasted-$mode"
+  lines="SECONDSTART pasted again"
+  for n in $(seq 2 19); do lines+=$'\n'"Second paste line $n"; done
+  lines+=$'\n'"SECONDEND last line"
+  printf '%s' "$lines" | pbcopy
+  run_tool key v command > /dev/null
+  sleep 1.5
+  composer_look "$tag-composer-crop-pasted-again-$mode"
+  composer_expect "composer-second-paste-shows-end-$mode" SECONDEND SECONDSTART
+  run_tool type " TYPEDAFTER" > /dev/null
+  sleep 1
+  composer_look "$tag-composer-crop-typed-after-paste-$mode"
+  composer_expect "composer-typing-after-paste-shows-end-$mode" TYPEDAFTER
+  composer_clear
+  long="PHRASESTART"
+  for n in $(seq 1 70); do long+=" dictated word $n"; done
+  long+=" PHRASEEND"
+  note "phrase insert: $(run_tool insert "$long")"
+  sleep 1.5
+  composer_look "$tag-composer-crop-inserted-$mode"
+  composer_expect "composer-insert-shows-end-$mode" PHRASEEND PHRASESTART
+  if seen "=Send"; then verdict "composer-insert-enables-send-$mode" pass; else verdict "composer-insert-enables-send-$mode" "FAIL (no Send button after the insert)"; fi
+  shot "$tag-composer-inserted-$mode"
+  composer_clear
+  long="AXSTART"
+  for n in $(seq 1 70); do long+=" dictated word $n"; done
+  long+=" AXEND"
+  note "accessibility insert: $(run_tool axinsert "$(app_pid)" "$long")"
+  sleep 1.5
+  composer_look "$tag-composer-crop-ax-inserted-$mode"
+  if [[ "$look_caret" =~ length\ ([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -gt 0 ]; then
+    verdict "ax-insert-keeps-text-$mode" "pass (${BASH_REMATCH[1]} characters)"
+    if seen "=Send"; then verdict "ax-insert-enables-send-$mode" pass; else verdict "ax-insert-enables-send-$mode" "FAIL (no Send button)"; fi
+  else
+    verdict "ax-insert-keeps-text-$mode" "FAIL (the composer is empty: $look_caret)"
+  fi
+  shot "$tag-composer-ax-inserted-$mode"
+  composer_clear
+  shot "$tag-composer-cleared-$mode"
+  quit_app
+}
+
+page_default() {
+  local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
+  [ -n "$first" ] && [ -n "$second" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$first" chat 3
+  shot "$tag-page-at-launch-$mode"
+  if seen "=Hide the agent page"; then verdict "page-open-at-launch-$mode" pass; else verdict "page-open-at-launch-$mode" "FAIL (no Hide the agent page button)"; fi
+  press "Hide the agent page" || true
+  sleep 1.5
+  open_chat "$second" chat 3
+  shot "$tag-page-closed-other-chat-$mode"
+  if seen "=Show the agent page"; then verdict "page-stays-closed-in-other-chat-$mode" pass; else verdict "page-stays-closed-in-other-chat-$mode" "FAIL (no Show the agent page button)"; fi
+  quit_app
+  start "$mode-$tag-again" "$w" "$h" || return 1
+  open_chat "$second" chat 3
+  shot "$tag-page-after-relaunch-$mode"
+  if seen "=Hide the agent page"; then verdict "page-open-after-relaunch-$mode" pass; else verdict "page-open-after-relaunch-$mode" "FAIL (no Hide the agent page button)"; fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -1957,6 +2133,13 @@ if want sends; then
   sends light 35-default "$width" "$height"
   sends dark 36-wide 1470 920
 fi
+if want composer; then
+  composer_scroll light 44-default "$width" "$height"
+  composer_scroll dark 45-wide 1470 920
+fi
+if want page; then
+  page_default light 46-default "$width" "$height"
+fi
 if want switches; then
   switches light 37-default "$width" "$height"
   switches dark 38-wide 1470 920
@@ -2011,6 +2194,12 @@ fi
 if [ -n "$health_failed" ]; then
   note "health checks failed:$health_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ]; then
+if [ -n "$composer_failed" ]; then
+  note "composer checks failed:$composer_failed"
+fi
+if [ -n "$page_failed" ]; then
+  note "agent page checks failed:$page_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ]; then
   exit 1
 fi

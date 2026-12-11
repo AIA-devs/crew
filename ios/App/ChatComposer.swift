@@ -27,7 +27,7 @@ struct ChatComposer: View {
     @State private var showFiles: Bool = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var waiting: Bool = false
-    @FocusState private var focused: Bool
+    @State private var focusRequest: Int = 0
     #if targetEnvironment(macCatalyst)
     @Environment(MacRouter.self) private var router: MacRouter?
     #endif
@@ -98,7 +98,7 @@ struct ChatComposer: View {
                 model.composeOnOpen = nil
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 350_000_000)
-                    focused = true
+                    focusRequest += 1
                 }
             }
         }
@@ -116,7 +116,7 @@ struct ChatComposer: View {
         }
         .onChange(of: model.replyTargets.request(for: agentId)) { _, newValue in
             if newValue != nil {
-                focused = true
+                focusRequest += 1
             }
         }
         #if targetEnvironment(macCatalyst)
@@ -198,10 +198,8 @@ struct ChatComposer: View {
         .glassSurface(RoundedRectangle(cornerRadius: Metrics.composerHeight / 2, style: .continuous))
     }
 
-    @ViewBuilder
     private func messageField(reply: ReplyRef?) -> some View {
-        #if targetEnvironment(macCatalyst)
-        MacComposerField(text: $text, focusToken: model.replyTargets.request(for: agentId), active: active, replying: reply != nil, onReturn: {
+        ComposerField(text: $text, focusToken: focusToken, autofocus: autofocus, replying: reply != nil, onReturn: {
             if hasText || !model.uploads.list(for: agentId).isEmpty {
                 send()
             }
@@ -221,27 +219,23 @@ struct ChatComposer: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private var focusToken: Int? {
+        #if targetEnvironment(macCatalyst)
+        model.replyTargets.request(for: agentId)
         #else
-        TextField("Message", text: $text, prompt: Text("Message").foregroundStyle(Palette.text3), axis: .vertical)
-            .font(.crew(.body))
-            .foregroundStyle(Palette.text)
-            .lineLimit(1...6)
-            .focused($focused)
-            .onChange(of: text) { old, new in
-                hardwareReturn(old: old, new: new)
-            }
+        focusRequest
         #endif
     }
 
-    #if !targetEnvironment(macCatalyst)
-    private func hardwareReturn(old: String, new: String) {
-        guard HardwareKeyboard.connected, !HardwareKeyboard.newLineHeld, let typed = ReturnKey.typed(old: old, new: new) else { return }
-        text = typed
-        if hasText || !model.uploads.list(for: agentId).isEmpty {
-            send()
-        }
+    private var autofocus: Bool {
+        #if targetEnvironment(macCatalyst)
+        active
+        #else
+        false
+        #endif
     }
-    #endif
 
     @ViewBuilder
     private func trailing(canSend: Bool) -> some View {

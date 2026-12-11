@@ -44,18 +44,27 @@ final class MacRouter {
         #endif
     }
 
+    static var pageAtLaunch: Bool {
+        #if CREW_PERF
+        return UserDefaults.standard.string(forKey: "crewAgentPage") != "closed"
+        #else
+        return true
+        #endif
+    }
+
     static let pageAnimation: Animation = .smooth(duration: 0.3)
 
     private(set) var selection: CrewRoute? = nil
-    var showInfo: Bool = false
+    var showInfo: Bool = MacRouter.pageAtLaunch
     private(set) var trail: CGFloat = 0
-    private(set) var pageSettled: Bool = false
+    private(set) var pageSettled: Bool = MacRouter.pageAtLaunch
     var pageAgent: String? = nil
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
     var kept: [String] = []
     let files: ServerFileStack = ServerFileStack()
     private(set) var filesShown: Bool = false
+    @ObservationIgnored private var pageUnderFiles: Bool = false
     private(set) var request: MacRequest? = nil
     @ObservationIgnored private var serial: Int = 0
 
@@ -90,8 +99,12 @@ final class MacRouter {
         #if CREW_PERF
         SwitchProbe.shared.moved()
         #endif
+        movePage(opening)
+    }
+
+    private func movePage(_ open: Bool) {
         withAnimation(MacRouter.pageAnimation) {
-            showInfo = opening
+            showInfo = open
             followPage()
         } completion: { [weak self] in
             guard let self, self.pageSettled != self.showInfo else { return }
@@ -115,15 +128,11 @@ final class MacRouter {
         files.open(target)
         if !filesShown {
             filesShown = true
+            pageUnderFiles = showInfo
             followPage()
         }
         guard showInfo else { return }
-        withAnimation(MacRouter.pageAnimation) {
-            showInfo = false
-        } completion: { [weak self] in
-            guard let self, self.pageSettled != self.showInfo else { return }
-            self.pageSettled = self.showInfo
-        }
+        movePage(false)
     }
 
     func openWorkspace() {
@@ -136,6 +145,10 @@ final class MacRouter {
             self.files.clear()
             self.filesShown = false
             self.followPage()
+            if self.pageUnderFiles && !self.showInfo && self.selectedChat != nil {
+                self.movePage(true)
+            }
+            self.pageUnderFiles = false
         }
     }
 

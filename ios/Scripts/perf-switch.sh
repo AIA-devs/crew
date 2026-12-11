@@ -75,7 +75,7 @@ mac_launch() {
   local tag="$1"
   shift
   : > "$out/mac-$label-$tag.out.log"
-  open -n -a "$app" --stdout "$out/mac-$label-$tag.out.log" --stderr "$out/mac-$label-$tag.err.log" --args -crew.serverURL "$socket" "$@"
+  open -n -a "$app" --stdout "$out/mac-$label-$tag.out.log" --stderr "$out/mac-$label-$tag.err.log" --args -crew.serverURL "$socket" -crewAgentPage closed "$@"
   if ! wait_line "$out/mac-$label-$tag.out.log" '"probe":"ready"' 60; then
     note "the app did not get ready ($tag), clients $(clients)"
     return 1
