@@ -318,9 +318,7 @@ struct ChatView: View {
             arrived(rows, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
-            withAnimation(.smooth(duration: 0.28)) {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
+            scrollToBottom(proxy, animation: .smooth(duration: 0.28))
         }
         .onChange(of: pinRequest) { _, _ in
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
@@ -347,9 +345,7 @@ struct ChatView: View {
         .overlay(alignment: .bottomTrailing) {
             JumpDownButton(count: unseen, visible: !atBottom) {
                 unseen = 0
-                withAnimation(.smooth(duration: 0.3)) {
-                    proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-                }
+                scrollToBottom(proxy, animation: .smooth(duration: 0.3))
             }
             .padding(.trailing, Spacing.gutter)
             .padding(.bottom, 8)
@@ -424,6 +420,16 @@ struct ChatView: View {
             }
         } else if case .message(let message) = item, message.role == .agent {
             unseen += 1
+        }
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation) {
+        withAnimation(animation) {
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard !atBottom else { return }
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
         }
     }
 
