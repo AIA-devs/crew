@@ -252,6 +252,16 @@ struct ChatView: View {
     }
 
     @State private var jumpRequest: JumpRequest? = nil
+    @State private var shownPages: ShownPages = ShownPages()
+
+    struct ChatPage: Identifiable {
+        let id: String
+        let rows: Range<Int>
+    }
+
+    private final class ShownPages {
+        var ids: Set<String> = []
+    }
 
     private struct AnswerSheetItem: Identifiable {
         let message: Message
@@ -274,21 +284,52 @@ struct ChatView: View {
         let handlers: ChatActions = actions
         let tail: Int = ChatView.tailStart(rows.count)
         return ScrollView {
-            if TracksBottom.byGeometry {
-                VStack(spacing: 0) {
-                    LazyVStack(spacing: 0) {
-                        olderRows(rows[..<tail], empty: empty, agentName: agentName, actions: handlers)
+            LazyVStack(spacing: 0) {
+                if empty {
+                    ChatIntro(agentId: agentId, agentName: agentName)
+                }
+                if TracksBottom.byGeometry {
+                    ForEach(ChatView.pages(before: tail)) { (page: ChatPage) in
+                        VStack(spacing: 0) {
+                            ForEach(rows[page.rows]) { (row: ChatRow) in
+                                rowView(row, actions: handlers)
+                                    .id(row.id)
+                            }
+                        }
+                        .id(page.id)
+                        .onAppear {
+                            shownPages.ids.insert(page.id)
+                        }
+                        .onDisappear {
+                            shownPages.ids.remove(page.id)
+                        }
                     }
-                    bottomStack(rows[tail...], actions: handlers)
+                } else {
+                    ForEach(rows[..<tail]) { (row: ChatRow) in
+                        rowView(row, actions: handlers)
+                            .id(row.id)
+                    }
                 }
-                .padding(.top, 4)
-            } else {
-                LazyVStack(spacing: 0) {
-                    olderRows(rows[..<tail], empty: empty, agentName: agentName, actions: handlers)
-                    bottomStack(rows[tail...], actions: handlers)
+                VStack(spacing: 0) {
+                    ForEach(rows[tail...]) { (row: ChatRow) in
+                        rowView(row, actions: handlers)
+                            .id(row.id)
+                    }
+                    Color.clear
+                        .frame(height: 10)
+                        .onAppear {
+                            guard !TracksBottom.byGeometry else { return }
+                            atBottom = true
+                            unseen = 0
+                        }
+                        .onDisappear {
+                            guard !TracksBottom.byGeometry else { return }
+                            atBottom = false
+                        }
                 }
-                .padding(.top, 4)
+                .id(ChatView.bottomId)
             }
+            .padding(.top, 4)
         }
         .defaultScrollAnchor(.bottom)
         .macPaneProbe(agentId, .list)
@@ -299,7 +340,7 @@ struct ChatView: View {
         .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
-            placeInitially(proxy)
+            placeInitially(proxy, rows: rows)
         }
         .onChange(of: lastKey) { _, _ in
             arrived(rows, proxy: proxy)
@@ -341,38 +382,6 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func olderRows(_ rows: ArraySlice<ChatRow>, empty: Bool, agentName: String, actions: ChatActions) -> some View {
-        if empty {
-            ChatIntro(agentId: agentId, agentName: agentName)
-        }
-        ForEach(rows) { (row: ChatRow) in
-            rowView(row, actions: actions)
-                .id(row.id)
-        }
-    }
-
-    private func bottomStack(_ rows: ArraySlice<ChatRow>, actions: ChatActions) -> some View {
-        VStack(spacing: 0) {
-            ForEach(rows) { (row: ChatRow) in
-                rowView(row, actions: actions)
-                    .id(row.id)
-            }
-            Color.clear
-                .frame(height: 10)
-                .onAppear {
-                    guard !TracksBottom.byGeometry else { return }
-                    atBottom = true
-                    unseen = 0
-                }
-                .onDisappear {
-                    guard !TracksBottom.byGeometry else { return }
-                    atBottom = false
-                }
-        }
-        .id(ChatView.bottomId)
-    }
-
-    @ViewBuilder
     private func rowView(_ row: ChatRow, actions: ChatActions) -> some View {
         switch row {
         case .unread:
@@ -391,6 +400,15 @@ struct ChatView: View {
         TracksBottom.byGeometry ? ChatTail.start(count: count) : count
     }
 
+    static func pages(before tail: Int) -> [ChatPage] {
+        ChatTail.pages(before: tail).map { ChatPage(id: "chat-page-\($0.lowerBound)", rows: $0) }
+    }
+
+    static func container(of id: String, rows: [ChatRow]) -> String? {
+        guard TracksBottom.byGeometry, let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        return index >= tailStart(rows.count) ? bottomId : "chat-page-\(ChatTail.pageStart(index))"
+    }
+
     static func lastKey(_ rows: [ChatRow]) -> String {
         guard let last = rows.last else { return "" }
         return last.id
@@ -401,12 +419,15 @@ struct ChatView: View {
         return item.id == ChatDay.messageId(flashId)
     }
 
-    private func placeInitially(_ proxy: ScrollViewProxy) {
+    private func placeInitially(_ proxy: ScrollViewProxy, rows: [ChatRow]) {
         guard !placed else { return }
         placed = true
         guard currentDivider.messageId != nil else {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
             return
+        }
+        if let page = ChatView.container(of: UnreadDivider.itemId, rows: rows), page != ChatView.bottomId {
+            proxy.scrollTo(page, anchor: .top)
         }
         proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
         DispatchQueue.main.async {
@@ -447,11 +468,11 @@ struct ChatView: View {
     }
 
     private func scrollToRow(_ id: String, anchor: UnitPoint, rows: [ChatRow], proxy: ScrollViewProxy) {
-        guard rows[ChatView.tailStart(rows.count)...].contains(where: { $0.id == id }) else {
+        guard let container = ChatView.container(of: id, rows: rows) else {
             proxy.scrollTo(id, anchor: anchor)
             return
         }
-        proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        proxy.scrollTo(container, anchor: container == ChatView.bottomId ? .bottom : anchor)
         DispatchQueue.main.async {
             proxy.scrollTo(id, anchor: anchor)
         }
@@ -473,8 +494,17 @@ struct ChatView: View {
             show(toast: "The original message is no longer in this chat")
             return
         }
-        withAnimation(.easeInOut(duration: 0.3)) {
-            proxy.scrollTo(key, anchor: .center)
+        if let page = ChatView.container(of: key, rows: rows), page != ChatView.bottomId, !shownPages.ids.contains(page) {
+            proxy.scrollTo(page, anchor: .center)
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    proxy.scrollTo(key, anchor: .center)
+                }
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.3)) {
+                proxy.scrollTo(key, anchor: .center)
+            }
         }
         flashId = id
         Task { @MainActor in

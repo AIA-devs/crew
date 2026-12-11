@@ -246,6 +246,14 @@ public enum ChatTail {
     public static func start(count: Int) -> Int {
         max(0, (count - rows) / rows * rows)
     }
+
+    public static func pages(before tail: Int) -> [Range<Int>] {
+        stride(from: 0, to: tail, by: rows).map { $0..<min($0 + rows, tail) }
+    }
+
+    public static func pageStart(_ index: Int) -> Int {
+        index / rows * rows
+    }
 }
 
 public enum BubbleGrouping {
