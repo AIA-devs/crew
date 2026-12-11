@@ -14,15 +14,17 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (52) - 2026-12-11
+
 ### iPhone
 
 - Fixed: typing right after pasting a long text could leave the line you type on hidden under the bottom edge of the message field; the field now keeps the end of what you type, paste or dictate in view.
+- Calls report how each piece of the agent's voice arrived and played (breaks, delays, lowered volume, the system volume), so choppy or quiet sound in a call can be traced afterwards. Also on the Mac.
 
 ### Mac
 
-- Fixed: a long text pasted or dictated into the message field left the field on its first lines, and the field jumped as a long message passed six lines; now it scrolls to the end of the added text and keeps the caret in view.
+- Fixed: a long text pasted or dictated into the message field left the field on its first lines, and the field jumped as a long message passed six lines; now it scrolls to the end of the added text and keeps the caret in view. TestFlight shows it as Mac build 0.1.0 (53).
 - The agent page on the right is open by default: every launch starts with it open in every chat. Closed, it stays closed until you open it again or restart the app, and closing a file brings it back.
-- Calls report how each piece of the agent's voice arrived and played (breaks, delays, lowered volume, the system volume), so choppy or quiet sound in a call can be traced afterwards. Also on the Mac.
 
 ### Server and agents
 
