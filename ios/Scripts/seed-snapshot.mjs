@@ -18,7 +18,6 @@ const historyAgents = option("--history-agents", "").split(",").map((id) => id.t
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const newAgents = args.includes("--new-agents");
 const flockOnly = args.includes("--flock");
-const flockAgents = option("--flock-agents", "").split(",").map((id) => id.trim()).filter(Boolean);
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
@@ -597,8 +596,7 @@ async function ensureThread(agentId) {
 }
 
 async function seedFlock(agents) {
-  const ids = agents.map((agent) => agent.id).filter((id) => flockAgents.length === 0 || flockAgents.includes(id));
-  if (ids.length === 0) throw new Error("no agents for the flock");
+  const ids = agents.map((agent) => agent.id);
   const roles = ["rvn", "claude-workers", "heartbit", "recapp", "chats"];
   const cast = {};
   for (const role of roles) if (ids.includes(role)) cast[role] = role;

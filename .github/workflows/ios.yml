@@ -212,11 +212,7 @@ jobs:
       - name: Wait for the seed
         run: |
           for _ in $(seq 1 180); do
-            if [ -s "$UI_DIR/seed.json" ]; then
-              cat "$UI_DIR/seed.json"
-              node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --flock-agents heartbit,recapp,chats --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
-              exit 0
-            fi
+            if [ -s "$UI_DIR/seed.json" ]; then cat "$UI_DIR/seed.json"; exit 0; fi
             if ! pgrep -f seed-snapshot.mjs > /dev/null; then break; fi
             sleep 1
           done
@@ -225,14 +221,27 @@ jobs:
       - name: UI tests in the simulator
         run: |
           xcrun simctl bootstatus "$SIM_UDID" -b > /dev/null 2>&1 || true
+          passed=true
           TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
             -project ios/Crew.xcodeproj \
             -scheme CrewUITests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" \
             -derivedDataPath build-ui \
+            -skip-testing:CrewUITests/FlockTests \
             -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
-          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
+          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log" || passed=false
+          node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
+          TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
+            -project ios/Crew.xcodeproj \
+            -scheme CrewUITests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath build-ui \
+            -only-testing:CrewUITests/FlockTests \
+            -resultBundlePath "$UI_DIR/flock-tests.xcresult" \
+            | tee "$UI_DIR/flock-test.log" | grep -E "Test Case|error:|\*\* TEST" || true
+          grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/flock-test.log" || passed=false
+          $passed
       - name: Check the app diagnostics
         if: ${{ always() }}
         run: |
@@ -243,7 +252,8 @@ jobs:
         if: ${{ always() }}
         run: |
           xcrun xcresulttool export attachments --path "$UI_DIR/ui-tests.xcresult" --output-path "$UI_DIR/shots" > /dev/null 2>&1 || true
-          ls "$UI_DIR/shots" 2>/dev/null || true
+          xcrun xcresulttool export attachments --path "$UI_DIR/flock-tests.xcresult" --output-path "$UI_DIR/shots-flock" > /dev/null 2>&1 || true
+          ls "$UI_DIR/shots" "$UI_DIR/shots-flock" 2>/dev/null || true
       - uses: actions/upload-artifact@v6
         if: ${{ always() }}
         with:
