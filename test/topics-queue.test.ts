@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { Store } from "../server/store.ts";
+import { steeredSubText } from "../server/subagents.ts";
 import { CallManager } from "../server/voice/call.ts";
 import { boot, fakeVoice, makeApp, sentTo, type TestApp, tempDir, startSub } from "./helpers.ts";
 
@@ -195,7 +196,7 @@ describe("the cap of three running sub-agents", () => {
     assert.equal(app.subs.resolve("alpha", placeholder).thread_id, real.thread_id);
     await app.supervisor.poll();
     await app.subs.idle("alpha");
-    assert.deepEqual(sentTo(app, real.thread_id), ["сначала прочитай README"], "queued sends follow the start");
+    assert.deepEqual(sentTo(app, real.thread_id), [steeredSubText("сначала прочитай README")], "queued sends follow the start, into its first turn");
     assert.equal(app.store.subQueue("alpha").length, 0);
   });
 
@@ -217,7 +218,9 @@ describe("the cap of three running sub-agents", () => {
     assert.doesNotMatch(start, /queued/);
     await app.subs.idle("alpha");
     const id = app.subs.resolve("alpha", start.split(" ")[0]!).thread_id;
-    assert.equal(await cli("sub/send", { id, text: "x" }), `delivered to ${id}`);
+    assert.equal(await cli("sub/send", { id, text: "x" }), `delivered to ${id} into its running turn`);
+    app.fake.reply(id, "Готово.");
+    assert.equal(await cli("sub/send", { id, text: "дальше" }), `delivered to ${id}`);
     const list = await cli("sub/list", {});
     assert.match(list, new RegExp(`${id} · active · running · task four · .*«Четвёртый»`));
     const done = await cli("sub/stop", { id });

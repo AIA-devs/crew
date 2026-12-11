@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
+import { steeredSubText } from "../server/subagents.ts";
 import { boot, Clock, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 const CLI = join(repoRoot, "cli", "crew.ts");
@@ -333,8 +334,8 @@ describe("crew CLI", () => {
 
     assert.match((await crew(["sub", "show", placeholder], { env })).stdout, new RegExp(`^${id} · active · `));
     const send = await crew(["sub", "send", id!, "-"], { env, input: "Добавь кнопку «Забыл пароль»" });
-    assert.equal(send.stdout, `delivered to ${id}\n`);
-    assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»"]);
+    assert.equal(send.stdout, `delivered to ${id} into its running turn\n`);
+    assert.deepEqual(sentTo(app, id!), [steeredSubText("Добавь кнопку «Забыл пароль»")]);
     app.fake.reply(id!, "Добавил.");
     app.fake.setTokens(id!, 500_000);
     const refused = await crew(["sub", "send", id!, "Новая задача"], { env });
@@ -343,7 +344,7 @@ describe("crew CLI", () => {
     assert.equal((await crew(["sub", "send", "--force", id!, "Ответ:", "да"], { env })).stdout, `delivered to ${id}\n`);
     app.fake.reply(id!, "Ок.");
     assert.equal((await crew(["sub", "send", id!, "--force", "-"], { env, input: "И ещё" })).stdout, `delivered to ${id}\n`);
-    assert.deepEqual(sentTo(app, id!), ["Добавь кнопку «Забыл пароль»", "Ответ: да", "И ещё"]);
+    assert.deepEqual(sentTo(app, id!), [steeredSubText("Добавь кнопку «Забыл пароль»"), "Ответ: да", "И ещё"]);
 
     assert.equal((await crew(["sub", "done", id!], { env })).stdout, `${id} marked done\n`);
     assert.equal(app.store.sub(id!)!.state, "done");

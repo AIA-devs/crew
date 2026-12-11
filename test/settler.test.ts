@@ -54,6 +54,20 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.equal(t3.thread(id)!.settled, "settled");
   });
 
+  test("a thread whose newest run is T3's cancelled placeholder of a steered message waits for the turn it went into, then is settled with the placeholder as its latest run", async () => {
+    const id = sub("Steered");
+    await t3.send(id, "brief");
+    t3.steerPlaceholder = true;
+    assert.equal((await t3.send(id, "и ещё", { steer: true })).delivery, "steered");
+    await settler.kick();
+    assert.deepEqual(t3.settles, [], "the turn it went into still runs");
+    const ran = t3.reply(id, "done");
+    const placeholder = t3.runs(id).at(-1)!.runId;
+    assert.notEqual(placeholder, ran);
+    await settler.kick();
+    assert.deepEqual(t3.settles, [{ threadId: id, runId: placeholder, error: null }]);
+  });
+
   test("super agent threads, current and past, and sub-agents in every state are covered", async () => {
     store.ensureAgent("alpha", "Alpha");
     const current = t3.createThread({ title: "Alpha · Crew" });

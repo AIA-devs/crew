@@ -76,7 +76,7 @@ export type ModelSelection = { instanceId: string; model: string; options?: { id
 
 export type T3Image = { path: string; name: string; mime: string; size: number };
 
-export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[] };
+export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[]; steer?: boolean };
 
 export type SendOutcome = { runId: string; delivery: string; attached?: number; attachError?: string };
 
@@ -151,6 +151,7 @@ export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", 
 
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
 const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+const STEERABLE_STATUSES: ReadonlySet<string> = new Set(["preparing", "starting", "running"]);
 
 export function waitsOnPrompt(item: { type: string; status: string } | null): boolean {
   return item !== null && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status);
@@ -158,6 +159,20 @@ export function waitsOnPrompt(item: { type: string; status: string } | null): bo
 
 export function isTerminal(status: RunStatus): boolean {
   return TERMINAL_STATUSES.has(status);
+}
+
+export type SteerPlan = { steer: boolean; running: boolean };
+
+export function steerPlan(t3: Pick<T3, "latestRun" | "pendingRequests" | "latestTurnItem">, threadId: string): SteerPlan {
+  try {
+    const latest = t3.latestRun(threadId);
+    if (!latest || isTerminal(latest.status)) return { steer: true, running: false };
+    if (!STEERABLE_STATUSES.has(latest.status)) return { steer: false, running: true };
+    if (t3.pendingRequests(threadId).length > 0 || waitsOnPrompt(t3.latestTurnItem(latest.runId))) return { steer: false, running: true };
+    return { steer: true, running: true };
+  } catch {
+    return { steer: false, running: false };
+  }
 }
 
 export function threadLink(environmentId: string, threadId: string): string {
