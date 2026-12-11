@@ -46,6 +46,7 @@ Messages for Mac is a Catalyst app, the closest model for Crew. The Mac idiom ("
 | Show or hide the sidebar | View | ⌃⌘S |
 | Show or hide the agent page | View | ⌘I |
 | Files (the workspace in the file pane) | View | ⇧⌘E |
+| Flock (the tree of agents and threads, `ARCHITECTURE.md` section 24.2; also the bird button in the sidebar header) | View | ⇧⌘L |
 | Zoom In (also ⌘= without Shift) | View | ⌘+ |
 | Zoom Out | View | ⌘− |
 | Actual Size (115 %, the default) | View | ⇧⌘0 |

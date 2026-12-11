@@ -1577,3 +1577,26 @@ type CrewTree = { at: string; nodes: TreeNode[]; links: TreeLink[] };
 - `thread-message` `{ threadId | agentId, fromThreadId, text? }` → `{ runId }`: a user message in that thread sent by `fromThreadId`.
 - `peer` `{ from, to, text? }` → `{ id: "t<n>", messageId }`: a peer message row as `crew tell` stores it, not delivered.
 - `tree` (GET or POST) → `{ tree }`: the tree the frame would carry.
+
+### 24.2 Apps (iPhone and Mac)
+
+**Opening.** iPhone: the bird button at the top right of the chat list, before the moon and the gear, pushes the route `.flock`. Mac: the bird button in the sidebar header, after the folder button, and View → Flock (⇧⌘L) show it in the right pane. The web app has no Flock.
+
+**Watch.** `FlockView` sends `{ t: "tree.watch", on: true }` when it appears and `on: false` when it goes (`CrewModel.watchTree`, `CrewConnection.watchTree`, which sends the watch again after a reconnect while it is on); `CrewState.tree` keeps the last `tree` frame. Until the first frame the screen says "Looking for the birds…".
+
+**Model** (CrewKit `Flock.swift`). Decoding is tolerant: a node needs `id` and `agentId` (a bird's comes from its `agent:` id), an unknown kind shows as "Thread", an unknown status as idle, titles and activity are folded to one line, a link opens only when it is http or https; a link needs two different ends. `FlockForest` hangs a node whose parent is missing under its bird, breaks parent loops and drops nodes without a bird.
+
+**Layout** (`FlockLayout.make(tree:order:width:metrics:now:)`, pure and tested on Linux).
+
+- One card per bird, in the chat list's order, dealt round robin into columns: one on the iPhone, up to three on the Mac (cards at least 380 points wide).
+- Inside a card an outline: the bird row, then its nodes depth first, 28 points further in per level, finished ones faded, a "+N finished" row for `more`, "No sub-agents right now" for a bird without any.
+- Branches from each parent's icon to its children. The twig to a child takes the busiest state of that child and everything under it, the trunk past it the busiest of it and the siblings below: running flows green, background flows slowly violet, waiting pulses amber, idle is the bird's colour, finished is faint; dotted to background and outside nodes.
+- Link lines run on the cards' outer edges and never across a card: in the same column a bracket in a lane right of the column (three lanes 5 points apart, overlapping spans take different lanes), between neighbouring columns through the gap between them, over a column through the gap between that column's cards or under its last card. Both directions of a pair are one line with an arrowhead at each end the messages went to and the count in a badge; a line whose last message is under 10 minutes old has dots travelling along it. With links, the cards leave room on the right for the lanes, so the badges stay on the iPhone screen.
+
+**Nodes.** An icon per kind (Crew sub-agent: a bird; Claude sub-agent: sparkles; delegated task: a branch; background shell: a terminal; background job: a bolt; linked thread: a link; thread outside Crew: speech bubbles in a dashed circle), a spinner while running or starting, a pulse while waiting, a badge for done, failed and stopped. Next to it the title and one line: the state ("Running · 3 min", "In the background", "Needs you", "Done 2 h ago", "Failed just now") and the activity. A bird row is the avatar (it bobs while the bird works), the name and the chat list's status line. Above the cards a summary ("6 birds · 10 running · 2 in the background · 4 need you", or "· all quiet"), under them a legend.
+
+**Actions.** A tap or click opens the node's T3 thread (a bird without a thread opens its chat). A long press on the iPhone shows a card (title, kind, state, activity) with Open Chat (birds), Open in T3 and Copy Link; a right click on the Mac shows the same details at the top of that menu.
+
+**Motion.** Times refresh every minute. The lines and icons move only while something runs, waits or a line is fresh, never with Reduce Motion or outside the active scene. Rows grow with Dynamic Type up to xxxLarge.
+
+**Checks.** `FlockTests` in CrewKit (decoding, forest, texts, layout, routes around cards, the watch after a reconnect). On CI, `seed-snapshot.mjs --flock` builds a tree with every kind through the dev endpoints of 24.1: the `mac-snapshot` step `flock` takes 1470 × 920 dark, 1280 × 860 light (opened with ⇧⌘L) and 900 × 600 light, with the right-click menu, and fails when the seeded nodes are missing from the window; the iPhone UI test `FlockTests` is described in `ios/README.md`.

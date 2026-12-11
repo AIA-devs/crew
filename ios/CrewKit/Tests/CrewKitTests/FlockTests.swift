@@ -97,6 +97,8 @@ final class FlockTests: XCTestCase {
         XCTAssertTrue(FlockText.isFresh(FlockLink(from: "a", to: "b", lastAt: "2026-12-11T13:55:00.000Z"), now: now))
         XCTAssertFalse(FlockText.isFresh(FlockLink(from: "a", to: "b", lastAt: "2026-12-11T13:40:00.000Z"), now: now))
         XCTAssertEqual(FlockText.accessibility(running, now: now), "Review. Claude sub-agent. In the background · 14 min")
+        XCTAssertTrue(FlockText.hint(desk: true).hasPrefix("Click"))
+        XCTAssertTrue(FlockText.hint(desk: false).hasPrefix("Tap"))
     }
 
     func testTintComesFromTheLookElseIsStable() {
@@ -132,7 +134,7 @@ final class FlockTests: XCTestCase {
         XCTAssertEqual(layout.cards.map(\.id), ["agent:rvn", "agent:chats"])
         let rvn = layout.cards[0]
         XCTAssertEqual(rvn.frame.x, 16)
-        XCTAssertEqual(rvn.frame.width, 370)
+        XCTAssertEqual(rvn.frame.width, 370 - (metrics.laneRoom - metrics.outer))
         XCTAssertNil(rvn.empty)
         let s1 = try XCTUnwrap(layout.placement("crew:s1"))
         let helper = try XCTUnwrap(layout.placement("thread:subagent:a1"))
@@ -220,24 +222,69 @@ final class FlockTests: XCTestCase {
         XCTAssertFalse(layout.routes.contains { $0.fresh })
     }
 
-    func testLinksAcrossColumnsCurve() {
+    func testLinksAcrossColumnsRunThroughTheGapBetweenThem() {
         let tree = FlockTree(nodes: [
             FlockNode(id: "agent:a", agentId: "a", kind: .bird, title: "A"),
             FlockNode(id: "agent:b", agentId: "b", kind: .bird, title: "B"),
-        ], links: [FlockLink(from: "agent:b", to: "agent:a", kind: FlockLink.peer, count: 2, lastAt: "2026-12-11T13:58:00.000Z")])
+            FlockNode(id: "b1", agentId: "b", kind: .sub, title: "1"),
+        ], links: [FlockLink(from: "b1", to: "agent:a", kind: FlockLink.thread, count: 2, lastAt: "2026-12-11T13:58:00.000Z")])
         let layout = FlockLayout.make(tree: tree, width: 1200, metrics: .desk, now: now)
         XCTAssertEqual(layout.columns, 2)
         let route = layout.routes[0]
         XCTAssertEqual(route.a, "agent:a")
         XCTAssertFalse(route.forward)
         XCTAssertTrue(route.backward)
-        guard case .curve(let p0, _, _, let p3) = route.shape else { return XCTFail("not a curve") }
-        XCTAssertEqual(p0.x, layout.cards[0].frame.maxX - 2)
-        XCTAssertEqual(p3.x, layout.cards[1].frame.x + 2)
-        XCTAssertEqual(route.point(at: 0), p0)
-        XCTAssertEqual(route.point(at: 1), p3)
-        XCTAssertEqual(route.point(at: 0.5).x, (p0.x + p3.x) / 2, accuracy: 0.001)
+        guard case .bracket(let points) = route.shape else { return XCTFail("not a bracket") }
+        let left = layout.cards[0].frame
+        let right = layout.cards[1].frame
+        XCTAssertEqual(points.first, FlockPoint(x: left.maxX - 2, y: layout.cards[0].bird.icon.y))
+        XCTAssertEqual(points.last, FlockPoint(x: right.x + 2, y: try! XCTUnwrap(layout.placement("b1")).icon.y))
+        XCTAssertEqual(points.count, 4)
+        XCTAssertGreaterThan(points[1].x, left.maxX)
+        XCTAssertLessThan(points[1].x, right.x)
+        XCTAssertEqual(points[1].x, points[2].x)
+        XCTAssertEqual(route.middle.x, points[1].x)
     }
+
+    func testALinkOverAColumnGoesAroundItsCards() throws {
+        var nodes: [FlockNode] = ["a", "b", "c"].map { FlockNode(id: "agent:\($0)", agentId: $0, kind: .bird, title: $0.uppercased()) }
+        for n in 1...6 { nodes.append(FlockNode(id: "b\(n)", agentId: "b", kind: .sub, title: "\(n)")) }
+        nodes.append(FlockNode(id: "agent:d", agentId: "d", kind: .bird, title: "D"))
+        nodes.append(FlockNode(id: "c1", agentId: "c", kind: .sub, title: "C1"))
+        let tree = FlockTree(nodes: nodes, links: [
+            FlockLink(from: "agent:a", to: "c1", count: 1, lastAt: "2026-12-11T13:00:00.000Z"),
+            FlockLink(from: "agent:d", to: "c1", count: 1, lastAt: "2026-12-11T13:00:00.000Z"),
+        ])
+        let layout = FlockLayout.make(tree: tree, width: 1400, metrics: .desk, now: now)
+        XCTAssertEqual(layout.columns, 3)
+        let middle = layout.cards.filter { $0.bird.column == 1 }.map(\.frame)
+        XCTAssertFalse(middle.isEmpty)
+        XCTAssertEqual(layout.routes.count, 2)
+        for route in layout.routes {
+            guard case .bracket(let points) = route.shape else { return XCTFail("not a bracket") }
+            for (p, q) in zip(points, points.dropFirst()) {
+                for frame in layout.cards.map(\.frame) {
+                    let crosses = p.y == q.y
+                        ? p.y > frame.y && p.y < frame.maxY && min(p.x, q.x) < frame.maxX - 4 && max(p.x, q.x) > frame.x + 4
+                        : p.x > frame.x + 4 && p.x < frame.maxX - 4 && min(p.y, q.y) < frame.maxY && max(p.y, q.y) > frame.y
+                    XCTAssertFalse(crosses, "\(route.id) crosses the card at \(frame)")
+                }
+            }
+            XCTAssertLessThanOrEqual(points.map(\.y).max() ?? 0, layout.size.height)
+        }
+    }
+
+    func testLanesAndBadgesStayOnThePhoneScreen() throws {
+        let layout = FlockLayout.make(tree: try tree(), width: 402, metrics: .phone, now: now)
+        let lanes = FlockLayout.make(tree: FlockTree(nodes: (try tree()).nodes, links: (0..<3).map { FlockLink(from: "agent:rvn", to: "crew:s\($0 % 2 + 1)", count: 1, lastAt: "2026-12-11T13:00:00.000Z") }), width: 402, metrics: .phone, now: now)
+        for route in layout.routes + lanes.routes {
+            guard case .bracket(let points) = route.shape else { return XCTFail("not a bracket") }
+            XCTAssertLessThanOrEqual((points.map(\.x).max() ?? 0) + 8, 402 - 4)
+        }
+        let plain = FlockLayout.make(tree: FlockTree(nodes: (try tree()).nodes), width: 402, metrics: .phone, now: now)
+        XCTAssertEqual(plain.cards[0].frame.width, 370)
+    }
+
     func testTheWatchIsReplayedAfterAReconnectUntilItStops() async throws {
         var settings = ConnectionSettings()
         settings.retryBase = 0.02

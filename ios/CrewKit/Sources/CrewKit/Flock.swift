@@ -330,6 +330,10 @@ public enum FlockTone: String, Hashable, Sendable {
 
 public enum FlockText {
     public static let title: String = "Flock"
+    public static func hint(desk: Bool) -> String {
+        desk ? "Click anything to open its thread in T3. Right-click for details." : "Tap anything to open its thread in T3. Touch and hold for details."
+    }
+
     public static let loading: String = "Looking for the birds…"
     public static let empty: String = "No sub-agents right now"
     public static let fresh: TimeInterval = 10 * 60
@@ -479,6 +483,8 @@ public struct FlockMetrics: Hashable, Sendable {
     public var lane: Double = 5
     public var lanes: Int = 3
 
+    public var laneRoom: Double { 4 + Double(max(0, lanes - 1)) * lane + 12 }
+
     public init() {}
 
     public static let phone: FlockMetrics = FlockMetrics()
@@ -535,7 +541,6 @@ public struct FlockMore: Hashable, Sendable, Identifiable {
 public struct FlockRoute: Hashable, Sendable, Identifiable {
     public enum Shape: Hashable, Sendable {
         case bracket([FlockPoint])
-        case curve(FlockPoint, FlockPoint, FlockPoint, FlockPoint)
     }
 
     public var id: String
@@ -557,11 +562,6 @@ public struct FlockRoute: Hashable, Sendable, Identifiable {
     public func point(at t: Double) -> FlockPoint {
         let t = min(1, max(0, t))
         switch shape {
-        case .curve(let p0, let p1, let p2, let p3):
-            let u = 1 - t
-            let x = u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x
-            let y = u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
-            return FlockPoint(x: x, y: y)
         case .bracket(let points):
             guard let first = points.first else { return FlockPoint(x: 0, y: 0) }
             var lengths: [Double] = []
@@ -613,7 +613,8 @@ public struct FlockLayout: Hashable, Sendable {
         let forest = FlockForest(tree)
         let birds = ordered(forest.birds, by: order)
         let columns = min(columns(width: width, metrics: metrics), max(1, birds.count))
-        let available = max(120, width - 2 * metrics.outer)
+        let trailing = tree.links.isEmpty ? 0 : max(0, metrics.laneRoom - metrics.outer)
+        let available = max(120, width - 2 * metrics.outer - trailing)
         let cardWidth = (available - Double(columns - 1) * metrics.gap) / Double(columns)
         var heights = Array(repeating: 0.0, count: columns)
         var cards: [FlockCard] = []
@@ -725,40 +726,75 @@ public struct FlockLayout: Hashable, Sendable {
                 order.append(pair)
             }
         }
+        var columns: [Int: (x: Double, maxX: Double)] = [:]
+        var stacks: [Int: [FlockRect]] = [:]
+        for card in cards {
+            columns[card.bird.column] = (card.frame.x, card.frame.maxX)
+            stacks[card.bird.column, default: []].append(card.frame)
+        }
         var lanes: [Int: [(lane: Int, low: Double, high: Double)]] = [:]
+        func laneX(_ gutter: Int, _ y1: Double, _ y2: Double) -> Double {
+            let low = min(y1, y2)
+            let high = max(y1, y2)
+            var taken = lanes[gutter] ?? []
+            var lane = max(0, metrics.lanes - 1)
+            for candidate in 0..<max(1, metrics.lanes) where !taken.contains(where: { $0.lane == candidate && $0.low <= high + 8 && low <= $0.high + 8 }) {
+                lane = candidate
+                break
+            }
+            taken.append((lane, low, high))
+            lanes[gutter] = taken
+            return (columns[gutter]?.maxX ?? 0) + 4 + Double(lane) * metrics.lane
+        }
+        var corridors: [Double: Int] = [:]
         var routes: [FlockRoute] = []
         let pending: [FlockRoute] = order.compactMap { merged[$0] }.sorted { lhs, rhs in
             span(lhs, placed) == span(rhs, placed) ? lhs.id < rhs.id : span(lhs, placed) < span(rhs, placed)
         }
         for var route in pending {
-            guard let a = placed[route.a], let b = placed[route.b], let cardA = cardOf[a.node.agentId], let cardB = cardOf[b.node.agentId] else { continue }
+            guard let a = placed[route.a], let b = placed[route.b], let left = columns[min(a.column, b.column)], let right = columns[max(a.column, b.column)] else { continue }
             route.fresh = FlockText.isFresh(route.link, now: now)
+            var points: [FlockPoint]
             if a.column == b.column {
-                let low = min(a.icon.y, b.icon.y)
-                let high = max(a.icon.y, b.icon.y)
-                var taken = lanes[a.column] ?? []
-                var lane = max(0, metrics.lanes - 1)
-                for candidate in 0..<max(1, metrics.lanes) where !taken.contains(where: { $0.lane == candidate && $0.low <= high + 8 && low <= $0.high + 8 }) {
-                    lane = candidate
-                    break
-                }
-                taken.append((lane, low, high))
-                lanes[a.column] = taken
-                let edge = max(cardA.frame.maxX, cardB.frame.maxX)
-                let laneX = edge + 4 + Double(lane) * metrics.lane
-                let startX = cardA.frame.maxX - 2
-                let endX = cardB.frame.maxX - 2
-                route.shape = .bracket([FlockPoint(x: startX, y: a.icon.y), FlockPoint(x: laneX, y: a.icon.y), FlockPoint(x: laneX, y: b.icon.y), FlockPoint(x: endX, y: b.icon.y)])
+                let x = laneX(a.column, a.icon.y, b.icon.y)
+                points = [FlockPoint(x: left.maxX - 2, y: a.icon.y), FlockPoint(x: x, y: a.icon.y), FlockPoint(x: x, y: b.icon.y), FlockPoint(x: left.maxX - 2, y: b.icon.y)]
             } else {
-                let leftFirst = a.column < b.column
-                let p0 = FlockPoint(x: leftFirst ? cardA.frame.maxX - 2 : cardA.frame.x + 2, y: a.icon.y)
-                let p3 = FlockPoint(x: leftFirst ? cardB.frame.x + 2 : cardB.frame.maxX - 2, y: b.icon.y)
-                let dx = (p3.x - p0.x) * 0.5
-                route.shape = .curve(p0, FlockPoint(x: p0.x + dx, y: p0.y), FlockPoint(x: p3.x - dx, y: p3.y), p3)
+                let (l, r) = a.column < b.column ? (a, b) : (b, a)
+                if r.column == l.column + 1 {
+                    let x = laneX(l.column, l.icon.y, r.icon.y)
+                    points = [FlockPoint(x: left.maxX - 2, y: l.icon.y), FlockPoint(x: x, y: l.icon.y), FlockPoint(x: x, y: r.icon.y), FlockPoint(x: right.x + 2, y: r.icon.y)]
+                } else {
+                    let base = corridor(columns: (l.column + 1)...(r.column - 1), near: (l.icon.y + r.icon.y) / 2, stacks: stacks, metrics: metrics)
+                    let used = corridors[base, default: 0]
+                    corridors[base] = used + 1
+                    let y = base + Double((used + 1) / 2) * metrics.lane * (used % 2 == 0 ? 1 : -1)
+                    let x1 = laneX(l.column, l.icon.y, y)
+                    let x2 = laneX(r.column - 1, y, r.icon.y)
+                    points = [FlockPoint(x: left.maxX - 2, y: l.icon.y), FlockPoint(x: x1, y: l.icon.y), FlockPoint(x: x1, y: y), FlockPoint(x: x2, y: y), FlockPoint(x: x2, y: r.icon.y), FlockPoint(x: right.x + 2, y: r.icon.y)]
+                }
+                if l.node.id != a.node.id { points.reverse() }
             }
+            route.shape = .bracket(points.reduce(into: [FlockPoint]()) { kept, point in
+                if kept.last != point { kept.append(point) }
+            })
             routes.append(route)
         }
         return routes.sorted { $0.id < $1.id }
+    }
+
+    private static func corridor(columns: ClosedRange<Int>, near: Double, stacks: [Int: [FlockRect]], metrics: FlockMetrics) -> Double {
+        var candidates: [Double] = []
+        for column in columns {
+            let frames = (stacks[column] ?? []).sorted { $0.y < $1.y }
+            if frames.isEmpty { candidates.append(near) }
+            for (i, frame) in frames.enumerated() {
+                candidates.append(i + 1 < frames.count ? (frame.maxY + frames[i + 1].y) / 2 : frame.maxY + metrics.gap / 2)
+            }
+        }
+        let free = candidates.filter { y in
+            columns.allSatisfy { column in !(stacks[column] ?? []).contains { y > $0.y - 2 && y < $0.maxY + 2 } }
+        }
+        return free.min { abs($0 - near) < abs($1 - near) } ?? near
     }
 
     private static func span(_ route: FlockRoute, _ placed: [String: FlockPlacement]) -> Double {

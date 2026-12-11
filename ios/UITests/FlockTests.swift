@@ -4,8 +4,9 @@ final class FlockTests: CrewUITestCase {
     func testFlockShowsTheTreeAndOpensAThreadInT3() throws {
         openFlock()
         attach("flock-light")
-        XCTAssertTrue(node("Measure the T3 queries").exists || scrollTo(node("Measure the T3 queries")), "no nested sub-agent of a delegated task in the Flock")
-        attach("flock-light-scrolled")
+        XCTAssertTrue(scrollTo(node("Measure the T3 queries")), "no nested sub-agent of a delegated task in the Flock")
+        sleep(1)
+        attach("flock-light-workers")
         scrollTo(node("Миграция отчётов"), up: true)
 
         let migration: XCUIElement = node("Миграция отчётов")
@@ -21,8 +22,9 @@ final class FlockTests: CrewUITestCase {
         dismissAlerts()
         openFlock()
         attach("flock-dark")
-        scrollTo(node("Hotfix 2.4.2"))
-        attach("flock-dark-scrolled")
+        XCTAssertTrue(scrollTo(node("Measure the T3 queries")), "no nested sub-agent of a delegated task in the dark Flock")
+        sleep(1)
+        attach("flock-dark-workers")
 
         scrollTo(node("Миграция отчётов"), up: true)
         node("Миграция отчётов").tap()
@@ -46,9 +48,12 @@ final class FlockTests: CrewUITestCase {
 
     @discardableResult
     private func scrollTo(_ element: XCUIElement, up: Bool = false) -> Bool {
-        for _ in 0..<8 {
-            if element.exists && element.isHittable { return true }
-            if up { app.swipeDown() } else { app.swipeUp() }
+        let height: CGFloat = app.windows.firstMatch.frame.height
+        for _ in 0..<10 {
+            if element.exists && element.isHittable && element.frame.minY > 120 && element.frame.maxY < height - 60 { return true }
+            let from: CGVector = CGVector(dx: 0.5, dy: up ? 0.3 : 0.75)
+            let to: CGVector = CGVector(dx: 0.5, dy: up ? 0.75 : 0.3)
+            app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
         }
         return element.exists && element.isHittable
     }

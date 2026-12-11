@@ -16,11 +16,17 @@ How to keep it:
 
 ### iPhone
 
+- Flock: the bird button above the chat list opens a live tree of everything that runs: every agent with its sub-agents, Claude sub-agents and delegated tasks inside their threads, background shells and the threads outside Crew that talk to them, with lines between those that message each other; tap any of it to open its thread in T3. Also on the Mac.
 - Fixed: in a long chat the round ↓ button did nothing after scrolling far up, and sometimes stayed at the very bottom of the chat; now it always brings you to the newest message and is only there while you are away from the bottom. A message sent while scrolled far up also brings the chat down again. Also on the Mac.
 
 ### Mac
 
+- The Flock opens from the bird button in the sidebar or with ⇧⌘L, in up to three columns; right-click anything in it for its details and its link.
 - Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
+
+### Server and agents
+
+- The server sends the apps the Flock tree while it is open, from Crew and the T3 database, refreshed every 3 seconds.
 
 ## 0.1.0 (52) - 2026-12-11
 

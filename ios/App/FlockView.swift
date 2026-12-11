@@ -249,9 +249,6 @@ struct FlockWires: View {
     private func path(_ route: FlockRoute) -> Path {
         var path = Path()
         switch route.shape {
-        case .curve(let p0, let p1, let p2, let p3):
-            path.move(to: point(p0))
-            path.addCurve(to: point(p3), control1: point(p1), control2: point(p2))
         case .bracket(let points):
             guard let first = points.first else { return path }
             path.move(to: point(first))
@@ -336,6 +333,14 @@ struct FlockNodeButton: View {
         }
         .buttonStyle(DimOnPress())
         .contextMenu {
+            if FlockLegend.desk {
+                Section(node.title.isEmpty ? FlockText.kind(node.kind) : node.title) {
+                    Text("\(FlockText.kind(node.kind)) · \(FlockText.state(node, now: now))")
+                    if let activity = node.activity {
+                        Text(activity)
+                    }
+                }
+            }
             if node.isBird {
                 Button {
                     openChat(node.agentId)
@@ -620,6 +625,14 @@ struct FlockNodeCard: View {
 struct FlockLegend: View {
     private let kinds: [FlockKind] = [.sub, .helper, .delegate, .task, .bg, .linked, .outside]
 
+    static var desk: Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("How to read it")
@@ -640,7 +653,7 @@ struct FlockLegend: View {
                 chip(color: Palette.accent, text: "Messages between agents", dashed: true)
                 chip(color: Palette.actWeb, text: "Messages between threads", dashed: true)
             }
-            Text("Tap anything to open its thread in T3. Touch and hold for details.")
+            Text(FlockText.hint(desk: FlockLegend.desk))
                 .font(.crew(.caption))
                 .foregroundStyle(Palette.text3)
         }
