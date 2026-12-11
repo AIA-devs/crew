@@ -51,9 +51,10 @@ export class Settler {
       const endedAt = Date.parse(run.completedAt ?? run.requestedAt);
       if (!(now - endedAt >= BACKGROUND_CAP_MS)) return null;
     }
-    const at = this.tried.get(`${threadId} ${run.runId}`);
+    const top = t3.runs(threadId, run.ordinal).at(-1)?.runId ?? run.runId;
+    const at = this.tried.get(`${threadId} ${top}`);
     if (at !== undefined && now - at < SETTLE_RETRY_MS) return null;
-    return run.runId;
+    return top;
   }
 
   private hold(threadId: string, now: number, run: T3Run | null): boolean {

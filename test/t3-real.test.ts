@@ -44,7 +44,7 @@ db.exec(`
 let server: Server;
 let wss: WebSocketServer;
 let commands: any[] = [];
-let mode: "ok" | "silent-but-recorded" | "silent" | "refuse" | "hang-ticket" | "attach" | "attach-silent" = "ok";
+let mode: "ok" | "silent-but-recorded" | "silent" | "refuse" | "hang-ticket" | "attach" | "attach-silent" | "placeholder" = "ok";
 
 function recordRun(threadId: string, messageId: string, status: string): void {
   const ordinal = Number((db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id = ?").get(threadId) as { n: number }).n) + 1;
@@ -77,6 +77,12 @@ before(async () => {
         if (mode === "attach" || mode === "attach-silent") {
           db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', 0, ?, '{}')").run(command.messageId, command.threadId, `run:${command.threadId}:running`, new Date().toISOString());
           if (mode === "attach") ws.send(JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: {} } }));
+          return;
+        }
+        if (mode === "placeholder") {
+          const ordinal = Number((db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id = ?").get(command.threadId) as { n: number }).n) + 1;
+          db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'cancelled', ?, ?, ?)").run(`run:${command.threadId}:${ordinal}`, command.threadId, ordinal, new Date().toISOString(), new Date().toISOString(), JSON.stringify({ userMessageId: command.messageId, steerWhenReadyRunId: `run:${command.threadId}:running` }));
+          ws.send(JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value: {} } }));
           return;
         }
         if (command.type === "message.dispatch") recordRun(command.threadId, command.messageId, command.dispatchMode.type === "queue_after_active" ? "queued" : "running");
@@ -209,6 +215,26 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     mode = "attach-silent";
     assert.deepEqual(await t3.steer("th-12", "[Andrei · call]\nи ещё раз"), { runId: null });
     assert.deepEqual(threadCli(), [], "nothing is sent a second time");
+  });
+
+  test("a send with steer goes into a busy thread's running turn the way T3's own app does, starts a turn on an idle one, and carries no model selection", async () => {
+    const modelSelection = { instanceId: "claudeCrew", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
+    assert.deepEqual(await t3.send("steer-1", "сделай", { steer: true, modelSelection }), { runId: "run:steer-1:1", delivery: "started" });
+    mode = "attach";
+    assert.deepEqual(await t3.send("steer-2", "и ещё", { steer: true }), { runId: "run:steer-2:running", delivery: "steered" });
+    mode = "placeholder";
+    assert.deepEqual(await t3.send("steer-3", "пока стартует", { steer: true }), { runId: "run:steer-3:running", delivery: "steered" });
+    mode = "attach-silent";
+    assert.deepEqual(await t3.send("steer-2", "и ещё раз", { steer: true }), { runId: "run:steer-2:running", delivery: "steered" });
+    assert.deepEqual(
+      commands.map((c) => [c.type, c.dispatchMode, c.deliveryIntent, c.modelSelection ?? null]),
+      [0, 1, 2, 3].map(() => ["message.dispatch", { type: "start_immediately" }, "steer", null]),
+    );
+    assert.deepEqual(threadCli(), [], "nothing is sent a second time");
+    assert.equal(t3.latestRun("steer-3"), null, "T3's cancelled placeholder of a steer is not the thread's latest run");
+    db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES ('run:steer-4:1', 'steer-4', 1, 'starting', '2026-12-11T10:00:00Z', NULL, '{}')").run();
+    db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES ('run:steer-4:2', 'steer-4', 2, 'queued', '2026-12-11T10:00:01Z', NULL, ?)").run(JSON.stringify({ steerWhenReadyRunId: "run:steer-4:1" }));
+    assert.equal(t3.latestRun("steer-4")?.runId, "run:steer-4:1", "nor is one still waiting for the turn to start, so the next message is steered too");
   });
 
   test("restart replaces the running turn with new words; stop ends the thread's run", async () => {
