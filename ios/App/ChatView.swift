@@ -398,6 +398,18 @@ struct ChatView: View {
         placed = true
         guard currentDivider.messageId != nil else {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            DispatchQueue.main.async {
+                ChatPlaceProbe.shared.note("fix async")
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                ChatPlaceProbe.shared.note("fix 0.2")
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                ChatPlaceProbe.shared.note("fix 0.6")
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
             return
         }
         proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
