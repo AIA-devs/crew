@@ -429,6 +429,8 @@ export class Subagents {
         const texts = [...rows.map((row) => String(row.payload.text ?? "")), ...(message === null ? [] : [message])];
         if (texts.length === 0) return null;
         plan = steerPlan(this.deps.t3, threadId);
+        if (plan.unread && message === null) plan = { ...plan, blocked: "T3, which could not be read" };
+        if (plan.blocked && sub.state !== "active") plan = { steer: false, running: true };
         if (plan.blocked) {
           if (message !== null) this.deps.store.enqueueSub(agentId, threadId, "send", { text: message });
           return null;

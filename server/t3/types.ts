@@ -168,7 +168,7 @@ export function currentRun(t3: Pick<T3, "latestRun" | "runs">, threadId: string)
   return t3.runs(threadId).findLast((run) => ACTIVE_STATUSES.has(run.status)) ?? latest;
 }
 
-export type SteerPlan = { steer: boolean; running: boolean; blocked?: string };
+export type SteerPlan = { steer: boolean; running: boolean; blocked?: string; unread?: boolean };
 
 export function steerPlan(t3: Pick<T3, "latestRun" | "runs" | "pendingRequests" | "latestTurnItem">, threadId: string): SteerPlan {
   try {
@@ -181,7 +181,7 @@ export function steerPlan(t3: Pick<T3, "latestRun" | "runs" | "pendingRequests" 
     if (item && waitsOnPrompt(item)) return { steer: false, running: true, blocked: `a T3 prompt (${item.type})` };
     return { steer: true, running: true };
   } catch {
-    return { steer: false, running: false };
+    return { steer: false, running: false, unread: true };
   }
 }
 

@@ -382,6 +382,24 @@ describe("Subagents", () => {
     await app.subs.idle("alpha");
     assert.equal(sentTo(app, sub).at(-1), "Отбой, токен не нужен", "once the turn has ended, a held message starts a turn of its own");
     assert.equal(app.fake.runs(sub).at(-1)!.status, "running");
+    const third = app.fake.activeRun(sub)!.runId;
+    const secret = app.fake.requestSecret(sub, { label: "Token 2" });
+    assert.equal((await app.subs.send("alpha", sub, "Ещё одно")).delivery, "held");
+    app.fake.endPrompt(secret, "saved");
+    app.fake.dbError = "database is locked";
+    await app.subs.pump("alpha");
+    app.fake.dbError = null;
+    assert.equal(sentTo(app, sub).at(-1), "Отбой, токен не нужен", "while T3 cannot be read the message stays held instead of going into T3's queue");
+    await app.supervisor.poll();
+    await app.subs.idle("alpha");
+    assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredSub}\nЕщё одно`);
+    assert.equal(app.fake.steered.at(-1)!.into, third);
+    app.fake.requestSecret(sub, { label: "Token 3" });
+    app.subs.mark("alpha", sub, "stopped");
+    assert.equal((await app.subs.send("alpha", sub, "Ключ в 1Password, продолжай")).delivery, "waiting", "a stopped sub-agent's message is not held, where the queue pump would drop it");
+    assert.equal(sentTo(app, sub).at(-1), "Ключ в 1Password, продолжай");
+    assert.equal(app.store.sub(sub)!.state, "active");
+    assert.equal(app.store.queuedFor(sub), 0);
   });
 
   test("a message to a sub-agent whose running turn has a T3-queued run behind it goes into that turn, and the sub-agent shows that turn's status and activity", async () => {
