@@ -283,6 +283,7 @@ struct ChatView: View {
         let lastKey: String = ChatView.lastKey(rows)
         let handlers: ChatActions = actions
         let tail: Int = ChatView.tailStart(rows.count)
+        ChatPlaceProbe.shared.note("list rows \(rows.count) tail \(tail) agents \(model.state.agents.count) conn \(model.state.connection)")
         return ScrollView {
             LazyVStack(spacing: 0) {
                 if empty {
@@ -340,9 +341,18 @@ struct ChatView: View {
         .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
+            ChatPlaceProbe.shared.begin(agentId, rows: rows.count, tail: tail, snapshots: model.state.snapshotCount)
             placeInitially(proxy, rows: rows)
         }
-        .onChange(of: lastKey) { _, _ in
+        .modifier(PlaceProbeGeometry())
+        .onChange(of: model.state.snapshotCount) { _, count in
+            ChatPlaceProbe.shared.note("snapshot \(count) rows \(rows.count)")
+        }
+        .onChange(of: atBottom) { _, value in
+            ChatPlaceProbe.shared.note("atBottom \(value)")
+        }
+        .onChange(of: lastKey) { _, key in
+            ChatPlaceProbe.shared.note("lastKey \(key)")
             arrived(rows, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
@@ -420,6 +430,7 @@ struct ChatView: View {
     }
 
     private func placeInitially(_ proxy: ScrollViewProxy, rows: [ChatRow]) {
+        ChatPlaceProbe.shared.note("place placed=\(placed) divider=\(String(describing: currentDivider.messageId))")
         guard !placed else { return }
         placed = true
         guard currentDivider.messageId != nil else {
@@ -526,6 +537,50 @@ struct ChatView: View {
                     toast = nil
                 }
             }
+        }
+    }
+}
+
+final class ChatPlaceProbe {
+    static let shared: ChatPlaceProbe = ChatPlaceProbe()
+    private var start: CFTimeInterval = 0
+    private var lines: [String] = []
+    private var open: Bool = false
+
+    func begin(_ agentId: String, rows: Int, tail: Int, snapshots: Int) {
+        if open { finish() }
+        start = CACurrentMediaTime()
+        lines = ["appear \(agentId) rows \(rows) tail \(tail) snapshots \(snapshots)"]
+        open = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            self?.finish()
+        }
+    }
+
+    func note(_ text: String) {
+        guard open, lines.count < 110 else { return }
+        let ms: Int = Int((CACurrentMediaTime() - start) * 1000)
+        lines.append("+\(ms) \(text)")
+    }
+
+    func finish() {
+        guard open else { return }
+        open = false
+        AppHealth.shared.log("chat-place", lines.joined(separator: "\n"))
+    }
+}
+
+struct PlaceProbeGeometry: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollGeometryChange(for: [Int].self) { (geometry: ScrollGeometry) in
+                    [Int(geometry.contentSize.height), Int(geometry.contentOffset.y), Int(geometry.containerSize.height), Int(geometry.contentInsets.bottom)]
+                } action: { _, value in
+                    ChatPlaceProbe.shared.note("geo h \(value[0]) y \(value[1]) box \(value[2]) inset \(value[3]) gap \(value[0] - value[1] - value[2] + value[3])")
+                }
+        } else {
+            content
         }
     }
 }
