@@ -21,6 +21,7 @@ How to keep it:
 ### Mac
 
 - Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
+- Fixed: the app could crash while the pointer moved over a chat that was changing, for example right after saving a secret card or sending a message.
 
 ## 0.1.0 (52) - 2026-12-11
 

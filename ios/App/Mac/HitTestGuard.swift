@@ -19,7 +19,8 @@ enum HitTestGuard {
     nonisolated(unsafe) private static var inside: [UInt: Int] = [:]
     nonisolated(unsafe) private static var covered: [String] = []
     nonisolated(unsafe) private static var shared: Int = 0
-    nonisolated(unsafe) private static var reported: Bool = false
+    nonisolated(unsafe) private static var reported: Int = 0
+    nonisolated(unsafe) private static var reports: Int = 0
     nonisolated(unsafe) private static var nestedLogs: Int = 0
     nonisolated(unsafe) private static var nilLogs: Int = 0
     nonisolated(unsafe) private(set) static var nested: Int = 0
@@ -42,8 +43,9 @@ enum HitTestGuard {
             patch(type(of: view))
             stack.append(contentsOf: view.subviews)
         }
-        guard !reported, !covered.isEmpty else { return }
-        reported = true
+        guard !covered.isEmpty, covered.count + shared != reported, reports < maxLogs else { return }
+        reported = covered.count + shared
+        reports += 1
         AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.prefix(3).joined(separator: ", "))")
     }
 
