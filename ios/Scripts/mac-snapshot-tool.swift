@@ -378,6 +378,18 @@ case "pointer":
     pointer(type, CGPoint(x: x, y: y))
     print("pointer \(arguments[1]) \(Int(x)),\(Int(y))")
 
+case "jiggle":
+    guard arguments.count >= 6, let x = Double(arguments[1]), let y = Double(arguments[2]), let dx = Double(arguments[3]), let dy = Double(arguments[4]), let ms = Double(arguments[5]) else { fail("usage: jiggle <x> <y> <dx> <dy> <ms>") }
+    let started = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
+    var moves = 0
+    while Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 - started < ms {
+        let phase = Double(moves) * 0.37
+        pointer(.mouseMoved, CGPoint(x: x + dx * sin(phase), y: y + dy * sin(phase * 1.7)))
+        moves += 1
+        usleep(8_000)
+    }
+    print("moved the pointer \(moves) times around \(Int(x)),\(Int(y))")
+
 case "clicks":
     guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count>") }
     clicks(CGPoint(x: x, y: y), count: count)

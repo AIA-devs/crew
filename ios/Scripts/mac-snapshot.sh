@@ -637,6 +637,7 @@ composer_failed=""
 look_ocr=""
 look_caret=""
 page_failed=""
+secret_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -658,6 +659,9 @@ verdict() {
       ;;
     page-*)
       [[ "$2" == FAIL* ]] && page_failed+=" $1"
+      ;;
+    secret-*)
+      [[ "$2" == FAIL* ]] && secret_failed+=" $1"
       ;;
   esac
   return 0
@@ -2114,6 +2118,90 @@ page_default() {
   quit_app
 }
 
+secret_card() {
+  local body
+  body="$(jq -cn --arg agent "$1" --arg label "$2" '{agentId: $agent, label: $label, reason: "Open https://claude.ai/login?mode=code&next=%2Fsettings in the browser, sign in to the subscription, then paste the code it shows here. The sign-in page asks again after 10 minutes, so paste it soon.", url: "https://claude.ai/login?mode=code", placeholder: "Code from the sign-in page", delivery: "file"}')"
+  curl -s --max-time 5 -X POST "$server/api/dev/secret" -H 'content-type: application/json' -d "$body" | jq -r '.requestId // empty'
+}
+
+secret_alive() {
+  local tag="$1" what="$2"
+  if [ -n "$(app_pid)" ]; then return 0; fi
+  note "$what: the app quit"
+  crash_report "$tag"
+  return 1
+}
+
+secrets() {
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SECRET_ROUNDS:-6}" agent="${agents[2]:-${agents[0]:-}}" i label id at x y crashed=0 rounds_run=0 frame fx fy fw fh
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  for i in $(seq 1 "$rounds"); do
+    rounds_run=$((rounds_run + 1))
+    label="Login code $tag $i"
+    touch "$out/.before-secret-$tag-$i"
+    id="$(secret_card "$agent" "$label")"
+    [ -n "$id" ] || { note "secret $i: no card ($label)"; continue; }
+    sleep 2.5
+    if [ $((i % 2)) -eq 1 ]; then
+      note "secret $i field: $(run_tool click "$(app_pid)" "$label" AXTextField)"
+      sleep 0.4
+      run_tool type "code-$i-$RANDOM" > /dev/null
+      sleep 0.3
+      at="$(run_tool center "$(app_pid)" "Save securely")"
+      read -r x y <<< "$at"
+      if [ -n "${y:-}" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+        run_tool clicks "$x" "$y" 1 > /dev/null
+        note "secret $i save: $(run_tool jiggle "$x" "$y" 90 70 2500)"
+      else
+        note "secret $i: no Save securely button ($at)"
+      fi
+    else
+      frame="$(run_tool frame "$(app_pid)" "Save securely")"
+      read -r fx fy fw fh _ <<< "$frame"
+      if [ -n "${fh:-}" ] && [ "$fx" -eq "$fx" ] 2>/dev/null; then
+        run_tool jiggle "$((fx + fw / 2))" "$((fy + fh / 2))" 120 90 3000 > /dev/null &
+        sleep 0.5
+        curl -s --max-time 5 -X POST "$server/api/dev/end-prompt" -H 'content-type: application/json' -d "$(jq -cn --arg id "$id" '{itemId: $id, status: "saved"}')" > /dev/null
+        wait
+        note "secret $i: closed by the server under the moving pointer"
+      else
+        note "secret $i: no Save securely button ($frame)"
+      fi
+    fi
+    sleep 1
+    if ! secret_alive "secret-$tag-$i" "secret $i"; then
+      crashed=$((crashed + 1))
+      start "$mode-$tag-again-$i" "$w" "$h" || break
+      open_chat "$agent" chat 3
+      continue
+    fi
+    note "secret $i message: $(run_tool click "$(app_pid)" "Message")"
+    run_tool type "Sent under the pointer $i" > /dev/null
+    frame="$(run_tool frame "$(app_pid)" "Message")"
+    read -r fx fy fw fh _ <<< "$frame"
+    run_tool key return > /dev/null
+    if [ -n "${fh:-}" ] && [ "$fx" -eq "$fx" ] 2>/dev/null; then
+      run_tool jiggle "$((fx + fw / 2))" "$((fy - 160))" 200 120 2500 > /dev/null
+    fi
+    sleep 0.5
+    if ! secret_alive "secret-send-$tag-$i" "send $i"; then
+      crashed=$((crashed + 1))
+      start "$mode-$tag-again-send-$i" "$w" "$h" || break
+      open_chat "$agent" chat 3
+    fi
+    [ "$i" -eq 1 ] && shot "$tag-secret-saved-$mode"
+  done
+  quit_app
+  if [ "$crashed" -gt 0 ]; then
+    verdict "secret-save-no-crash-$mode" "FAIL (the app quit $crashed times in $rounds_run rounds)"
+  else
+    verdict "secret-save-no-crash-$mode" "pass ($rounds_run rounds)"
+  fi
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -2162,6 +2250,10 @@ fi
 if want chats; then
   chats light
   chats dark
+fi
+if want secrets; then
+  secrets dark 47-wide 1470 920
+  secrets light 48-default "$width" "$height"
 fi
 if want question; then
   other_answer dark 22-wide 1470 920
@@ -2254,6 +2346,9 @@ fi
 if [ -n "$page_failed" ]; then
   note "agent page checks failed:$page_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ]; then
+if [ -n "$secret_failed" ]; then
+  note "secret card checks failed:$secret_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$secret_failed" ]; then
   exit 1
 fi
