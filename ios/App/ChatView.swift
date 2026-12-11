@@ -289,7 +289,6 @@ struct ChatView: View {
                     }
                     Color.clear
                         .frame(height: 10)
-                        .id(ChatView.bottomId)
                         .onAppear {
                             guard !TracksBottom.byGeometry else { return }
                             atBottom = true
@@ -300,6 +299,7 @@ struct ChatView: View {
                             atBottom = false
                         }
                 }
+                .id(ChatView.bottomId)
             }
             .padding(.top, 4)
         }
@@ -318,9 +318,7 @@ struct ChatView: View {
             arrived(rows, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
-            withAnimation(.smooth(duration: 0.28)) {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
+            scrollToBottom(proxy, animation: .smooth(duration: 0.28))
         }
         .onChange(of: pinRequest) { _, _ in
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
@@ -347,9 +345,7 @@ struct ChatView: View {
         .overlay(alignment: .bottomTrailing) {
             JumpDownButton(count: unseen, visible: !atBottom) {
                 unseen = 0
-                withAnimation(.smooth(duration: 0.3)) {
-                    proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-                }
+                scrollToBottom(proxy, animation: .smooth(duration: 0.3))
             }
             .padding(.trailing, Spacing.gutter)
             .padding(.bottom, 8)
@@ -427,6 +423,16 @@ struct ChatView: View {
         }
     }
 
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation) {
+        withAnimation(animation) {
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard !atBottom else { return }
+            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        }
+    }
+
     private func jump(to id: Int, rows: [ChatRow], proxy: ScrollViewProxy) {
         let key: String = ChatDay.messageId(id)
         guard rows.contains(where: { $0.id == key }) else {
@@ -481,22 +487,41 @@ struct TracksBottom: ViewModifier {
 
     @Binding var atBottom: Bool
     @Binding var unseen: Int
+    @State private var latest: BottomLatch = BottomLatch()
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
                 .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
-                    geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
-                } action: { _, bottom in
-                    atBottom = bottom
-                    if bottom {
-                        unseen = 0
+                    let bottom: Bool = geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
+                    if latest.bottom != bottom {
+                        latest.bottom = bottom
+                        DispatchQueue.main.async {
+                            apply()
+                        }
                     }
+                    return bottom
+                } action: { _, _ in
+                    apply()
                 }
         } else {
             content
         }
     }
+
+    private func apply() {
+        let bottom: Bool = latest.bottom
+        if atBottom != bottom {
+            atBottom = bottom
+        }
+        if bottom && unseen != 0 {
+            unseen = 0
+        }
+    }
+}
+
+final class BottomLatch {
+    var bottom: Bool = true
 }
 
 struct ChatTopBar: View {

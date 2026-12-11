@@ -1183,6 +1183,27 @@ jump() {
   sleep 1.5
   shot "$tag-jump-wheeled-down-$mode"
   jump_check "jump-hidden-after-wheel-down-$mode" no bottom
+  for _ in 1 2 3 4 5 6 7 8; do
+    run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 5000 > /dev/null
+    sleep 0.3
+  done
+  sleep 1.5
+  shot "$tag-jump-far-up-$mode"
+  if seen "~/crew-snapshot/server.log"; then
+    note "far up ($mode): the newest message is still loaded"
+  else
+    note "far up ($mode): the newest message is not loaded"
+  fi
+  at="$(run_tool center "$(app_pid)" "$jump_label")"
+  read -r cx cy <<< "$at"
+  if [ "$cy" -eq "$cy" ] 2>/dev/null; then
+    note "click far up: $(run_tool clicks "$cx" "$cy" 1)"
+    sleep 1.5
+    shot "$tag-jump-far-clicked-$mode"
+    jump_check "jump-far-click-scrolls-down-$mode" no bottom
+  else
+    verdict "jump-far-click-scrolls-down-$mode" "FAIL (no button far up: $at)"
+  fi
   quit_app
 }
 

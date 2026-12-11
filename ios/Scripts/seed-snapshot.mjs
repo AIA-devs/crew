@@ -14,6 +14,7 @@ const home = option("--home", process.env.CREW_HOME || "");
 const out = option("--out", "");
 const missedCall = !args.includes("--no-missed-call");
 const history = Math.max(0, Number(option("--history", "0")) || 0);
+const historyAgents = option("--history-agents", "").split(",").map((id) => id.trim()).filter(Boolean);
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const newAgents = args.includes("--new-agents");
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
@@ -615,6 +616,7 @@ try {
   await dev("auto-reply-delay", { ms: 6 * 60 * 60 * 1000 });
   if (history > 0) {
     for (const agent of agents) {
+      if (historyAgents.length > 0 && !historyAgents.includes(agent.id)) continue;
       const photoId = await upload(agent.id, "history.png", chart());
       log(`history of ${history} messages on ${agent.id}`);
       await seedHistory(agent.id, history, photoId);
