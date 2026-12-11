@@ -152,6 +152,7 @@ export const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", 
 const PROMPT_ITEMS: ReadonlySet<string> = new Set(["secret_request", "approval_request", "user_input_request", "link_request"]);
 const OPEN_ITEMS: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 const STEERABLE_STATUSES: ReadonlySet<string> = new Set(["preparing", "starting", "running"]);
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["preparing", "starting", "running", "waiting"]);
 
 export function waitsOnPrompt(item: { type: string; status: string } | null): boolean {
   return item !== null && PROMPT_ITEMS.has(item.type) && OPEN_ITEMS.has(item.status);
@@ -161,17 +162,26 @@ export function isTerminal(status: RunStatus): boolean {
   return TERMINAL_STATUSES.has(status);
 }
 
-export type SteerPlan = { steer: boolean; running: boolean };
+export function currentRun(t3: Pick<T3, "latestRun" | "runs">, threadId: string): T3Run | null {
+  const latest = t3.latestRun(threadId);
+  if (latest?.status !== "queued" && latest?.status !== "cancelled") return latest;
+  return t3.runs(threadId).findLast((run) => ACTIVE_STATUSES.has(run.status)) ?? latest;
+}
 
-export function steerPlan(t3: Pick<T3, "latestRun" | "pendingRequests" | "latestTurnItem">, threadId: string): SteerPlan {
+export type SteerPlan = { steer: boolean; running: boolean; blocked?: string; unread?: boolean };
+
+export function steerPlan(t3: Pick<T3, "latestRun" | "runs" | "pendingRequests" | "latestTurnItem">, threadId: string): SteerPlan {
   try {
-    const latest = t3.latestRun(threadId);
-    if (!latest || isTerminal(latest.status)) return { steer: true, running: false };
-    if (!STEERABLE_STATUSES.has(latest.status)) return { steer: false, running: true };
-    if (t3.pendingRequests(threadId).length > 0 || waitsOnPrompt(t3.latestTurnItem(latest.runId))) return { steer: false, running: true };
+    const run = currentRun(t3, threadId);
+    if (!run || isTerminal(run.status)) return { steer: true, running: false };
+    if (!STEERABLE_STATUSES.has(run.status)) return { steer: false, running: true };
+    const request = t3.pendingRequests(threadId)[0];
+    if (request) return { steer: false, running: true, blocked: `a T3 ${request.kind} request` };
+    const item = t3.latestTurnItem(run.runId);
+    if (item && waitsOnPrompt(item)) return { steer: false, running: true, blocked: `a T3 prompt (${item.type})` };
     return { steer: true, running: true };
   } catch {
-    return { steer: false, running: false };
+    return { steer: false, running: false, unread: true };
   }
 }
 

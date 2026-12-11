@@ -338,7 +338,7 @@ describe("Subagents", () => {
     assert.equal(app.store.sub(threadId)!.state, "stopped");
   });
 
-  test("a message to a busy sub-agent goes into its running turn at once, marked as sent mid-turn; to an idle one it starts a turn; to one waiting on a T3 prompt T3 holds it", async () => {
+  test("a message to a busy sub-agent goes into its running turn at once, marked as sent mid-turn; to an idle one it starts a turn; to one waiting on a T3 prompt Crew holds it and puts it into that turn once the prompt is answered", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const sub = await startSub(app, "alpha", { title: "Рассылка", brief: "b" });
@@ -356,12 +356,73 @@ describe("Subagents", () => {
     assert.equal(idle.delivery, "delivered");
     assert.equal(sentTo(app, sub).at(-1), "Теперь тесты");
     assert.equal(app.fake.runs(sub).length, 2);
-    app.fake.requestSecret(sub, { label: "API key" });
+    const second = app.fake.activeRun(sub)!.runId;
+    const prompt = app.fake.requestSecret(sub, { label: "API key" });
     const held = await app.subs.send("alpha", sub, "Ключ в 1Password");
-    assert.equal(held.delivery, "waiting");
-    assert.equal(sentTo(app, sub).at(-1), "Ключ в 1Password");
-    assert.equal(app.fake.runs(sub).at(-1)!.status, "queued", "a turn that waits on a T3 prompt takes nothing in");
-    assert.equal(app.fake.steered.length, 1);
+    assert.deepEqual(held, { threadId: sub, runId: null, delivery: "held", heldFor: "a T3 prompt (secret_request)" });
+    assert.equal((await app.subs.send("alpha", sub, "И проверь срок")).delivery, "held", "a later message keeps its place behind the held one");
+    assert.equal(sentTo(app, sub).at(-1), "Теперь тесты", "a turn that waits on a T3 prompt takes nothing in, and T3 queues nothing behind it");
+    assert.equal(app.fake.runs(sub).length, 2);
+    assert.equal(app.subs.statusOf(app.store.sub(sub)!), "running, 2 messages held until its turn can take them");
+    await app.supervisor.poll();
+    await app.subs.idle("alpha");
+    assert.equal(sentTo(app, sub).at(-1), "Теперь тесты", "still held while the prompt waits");
+    app.fake.endPrompt(prompt, "saved");
+    await app.supervisor.poll();
+    await app.subs.idle("alpha");
+    assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredSub}\nКлюч в 1Password\n\nИ проверь срок`);
+    assert.deepEqual(app.fake.steered.at(-1)!.into, second, "into the turn that waited, as soon as it can take it");
+    assert.equal(app.fake.runs(sub).length, 2);
+    assert.equal(app.store.queuedFor(sub), 0);
+    assert.equal(app.subs.statusOf(app.store.sub(sub)!), "running");
+    app.fake.requestSecret(sub, { label: "Token" });
+    assert.equal((await app.subs.send("alpha", sub, "Отбой, токен не нужен")).delivery, "held");
+    app.fake.interrupt(sub, "Stopped by the super agent");
+    await app.supervisor.poll();
+    await app.subs.idle("alpha");
+    assert.equal(sentTo(app, sub).at(-1), "Отбой, токен не нужен", "once the turn has ended, a held message starts a turn of its own");
+    assert.equal(app.fake.runs(sub).at(-1)!.status, "running");
+    const third = app.fake.activeRun(sub)!.runId;
+    const secret = app.fake.requestSecret(sub, { label: "Token 2" });
+    assert.equal((await app.subs.send("alpha", sub, "Ещё одно")).delivery, "held");
+    app.fake.endPrompt(secret, "saved");
+    app.fake.dbError = "database is locked";
+    await app.subs.pump("alpha");
+    app.fake.dbError = null;
+    assert.equal(sentTo(app, sub).at(-1), "Отбой, токен не нужен", "while T3 cannot be read the message stays held instead of going into T3's queue");
+    await app.supervisor.poll();
+    await app.subs.idle("alpha");
+    assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredSub}\nЕщё одно`);
+    assert.equal(app.fake.steered.at(-1)!.into, third);
+    app.fake.requestSecret(sub, { label: "Token 3" });
+    app.subs.mark("alpha", sub, "stopped");
+    assert.equal((await app.subs.send("alpha", sub, "Ключ в 1Password, продолжай")).delivery, "waiting", "a stopped sub-agent's message is not held, where the queue pump would drop it");
+    assert.equal(sentTo(app, sub).at(-1), "Ключ в 1Password, продолжай");
+    assert.equal(app.store.sub(sub)!.state, "active");
+    assert.equal(app.store.queuedFor(sub), 0);
+  });
+
+  test("a message to a sub-agent whose running turn has a T3-queued run behind it goes into that turn, and the sub-agent shows that turn's status and activity", async () => {
+    app = makeApp();
+    await boot(app);
+    const sub = await startSub(app, "alpha", { title: "Стратегия", brief: "b" });
+    const running = app.fake.activeRun(sub)!.runId;
+    app.fake.inject(sub, "Delegated task node:delegated-task:x (offline simulator) [completed]:\nСимулятор готов.");
+    const queued = app.fake.runs(sub).at(-1)!;
+    assert.equal(queued.status, "queued", "T3 queued the delegated task's result behind the running turn");
+    const sent = await app.subs.send("alpha", sub, "FYI: общий симулятор делает другой агент");
+    assert.deepEqual(sent, { threadId: sub, runId: running, delivery: "steered" });
+    assert.deepEqual(app.fake.steered.map((s) => s.into), [running]);
+    assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredSub}\nFYI: общий симулятор делает другой агент`);
+    assert.equal(app.fake.runs(sub).length, 2, "nothing more waits behind the turn");
+    assert.deepEqual(app.store.events("subagent-send-waiting"), []);
+    app.fake.narrate(sub, "Переписываю выбор цели у центра");
+    await app.supervisor.poll();
+    const row = app.store.sub(sub)!;
+    assert.equal(row.last_run_id, running);
+    assert.equal(row.last_run_status, "running");
+    assert.equal(row.activity_text, "Переписываю выбор цели у центра", "the running turn's activity, not the queued run's");
+    assert.equal(app.subs.statusOf(row), "running");
   });
 
   test("T3's placeholder for a message steered while a sub-agent's turn starts is closed quietly: the sub-agent still shows running and reports its turn once", async () => {

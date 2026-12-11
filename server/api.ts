@@ -330,7 +330,9 @@ export class Api {
               ? `delivered to ${sent.threadId} into its running turn`
               : sent.delivery === "waiting"
                 ? `delivered to ${sent.threadId}; T3 holds it until the current turn ends`
-                : `delivered to ${sent.threadId}`;
+                : sent.delivery === "held"
+                  ? `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`
+                  : `delivered to ${sent.threadId}`;
         return { text, ...sent };
       },
       "sub/list": (agentId) => {
