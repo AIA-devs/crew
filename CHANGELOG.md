@@ -18,6 +18,10 @@ How to keep it:
 
 - Fixed: in a long chat the round ↓ button did nothing after scrolling far up, and sometimes stayed at the very bottom of the chat; now it always brings you to the newest message and is only there while you are away from the bottom. A message sent while scrolled far up also brings the chat down again. Also on the Mac.
 
+### Mac
+
+- Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
+
 ## 0.1.0 (52) - 2026-12-11
 
 ### iPhone
