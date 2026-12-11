@@ -57,6 +57,7 @@ export const CREW_MESSAGES = {
   moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   steered: "(he sent this while your turn was running: answer it in this turn's final text)",
+  steeredSub: "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)",
   duringCall: "[Crew · arrived during the call] Start your spoken answer with one short sentence about what finished or needs him in these, if anything does; then answer his words.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
   get persona() {

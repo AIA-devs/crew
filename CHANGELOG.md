@@ -23,6 +23,10 @@ How to keep it:
 - Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
 - Fixed: the app could crash while the pointer moved over a chat that was changing, for example right after saving a secret card or sending a message.
 
+### Server and agents
+
+- Fixed: a super agent's message to a sub-agent that was working waited in T3's queue until the sub-agent's turn ended (minutes, sometimes over an hour); now it reaches the running turn at once, and the sub-agent acts on it in that turn.
+
 ## 0.1.0 (52) - 2026-12-11
 
 ### iPhone

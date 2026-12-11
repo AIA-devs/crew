@@ -5,10 +5,10 @@ import { DEFAULT_MODEL, MODEL_SLUGS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import { clipLinked, ownerName, quoteReserved } from "./protocol.ts";
+import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved } from "./protocol.ts";
 import { activityLine } from "./supervisor.ts";
 import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
-import { isTerminal, threadGone } from "./t3/types.ts";
+import { isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CloseWorktree } from "./worktrees.ts";
 
@@ -127,7 +127,11 @@ export const BG_DEFAULTS = { model: "claude-sonnet-5-5", effort: "low" };
 type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean };
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
-export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "queued" };
+export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" };
+
+export function steeredSubText(message: string): string {
+  return `${CREW_MESSAGES.steeredSub}\n${message}`;
+}
 
 export class Subagents {
   private readonly deps: SubsDeps;
@@ -347,8 +351,8 @@ export class Subagents {
       this.deps.onChange(agentId);
       return { threadId: sub.thread_id, runId: null, delivery: "queued" };
     }
-    const runId = await this.deliverNow(agentId, sub, message);
-    return { threadId: sub.thread_id, runId, delivery: "delivered" };
+    const { runId, delivery } = await this.deliverNow(agentId, sub, message);
+    return { threadId: sub.thread_id, runId, delivery };
   }
 
   private refuseHuge(agentId: string, sub: SubRow): void {
@@ -407,10 +411,14 @@ export class Subagents {
     return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge or drop that work first if it is not needed, then run ${again} again to remove it.`;
   }
 
-  private async deliverNow(agentId: string, sub: SubRow, message: string): Promise<string> {
+  private async deliverNow(agentId: string, sub: SubRow, message: string): Promise<{ runId: string; delivery: "delivered" | "steered" | "waiting" }> {
     let result: { runId: string; delivery: string };
+    let plan: SteerPlan = { steer: false, running: false };
     try {
-      result = await this.deps.agents.withThread(sub.thread_id, () => this.deps.t3.send(sub.thread_id, message));
+      result = await this.deps.agents.withThread(sub.thread_id, () => {
+        plan = steerPlan(this.deps.t3, sub.thread_id);
+        return this.deps.t3.send(sub.thread_id, plan.steer && plan.running ? steeredSubText(message) : message, plan.steer ? { steer: true } : {});
+      });
     } catch (error) {
       const reason = errorText(error);
       this.deps.store.addEvent("send-failed", agentId, { source: "subagent", threadId: sub.thread_id, error: reason });
@@ -423,8 +431,11 @@ export class Subagents {
       this.deps.store.addEvent("subagent-reactivated", agentId, { threadId: sub.thread_id });
     }
     this.deps.store.updateSub(sub.thread_id, { last_run_id: result.runId, last_run_status: "running" });
+    const delivery = result.delivery === "steered" ? "steered" : result.delivery === "queued" ? "waiting" : "delivered";
+    if (delivery === "steered") this.deps.store.addEvent("subagent-steered", agentId, { threadId: sub.thread_id, into: result.runId });
+    if (delivery === "waiting") this.deps.store.addEvent("subagent-send-waiting", agentId, { threadId: sub.thread_id, runId: result.runId, steerable: plan.steer });
     this.deps.onChange(agentId);
-    return result.runId;
+    return { runId: result.runId, delivery };
   }
 
   private async deliverQueued(agentId: string, threadId: string): Promise<boolean> {

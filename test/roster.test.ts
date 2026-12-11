@@ -8,6 +8,7 @@ import { BIRD_VERSION } from "../web/src/brand/bird.ts";
 import { agentSlug } from "../web/src/agentSlug.ts";
 import { forgetUnknownFakeThreads } from "../server/main.ts";
 import { type AgentCommand, checkCreate, runGit } from "../server/roster.ts";
+import { steeredSubText } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { boot, Clock, makeApp, sentTo, startSub, type TestApp, userMessages, waitFor } from "./helpers.ts";
 
@@ -195,9 +196,10 @@ describe("new agents from the apps", () => {
     const prompt = "Set the retry timeout to 30 seconds.";
     const forwarded = await sendOriginal(fork, prompt);
     assert.equal(forwarded.status, 200);
-    assert.equal((await forwarded.json()).text, "queued in the original thread");
-    assert.deepEqual(sentTo(app, source), [before[0]!.text, before.at(-1)!.text, prompt]);
+    assert.equal((await forwarded.json()).text, "sent into the original thread's running turn");
+    assert.deepEqual(sentTo(app, source), [before[0]!.text, before.at(-1)!.text, steeredSubText(prompt)]);
     assert.equal(app.fake.runs(source).find((run) => run.runId === working.runId)?.status, "running");
+    assert.equal(app.fake.runs(source).at(-1)!.runId, working.runId, "the prompt went into the original's running turn, not behind it");
 
     await app.stop();
     app = makeApp({ fx: app.fx, fake: app.fake });

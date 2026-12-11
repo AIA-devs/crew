@@ -182,7 +182,9 @@ export class T3Reader {
 
   latestRun(threadId: string): T3Run | null {
     const row = this.query((sql) =>
-      sql("SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1").get(threadId),
+      sql(
+        "SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? AND NOT (status IN ('queued', 'cancelled') AND json_extract(payload_json, '$.steerWhenReadyRunId') IS NOT NULL) ORDER BY ordinal DESC LIMIT 1",
+      ).get(threadId),
     );
     return row ? this.toRun(row) : null;
   }
@@ -305,9 +307,11 @@ export class T3Reader {
     return row ? { runId: row.run_id === null ? null : String(row.run_id) } : null;
   }
 
-  runForMessage(threadId: string, messageId: string): { runId: string; status: string } | null {
-    const row = this.query((sql) => sql("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_extract(payload_json, '$.userMessageId') = ? LIMIT 1").get(threadId, messageId));
-    return row ? { runId: String(row.run_id), status: String(row.status) } : null;
+  runForMessage(threadId: string, messageId: string): { runId: string; status: string; steerInto: string | null } | null {
+    const row = this.query((sql) =>
+      sql("SELECT run_id, status, json_extract(payload_json, '$.steerWhenReadyRunId') AS steer_into FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_extract(payload_json, '$.userMessageId') = ? LIMIT 1").get(threadId, messageId),
+    );
+    return row ? { runId: String(row.run_id), status: String(row.status), steerInto: typeof row.steer_into === "string" ? row.steer_into : null } : null;
   }
 
   projectDefaultSelection(root: string): ModelSelection | null {

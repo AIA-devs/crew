@@ -4,7 +4,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { backgroundLine, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify } from "../server/subagents.ts";
+import { CREW_MESSAGES } from "../server/protocol.ts";
+import { backgroundLine, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify, steeredSubText } from "../server/subagents.ts";
 import { type CloseWorktree, closeWorktree } from "../server/worktrees.ts";
 import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
@@ -182,7 +183,8 @@ describe("Subagents", () => {
     assert.equal(app.subs.resolve("alpha", id).thread_id, real);
     assert.equal(app.store.sub(real)!.state, "active");
     await app.supervisor.poll();
-    assert.deepEqual(sentTo(app, real), ["и ещё"]);
+    assert.deepEqual(sentTo(app, real), [steeredSubText("и ещё")], "a send held until the thread started goes into its first turn");
+    assert.deepEqual(app.fake.runs(real).length, 1);
     assert.match(app.subs.show("alpha", id).text, /«Долгий старт»/);
     assert.equal(app.subs.mark("alpha", id, "done").thread_id, real);
   });
@@ -274,7 +276,7 @@ describe("Subagents", () => {
     app = makeApp();
     await boot(app);
     const real = (await (await app.subs.background("alpha", "Посчитай строки в server/")).started)!;
-    await app.subs.send("alpha", real, "и в test/ тоже");
+    app.fake.inject(real, "и в test/ тоже", "user");
     app.fake.reply(real, "1200 строк.");
     await app.supervisor.poll();
     assert.equal(app.store.sub(real)!.state, "active");
@@ -334,6 +336,51 @@ describe("Subagents", () => {
     assert.equal(app.store.sub(threadId)!.state, "active", "sending to a finished sub-agent reactivates it");
     app.subs.mark("alpha", threadId, "stopped");
     assert.equal(app.store.sub(threadId)!.state, "stopped");
+  });
+
+  test("a message to a busy sub-agent goes into its running turn at once, marked as sent mid-turn; to an idle one it starts a turn; to one waiting on a T3 prompt T3 holds it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const sub = await startSub(app, "alpha", { title: "Рассылка", brief: "b" });
+    const first = app.fake.activeRun(sub)!.runId;
+    assert.deepEqual(await app.subs.send("alpha", sub, "Поправка: шли по пятницам"), { threadId: sub, runId: first, delivery: "steered" });
+    assert.deepEqual(app.fake.steered.map((s) => [s.threadId, s.into]), [[sub, first]]);
+    assert.deepEqual(sentTo(app, sub), [`${CREW_MESSAGES.steeredSub}\nПоправка: шли по пятницам`]);
+    assert.equal(app.fake.runs(sub).length, 1, "nothing waits behind the running turn");
+    assert.deepEqual(app.store.events("subagent-steered").map((event) => event.detail), [{ threadId: sub, into: first }]);
+    app.fake.reply(sub, "Сделал: по пятницам.");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.deepEqual(sentTo(app, alpha).filter((text) => text.startsWith(`[Sub-agent ${sub}`)), [`[Sub-agent ${sub} «Рассылка» · turn ended · completed]\nСделал: по пятницам.`], "one turn, one report");
+    const idle = await app.subs.send("alpha", sub, "Теперь тесты");
+    assert.equal(idle.delivery, "delivered");
+    assert.equal(sentTo(app, sub).at(-1), "Теперь тесты");
+    assert.equal(app.fake.runs(sub).length, 2);
+    app.fake.requestSecret(sub, { label: "API key" });
+    const held = await app.subs.send("alpha", sub, "Ключ в 1Password");
+    assert.equal(held.delivery, "waiting");
+    assert.equal(sentTo(app, sub).at(-1), "Ключ в 1Password");
+    assert.equal(app.fake.runs(sub).at(-1)!.status, "queued", "a turn that waits on a T3 prompt takes nothing in");
+    assert.equal(app.fake.steered.length, 1);
+  });
+
+  test("T3's placeholder for a message steered while a sub-agent's turn starts is closed quietly: the sub-agent still shows running and reports its turn once", async () => {
+    app = makeApp();
+    app.fake.steerPlaceholder = true;
+    const { alpha } = await boot(app);
+    const sub = await startSub(app, "alpha", { title: "Старт", brief: "b" });
+    const first = app.fake.activeRun(sub)!.runId;
+    assert.equal((await app.subs.send("alpha", sub, "и ещё")).delivery, "steered");
+    assert.equal(app.fake.runs(sub).at(-1)!.status, "cancelled");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(app.subs.statusOf(app.store.sub(sub)!), "running");
+    assert.equal(app.store.sub(sub)!.last_run_id, first);
+    assert.deepEqual(sentTo(app, alpha).filter((text) => text.startsWith(`[Sub-agent ${sub}`)), [], "the placeholder is no turn of its own");
+    app.fake.reply(sub, "Готово.");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.deepEqual(sentTo(app, alpha).filter((text) => text.startsWith(`[Sub-agent ${sub}`)), [`[Sub-agent ${sub} «Старт» · turn ended · completed]\nГотово.`]);
   });
 
   test("a send to a sub-agent over the context limit is refused with advice to start a fresh one; --force sends it, and at the limit it goes", async () => {

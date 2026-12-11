@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 import { CREW_MESSAGES } from "../server/protocol.ts";
+import { steeredSubText } from "../server/subagents.ts";
 import { RESUME_TEXT } from "../server/supervisor.ts";
-import { T3ReadError } from "../server/t3/types.ts";
+import { type SendOptions, T3ReadError } from "../server/t3/types.ts";
 import { TEXT } from "../server/texts.ts";
 import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
@@ -308,7 +309,7 @@ describe("run handling", () => {
     assert.equal(app.fake.runs(alpha).length, runs);
   });
 
-  test("his chat message is queued as before during a call, behind a call-ended turn, behind a turn waiting on a T3 prompt, and sub-agents are never steered", async () => {
+  test("his chat message is queued as before during a call, behind a call-ended turn and behind a turn waiting on a T3 prompt", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
@@ -335,10 +336,6 @@ describe("run handling", () => {
     await app.actions.andreiText("alpha", "ну что там?");
     assert.deepEqual(app.fake.steered, [], "a turn that waits on a T3 prompt takes nothing in");
     assert.equal(app.fake.runs(alpha).at(-1)!.status, "queued");
-    const sub = await startSub(app, "alpha", { title: "Саб", brief: "b" });
-    await app.subs.send("alpha", sub, "и ещё вот это");
-    assert.equal(sentTo(app, sub).at(-1), "и ещё вот это");
-    assert.deepEqual(app.fake.steered, [], "a sub-agent's thread is never steered");
   });
 
   test("when the turn his message was steered into is cancelled or cut off, Crew sends it again", async () => {
@@ -615,19 +612,19 @@ describe("delivery order", () => {
     const original = app.fake.send.bind(app.fake);
     let inFlight = 0;
     let maxInFlight = 0;
-    app.fake.send = async (threadId: string, message: string) => {
+    app.fake.send = async (threadId: string, message: string, opts?: SendOptions) => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 5));
       try {
-        return await original(threadId, message);
+        return await original(threadId, message, opts);
       } finally {
         inFlight -= 1;
       }
     };
     await Promise.all([app.subs.send("alpha", sub, "a"), app.subs.send("alpha", sub, "b"), app.subs.send("alpha", sub, "c")]);
     assert.equal(maxInFlight, 1);
-    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"]);
+    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"].map(steeredSubText));
   });
 
   test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {
