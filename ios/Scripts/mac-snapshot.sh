@@ -1292,7 +1292,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine top
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine top last sx
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1309,13 +1309,19 @@ replies() {
     quit_app
     return 0
   fi
-  note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  sx=$((wx + ww * 2 / 3))
+  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null; then sx=$((cx + cw / 2)); fi
+  note "$(run_tool wheel "$sx" "$((wy + wh / 2))" 3000)"
   sleep 1
+  last=""
   for _ in 1 2 3 4; do
     read -r _ top _ <<< "$(labelled "Собрал Mac-версию" min)"
     [ "$top" -eq "$top" ] 2>/dev/null || break
-    [ "$top" -lt $((wy + 140)) ] || [ "$top" -gt $((wy + wh / 2)) ] || break
-    note "report top at $top, bringing it under the header: $(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" "$((wy + 180 - top))" 5)"
+    [ "$top" != "$last" ] || break
+    [ "$top" -lt $((wy + 120)) ] || [ "$top" -gt $((wy + wh / 2)) ] || break
+    last="$top"
+    note "report top at $top, bringing it under the header: $(run_tool wheel "$sx" "$((wy + wh / 2))" "$((wy + 180 - top))" 5)"
     sleep 1
   done
   shot "$tag-reply-chat-$mode"
@@ -1332,7 +1338,6 @@ replies() {
   x0=$((x + 40))
   y0=$((y + 14))
   edge=$((rx + rw))
-  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
   if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null && [ $((cx + cw)) -lt "$edge" ]; then edge=$((cx + cw)); fi
   bx=$((rx + rw * 4 / 5))
   [ "$bx" -lt $((edge - 10)) ] || bx=$((edge - 10))
