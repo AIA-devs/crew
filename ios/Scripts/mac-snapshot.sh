@@ -2136,12 +2136,44 @@ secret_alive() {
   return 1
 }
 
+hit_nil() {
+  local mode="$1" tag="$2" since log
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  touch "$out/.before-hit-nil-$tag"
+  launch "$mode-$tag-hit-nil" --args -crewHitNilAfter 4 || return 1
+  wait_connected || note "no client connected (hit-nil $tag)"
+  sleep 8
+  if [ -z "$(app_pid)" ]; then
+    verdict "secret-hit-nil-$mode" "FAIL (the app quit when its hosting views were hit-tested without a context)"
+    crash_report "hit-nil-$tag"
+    return 0
+  fi
+  log="$(app_log "$since")"
+  echo "$log" > "$out/app-log-hit-nil-$tag.txt"
+  if ! grep -q "hit-guard: on: [1-9]" <<< "$log"; then
+    verdict "secret-hit-nil-$mode" "FAIL (no hit-guard line in the app log)"
+  elif ! grep -q "hit-hook: alive after [1-9]" <<< "$log"; then
+    verdict "secret-hit-nil-$mode" "FAIL (no hit-hook line that the app survived)"
+  elif ! grep -q "hit-nil: UIKit asked " <<< "$log"; then
+    verdict "secret-hit-nil-$mode" "FAIL (no hit-nil line)"
+  else
+    verdict "secret-hit-nil-$mode" pass
+  fi
+  if grep -q "hit-nested: " <<< "$log"; then
+    note "hit-nil $tag: nested hit tests logged: $(grep -c "hit-nested: " <<< "$log")"
+  fi
+  quit_app
+}
+
 secrets() {
-  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SECRET_ROUNDS:-6}" agent="${agents[2]:-${agents[0]:-}}" i label id at x y crashed=0 rounds_run=0 saved=0 frame fx fy fw fh asker jiggling
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="${SECRET_ROUNDS:-6}" agent="${agents[2]:-${agents[0]:-}}" i label id at x y crashed=0 rounds_run=0 saved=0 frame fx fy fw fh asker jiggling since_secrets
   [ -n "$agent" ] || return 0
+  hit_nil "$mode" "$tag"
   asker="$(secret_asker "$agent" "Connect the subscription $tag $mode")"
   [ -n "$asker" ] || { verdict "secret-save-no-crash-$mode" "FAIL (no sub-agent to ask for the secrets)"; return 1; }
   look "$mode"
+  since_secrets="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
   for i in $(seq 1 "$rounds"); do
@@ -2207,6 +2239,9 @@ secrets() {
     [ "$i" -eq 1 ] && shot "$tag-secret-saved-$mode"
   done
   quit_app
+  if grep -q "hit-nested: \|hit-nil: " <<< "$(app_log "$since_secrets")"; then
+    note "secrets $mode: hit test lines in the app log: $(app_log "$since_secrets" | grep -c "hit-nested: \|hit-nil: ")"
+  fi
   if [ "$crashed" -gt 0 ]; then
     verdict "secret-save-no-crash-$mode" "FAIL (the app quit $crashed times in $rounds_run rounds)"
   elif [ "$saved" -lt "$rounds_run" ]; then
