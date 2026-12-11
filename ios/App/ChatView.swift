@@ -274,34 +274,21 @@ struct ChatView: View {
         let handlers: ChatActions = actions
         let tail: Int = ChatView.tailStart(rows.count)
         return ScrollView {
-            LazyVStack(spacing: 0) {
-                if empty {
-                    ChatIntro(agentId: agentId, agentName: agentName)
-                }
-                ForEach(rows[..<tail]) { (row: ChatRow) in
-                    rowView(row, actions: handlers)
-                        .id(row.id)
-                }
+            if TracksBottom.byGeometry {
                 VStack(spacing: 0) {
-                    ForEach(rows[tail...]) { (row: ChatRow) in
-                        rowView(row, actions: handlers)
-                            .id(row.id)
+                    LazyVStack(spacing: 0) {
+                        olderRows(rows[..<tail], empty: empty, agentName: agentName, actions: handlers)
                     }
-                    Color.clear
-                        .frame(height: 10)
-                        .onAppear {
-                            guard !TracksBottom.byGeometry else { return }
-                            atBottom = true
-                            unseen = 0
-                        }
-                        .onDisappear {
-                            guard !TracksBottom.byGeometry else { return }
-                            atBottom = false
-                        }
+                    bottomStack(rows[tail...], actions: handlers)
                 }
-                .id(ChatView.bottomId)
+                .padding(.top, 4)
+            } else {
+                LazyVStack(spacing: 0) {
+                    olderRows(rows[..<tail], empty: empty, agentName: agentName, actions: handlers)
+                    bottomStack(rows[tail...], actions: handlers)
+                }
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
         .defaultScrollAnchor(.bottom)
         .macPaneProbe(agentId, .list)
@@ -351,6 +338,38 @@ struct ChatView: View {
             .padding(.bottom, 8)
             .macTrailShift(1)
         }
+    }
+
+    @ViewBuilder
+    private func olderRows(_ rows: ArraySlice<ChatRow>, empty: Bool, agentName: String, actions: ChatActions) -> some View {
+        if empty {
+            ChatIntro(agentId: agentId, agentName: agentName)
+        }
+        ForEach(rows) { (row: ChatRow) in
+            rowView(row, actions: actions)
+                .id(row.id)
+        }
+    }
+
+    private func bottomStack(_ rows: ArraySlice<ChatRow>, actions: ChatActions) -> some View {
+        VStack(spacing: 0) {
+            ForEach(rows) { (row: ChatRow) in
+                rowView(row, actions: actions)
+                    .id(row.id)
+            }
+            Color.clear
+                .frame(height: 10)
+                .onAppear {
+                    guard !TracksBottom.byGeometry else { return }
+                    atBottom = true
+                    unseen = 0
+                }
+                .onDisappear {
+                    guard !TracksBottom.byGeometry else { return }
+                    atBottom = false
+                }
+        }
+        .id(ChatView.bottomId)
     }
 
     @ViewBuilder
