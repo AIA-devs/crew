@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: in a long chat the round ↓ button did nothing after scrolling far up, and sometimes stayed at the very bottom of the chat; now it always brings you to the newest message and is only there while you are away from the bottom. A message sent while scrolled far up also brings the chat down again. Also on the Mac.
+
 ## 0.1.0 (52) - 2026-12-11
 
 ### iPhone
