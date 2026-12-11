@@ -272,7 +272,7 @@ struct ChatView: View {
     private func messageList(rows: [ChatRow], empty: Bool, agentName: String, proxy: ScrollViewProxy) -> some View {
         let lastKey: String = ChatView.lastKey(rows)
         let handlers: ChatActions = actions
-        let tail: Int = TracksBottom.byGeometry ? ChatTail.start(count: rows.count) : rows.count
+        let tail: Int = ChatView.tailStart(rows.count)
         return ScrollView {
             LazyVStack(spacing: 0) {
                 if empty {
@@ -327,7 +327,7 @@ struct ChatView: View {
             }
         }
         .onChange(of: dividerRequest) { _, _ in
-            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+            scrollToRow(UnreadDivider.itemId, anchor: .top, rows: rows, proxy: proxy)
         }
         .onChange(of: jumpRequest) { _, request in
             if let request {
@@ -366,6 +366,10 @@ struct ChatView: View {
                 .padding(.horizontal, TimelineRowView.sideInset(item))
                 .padding(.top, TimelineRowView.gap(item, layout: layout))
         }
+    }
+
+    static func tailStart(_ count: Int) -> Int {
+        TracksBottom.byGeometry ? ChatTail.start(count: count) : count
     }
 
     static func lastKey(_ rows: [ChatRow]) -> String {
@@ -420,6 +424,17 @@ struct ChatView: View {
             }
         } else if case .message(let message) = item, message.role == .agent {
             unseen += 1
+        }
+    }
+
+    private func scrollToRow(_ id: String, anchor: UnitPoint, rows: [ChatRow], proxy: ScrollViewProxy) {
+        guard rows[ChatView.tailStart(rows.count)...].contains(where: { $0.id == id }) else {
+            proxy.scrollTo(id, anchor: anchor)
+            return
+        }
+        proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        DispatchQueue.main.async {
+            proxy.scrollTo(id, anchor: anchor)
         }
     }
 

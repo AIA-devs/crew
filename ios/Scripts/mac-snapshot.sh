@@ -1204,7 +1204,40 @@ jump() {
   else
     verdict "jump-far-click-scrolls-down-$mode" "FAIL (no button far up: $at)"
   fi
+  unread_after_switch "$mode" "$tag" "$agent" "$wx" "$wy" "$ww" "$wh"
   quit_app
+}
+
+unread_after_switch() {
+  local mode="$1" tag="$2" agent="$3" wx="$4" wy="$5" ww="$6" wh="$7" other="${agents[0]:-}" n line attach ly ay
+  if [ -z "$other" ] || [ "$other" = "$agent" ]; then
+    verdict "jump-unread-line-after-switch-$mode" "FAIL (not checkable: no other chat)"
+    return 0
+  fi
+  for _ in 1 2 3 4 5 6 7 8; do
+    run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 5000 > /dev/null
+    sleep 0.3
+  done
+  sleep 1.5
+  open_chat "$other" chat 3
+  for n in 1 2; do
+    curl -s --max-time 5 -X POST "$server/api/dev/agent-message" -H 'content-type: application/json' \
+      -d "$(jq -cn --arg agentId "$agent" --arg text "Unread after switching $n" '{agentId: $agentId, text: $text}')" > /dev/null
+    sleep 0.5
+  done
+  sleep 2
+  open_chat "$agent" chat 3
+  shot "$tag-jump-unread-after-switch-$mode"
+  line="$(run_tool frame "$(app_pid)" "Unread messages")"
+  attach="$(run_tool frame "$(app_pid)" "=Attach")"
+  note "unread line after switching back ($mode): $line, composer $attach"
+  read -r _ ly _ <<< "$line"
+  read -r _ ay _ <<< "$attach"
+  if [ "$ly" -eq "$ly" ] 2>/dev/null && [ "$ay" -eq "$ay" ] 2>/dev/null && [ "$ly" -ge "$wy" ] && [ "$ly" -lt "$ay" ]; then
+    verdict "jump-unread-line-after-switch-$mode" pass
+  else
+    verdict "jump-unread-line-after-switch-$mode" "FAIL (unread line $line, composer $attach)"
+  fi
 }
 
 labelled() {
