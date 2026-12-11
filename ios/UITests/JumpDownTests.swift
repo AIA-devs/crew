@@ -33,6 +33,32 @@ final class JumpDownTests: CrewUITestCase {
         XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after it scrolled the chat down")
     }
 
+    func testJumpDownGoesAwayAfterEveryFlingToTheBottom() throws {
+        openChat("Claude Workers")
+        let newest: XCUIElement = message("~/crew-snapshot/server.log")
+        let composer: XCUIElement = app.buttons["Attach"]
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "no newest message in the chat")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "no composer")
+        for round in 1...8 {
+            flingUp(times: round % 2 == 0 ? 2 : 1)
+            XCTAssertTrue(jumpDown.waitForExistence(timeout: 3), "no jump-down button away from the bottom in round \(round)")
+            for _ in 0..<4 {
+                let from: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                let to: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            settle()
+            if round == 1 {
+                attach("jump-flung-down")
+            }
+            XCTAssertTrue(atBottom(newest, composer: composer), "the chat is not at the bottom after flinging down in round \(round): newest \(newest.frame), composer \(composer.frame)")
+            if !jumpDown.waitForNonExistence(timeout: 3) {
+                attach("jump-stays-at-bottom")
+                XCTFail("the jump-down button stays at the bottom of the chat after flinging down in round \(round)")
+            }
+        }
+    }
+
     func testJumpDownFromFarUpInALongChat() throws {
         openChat("Claude Workers")
         jumpFromFarUp("far")
