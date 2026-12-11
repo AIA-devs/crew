@@ -184,6 +184,11 @@ show_page() {
   press "Show the agent page"
 }
 
+hide_page() {
+  seen "=Show the agent page" && return 0
+  press "Hide the agent page" && sleep 1
+}
+
 agent_name() { jq -r --arg id "$1" '.[] | select(.id == $id) | .name' "$here/snapshot-agents.json"; }
 
 ring() {
@@ -980,6 +985,7 @@ select_text() {
   look "$mode"
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
+  hide_page
   shot "$tag-select-opened-$mode"
   local info wx wy ww wh
   info="$(run_tool window "$process" | head -1)"
