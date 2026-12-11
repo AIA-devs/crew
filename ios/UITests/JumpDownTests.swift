@@ -33,8 +33,66 @@ final class JumpDownTests: CrewUITestCase {
         XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after it scrolled the chat down")
     }
 
+    func testJumpDownFromFarUpInALongChat() throws {
+        openChat("Claude Workers")
+        jumpFromFarUp("far")
+    }
+
+    func testJumpDownFromFarUpWithTheKeyboardOpen() throws {
+        openChat("Claude Workers")
+        let field: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@ AND (label == %@ OR placeholderValue == %@)", [XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue], "Message", "Message")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "no message field")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard did not open")
+        jumpFromFarUp("far-keyboard", keyboard: true)
+    }
+
+    func testJumpDownFromFarUpAfterSwitchingChats() throws {
+        openChat("Claude Workers")
+        XCTAssertTrue(message("~/crew-snapshot/server.log").waitForExistence(timeout: 10), "no newest message in the chat")
+        flingUp(times: 3)
+        back()
+        openChat("RVN")
+        XCTAssertTrue(app.buttons["Attach"].waitForExistence(timeout: 10), "the RVN chat did not open")
+        back()
+        openChat("Claude Workers")
+        jumpFromFarUp("far-switched")
+    }
+
+    private func jumpFromFarUp(_ name: String, keyboard: Bool = false) {
+        let newest: XCUIElement = message("~/crew-snapshot/server.log")
+        let composer: XCUIElement = app.buttons["Attach"]
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "no newest message in the chat")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "no composer")
+        var flings: Int = 0
+        while newest.exists && flings < 16 {
+            flingUp(times: 1)
+            flings += 1
+        }
+        settle()
+        attach("jump-\(name)-up")
+        XCTAssertFalse(newest.exists, "the newest message is still loaded after \(flings) flings up: the chat is too short to leave its last rows")
+        if keyboard {
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard closed while the chat scrolled up")
+        }
+        XCTAssertTrue(jumpDown.waitForExistence(timeout: 3), "no jump-down button far up in the chat")
+        XCTAssertTrue(jumpDown.isHittable, "the jump-down button cannot be tapped far up in the chat")
+        jumpDown.tap()
+        settle()
+        attach("jump-\(name)-tapped")
+        XCTAssertTrue(newest.exists, "the jump-down button did not scroll to the newest message from \(flings) flings up: it is not on the screen")
+        XCTAssertTrue(atBottom(newest, composer: composer), "the jump-down button did not scroll to the newest message from \(flings) flings up: newest \(newest.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after it scrolled the chat down from far up")
+    }
+
     private var jumpDown: XCUIElement {
         app.buttons.matching(NSPredicate(format: "label == %@ OR label ENDSWITH %@", "Scroll to the latest message", "new messages, scroll down")).firstMatch
+    }
+
+    private func back() {
+        let button: XCUIElement = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back to agents")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "no back button in the chat")
+        button.tap()
     }
 
     private func atBottom(_ newest: XCUIElement, composer: XCUIElement) -> Bool {
@@ -55,6 +113,15 @@ final class JumpDownTests: CrewUITestCase {
         drag(from: 0.3, to: 0.8)
         drag(from: 0.3, to: 0.8)
         settle()
+    }
+
+    private func flingUp(times: Int) {
+        for _ in 0..<times {
+            let from: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+            let to: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        Thread.sleep(forTimeInterval: 0.8)
     }
 
     private func drag(from: CGFloat, to: CGFloat) {

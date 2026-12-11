@@ -186,7 +186,7 @@ jobs:
             CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$UI_DIR/server.log" 2>&1 &
           nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
-            --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
+            --history 160 --history-agents claude-workers --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
