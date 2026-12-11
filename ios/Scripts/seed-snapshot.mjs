@@ -18,6 +18,7 @@ const historyAgents = option("--history-agents", "").split(",").map((id) => id.t
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const newAgents = args.includes("--new-agents");
 const flockOnly = args.includes("--flock");
+const flockAgents = option("--flock-agents", "").split(",").map((id) => id.trim()).filter(Boolean);
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
@@ -596,13 +597,19 @@ async function ensureThread(agentId) {
 }
 
 async function seedFlock(agents) {
-  const ids = agents.map((agent) => agent.id);
-  const pick = (id, n) => (ids.includes(id) ? id : ids[n % ids.length]);
-  const rvn = pick("rvn", 0);
-  const workers = pick("claude-workers", 1);
-  const heartbit = pick("heartbit", 2);
-  const recapp = pick("recapp", 3);
+  const ids = agents.map((agent) => agent.id).filter((id) => flockAgents.length === 0 || flockAgents.includes(id));
+  if (ids.length === 0) throw new Error("no agents for the flock");
+  const roles = ["rvn", "claude-workers", "heartbit", "recapp", "chats"];
+  const cast = {};
+  for (const role of roles) if (ids.includes(role)) cast[role] = role;
+  const spare = ids.filter((id) => !Object.values(cast).includes(id));
+  roles.forEach((role, n) => {
+    cast[role] ??= spare.shift() ?? ids[n % ids.length];
+  });
+  const { rvn, heartbit, recapp, chats } = cast;
+  const workers = cast["claude-workers"];
   const soft = (label) => (error) => log(`${label}: ${error.message}`);
+  const peer = (from, to, text) => (from === to ? null : dev("peer", { from, to, text }).catch(soft("peer")));
 
   const migration = await dev("subagent", { agentId: rvn, title: "Миграция отчётов на новый API", activity: "Прогоняю тесты после переноса эндпоинтов", status: "running" });
   await dev("helper", { threadId: migration.threadId, title: "Review the migration diff", status: "running", progress: "Running npm test -- reports" });
@@ -619,7 +626,8 @@ async function seedFlock(agents) {
   if (server.childThreadId) await dev("helper", { threadId: server.childThreadId, title: "Measure the T3 queries", status: "running", progress: "Timing 200 tree builds" });
   await dev("helper", { threadId: flock.threadId, title: "Review the layout", status: "completed", result: "Two must-fix, three minor" });
   await dev("bg-task", { threadId: flock.threadId, description: "Wait for the iOS build", command: "gh run watch --exit-status" });
-  await dev("helper", { threadId: workersThread, title: "Research T3 child threads", status: "running", progress: "Reading the T3 client bundle" });
+  const chatsThread = await ensureThread(chats);
+  await dev("helper", { threadId: chatsThread, title: "Research T3 child threads", status: "running", progress: "Reading the T3 client bundle" });
   await dev("thread-message", { threadId: migration.threadId, fromThreadId: workersThread, text: "Проверь отчёты после миграции" }).catch(soft("thread-message"));
 
   const heartbitThread = await ensureThread(heartbit);
@@ -630,10 +638,10 @@ async function seedFlock(agents) {
   const drafts = ["Draft the demo script", "Record the walkthrough", "Cut the intro", "Check the subtitles", "Export the poster", "Collect the PR links", "Write the recap", "Upload the video"];
   for (const title of drafts) await dev("helper", { threadId: recappThread, title, status: "completed", result: "Готово" });
 
-  await dev("peer", { from: rvn, to: workers, text: "Можно ли показывать дерево тредов в Crew?" }).catch(soft("peer"));
-  await dev("peer", { from: workers, to: rvn, text: "Да, делаю" }).catch(soft("peer"));
-  await dev("peer", { from: recapp, to: heartbit, text: "Пришли скриншоты пульса для демо" }).catch(soft("peer"));
-  return { rvn, workers, heartbit, recapp, migration: migration.threadId, orchestrator: orchestrator.threadId };
+  await peer(rvn, workers, "Можно ли показывать дерево тредов в Crew?");
+  await peer(workers, rvn, "Да, делаю");
+  await peer(recapp, heartbit, "Пришли скриншоты пульса для демо");
+  return { ...cast, migration: migration.threadId, orchestrator: orchestrator.threadId };
 }
 
 async function keepBusy(agents, seconds) {

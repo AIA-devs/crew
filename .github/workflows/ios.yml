@@ -214,7 +214,7 @@ jobs:
           for _ in $(seq 1 180); do
             if [ -s "$UI_DIR/seed.json" ]; then
               cat "$UI_DIR/seed.json"
-              node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
+              node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --flock-agents heartbit,recapp,chats --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
               exit 0
             fi
             if ! pgrep -f seed-snapshot.mjs > /dev/null; then break; fi
