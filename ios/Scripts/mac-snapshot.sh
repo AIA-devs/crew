@@ -1292,7 +1292,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine top
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1311,6 +1311,13 @@ replies() {
   fi
   note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
   sleep 1
+  for _ in 1 2 3 4; do
+    read -r _ top _ <<< "$(labelled "Собрал Mac-версию" min)"
+    [ "$top" -eq "$top" ] 2>/dev/null || break
+    [ "$top" -lt $((wy + 140)) ] || [ "$top" -gt $((wy + wh / 2)) ] || break
+    note "report top at $top, bringing it under the header: $(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" "$((wy + 180 - top))" 5)"
+    sleep 1
+  done
   shot "$tag-reply-chat-$mode"
   row="$(labelled "Собрал Mac-версию" max)"
   at="$(labelled "Собрал Mac-версию" min)"
