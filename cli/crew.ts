@@ -20,7 +20,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           sub-agent in the project folder, prints <id> starting «title»; its
                                           result comes back as an event, then Crew marks it done and archives it
   crew sub send [--force] <id> <text>|-   message a sub-agent: into its running turn at once, or a new turn
-                                          when it is idle (held until its thread has started); refused
+                                          when it is idle (held until its thread has started, or until a
+                                          T3 prompt its turn waits on is answered); refused
                                           when its context is over 400k tokens: start a fresh one, or
                                           --force for an answer or correction of its current work
   crew sub list                           your sub-agents: id, state, run status, last activity, title

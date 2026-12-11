@@ -8,7 +8,7 @@ import type { Store, SubRow, SubState } from "./store.ts";
 import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved } from "./protocol.ts";
 import { activityLine } from "./supervisor.ts";
 import type { StartResult as T3StartResult, T3, T3Thread } from "./t3/types.ts";
-import { isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
+import { currentRun, isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CloseWorktree } from "./worktrees.ts";
 
@@ -127,7 +127,8 @@ export const BG_DEFAULTS = { model: "claude-sonnet-5-5", effort: "low" };
 type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean };
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
-export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" };
+export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string };
+type Delivered = { runId: string; delivery: "delivered" | "steered" | "waiting" } | { held: string };
 
 export function steeredSubText(message: string): string {
   return `${CREW_MESSAGES.steeredSub}\n${message}`;
@@ -154,8 +155,8 @@ export class Subagents {
     if (sub.state !== "active") return false;
     if (this.deps.agents.inflightFor(sub.thread_id) > 0) return true;
     try {
-      const latest = this.deps.t3.latestRun(sub.thread_id);
-      return latest !== null && !isTerminal(latest.status);
+      const run = currentRun(this.deps.t3, sub.thread_id);
+      return run !== null && !isTerminal(run.status);
     } catch {
       return sub.last_run_status !== null && !isTerminal(sub.last_run_status);
     }
@@ -167,7 +168,10 @@ export class Subagents {
 
   statusOf(sub: SubRow): string {
     if (sub.state === "queued") return "starting";
-    if (this.isRunning(sub)) return "running";
+    if (this.isRunning(sub)) {
+      const held = this.deps.store.queuedFor(sub.thread_id);
+      return held > 0 ? `running, ${held === 1 ? "1 message" : `${held} messages`} held until its turn can take ${held === 1 ? "it" : "them"}` : "running";
+    }
     if (sub.linked) return "idle";
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
     return "idle, waits for a message";
@@ -351,8 +355,11 @@ export class Subagents {
       this.deps.onChange(agentId);
       return { threadId: sub.thread_id, runId: null, delivery: "queued" };
     }
-    const { runId, delivery } = await this.deliverNow(agentId, sub, message);
-    return { threadId: sub.thread_id, runId, delivery };
+    const sent = (await this.deliver(agentId, sub, message))!;
+    if (!("held" in sent)) return { threadId: sub.thread_id, ...sent };
+    this.deps.store.addEvent("subagent-send-held", agentId, { threadId: sub.thread_id, reason: sent.held, held: this.deps.store.queuedFor(sub.thread_id) });
+    this.deps.onChange(agentId);
+    return { threadId: sub.thread_id, runId: null, delivery: "held", heldFor: sent.held };
   }
 
   private refuseHuge(agentId: string, sub: SubRow): void {
@@ -411,46 +418,58 @@ export class Subagents {
     return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge or drop that work first if it is not needed, then run ${again} again to remove it.`;
   }
 
-  private async deliverNow(agentId: string, sub: SubRow, message: string): Promise<{ runId: string; delivery: "delivered" | "steered" | "waiting" }> {
-    let result: { runId: string; delivery: string };
+  private async deliver(agentId: string, sub: SubRow, message: string | null): Promise<Delivered | null> {
+    const threadId = sub.thread_id;
+    let result: { runId: string; delivery: string } | null;
     let plan: SteerPlan = { steer: false, running: false };
+    let merged = 0;
     try {
-      result = await this.deps.agents.withThread(sub.thread_id, () => {
-        plan = steerPlan(this.deps.t3, sub.thread_id);
-        return this.deps.t3.send(sub.thread_id, plan.steer && plan.running ? steeredSubText(message) : message, plan.steer ? { steer: true } : {});
+      result = await this.deps.agents.withThread(threadId, async () => {
+        const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
+        const texts = [...rows.map((row) => String(row.payload.text ?? "")), ...(message === null ? [] : [message])];
+        if (texts.length === 0) return null;
+        plan = steerPlan(this.deps.t3, threadId);
+        if (plan.unread && message === null) plan = { ...plan, blocked: "T3, which could not be read" };
+        if (plan.blocked && sub.state !== "active") plan = { steer: false, running: true };
+        if (plan.blocked) {
+          if (message !== null) this.deps.store.enqueueSub(agentId, threadId, "send", { text: message });
+          return null;
+        }
+        const text = texts.join("\n\n");
+        const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
+        this.deps.store.dequeueSub(rows.map((row) => row.id));
+        merged = rows.length;
+        return sent;
       });
     } catch (error) {
       const reason = errorText(error);
-      this.deps.store.addEvent("send-failed", agentId, { source: "subagent", threadId: sub.thread_id, error: reason });
+      this.deps.store.addEvent("send-failed", agentId, { source: "subagent", threadId, error: reason });
       this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
       throw new UserError(`T3 did not accept the message: ${reason}`, 502);
     }
+    if (result === null) return plan.blocked ? { held: plan.blocked } : null;
     this.deps.banner("t3cli", "info", null);
     if (sub.state !== "active") {
-      this.deps.store.updateSub(sub.thread_id, { state: "active" });
-      this.deps.store.addEvent("subagent-reactivated", agentId, { threadId: sub.thread_id });
+      this.deps.store.updateSub(threadId, { state: "active" });
+      this.deps.store.addEvent("subagent-reactivated", agentId, { threadId });
     }
-    this.deps.store.updateSub(sub.thread_id, { last_run_id: result.runId, last_run_status: "running" });
+    this.deps.store.updateSub(threadId, { last_run_id: result.runId, last_run_status: "running" });
     const delivery = result.delivery === "steered" ? "steered" : result.delivery === "queued" ? "waiting" : "delivered";
-    if (delivery === "steered") this.deps.store.addEvent("subagent-steered", agentId, { threadId: sub.thread_id, into: result.runId });
-    if (delivery === "waiting") this.deps.store.addEvent("subagent-send-waiting", agentId, { threadId: sub.thread_id, runId: result.runId, steerable: plan.steer });
+    if (delivery === "steered") this.deps.store.addEvent("subagent-steered", agentId, { threadId, into: result.runId });
+    if (delivery === "waiting") this.deps.store.addEvent("subagent-send-waiting", agentId, { threadId, runId: result.runId, steerable: plan.steer });
+    if (merged > 0) this.deps.store.addEvent("subagent-queue-delivered", agentId, { threadId, merged: merged + (message === null ? 0 : 1), delivery });
     this.deps.onChange(agentId);
     return { runId: result.runId, delivery };
   }
 
-  private async deliverQueued(agentId: string, threadId: string): Promise<boolean> {
-    const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
+  private async deliverQueued(agentId: string, threadId: string): Promise<Delivered | null> {
     const sub = this.deps.store.sub(threadId);
-    if (rows.length === 0) return false;
     if (!sub || sub.state === "done" || sub.state === "stopped") {
+      const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
       this.deps.store.dequeueSub(rows.map((row) => row.id));
-      return false;
+      return null;
     }
-    const text = rows.map((row) => String(row.payload.text ?? "")).join("\n\n");
-    await this.deliverNow(agentId, sub, text);
-    this.deps.store.dequeueSub(rows.map((row) => row.id));
-    this.deps.store.addEvent("subagent-queue-delivered", agentId, { threadId, merged: rows.length });
-    return true;
+    return this.deliver(agentId, sub, null);
   }
 
   pump(agentId: string): Promise<void> {
@@ -482,11 +501,13 @@ export class Subagents {
     const store = this.deps.store;
     if (store.subQueue(agentId).length === 0) return;
     const sendTargets = [...new Set(store.subQueue(agentId).filter((row) => row.kind === "send").map((row) => row.thread_id!))];
+    const held = new Set<string>();
     for (const target of sendTargets) {
       const sub = store.sub(target);
       if (sub && sub.state === "active" && this.isRunning(sub)) {
         try {
-          await this.deliverQueued(agentId, target);
+          const sent = await this.deliverQueued(agentId, target);
+          if (sent && "held" in sent) held.add(target);
         } catch {
           return;
         }
@@ -494,7 +515,7 @@ export class Subagents {
     }
     for (;;) {
       const rows = store.subQueue(agentId);
-      const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && store.sub(r.thread_id)?.state !== "queued"));
+      const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && !held.has(r.thread_id) && store.sub(r.thread_id)?.state !== "queued"));
       if (!row) return;
       if (row.kind === "start") {
         const placeholder = row.thread_id;
@@ -511,7 +532,8 @@ export class Subagents {
         continue;
       }
       try {
-        await this.deliverQueued(agentId, row.thread_id!);
+        const sent = await this.deliverQueued(agentId, row.thread_id!);
+        if (sent && "held" in sent) held.add(row.thread_id!);
       } catch (error) {
         store.addEvent("subagent-queue-failed", agentId, { rowId: row.id, kind: row.kind, error: errorText(error) });
         return;

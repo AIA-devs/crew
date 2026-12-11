@@ -47,16 +47,21 @@ final class MacZoomAnchor: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
-        guard let scene = window?.windowScene else { return }
+        guard let window, let scene = window.windowScene else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated), name: UIScene.didActivateNotification, object: scene)
         MacWindowDiag.shared.attach(self)
+        HitTestGuard.cover(window)
         #if DEBUG
         resetRootForTest()
+        HitTestHooks.arm(window)
         #endif
     }
 
     @objc private func sceneActivated() {
         apply("activated")
+        if let window {
+            HitTestGuard.cover(window)
+        }
     }
 
     private var baked: UIEdgeInsets? = nil

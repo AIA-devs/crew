@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, question, select, jump, reply, attach, sends, composer, page, switches, call, keys, files, folders, voice, sheets, agents, flock); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, secrets, question, select, jump, reply, attach, sends, composer, page, switches, call, keys, files, folders, voice, sheets, agents, flock); empty runs all
         type: string
         default: ""
       snapshot_runner:
@@ -94,7 +94,7 @@ jobs:
   mac-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}
     runs-on: ${{ inputs.snapshot_runner || 'xcode-27' }}
-    timeout-minutes: 50
+    timeout-minutes: 60
     env:
       CREW_PORT: "4831"
       SNAPSHOT_DIR: mac-snapshot
