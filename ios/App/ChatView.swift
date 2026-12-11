@@ -487,22 +487,41 @@ struct TracksBottom: ViewModifier {
 
     @Binding var atBottom: Bool
     @Binding var unseen: Int
+    @State private var latest: BottomLatch = BottomLatch()
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
                 .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
-                    geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
-                } action: { _, bottom in
-                    atBottom = bottom
-                    if bottom {
-                        unseen = 0
+                    let bottom: Bool = geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
+                    if latest.bottom != bottom {
+                        latest.bottom = bottom
+                        DispatchQueue.main.async {
+                            apply()
+                        }
                     }
+                    return bottom
+                } action: { _, _ in
+                    apply()
                 }
         } else {
             content
         }
     }
+
+    private func apply() {
+        let bottom: Bool = latest.bottom
+        if atBottom != bottom {
+            atBottom = bottom
+        }
+        if bottom && unseen != 0 {
+            unseen = 0
+        }
+    }
+}
+
+final class BottomLatch {
+    var bottom: Bool = true
 }
 
 struct ChatTopBar: View {
