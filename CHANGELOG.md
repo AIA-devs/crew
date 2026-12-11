@@ -26,6 +26,7 @@ How to keep it:
 
 ### Server and agents
 
+- When Claude's usage limit runs out, the agents and their sub-agents pause instead of failing: one short notice and a banner say until when, nothing else is sent to them meanwhile, and right after the reset Crew tells each stopped one to continue where it left off and says so.
 - Calls log where the time of every spoken answer goes: when the agent's text came, how fast ElevenLabs answered each sentence, how sending kept up with playback, the network backlog and the server load; `crew diag --call <id>` shows it as `call-say` lines.
 - Fixed: in `crew diag`, an agent's answer that waited while Andrei kept talking and was then dropped showed as `silent`, as if the agent had said nothing; it now shows as `dropped`.
 - Fixed: in a call, when Andrei added words while the agent was answering, the agent said the cut-off start of its answer and then the whole answer again from the beginning; now the cut-off start is not said.

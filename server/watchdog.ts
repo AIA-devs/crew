@@ -25,6 +25,7 @@ export type WatchdogDeps = {
   supervisor: Supervisor;
   clock: () => Date;
   banner(key: string, level: "info" | "error", text: string | null): void;
+  limits?: { held(threadId: string): boolean };
 };
 
 function ago(ms: number): string {
@@ -117,6 +118,7 @@ export class Watchdog {
   async checkSub(sub: SubRow): Promise<Finding[]> {
     const t3 = this.deps.t3;
     const now = this.deps.clock().getTime();
+    if (this.deps.limits?.held(sub.thread_id)) return [];
     const latest = t3.latestRun(sub.thread_id);
     if (!latest) return [];
     const findings: Finding[] = [];

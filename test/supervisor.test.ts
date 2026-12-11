@@ -6,6 +6,7 @@ import { type AgentView, RESUME_TEXT, sortViews } from "../server/supervisor.ts"
 import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
+import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts";
 import { boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
@@ -798,5 +799,172 @@ describe("delivery ticks from the run poll", () => {
     await app.supervisor.poll();
     assert.equal(typed().body.text, "в T3, пока Crew держит сообщение");
     assert.deepEqual(view(), [second.id, second.id], "a held message of his is older, so the watermark stays");
+  });
+});
+
+describe("Claude's usage limit", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const RESET = "2026-12-01T13:00:00.000Z";
+  const PAUSED = "Claude’s usage limit is reached: paused until 13:00, then Crew continues.";
+  const BANNER = "Claude’s usage limit: agents paused until 13:00, then they continue.";
+  const RESUMED = "Claude’s usage limit has reset: Crew continued the paused work.";
+  const limitNotices = (agentId: string) => notices(app, agentId).filter((t) => /limit|failed/.test(t));
+
+  test("a super agent stopped by the limit pauses: one notice and a banner instead of a failure, automatic messages wait, its context stays, and after the reset Crew continues it once", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), []);
+    assert.deepEqual(limitNotices("alpha"), [PAUSED]);
+    assert.equal(app.hub.bannerFrame().text, BANNER);
+    const before = sentTo(app, alpha).length;
+    app.fake.reply(thread, "Рассылка готова.");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).length, before, "a sub-agent's report waits for the reset instead of hitting the limit again");
+    await app.actions.andreiText("alpha", "Ну что там?");
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nНу что там?", "his own message still goes out: the limit may be gone");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(limitNotices("alpha"), [PAUSED, "Claude’s usage limit is still reached: the agent answers after 13:00."]);
+    await app.agents.checkTriggers("alpha");
+    assert.equal(app.store.agent("alpha")!.current_thread_id, alpha, "two turns stopped by the limit do not drop the context");
+    assert.equal(app.store.agent("alpha")!.stale, 0);
+    app.clock.set("2026-12-01T13:00:30.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, before + 1, "nothing before the reset");
+    app.clock.set("2026-12-01T13:01:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), LIMIT_RESUME_AGENT_TEXT);
+    assert.equal(app.store.send(app.fake.latestRun(alpha)!.runId)?.source, "resume");
+    assert.equal(app.hub.bannerFrame().text, "");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).filter((t) => t === LIMIT_RESUME_AGENT_TEXT).length, 1, "continued once");
+    assert.equal(limitNotices("alpha").length, 2, "no word that it continued before a turn has gone through");
+    app.fake.reply(alpha, "Продолжаю отчёт.");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.deepEqual(texts(app, "alpha"), ["Продолжаю отчёт."]);
+    assert.deepEqual(limitNotices("alpha").at(-1), RESUMED);
+    assert.deepEqual(app.limits.list(), []);
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nРассылка готова.`, "the held report follows");
+  });
+
+  test("in a call the limit is said aloud; a message that goes through ends the pause of that thread", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("Что сейчас происходит?"), "audio/wav");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Лимит Claude закончился, продолжу после 13:00." });
+    assert.equal(app.limits.list().length, 1);
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nа сейчас?"), "audio/wav");
+    app.fake.reply(alpha, "Сейчас всё работает.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Сейчас всё работает." });
+    assert.deepEqual(app.limits.list(), []);
+    assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("a sub-agent stopped by the limit is not reported as failed: its super agent gets one note, the watchdog stays quiet, a background job stays open, and Crew continues each after the reset", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const job = await app.subs.background("alpha", "Прогони e2e и скажи итог.");
+    const bg = (await job.started)!;
+    app.fake.hitLimit(thread, RESET);
+    app.fake.hitLimit(bg, RESET);
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    const notes = sentTo(app, alpha).join("\n\n");
+    assert.match(notes, new RegExp(`\\[Sub-agent ${thread} «Сделать рассылку» · paused: Claude usage limit\\]\nIts turn stopped on Claude's usage limit, which resets Tue 2026-12-01 13:00\\. Crew continues it by itself after the reset; nothing to do\\.`));
+    assert.match(notes, new RegExp(`\\[Sub-agent ${bg} «[^»]+» · paused: Claude usage limit\\]`));
+    assert.doesNotMatch(notes, /turn ended · failed/);
+    assert.equal(app.store.sub(bg)!.state, "active");
+    assert.equal(app.fake.thread(bg)!.archivedAt, null, "a background job the limit stopped is not closed");
+    assert.deepEqual(limitNotices("alpha"), [PAUSED], "one notice for both");
+    const sent = sentTo(app, alpha).length;
+    app.clock.set("2026-12-01T12:30:00.000Z");
+    const findings = await app.watchdog.pass();
+    assert.deepEqual(findings.filter((f) => f.threadId === thread || f.threadId === bg), []);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, sent);
+    assert.deepEqual(sentTo(app, thread).filter((t) => t === LIMIT_RESUME_TEXT), []);
+    app.clock.set("2026-12-01T13:01:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, thread).at(-1), LIMIT_RESUME_TEXT);
+    assert.equal(sentTo(app, bg).at(-1), LIMIT_RESUME_TEXT);
+    app.fake.reply(bg, "e2e зелёные.");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(bg)!.state, "done", "its turn after the reset ends the job as usual");
+    assert.deepEqual(app.limits.list().map((p) => p.threadId), [thread]);
+    assert.deepEqual(limitNotices("alpha"), [PAUSED, RESUMED]);
+    app.fake.reply(thread, "Рассылка готова.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.limits.list(), []);
+    assert.deepEqual(limitNotices("alpha"), [PAUSED, RESUMED], "one notice for both when they go on");
+  });
+
+  test("a pause survives a restart, and a resume that hits the limit again waits longer instead of looping", async () => {
+    const clock = new Clock();
+    const fake = new FakeT3({ now: clock.now });
+    const fx = fixture();
+    const first = makeApp({ fx, clock, fake });
+    const { alpha } = await boot(first);
+    await first.actions.andreiText("alpha", "Сделай отчёт");
+    fake.hitLimit(alpha, RESET);
+    await first.supervisor.poll();
+    await first.stop();
+    app = makeApp({ fx, clock, fake });
+    assert.equal(app.hub.bannerFrame().text, BANNER);
+    clock.set("2026-12-01T13:01:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), LIMIT_RESUME_AGENT_TEXT);
+    fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.equal(app.limits.get(alpha)!.tries, 1);
+    assert.equal(app.limits.get(alpha)!.resumeAt, "2026-12-01T13:06:00.000Z", "a reset already past waits five minutes, then longer");
+    assert.deepEqual(limitNotices("alpha"), [PAUSED], "a resume that stops again adds no notice; the banner shows the new time");
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit: agents paused until 13:06, then they continue.");
+    clock.set("2026-12-01T13:05:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).filter((t) => t === LIMIT_RESUME_AGENT_TEXT).length, 1);
+    clock.set("2026-12-01T13:06:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).filter((t) => t === LIMIT_RESUME_AGENT_TEXT).length, 2);
+    fake.reply(alpha, "Готово.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Готово."]);
+    assert.deepEqual(app.limits.list(), []);
+    assert.deepEqual(limitNotices("alpha"), [PAUSED, RESUMED]);
+  });
+
+  test("the resume waits for a call to end, and his words in the call steer into the resumed turn", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    const call = app.stub.start("alpha");
+    app.clock.set("2026-12-01T13:01:00.000Z");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).includes(LIMIT_RESUME_AGENT_TEXT), false, "not during a call");
+    app.stub.calls.get(call.id)!.status = "ended";
+    app.stub.calls.delete(call.id);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), LIMIT_RESUME_AGENT_TEXT);
+    const steered = app.fake.steered.length;
+    await app.actions.andreiText("alpha", "Как успехи?");
+    assert.equal(app.fake.steered.length, steered + 1, "his message reaches the resumed turn at once");
   });
 });

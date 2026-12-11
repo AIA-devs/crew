@@ -24,6 +24,8 @@ export type LaunchedThread = T3Thread & { launcherThreadId: string };
 
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
+export type T3Limit = { resetAt: string | null; message: string };
+
 export type T3TurnItem = { type: string; status: string; at: string; toolName: string | null; command: string | null; path: string | null };
 
 export type PromptType = "secret_request" | "approval_request" | "user_input_request" | "link_request";
@@ -113,6 +115,7 @@ export interface T3 {
   projectRootForThread?(threadId: string): string | null;
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
+  usageLimit(runId: string): T3Limit | null;
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
   runActivity(runId: string): { at: string; text: string } | null;
   latestTurnItem(runId: string): T3TurnItem | null;

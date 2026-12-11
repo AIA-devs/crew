@@ -6,11 +6,12 @@ import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
+import { isLimitText, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
 import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
-import type { T3, T3Message, T3Run } from "./t3/types.ts";
+import type { T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
 import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
@@ -95,6 +96,7 @@ export type SupervisorDeps = {
   settler?: { kick(): Promise<void> };
   prompts?: Prompts;
   pullRequests?: { list(): OwnedPullRequest[] };
+  limits?: Limits;
 };
 
 function yieldToIo(): Promise<void> {
@@ -329,7 +331,7 @@ export class Supervisor {
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of replies.entries()) {
       const from = spoken.get(message.id) ?? 0;
-      if (from === WHOLE || isSilent(message.text)) continue;
+      if (from === WHOLE || isSilent(message.text) || (!message.streaming && isLimitText(message.text))) continue;
       if (steered && !message.streaming && unfinished(message.text)) {
         const fate = this.fragmentFate(latest.runId, message, from, replies[index + 1]);
         if (fate === "wait") {
@@ -452,6 +454,11 @@ export class Supervisor {
         } catch (error) {
           note(error, sub.agent_id, sub.thread_id);
         }
+      }
+      try {
+        await this.resumeLimited();
+      } catch (error) {
+        note(error, null, null);
       }
       if (this.deps.prompts) {
         try {
@@ -713,6 +720,13 @@ export class Supervisor {
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
     const steered = this.deps.agents.takeSteered(run.runId);
+    const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
+    if (hit) {
+      if (source !== "keepalive" && source !== "checkpoint" && source !== "prepare") this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
+      await this.pauseAgent(agentId, threadId, run, source, callId, hit);
+      return;
+    }
+    this.limitPassed(threadId, run);
     if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
@@ -775,6 +789,100 @@ export class Supervisor {
     for (const item of again) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: true, resentFrom: run.runId } });
   }
 
+  private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, callId: string | null, hit: T3Limit): Promise<void> {
+    const limits = this.deps.limits!;
+    this.spokenEarly.delete(run.runId);
+    this.fragments.delete(run.runId);
+    this.deps.store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, limit: true });
+    const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive" });
+    const when = limits.label(limits.shownAt(pause));
+    if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.limitLater(when));
+    if (source === "andrei-call" && callId) await this.reply(callId, limitCallText(when), run);
+  }
+
+  private limitPassed(threadId: string, run: T3Run): void {
+    const limits = this.deps.limits;
+    if (!limits) return;
+    const pause = limits.get(threadId);
+    if (pause && run.ordinal > pause.ordinal && run.requestedAt >= pause.failedAt) limits.clear(threadId, `run ${run.status}`, true);
+  }
+
+  private laterRuns(pause: LimitPause): T3Run[] {
+    return this.deps.t3.runs(pause.threadId, pause.ordinal).filter((run) => run.status !== "queued" && run.requestedAt >= pause.failedAt && !this.isCompact(run));
+  }
+
+  private pauseOver(pause: LimitPause): string | null {
+    const store = this.deps.store;
+    const gone = threadGone(this.deps.t3.thread(pause.threadId));
+    if (gone) return gone;
+    if (!this.deps.agents.has(pause.agentId)) return "agent removed";
+    if (pause.kind === "agent" && store.agent(pause.agentId)?.current_thread_id !== pause.threadId) return "context changed";
+    if (pause.kind === "agent" && store.agent(pause.agentId)?.stale !== 0) return "context dropped";
+    if (pause.kind === "sub" && store.sub(pause.threadId)?.state !== "active") return "sub-agent not active";
+    const last = this.laterRuns(pause).at(-1);
+    if (last && isTerminal(last.status) && store.isProcessed(last.runId) && !limitHit(this.deps.t3, last)) return `run ${last.status}`;
+    return null;
+  }
+
+  async resumeLimited(): Promise<void> {
+    const limits = this.deps.limits;
+    if (!limits) return;
+    const now = this.deps.clock().getTime();
+    for (const pause of limits.list()) {
+      const over = this.pauseOver(pause);
+      if (over) {
+        limits.clear(pause.threadId, over, over.startsWith("run "));
+        if (pause.kind === "agent" && this.deps.agents.has(pause.agentId)) void this.deps.agents.kick(pause.agentId).catch(() => {});
+        continue;
+      }
+      if (pause.resumedAt !== null && now - Date.parse(pause.resumedAt) > RESUME_STUCK_MS && this.laterRuns(pause).length === 0) limits.retryLater(pause.threadId);
+    }
+    for (const pause of limits.due()) {
+      await this.resumePause(pause);
+      await yieldToIo();
+    }
+  }
+
+  private async resumePause(pause: LimitPause): Promise<boolean> {
+    const limits = this.deps.limits!;
+    const store = this.deps.store;
+    const t3 = this.deps.t3;
+    if (this.laterRuns(pause).length > 0) return false;
+    if (pause.kind === "agent" && this.deps.calls().activeCall(pause.agentId)) return false;
+    limits.markResumed(pause.threadId);
+    if (pause.quiet) {
+      limits.clear(pause.threadId, "reset passed");
+      store.addEvent("limit-resumed", pause.agentId, { threadId: pause.threadId, kind: pause.kind, quiet: true });
+      if (this.deps.agents.has(pause.agentId)) void this.deps.agents.kick(pause.agentId).catch(() => {});
+      return false;
+    }
+    try {
+      const reached = t3.messages(pause.threadId, { afterCreatedAt: pause.failedAt }).find((m) => m.role === "user" && m.text.includes(LIMIT_RESUME_TEXT.slice(LIMIT_RESUME_TEXT.indexOf("Claude"))));
+      if (reached) {
+        store.addEvent("limit-resume-adopted", pause.agentId, { threadId: pause.threadId, runId: pause.runId, newRunId: reached.runId });
+        return true;
+      }
+      let newRunId: string | null;
+      if (pause.kind === "agent") {
+        const result = await this.deps.agents.resumeAfterLimit(pause.agentId, pause.threadId, LIMIT_RESUME_AGENT_TEXT);
+        if (!result.ok) throw new Error(result.error);
+        newRunId = result.runId;
+      } else {
+        const sent = await this.deps.agents.withThread(pause.threadId, () => t3.send(pause.threadId, LIMIT_RESUME_TEXT));
+        store.updateSub(pause.threadId, { last_run_id: sent.runId, last_run_status: "running" });
+        newRunId = sent.runId;
+      }
+      store.addEvent("limit-resumed", pause.agentId, { threadId: pause.threadId, kind: pause.kind, runId: pause.runId, newRunId, tries: pause.tries });
+      this.pushAgent(pause.agentId);
+      return true;
+    } catch (error) {
+      limits.retryLater(pause.threadId);
+      if (isReadError(error)) throw error;
+      store.addEvent("limit-resume-failed", pause.agentId, { threadId: pause.threadId, kind: pause.kind, error: errorText(error) });
+      return false;
+    }
+  }
+
   private says(callId: string, text: string, key: string | null = null): void {
     try {
       this.deps.calls().agentSays?.(callId, text, key);
@@ -819,6 +927,12 @@ export class Supervisor {
     const store = this.deps.store;
     const sub = store.sub(threadId);
     if (!sub || sub.state !== "active") return;
+    const hit = this.deps.limits && !sub.linked ? limitHit(this.deps.t3, run) : null;
+    if (hit) {
+      await this.pauseSub(sub, run, hit);
+      return;
+    }
+    this.limitPassed(threadId, run);
     const watch = readWatch(sub);
     if (run.status === "completed" || run.status === "failed") {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
@@ -843,6 +957,18 @@ export class Supervisor {
     }
     store.updateSub(threadId, { last_handled_run_id: run.runId, last_run_status: run.status });
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId, runId: run.runId, status: run.status });
+  }
+
+  private async pauseSub(sub: SubRow, run: T3Run, hit: T3Limit): Promise<void> {
+    const limits = this.deps.limits!;
+    const store = this.deps.store;
+    store.updateSub(sub.thread_id, { last_handled_run_id: run.runId, last_run_status: run.status });
+    store.addEvent("subagent-run-ended", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: run.status, limit: true });
+    const { pause, first } = limits.pause({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "sub", run, hit });
+    if (!first) return;
+    const at = this.deps.agents.stamp(new Date(limits.shownAt(pause)));
+    const text = [`[${subHeader(sub)} · paused: Claude usage limit]`, `Its turn stopped on Claude's usage limit, which resets ${at}. Crew continues it by itself after the reset; nothing to do.`].join("\n");
+    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId, limit: true }, summary: `${kindOf(sub)} ${sub.thread_id} «${sub.title}» paused by Claude's usage limit until ${at}` });
   }
 
   async handleInterruptedSub(sub: SubRow, run: T3Run): Promise<boolean> {

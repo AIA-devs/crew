@@ -98,15 +98,20 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.deepEqual(t3.settles, []);
   });
 
-  test("a usage-limit failure that T3 resumes by itself stays; other failures and cancels are settled", async () => {
+  test("a usage-limit failure that T3 or Crew resumes stays; other failures and cancels are settled", async () => {
+    const paused = new Set<string>();
+    settler = new Settler({ store, t3, clock: clock.now, limited: (threadId) => paused.has(threadId) });
     const limited = sub("Limited");
+    const crewPaused = sub("Paused by Crew");
     const failed = sub("Failed");
     const cancelled = sub("Cancelled");
-    for (const id of [limited, failed, cancelled]) await t3.send(id, "x");
+    for (const id of [limited, crewPaused, failed, cancelled]) await t3.send(id, "x");
     t3.reply(limited, null, "failed");
+    t3.hitLimit(crewPaused, "2026-12-01T13:00:00.000Z");
     t3.reply(failed, null, "failed");
     t3.reply(cancelled, null, "cancelled");
     t3.threads.get(limited)!.limitAutoResume = true;
+    paused.add(crewPaused);
     await settler.kick();
     assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([failed, cancelled]));
   });
