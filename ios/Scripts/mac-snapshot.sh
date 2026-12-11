@@ -402,8 +402,14 @@ file_link() {
   [[ "$result" == clicked* ]]
 }
 
+chat_x() {
+  local wx="$1" ww="$2" cx cw
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null; then echo $((cx + cw / 2)); else echo $((wx + ww * 2 / 3)); fi
+}
+
 reveal_link() {
-  local label="$1" info wx wy ww wh center y _
+  local label="$1" info wx wy ww wh center y sx _
   for _ in 1 2 3 4 5 6 7 8; do
     info="$(run_tool window "$process" | head -1)"
     read -r _ wx ww <<< "$info"
@@ -415,10 +421,11 @@ reveal_link() {
     center="$(run_tool center "$(app_pid)" "$label")" || break
     y="${center#* }"
     [ "$y" -eq "$y" ] 2>/dev/null || break
+    sx="$(chat_x "$wx" "$ww")"
     if [ "$y" -lt $((wy + 100)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 250 > /dev/null
+      run_tool wheel "$sx" "$((wy + wh / 2))" 250 > /dev/null
     elif [ "$y" -gt $((wy + wh - 120)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -250 > /dev/null
+      run_tool wheel "$sx" "$((wy + wh / 2))" -250 > /dev/null
     else
       break
     fi
@@ -1310,8 +1317,7 @@ replies() {
     return 0
   fi
   read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
-  sx=$((wx + ww * 2 / 3))
-  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null; then sx=$((cx + cw / 2)); fi
+  sx="$(chat_x "$wx" "$ww")"
   note "$(run_tool wheel "$sx" "$((wy + wh / 2))" 3000)"
   sleep 1
   last=""
