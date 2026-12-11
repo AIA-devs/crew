@@ -9,13 +9,13 @@ import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
 import type { Peers } from "./peers.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
-import type { StartResult, Subagents } from "./subagents.ts";
+import { type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
 import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { CrewTree } from "./tree.ts";
 import type { FakeT3 } from "./t3/fake.ts";
-import { type T3, threadGone } from "./t3/types.ts";
+import { steerPlan, type T3, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
 import { parseWhen } from "./when.ts";
 
@@ -212,9 +212,12 @@ export class Api {
           return { text: sent.queued ? "queued for the original Crew agent" : "sent to the original Crew agent", runId: sent.runId };
         }
         if (threadGone(deps.t3.thread(sourceThreadId))) throw new UserError("The original T3 Code thread is unavailable or archived.", 409);
-        const sent = await deps.agents.withThread(sourceThreadId, () => deps.t3.send(sourceThreadId, text));
+        const sent = await deps.agents.withThread(sourceThreadId, () => {
+          const plan = steerPlan(deps.t3, sourceThreadId);
+          return deps.t3.send(sourceThreadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
+        });
         deps.store.addEvent("voice-chat-prompt-sent", agentId, { sourceThreadId, runId: sent.runId, delivery: sent.delivery });
-        return { text: sent.delivery === "queued" ? "queued in the original thread" : "sent to the original thread", runId: sent.runId };
+        return { text: sent.delivery === "queued" ? "queued in the original thread" : sent.delivery === "steered" ? "sent into the original thread's running turn" : "sent to the original thread", runId: sent.runId };
       },
       ask: (agentId, body) => {
         const message = deps.actions.ask(agentId, body as Partial<QuestionInput>);
@@ -323,7 +326,15 @@ export class Api {
       },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text), body.force === true);
-        return { text: sent.delivery === "queued" ? `queued for ${sent.threadId} (it starts shortly)` : `delivered to ${sent.threadId}`, ...sent };
+        const text =
+          sent.delivery === "queued"
+            ? `queued for ${sent.threadId} (it starts shortly)`
+            : sent.delivery === "steered"
+              ? `delivered to ${sent.threadId} into its running turn`
+              : sent.delivery === "waiting"
+                ? `delivered to ${sent.threadId}; T3 holds it until the current turn ends`
+                : `delivered to ${sent.threadId}`;
+        return { text, ...sent };
       },
       "sub/list": (agentId) => {
         const rows = deps.subs.listed(agentId);

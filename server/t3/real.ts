@@ -309,22 +309,37 @@ export class RealT3 implements T3 {
     return null;
   }
 
+  private async placement(threadId: string, messageId: string, steer: boolean, waitMs: number): Promise<SendOutcome | null> {
+    for (let waited = 0; waited <= waitMs; waited += SEND_POLL_MS) {
+      try {
+        const own = this.reader.runForMessage(threadId, messageId);
+        if (own?.steerInto) return { runId: own.steerInto, delivery: "steered" };
+        if (own) return { runId: own.runId, delivery: own.status === "queued" ? "queued" : "started" };
+        const joined = steer ? this.reader.messageRun(threadId, messageId) : null;
+        if (joined?.runId) return { runId: joined.runId, delivery: "steered" };
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, SEND_POLL_MS));
+    }
+    return null;
+  }
+
   async send(threadId: string, message: string, opts: SendOptions = {}): Promise<SendOutcome> {
-    const delivered = (run: { runId: string; status: string }) => ({ runId: run.runId, delivery: run.status === "queued" ? "queued" : "started" });
     const images = opts.images ?? [];
+    const steer = opts.steer === true;
     if (!this.organizer.failedWithin(CHANNEL_COOLDOWN_MS)) {
       const messageId = `crew:${randomUUID()}`;
       const { uploads, error: readError } = uploadImages(images);
+      const modelSelection = steer ? undefined : opts.modelSelection;
       try {
-        const outcome = await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "queue_after_active" }, ...(opts.modelSelection ? { modelSelection: opts.modelSelection } : {}), ...(uploads.length > 0 ? { images: uploads } : {}) });
-        const run = await this.runStatusFor(threadId, messageId);
+        const outcome = await this.organizer.sendMessage({ threadId, messageId, text: message, mode: steer ? { type: "steer" } : { type: "queue_after_active" }, ...(modelSelection ? { modelSelection } : {}), ...(uploads.length > 0 ? { images: uploads } : {}) });
+        const placed = await this.placement(threadId, messageId, steer, SEND_WAIT_MS);
         const attachError = [readError, outcome.attachError].filter(Boolean).join("; ");
-        if (run) return images.length > 0 ? { ...delivered(run), attached: outcome.attached, ...(attachError ? { attachError } : {}) } : delivered(run);
+        if (placed) return images.length > 0 ? { ...placed, attached: outcome.attached, ...(attachError ? { attachError } : {}) } : placed;
         throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
       } catch (error) {
         if (!(error instanceof T3NotSentError) && !(error instanceof T3RefusedError)) {
-          const run = await this.runStatusFor(threadId, messageId, SENT_CHECK_MS);
-          if (run) return delivered(run);
+          const placed = await this.placement(threadId, messageId, steer, SENT_CHECK_MS);
+          if (placed) return placed;
           throw error;
         }
       }

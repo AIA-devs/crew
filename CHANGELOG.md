@@ -27,6 +27,7 @@ How to keep it:
 ### Server and agents
 
 - The server sends the apps the Flock tree while it is open, from Crew and the T3 database, refreshed every 3 seconds.
+- Fixed: a super agent's message to a sub-agent that was working waited in T3's queue until the sub-agent's turn ended (minutes, sometimes over an hour); now it reaches the running turn at once, and the sub-agent acts on it in that turn.
 
 ## 0.1.0 (52) - 2026-12-11
 
