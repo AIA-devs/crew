@@ -921,7 +921,7 @@ folders() {
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
   note "folders $tag $mode: link $link"
-  if file_link "$link"; then
+  if reveal_link "$link"; then
     sleep 3
     shot "$tag-folder-$mode"
   fi
