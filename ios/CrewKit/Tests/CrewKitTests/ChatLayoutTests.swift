@@ -178,6 +178,24 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(moves, [48, 72, 96, 120, 144, 168, 192])
     }
 
+    func testChatPagesSplitTheRowsBeforeTheTailIntoStacksOfTwentyFourThatStayPut() {
+        XCTAssertEqual(ChatTail.pages(before: 0), [])
+        XCTAssertEqual(ChatTail.pages(before: 24), [0..<24])
+        XCTAssertEqual(ChatTail.pages(before: 144), [0..<24, 24..<48, 48..<72, 72..<96, 96..<120, 120..<144])
+        XCTAssertEqual(ChatTail.pages(before: 10), [0..<10])
+        for count in 1...200 {
+            let tail: Int = ChatTail.start(count: count)
+            let pages: [Range<Int>] = ChatTail.pages(before: tail)
+            XCTAssertEqual(pages.reduce(0) { $0 + $1.count }, tail)
+            XCTAssertTrue(pages.allSatisfy { $0.count == ChatTail.rows })
+            XCTAssertEqual(pages.first?.lowerBound ?? 0, 0)
+            XCTAssertEqual(pages.last?.upperBound ?? 0, tail)
+            for index in 0..<tail {
+                XCTAssertTrue(pages.contains { $0.lowerBound == ChatTail.pageStart(index) && $0.contains(index) })
+            }
+        }
+    }
+
     func testWideChatsCapBubblesAtHalfTheirWidth() {
         XCTAssertEqual(BubbleWidth.cap(chatWidth: 1600, gutter: 16, sideInset: 64), 800)
         XCTAssertEqual(BubbleWidth.cap(chatWidth: 910, gutter: 16, sideInset: 64), 455)

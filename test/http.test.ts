@@ -449,6 +449,42 @@ describe("HTTP server", () => {
     const absent = await get(realPort, "/api/dev/state", { method: "POST" });
     assert.equal(absent.status, 404);
   });
+
+  test("Flock dev endpoints: delegated task with a nested sub-agent, background shell, outside thread, thread and peer messages, all in the tree", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const call = async (command: string, body: object = {}) => {
+      const res = await get(port, `/api/dev/${command}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return { status: res.status, body: JSON.parse(res.text) };
+    };
+    const dev = async (command: string, body: object = {}) => (await call(command, body)).body;
+    const delegate = await dev("helper", { agentId: "alpha", title: "Делегат", origin: "app_owned" });
+    assert.match(delegate.childThreadId, /^thread:delegated-task:/);
+    const nested = await dev("helper", { parentThreadId: delegate.childThreadId, title: "Вложенный", progress: "Читаю код" });
+    const task = await dev("bg-task", { agentId: "alpha", description: "Прогон тестов", command: "npm test" });
+    const outside = await dev("thread", { agentId: "beta", title: "Оркестратор", running: true });
+    assert.equal(outside.link, app.fake.link(outside.threadId));
+    await dev("thread-message", { threadId: alpha, fromThreadId: outside.threadId, text: "Как дела?" });
+    assert.equal((await dev("peer", { from: "alpha", to: "beta", text: "Привет" })).ok, true);
+    type Node = { id: string; parent: string; kind: string; status: string; title: string; activity: string | null };
+    let tree = (await dev("tree")).tree as { nodes: Node[]; links: { kind: string; from: string; to: string; count: number }[] };
+    const byId = (id: string) => tree.nodes.find((n) => n.id === id);
+    assert.deepEqual(byId(delegate.childThreadId)?.parent, "agent:alpha");
+    assert.equal(byId(delegate.childThreadId)?.kind, "delegate");
+    assert.deepEqual([byId(nested.childThreadId)?.parent, byId(nested.childThreadId)?.kind, byId(nested.childThreadId)?.activity], [delegate.childThreadId, "helper", "Читаю код"]);
+    assert.deepEqual([byId(`task:${alpha}:${task.taskId}`)?.title, byId(`task:${alpha}:${task.taskId}`)?.activity], ["Прогон тестов", "npm test"]);
+    assert.deepEqual([byId(outside.threadId)?.parent, byId(outside.threadId)?.kind, byId(outside.threadId)?.status, byId(outside.threadId)?.title], ["agent:beta", "outside", "running", "Оркестратор"]);
+    assert.deepEqual(tree.links.map((l) => [l.kind, l.from, l.to, l.count]), [["peer", "agent:alpha", "agent:beta", 1], ["thread", outside.threadId, "agent:alpha", 1]]);
+    await dev("helper-status", { id: nested.id, status: "completed", result: "**Всё** готово\nподробности" });
+    await dev("bg-task-end", { threadId: alpha, taskId: task.taskId });
+    tree = JSON.parse((await get(port, "/api/dev/tree")).text).tree;
+    assert.deepEqual([byId(nested.childThreadId)?.status, byId(nested.childThreadId)?.activity], ["done", "Всё готово"]);
+    assert.equal(byId(`task:${alpha}:${task.taskId}`), undefined);
+    assert.equal((await call("helper-status", { id: nested.id, status: "lost" })).status, 400);
+    assert.equal((await call("thread-message", { threadId: alpha })).status, 400);
+    assert.equal((await call("peer", { from: "alpha", to: "alpha" })).status, 400);
+  });
 });
 
 describe("build precompression", () => {

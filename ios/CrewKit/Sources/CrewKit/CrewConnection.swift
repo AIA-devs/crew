@@ -134,6 +134,7 @@ public actor CrewConnection {
     private var liveActivityToken: String?
     private var liveActivities: Bool?
     public private(set) var memoryWatch: String?
+    public private(set) var treeWatch: Bool = false
     private var ackWaiters: [Int: AckWaiter] = [:]
     private var nextWaiter = 0
     private var writeWaiters: [Int: WriteWaiter] = [:]
@@ -320,6 +321,12 @@ public actor CrewConnection {
         }
         memoryWatch = agentId
         return rawSend(.memoryGet(agentId: agentId))
+    }
+
+    @discardableResult
+    public func watchTree(_ on: Bool) -> Bool {
+        treeWatch = on
+        return rawSend(.treeWatch(on: on))
     }
 
     @discardableResult
@@ -709,6 +716,7 @@ public actor CrewConnection {
         if let registration { _ = rawSend(.deviceRegister(registration)) }
         if let presence { _ = rawSend(.presence(visible: presence.visible, agentId: presence.agentId, why: presence.why)) }
         if let memoryWatch { _ = rawSend(.memoryGet(agentId: memoryWatch)) }
+        if treeWatch { _ = rawSend(.treeWatch(on: true)) }
         let diags = heldDiags
         heldDiags = []
         for frame in diags { _ = rawSend(frame) }

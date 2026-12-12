@@ -536,6 +536,61 @@ describe("WebSocket protocol", () => {
     app.hub.setBanner("t3db", "error", null);
     await client.find((f) => f.t === "banner" && f.text === "");
   });
+
+  test("tree.watch sends the tree at once and again only when it changed; nothing after off or without watchers; a malformed frame is ignored", async () => {
+    const { alpha, client } = await connect();
+    let builds = 0;
+    const build = app.tree.build.bind(app.tree);
+    app.tree.build = () => {
+      builds += 1;
+      return build();
+    };
+    assert.equal(app.ws.treeTick(), 0);
+    assert.equal(builds, 0, "no socket watches, so nothing is built");
+    const trees = () => client.frames.filter((f) => f.t === "tree");
+    client.send({ t: "tree.watch", on: true });
+    const first = await client.find((f) => f.t === "tree");
+    assert.deepEqual(first.tree.nodes.map((n: { id: string }) => n.id), ["agent:alpha", "agent:beta"]);
+    assert.equal(first.tree.at, app.clock.now().toISOString());
+    assert.deepEqual(first.tree.links, []);
+    assert.equal(app.ws.treeTick(), 0);
+    app.clock.advance(60_000);
+    assert.equal(app.ws.treeTick(), 0, "a tree that differs only in its time is not sent again");
+    const { childThreadId } = app.fake.addHelper(alpha, { title: "Looks around", progress: "Running ls" });
+    assert.equal(app.ws.treeTick(), 1);
+    const second = await client.find((f) => f.t === "tree" && f.tree.nodes.some((n: { id: string }) => n.id === childThreadId));
+    assert.deepEqual(second.tree.nodes.find((n: { id: string }) => n.id === childThreadId), { id: childThreadId, parent: "agent:alpha", agentId: "alpha", kind: "helper", title: "Looks around", status: "running", background: true, activity: "Running ls", link: app.fake.link(childThreadId!), startedAt: app.clock.now().toISOString(), endedAt: null });
+    client.send({ t: "tree.watch", on: false });
+    client.send({ t: "tree.watch", on: "yes" });
+    client.send({ t: "tree.watch" });
+    client.send({ t: "memory.get", agentId: "nobody" });
+    await client.find((f) => f.t === "memory");
+    app.fake.addHelper(alpha, { title: "Another" });
+    const before = builds;
+    assert.equal(app.ws.treeTick(), 0);
+    assert.equal(builds, before);
+    assert.equal(trees().length, 2);
+    const rejected = app.store.events("ws-rejected", 10).filter((e) => (e.detail as { frame: string }).frame === "tree.watch");
+    assert.deepEqual(rejected.map((e) => e.detail), [{ frame: "tree.watch", error: "bad tree frame" }, { frame: "tree.watch", error: "bad tree frame" }]);
+  });
+
+  test("while a socket watches, the tree is rebuilt on the timer and sent when it changed; a closed socket stops watching", async () => {
+    app = makeApp({ overrides: { treePollMs: 30 } });
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    const watcher = new Client(port);
+    client = watcher;
+    await watcher.open();
+    await watcher.find((f) => f.t === "snapshot");
+    watcher.send({ t: "tree.watch", on: true });
+    await watcher.find((f) => f.t === "tree");
+    const { childThreadId } = app.fake.addHelper(alpha, { title: "On the timer", origin: "app_owned" });
+    const changed = await watcher.find((f) => f.t === "tree" && f.tree.nodes.some((n: { id: string; kind: string }) => n.id === childThreadId && n.kind === "delegate"));
+    assert.ok(changed);
+    assert.equal(app.ws.treeWatch.size, 1);
+    watcher.close();
+    await waitFor(() => app.ws.treeWatch.size === 0);
+  });
 });
 
 describe("WebSocket delivery guarantees", () => {

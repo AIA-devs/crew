@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
-import { T3Reader, T3ReadError, WAITING_PROMPTS_SQL } from "../server/t3/read.ts";
+import { BACKGROUND_TASK_LIST_SQL, HELPER_ITEMS_SQL, ITEM_PAYLOAD_SQL, SENDER_ITEMS_SQL, SENDER_SQL, T3Reader, T3ReadError, WAITING_PROMPTS_SQL } from "../server/t3/read.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -24,6 +24,10 @@ function build(): void {
     CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'completed');
     CREATE INDEX orchestration_v2_projection_turn_items_active_run_idx ON orchestration_v2_projection_turn_items(thread_id, run_id) WHERE status IN ('pending', 'running', 'waiting');
+    CREATE INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id);
+    CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx ON orchestration_v2_projection_turn_items(thread_id, type, status);
+    CREATE INDEX orchestration_v2_projection_turn_items_user_message_idx ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id) WHERE type = 'user_message';
+    CREATE INDEX orchestration_v2_projection_provider_threads_thread_idx ON orchestration_v2_projection_provider_threads(thread_id);
   `);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p1", "HeartBit", "/projects/heartbit", "2026-11-01", null);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p0", "Old", "/projects/old", "2026-10-01", "2026-11-01");
@@ -111,6 +115,31 @@ function build(): void {
   prompt.run("s5", "t5", "t5-r1", 1000005, "link_request", "2026-12-01T10:04:55.000Z", JSON.stringify({ ...hidden("s5", "t5", "t5-r1", "link_request", "2026-12-01T10:04:55.000Z"), status: "waiting", label: "MacBook", reason: "Run the iOS build", linkStatus: "pending" }), "waiting");
   prompt.run("s6", "t1", "rp", 4000002, "secret_request", "2026-12-01T10:04:56.000Z", JSON.stringify({ ...hidden("s6", "t1", "rp", "secret_request", "2026-12-01T10:04:56.000Z"), status: "waiting", label: "Stale", reason: "", secretStatus: "cancelled" }), "waiting");
   prompt.run("s7", "t5", "t5-r1", 1000006, "link_request", "2026-12-01T10:04:57.000Z", JSON.stringify({ ...hidden("s7", "t5", "t5-r1", "link_request", "2026-12-01T10:04:57.000Z"), status: "waiting", label: "Linked already", reason: "", linkStatus: "linked" }), "waiting");
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p3", "Helpers", "/projects/helpers", "2026-11-01", null);
+  thread.run("h1", "p3", "Has helpers", "2026-12-03T08:00:00.000Z", null, null, JSON.stringify({ activeProviderThreadId: "pth-h1" }));
+  run.run("h1-r1", "h1", 1, "completed", "2026-12-03T09:00:00.000Z", "2026-12-03T09:30:00.000Z");
+  run.run("h1-r2", "h1", 2, "rolled_back", "2026-12-03T09:40:00.000Z", "2026-12-03T09:41:00.000Z");
+  run.run("h1-r3", "h1", 3, "running", "2026-12-03T10:00:00.000Z", null);
+  const any = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const sub = (id: string, threadId: string, runId: string, ordinal: number, status: string, payload: Record<string, unknown>) => any.run(id, threadId, runId, ordinal, "subagent", "2026-12-03T10:00:00.000Z", JSON.stringify({ type: "subagent", status, ...payload }), status);
+  sub("hi1", "h1", "h1-r1", 1000005, "completed", { title: "Check the docs", origin: "provider_native", childThreadId: "thread:subagent:aa", progress: "Running Read docs", result: "**Done**: the docs match.\nMore lines.", prompt: "Read the docs", startedAt: "2026-12-03T09:05:00.000Z", completedAt: "2026-12-03T09:10:00.000Z", providerInstanceId: "claudeAgent" });
+  sub("hi2", "h1", "h1-r2", 2000002, "running", { title: "Rolled back", origin: "provider_native", childThreadId: "thread:subagent:bb", startedAt: "2026-12-03T09:40:30.000Z" });
+  sub("hi3", "h1", "h1-r3", 3000002, "running", { title: "Delegated review", origin: "app_owned", childThreadId: "thread:delegated-task:cc", progress: null, startedAt: "2026-12-03T09:00:00.000Z" });
+  sub("hi4", "h1", "h1-r1", 1000003, "failed", { title: "Same start, lower ordinal", origin: "provider_native", startedAt: "2026-12-03T09:05:00.000Z", completedAt: "2026-12-03T09:06:00.000Z" });
+  sub("hx", "elsewhere", "rx9", 3000009, "running", { title: "Another thread's helper", origin: "provider_native" });
+  any.run("hc", "h1", "h1-r3", 3000003, "command_execution", "2026-12-03T10:00:00.000Z", JSON.stringify({ type: "command_execution", input: "ls" }), "running");
+  pthread.run("pth-h1", "h1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "bt1", kind: "command", command: "npm test\n--watch", description: "Run the tests", itemId: "i1", awaited: true }, { taskId: "bt2", kind: "subagent", description: "A helper" }, { taskId: "bt3", kind: "monitor", command: "tail -f build.log" }, { taskId: "bt1", kind: "command" }, { kind: "command", command: "no id" }] }));
+  pthread.run("pth-h1-old", "h1", JSON.stringify({ pendingBackgroundTasks: [{ taskId: "old", kind: "command", command: "old" }] }));
+  const said = (id: string, threadId: string, ordinal: number, payload: Record<string, unknown>) => any.run(id, threadId, null, ordinal, "user_message", "2026-12-03T12:00:00.000Z", JSON.stringify({ type: "user_message", text: "hi", ...payload }), "completed");
+  said("hs1", "h1", 1000001, { senderThreadId: "lead-a", startedAt: "2026-12-03T08:00:00.000Z" });
+  said("hs2", "h1", 2000001, { senderThreadId: "lead-a", startedAt: "2026-12-03T10:00:00.000Z" });
+  said("hs3", "h1", 3000001, { senderThreadId: "lead-b", startedAt: "2026-12-03T10:30:00.000Z", createdBy: "agent" });
+  said("hs4", "h1", 3000004, { senderThreadId: "lead-a", startedAt: "2026-12-03T11:00:00.000Z" });
+  said("hs5", "h1", 3000005, { startedAt: "2026-12-03T11:10:00.000Z", createdBy: "user" });
+  said("hs6", "h1", 3000006, { senderThreadId: "h1", startedAt: "2026-12-03T11:20:00.000Z" });
+  said("hs7", "h1", 3000007, { senderThreadId: "lead-c" });
+  said("gs1", "g1", 1000001, { senderThreadId: "lead-a", startedAt: "2026-12-03T10:00:00.000Z" });
+  said("gs3", "g1", 2000001, { senderThreadId: "lead-b", startedAt: "2026-12-03T11:00:00.000Z" });
   db.close();
 }
 
@@ -226,6 +255,67 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/other", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l5"]);
   });
 
+  test("a thread's sub-agents and delegated tasks, oldest first, an item of a rolled-back run counted as stopped", () => {
+    assert.deepEqual(reader.helpers("h1"), [
+      { id: "hi3", threadId: "h1", runId: "h1-r3", childThreadId: "thread:delegated-task:cc", title: "Delegated review", origin: "app_owned", status: "running", progress: null, result: null, startedAt: "2026-12-03T09:00:00.000Z", completedAt: null },
+      { id: "hi4", threadId: "h1", runId: "h1-r1", childThreadId: null, title: "Same start, lower ordinal", origin: "provider_native", status: "failed", progress: null, result: null, startedAt: "2026-12-03T09:05:00.000Z", completedAt: "2026-12-03T09:06:00.000Z" },
+      { id: "hi1", threadId: "h1", runId: "h1-r1", childThreadId: "thread:subagent:aa", title: "Check the docs", origin: "provider_native", status: "completed", progress: "Running Read docs", result: "**Done**: the docs match.\nMore lines.", startedAt: "2026-12-03T09:05:00.000Z", completedAt: "2026-12-03T09:10:00.000Z" },
+      { id: "hi2", threadId: "h1", runId: "h1-r2", childThreadId: "thread:subagent:bb", title: "Rolled back", origin: "provider_native", status: "stopped", progress: null, result: null, startedAt: "2026-12-03T09:40:30.000Z", completedAt: null },
+    ]);
+    assert.deepEqual(reader.helpers("none"), []);
+  });
+
+  test("background shells and Monitors of the thread's active provider thread, each once, without sub-agent entries", () => {
+    assert.deepEqual(reader.backgroundTaskList("h1"), [
+      { taskId: "bt1", kind: "command", command: "npm test\n--watch", description: "Run the tests" },
+      { taskId: "bt3", kind: "monitor", command: "tail -f build.log", description: null },
+    ]);
+    assert.deepEqual(reader.backgroundTaskList("t1").map((task) => task.taskId).sort(), ["b1", "b2", "b3"], "without an active provider thread every provider thread of the thread counts");
+    assert.deepEqual(reader.backgroundTaskList("t2"), []);
+    assert.deepEqual(reader.backgroundTaskList("none"), []);
+  });
+
+  test("messages other threads sent to a thread since a time, grouped by sender, the thread itself left out", () => {
+    assert.deepEqual(reader.threadSenders("h1", "2026-12-03T09:00:00.000Z"), [
+      { senderThreadId: "lead-a", count: 2, lastAt: "2026-12-03T11:00:00.000Z" },
+      { senderThreadId: "lead-b", count: 1, lastAt: "2026-12-03T10:30:00.000Z" },
+      { senderThreadId: "lead-c", count: 1, lastAt: "2026-12-03T12:00:00.000Z" },
+    ]);
+    assert.deepEqual(reader.threadSenders("h1", "2026-12-03T10:45:00.000Z").map((s) => [s.senderThreadId, s.count]), [["lead-a", 1], ["lead-c", 1]]);
+    assert.deepEqual(reader.threadSenders("none", "2026-01-01T00:00:00.000Z"), []);
+  });
+
+  test("senders read again later see new messages, also one steered into the run before the newest", () => {
+    assert.deepEqual(reader.threadSenders("g1", "2026-12-03T00:00:00.000Z"), [
+      { senderThreadId: "lead-a", count: 1, lastAt: "2026-12-03T10:00:00.000Z" },
+      { senderThreadId: "lead-b", count: 1, lastAt: "2026-12-03T11:00:00.000Z" },
+    ]);
+    const db = new DatabaseSync(dbPath);
+    const add = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 'g1', NULL, ?, 'user_message', '2026-12-03T12:00:00.000Z', ?, 'completed')");
+    add.run("gs2", 1000002, JSON.stringify({ senderThreadId: "lead-a", startedAt: "2026-12-03T10:30:00.000Z" }));
+    add.run("gs4", 2000002, JSON.stringify({ senderThreadId: "lead-b", startedAt: "2026-12-03T11:30:00.000Z" }));
+    db.close();
+    assert.deepEqual(reader.threadSenders("g1", "2026-12-03T00:00:00.000Z"), [
+      { senderThreadId: "lead-a", count: 2, lastAt: "2026-12-03T10:30:00.000Z" },
+      { senderThreadId: "lead-b", count: 2, lastAt: "2026-12-03T11:30:00.000Z" },
+    ]);
+  });
+
+  test("the helper, background-task and sender queries read through T3's indexes", () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const plan = (sql: string) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array((sql.match(/\?/g) ?? []).length).fill("x")).map((row) => String(row.detail)).join(" | ");
+      assert.match(plan(HELPER_ITEMS_SQL), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_thread_type_idx \(thread_id=\? AND type=\?\)/);
+      assert.doesNotMatch(plan(HELPER_ITEMS_SQL), /thread_ordinal_idx|SCAN/);
+      assert.match(plan(ITEM_PAYLOAD_SQL), /SEARCH .* USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1/);
+      assert.match(plan(BACKGROUND_TASK_LIST_SQL), /SEARCH p USING INDEX orchestration_v2_projection_provider_threads_thread_idx/);
+      assert.match(plan(SENDER_ITEMS_SQL), /USING COVERING INDEX orchestration_v2_projection_turn_items_user_message_idx \(thread_id=\? AND ordinal>\?\)/);
+      assert.match(plan(SENDER_SQL), /SEARCH .* USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1/);
+    } finally {
+      db.close();
+    }
+  });
+
   test("waiting T3 prompts of every thread, oldest first, without T3's ids, and one secret request by id", () => {
     assert.deepEqual(reader.waitingPrompts(), [
       { id: "s3", threadId: "c1", runId: "c1-r1", type: "approval_request", startedAt: "2026-12-01T10:04:40.000Z", requestId: "rq9", payload: { requestKind: "command", prompt: "rm -rf build" } },
@@ -280,7 +370,7 @@ describe("T3Reader on a fixture database", () => {
   test("the database is opened read-only", () => {
     reader.runs("t1");
     const before = new DatabaseSync(dbPath, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs").get();
-    assert.equal(Number(before?.n), 5);
+    assert.equal(Number(before?.n), 8);
     assert.throws(() => (reader as unknown as { db: DatabaseSync }).db.exec("DELETE FROM orchestration_v2_projection_runs"), /readonly|read-only|attempt to write/i);
   });
 });
@@ -353,6 +443,11 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
       );
       assert.match(find, /SEARCH t USING INDEX/);
       assert.match(plan(WAITING_PROMPTS_SQL), /USING INDEX orchestration_v2_projection_turn_items_active_run_idx/);
+      assert.match(plan(HELPER_ITEMS_SQL, "x"), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_thread_type_idx \(thread_id=\? AND type=\?\)/);
+      assert.match(plan(ITEM_PAYLOAD_SQL, "x"), /USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1 \(turn_item_id=\?\)/);
+      assert.match(plan(BACKGROUND_TASK_LIST_SQL, "x", "x"), /SEARCH p USING INDEX orchestration_v2_projection_provider_threads_thread_idx/);
+      assert.match(plan(SENDER_ITEMS_SQL, "x", "0"), /USING COVERING INDEX orchestration_v2_projection_turn_items_user_message_idx \(thread_id=\? AND ordinal>\?\)/);
+      assert.match(plan(SENDER_SQL, "x"), /USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1 \(turn_item_id=\?\)/);
       const reader = new T3Reader(liveDb, join(homedir(), ".t3/userdata/environment-id"));
       try {
         reader.waitingPrompts();

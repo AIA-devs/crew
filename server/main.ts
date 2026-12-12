@@ -29,6 +29,7 @@ import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { Settler } from "./settler.ts";
+import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
@@ -62,6 +63,7 @@ export type AppOverrides = {
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
   git?: GitRun;
+  treePollMs?: number;
 };
 
 export type App = {
@@ -92,6 +94,7 @@ export type App = {
   schedules: Scheduler;
   roster: Roster;
   peers: Peers;
+  tree: TreeSource;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -409,7 +412,16 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     notice: (agentId, text) => void chat.notice(agentId, text),
     git: overrides.git,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster });
+  const tree = new TreeSource({
+    t3,
+    store,
+    views: () => supervisor!.views(),
+    projectRoot: (agentId) => agents.list.find((agent) => agent.id === agentId)?.projectRoot ?? null,
+    subWaiting: (threadId) => prompts.subWaitingKind(threadId) !== undefined,
+    clock,
+    log,
+  });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
   const wsServer = new WsServer({
     hub,
     store,
@@ -441,6 +453,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     newAgent: () => roster.newAgentInfo(),
     agentCommand: (command) => roster.run(command),
     memoryPollMs: cfg.pollMs,
+    tree: () => tree.build(),
+    treePollMs: overrides.treePollMs,
     now: () => clock().getTime(),
   });
   ws = wsServer;
@@ -520,6 +534,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     schedules: schedules!,
     roster,
     peers: peers!,
+    tree,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {

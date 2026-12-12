@@ -195,7 +195,7 @@ final class MacRouter {
 
     func isSelected(_ route: CrewRoute) -> Bool {
         guard let selection else { return false }
-        if route == .inbox { return selection == .inbox }
+        if route == .inbox || route == .flock { return selection == route }
         return selection.agentId != nil && selection.agentId == route.agentId
     }
 }
@@ -311,6 +311,11 @@ struct MacSplitView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     MacCallStrip()
                 }
+        case .flock:
+            FlockView(openChat: { (agentId: String) in path = [.chat(agentId)] })
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    MacCallStrip()
+                }
         case nil:
             MacEmptyDetail()
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -328,6 +333,8 @@ struct MacSplitView: View {
             AgentPanelView(agentId: agentId)
         case .inbox:
             InboxView(path: choosing)
+        case .flock:
+            FlockView(openChat: { (agentId: String) in path = [.chat(agentId)] })
         }
     }
 

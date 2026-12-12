@@ -50,4 +50,49 @@ describe("fake T3", () => {
     assert.throws(() => t3.runs("x"), /locked/);
     assert.equal(t3.health().dbOk, false);
   });
+
+  test("sub-agents, delegated tasks and background shells: listed like T3 lists them and counted as background work", async () => {
+    const t3 = new FakeT3();
+    const { threadId } = await t3.startThread({ projectRoot: "/p", message: "boot", title: "T" });
+    const native = t3.addHelper(threadId, { title: "Looks around", progress: "Running ls" });
+    const delegated = t3.addHelper(threadId, { title: "Reviews", origin: "app_owned" });
+    const plain = t3.addHelper(threadId, { title: "No thread", child: false, status: "completed", result: "Done" });
+    assert.match(native.childThreadId!, /^thread:subagent:[0-9a-f]{16}$/);
+    assert.match(delegated.childThreadId!, /^thread:delegated-task:/);
+    assert.equal(plain.childThreadId, null);
+    assert.equal(t3.thread(native.childThreadId!)!.parentThreadId, threadId);
+    assert.equal(t3.latestRun(native.childThreadId!), null);
+    assert.equal(t3.latestRun(delegated.childThreadId!)!.status, "running");
+    assert.deepEqual(t3.helpers(threadId).map((h) => [h.title, h.origin, h.status, h.completedAt !== null]), [["Looks around", "provider_native", "running", false], ["Reviews", "app_owned", "running", false], ["No thread", "provider_native", "completed", true]]);
+    const shell = t3.addBackgroundTask(threadId, { description: "Run tests", command: "npm test" });
+    t3.addBackgroundTask(threadId, { kind: "subagent" });
+    assert.deepEqual(t3.backgroundTaskList(threadId), [{ taskId: shell, kind: "command", command: "npm test", description: "Run tests" }]);
+    assert.equal(t3.backgroundTasks(threadId), 4);
+    t3.setHelper(delegated.id, { status: "completed", result: "Looks fine" });
+    assert.equal(t3.latestRun(delegated.childThreadId!)!.status, "completed");
+    assert.ok(t3.helpers(threadId)[1]!.completedAt);
+    t3.endBackgroundTask(threadId, shell);
+    assert.equal(t3.backgroundTasks(threadId), 2);
+    t3.runList.get(threadId)!.at(-1)!.status = "rolled_back";
+    assert.equal(t3.helpers(threadId)[0]!.status, "stopped");
+    assert.equal(t3.backgroundTasks(threadId), 1);
+    t3.close();
+  });
+
+  test("senders: a launched thread's first message, messages injected from another thread and a sub-agent's first message", async () => {
+    const t3 = new FakeT3({ now: () => new Date("2026-12-11T10:00:00.000Z") });
+    const lead = t3.createThread({ title: "Lead", launchedBy: "orchestrator" });
+    await t3.send(lead, "/ticket");
+    await t3.send(lead, "from Andrei");
+    t3.inject(lead, "status?", "agent", "orchestrator");
+    t3.inject(lead, "hello", "agent", "other");
+    assert.deepEqual(t3.threadSenders(lead, "2026-12-11T00:00:00.000Z"), [
+      { senderThreadId: "orchestrator", count: 2, lastAt: "2026-12-11T10:00:00.000Z" },
+      { senderThreadId: "other", count: 1, lastAt: "2026-12-11T10:00:00.000Z" },
+    ]);
+    assert.deepEqual(t3.threadSenders(lead, "2026-12-11T10:00:00.001Z"), []);
+    const { childThreadId } = t3.addHelper(lead, { title: "Helper" });
+    assert.deepEqual(t3.threadSenders(childThreadId!, "2026-12-11T00:00:00.000Z").map((s) => s.senderThreadId), [lead]);
+    t3.close();
+  });
 });

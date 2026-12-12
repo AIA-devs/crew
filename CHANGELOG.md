@@ -16,15 +16,19 @@ How to keep it:
 
 ### iPhone
 
+- Flock: the bird button above the chat list opens a live tree of everything that runs: every agent with its sub-agents, Claude sub-agents and delegated tasks inside their threads, background shells and the threads outside Crew that talk to them, with lines between those that message each other; tap any of it to open its thread in T3. Also on the Mac.
 - Fixed: in a long chat the round ↓ button did nothing after scrolling far up, and sometimes stayed at the very bottom of the chat; now it always brings you to the newest message and is only there while you are away from the bottom. A message sent while scrolled far up also brings the chat down again. Also on the Mac.
+- Fixed: a long chat sometimes opened several screens above its newest message, and starting a reply or opening the keyboard while scrolled up could throw it far up; now it opens at the newest message and stays where you are. Also on the Mac.
 
 ### Mac
 
+- The Flock opens from the bird button in the sidebar or with ⇧⌘L, in up to three columns; right-click anything in it for its details and its link.
 - Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
 - Fixed: the app could crash while the pointer moved over a chat that was changing, for example right after saving a secret card or sending a message.
 
 ### Server and agents
 
+- The server sends the apps the Flock tree while it is open, from Crew and the T3 database, refreshed every 3 seconds.
 - Fixed: a super agent's message to a sub-agent that was working waited in T3's queue until the sub-agent's turn ended (minutes, sometimes over an hour); now it reaches the running turn at once, and the sub-agent acts on it in that turn.
 - Fixed: a message to a working sub-agent still waited for its whole turn when T3 had queued something behind that turn (such as the result of a task the sub-agent delegated), and the sub-agent's last activity stopped updating, so it looked silent while it worked; now the message goes into the running turn and the activity stays current. A message to a sub-agent whose turn waits on a T3 prompt is held by Crew and goes into that turn as soon as the prompt is answered.
 
