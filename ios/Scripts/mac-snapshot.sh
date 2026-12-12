@@ -402,8 +402,14 @@ file_link() {
   [[ "$result" == clicked* ]]
 }
 
+chat_x() {
+  local wx="$1" ww="$2" cx cw
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null; then echo $((cx + cw / 2)); else echo $((wx + ww * 2 / 3)); fi
+}
+
 reveal_link() {
-  local label="$1" info wx wy ww wh center y _
+  local label="$1" info wx wy ww wh center y sx _
   for _ in 1 2 3 4 5 6 7 8; do
     info="$(run_tool window "$process" | head -1)"
     read -r _ wx ww <<< "$info"
@@ -415,10 +421,11 @@ reveal_link() {
     center="$(run_tool center "$(app_pid)" "$label")" || break
     y="${center#* }"
     [ "$y" -eq "$y" ] 2>/dev/null || break
+    sx="$(chat_x "$wx" "$ww")"
     if [ "$y" -lt $((wy + 100)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" 250 > /dev/null
+      run_tool wheel "$sx" "$((wy + wh / 2))" 250 > /dev/null
     elif [ "$y" -gt $((wy + wh - 120)) ]; then
-      run_tool wheel "$((wx + ww * 2 / 3))" "$((wy + wh / 2))" -250 > /dev/null
+      run_tool wheel "$sx" "$((wy + wh / 2))" -250 > /dev/null
     else
       break
     fi
@@ -924,7 +931,7 @@ folders() {
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
   note "folders $tag $mode: link $link"
-  if file_link "$link"; then
+  if reveal_link "$link"; then
     sleep 3
     shot "$tag-folder-$mode"
   fi
@@ -1348,7 +1355,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine top last sx
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1365,8 +1372,20 @@ replies() {
     quit_app
     return 0
   fi
-  note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  sx="$(chat_x "$wx" "$ww")"
+  note "$(run_tool wheel "$sx" "$((wy + wh / 2))" 3000)"
   sleep 1
+  last=""
+  for _ in 1 2 3 4; do
+    read -r _ top _ <<< "$(labelled "Собрал Mac-версию" min)"
+    [ "$top" -eq "$top" ] 2>/dev/null || break
+    [ "$top" != "$last" ] || break
+    [ "$top" -lt $((wy + 120)) ] || [ "$top" -gt $((wy + wh / 2)) ] || break
+    last="$top"
+    note "report top at $top, bringing it under the header: $(run_tool wheel "$sx" "$((wy + wh / 2))" "$((wy + 180 - top))" 5)"
+    sleep 1
+  done
   shot "$tag-reply-chat-$mode"
   row="$(labelled "Собрал Mac-версию" max)"
   at="$(labelled "Собрал Mac-версию" min)"
@@ -1381,7 +1400,6 @@ replies() {
   x0=$((x + 40))
   y0=$((y + 14))
   edge=$((rx + rw))
-  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
   if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null && [ $((cx + cw)) -lt "$edge" ]; then edge=$((cx + cw)); fi
   bx=$((rx + rw * 4 / 5))
   [ "$bx" -lt $((edge - 10)) ] || bx=$((edge - 10))
