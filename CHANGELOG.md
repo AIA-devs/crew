@@ -26,6 +26,7 @@ How to keep it:
 ### Server and agents
 
 - Fixed: a super agent's message to a sub-agent that was working waited in T3's queue until the sub-agent's turn ended (minutes, sometimes over an hour); now it reaches the running turn at once, and the sub-agent acts on it in that turn.
+- Fixed: a message to a working sub-agent still waited for its whole turn when T3 had queued something behind that turn (such as the result of a task the sub-agent delegated), and the sub-agent's last activity stopped updating, so it looked silent while it worked; now the message goes into the running turn and the activity stays current. A message to a sub-agent whose turn waits on a T3 prompt is held by Crew and goes into that turn as soon as the prompt is answered.
 
 ## 0.1.0 (52) - 2026-12-11
 

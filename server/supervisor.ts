@@ -13,7 +13,7 @@ import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
-import { COMPACT_TEXT, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import { COMPACT_TEXT, currentRun, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
@@ -1044,7 +1044,7 @@ export class Supervisor {
     const store = this.deps.store;
     const sub = store.sub(threadId);
     if (!sub) return;
-    const latest = this.deps.t3.latestRun(threadId);
+    const latest = currentRun(this.deps.t3, threadId);
     const fields: Partial<SubRow> = {};
     if (latest && (latest.runId !== sub.last_run_id || latest.status !== sub.last_run_status)) {
       fields.last_run_id = latest.runId;
