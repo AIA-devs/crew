@@ -1320,7 +1320,8 @@ labelled() {
         if (!match($0, /\[-?[0-9]+,-?[0-9]+ [0-9]+x[0-9]+\]/)) next
         split(substr($0, RSTART + 1, RLENGTH - 2), box, /[ ,x]/)
         w = box[3] + 0
-        if (best == "" || (pick == "min" && w < bw) || (pick == "max" && w > bw)) { best = box[1] " " box[2] " " box[3] " " box[4]; bw = w }
+        y = box[2] + 0
+        if (best == "" || (pick == "min" && w < bw) || (pick == "max" && w > bw) || (pick == "low" && y > by)) { best = box[1] " " box[2] " " box[3] " " box[4]; bw = w; by = y }
       }
       END { if (best == "") exit 2; print best }' "$tree")"; then
       rm -f "$tree"
@@ -1445,7 +1446,7 @@ replies() {
   if [ -n "$original" ] && [ "$original" != none ] && [ "$quoted" = "$original" ]; then verdict "reply-sends-quote-$mode" pass; else verdict "reply-sends-quote-$mode" FAIL; fi
   sleep 2
   shot "$tag-reply-sent-$mode"
-  at="$(labelled "$typed" max)"
+  if [ "$quoted" = "$original" ]; then at="$(labelled "Quote from" low)"; else at="$(labelled "$typed" max)"; fi
   note "own message row: $at"
   read -r x y width height <<< "$at"
   if [ "$width" -eq "$width" ] 2>/dev/null; then
