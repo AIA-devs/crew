@@ -163,8 +163,11 @@ final class JumpDownTests: CrewUITestCase {
         let send: XCUIElement = app.buttons["Send"]
         XCTAssertTrue(send.waitForExistence(timeout: 3), "no send button")
         send.tap()
-        let reply: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Понял", "Ping from the bottom")).firstMatch
-        XCTAssertTrue(reply.waitForExistence(timeout: 20), "the agent's reply to the sent message did not reach the chat")
+        XCTAssertTrue(message("Ping from the bottom").waitForExistence(timeout: 5), "the sent message is not in the chat")
+        settle()
+        agentSays("recapp", "Reply to the ping from the bottom\nLine 2 of the reply\nLine 3 of the reply")
+        let reply: XCUIElement = message("Reply to the ping from the bottom")
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "the agent's reply did not reach the chat")
         settle()
         attach("arrival-keyboard-reply")
         XCTAssertTrue(atBottom(reply, composer: composer), "the chat did not come down to the agent's reply: reply \(reply.frame), composer \(composer.frame)")
