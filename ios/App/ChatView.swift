@@ -253,6 +253,7 @@ struct ChatView: View {
 
     @State private var jumpRequest: JumpRequest? = nil
     @State private var shownPages: ShownPages = ShownPages()
+    @State private var latch: BottomLatch = BottomLatch()
 
     struct ChatPage: Identifiable {
         let id: String
@@ -327,6 +328,7 @@ struct ChatView: View {
                             atBottom = false
                         }
                 }
+                .modifier(WatchesTail(latch: latch))
                 .id(ChatView.bottomId)
             }
             .padding(.top, 4)
@@ -337,7 +339,7 @@ struct ChatView: View {
         .macBubbleCapReader()
         .macTrailIndicators(active)
         .modifier(KeepsBottomOnResize())
-        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
+        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen, latest: latch))
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             placeInitially(proxy, rows: rows)
@@ -479,12 +481,21 @@ struct ChatView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation) {
-        withAnimation(animation) {
+        if latch.tailShown {
+            withAnimation(animation) {
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
+        } else {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            DispatchQueue.main.async {
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            guard !atBottom else { return }
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        for delay in [0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard !latch.scrolling, !atBottom || !latch.tailShown else { return }
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            }
         }
     }
 
@@ -551,11 +562,14 @@ struct TracksBottom: ViewModifier {
 
     @Binding var atBottom: Bool
     @Binding var unseen: Int
-    @State private var latest: BottomLatch = BottomLatch()
+    let latest: BottomLatch
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
+                .onScrollPhaseChange { (_: ScrollPhase, phase: ScrollPhase) in
+                    latest.scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
                 .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
                     let bottom: Bool = geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
                     if latest.bottom != bottom {
@@ -586,6 +600,26 @@ struct TracksBottom: ViewModifier {
 
 final class BottomLatch {
     var bottom: Bool = true
+    var tailShown: Bool = true
+    var scrolling: Bool = false
+}
+
+struct WatchesTail: ViewModifier {
+    let latch: BottomLatch
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollVisibilityChange(threshold: 0.01) { (shown: Bool) in
+                    latch.tailShown = shown
+                }
+                .onDisappear {
+                    latch.tailShown = false
+                }
+        } else {
+            content
+        }
+    }
 }
 
 struct ChatTopBar: View {
