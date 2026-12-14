@@ -461,9 +461,7 @@ struct ChatView: View {
             mine = false
         }
         if mine || atBottom {
-            withAnimation(.smooth(duration: 0.26)) {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
+            scrollToBottom(proxy, animation: .smooth(duration: 0.26))
         } else if case .message(let message) = item, message.role == .agent {
             unseen += 1
         }
