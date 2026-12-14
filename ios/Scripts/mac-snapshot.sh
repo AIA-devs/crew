@@ -1283,28 +1283,24 @@ agent_says() {
 count_label="1 new messages, scroll down"
 
 arrival_state() {
-  local text="$1" at attach y h ay place button=none
-  at="$(run_tool frame "$(app_pid)" "$text")"
+  local marker="$1" name="$2" attach field ax ay fx fw place button=none read=""
   attach="$(run_tool frame "$(app_pid)" "=Attach")"
-  read -r _ y _ h _ <<< "$at"
-  read -r _ ay _ <<< "$attach"
+  field="$(run_tool frame "$(app_pid)" "=Message")"
+  read -r ax ay _ <<< "$attach"
+  read -r fx _ fw _ <<< "$field"
   if seen "$count_label"; then
     button=counted
   elif seen "$jump_label"; then
     button=plain
   fi
-  if ! [ "$ay" -eq "$ay" ] 2>/dev/null; then
-    place=unknown
-  elif ! [ "$h" -eq "$h" ] 2>/dev/null; then
-    place=absent
-  elif [ $((y + h)) -gt $((ay + 4)) ]; then
-    place=below
-  elif [ $((y + h)) -lt $((ay - 160)) ]; then
-    place=above
+  if [ "${ax:-x}" -eq "${ax:-x}" ] 2>/dev/null && [ "${ay:-x}" -eq "${ay:-x}" ] 2>/dev/null && [ "${fx:-x}" -eq "${fx:-x}" ] 2>/dev/null && [ "${fw:-x}" -eq "${fw:-x}" ] 2>/dev/null; then
+    screencapture -x -R "$((ax - 20)),$((ay - 150)),$((fx + fw - ax + 20)),148" "$out/$name-above-composer.png" > /dev/null 2>&1 || true
+    read="$(run_tool ocr "$out/$name-above-composer.png" 2>/dev/null | grep -v IOServiceMatching | tr '\n' ' ')"
+    if [[ "$read" == *"$marker"* ]]; then place=bottom; else place=away; fi
   else
-    place=bottom
+    place=unknown
   fi
-  note "«$text»: $place ($at), composer $attach, button $button" >&2
+  note "«$marker»: $place (above the composer reads: $read), composer $attach, button $button" >&2
   echo "$place $button"
 }
 
@@ -1322,7 +1318,7 @@ arrival_verdict() {
 }
 
 arrivals() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[3]:-}" info wx wy ww wh sx sy n line text state missed="" at cx cy
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[3]:-}" info wx wy ww wh sx sy n line text marker state missed="" at cx cy
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1347,16 +1343,20 @@ arrivals() {
   jump_check "jump-arrival-start-at-bottom-$mode" no bottom
   for n in $(seq 1 26); do
     text="Arrival $n at the bottom ($mode)"
+    marker="Arrival $n at the bottom"
     if [ $((n % 3)) -eq 0 ]; then
-      for line in 2 3 4 5 6 7 8 9; do text+=$'\n'"Line $line of the arrival"; done
+      for line in 2 3 4 5 6 7 8; do text+=$'\n'"Line $line of the arrival"; done
+      text+=$'\n'"End of arrival $n"
+      marker="End of arrival $n"
     fi
     agent_says "$agent" "$text"
     sleep 1.2
-    state="$(arrival_state "Arrival $n at the bottom ($mode)")"
+    state="$(arrival_state "$marker" "$tag-arrival-$n-$mode")"
     [ "$state" = "bottom none" ] || missed+=" $n (${state/ /, button })"
     if [ "$n" -le 2 ] || [ $((n % 9)) -eq 0 ] || [ -n "$missed" ]; then
       shot "$tag-arrival-$n-$mode"
     fi
+    [ "$n" -eq 1 ] && run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-arrival-1.txt"
   done
   if [ -z "$missed" ]; then
     verdict "jump-arrivals-followed-$mode" pass
@@ -1369,15 +1369,15 @@ arrivals() {
   agent_says "$agent" "Arrived while scrolled up ($mode)"
   sleep 2
   shot "$tag-arrival-away-$mode"
-  state="$(arrival_state "Arrived while scrolled up ($mode)")"
-  arrival_verdict "jump-arrival-away-counted-$mode" "$state" "below counted" "absent counted"
+  state="$(arrival_state "Arrived while scrolled up" "$tag-arrival-away-$mode")"
+  arrival_verdict "jump-arrival-away-counted-$mode" "$state" "away counted"
   at="$(run_tool center "$(app_pid)" "$count_label")"
   read -r cx cy <<< "$at"
   if [ "$cy" -eq "$cy" ] 2>/dev/null; then
     note "click the counted button: $(run_tool clicks "$cx" "$cy" 1)"
     sleep 1.5
     shot "$tag-arrival-away-clicked-$mode"
-    arrival_verdict "jump-arrival-away-click-$mode" "$(arrival_state "Arrived while scrolled up ($mode)")" "bottom none"
+    arrival_verdict "jump-arrival-away-click-$mode" "$(arrival_state "Arrived while scrolled up" "$tag-arrival-away-clicked-$mode")" "bottom none"
   else
     verdict "jump-arrival-away-click-$mode" "FAIL (no counted button: $at)"
   fi
@@ -1389,7 +1389,7 @@ arrivals() {
   note "$(run_tool wheel "$sx" "$sy" -6000)"
   sleep 1.5
   shot "$tag-arrival-wheeled-down-$mode"
-  arrival_verdict "jump-arrival-wheeled-down-$mode" "$(arrival_state "Arrived again while scrolled up ($mode)")" "bottom none"
+  arrival_verdict "jump-arrival-wheeled-down-$mode" "$(arrival_state "Arrived again while scrolled up" "$tag-arrival-wheeled-down-$mode")" "bottom none"
 
   for _ in 1 2 3 4 5 6 7 8; do
     run_tool wheel "$sx" "$sy" 5000 > /dev/null
@@ -1399,15 +1399,15 @@ arrivals() {
   agent_says "$agent" "Arrived far up ($mode)"
   sleep 2
   shot "$tag-arrival-far-up-$mode"
-  state="$(arrival_state "Arrived far up ($mode)")"
-  arrival_verdict "jump-arrival-far-counted-$mode" "$state" "below counted" "absent counted"
+  state="$(arrival_state "Arrived far up" "$tag-arrival-far-up-$mode")"
+  arrival_verdict "jump-arrival-far-counted-$mode" "$state" "away counted"
   at="$(run_tool center "$(app_pid)" "$count_label")"
   read -r cx cy <<< "$at"
   if [ "$cy" -eq "$cy" ] 2>/dev/null; then
     note "click the counted button far up: $(run_tool clicks "$cx" "$cy" 1)"
     sleep 1.5
     shot "$tag-arrival-far-clicked-$mode"
-    arrival_verdict "jump-arrival-far-click-$mode" "$(arrival_state "Arrived far up ($mode)")" "bottom none"
+    arrival_verdict "jump-arrival-far-click-$mode" "$(arrival_state "Arrived far up" "$tag-arrival-far-clicked-$mode")" "bottom none"
   else
     verdict "jump-arrival-far-click-$mode" "FAIL (no counted button far up: $at)"
   fi
