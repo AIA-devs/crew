@@ -36,6 +36,14 @@ on:
         description: The runner for iphone_ui (xcode-27 or macos-26 when macos-15 has no capacity)
         type: string
         default: macos-15
+      iphone_only:
+        description: Only these iphone_ui tests, comma-separated as Class or Class/testMethod; empty runs all
+        type: string
+        default: ""
+      iphone_iterations:
+        description: Run each iphone_ui test this many times, to see how often an intermittent fault shows; empty runs each once
+        type: string
+        default: ""
       perf:
         description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
         type: boolean
@@ -223,15 +231,23 @@ jobs:
           cat "$UI_DIR/seed.log"
           exit 1
       - name: UI tests in the simulator
+        env:
+          ONLY_TESTS: ${{ inputs.iphone_only }}
+          ITERATIONS: ${{ inputs.iphone_iterations }}
         run: |
           xcrun simctl bootstatus "$SIM_UDID" -b > /dev/null 2>&1 || true
           node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
+          picked=()
+          IFS=, read -ra only <<< "${ONLY_TESTS:-}"
+          for test in "${only[@]}"; do [ -n "$test" ] && picked+=("-only-testing:CrewUITests/$test"); done
+          if [ -n "${ITERATIONS:-}" ]; then picked+=(-test-iterations "$ITERATIONS"); fi
           TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
             -project ios/Crew.xcodeproj \
             -scheme CrewUITests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" \
             -derivedDataPath build-ui \
             -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
+            "${picked[@]}" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
           grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
       - name: Check the app diagnostics
