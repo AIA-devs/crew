@@ -4,9 +4,10 @@ class CrewUITestCase: XCTestCase {
     var app: XCUIApplication = XCUIApplication()
     let springboard: XCUIApplication = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
+    let socket: String = ProcessInfo.processInfo.environment["CREW_SOCKET"] ?? "ws://127.0.0.1:4831/ws"
+
     override func setUpWithError() throws {
         continueAfterFailure = false
-        let socket: String = ProcessInfo.processInfo.environment["CREW_SOCKET"] ?? "ws://127.0.0.1:4831/ws"
         app = XCUIApplication()
         app.launchArguments = ["-crew.serverURL", socket]
         app.launch()
@@ -22,6 +23,35 @@ class CrewUITestCase: XCTestCase {
 
     func message(_ prefix: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    func agentSays(_ agentId: String, _ text: String) {
+        guard var address = URLComponents(string: socket) else {
+            XCTFail("no server address in \(socket)")
+            return
+        }
+        address.scheme = address.scheme == "wss" ? "https" : "http"
+        address.path = "/api/dev/agent-message"
+        guard let url = address.url else {
+            XCTFail("no server address in \(socket)")
+            return
+        }
+        var request: URLRequest = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["agentId": agentId, "text": text])
+        let done: XCTestExpectation = expectation(description: "agent message")
+        var failure: String? = nil
+        URLSession.shared.dataTask(with: request) { (data: Data?, response: URLResponse?, error: Error?) in
+            if let error {
+                failure = error.localizedDescription
+            } else if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
+                failure = "HTTP \(status): \(String(decoding: data ?? Data(), as: UTF8.self))"
+            }
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        XCTAssertNil(failure, "the fake server did not take the agent message: \(failure ?? "")")
     }
 
     func dismissAlerts() {

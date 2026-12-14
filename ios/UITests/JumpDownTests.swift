@@ -82,6 +82,106 @@ final class JumpDownTests: CrewUITestCase {
         XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after sending from far up")
     }
 
+    func testAMessageArrivingAtTheBottomBringsTheChatDownToIt() throws {
+        let composer: XCUIElement = openArrivals()
+        for round in 1...26 {
+            let head: String = String(format: "Arrival %02d at the bottom", round)
+            let lines: Int = round % 3 == 0 ? 9 : round % 3
+            agentSays("recapp", ([head] + (1..<lines).map { (line: Int) -> String in "Line \(line + 1) of the arrival" }).joined(separator: "\n"))
+            let arrived: XCUIElement = message(head)
+            XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(head) did not reach the chat")
+            Thread.sleep(forTimeInterval: 1)
+            if round <= 2 || round % 9 == 0 {
+                attach("arrival-bottom-\(round)")
+            }
+            XCTAssertTrue(atBottom(arrived, composer: composer), "the chat did not come down to \(head), which arrived while it was at the bottom: arrived \(arrived.frame), composer \(composer.frame)")
+            XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 2), "the jump-down button showed when \(head) arrived while the chat was at the bottom")
+        }
+    }
+
+    func testAMessageArrivingAwayFromTheBottomWaitsForTheButton() throws {
+        let composer: XCUIElement = openArrivals()
+        scrollUp()
+        XCTAssertTrue(jumpDown.waitForExistence(timeout: 3), "no jump-down button away from the bottom")
+        agentSays("recapp", "Arrived while scrolled up")
+        let arrived: XCUIElement = message("Arrived while scrolled up")
+        XCTAssertTrue(arrived.waitForExistence(timeout: 10), "the message did not reach the chat")
+        settle()
+        attach("arrival-away")
+        XCTAssertFalse(atBottom(arrived, composer: composer), "the chat jumped to a message that arrived while it was scrolled up: arrived \(arrived.frame)")
+        XCTAssertEqual(jumpDown.label, "1 new messages, scroll down", "the jump-down button does not count the message that arrived while the chat was scrolled up")
+        jumpDown.tap()
+        settle()
+        attach("arrival-away-tapped")
+        XCTAssertTrue(atBottom(arrived, composer: composer), "the jump-down button did not bring the chat down to the message that arrived: arrived \(arrived.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after it brought the chat down to the message that arrived")
+
+        scrollUp()
+        XCTAssertTrue(jumpDown.waitForExistence(timeout: 3), "no jump-down button after scrolling up again")
+        agentSays("recapp", "Arrived again while scrolled up")
+        let again: XCUIElement = message("Arrived again while scrolled up")
+        XCTAssertTrue(again.waitForExistence(timeout: 10), "the second message did not reach the chat")
+        settle()
+        scrollDown()
+        attach("arrival-away-scrolled-down")
+        XCTAssertTrue(atBottom(again, composer: composer), "scrolling down by hand did not reach the message that arrived while the chat was scrolled up: arrived \(again.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after scrolling down by hand to the message that arrived while the chat was scrolled up")
+
+        let flings: Int = flingUntilUnloaded(again)
+        XCTAssertFalse(again.exists, "the newest message is still loaded after \(flings) flings up: the chat is too short to leave its last rows")
+        agentSays("recapp", "Arrived far up")
+        settle()
+        attach("arrival-far-up")
+        XCTAssertTrue(jumpDown.waitForExistence(timeout: 3), "no jump-down button far up in the chat")
+        XCTAssertEqual(jumpDown.label, "1 new messages, scroll down", "the jump-down button does not count the message that arrived far up")
+        jumpDown.tap()
+        settle()
+        attach("arrival-far-up-tapped")
+        let far: XCUIElement = message("Arrived far up")
+        XCTAssertTrue(far.waitForExistence(timeout: 3), "the jump-down button did not bring the chat down to the message that arrived far up: it is not on the screen")
+        XCTAssertTrue(atBottom(far, composer: composer), "the jump-down button did not bring the chat down to the message that arrived far up: arrived \(far.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button stays after it brought the chat down from far up")
+    }
+
+    func testMessagesArrivingWithTheKeyboardOpenStayInView() throws {
+        let composer: XCUIElement = openArrivals()
+        let field: XCUIElement = messageField
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "no message field")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard did not open")
+        settle()
+        agentSays("recapp", "Arrived with the keyboard open\nLine 2 of the arrival\nLine 3 of the arrival")
+        let arrived: XCUIElement = message("Arrived with the keyboard open")
+        XCTAssertTrue(arrived.waitForExistence(timeout: 10), "the message did not reach the chat")
+        settle()
+        attach("arrival-keyboard")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard closed when the message arrived")
+        XCTAssertTrue(atBottom(arrived, composer: composer), "the chat did not come down to the message that arrived with the keyboard open: arrived \(arrived.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 2), "the jump-down button showed when a message arrived with the keyboard open at the bottom")
+
+        field.typeText("Ping from the bottom")
+        let send: XCUIElement = app.buttons["Send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3), "no send button")
+        send.tap()
+        let reply: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Понял", "Ping from the bottom")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 20), "the agent's reply to the sent message did not reach the chat")
+        settle()
+        attach("arrival-keyboard-reply")
+        XCTAssertTrue(atBottom(reply, composer: composer), "the chat did not come down to the agent's reply: reply \(reply.frame), composer \(composer.frame)")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 2), "the jump-down button showed when the agent's reply arrived at the bottom")
+    }
+
+    private func openArrivals() -> XCUIElement {
+        openChat("RECAPP")
+        let composer: XCUIElement = app.buttons["Attach"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "the RECAPP chat did not open")
+        settle()
+        scrollDown()
+        attach("arrival-start")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button is there at the bottom of the RECAPP chat")
+        return composer
+    }
+
     private func jumpFromFarUp(_ name: String, keyboard: Bool = false) {
         let newest: XCUIElement = message("~/crew-snapshot/server.log")
         let composer: XCUIElement = app.buttons["Attach"]
