@@ -640,6 +640,19 @@ case "copyimage":
     board.clearContents()
     print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
 
+case "front":
+    guard arguments.count >= 2 else { fail("usage: front <process name>: the frontmost app and whether that process has a window on screen") }
+    let owner = arguments[1]
+    let frontmost = NSWorkspace.shared.frontmostApplication
+    let name = frontmost?.localizedName ?? "none"
+    let window = mainWindow(owner: owner)
+    let top = onScreenWindows().first { $0[kCGWindowLayer as String] as? Int == 0 }
+    let topOwner = top?[kCGWindowOwnerName as String] as? String ?? "none"
+    let visible = window.map { "window \(boundsText($0))" } ?? "no window"
+    let state = name == owner && window != nil ? "front" : "away"
+    print("\(state) · frontmost \(name) pid \(frontmost?.processIdentifier ?? 0) · top window \(topOwner) · \(owner) \(visible)")
+    if state != "front" { exit(1) }
+
 case "screen":
     guard let screen = NSScreen.screens.first else { fail("no screen") }
     let full = screen.frame
@@ -722,5 +735,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage")
 }

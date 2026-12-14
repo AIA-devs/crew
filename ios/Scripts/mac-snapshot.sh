@@ -118,11 +118,16 @@ look() {
 
 start() {
   local tag="$1" w="${2:-$width}" h="${3:-$height}"
-  launch "$tag" || return 1
+  local extra=("${@:4}")
+  if [ "${#extra[@]}" -gt 0 ]; then
+    launch "$tag" --args "${extra[@]}" || return 1
+  else
+    launch "$tag" || return 1
+  fi
   if ! wait_connected; then
     note "no client after launch with the saved address ($tag); relaunching with -crew.serverURL"
     quit_app
-    launch "$tag-args" --args -crew.serverURL "$socket" || return 1
+    launch "$tag-args" --args -crew.serverURL "$socket" ${extra[@]+"${extra[@]}"} || return 1
     wait_connected || note "still no client connected ($tag)"
   fi
   note "connected clients: $(clients)"
@@ -645,6 +650,7 @@ look_ocr=""
 look_caret=""
 page_failed=""
 secret_failed=""
+picture_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -672,6 +678,9 @@ verdict() {
       ;;
     secret-*)
       [[ "$2" == FAIL* ]] && secret_failed+=" $1"
+      ;;
+    picture-*)
+      [[ "$2" == FAIL* ]] && picture_failed+=" $1"
       ;;
   esac
   return 0
@@ -2326,6 +2335,117 @@ secrets() {
   fi
 }
 
+picture_open() {
+  local round="$1"
+  reveal_link "~/crew-snapshot/screen.png" || return 1
+  for _ in $(seq 1 16); do
+    if seen "=Close the file"; then
+      sleep 1.2
+      return 0
+    fi
+    sleep 0.25
+  done
+  note "picture $round: the pane did not open"
+  return 1
+}
+
+picture_close() {
+  local round="$1" at x y step jiggling dx dy
+  at="$(run_tool center "$(app_pid)" "=Close the file")"
+  read -r x y <<< "$at"
+  if ! [ -n "${y:-}" ] || ! [ "$x" -eq "$x" ] 2>/dev/null; then
+    note "picture $round: no Close the file button ($at)"
+    return 1
+  fi
+  for step in 10 9 8 7 6 5 4 3 2 1 0; do
+    run_tool pointer move "$((x - step * 30))" "$((y + step * 40))" > /dev/null
+    sleep 0.02
+  done
+  case $((round % 4)) in
+    0) dx=2; dy=2 ;;
+    1) dx=40; dy=30 ;;
+    2) dx=180; dy=140 ;;
+    *) dx=6; dy=4 ;;
+  esac
+  if [ $((round % 4)) -eq 3 ]; then
+    run_tool jiggle "$x" "$y" "$dx" "$dy" 2500 > /dev/null &
+    jiggling=$!
+    sleep 0.3
+    run_tool clicks "$x" "$y" 1 > /dev/null
+    wait "$jiggling"
+  else
+    run_tool clicks "$x" "$y" 1 > /dev/null
+    run_tool jiggle "$x" "$y" "$dx" "$dy" 2500 > /dev/null
+  fi
+  return 0
+}
+
+picture() {
+  local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-12}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
+  [ -n "$agent" ] || return 0
+  name="$mode"
+  [ "$guarded" = guarded ] || { args=(-crewHitGuard NO); name="unguarded-$mode"; }
+  defaults write com.apple.CrashReporter DialogType none
+  look "$mode"
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  start "$name-$tag-picture" "$w" "$h" ${args[@]+"${args[@]}"} || return 1
+  open_chat "$agent" chat 3
+  [ "$w" -ge 1200 ] && show_page
+  for i in $(seq 1 "$rounds"); do
+    touch "$out/.before-picture-$name-$tag-$i"
+    picture_open "$i" || continue
+    opened=$((opened + 1))
+    [ "$i" -eq 1 ] && shot "$tag-picture-open-$name"
+    picture_close "$i" || continue
+    sleep 0.5
+    if [ -z "$(app_pid)" ]; then
+      crashed=$((crashed + 1))
+      note "picture $i ($name): the app quit when the picture was closed"
+      crash_report "picture-$name-$tag-$i"
+      start "$name-$tag-picture-again-$i" "$w" "$h" ${args[@]+"${args[@]}"} || break
+      open_chat "$agent" chat 3
+      continue
+    fi
+    closed=$((closed + 1))
+    if ! front="$(run_tool front "$process")"; then
+      away=$((away + 1))
+      note "picture $i ($name): Crew is not in front after the close: $front"
+      shot "$tag-picture-away-$name-$i"
+    fi
+    if seen "=Close the file"; then
+      open_after=$((open_after + 1))
+      note "picture $i ($name): the pane is still open after the click on Close the file"
+    fi
+    [ "$i" -eq 1 ] && shot "$tag-picture-closed-$name"
+  done
+  quit_app
+  log="$(app_log "$since" 1000)"
+  echo "$log" > "$out/app-log-picture-$name-$tag.txt"
+  note "picture $name: $opened of $rounds rounds opened the picture, $crashed crashes, hit-nil lines $(grep -c " · hit-nil: " <<< "$log"), hit-nested lines $(grep -c " · hit-nested: " <<< "$log"), crash reports in the app log $(grep -c " · previous-run: crashed" <<< "$log")"
+  if [ "$guarded" != guarded ]; then
+    note "picture-close-unguarded-$mode: the app quit $crashed times in $opened closes without the hit test guard"
+    return 0
+  fi
+  if [ "$opened" -eq 0 ]; then
+    verdict "picture-close-no-crash-$mode" "FAIL (the picture never opened in the side pane)"
+  elif [ "$crashed" -gt 0 ]; then
+    verdict "picture-close-no-crash-$mode" "FAIL (the app quit $crashed times in $opened closes)"
+  else
+    verdict "picture-close-no-crash-$mode" "pass ($closed closes)"
+  fi
+  if [ "$away" -gt 0 ]; then
+    verdict "picture-close-stays-front-$mode" "FAIL (Crew was not in front after $away of $closed closes)"
+  elif [ "$closed" -gt 0 ]; then
+    verdict "picture-close-stays-front-$mode" "pass"
+  fi
+  if [ "$open_after" -gt 0 ]; then
+    verdict "picture-close-closes-pane-$mode" "FAIL (the pane stayed open after $open_after of $closed clicks)"
+  elif [ "$closed" -gt 0 ]; then
+    verdict "picture-close-closes-pane-$mode" "pass"
+  fi
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -2429,6 +2549,11 @@ if want files; then
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
 fi
+if want picture; then
+  picture dark 50-wide 1470 920 unguarded
+  picture dark 50-wide 1470 920 guarded
+  picture light 51-narrow 900 600 guarded
+fi
 if want folders; then
   folders dark 31-wide 1470 920
   folders light 32-narrow 900 600
@@ -2481,6 +2606,9 @@ fi
 if [ -n "$secret_failed" ]; then
   note "secret card checks failed:$secret_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ]; then
+if [ -n "$picture_failed" ]; then
+  note "picture pane checks failed:$picture_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ]; then
   exit 1
 fi
