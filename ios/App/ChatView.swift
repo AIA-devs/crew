@@ -479,15 +479,8 @@ struct ChatView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation) {
-        if latch.tailShown {
-            withAnimation(animation) {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
-        } else {
+        withAnimation(animation) {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            DispatchQueue.main.async {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
         }
         for delay in [0.45, 0.9] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
