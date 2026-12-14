@@ -191,6 +191,8 @@ enum HitTestProbe {
     nonisolated(unsafe) private static var armed: Bool = false
     nonisolated(unsafe) private static var changes: Int = 0
     nonisolated(unsafe) private static var hovers: Int = 0
+    nonisolated(unsafe) private static var moves: Int = 0
+    nonisolated(unsafe) private static var updates: Int = 0
     nonisolated(unsafe) private static var changeLogs: Int = 0
     nonisolated(unsafe) private static var hoverLogs: Int = 0
     nonisolated(unsafe) private static var said: String = ""
@@ -202,6 +204,7 @@ enum HitTestProbe {
         if let method = class_getInstanceMethod(UIView.self, moveSelector) {
             let original: IMP = method_getImplementation(method)
             let block: @convention(block) (UnsafeMutableRawPointer) -> Void = { (view: UnsafeMutableRawPointer) in
+                HitTestProbe.moves += 1
                 if HitTestGuard.running > 0 {
                     HitTestProbe.changed(view)
                 }
@@ -213,6 +216,7 @@ enum HitTestProbe {
         if let hoverClass = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(hoverClass, hoverSelector) {
             let original: IMP = method_getImplementation(method)
             let block: @convention(block) (UnsafeMutableRawPointer, UnsafeMutableRawPointer?, Bool) -> Void = { (event: UnsafeMutableRawPointer, window: UnsafeMutableRawPointer?, forcing: Bool) in
+                HitTestProbe.updates += 1
                 if HitTestGuard.running > 0 {
                     HitTestProbe.hoverUpdate(forcing)
                 }
@@ -222,7 +226,7 @@ enum HitTestProbe {
         }
         AppHealth.shared.log("hit-probe", "armed: view moves and hover updates inside hosting view hit tests go to the log")
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { (_: Timer) in
-            let text: String = "\(HitTestGuard.hits) hosting view hit tests, \(HitTestGuard.nested) nested, \(HitTestGuard.caught) without a context, \(HitTestProbe.changes) view moves and \(HitTestProbe.hovers) hover updates inside them"
+            let text: String = "\(HitTestGuard.hits) hosting view hit tests, \(HitTestGuard.nested) nested, \(HitTestGuard.caught) without a context, \(HitTestProbe.changes) of \(HitTestProbe.moves) view moves and \(HitTestProbe.hovers) of \(HitTestProbe.updates) hover updates inside them"
             guard text != HitTestProbe.said else { return }
             HitTestProbe.said = text
             AppHealth.shared.log("hit-probe", text)

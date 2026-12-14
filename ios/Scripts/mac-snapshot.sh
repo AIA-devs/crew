@@ -436,6 +436,7 @@ reveal_link() {
     fi
     sleep 0.8
   done
+  [ "${2:-}" = peek ] && return 0
   file_link "$label"
 }
 
@@ -2336,8 +2337,25 @@ secrets() {
 }
 
 picture_open() {
-  local round="$1"
-  reveal_link "~/crew-snapshot/screen.png" || return 1
+  local round="$1" above below ax ay aw ah bx by x y
+  if seen "~/crew-snapshot/screen.png"; then
+    reveal_link "~/crew-snapshot/screen.png" || return 1
+  else
+    reveal_link "~/crew-snapshot/server.log" peek
+    above="$(run_tool frame "$(app_pid)" "~/crew-snapshot/build-report.pdf")"
+    below="$(run_tool frame "$(app_pid)" "~/crew-snapshot/server.log")"
+    read -r ax ay aw ah _ <<< "$above"
+    read -r bx by _ <<< "$below"
+    if ! [ "${ah:-x}" -eq "${ah:-x}" ] 2>/dev/null || ! [ "${by:-x}" -eq "${by:-x}" ] 2>/dev/null; then
+      note "picture $round: the link's neighbours are not found ($above / $below)"
+      return 1
+    fi
+    x=$((bx + 30))
+    y=$(((ay + ah + by) / 2))
+    run_tool pointer move "$x" "$y" > /dev/null
+    sleep 0.15
+    note "picture $round: the link's text view is awake, clicked between its neighbours: $(run_tool clicks "$x" "$y" 1)"
+  fi
   for _ in $(seq 1 16); do
     if seen "=Close the file"; then
       sleep 1.2
@@ -2381,7 +2399,7 @@ picture_close() {
 }
 
 picture() {
-  local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-12}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
+  local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-16}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
   [ -n "$agent" ] || return 0
   name="$mode"
   args=(-crewHitProbe YES)
