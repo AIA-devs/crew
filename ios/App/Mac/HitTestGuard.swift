@@ -25,6 +25,8 @@ enum HitTestGuard {
     nonisolated(unsafe) private static var nilLogs: Int = 0
     nonisolated(unsafe) private(set) static var nested: Int = 0
     nonisolated(unsafe) private(set) static var caught: Int = 0
+    nonisolated(unsafe) private(set) static var running: Int = 0
+    nonisolated(unsafe) private(set) static var hits: Int = 0
 
     static func cover(_ window: UIWindow) {
         #if DEBUG
@@ -106,7 +108,10 @@ enum HitTestGuard {
                 HitTestGuard.reentered(view, event: event)
             }
             HitTestGuard.inside[key] = depth + 1
+            HitTestGuard.running += 1
+            HitTestGuard.hits += 1
             defer {
+                HitTestGuard.running -= 1
                 if depth == 0 {
                     HitTestGuard.inside.removeValue(forKey: key)
                 } else {
@@ -174,6 +179,76 @@ enum HitTestHooks {
             }
             AppHealth.shared.log("hit-hook", "alive after \(hosts.count) calls without a context")
         }
+    }
+}
+
+enum HitTestProbe {
+    typealias MoveCall = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
+    typealias HoverCall = @convention(c) (UnsafeMutableRawPointer, Selector, UnsafeMutableRawPointer?, Bool) -> Void
+
+    static let maxLogs: Int = 5
+
+    nonisolated(unsafe) private static var armed: Bool = false
+    nonisolated(unsafe) private static var changes: Int = 0
+    nonisolated(unsafe) private static var hovers: Int = 0
+    nonisolated(unsafe) private static var changeLogs: Int = 0
+    nonisolated(unsafe) private static var hoverLogs: Int = 0
+    nonisolated(unsafe) private static var said: String = ""
+
+    static func arm() {
+        guard !armed, UserDefaults.standard.bool(forKey: "crewHitProbe") else { return }
+        armed = true
+        let moveSelector: Selector = #selector(UIView.didMoveToWindow)
+        if let method = class_getInstanceMethod(UIView.self, moveSelector) {
+            let original: IMP = method_getImplementation(method)
+            let block: @convention(block) (UnsafeMutableRawPointer) -> Void = { (view: UnsafeMutableRawPointer) in
+                if HitTestGuard.running > 0 {
+                    HitTestProbe.changed(view)
+                }
+                unsafeBitCast(original, to: MoveCall.self)(view, moveSelector)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+        let hoverSelector: Selector = NSSelectorFromString("_setNeedsUpdateForWindow:forcingHitTest:")
+        if let hoverClass = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(hoverClass, hoverSelector) {
+            let original: IMP = method_getImplementation(method)
+            let block: @convention(block) (UnsafeMutableRawPointer, UnsafeMutableRawPointer?, Bool) -> Void = { (event: UnsafeMutableRawPointer, window: UnsafeMutableRawPointer?, forcing: Bool) in
+                if HitTestGuard.running > 0 {
+                    HitTestProbe.hoverUpdate(forcing)
+                }
+                unsafeBitCast(original, to: HoverCall.self)(event, hoverSelector, window, forcing)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+        AppHealth.shared.log("hit-probe", "armed: view moves and hover updates inside hosting view hit tests go to the log")
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { (_: Timer) in
+            let text: String = "\(HitTestGuard.hits) hosting view hit tests, \(HitTestGuard.nested) nested, \(HitTestGuard.caught) without a context, \(HitTestProbe.changes) view moves and \(HitTestProbe.hovers) hover updates inside them"
+            guard text != HitTestProbe.said else { return }
+            HitTestProbe.said = text
+            AppHealth.shared.log("hit-probe", text)
+        }
+    }
+
+    private static func changed(_ pointer: UnsafeMutableRawPointer) {
+        changes += 1
+        guard changeLogs < maxLogs else { return }
+        changeLogs += 1
+        let view: UIView = Unmanaged<UIView>.fromOpaque(pointer).takeUnretainedValue()
+        let entered: Bool = MainActor.assumeIsolated { view.window != nil }
+        let name: String = String(NSStringFromClass(type(of: view)).prefix(80))
+        AppHealth.shared.log("hit-change", "\(name) \(entered ? "entered" : "left") the window inside a hosting view hit test · \(changes) this launch\n\(stack())")
+    }
+
+    private static func hoverUpdate(_ forcing: Bool) {
+        hovers += 1
+        guard hoverLogs < maxLogs else { return }
+        hoverLogs += 1
+        AppHealth.shared.log("hit-hover-update", "UIKit asked for a hover update\(forcing ? ", forcing a hit test," : "") inside a hosting view hit test · \(hovers) this launch\n\(stack())")
+    }
+
+    private static func stack() -> String {
+        let addresses: [UInt64] = Thread.callStackReturnAddresses.dropFirst(2).prefix(90).map { UInt64($0.uintValue) }
+        return StackSampler.describe(addresses).joined(separator: "\n")
     }
 }
 #endif

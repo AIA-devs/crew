@@ -2384,6 +2384,7 @@ picture() {
   local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-12}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
   [ -n "$agent" ] || return 0
   name="$mode"
+  args=(-crewHitProbe YES)
   [ "$guarded" = guarded ] || { args=(-crewHitGuard NO); name="unguarded-$mode"; }
   defaults write com.apple.CrashReporter DialogType none
   look "$mode"
@@ -2422,7 +2423,8 @@ picture() {
   quit_app
   log="$(app_log "$since" 1000)"
   echo "$log" > "$out/app-log-picture-$name-$tag.txt"
-  note "picture $name: $opened of $rounds rounds opened the picture, $crashed crashes, hit-nil lines $(grep -c " · hit-nil: " <<< "$log"), hit-nested lines $(grep -c " · hit-nested: " <<< "$log"), crash reports in the app log $(grep -c " · previous-run: crashed" <<< "$log")"
+  note "picture $name: $opened of $rounds rounds opened the picture, $crashed crashes, hit-nil lines $(grep -c " · hit-nil: " <<< "$log"), hit-nested lines $(grep -c " · hit-nested: " <<< "$log"), hit-change lines $(grep -c " · hit-change: " <<< "$log"), hit-hover-update lines $(grep -c " · hit-hover-update: " <<< "$log"), crash reports in the app log $(grep -c " · previous-run: crashed" <<< "$log")"
+  note "picture $name probe: $(grep " · hit-probe: " <<< "$log" | tail -1 | sed 's/.* · hit-probe: //')"
   if [ "$guarded" != guarded ]; then
     note "picture-close-unguarded-$mode: the app quit $crashed times in $opened closes without the hit test guard"
     return 0
