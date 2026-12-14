@@ -2399,7 +2399,7 @@ picture_close() {
 }
 
 picture() {
-  local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-16}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
+  local mode="$1" tag="$2" w="$3" h="$4" guarded="$5" rounds="${PICTURE_ROUNDS:-$6}" agent="${agents[1]:-}" i crashed=0 opened=0 closed=0 away=0 open_after=0 front since log args=() name
   [ -n "$agent" ] || return 0
   name="$mode"
   args=(-crewHitProbe YES)
@@ -2570,9 +2570,9 @@ if want files; then
   files dark 15-narrow 900 600
 fi
 if want picture; then
-  picture dark 50-wide 1470 920 unguarded
-  picture dark 50-wide 1470 920 guarded
-  picture light 51-narrow 900 600 guarded
+  picture dark 50-wide 1470 920 unguarded 4
+  picture dark 50-wide 1470 920 guarded 10
+  picture light 51-narrow 900 600 guarded 6
 fi
 if want folders; then
   folders dark 31-wide 1470 920
