@@ -5,9 +5,11 @@ import ObjectiveC
 enum HitTestGuard {
     typealias ContextCall = @convention(c) (UnsafeMutableRawPointer, Selector, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     typealias HitCall = @convention(c) (UnsafeMutableRawPointer, Selector, CGPoint, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    typealias MoveCall = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
 
     static let contextSelector: Selector = NSSelectorFromString("_hitTestWithContext:")
     static let hitSelector: Selector = #selector(UIView.hitTest(_:with:))
+    static let moveSelector: Selector = #selector(UIView.didMoveToWindow)
     static let maxLogs: Int = 5
 
     nonisolated(unsafe) private static var enabled: Bool = true
@@ -15,6 +17,7 @@ enum HitTestGuard {
     nonisolated(unsafe) private static var originalHit: IMP?
     nonisolated(unsafe) private static var contextGuard: IMP?
     nonisolated(unsafe) private static var hitGuard: IMP?
+    nonisolated(unsafe) private static var originalMove: IMP?
     nonisolated(unsafe) private static var seen: Set<ObjectIdentifier> = []
     nonisolated(unsafe) private static var inside: [UInt: Int] = [:]
     nonisolated(unsafe) private static var covered: [String] = []
@@ -35,6 +38,7 @@ enum HitTestGuard {
         }
         #endif
         guard enabled else { return }
+        watchWindows()
         var stack: [UIView] = [window]
         if let root = window.rootViewController?.view {
             stack.append(root)
@@ -45,10 +49,36 @@ enum HitTestGuard {
             patch(type(of: view))
             stack.append(contentsOf: view.subviews)
         }
+        report()
+    }
+
+    private static func report() {
         guard !covered.isEmpty, covered.count + shared != reported, reports < maxLogs else { return }
         reported = covered.count + shared
         reports += 1
-        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.prefix(3).joined(separator: ", "))")
+        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.suffix(3).joined(separator: ", "))")
+    }
+
+    private static func watchWindows() {
+        guard originalMove == nil, let method = class_getInstanceMethod(UIView.self, moveSelector) else { return }
+        let original: IMP = method_getImplementation(method)
+        originalMove = original
+        let block: @convention(block) (UnsafeMutableRawPointer) -> Void = { (view: UnsafeMutableRawPointer) in
+            unsafeBitCast(original, to: MoveCall.self)(view, HitTestGuard.moveSelector)
+            HitTestGuard.moved(view)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func moved(_ pointer: UnsafeMutableRawPointer) {
+        #if DEBUG
+        HitTestProbe.moved(pointer)
+        #endif
+        let object: AnyObject = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+        let cls: AnyClass = type(of: object)
+        guard !seen.contains(ObjectIdentifier(cls)) else { return }
+        patch(cls)
+        report()
     }
 
     private static func patch(_ cls: AnyClass) {
@@ -183,7 +213,6 @@ enum HitTestHooks {
 }
 
 enum HitTestProbe {
-    typealias MoveCall = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
     typealias HoverCall = @convention(c) (UnsafeMutableRawPointer, Selector, UnsafeMutableRawPointer?, Bool) -> Void
 
     static let maxLogs: Int = 5
@@ -200,18 +229,6 @@ enum HitTestProbe {
     static func arm() {
         guard !armed, UserDefaults.standard.bool(forKey: "crewHitProbe") else { return }
         armed = true
-        let moveSelector: Selector = #selector(UIView.didMoveToWindow)
-        if let method = class_getInstanceMethod(UIView.self, moveSelector) {
-            let original: IMP = method_getImplementation(method)
-            let block: @convention(block) (UnsafeMutableRawPointer) -> Void = { (view: UnsafeMutableRawPointer) in
-                HitTestProbe.moves += 1
-                if HitTestGuard.running > 0 {
-                    HitTestProbe.changed(view)
-                }
-                unsafeBitCast(original, to: MoveCall.self)(view, moveSelector)
-            }
-            method_setImplementation(method, imp_implementationWithBlock(block))
-        }
         let hoverSelector: Selector = NSSelectorFromString("_setNeedsUpdateForWindow:forcingHitTest:")
         if let hoverClass = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(hoverClass, hoverSelector) {
             let original: IMP = method_getImplementation(method)
@@ -233,7 +250,10 @@ enum HitTestProbe {
         }
     }
 
-    private static func changed(_ pointer: UnsafeMutableRawPointer) {
+    static func moved(_ pointer: UnsafeMutableRawPointer) {
+        guard armed else { return }
+        moves += 1
+        guard HitTestGuard.running > 0 else { return }
         changes += 1
         guard changeLogs < maxLogs else { return }
         changeLogs += 1
