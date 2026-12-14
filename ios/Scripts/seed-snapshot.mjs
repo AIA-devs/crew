@@ -71,6 +71,10 @@ class Socket {
     this.ws.on("message", (data, isBinary) => {
       if (isBinary) return;
       const frame = JSON.parse(data.toString());
+      if (frame.t === "ping") {
+        this.ws.send(JSON.stringify({ t: "pong" }));
+        return;
+      }
       this.frames.push(frame);
       for (const waiter of this.waiters.slice()) {
         if (waiter.pred(frame)) {
