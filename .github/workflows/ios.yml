@@ -29,9 +29,13 @@ on:
         type: string
         default: ""
       iphone_ui:
-        description: Run the iPhone UI tests (reply by double tap and swipe, the jump-down button, the composer scrolling to the end of typed and pasted text, the Flock) in a simulator against a fake server
+        description: Run the iPhone UI tests (reply by double tap and swipe, the jump-down button and messages arriving in an open chat, the composer scrolling to the end of typed and pasted text, the Flock) in a simulator against a fake server
         type: boolean
         default: false
+      iphone_runner:
+        description: The runner for iphone_ui (xcode-27 or macos-26 when macos-15 has no capacity)
+        type: string
+        default: macos-15
       perf:
         description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
         type: boolean
@@ -166,7 +170,7 @@ jobs:
 
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
     timeout-minutes: 40
     env:
       CREW_PORT: "4831"
