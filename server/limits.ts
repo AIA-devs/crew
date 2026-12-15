@@ -228,7 +228,7 @@ export class Limits {
     const sorted = [...held].sort((a, b) => this.shownAt(a).localeCompare(this.shownAt(b)));
     const firsts = sorted.filter((pause, index) => sorted.findIndex((other) => (other.home ?? null) === (pause.home ?? null)) === index);
     if (firsts.length > 1) {
-      this.deps.banner(TEXT.limitBannerMany(firsts.map((pause) => ({ when: this.label(this.shownAt(pause)), account: pause.account ?? null }))));
+      this.deps.banner(TEXT.limitBannerMany(firsts.map((pause) => `${this.label(this.shownAt(pause))} (${pause.account ?? "Claude"})`).join(", ")));
       return;
     }
     this.deps.banner(TEXT.limitBanner(this.label(this.shownAt(sorted[0]!)), sorted[0]!.account));
