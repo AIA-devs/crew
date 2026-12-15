@@ -653,6 +653,7 @@ page_failed=""
 secret_failed=""
 picture_failed=""
 hit_failed=""
+gif_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -686,6 +687,9 @@ verdict() {
       ;;
     hit-*)
       [[ "$2" == FAIL* ]] && hit_failed+=" $1"
+      ;;
+    gif-*)
+      [[ "$2" == FAIL* ]] && gif_failed+=" $1"
       ;;
   esac
   return 0
@@ -2765,6 +2769,205 @@ hits() {
   if [ "$bars" = unset ]; then defaults delete -g AppleShowScrollBars 2>/dev/null || true; else defaults write -g AppleShowScrollBars -string "$bars"; fi
 }
 
+gif_at=""
+
+gif_play() {
+  local what="$1" region="$2" name="$3" x y w h result color seen=""
+  read -r x y w h <<< "$region"
+  gif_at=""
+  if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null || [ "$w" -le 0 ] || [ "$h" -le 0 ]; then
+    verdict "gif-plays-$name" "FAIL ($what: no region to look at, got '$region')"
+    return 1
+  fi
+  for _ in $(seq 1 40); do
+    rm -f "$out/gif-sample.png"
+    if screencapture -x -t png -R "$x,$y,$w,$h" "$out/gif-sample.png" 2> /dev/null && [ -s "$out/gif-sample.png" ]; then
+      result="$(run_tool color "$out/gif-sample.png" "$x" "$y" "$w" "$h")"
+      color="${result%% *}"
+      [[ "$result" == *" at "* ]] && gif_at="${result##* at }"
+      [[ " $seen " == *" $color "* ]] || seen+=" $color"
+      [[ " $seen " == *" red "* && " $seen " == *" blue "* ]] && break
+    else
+      result="screencapture wrote no picture"
+    fi
+    sleep "0.$((RANDOM % 3 + 1))"
+  done
+  rm -f "$out/gif-sample.png"
+  note "gif $name: in $x,$y ${w}x$h seen:$seen; last: $result"
+  if [[ " $seen " == *" red "* && " $seen " == *" blue "* ]]; then
+    verdict "gif-plays-$name" pass
+  else
+    verdict "gif-plays-$name" "FAIL ($what showed only$seen; the GIF has red and blue frames)"
+  fi
+}
+
+gif_row() {
+  run_tool frames "$(app_pid)" "*$1" | awk '$3 > 40 && $4 > 40' | sort -k2 -n | tail -1
+}
+
+gif_window() {
+  local info wx wy ww wh
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  echo "$wx $wy $ww $wh"
+}
+
+gif_tile() {
+  local rx ry rw rh
+  read -r rx ry rw rh <<< "$(run_tool frames "$(app_pid)" "Pasted image.gif, ready" | awk '$3 > 30 && $3 < 200' | tail -1)"
+  if [ "${rh:-x}" -eq "${rh:-x}" ] 2>/dev/null; then
+    echo "$rx $ry $rw $rh"
+    return 0
+  fi
+  read -r rx ry rw rh <<< "$(run_tool frames "$(app_pid)" "=Remove Pasted image.gif" | tail -1)"
+  [ "${rh:-x}" -eq "${rh:-x}" ] 2>/dev/null || return 1
+  echo "$((rx + rw / 2 + 5 - 64)) $((ry + rh / 2 - 5)) 64 64"
+}
+
+gif_reveal() {
+  local wx wy ww wh x y w h sx by last=""
+  for _ in $(seq 1 30); do
+    read -r wx wy ww wh <<< "$(gif_window)"
+    [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null || return 1
+    sx="$(chat_x "$wx" "$ww")"
+    by=$((wy + wh / 2))
+    read -r x y w h <<< "$(gif_row "Image loop.gif")"
+    if [ -n "$y" ] && [ "$y" = "$last" ]; then
+      note "gif: the message stays at $x $y ${w}x$h"
+      return 0
+    fi
+    last="$y"
+    if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+      run_tool wheel "$sx" "$by" 600 > /dev/null
+    elif [ "$y" -lt $((wy + 90)) ]; then
+      run_tool wheel "$sx" "$by" "$(( wy + 130 - y > 1200 ? 1200 : wy + 130 - y ))" > /dev/null
+    elif [ $((y + h)) -gt $((wy + wh - 100)) ] && [ "$y" -gt $((wy + 130)) ]; then
+      run_tool wheel "$sx" "$by" "-$(( y + h - wy - wh + 150 > 1200 ? 1200 : y + h - wy - wh + 150 ))" > /dev/null
+    else
+      note "gif: the message is in view at $x $y ${w}x$h"
+      return 0
+    fi
+    sleep 0.6
+  done
+  note "gif: the message did not come into view: ${y:-not found}"
+  return 1
+}
+
+gif() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-}" row window x y pane tile result
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  quit_app
+  start "$mode-$tag-gif" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  gif_reveal
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-gif-$mode.txt"
+  window="$(gif_window)"
+  row="$(gif_row "Image loop.gif")"
+  if [ -z "$row" ]; then
+    shot "$tag-gif-no-bubble-$mode"
+    verdict "gif-plays-bubble-$mode" "FAIL (no message with Image loop.gif in the chat; see ui-tree-$tag-gif-$mode.txt)"
+    quit_app
+    return 1
+  fi
+  gif_play "the GIF in the chat" "$row" "bubble-$mode"
+  shot "$tag-gif-chat-$mode"
+
+  sleep 1
+  row="$(gif_row "Image loop.gif")"
+  read -r x y w h <<< "$row"
+  if [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null && screencapture -x -t png -R "$x,$y,$w,$h" "$out/gif-sample.png" 2> /dev/null; then
+    result="$(run_tool color "$out/gif-sample.png" "$x" "$y" "$w" "$h")"
+    [[ "$result" == *" at "* ]] && gif_at="${result##* at }"
+    rm -f "$out/gif-sample.png"
+  fi
+  if [ -n "$gif_at" ]; then
+    read -r x y <<< "$gif_at"
+    note "gif: click on the GIF at $x,$y (row $row): $(run_tool clicks "$x" "$y" 1)"
+    for _ in $(seq 1 24); do
+      seen "=Close" && break
+      sleep 0.25
+    done
+    if ! seen "=Close"; then
+      shot "$tag-gif-click-missed-$mode"
+      note "gif: the click did not open the GIF; pressing its message instead: $(run_tool press "$(app_pid)" "*Image loop.gif")"
+      for _ in $(seq 1 24); do
+        seen "=Close" && break
+        sleep 0.25
+      done
+    fi
+    sleep 1
+  fi
+  if seen "=Close"; then
+    gif_play "the GIF opened full screen" "$(gif_window)" "viewer-$mode"
+    shot "$tag-gif-viewer-$mode"
+    if seen "=Share"; then verdict "gif-viewer-share-$mode" pass; else verdict "gif-viewer-share-$mode" "FAIL (no Share button)"; fi
+    press "=Close" || run_tool key escape > /dev/null
+    sleep 1.5
+  else
+    shot "$tag-gif-no-viewer-$mode"
+    verdict "gif-plays-viewer-$mode" "FAIL (the GIF did not open full screen after a click at ${gif_at:-nothing})"
+  fi
+
+  if reveal_link "~/crew-snapshot/loop.gif"; then
+    for _ in $(seq 1 24); do
+      seen "=Close the file" && break
+      sleep 0.25
+    done
+    sleep 1.5
+    window="$(gif_window)"
+    read -r x y w h <<< "$window"
+    read -r pane _ <<< "$(run_tool center "$(app_pid)" "Resize the file pane")"
+    if [ "${pane:-x}" -eq "${pane:-x}" ] 2>/dev/null && [ "$pane" -gt "$x" ]; then
+      gif_play "the GIF in the file pane" "$((pane + 4)) $((y + 60)) $((x + w - pane - 8)) $((h - 70))" "pane-$mode"
+    else
+      verdict "gif-plays-pane-$mode" "FAIL (the file pane did not open)"
+    fi
+    shot "$tag-gif-pane-$mode"
+    press "=Close the file" > /dev/null || true
+    sleep 1
+  else
+    verdict "gif-plays-pane-$mode" "FAIL (no link to ~/crew-snapshot/loop.gif)"
+  fi
+
+  note "copy gif: $(run_tool copygif "$HOME/crew-snapshot/loop.gif")"
+  note "composer: $(run_tool click "$(app_pid)" "Message")"
+  sleep 0.5
+  run_tool key v command > /dev/null
+  for _ in $(seq 1 40); do
+    seen "Pasted image.gif, ready" && break
+    sleep 0.25
+  done
+  sleep 0.5
+  tile="$(gif_tile)"
+  if [ -n "$tile" ]; then
+    gif_play "the pasted GIF in the composer" "$tile" "paste-tile-$mode"
+    shot "$tag-gif-paste-tile-$mode"
+    run_tool key return > /dev/null
+    sleep 3
+    result="$(file_row "Pasted image.gif")"
+    note "gif paste: the newest Pasted image.gif row: $result"
+    if [[ "$result" == "image/gif "* ]]; then verdict "gif-paste-uploads-gif-$mode" pass; else verdict "gif-paste-uploads-gif-$mode" "FAIL (uploaded as $result)"; fi
+    row="$(gif_row "Image Pasted image.gif")"
+    if [ -n "$row" ]; then
+      gif_play "the sent GIF in the chat" "$row" "paste-sent-$mode"
+      shot "$tag-gif-paste-sent-$mode"
+    else
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-gif-sent-$mode.txt"
+      verdict "gif-plays-paste-sent-$mode" "FAIL (no message with Image Pasted image.gif in the chat)"
+    fi
+  else
+    shot "$tag-gif-paste-no-tile-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-gif-paste-$mode.txt"
+    verdict "gif-plays-paste-tile-$mode" "FAIL (no Pasted image.gif tile in the composer after ⌘V; a pasted GIF used to become Pasted image.png)"
+  fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -2875,8 +3078,12 @@ if want picture; then
   picture dark 50-wide 1470 920 guarded 10
   picture light 51-narrow 900 600 guarded 6
 fi
+if want gif; then
+  gif dark 52-wide 1470 920
+  gif light 53-narrow 900 600
+fi
 if want hits; then
-  hits dark 52-default
+  hits dark 54-default
 fi
 if want folders; then
   folders dark 31-wide 1470 920
@@ -2933,9 +3140,12 @@ fi
 if [ -n "$picture_failed" ]; then
   note "picture pane checks failed:$picture_failed"
 fi
+if [ -n "$gif_failed" ]; then
+  note "gif checks failed:$gif_failed"
+fi
 if [ -n "$hit_failed" ]; then
   note "hit test checks failed:$hit_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$hit_failed" ]; then
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ]; then
   exit 1
 fi

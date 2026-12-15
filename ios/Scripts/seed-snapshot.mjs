@@ -198,6 +198,97 @@ const desktopShot = () =>
     return [255, 255, 255];
   });
 
+function lzw(minCode, pixels) {
+  const clear = 1 << minCode;
+  const end = clear + 1;
+  let size = minCode + 1;
+  let next = end + 1;
+  let table = new Map();
+  const out = [];
+  let acc = 0;
+  let bits = 0;
+  const emit = (code) => {
+    acc |= code << bits;
+    bits += size;
+    while (bits >= 8) {
+      out.push(acc & 0xff);
+      acc >>>= 8;
+      bits -= 8;
+    }
+  };
+  emit(clear);
+  let prefix = pixels[0];
+  for (let i = 1; i < pixels.length; i++) {
+    const pixel = pixels[i];
+    const key = prefix * 256 + pixel;
+    const known = table.get(key);
+    if (known !== undefined) {
+      prefix = known;
+      continue;
+    }
+    emit(prefix);
+    if (next === 4096) {
+      emit(clear);
+      table = new Map();
+      size = minCode + 1;
+      next = end + 1;
+    } else {
+      if (next >= 1 << size) size++;
+      table.set(key, next++);
+    }
+    prefix = pixel;
+  }
+  emit(prefix);
+  emit(end);
+  if (bits > 0) out.push(acc & 0xff);
+  return Buffer.from(out);
+}
+
+function gif(width, height, palette, frames) {
+  const u16 = (value) => Buffer.from([value & 0xff, (value >> 8) & 0xff]);
+  const colors = Buffer.alloc(4 * 3);
+  palette.slice(0, 4).forEach((color, index) => colors.set(color, index * 3));
+  const parts = [Buffer.from("GIF89a", "ascii"), u16(width), u16(height), Buffer.from([0x91, 0, 0]), colors];
+  parts.push(Buffer.from([0x21, 0xff, 0x0b]), Buffer.from("NETSCAPE2.0", "ascii"), Buffer.from([3, 1, 0, 0, 0]));
+  for (const { delay, paint } of frames) {
+    parts.push(Buffer.from([0x21, 0xf9, 4, 0]), u16(delay), Buffer.from([0, 0]));
+    parts.push(Buffer.from([0x2c]), u16(0), u16(0), u16(width), u16(height), Buffer.from([0]));
+    const pixels = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels[y * width + x] = paint(x / width, y / height);
+    const data = lzw(2, pixels);
+    parts.push(Buffer.from([2]));
+    for (let at = 0; at < data.length; at += 255) {
+      const block = data.subarray(at, at + 255);
+      parts.push(Buffer.from([block.length]), block);
+    }
+    parts.push(Buffer.from([0]));
+  }
+  parts.push(Buffer.from([0x3b]));
+  return Buffer.concat(parts);
+}
+
+const loopGif = () =>
+  gif(
+    240,
+    160,
+    [
+      [229, 72, 77],
+      [62, 99, 221],
+      [255, 255, 255],
+      [24, 24, 27],
+    ],
+    [0, 1, 2, 3].map((step) => ({
+      delay: 50,
+      paint: (x, y) => {
+        const dx = x - (0.14 + 0.24 * step);
+        const dy = ((y - 0.24) * 2) / 3;
+        if (dx * dx + dy * dy < 0.006) return 2;
+        if (y > 0.86 && x < 0.25 * (step + 1)) return 3;
+        return step % 2;
+      },
+    })),
+  );
+
 async function upload(agentId, name, bytes) {
   const res = await request(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
@@ -563,6 +654,11 @@ const scenarios = [
     await andreiPhoto(agentId, "Вот что у меня на экране после обновления: карточка висит поверх часов, а кнопки внизу не нажимаются. Я бы хотел, чтобы здесь вместо одной кнопки были все варианты ответа, сколько их есть в карточке, чтобы я мог не только соглашаться.", ["lock-screen.png", phoneShot()]);
     await andreiPhoto(agentId, "График за ночь", ["pulse.png", chart()]);
     await andreiPhoto(agentId, "", ["pulse-day.png", chart()], ["lock-screen-2.png", phoneShot()]);
+    const gifFolder = join(homedir(), "crew-snapshot");
+    mkdirSync(gifFolder, { recursive: true });
+    writeFileSync(join(gifFolder, "loop.gif"), loopGif());
+    await andreiPhoto(agentId, "Гифка с экрана", ["loop.gif", loopGif()]);
+    await agentSays(agentId, "~/crew-snapshot/loop.gif");
     socket.send({ t: "read", agentId });
     return {};
   },
