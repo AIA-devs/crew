@@ -147,7 +147,7 @@ public actor CrewConnection {
     public static let heldDiagLimit = 20
     private var appDiags: AppDiagOutbox?
 
-    public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
+    public init(url: URL, settings: ConnectionSettings = ConnectionSettings(), pending: [PendingSend] = [], now: @escaping @Sendable () -> Date = { Date() }, factory: TransportFactory? = nil) {
         self.url = url
         self.settings = settings
         self.now = now
@@ -157,6 +157,7 @@ public actor CrewConnection {
         self.backoff = Backoff(base: settings.retryBase, cap: settings.retryCap)
         var outbox = Outbox()
         outbox.ackTimeout = settings.ackTimeout
+        outbox.restore(pending)
         self.outbox = outbox
         let (stream, continuation) = AsyncStream.makeStream(of: CrewEvent.self, bufferingPolicy: .bufferingNewest(256))
         self.events = stream
@@ -259,9 +260,13 @@ public actor CrewConnection {
         waiter.continuation.resume(returning: written)
     }
 
-    public func setURL(_ url: URL) {
+    public func setURL(_ url: URL, pending: [PendingSend]? = nil) {
         guard url != self.url else { return }
         self.url = url
+        if let pending {
+            outbox.dropPendingTexts()
+            outbox.restore(pending)
+        }
         let wasRunning = running
         stop()
         state = CrewState()

@@ -196,6 +196,18 @@ public struct Outbox: Hashable, Sendable {
         items.removeAll { $0.clientId == clientId }
     }
 
+    public mutating func restore(_ pending: [PendingSend]) {
+        for send in pending where item(send.clientId) == nil {
+            add(kind: .text, agentId: send.agentId, text: send.text, questionId: nil, frame: .send(agentId: send.agentId, text: send.text, clientId: send.clientId, replyTo: send.replyToId, attachments: send.attachments.map(\.id)), replyTo: send.reply, attachments: send.attachments, clientId: send.clientId, now: send.createdAt)
+            items[items.count - 1].failed = send.failed
+            items[items.count - 1].error = send.error
+        }
+    }
+
+    public mutating func dropPendingTexts() {
+        items.removeAll { $0.kind == .text && $0.ackedAt == nil }
+    }
+
     public mutating func dropFailedAnswers(questionId: String) {
         items.removeAll { $0.questionId == questionId && $0.failed }
     }
