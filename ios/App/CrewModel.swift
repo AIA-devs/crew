@@ -285,7 +285,7 @@ final class CrewModel {
         sending.append(PendingSend(clientId: clientId, agentId: agentId, text: trimmed, replyToId: replyTo, reply: reply, attachments: attachments, createdAt: Date()))
         clearReply(agentId: agentId)
         drafts.set("", for: agentId)
-        saveDrafts(wait: false)
+        saveDrafts(wait: true)
         let connection = self.connection
         Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo, attachments: attachments, clientId: clientId) }
     }

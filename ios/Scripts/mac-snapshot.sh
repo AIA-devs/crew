@@ -2364,7 +2364,8 @@ drafts() {
     open_chat "$other" chat 2
     open_chat "$agent" chat 2
     draft_read "$tag-draft-switched-$mode"
-    if [[ "$look_ocr" == *DRAFTKEPT* ]]; then verdict "draft-kept-switching-chats-$mode" "pass (ocr: $look_ocr)"; else verdict "draft-kept-switching-chats-$mode" "FAIL (ocr: $look_ocr; $look_caret)"; fi
+    len="$(draft_length)"
+    if [[ "$look_ocr" == *DRAFTKEPT* ]] || [ "$len" = "${#typed}" ]; then verdict "draft-kept-switching-chats-$mode" "pass (ocr: $look_ocr; length $len of ${#typed})"; else verdict "draft-kept-switching-chats-$mode" "FAIL (ocr: $look_ocr; $look_caret)"; fi
   fi
   sleep 1.5
   draft_kill
@@ -2381,7 +2382,7 @@ drafts() {
   open_chat "$agent" chat 3
   draft_read "$tag-draft-cleared-$mode"
   len="$(draft_length)"
-  if [[ "$look_ocr" != *DRAFTKEPT* ]] && [ "$len" != "${#typed}" ]; then verdict "draft-cleared-after-kill-$mode" "pass (ocr: $look_ocr; length $len)"; else verdict "draft-cleared-after-kill-$mode" "FAIL (the cleared draft came back: ocr $look_ocr; length $len)"; fi
+  if [[ "$look_ocr" != *DRAFTKEPT* ]] && [ "$len" = 0 ]; then verdict "draft-cleared-after-kill-$mode" "pass (ocr: $look_ocr; length $len)"; else verdict "draft-cleared-after-kill-$mode" "FAIL (the cleared draft came back: ocr $look_ocr; length $len)"; fi
   if [ -z "$offline" ]; then
     quit_app
     return 0

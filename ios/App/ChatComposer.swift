@@ -114,6 +114,9 @@ struct ChatComposer: View {
         .onChange(of: text) { _, newValue in
             model.setDraft(newValue, for: agentId)
         }
+        .onChange(of: model.serverURL) { _, _ in
+            text = model.draft(for: agentId)
+        }
         .onChange(of: model.replyTargets.request(for: agentId)) { _, newValue in
             if newValue != nil {
                 focusRequest += 1
