@@ -2672,18 +2672,23 @@ gif_tile() {
 }
 
 gif_reveal() {
-  local wx wy ww wh x y w h sx by
+  local wx wy ww wh x y w h sx by last=""
   for _ in $(seq 1 30); do
     read -r wx wy ww wh <<< "$(gif_window)"
     [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null || return 1
     sx="$(chat_x "$wx" "$ww")"
     by=$((wy + wh / 2))
     read -r x y w h <<< "$(gif_row "Image loop.gif")"
+    if [ -n "$y" ] && [ "$y" = "$last" ]; then
+      note "gif: the message stays at $x $y ${w}x$h"
+      return 0
+    fi
+    last="$y"
     if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
       run_tool wheel "$sx" "$by" 600 > /dev/null
     elif [ "$y" -lt $((wy + 90)) ]; then
       run_tool wheel "$sx" "$by" "$(( wy + 130 - y > 1200 ? 1200 : wy + 130 - y ))" > /dev/null
-    elif [ $((y + h)) -gt $((wy + wh - 110)) ] && [ "$y" -gt $((wy + 130)) ]; then
+    elif [ $((y + h)) -gt $((wy + wh - 100)) ] && [ "$y" -gt $((wy + 130)) ]; then
       run_tool wheel "$sx" "$by" "-$(( y + h - wy - wh + 150 > 1200 ? 1200 : y + h - wy - wh + 150 ))" > /dev/null
     else
       note "gif: the message is in view at $x $y ${w}x$h"
