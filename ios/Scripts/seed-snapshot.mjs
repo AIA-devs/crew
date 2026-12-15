@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import WebSocket from "ws";
 
@@ -22,6 +23,11 @@ const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const videoFixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "test", "fixtures", "video");
+const videoFixture = (name) => {
+  const path = join(videoFixtures, name);
+  return existsSync(path) ? readFileSync(path) : null;
+};
 
 async function request(url, init) {
   for (let attempt = 1; ; attempt++) {
@@ -289,8 +295,8 @@ const loopGif = () =>
     })),
   );
 
-async function upload(agentId, name, bytes) {
-  const res = await request(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
+async function upload(agentId, name, bytes, type = "image/png") {
+  const res = await request(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": type }, body: bytes });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!json.ok) throw new Error(`upload ${name}: ${json.error}`);
   return json.file.id;
@@ -298,7 +304,7 @@ async function upload(agentId, name, bytes) {
 
 async function andreiPhoto(agentId, text, ...photos) {
   const ids = [];
-  for (const [name, bytes] of photos) ids.push(await upload(agentId, name, bytes));
+  for (const [name, bytes, type] of photos) ids.push(await upload(agentId, name, bytes, type));
   const id = clientId();
   socket.send({ t: "send", agentId, text, clientId: id, attachments: ids });
   await socket.waitFor((f) => f.t === "message" && f.message.body?.clientId === id, `${agentId} photo`);
@@ -656,6 +662,16 @@ const scenarios = [
     await andreiPhoto(agentId, "", ["pulse-day.png", chart()], ["lock-screen-2.png", phoneShot()]);
     const gifFolder = join(homedir(), "crew-snapshot");
     mkdirSync(gifFolder, { recursive: true });
+    const clip = videoFixture("clip.mp4");
+    const portrait = videoFixture("portrait.mov");
+    if (clip && portrait) {
+      writeFileSync(join(gifFolder, "clip.mp4"), clip);
+      await andreiPhoto(agentId, "", ["clip.mp4", clip, "video/mp4"]);
+      await andreiPhoto(agentId, "Вертикальное видео с телефона", ["portrait.mov", portrait, "video/quicktime"]);
+      await agentSays(agentId, "~/crew-snapshot/clip.mp4");
+    } else {
+      log(`no video fixtures in ${videoFixtures}: the chat has no videos`);
+    }
     writeFileSync(join(gifFolder, "loop.gif"), loopGif());
     await andreiPhoto(agentId, "Гифка с экрана", ["loop.gif", loopGif()]);
     await agentSays(agentId, "~/crew-snapshot/loop.gif");
