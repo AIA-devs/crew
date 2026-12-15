@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { attachmentLabel, isAudio, isVideo, nativeImages, sniffImage } from "../server/files.ts";
+import { attachmentLabel, isAudio, isVideo, nativeImages, sniffImage, videoLine } from "../server/files.ts";
 import { describeVideo, FfmpegTools, fit, framePlan, mp4Info, readProbe, renderArgs, renderPlan, type RenderPlan, shots, type VideoTools } from "../server/video.ts";
 import { boot, m4a, makeApp, sentTo, type TestApp } from "./helpers.ts";
 
@@ -137,6 +137,20 @@ describe("video helpers", () => {
     assert.equal(renderPlan({ width: null, height: null, duration: 3, audio: false, hdr: false }, "/f"), null);
   });
 
+  test("a video nobody can read gets no facts, not a false 'no sound'; one ffprobe cannot read still gets them from the header", async () => {
+    const failing: VideoTools = {
+      probe: async () => {
+        throw new Error("ffprobe failed: Invalid data found when processing input");
+      },
+      render: async () => {},
+      extractAudio: async () => {},
+    };
+    assert.deepEqual(await describeVideo(join(import.meta.dirname, "video.test.ts"), "/nowhere", failing), { width: null, height: null, duration: null, media: null, error: "ffprobe failed: Invalid data found when processing input" });
+    const header = await describeVideo(TURNED, "/nowhere", failing);
+    assert.deepEqual([header!.width, header!.height, header!.media], [270, 480, { audio: false }]);
+    assert.equal(videoLine({ id: "f1", name: "x.mov", mime: "video/quicktime", size: 1, path: "/x" }), null);
+  });
+
   test("the frame sheet reaches the agent as a picture next to the video", () => {
     const video = { id: "f1", name: "clip.mp4", mime: "video/mp4", size: 9_000_000, path: "/x/clip.mp4", frames: { path: "/x/.frames.jpg", mime: "image/jpeg" as const, size: 120_000, width: 1998, height: 1122, count: 9, at: [] } };
     assert.deepEqual(
@@ -152,11 +166,11 @@ describe("video helpers", () => {
       const { mkdirSync } = await import("node:fs");
       mkdirSync(folder, { recursive: true });
       const landscape = await describeVideo(CLIP, folder, ffmpeg);
-      assert.deepEqual(landscape, { width: 480, height: 270, duration: 4, media: { audio: true, poster: true, frames: { count: 4, width: 960, height: 540, size: landscape!.media.frames!.size, at: [0, 1, 2, 3] } } });
+      assert.deepEqual(landscape, { width: 480, height: 270, duration: 4, media: { audio: true, poster: true, frames: { count: 4, width: 960, height: 540, size: landscape!.media!.frames!.size, at: [0, 1, 2, 3] } } });
       assert.deepEqual(sniffImage(readFileSync(join(folder, ".poster.jpg"))), { mime: "image/jpeg", width: 480, height: 270 });
       assert.deepEqual(sniffImage(readFileSync(join(folder, ".frames.jpg"))), { mime: "image/jpeg", width: 960, height: 540 });
       const portrait = await describeVideo(TURNED, folder, ffmpeg);
-      assert.deepEqual([portrait!.width, portrait!.height, portrait!.media.audio], [270, 480, false]);
+      assert.deepEqual([portrait!.width, portrait!.height, portrait!.media!.audio], [270, 480, false]);
       assert.deepEqual(sniffImage(readFileSync(join(folder, ".poster.jpg"))), { mime: "image/jpeg", width: 270, height: 480 });
       assert.deepEqual(sniffImage(readFileSync(join(folder, ".frames.jpg"))), { mime: "image/jpeg", width: 540, height: 960 });
       const sound = join(folder, "sound.m4a");
