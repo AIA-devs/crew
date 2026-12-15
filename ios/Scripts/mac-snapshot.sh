@@ -2647,7 +2647,11 @@ hit_update() {
   sleep 2
   if [ -z "$(app_pid)" ]; then
     crashed=yes
-    crash_report "$name"
+    for _ in 1 2 3 4; do
+      crash_report "$name"
+      [ -f "$out/crash-$name.ips" ] && break
+      sleep 4
+    done
   fi
   shot "$tag-$name"
   quit_app
