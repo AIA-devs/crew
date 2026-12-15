@@ -186,6 +186,14 @@ const chart = () =>
     return y > 0.9 ? [220, 220, 216] : [250, 250, 248];
   });
 
+const desktopShot = () =>
+  png(1400, 900, (x, y) => {
+    if (y < 0.04) return [236, 236, 238];
+    if (x < 0.22) return [246, 246, 247];
+    if (x > 0.3 && x < 0.9 && y > 0.12 + 0.1 * Math.floor((y - 0.12) / 0.1) && y < 0.18 + 0.1 * Math.floor((y - 0.12) / 0.1)) return [222, 232, 252];
+    return [255, 255, 255];
+  });
+
 async function upload(agentId, name, bytes) {
   const res = await request(`${base}/api/files?agent=${encodeURIComponent(agentId)}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
   const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
@@ -331,6 +339,7 @@ function writeSnapshotFiles() {
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "release-plan.md"), releasePlan);
   writeFileSync(join(folder, "build-report.pdf"), buildReport());
+  writeFileSync(join(folder, "screen.png"), desktopShot());
   writeFileSync(join(folder, "server.log"), serverLog);
   return "~/crew-snapshot";
 }
@@ -504,9 +513,10 @@ const scenarios = [
     await andreiText(agentId, "Ок, а адрес сервера он проверяет?");
     await agentSays(agentId, swiftCode);
     const files = writeSnapshotFiles();
-    await agentSays(agentId, "План релиза, отчёт о сборке и лог сервера:");
+    await agentSays(agentId, "План релиза, отчёт о сборке, снимок экрана и лог сервера:");
     await agentSays(agentId, `${files}/release-plan.md`);
     await agentSays(agentId, `${files}/build-report.pdf`);
+    await agentSays(agentId, `${files}/screen.png`);
     await agentSays(agentId, `${files}/server.log`);
     const folder = writeAtlas();
     if (folder) {
