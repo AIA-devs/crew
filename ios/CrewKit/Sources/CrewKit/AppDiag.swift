@@ -173,7 +173,7 @@ public struct RunRecord: Codable, Equatable, Sendable {
 
 public struct CrashMark: Equatable, Sendable {
     public static let magic: UInt64 = 0x4352_4557_4352_5348
-    public static let frameLimit: Int = 64
+    public static let frameLimit: Int = 256
 
     public var signal: Int32
     public var frames: [UInt64]
@@ -262,6 +262,28 @@ public enum AppDiagText {
             line += " \(name) + \(delta)"
         }
         return line
+    }
+
+    public static func parts(_ lines: [String], limit: Int = AppDiagOutbox.detailLimit - 100) -> [String] {
+        var parts: [String] = []
+        var current: [String] = []
+        var size: Int = 0
+        for line in lines {
+            if !current.isEmpty && size + line.count + 1 > limit {
+                parts.append(current.joined(separator: "\n"))
+                current = []
+                size = 0
+            }
+            current.append(line)
+            size += line.count + 1
+        }
+        if !current.isEmpty {
+            parts.append(current.joined(separator: "\n"))
+        }
+        guard parts.count > 1 else { return parts }
+        return parts.enumerated().map { (index: Int, part: String) -> String in
+            index == 0 ? part : "part \(index + 1) of \(parts.count)\n\(part)"
+        }
     }
 }
 
