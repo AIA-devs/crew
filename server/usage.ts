@@ -9,6 +9,7 @@ export type UsageLimit = {
   usedPercent: number;
   resetsAt: string | null;
   severity: UsageSeverity;
+  scope?: string;
 };
 
 export type UsageMeterId = "claude" | "elevenlabs";
@@ -121,6 +122,14 @@ function scopeName(scope: Json | null): string | null {
   return plain ? readable(plain) : null;
 }
 
+export function claudeLimitScope(kind: string, scope: Json | null): string | null {
+  if (kind !== "weekly_scoped") return null;
+  const model = str(obj(scope?.model)?.display_name) ?? str(obj(scope?.model)?.id);
+  if (model) return model.trim().split(/[\s-]+/)[0]!.toLowerCase() || "scoped";
+  const surface = scope?.surface;
+  return `surface:${str(obj(surface)?.display_name) ?? str(surface) ?? "unknown"}`;
+}
+
 export function claudeLimitLabel(kind: string, group: string, scope: Json | null): string {
   if (kind === "session") return "Session (5 h)";
   if (kind === "weekly_all") return "Week, all models";
@@ -131,11 +140,11 @@ export function claudeLimitLabel(kind: string, group: string, scope: Json | null
   return readable(kind) || readable(group) || "Limit";
 }
 
-const CLAUDE_FALLBACK: [key: string, label: string][] = [
-  ["five_hour", "Session (5 h)"],
-  ["seven_day", "Week, all models"],
-  ["seven_day_opus", "Week, Opus only"],
-  ["seven_day_sonnet", "Week, Sonnet only"],
+const CLAUDE_FALLBACK: [key: string, label: string, scope: string | null][] = [
+  ["five_hour", "Session (5 h)", null],
+  ["seven_day", "Week, all models", null],
+  ["seven_day_opus", "Week, Opus only", "opus"],
+  ["seven_day_sonnet", "Week, Sonnet only", "sonnet"],
 ];
 
 function claudeLimits(data: Json): UsageLimit[] {
@@ -146,11 +155,13 @@ function claudeLimits(data: Json): UsageLimit[] {
     const used = num(row.percent_precise) ?? num(row.percent);
     if (used === null) continue;
     const usedPercent = percent(used);
+    const scope = claudeLimitScope(str(row.kind) ?? "", obj(row.scope));
     limits.push({
       label: claudeLimitLabel(str(row.kind) ?? "", str(row.group) ?? "", obj(row.scope)),
       usedPercent,
       resetsAt: isoTime(row.resets_at),
       severity: severityText(row.severity) ?? severityOf(usedPercent),
+      ...(scope ? { scope } : {}),
     });
   }
   return limits;
@@ -158,12 +169,12 @@ function claudeLimits(data: Json): UsageLimit[] {
 
 function claudeFallback(data: Json): UsageLimit[] {
   const limits: UsageLimit[] = [];
-  for (const [key, label] of CLAUDE_FALLBACK) {
+  for (const [key, label, scope] of CLAUDE_FALLBACK) {
     const window = obj(data[key]);
     const used = num(window?.utilization_precise) ?? num(window?.utilization);
     if (!window || used === null) continue;
     const usedPercent = percent(used);
-    limits.push({ label, usedPercent, resetsAt: isoTime(window.resets_at), severity: severityOf(usedPercent) });
+    limits.push({ label, usedPercent, resetsAt: isoTime(window.resets_at), severity: severityOf(usedPercent), ...(scope ? { scope } : {}) });
   }
   return limits;
 }

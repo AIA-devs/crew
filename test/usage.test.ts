@@ -205,6 +205,11 @@ describe("usage: Claude's answer", () => {
         ["Daily", 10, "normal"],
       ],
     );
+    assert.deepEqual(
+      reading.limits.map((limit) => limit.scope ?? null),
+      [null, null, "fable", "surface:claude_code", "surface:unknown", null, null],
+      "a limit on one model or surface says so, so Crew's fallback counts it only for that model",
+    );
     assert.deepEqual(reading.main, { usedPercent: 91, resetsAt: "2026-12-11T07:00:00.000Z", windowStart: "2026-12-04T07:00:00.000Z" }, "without the breakdown the window starts 7 days before the reset");
     assert.deepEqual(parseClaudeUsage(claudeWithReset("2026-12-11T06:59:59.552Z")).main!.resetsAt, "2026-12-11T07:00:00.000Z", "a reset a moment before the minute shows as that minute");
   });
@@ -219,7 +224,7 @@ describe("usage: Claude's answer", () => {
     assert.deepEqual(reading.limits, [
       { label: "Session (5 h)", usedPercent: 80, resetsAt: "2026-12-05T01:00:00.000Z", severity: "warning" },
       { label: "Week, all models", usedPercent: 91.2, resetsAt: "2026-12-11T07:00:00.000Z", severity: "critical" },
-      { label: "Week, Sonnet only", usedPercent: 10, resetsAt: null, severity: "normal" },
+      { label: "Week, Sonnet only", usedPercent: 10, resetsAt: null, severity: "normal", scope: "sonnet" },
     ]);
     assert.deepEqual(reading.main, { usedPercent: 91.2, resetsAt: "2026-12-11T07:00:00.000Z", windowStart: "2026-12-04T07:00:00.000Z" });
     assert.equal(parseClaudeUsage({ seven_day_opus: { utilization: 5, resets_at: null } }).main, null);

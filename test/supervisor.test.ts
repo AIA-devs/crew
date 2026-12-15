@@ -1035,3 +1035,229 @@ describe("Claude's usage limit", () => {
     assert.equal(app.fake.steered.length, steered + 1, "his message reaches the resumed turn at once");
   });
 });
+
+describe("a fallback chain of Claude subscriptions", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const RESET = "2026-12-01T13:00:00.000Z";
+  const MICRO_RESET = "2026-12-01T15:00:00.000Z";
+  const CHAIN = { CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub", CREW_PROVIDER_FALLBACK: "claudeCrewMicro1", CREW_SUB_PROVIDER_FALLBACK: "claudeMicro1" };
+  const OWN = "That profile does not load ~/.claude/CLAUDE.md: read it now; it stays binding.";
+  const limitNotices = (agentId: string) => notices(app, agentId).filter((t) => /limit|failed/.test(t));
+  const lastSelection = (threadId: string) => app.fake.selections.filter((s) => s.threadId === threadId).at(-1)?.modelSelection?.instanceId ?? null;
+
+  function chainApp(used: { owner: number; micro: number } | null = null, env: Record<string, string> = {}): { microHome: string } {
+    const state = used;
+    const usageFetch = async (url: string, init: { headers: Record<string, string> }) => {
+      if (url !== CLAUDE_USAGE_URL || !state) return new Response("{}", { status: 404 });
+      const micro = init.headers.authorization === "Bearer micro1-token";
+      const percent = micro ? state.micro : state.owner;
+      const resetsAt = micro ? MICRO_RESET : RESET;
+      return new Response(JSON.stringify({ limits: [{ kind: "weekly_all", group: "weekly", percent, percent_precise: percent, severity: "normal", resets_at: resetsAt, scope: null, is_active: true }] }), { status: 200 });
+    };
+    app = makeApp({ env: { ...CHAIN, ...(used ? { CREW_USAGE: "on" } : {}), ...env }, overrides: used ? { usageFetch } : {} });
+    const microHome = join(app.fx.dir, "claude-micro1");
+    app.fake.instanceList = [
+      { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
+      { id: "claudeCrew", driver: "claudeAgent", name: "Claude · Crew", home: null },
+      { id: "claudeSub", driver: "claudeAgent", name: "Claude · Sub-agents", home: null },
+      { id: "claudeCrewMicro1", driver: "claudeAgent", name: "Claude · Crew · micro1", home: microHome },
+      { id: "claudeMicro1", driver: "claudeAgent", name: "Claude · micro1", home: microHome },
+    ];
+    for (const [dir, token] of [[join(app.fx.dir, "claude"), "main-token"], [microHome, "micro1-token"]] as const) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: null } }));
+    }
+    return { microHome };
+  }
+
+  test("a super agent the owner's limit stops moves to the next subscription at once with its context instead of pausing, and its next message after the reset brings it back", async () => {
+    chainApp();
+    const { alpha } = await boot(app);
+    assert.equal(app.fake.calls.find((c) => c.kind === "start")!.input!.provider, "claudeCrew");
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    assert.equal(lastSelection(alpha), "claudeCrew");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.equal(
+      sentTo(app, alpha).at(-1),
+      `[Crew · usage limit · moved]\nYour previous turn stopped on the usage limit of Andrei's Claude subscription, which resets Tue 2026-12-01 13:00. Crew moved this thread to claudeCrewMicro1 (Claude · Crew · micro1) with its context: continue where you left off. ${OWN}`,
+    );
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    assert.equal(app.store.send(app.fake.latestRun(alpha)!.runId)?.source, "resume");
+    assert.deepEqual(limitNotices("alpha"), [], "no pause, so no pause notice");
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit is reached until 13:00: agents work on Claude · micro1 meanwhile.");
+    app.fake.reply(alpha, "Продолжаю отчёт.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Продолжаю отчёт."]);
+    assert.deepEqual(app.limits.list(), []);
+    assert.deepEqual(limitNotices("alpha"), [], "no word that the limit reset either");
+    await app.actions.andreiText("alpha", "Ну что там?");
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nНу что там?", "already there: no note");
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    app.fake.reply(alpha, "Почти готово.");
+    await app.supervisor.poll();
+    app.clock.set("2026-12-01T13:00:30.000Z");
+    await app.supervisor.poll();
+    assert.equal(app.hub.bannerFrame().text, "");
+    await app.actions.andreiText("alpha", "А теперь?");
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nА теперь?\n\n[Crew · moved] Andrei's Claude subscription has room again, so this thread runs on claudeCrew (Claude · Crew) again, with its context.");
+    assert.equal(lastSelection(alpha), "claudeCrew");
+    assert.deepEqual(app.store.events("agent-moved").map((e) => [(e.detail as { to: string }).to, (e.detail as { back: boolean }).back]), [["claudeCrew", true]]);
+  });
+
+  test("by the polled usage, work moves before the limit is hit: the next message, new sub-agents and bg jobs, and an idle sub-agent on its next message; a moved sub-agent stays until it is done, and new work goes back once the limit has room", async () => {
+    const used = { owner: 50, micro: 10 };
+    chainApp(used);
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    const early = await sub(app);
+    assert.equal(app.store.sub(early)!.provider, "claudeSub");
+    app.fake.reply(early, "Готово, жду.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    used.owner = 97.5;
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit is reached until 13:00: agents work on Claude · micro1 meanwhile.");
+    await app.actions.andreiText("alpha", "Как дела?");
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    assert.equal(sentTo(app, alpha).at(-1), `[Andrei · text]\nКак дела?\n\n[Crew · moved] The usage limit of Andrei's Claude subscription is reached until Tue 2026-12-01 13:00, so this thread now runs on claudeCrewMicro1 (Claude · Crew · micro1), with its context. ${OWN}`);
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    const fresh = await startSub(app, "alpha", { title: "Новая", brief: "Сделай." });
+    assert.equal(app.store.sub(fresh)!.provider, "claudeMicro1");
+    assert.equal(app.fake.thread(fresh)!.selection!.instanceId, "claudeMicro1");
+    const job = await app.subs.background("alpha", "Проверь сборку.");
+    assert.equal(app.store.sub((await job.started)!)!.provider, "claudeMicro1");
+    const port = await app.listen();
+    const cli = async (command: string, body: object) => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/cli/${command}`, { method: "POST", headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": alpha, "content-type": "application/json" }, body: JSON.stringify(body) });
+      return ((await response.json()) as { text: string }).text;
+    };
+    assert.equal(await cli("sub/send", { id: early, text: "Ещё одно." }), `delivered to ${early}; Crew first moved it to claudeMicro1 (Claude · micro1) with its context, as the usage limit of its subscription is reached`);
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: early, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.equal(sentTo(app, early).at(-1), `Ещё одно.\n\n[Crew] The usage limit of Andrei's Claude subscription is reached until Tue 2026-12-01 13:00, so this thread now runs on claudeMicro1 (Claude · micro1), with its context. ${OWN}`);
+    assert.equal(app.store.sub(early)!.provider, "claudeMicro1");
+    app.fake.reply(early, "Сделал.");
+    await app.supervisor.poll();
+    used.owner = 2;
+    app.clock.set("2026-12-01T13:05:00.000Z");
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.equal(app.hub.bannerFrame().text, "");
+    const sets = app.fake.selectionSets.length;
+    await cli("sub/send", { id: early, text: "И последнее." });
+    assert.equal(app.fake.selectionSets.length, sets, "a moved sub-agent stays where it is while there is room");
+    assert.equal(sentTo(app, early).at(-1), "И последнее.");
+    const back = await startSub(app, "alpha", { title: "Опять личная", brief: "Сделай." });
+    assert.equal(app.store.sub(back)!.provider, "claudeSub");
+  });
+
+  test("a sub-agent the limit stops moves to the next subscription with its context and continues at once; its super agent gets one line, and nothing is paused", async () => {
+    chainApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.hitLimit(thread, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.equal(sentTo(app, thread).at(-1), limitSwitchText("claudeSub (Claude · Sub-agents)", "claudeMicro1 (Claude · micro1)", true));
+    assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
+    assert.deepEqual(app.limits.list(), []);
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(
+      sentTo(app, alpha).at(-1),
+      `[Sub-agent ${thread} «Сделать рассылку» · moved to claudeMicro1 (Claude · micro1)]\nIts turn stopped on the usage limit of Andrei's Claude subscription (it resets Tue 2026-12-01 13:00), so Crew moved it to claudeMicro1 (Claude · micro1) with its context, and it continues there now; nothing to do.\n\n[Crew · moved] The usage limit of Andrei's Claude subscription is reached until Tue 2026-12-01 13:00, so this thread now runs on claudeCrewMicro1 (Claude · Crew · micro1), with its context. ${OWN}`,
+      "the same account is out for the super agent too, so that message moves it as well",
+    );
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    assert.deepEqual(limitNotices("alpha"), []);
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit is reached until 13:00: agents work on Claude · micro1 meanwhile.");
+    app.fake.reply(thread, "Рассылка готова.");
+    await app.supervisor.poll();
+    assert.equal(app.store.sub(thread)!.last_run_status, "completed");
+  });
+
+  test("an instance chosen on purpose is never moved by Crew, and with no subscription left with room the work pauses as before", async () => {
+    chainApp();
+    const { alpha } = await boot(app);
+    app.subs.setDefaultProvider("alpha", "claudeMicro1");
+    const chosen = await sub(app);
+    assert.equal(app.store.sub(chosen)!.provider, "claudeMicro1");
+    app.fake.hitLimit(chosen, MICRO_RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(app.fake.selectionSets, [], "an agent's own choice of instance pins its sub-agents");
+    assert.equal(app.limits.get(chosen)!.provider, "claudeMicro1");
+    app.subs.setDefaultProvider("alpha", null);
+    const pinned = await startSub(app, "alpha", { title: "Только личная", brief: "Сделай.", instance: "claudeSub" });
+    const free = await startSub(app, "alpha", { title: "Любая", brief: "Сделай." });
+    assert.deepEqual([app.store.sub(pinned)!.pinned, app.store.sub(free)!.pinned], [1, 0]);
+    app.fake.hitLimit(pinned, RESET);
+    app.fake.hitLimit(free, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(app.fake.selectionSets, [], "--instance pins it; the other has no subscription with room left");
+    assert.deepEqual(app.limits.list().map((p) => p.threadId).sort(), [chosen, pinned, free].sort());
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    assert.equal(lastSelection(alpha), "claudeCrew", "micro1 is out too, so the super agent stays where it is");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(limitNotices("alpha").filter((t) => t.startsWith("Claude’s")), ["Claude’s usage limit is reached: paused until 13:00, then Crew continues."]);
+    assert.equal(app.limits.get(alpha)!.moved ?? null, null);
+  });
+
+  test("work paused because no subscription had room moves as soon as the next one has room again, before its own limit resets", async () => {
+    const used = { owner: 99, micro: 99 };
+    chainApp(used);
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    assert.equal(app.store.sub(thread)!.provider, "claudeSub");
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    assert.equal(lastSelection(alpha), "claudeCrew");
+    app.fake.hitLimit(thread, RESET);
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.deepEqual(app.limits.list().map((p) => [p.threadId, p.moved ?? null]).sort(), [[alpha, null], [thread, null]].sort());
+    assert.deepEqual(app.fake.selectionSets, []);
+    await app.supervisor.poll();
+    assert.equal(app.limits.list().length, 2, "still no room anywhere");
+    used.micro = 10;
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.equal(sentTo(app, thread).at(-1), limitSwitchText("claudeSub (Claude · Sub-agents)", "claudeMicro1 (Claude · micro1)", true));
+    assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    assert.equal(
+      sentTo(app, alpha).at(-1),
+      `[Crew · usage limit · moved]\nYour previous turn stopped on the usage limit of Andrei's Claude subscription, which resets Tue 2026-12-01 13:00. Crew moved this thread to claudeCrewMicro1 (Claude · Crew · micro1) with its context: continue where you left off. ${OWN}`,
+    );
+    assert.deepEqual(app.store.events("limit-moved").map((e) => [(e.detail as { to: string }).to, (e.detail as { early?: boolean }).early ?? false]), [["claudeCrewMicro1", true]]);
+    app.fake.reply(alpha, "Продолжаю.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.limits.list(), []);
+    await app.agents.kick("alpha");
+    assert.ok(sentTo(app, alpha).at(-1)!.endsWith(`\n\n[Sub-agent ${thread} «Сделать рассылку» · moved to claudeMicro1 (Claude · micro1)]\nIts turn stopped on the usage limit of Andrei's Claude subscription (it resets Tue 2026-12-01 13:00), so Crew moved it to claudeMicro1 (Claude · micro1) with its context, and it continues there now; nothing to do.`));
+  });
+
+  test("in a call, his words the limit stopped are sent again on the next subscription and the answer is spoken", async () => {
+    chainApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    await app.stub.utterance(call.id, Buffer.from("Что сейчас происходит?"), "audio/wav");
+    app.fake.hitLimit(alpha, RESET);
+    await app.supervisor.poll();
+    assert.equal(lastSelection(alpha), "claudeCrewMicro1");
+    assert.match(sentTo(app, alpha).at(-1)!, /^\[Andrei · call\]\nЧто сейчас происходит\?\n\n\[Crew · moved\] The usage limit of Andrei's Claude subscription is reached until Tue 2026-12-01 13:00, so this thread now runs on claudeCrewMicro1/);
+    assert.deepEqual(app.limits.list(), []);
+    app.fake.reply(alpha, "Всё идёт, отчёт почти готов.");
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Всё идёт, отчёт почти готов." });
+  });
+});
