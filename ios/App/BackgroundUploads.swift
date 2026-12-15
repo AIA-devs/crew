@@ -22,7 +22,8 @@ final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDeleg
         let configuration: URLSessionConfiguration = URLSessionConfiguration.background(withIdentifier: BackgroundFileUploader.identifier)
         configuration.isDiscretionary = false
         configuration.sessionSendsLaunchEvents = true
-        configuration.timeoutIntervalForRequest = 120
+        configuration.timeoutIntervalForRequest = URLSessionFileUploader.requestTimeout
+        configuration.timeoutIntervalForResource = URLSessionFileUploader.resourceTimeout
         let queue: OperationQueue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         queue.name = "crew.uploads"
@@ -65,6 +66,7 @@ final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDeleg
         guard FileManager.default.isReadableFile(atPath: file.path) else { throw UploadFailure.unreadable }
         var request: URLRequest = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = URLSessionFileUploader.requestTimeout
         request.setValue(mime.isEmpty ? "application/octet-stream" : mime, forHTTPHeaderField: "Content-Type")
         let call: BackgroundUploadCall = BackgroundUploadCall(progress: progress)
         let session: URLSession = self.session

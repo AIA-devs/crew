@@ -975,7 +975,7 @@ struct AttachmentTile: View {
                 if draft.state == .ready {
                     VideoPlayGlyph(side: 26)
                 }
-                if let duration = draft.duration, draft.state != .compressing {
+                if let duration = draft.duration, draft.state != .compressing, !draft.isProcessing {
                     VideoClockBadge(text: AttachmentText.clock(duration), small: true)
                         .padding(4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -1009,6 +1009,23 @@ struct AttachmentTile: View {
                     .padding(.bottom, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
+        case .uploading where draft.isProcessing:
+            ZStack {
+                Color.black.opacity(draft.isVideo ? 0.4 : 0.28)
+                ProgressView()
+                    .tint(Color.white)
+                    .padding(.bottom, draft.isVideo ? 12 : 0)
+                if draft.isVideo {
+                    Text("Processing…")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 3)
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
         case .uploading:
             ZStack {
                 Color.black.opacity(0.28)
@@ -1036,6 +1053,7 @@ struct AttachmentTile: View {
         switch draft.state {
         case .preparing: return "\(draft.name), preparing"
         case .compressing: return "\(draft.name), compressing \(Int((draft.progress * 100).rounded())) percent"
+        case .uploading where draft.isProcessing: return "\(draft.name), processing"
         case .uploading: return "\(draft.name), uploading \(Int((draft.progress * 100).rounded())) percent"
         case .ready: return "\(draft.name), ready"
         case .failed: return "\(draft.name), \(draft.error ?? "upload failed"). Tap to retry"

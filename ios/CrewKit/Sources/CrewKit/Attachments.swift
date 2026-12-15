@@ -554,9 +554,12 @@ extension FileUploading {
 }
 
 public final class URLSessionFileUploader: FileUploading, @unchecked Sendable {
+    public static let requestTimeout: TimeInterval = 240
+    public static let resourceTimeout: TimeInterval = 12 * 3600
+
     private let timeout: TimeInterval
 
-    public init(timeout: TimeInterval = 120) {
+    public init(timeout: TimeInterval = URLSessionFileUploader.requestTimeout) {
         self.timeout = timeout
     }
 
@@ -584,6 +587,7 @@ public final class URLSessionFileUploader: FileUploading, @unchecked Sendable {
         request.setValue(mime.isEmpty ? "application/octet-stream" : mime, forHTTPHeaderField: "Content-Type")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = max(timeout, URLSessionFileUploader.resourceTimeout)
         let delegate = UploadProgressDelegate(progress: progress)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }

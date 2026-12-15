@@ -43,6 +43,8 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
     public var isVideo: Bool { VideoFiles.isVideo(mime: mime, name: name) }
 
     public var isBusy: Bool { state == .preparing || state == .compressing || state == .uploading }
+
+    public var isProcessing: Bool { state == .uploading && progress >= 1 }
 }
 
 public enum AttachmentReadiness: Hashable, Sendable {

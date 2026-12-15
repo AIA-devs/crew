@@ -214,6 +214,22 @@ final class VideoAttachmentTests: XCTestCase {
         XCTAssertEqual(drafts.draft(big)?.error, "Larger than 2 GB")
     }
 
+    func testAllBytesSentIsProcessingUntilTheServerAnswers() throws {
+        var drafts = AttachmentDrafts()
+        let id = try XCTUnwrap(drafts.add(agentId: "rvn", name: "clip.mp4", mime: "video/mp4")).id
+        XCTAssertFalse(try XCTUnwrap(drafts.draft(id)).isProcessing)
+        XCTAssertTrue(drafts.prepared(id, name: "clip.mp4", mime: "video/mp4", size: 79987))
+        drafts.progress(id, 0.6)
+        XCTAssertFalse(try XCTUnwrap(drafts.draft(id)).isProcessing)
+        drafts.progress(id, 1)
+        XCTAssertTrue(try XCTUnwrap(drafts.draft(id)).isProcessing)
+        XCTAssertEqual(drafts.readiness(for: "rvn"), .uploading)
+        drafts.uploaded(id, file: video(poster: false))
+        XCTAssertFalse(try XCTUnwrap(drafts.draft(id)).isProcessing)
+        XCTAssertGreaterThanOrEqual(URLSessionFileUploader.requestTimeout, 180)
+        XCTAssertGreaterThanOrEqual(URLSessionFileUploader.resourceTimeout, 3600)
+    }
+
     func tempFile(_ bytes: Data, ext: String = "mp4") throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("crewkit-video-\(UUID().uuidString).\(ext)")
         try bytes.write(to: url)
