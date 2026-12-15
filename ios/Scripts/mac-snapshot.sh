@@ -2691,13 +2691,29 @@ gif() {
   gif_play "the GIF in the chat" "$row" "bubble-$mode"
   shot "$tag-gif-chat-$mode"
 
+  sleep 1
+  row="$(gif_row "Image loop.gif")"
+  read -r x y w h <<< "$row"
+  if [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null && screencapture -x -t png -R "$x,$y,$w,$h" "$out/gif-sample.png" 2> /dev/null; then
+    result="$(run_tool color "$out/gif-sample.png" "$x" "$y" "$w" "$h")"
+    [[ "$result" == *" at "* ]] && gif_at="${result##* at }"
+    rm -f "$out/gif-sample.png"
+  fi
   if [ -n "$gif_at" ]; then
     read -r x y <<< "$gif_at"
-    note "gif: click on the GIF at $x,$y: $(run_tool clicks "$x" "$y" 1)"
+    note "gif: click on the GIF at $x,$y (row $row): $(run_tool clicks "$x" "$y" 1)"
     for _ in $(seq 1 24); do
       seen "=Close" && break
       sleep 0.25
     done
+    if ! seen "=Close"; then
+      shot "$tag-gif-click-missed-$mode"
+      note "gif: the click did not open the GIF; pressing its message instead: $(run_tool press "$(app_pid)" "*Image loop.gif")"
+      for _ in $(seq 1 24); do
+        seen "=Close" && break
+        sleep 0.25
+      done
+    fi
     sleep 1
   fi
   if seen "=Close"; then

@@ -12,12 +12,10 @@ final class GifTests: CrewUITestCase {
     func testGIFPlaysInTheChatFullScreenAndInTheFileViewer() {
         openChat("Chats")
         let row: XCUIElement = labelled(containing: "Image loop.gif")
-        var found: Bool = row.waitForExistence(timeout: 30)
-        for _ in 0..<8 where !(found && row.isHittable) {
-            app.swipeDown()
-            found = row.waitForExistence(timeout: 2)
-        }
-        XCTAssertTrue(found, "no message with the seeded GIF in the Chats chat")
+        _ = row.waitForExistence(timeout: 30)
+        let found: Bool = bringIntoView(row)
+        attach("gif-chat-opened")
+        XCTAssertTrue(found, "no message with the seeded GIF in view in the Chats chat: \(row.exists ? "\(row.frame)" : "not loaded")")
         guard found else { return }
         let inChat: Sample? = expectPlaying(row.frame, "gif-bubble", "the GIF in the chat")
 
@@ -146,6 +144,25 @@ final class GifTests: CrewUITestCase {
         }
         let center: CGPoint? = box.isNull ? nil : CGPoint(x: region.minX + box.midX / scale, y: region.minY + box.midY / scale)
         return Sample(kind: kind, center: kind == "red" || kind == "blue" ? center : nil)
+    }
+
+    private func bringIntoView(_ element: XCUIElement) -> Bool {
+        let height: CGFloat = app.frame.height
+        for _ in 0..<12 {
+            if element.exists {
+                let frame: CGRect = element.frame
+                if frame.minY > 90 && frame.maxY < height - 110 { return true }
+                if frame.maxY <= 90 {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
+            } else {
+                app.swipeUp()
+            }
+            sleep(1)
+        }
+        return element.exists && element.frame.minY > 90 && element.frame.maxY < height - 110
     }
 
     private func labelled(containing part: String) -> XCUIElement {
