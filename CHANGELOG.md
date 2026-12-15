@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
+
 ## 0.1.0 (54) - 2026-12-14
 
 ### iPhone
