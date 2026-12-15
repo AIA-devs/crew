@@ -568,6 +568,7 @@ public struct FlockGeometry: Hashable, Sendable {
     public var labelGap: Double = 6
     public var titleChars: Int = 19
     public var birdLabel: Double = 38
+    public var chipRadius: Double = 10
     public var nodeLabel: Double = 46
 
     public init() {}
@@ -683,8 +684,8 @@ public struct FlockCamera: Hashable, Sendable {
     public var zoom: Double
 
     public static let zooms: ClosedRange<Double> = 0.12...3
-    public static let titles: Double = 0.5
-    public static let states: Double = 0.7
+    public static let titles: Double = 0.45
+    public static let states: Double = 0.6
     public static let details: Double = 1.3
 
     public init(center: FlockPoint = .zero, zoom: Double = 1) {
@@ -700,6 +701,12 @@ public struct FlockCamera: Hashable, Sendable {
     public var showsTitles: Bool { zoom >= FlockCamera.titles }
     public var showsStates: Bool { zoom >= FlockCamera.states }
     public var showsDetails: Bool { zoom >= FlockCamera.details }
+
+    public var textScale: Double { zoom >= 1 ? zoom : pow(zoom, 0.6) }
+
+    public func titleChars(_ widest: Int) -> Int {
+        max(min(12, widest), min(widest, Int((Double(widest) * pow(min(1, zoom), 0.4)).rounded(.down))))
+    }
 
     public func screen(_ p: FlockPoint, in size: FlockSize) -> FlockPoint {
         FlockPoint(x: (p.x - center.x) * zoom + size.width / 2, y: (p.y - center.y) * zoom + size.height / 2)
@@ -750,7 +757,20 @@ public struct FlockLayout: Hashable, Sendable {
     public var positions: [String: FlockPoint] {
         var out: [String: FlockPoint] = [:]
         for spot in spots { out[spot.id] = spot.center }
-        for chip in chips { out[chip.id] = chip.center }
+        return out
+    }
+
+    public func neighbours(of id: String) -> Set<String> {
+        guard index[id] != nil else { return [] }
+        var out: Set<String> = [id]
+        for edge in edges where edge.from == id || edge.to == id {
+            out.insert(edge.from)
+            out.insert(edge.to)
+        }
+        for arrow in arrows where arrow.from == id || arrow.to == id {
+            out.insert(arrow.from)
+            out.insert(arrow.to)
+        }
         return out
     }
 
@@ -770,24 +790,19 @@ public struct FlockLayout: Hashable, Sendable {
         var chips: [FlockChip] = []
         var index: [String: Int] = [:]
         for id in plan.order {
-            guard let center = centers[id] else { continue }
-            if let parentId = plan.chipOf[id], let parent = forest.node(parentId) {
-                chips.append(FlockChip(parentId: parentId, count: parent.more, center: center, radius: geometry.smallRadius))
-                continue
-            }
-            guard let node = forest.node(id) else { continue }
+            guard let center = centers[id], let node = forest.node(id) else { continue }
             let style = FlockBranchStyle.strongest(FlockBranchStyle.of(node), forest.strongest(under: id))
+            let radius = geometry.radius(node)
             index[id] = spots.count
-            spots.append(FlockSpot(node: node, depth: plan.depth[id] ?? 0, center: center, radius: geometry.radius(node), style: style, labelAbove: plan.labelAbove(id, at: center)))
+            spots.append(FlockSpot(node: node, depth: plan.depth[id] ?? 0, center: center, radius: radius, style: style, labelAbove: plan.labelAbove(id, at: center)))
+            if node.more > 0 {
+                chips.append(FlockChip(parentId: id, count: node.more, center: center + FlockPoint.polar(radius, -Double.pi / 4), radius: geometry.chipRadius))
+            }
         }
         var edges: [FlockEdge] = []
         for spot in spots where !spot.node.isBird {
             guard let parentId = plan.parent[spot.id], let parent = index[parentId].map({ spots[$0] }) else { continue }
             edges.append(FlockEdge(from: parentId, to: spot.id, curve: branch(from: parent.center, parent.radius, to: spot.center, spot.radius), style: spot.style, dotted: spot.node.background || spot.node.kind == .outside))
-        }
-        for chip in chips {
-            guard let parent = index[chip.parentId].map({ spots[$0] }) else { continue }
-            edges.append(FlockEdge(from: chip.parentId, to: chip.id, curve: branch(from: parent.center, parent.radius, to: chip.center, chip.radius), style: .finished, dotted: true))
         }
         let arrows = arrows(tree.links, spots: spots, index: index, parent: plan.parent)
         var bounds: FlockRect?
@@ -877,7 +892,6 @@ public struct FlockLayout: Hashable, Sendable {
         var ideal: [String: FlockPoint] = [:]
         var depth: [String: Int] = [:]
         var parent: [String: String] = [:]
-        var chipOf: [String: String] = [:]
         var order: [String] = []
         var leafCount: [String: Double] = [:]
 
@@ -891,7 +905,6 @@ public struct FlockLayout: Hashable, Sendable {
             leafCount[id] = 1
             var total: Double = 0
             for child in forest.children(of: id) { total += leaves(child.id) }
-            if (forest.node(id)?.more ?? 0) > 0 { total += 1 }
             let value = max(1, total)
             leafCount[id] = value
             return value
@@ -951,15 +964,10 @@ public struct FlockLayout: Hashable, Sendable {
                 fan(child.id, from: cursor, alpha: alpha, first: first, depth: depth + 1)
                 cursor += width
             }
-            if (forest.node(id)?.more ?? 0) > 0 {
-                let chip = FlockChip.id(id)
-                chipOf[chip] = id
-                place(chip, at: .polar(radius, cursor + alpha / 2), depth: depth, parent: id)
-            }
         }
 
         func isLeaf(_ id: String) -> Bool {
-            chipOf[id] != nil || (forest.children(of: id).isEmpty && (forest.node(id)?.more ?? 0) == 0)
+            forest.children(of: id).isEmpty
         }
 
         func labelAbove(_ id: String, at center: FlockPoint) -> Bool {
@@ -971,7 +979,6 @@ public struct FlockLayout: Hashable, Sendable {
         }
 
         func footprint(_ id: String, at center: FlockPoint) -> FlockRect {
-            if chipOf[id] != nil { return FlockRect(center: center, radius: geometry.smallRadius + 8) }
             guard let node = forest.node(id) else { return FlockRect(center: center, radius: geometry.nodeRadius) }
             let spot = FlockSpot(node: node, depth: 0, center: center, radius: geometry.radius(node), style: .quiet, labelAbove: labelAbove(id, at: center))
             return spot.circle.union(spot.label(geometry)).insetBy(-8)

@@ -1148,6 +1148,11 @@ flock_view() {
       shot "$tag-flock-menu-$mode"
       note "$(run_tool key escape)"
       sleep 1
+      run_tool pointer move "$((x + width / 2 + 3))" "$((y + height / 2 + 2))" > /dev/null
+      sleep 0.3
+      run_tool pointer move "$((x + width / 2))" "$((y + height / 2))" > /dev/null
+      sleep 1
+      shot "$tag-flock-hover-$mode"
       note "$(run_tool wheel "$((x + width / 2 + 90))" "$((y + height / 2 + 70))" -240)"
       sleep 1.5
       local moved

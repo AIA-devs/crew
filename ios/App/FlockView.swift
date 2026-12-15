@@ -26,7 +26,6 @@ struct FlockView: View {
         #endif
     }
 
-
     var body: some View {
         GeometryReader { (proxy: GeometryProxy) in
             content(size: proxy.size)
@@ -259,14 +258,28 @@ struct FlockLooks {
     var names: [String: String] = [:]
     var lines: [String: FlockLine] = [:]
     var hovered: String?
+    var focus: Set<String>?
 
     func tint(_ agentId: String) -> Color {
         tints[agentId] ?? Palette.accent
     }
 
+    func faded(_ id: String) -> Bool {
+        guard let focus else { return false }
+        return !focus.contains(id)
+    }
+
+    func faded(from: String, to: String) -> Bool {
+        guard let hovered, focus != nil else { return false }
+        return from != hovered && to != hovered
+    }
+
     @MainActor
     static func of(layout: FlockLayout, model: CrewModel, hovered: String?) -> FlockLooks {
         var looks = FlockLooks(hovered: hovered)
+        if let hovered, layout.spot(hovered) != nil {
+            looks.focus = layout.neighbours(of: hovered)
+        }
         let catalog: LookCatalog? = model.state.newAgent?.looks
         for spot in layout.spots where spot.node.isBird {
             let agentId: String = spot.node.agentId
@@ -445,13 +458,28 @@ struct FlockPainter {
         let heading: FlockPoint = curve.direction(at: 1)
         let dx = CGFloat(heading.x)
         let dy = CGFloat(heading.y)
-        let back = CGPoint(x: tip.x - dx * side * 1.7, y: tip.y - dy * side * 1.7)
+        let back = CGPoint(x: tip.x - dx * side * 2, y: tip.y - dy * side * 2)
+        let notch = CGPoint(x: tip.x - dx * side * 1.35, y: tip.y - dy * side * 1.35)
         var path = Path()
         path.move(to: tip)
         path.addLine(to: CGPoint(x: back.x - dy * side, y: back.y + dx * side))
+        path.addLine(to: notch)
         path.addLine(to: CGPoint(x: back.x + dy * side, y: back.y - dx * side))
         path.closeSubpath()
         return path
+    }
+
+    func shaft(_ curve: FlockCurve, head side: CGFloat) -> Path {
+        let line: Path = path(curve)
+        let a: CGPoint = point(curve.start)
+        let b: CGPoint = point(curve.control1)
+        let c: CGPoint = point(curve.control2)
+        let d: CGPoint = point(curve.end)
+        let chord: CGFloat = hypot(d.x - a.x, d.y - a.y)
+        let polygon: CGFloat = hypot(b.x - a.x, b.y - a.y) + hypot(c.x - b.x, c.y - b.y) + hypot(d.x - c.x, d.y - c.y)
+        let length: CGFloat = (chord + polygon) / 2
+        guard length > side * 4 else { return line }
+        return line.trimmedPath(from: 0, to: 1 - side * 1.5 / length)
     }
 
     func edgeColor(_ style: FlockBranchStyle, tint: Color) -> Color {
@@ -482,20 +510,23 @@ struct FlockPainter {
         for arrow in layout.arrows where seen.intersects(arrow.curve.bounds) {
             draw(arrow, &context)
         }
-        for chip in layout.chips where seen.contains(chip.center) {
-            draw(chip, &context)
-        }
         var symbols: [String: GraphicsContext.ResolvedImage] = [:]
         for spot in layout.spots where seen.intersects(spot.circle) {
             draw(spot, symbols: &symbols, &context)
         }
-        for spot in layout.spots where seen.intersects(spot.circle.insetBy(-120)) {
+        for chip in layout.chips where seen.contains(chip.center) {
+            draw(chip, &context)
+        }
+        for spot in layout.spots where spot.id != looks.hovered && seen.intersects(spot.circle.insetBy(-120)) {
             label(spot, &context)
         }
         if camera.zoom >= 0.3 {
             for arrow in layout.arrows where seen.contains(arrow.badge) {
                 badge(arrow, &context)
             }
+        }
+        if let hovered = looks.hovered, let spot = layout.spot(hovered) {
+            label(spot, &context)
         }
     }
 
@@ -538,36 +569,49 @@ struct FlockPainter {
         }
     }
 
+    var branchHead: CGFloat { max(3.5, 5.5 * zoom) }
+
     func draw(_ edge: FlockEdge, _ context: inout GraphicsContext) {
         let agentId: String = layout.spot(edge.from)?.node.agentId ?? ""
         let color: Color = edgeColor(edge.style, tint: looks.tint(agentId))
         let width: CGFloat = max(1, (edge.style == .finished ? 1.6 : 2.4) * zoom)
-        let line: Path = path(edge.curve)
+        let side: CGFloat = branchHead
+        let line: Path = shaft(edge.curve, head: side)
         let base: Color = moving && edge.style.flows ? color.opacity(0.35) : color
+        var layer: GraphicsContext = context
+        if looks.faded(from: edge.from, to: edge.to) { layer.opacity = 0.2 }
         if edge.dotted {
-            context.stroke(line, with: .color(base), style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [0.1, max(4, 6 * zoom)]))
+            layer.stroke(line, with: .color(base), style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [0.1, max(4, 6 * zoom)]))
         } else {
-            context.stroke(line, with: .color(base), style: StrokeStyle(lineWidth: width, lineCap: .round))
+            layer.stroke(line, with: .color(base), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
-        context.fill(head(edge.curve, size: max(2.5, 4 * zoom)), with: .color(color))
+        layer.fill(head(edge.curve, size: side), with: .color(color))
     }
 
     func draw(_ arrow: FlockArrow, _ context: inout GraphicsContext) {
         let color: Color = arrowColor(arrow.kind)
         let fresh: Bool = FlockText.isFresh(arrow.link, now: now)
-        let line: Path = path(arrow.curve)
-        context.stroke(line, with: .color(color.opacity(fresh ? 0.9 : 0.6)), style: StrokeStyle(lineWidth: max(1.2, 2 * zoom), lineCap: .round, dash: [max(3, 7 * zoom), max(2.5, 5 * zoom)]))
-        context.fill(head(arrow.curve, size: max(3, 5 * zoom)), with: .color(color))
+        let side: CGFloat = max(4.5, 7 * zoom)
+        let line: Path = shaft(arrow.curve, head: side)
+        var layer: GraphicsContext = context
+        if looks.faded(from: arrow.from, to: arrow.to) { layer.opacity = 0.2 }
+        layer.stroke(line, with: .color(color.opacity(fresh ? 0.9 : 0.65)), style: StrokeStyle(lineWidth: max(1.4, 2.2 * zoom), lineCap: .round, dash: [max(3, 7 * zoom), max(2.5, 5 * zoom)]))
+        layer.fill(head(arrow.curve, size: side), with: .color(color))
     }
 
     func draw(_ chip: FlockChip, _ context: inout GraphicsContext) {
-        let rect: CGRect = circle(chip.center, chip.radius)
-        context.fill(Path(ellipseIn: rect), with: .color(Palette.cell))
-        context.stroke(Path(ellipseIn: rect), with: .color(Palette.text3), style: StrokeStyle(lineWidth: max(1, 1.2 * zoom), dash: [max(2, 3 * zoom), max(2, 3 * zoom)]))
-        if zoom >= 0.35 {
-            let text = Text("+\(chip.count)").font(.system(size: 11 * zoom, weight: .bold, design: .rounded)).foregroundColor(Palette.text2)
-            context.draw(text, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
-        }
+        guard camera.zoom >= 0.3 else { return }
+        var layer: GraphicsContext = context
+        if looks.faded(chip.parentId) { layer.opacity = 0.3 }
+        let height: CGFloat = max(13, CGFloat(chip.radius) * 2 * zoom)
+        let text = layer.resolve(Text("+\(chip.count)").font(.system(size: height * 0.62, weight: .bold, design: .rounded)).foregroundColor(Palette.text2))
+        let width: CGFloat = max(height, text.measure(in: CGSize(width: 200, height: 100)).width + height * 0.62)
+        let center: CGPoint = point(chip.center)
+        let pill = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+        layer.fill(Path(roundedRect: pill.insetBy(dx: -1.5, dy: -1.5), cornerRadius: height / 2 + 1.5), with: .color(Palette.canvas))
+        layer.fill(Path(roundedRect: pill, cornerRadius: height / 2), with: .color(Palette.cell))
+        layer.stroke(Path(roundedRect: pill, cornerRadius: height / 2), with: .color(Palette.text3.opacity(0.6)), lineWidth: 1)
+        layer.draw(text, at: center, anchor: .center)
     }
 
     func symbol(_ kind: FlockKind, symbols: inout [String: GraphicsContext.ResolvedImage], _ context: GraphicsContext) -> GraphicsContext.ResolvedImage {
@@ -584,6 +628,7 @@ struct FlockPainter {
         let tint: Color = looks.tint(node.agentId)
         var layer: GraphicsContext = context
         if node.status.isFinished { layer.opacity = 0.55 }
+        if looks.faded(node.id) { layer.opacity *= 0.35 }
         if node.isBird {
             layer.fill(Path(ellipseIn: rect.insetBy(dx: -7 * zoom, dy: -7 * zoom)), with: .color(tint.opacity(0.2)))
             layer.drawLayer { (inner: inout GraphicsContext) in
@@ -657,31 +702,33 @@ struct FlockPainter {
 
     func label(_ spot: FlockSpot, _ context: inout GraphicsContext) {
         let node: FlockNode = spot.node
+        let hovered: Bool = looks.hovered == node.id
+        let scale = CGFloat(camera.textScale)
         var lines: [(Text, CGFloat)] = []
         if node.isBird {
-            let nameSize: CGFloat = max(10, 15 * zoom)
+            let nameSize: CGFloat = max(10, 15 * scale)
             let name: String = looks.names[node.agentId] ?? node.title
             lines.append((Text(FlockText.wrap(name, width: 18, lines: 1).first ?? name).font(.system(size: nameSize, weight: .bold)).foregroundColor(Palette.text), nameSize * 1.22))
-            if camera.zoom >= 0.4 {
-                let stateSize: CGFloat = max(9, 12 * zoom)
+            if camera.zoom >= 0.4 || hovered {
+                let stateSize: CGFloat = max(9, 12 * scale)
                 let line: FlockLine = looks.lines[node.agentId] ?? FlockLine(text: FlockText.state(node, now: now), color: tone(node))
                 lines.append((Text(FlockText.wrap(line.text, width: 24, lines: 1).first ?? "").font(.system(size: stateSize, weight: .medium)).foregroundColor(line.color), stateSize * 1.3))
             }
         } else {
-            guard camera.showsTitles else { return }
-            let titleSize: CGFloat = 13 * zoom
+            guard camera.showsTitles || hovered else { return }
+            let titleSize: CGFloat = max(hovered ? 11 : 0, 13 * scale)
             let title: String = node.title.isEmpty ? FlockText.kind(node.kind) : node.title
             let ink: Color = node.status.isFinished ? Palette.text2 : Palette.text
-            for line in FlockText.wrap(title, width: layout.geometry.titleChars, lines: 2) {
+            for line in FlockText.wrap(title, width: camera.titleChars(layout.geometry.titleChars), lines: 2) {
                 lines.append((Text(line).font(.system(size: titleSize, weight: .semibold)).foregroundColor(ink), titleSize * 1.22))
             }
-            if camera.showsStates {
-                let stateSize: CGFloat = 11 * zoom
+            if camera.showsStates || hovered {
+                let stateSize: CGFloat = max(hovered ? 9.5 : 0, 11 * scale)
                 let color: Color = FlockTone.of(node) == .quiet ? Palette.text2 : tone(node)
                 lines.append((Text(FlockText.state(node, now: now)).font(.system(size: stateSize, weight: .medium)).foregroundColor(color), stateSize * 1.32))
             }
             if camera.showsDetails, let activity = node.activity {
-                let detailSize: CGFloat = 10.5 * zoom
+                let detailSize: CGFloat = 10.5 * scale
                 for line in FlockText.wrap(activity, width: 26, lines: 2) {
                     lines.append((Text(line).font(.system(size: detailSize)).foregroundColor(Palette.text2), detailSize * 1.3))
                 }
@@ -695,15 +742,18 @@ struct FlockPainter {
         let gap: CGFloat = CGFloat(spot.radius) * zoom + 6 * zoom + (node.isBird ? 7 * zoom : 0)
         let top: CGFloat = spot.labelAbove ? center.y - gap - height : center.y + gap
         let plate = CGRect(x: center.x - width / 2 - 6, y: top - 2, width: width + 12, height: height + 4)
-        context.fill(Path(roundedRect: plate, cornerRadius: min(8, plate.height / 2)), with: .color(Palette.canvas.opacity(0.84)))
+        var layer: GraphicsContext = context
+        if looks.faded(node.id) { layer.opacity = 0.35 }
+        layer.fill(Path(roundedRect: plate, cornerRadius: min(8, plate.height / 2)), with: .color(Palette.canvas.opacity(hovered ? 0.95 : 0.84)))
         var y: CGFloat = top
         for (text, lineHeight) in resolved {
-            context.draw(text, at: CGPoint(x: center.x, y: y + lineHeight / 2), anchor: .center)
+            layer.draw(text, at: CGPoint(x: center.x, y: y + lineHeight / 2), anchor: .center)
             y += lineHeight
         }
     }
 
     func badge(_ arrow: FlockArrow, _ context: inout GraphicsContext) {
+        guard !looks.faded(from: arrow.from, to: arrow.to) else { return }
         let color: Color = arrowColor(arrow.kind)
         let side: CGFloat = max(15, 18 * zoom)
         let text = context.resolve(Text("\(arrow.count)").font(.system(size: side * 0.6, weight: .bold, design: .rounded)).foregroundColor(.white))
@@ -717,20 +767,20 @@ struct FlockPainter {
 
     func motion(_ context: inout GraphicsContext, phase: Double) {
         let seen: FlockRect = self.seen
-        for edge in layout.edges where seen.intersects(edge.curve.bounds) {
+        for edge in layout.edges where seen.intersects(edge.curve.bounds) && !looks.faded(from: edge.from, to: edge.to) {
             if edge.style.flows {
                 let live: Bool = edge.style == .live
                 let color: Color = live ? Palette.work : Palette.refresh
                 let unit: CGFloat = max(zoom, 0.4)
                 let dash: [CGFloat] = live ? [3 * unit, 8 * unit] : [2 * unit, 9 * unit]
                 let speed: Double = (live ? 26 : 12) * Double(unit)
-                context.stroke(path(edge.curve), with: .color(color), style: StrokeStyle(lineWidth: max(1, 2.4 * zoom), lineCap: .round, dash: dash, dashPhase: CGFloat(-phase * speed)))
+                context.stroke(shaft(edge.curve, head: branchHead), with: .color(color), style: StrokeStyle(lineWidth: max(1, 2.4 * zoom), lineCap: .round, dash: dash, dashPhase: CGFloat(-phase * speed)))
             } else if edge.style == .waiting {
                 let pulse: Double = 0.5 + 0.5 * sin(phase * 3)
-                context.stroke(path(edge.curve), with: .color(Palette.wait.opacity(0.35 * pulse)), style: StrokeStyle(lineWidth: max(2, 5 * zoom), lineCap: .round))
+                context.stroke(shaft(edge.curve, head: branchHead), with: .color(Palette.wait.opacity(0.35 * pulse)), style: StrokeStyle(lineWidth: max(2, 5 * zoom), lineCap: .round))
             }
         }
-        for spot in layout.spots where seen.intersects(spot.circle) {
+        for spot in layout.spots where seen.intersects(spot.circle) && !looks.faded(spot.id) {
             let node: FlockNode = spot.node
             let rect: CGRect = circle(spot.center, spot.radius, grow: 4.5 * zoom)
             let color: Color = tone(node)
@@ -746,7 +796,7 @@ struct FlockPainter {
                 context.stroke(Path(ellipseIn: rect.insetBy(dx: -grow, dy: -grow)), with: .color(color.opacity(1 - 0.6 * wave)), lineWidth: max(1.4, 2.4 * zoom))
             }
         }
-        for arrow in layout.arrows where seen.intersects(arrow.curve.bounds) && FlockText.isFresh(arrow.link, now: now) {
+        for arrow in layout.arrows where seen.intersects(arrow.curve.bounds) && FlockText.isFresh(arrow.link, now: now) && !looks.faded(from: arrow.from, to: arrow.to) {
             let color: Color = arrowColor(arrow.kind)
             let t: Double = (phase * 0.45).truncatingRemainder(dividingBy: 1)
             let at: CGPoint = point(arrow.curve.point(at: t))
@@ -1004,6 +1054,18 @@ struct FlockLegend: View {
                 chip(color: Palette.wait, text: "Needs you")
                 chip(color: Palette.accent, text: "Messages between agents", dashed: true)
                 chip(color: Palette.actWeb, text: "Messages between threads", dashed: true)
+                HStack(spacing: 6) {
+                    Text("+2")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(Palette.text2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.cell))
+                        .overlay(Capsule().stroke(Palette.text3.opacity(0.6), lineWidth: 1))
+                    Text("Finished, not shown")
+                        .font(.crew(.caption))
+                        .foregroundStyle(Palette.text2)
+                }
             }
             Text(FlockText.hint(desk: FlockView.desk))
                 .font(.crew(.caption))

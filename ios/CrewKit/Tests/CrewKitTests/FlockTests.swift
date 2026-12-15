@@ -260,9 +260,13 @@ final class FlockTests: XCTestCase {
         XCTAssertEqual(toS1.style, .background)
         XCTAssertFalse(toS1.dotted)
         XCTAssertEqual(layout.edges.first { $0.to == "crew:s2" }?.style, .quiet)
-        let more = try XCTUnwrap(layout.edges.first { $0.to == "more:crew:s1" })
-        XCTAssertEqual(more.style, .finished)
-        XCTAssertTrue(more.dotted)
+        XCTAssertNil(layout.edges.first { $0.to.hasPrefix("more:") })
+        let more = try XCTUnwrap(layout.chips.first)
+        XCTAssertEqual(more.id, "more:crew:s1")
+        XCTAssertEqual(more.count, 2)
+        XCTAssertEqual(more.center.distance(to: s1.center), s1.radius, accuracy: 0.001)
+        XCTAssertGreaterThan(more.center.x, s1.center.x)
+        XCTAssertLessThan(more.center.y, s1.center.y)
         XCTAssertEqual(layout.edges.first { $0.to == "orphan" }?.from, "agent:chats")
         XCTAssertEqual(layout.edges.first { $0.to == "orphan" }?.dotted, true)
         XCTAssertEqual(layout.spot("agent:rvn")?.style, .live)
@@ -292,6 +296,13 @@ final class FlockTests: XCTestCase {
         XCTAssertTrue(FlockText.isFresh(there.link, now: now))
         XCTAssertFalse(FlockText.isFresh(back.link, now: now))
         XCTAssertTrue(layout.animated(now: now))
+    }
+
+    func testANodesNeighboursAreItsParentChildrenAndCorrespondents() {
+        let layout = FlockLayout.make(tree: busy(), order: order)
+        XCTAssertEqual(layout.neighbours(of: "r1"), ["r1", "agent:rvn", "r1a", "r1b", "r3", "agent:workers"])
+        XCTAssertEqual(layout.neighbours(of: "agent:chats"), ["agent:chats"])
+        XCTAssertEqual(layout.neighbours(of: "nowhere"), [])
     }
 
     func testArrowsNeedBothEndsAndMergeRepeats() throws {
@@ -382,8 +393,21 @@ final class FlockTests: XCTestCase {
         XCTAssertEqual(FlockCamera.fit(FlockRect(x: -500, y: -300, width: 1000, height: 600), in: size, margin: 20, zooms: 0.5...1).zoom, 0.5)
         XCTAssertEqual(FlockCamera.fit(FlockRect(x: 0, y: 0, width: 10, height: 10), in: size).zoom, 1)
         XCTAssertFalse(FlockCamera(zoom: 0.4).showsTitles)
-        XCTAssertTrue(FlockCamera(zoom: 0.6).showsTitles)
-        XCTAssertFalse(FlockCamera(zoom: 0.6).showsStates)
+        XCTAssertTrue(FlockCamera(zoom: 0.5).showsTitles)
+        XCTAssertFalse(FlockCamera(zoom: 0.55).showsStates)
+        XCTAssertTrue(FlockCamera(zoom: 0.6).showsStates)
+        XCTAssertEqual(FlockCamera(zoom: 2).textScale, 2)
+        XCTAssertEqual(FlockCamera(zoom: 1).textScale, 1)
+        XCTAssertGreaterThan(FlockCamera(zoom: 0.5).textScale, 0.6)
+        XCTAssertLessThan(FlockCamera(zoom: 0.5).textScale, 1)
+        XCTAssertEqual(FlockCamera(zoom: 1.5).titleChars(19), 19)
+        XCTAssertEqual(FlockCamera(zoom: 0.6).titleChars(19), 15)
+        XCTAssertEqual(FlockCamera(zoom: 0.12).titleChars(19), 12)
+        for zoom in stride(from: 0.45, through: 1, by: 0.05) {
+            let camera = FlockCamera(zoom: zoom)
+            let wide = Double(camera.titleChars(19)) * 0.58 * 13 * camera.textScale / zoom
+            XCTAssertLessThanOrEqual(wide, FlockGeometry.standard.spacing + 4, "titles at \(zoom)")
+        }
         XCTAssertFalse(FlockCamera(zoom: 1).showsDetails)
         XCTAssertTrue(FlockCamera(zoom: 1.5).showsDetails)
     }
