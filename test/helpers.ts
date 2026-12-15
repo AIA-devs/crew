@@ -260,6 +260,7 @@ export function makeApp(opts: { env?: Record<string, string>; agents?: AgentsArg
       stub = new StubCalls(deps);
       return stub;
     },
+    videoTools: null,
     ...opts.overrides,
   });
   fake.autoReply = null;

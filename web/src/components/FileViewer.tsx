@@ -92,6 +92,13 @@ function Body({ entry }: { entry: FileEntry }) {
   const file = load.file;
   if (file.kind === "markdown") return <Markdown className="fv-md" text={file.text ?? ""} base={parentFolder(file.path)} />;
   if (file.kind === "text") return <TextLines text={file.text ?? ""} line={entry.line} />;
+  if (file.kind === "video") {
+    return (
+      <div className="fv-image">
+        <video className="fv-video" controls playsInline preload="metadata" src={file.raw} />
+      </div>
+    );
+  }
   if (file.kind === "image") {
     const open = () => openImage(file.raw, file.name);
     return (

@@ -2,7 +2,7 @@ import type { Agents, SendResult } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
-import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList } from "./files.ts";
+import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList, publicAttachment, videoLine } from "./files.ts";
 import { FIX_TEXT_MAX, fixMessage, type Memory, type MemoryLine } from "./memory.ts";
 import { isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
@@ -205,10 +205,7 @@ export class Actions {
 
   private fileLines(files: AttachedFile[]): string {
     return files
-      .flatMap((file) => {
-        const line = transcriptLine(file, this.deps.files.dir);
-        return line ? [attachmentLines([file]).trimEnd(), line] : [attachmentLines([file]).trimEnd()];
-      })
+      .flatMap((file) => [attachmentLines([file]).trimEnd(), transcriptLine(file, this.deps.files.dir), videoLine(file)].filter((line): line is string => !!line))
       .join("\n");
   }
 
@@ -217,7 +214,7 @@ export class Actions {
   }
 
   private postWithFiles(agentId: string, body: Record<string, unknown>, files: AttachedFile[]): Message {
-    const attachments = files.map(({ path: _path, ...attachment }) => attachment);
+    const attachments = files.map(publicAttachment);
     const message = this.deps.chat.post(agentId, "andrei", "text", attachments.length > 0 ? { ...body, attachments } : body);
     this.deps.files.attach(files, message.id);
     return message;
