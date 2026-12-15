@@ -1,9 +1,11 @@
 import Foundation
 import Darwin
+import CrewKit
 
 enum CrashTrap {
     nonisolated(unsafe) static var fd: Int32 = -1
-    nonisolated(unsafe) static var words: UnsafeMutablePointer<UInt64> = UnsafeMutablePointer<UInt64>.allocate(capacity: 67)
+    nonisolated(unsafe) static var capacity: Int = 0
+    nonisolated(unsafe) static var words: UnsafeMutablePointer<UInt64> = UnsafeMutablePointer<UInt64>.allocate(capacity: 3 + CrashMark.frameLimit)
     nonisolated(unsafe) static var previous: UnsafeMutablePointer<sigaction> = UnsafeMutablePointer<sigaction>.allocate(capacity: 32)
     nonisolated(unsafe) static var exceptionPath: String = ""
     nonisolated(unsafe) static var installed: Bool = false
@@ -14,7 +16,8 @@ enum CrashTrap {
         installed = true
         self.exceptionPath = exceptionPath
         _ = StackSampler.codeMask
-        words.initialize(repeating: 0, count: 67)
+        words.initialize(repeating: 0, count: 3 + CrashMark.frameLimit)
+        capacity = CrashMark.frameLimit
         previous.initialize(repeating: sigaction(), count: 32)
         fd = open(markPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         let size: Int = 65536
@@ -45,10 +48,10 @@ private func crewSignalHandler(_ signal: Int32, _ info: UnsafeMutablePointer<__s
             if let machine = ucontext.pointee.uc_mcontext {
                 #if arch(arm64)
                 let state: arm_thread_state64_t = machine.pointee.__ss
-                count = StackSampler.walk(pc: state.__pc, lr: state.__lr, fp: state.__fp, into: out.advanced(by: 3), capacity: 64)
+                count = StackSampler.walk(pc: state.__pc, lr: state.__lr, fp: state.__fp, into: out.advanced(by: 3), capacity: CrashTrap.capacity)
                 #elseif arch(x86_64)
                 let state: x86_thread_state64_t = machine.pointee.__ss
-                count = StackSampler.walk(pc: state.__rip, lr: 0, fp: state.__rbp, into: out.advanced(by: 3), capacity: 64)
+                count = StackSampler.walk(pc: state.__rip, lr: 0, fp: state.__rbp, into: out.advanced(by: 3), capacity: CrashTrap.capacity)
                 #endif
             }
         }

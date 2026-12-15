@@ -652,6 +652,7 @@ look_caret=""
 page_failed=""
 secret_failed=""
 picture_failed=""
+hit_failed=""
 gif_failed=""
 
 verdict() {
@@ -683,6 +684,9 @@ verdict() {
       ;;
     picture-*)
       [[ "$2" == FAIL* ]] && picture_failed+=" $1"
+      ;;
+    hit-*)
+      [[ "$2" == FAIL* ]] && hit_failed+=" $1"
       ;;
     gif-*)
       [[ "$2" == FAIL* ]] && gif_failed+=" $1"
@@ -2612,6 +2616,159 @@ picture() {
   fi
 }
 
+window_center() {
+  local info
+  info="$(run_tool window "$process" | head -1)"
+  if [[ "$info" =~ ^[0-9]+\ (-?[0-9]+),(-?[0-9]+)\ ([0-9]+)x([0-9]+) ]]; then
+    echo "$((BASH_REMATCH[1] + BASH_REMATCH[3] / 2)) $((BASH_REMATCH[2] + BASH_REMATCH[4] / 2))"
+  fi
+}
+
+ips_has() {
+  local tag="$1" pattern="$2"
+  [ -f "$out/crash-$tag.ips" ] && grep -q "$pattern" "$out/crash-$tag.ips"
+}
+
+hit_update() {
+  local mode="$1" tag="$2" kind="$3" guard="$4" name since log at x y crashed=no args
+  name="hit-update-$kind-$guard-$mode"
+  args=(-crewHitUpdate "$kind" -crewHitUpdateAfter 10)
+  [ "$guard" = unguarded ] && args+=(-crewHitGuard NO)
+  defaults write com.apple.CrashReporter DialogType none
+  look "$mode"
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  touch "$out/.before-$name"
+  start "$name-$tag" 1280 860 "${args[@]}" || return 1
+  at="$(window_center)"
+  read -r x y <<< "$at"
+  if [ -n "${y:-}" ]; then
+    note "$name: $(run_tool jiggle "$x" "$y" 30 20 20000)"
+  else
+    note "$name: no window to move the pointer over ($at)"
+    sleep 20
+  fi
+  sleep 2
+  if [ -z "$(app_pid)" ]; then
+    crashed=yes
+    for _ in 1 2 3 4; do
+      crash_report "$name"
+      [ -f "$out/crash-$name.ips" ] && break
+      sleep 4
+    done
+  fi
+  shot "$tag-$name"
+  quit_app
+  log="$(app_log "$since" 1000)"
+  echo "$log" > "$out/app-log-$name.txt"
+  note "$name: crashed $crashed, hook lines: $(grep " · hit-update-hook: " <<< "$log" | sed 's/.* · hit-update-hook: //' | tr '\n' ';')"
+  note "$name: hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log"), hit-nested lines $(grep -c " · hit-nested: " <<< "$log")"
+  if [ "$guard" = unguarded ]; then
+    if [ "$crashed" = no ]; then
+      verdict "repro-$name" "FAIL (the app did not crash without the guard)"
+    elif ips_has "$name" "precondition_failure"; then
+      verdict "repro-$name" "pass (crashed in AttributeGraph's precondition_failure, as on Andrei's Mac)"
+    else
+      verdict "repro-$name" "pass (crashed; no AttributeGraph precondition in the crash report)"
+    fi
+    return 0
+  fi
+  if [ "$crashed" = yes ]; then
+    verdict "$name" "FAIL (the app quit)"
+    return 0
+  fi
+  if ! grep -q "hit-update-hook: round [0-9]* $kind: alive after it" <<< "$log"; then
+    verdict "$name" "FAIL (the hook never ran inside an update)"
+  elif ! grep -q "hit-update-hook: round [0-9]* $kind: in sizeThatFits, it sees a SwiftUI update: yes" <<< "$log"; then
+    verdict "$name" "FAIL (inside sizeThatFits the guard does not see a SwiftUI update)"
+  elif ! grep -q "hit-update-hook: armed: .* outside an update it sees one: no" <<< "$log"; then
+    verdict "$name" "FAIL (outside an update the guard sees one: it would answer every hit test with none)"
+  elif ! grep -q " · hit-update: " <<< "$log"; then
+    verdict "$name" "FAIL (no hit-update line)"
+  else
+    verdict "$name" pass
+  fi
+  if ! grep -q "hit-guard: on: [1-9].* · SwiftUI update check on · " <<< "$log"; then
+    verdict "hit-guard-update-check-$kind-$guard-$mode" "FAIL (the hit-guard line does not say the update check is on)"
+  fi
+}
+
+hit_send() {
+  local mode="$1" tag="$2" guard="$3" rounds="${4:-6}" a="${agents[4]:-${agents[0]:-}}" name since log args=() i n lines at x y jiggling crashed=0 sent=0
+  [ -n "$a" ] || return 0
+  name="hit-send-$guard-$mode"
+  [ "$guard" = unguarded ] && args=(-crewHitGuard NO)
+  defaults write com.apple.CrashReporter DialogType none
+  look "$mode"
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  for i in $(seq 1 "$rounds"); do
+    if [ -z "$(app_pid)" ]; then
+      start "$name-$tag-$i" 1280 860 ${args[@]+"${args[@]}"} || break
+      open_chat "$a" chat 3
+    fi
+    note "$name $i composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+    at="$(run_tool center "$(app_pid)" "=Message")"
+    lines="SENDSTART $i first line of a long message"
+    for n in $(seq 2 40); do lines+=$'\n'"Line $n of long message $i"; done
+    printf '%s' "$lines" | pbcopy
+    run_tool key v command > /dev/null
+    sleep 1.2
+    [ "$i" -eq 1 ] && shot "$tag-$name-pasted"
+    touch "$out/.before-$name-$i"
+    read -r x y <<< "$at"
+    if [ -n "${y:-}" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+      run_tool jiggle "$x" "$y" 80 12 3000 > /dev/null &
+      jiggling=$!
+      sleep 0.6
+      run_tool key return > /dev/null
+      wait "$jiggling"
+    else
+      run_tool key return > /dev/null
+      sleep 3
+    fi
+    sleep 1
+    if [ -z "$(app_pid)" ]; then
+      crashed=$((crashed + 1))
+      note "$name $i: the app quit when the long message was sent"
+      crash_report "$name-$i"
+      continue
+    fi
+    sent=$((sent + 1))
+  done
+  quit_app
+  log="$(app_log "$since" 1000)"
+  echo "$log" > "$out/app-log-$name.txt"
+  note "$name: $sent of $rounds long messages sent without a crash, $crashed crashes, hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log")"
+  if [ "$guard" = unguarded ]; then
+    note "repro-$name: the app quit $crashed times in $rounds sends of a long message without the guard"
+    return 0
+  fi
+  if [ "$crashed" -gt 0 ]; then
+    verdict "$name" "FAIL (the app quit $crashed times in $rounds sends of a long message)"
+  elif [ "$sent" -eq 0 ]; then
+    verdict "$name" "FAIL (no message was sent)"
+  elif ! grep -q " · hit-deferred: UIKit asked for a hover update forcing a hit test during a SwiftUI update" <<< "$log"; then
+    verdict "$name" "FAIL (no hover update was deferred: the composer's layout did not ask for one, so the check proves nothing)"
+  elif ! grep -q "ComposerField.sizeThatFits" <<< "$log"; then
+    verdict "$name" "FAIL (the deferred hover update did not come from the composer's layout)"
+  else
+    verdict "$name" "pass ($sent sends)"
+  fi
+}
+
+hits() {
+  local mode="$1" tag="$2" bars
+  bars="$(defaults read -g AppleShowScrollBars 2>/dev/null || echo unset)"
+  defaults write -g AppleShowScrollBars -string WhenScrolling
+  note "hits: scroll bars $bars, now WhenScrolling (overlay scroll bars, as with a trackpad)"
+  hit_update "$mode" "$tag" direct unguarded
+  hit_update "$mode" "$tag" direct guarded
+  hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-12}"
+  hit_send "$mode" "$tag" guarded "${HIT_SEND_ROUNDS:-6}"
+  if [ "$bars" = unset ]; then defaults delete -g AppleShowScrollBars 2>/dev/null || true; else defaults write -g AppleShowScrollBars -string "$bars"; fi
+}
+
 gif_at=""
 
 gif_play() {
@@ -2925,6 +3082,9 @@ if want gif; then
   gif dark 52-wide 1470 920
   gif light 53-narrow 900 600
 fi
+if want hits; then
+  hits dark 54-default
+fi
 if want folders; then
   folders dark 31-wide 1470 920
   folders light 32-narrow 900 600
@@ -2983,6 +3143,9 @@ fi
 if [ -n "$gif_failed" ]; then
   note "gif checks failed:$gif_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ]; then
+if [ -n "$hit_failed" ]; then
+  note "hit test checks failed:$hit_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ]; then
   exit 1
 fi
