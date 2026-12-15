@@ -2856,7 +2856,7 @@ video_tile_center() {
   if screencapture -x -t png -R "$x,$y,$w,$h" "$out/video-sample.png" 2> /dev/null && [ -s "$out/video-sample.png" ]; then
     result="$(run_tool vivid "$out/video-sample.png" "$x" "$y" "$w" "$h")"
     rm -f "$out/video-sample.png"
-    note "video: colours in the row $row: $result"
+    note "video: colours in the row $row: $result" >&2
     if [[ "$result" == vivid*" at "* ]]; then
       result="${result#* at }"
       echo "${result%% span*}"
@@ -2973,9 +2973,20 @@ video() {
     local before now
     before="$(db "SELECT count(*) FROM files WHERE name = 'clip.mp4' AND message_id IS NOT NULL")"
     note "copy video: $(run_tool copyfile "$HOME/crew-snapshot/clip.mp4")"
-    note "composer: $(run_tool click "$(app_pid)" "Message")"
+    note "pasteboard: $(limit 10 osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types).join(",")' 2>&1)"
+    note "composer: $(run_tool click "$(app_pid)" "Message" AXTextArea)"
     sleep 0.5
+    note "focused: $(run_tool focused "$(app_pid)")"
     run_tool key v command > /dev/null
+    for _ in $(seq 1 30); do
+      seen "clip.mp4, " && break
+      sleep 0.25
+    done
+    if ! seen "clip.mp4, "; then
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-video-paste-first-$mode.txt"
+      note "video paste: no tile after the first ⌘V; again: $(run_tool click "$(app_pid)" "Message" AXTextArea), focused $(run_tool focused "$(app_pid)")"
+      run_tool key v command > /dev/null
+    fi
     for _ in $(seq 1 60); do
       seen "clip.mp4, ready" && break
       sleep 0.25

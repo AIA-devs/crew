@@ -160,12 +160,12 @@ final class VideoTests: CrewUITestCase {
 
     private func pickerVideo(timeout: TimeInterval) -> XCUIElement? {
         let deadline: Date = Date().addingTimeInterval(timeout)
-        let predicate: NSPredicate = NSPredicate(format: "label BEGINSWITH[c] %@ OR label CONTAINS[c] %@", "Video", ", video")
+        let cell: XCUIElement = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Video,")).firstMatch
+        let other: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@ AND NOT (label CONTAINS[c] %@)", "Video,", "Photo,")).firstMatch
         repeat {
-            let found: [XCUIElement] = app.descendants(matching: .any).matching(predicate).allElementsBoundByIndex.filter { (element: XCUIElement) -> Bool in
-                element.label.lowercased() != "videos" && element.frame.width > 40 && element.frame.height > 40 && element.isHittable
+            for element in [cell, other] where element.exists && element.isHittable {
+                return element
             }
-            if let first = found.first { return first }
             usleep(500_000)
         } while Date() < deadline
         return nil
