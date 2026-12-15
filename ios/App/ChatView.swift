@@ -253,6 +253,7 @@ struct ChatView: View {
 
     @State private var jumpRequest: JumpRequest? = nil
     @State private var shownPages: ShownPages = ShownPages()
+    @State private var latch: BottomLatch = BottomLatch()
 
     struct ChatPage: Identifiable {
         let id: String
@@ -327,6 +328,12 @@ struct ChatView: View {
                             atBottom = false
                         }
                 }
+                .onAppear {
+                    latch.tails += 1
+                }
+                .onDisappear {
+                    latch.tails -= 1
+                }
                 .id(ChatView.bottomId)
             }
             .padding(.top, 4)
@@ -337,7 +344,7 @@ struct ChatView: View {
         .macBubbleCapReader()
         .macTrailIndicators(active)
         .modifier(KeepsBottomOnResize())
-        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen))
+        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen, latest: latch))
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             placeInitially(proxy, rows: rows)
@@ -346,7 +353,7 @@ struct ChatView: View {
             arrived(rows, proxy: proxy)
         }
         .onChange(of: scrollRequest) { _, _ in
-            scrollToBottom(proxy, animation: .smooth(duration: 0.28))
+            scrollToBottom(proxy, animation: .smooth(duration: 0.28), above: ChatView.lastPage(rows.count))
         }
         .onChange(of: pinRequest) { _, _ in
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
@@ -373,7 +380,7 @@ struct ChatView: View {
         .overlay(alignment: .bottomTrailing) {
             JumpDownButton(count: unseen, visible: !atBottom) {
                 unseen = 0
-                scrollToBottom(proxy, animation: .smooth(duration: 0.3))
+                scrollToBottom(proxy, animation: .smooth(duration: 0.3), above: ChatView.lastPage(rows.count))
             }
             .padding(.trailing, Spacing.gutter)
             .padding(.bottom, 8)
@@ -398,6 +405,10 @@ struct ChatView: View {
 
     static func tailStart(_ count: Int) -> Int {
         TracksBottom.byGeometry ? ChatTail.start(count: count) : count
+    }
+
+    static func lastPage(_ count: Int) -> String? {
+        pages(before: tailStart(count)).last?.id
     }
 
     static func pages(before tail: Int) -> [ChatPage] {
@@ -459,9 +470,7 @@ struct ChatView: View {
             mine = false
         }
         if mine || atBottom {
-            withAnimation(.smooth(duration: 0.26)) {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
+            scrollToBottom(proxy, animation: .smooth(duration: 0.26), above: ChatView.lastPage(rows.count))
         } else if case .message(let message) = item, message.role == .agent {
             unseen += 1
         }
@@ -478,13 +487,25 @@ struct ChatView: View {
         }
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation) {
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation, above: String?) {
+        let far: Bool = latch.tails < 1
         withAnimation(animation) {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            guard !atBottom else { return }
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+        settleAtBottom(proxy, above: far ? above : nil, after: 0.45, tries: 5)
+    }
+
+    private func settleAtBottom(_ proxy: ScrollViewProxy, above: String?, after delay: Double, tries: Int) {
+        guard tries > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            if atBottom && latch.tails < 1, let above {
+                proxy.scrollTo(above, anchor: .bottom)
+            } else if !atBottom || latch.gap > TracksBottom.exact {
+                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
+            } else {
+                return
+            }
+            settleAtBottom(proxy, above: above, after: 0.25, tries: tries - 1)
         }
     }
 
@@ -543,6 +564,7 @@ struct KeepsBottomOnResize: ViewModifier {
 
 struct TracksBottom: ViewModifier {
     static let slack: CGFloat = 80
+    static let exact: CGFloat = 3
 
     static var byGeometry: Bool {
         if #available(iOS 18, *) { return true }
@@ -551,13 +573,14 @@ struct TracksBottom: ViewModifier {
 
     @Binding var atBottom: Bool
     @Binding var unseen: Int
-    @State private var latest: BottomLatch = BottomLatch()
+    let latest: BottomLatch
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
                 .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
                     let bottom: Bool = geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
+                    latest.gap = geometry.contentSize.height - geometry.containerSize.height - geometry.contentInsets.top - geometry.contentOffset.y
                     if latest.bottom != bottom {
                         latest.bottom = bottom
                         DispatchQueue.main.async {
@@ -586,6 +609,8 @@ struct TracksBottom: ViewModifier {
 
 final class BottomLatch {
     var bottom: Bool = true
+    var tails: Int = 0
+    var gap: CGFloat = 0
 }
 
 struct ChatTopBar: View {

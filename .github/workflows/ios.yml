@@ -29,9 +29,21 @@ on:
         type: string
         default: ""
       iphone_ui:
-        description: Run the iPhone UI tests (reply by double tap and swipe, the jump-down button, the composer scrolling to the end of typed and pasted text, the Flock) in a simulator against a fake server
+        description: Run the iPhone UI tests (reply by double tap and swipe, the jump-down button and messages arriving in an open chat, the composer scrolling to the end of typed and pasted text, the Flock) in a simulator against a fake server
         type: boolean
         default: false
+      iphone_runner:
+        description: The runner for iphone_ui (xcode-27 or macos-26 when macos-15 has no capacity)
+        type: string
+        default: macos-15
+      iphone_only:
+        description: Only these iphone_ui tests, comma-separated as Class or Class/testMethod; empty runs all
+        type: string
+        default: ""
+      iphone_iterations:
+        description: Run each iphone_ui test this many times, to see how often an intermittent fault shows; empty runs each once
+        type: string
+        default: ""
       perf:
         description: Measure chat switching on the Mac and in the iPhone simulator, this commit against perf_before
         type: boolean
@@ -166,8 +178,8 @@ jobs:
 
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
+    timeout-minutes: 60
     env:
       CREW_PORT: "4831"
       UI_DIR: iphone-ui
@@ -186,7 +198,7 @@ jobs:
             CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$UI_DIR/server.log" 2>&1 &
           nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
-            --history 160 --history-agents claude-workers --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
+            --history 160 --history-agents claude-workers,recapp --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -194,7 +206,7 @@ jobs:
           xcodebuild -version
       - name: Boot an iPhone simulator
         run: |
-          pick=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-")) | (.key | capture("iOS-(?<v>[0-9-]+)").v | split("-") | map(tonumber)) as $os | .value[] | select(.name | test("^iPhone")) | select(.name | test("SE") | not) | {os: $os, name, udid}] | sort_by(.os, .name) | last | "\(.udid) iOS \(.os | map(tostring) | join(".")) \(.name)"')
+          pick=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-")) | (.key | capture("iOS-(?<v>[0-9-]+)").v | split("-") | map(select(. != "") | tonumber)) as $os | .value[] | select(.name | test("^iPhone")) | select(.name | test("SE") | not) | {os: $os, name, udid}] | sort_by(.os, .name) | last | "\(.udid) iOS \(.os | map(tostring) | join(".")) \(.name)"')
           echo "simulator: $pick" | tee "$UI_DIR/simulator.txt"
           udid="${pick%% *}"
           echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
@@ -219,15 +231,23 @@ jobs:
           cat "$UI_DIR/seed.log"
           exit 1
       - name: UI tests in the simulator
+        env:
+          ONLY_TESTS: ${{ inputs.iphone_only }}
+          ITERATIONS: ${{ inputs.iphone_iterations }}
         run: |
           xcrun simctl bootstatus "$SIM_UDID" -b > /dev/null 2>&1 || true
           node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --flock --out "$UI_DIR/flock.json" > "$UI_DIR/flock-seed.log" 2>&1 || cat "$UI_DIR/flock-seed.log"
+          picked=()
+          IFS=, read -ra only <<< "${ONLY_TESTS:-}"
+          for test in "${only[@]}"; do [ -n "$test" ] && picked+=("-only-testing:CrewUITests/$test"); done
+          if [ -n "${ITERATIONS:-}" ]; then picked+=(-test-iterations "$ITERATIONS"); fi
           TEST_RUNNER_CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" xcodebuild test-without-building \
             -project ios/Crew.xcodeproj \
             -scheme CrewUITests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" \
             -derivedDataPath build-ui \
             -resultBundlePath "$UI_DIR/ui-tests.xcresult" \
+            "${picked[@]}" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
           grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
       - name: Check the app diagnostics

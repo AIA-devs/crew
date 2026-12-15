@@ -1285,6 +1285,149 @@ jump() {
   quit_app
 }
 
+agent_says() {
+  curl -s --max-time 5 -X POST "$server/api/dev/agent-message" -H 'content-type: application/json' \
+    -d "$(jq -cn --arg agentId "$1" --arg text "$2" '{agentId: $agentId, text: $text}')" > /dev/null || note "agent message to $1 failed: ${2%%$'\n'*}"
+}
+
+count_label="1 new messages, scroll down"
+
+arrival_state() {
+  local text="$1" at attach y h ay place button=none
+  at="$(run_tool frame "$(app_pid)" "$text")"
+  attach="$(run_tool frame "$(app_pid)" "=Attach")"
+  read -r _ y _ h _ <<< "$at"
+  read -r _ ay _ <<< "$attach"
+  if [[ "$at" == "not found"* ]]; then
+    y=""
+    h=""
+  fi
+  if seen "$count_label"; then
+    button=counted
+  elif seen "$jump_label"; then
+    button=plain
+  fi
+  if ! [ "${ay:-x}" -eq "${ay:-x}" ] 2>/dev/null; then
+    place=unknown
+  elif ! [ "${y:-x}" -eq "${y:-x}" ] 2>/dev/null || ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+    place=absent
+  elif [ $((y + h)) -gt $((ay + 4)) ]; then
+    place=below
+  elif [ $((y + h)) -lt $((ay - 160)) ]; then
+    place=above
+  else
+    place=bottom
+  fi
+  note "${text}: ${place} (${at}), composer ${attach}, button ${button}" >&2
+  echo "$place $button"
+}
+
+arrival_verdict() {
+  local name="$1" state="$2"
+  shift 2
+  local want
+  for want in "$@"; do
+    if [ "$state" = "$want" ]; then
+      verdict "$name" pass
+      return 0
+    fi
+  done
+  verdict "$name" "FAIL (message and button: $state)"
+}
+
+arrivals() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[3]:-}" info wx wy ww wh sx sy n line text state missed="" at cx cy
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if ! [ "$wh" -eq "$wh" ] 2>/dev/null; then
+    verdict "jump-arrivals-followed-$mode" "FAIL (not checkable: no window $info)"
+    quit_app
+    return 0
+  fi
+  sx="$(chat_x "$wx" "$ww")"
+  sy=$((wy + wh / 2))
+  note "$(run_tool wheel "$sx" "$sy" -6000)"
+  sleep 1.5
+  shot "$tag-arrival-start-$mode"
+  jump_check "jump-arrival-start-at-bottom-$mode" no bottom
+  for n in $(seq 1 26); do
+    text="Arrival $n at the bottom ($mode)"
+    if [ $((n % 3)) -eq 0 ]; then
+      for line in 2 3 4 5 6 7 8 9; do text+=$'\n'"Line $line of the arrival"; done
+    fi
+    agent_says "$agent" "$text"
+    sleep 1.2
+    state="$(arrival_state "Arrival $n at the bottom ($mode)")"
+    [ "$state" = "bottom none" ] || missed+=" $n (${state/ /, button })"
+    if [ "$n" -le 2 ] || [ $((n % 9)) -eq 0 ] || [ -n "$missed" ]; then
+      shot "$tag-arrival-$n-$mode"
+    fi
+  done
+  if [ -z "$missed" ]; then
+    verdict "jump-arrivals-followed-$mode" pass
+  else
+    verdict "jump-arrivals-followed-$mode" "FAIL (not brought into view:$missed)"
+  fi
+
+  note "$(run_tool wheel "$sx" "$sy" 3000)"
+  sleep 1.5
+  agent_says "$agent" "Arrived while scrolled up ($mode)"
+  sleep 2
+  shot "$tag-arrival-away-$mode"
+  state="$(arrival_state "Arrived while scrolled up ($mode)")"
+  arrival_verdict "jump-arrival-away-counted-$mode" "$state" "below counted" "absent counted"
+  at="$(run_tool center "$(app_pid)" "$count_label")"
+  read -r cx cy <<< "$at"
+  if [ "$cy" -eq "$cy" ] 2>/dev/null; then
+    note "click the counted button: $(run_tool clicks "$cx" "$cy" 1)"
+    sleep 1.5
+    shot "$tag-arrival-away-clicked-$mode"
+    arrival_verdict "jump-arrival-away-click-$mode" "$(arrival_state "Arrived while scrolled up ($mode)")" "bottom none"
+  else
+    verdict "jump-arrival-away-click-$mode" "FAIL (no counted button: $at)"
+  fi
+
+  note "$(run_tool wheel "$sx" "$sy" 3000)"
+  sleep 1.5
+  agent_says "$agent" "Arrived again while scrolled up ($mode)"
+  sleep 2
+  note "$(run_tool wheel "$sx" "$sy" -6000)"
+  sleep 1.5
+  shot "$tag-arrival-wheeled-down-$mode"
+  arrival_verdict "jump-arrival-wheeled-down-$mode" "$(arrival_state "Arrived again while scrolled up ($mode)")" "bottom none"
+
+  for _ in 1 2 3 4 5 6 7 8; do
+    run_tool wheel "$sx" "$sy" 5000 > /dev/null
+    sleep 0.3
+  done
+  sleep 1.5
+  agent_says "$agent" "Arrived far up ($mode)"
+  sleep 2
+  shot "$tag-arrival-far-up-$mode"
+  state="$(arrival_state "Arrived far up ($mode)")"
+  arrival_verdict "jump-arrival-far-counted-$mode" "$state" "below counted" "absent counted"
+  at="$(run_tool center "$(app_pid)" "$count_label")"
+  read -r cx cy <<< "$at"
+  if [ "$cy" -eq "$cy" ] 2>/dev/null; then
+    note "click the counted button far up: $(run_tool clicks "$cx" "$cy" 1)"
+    sleep 1.5
+    shot "$tag-arrival-far-clicked-$mode"
+    arrival_verdict "jump-arrival-far-click-$mode" "$(arrival_state "Arrived far up ($mode)")" "bottom none"
+  else
+    verdict "jump-arrival-far-click-$mode" "FAIL (no counted button far up: $at)"
+  fi
+  quit_app
+}
+
 unread_after_switch() {
   local mode="$1" tag="$2" agent="$3" wx="$4" wy="$5" ww="$6" wh="$7" other="${agents[0]:-}" n line attach ly ay
   if [ -z "$other" ] || [ "$other" = "$agent" ]; then
@@ -1298,8 +1441,7 @@ unread_after_switch() {
   sleep 1.5
   open_chat "$other" chat 3
   for n in 1 2; do
-    curl -s --max-time 5 -X POST "$server/api/dev/agent-message" -H 'content-type: application/json' \
-      -d "$(jq -cn --arg agentId "$agent" --arg text "Unread after switching $n" '{agentId: $agentId, text: $text}')" > /dev/null
+    agent_says "$agent" "Unread after switching $n"
     sleep 0.5
   done
   sleep 2
@@ -2530,6 +2672,8 @@ fi
 if want jump; then
   jump dark 42-wide 1470 560
   jump light 43-narrow 1000 520
+  arrivals dark 50-wide 1470 560
+  arrivals light 51-narrow 1000 520
 fi
 if want reply; then
   replies light 39-default "$width" "$height"
