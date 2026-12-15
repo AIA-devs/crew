@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Store } from "./store.ts";
 
 export type UsageSeverity = "normal" | "warning" | "critical";
@@ -54,6 +54,7 @@ export const USAGE_REFRESH_MIN_MS = 60_000;
 export const USAGE_WAIT_MS = 15 * MINUTE;
 export const USAGE_KEEP_MS = 8 * DAY;
 export const USAGE_BASELINE_SLACK_MS = HOUR;
+export const CLAUDE_READINGS_SETTING = "claudeReadings";
 
 export const USAGE_ERRORS = {
   claudeSignInMissing: "Claude's sign-in was not found.",
@@ -310,6 +311,10 @@ export function usageMeter(input: { id: UsageMeterId; name: string; reading: Usa
   };
 }
 
+function accountUsage(home: string, reading: UsageReading, now: number): UsageMeter {
+  return usageMeter({ id: "claude", name: home, reading, spent: { spent24h: null, spentSince: null }, now });
+}
+
 export function claudeSignIn(text: string | null): ClaudeSignIn | null {
   if (!text) return null;
   let json: unknown;
@@ -332,7 +337,7 @@ export function retryAfterMs(value: string | null, now: number): number {
 
 export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
 
-export type UsageSamples = Pick<Store, "addUsageSample" | "usageSamples" | "pruneUsageSamples">;
+export type UsageStore = Pick<Store, "addUsageSample" | "usageSamples" | "pruneUsageSamples" | "setting" | "setSetting">;
 
 export type UsageDeps = {
   enabled: boolean;
@@ -340,7 +345,7 @@ export type UsageDeps = {
   claudeCredentials: string;
   accounts?(): string[];
   elevenLabsKey(): string | null;
-  samples: UsageSamples;
+  store: UsageStore;
   onChange(): void;
   log(kind: string, detail: unknown): void;
   fetch?: Fetcher;
@@ -376,6 +381,15 @@ function fakeUsageAnswer(url: string, now: number): Promise<Response> {
 
 export const FAKE_CLAUDE_CREDENTIALS = JSON.stringify({ claudeAiOauth: { accessToken: "fake", expiresAt: null } });
 
+
+type SavedReading = { at: string; reading: UsageReading };
+
+function isSavedReading(value: unknown): value is SavedReading {
+  const saved = obj(value);
+  const reading = obj(saved?.reading);
+  const limits = reading?.limits;
+  return Number.isFinite(Date.parse(String(saved?.at))) && Array.isArray(limits) && limits.every((limit) => num(obj(limit)?.usedPercent) !== null);
+}
 
 type Outcome = { ok: true; meter: UsageMeter } | { ok: false; error: string } | null;
 
@@ -416,6 +430,7 @@ export class Usage {
 
   constructor(deps: UsageDeps) {
     this.deps = deps;
+    if (this.enabled) this.restore();
   }
 
   get enabled(): boolean {
@@ -428,6 +443,52 @@ export class Usage {
 
   accountMeter(home: string): UsageMeter | null {
     return this.accountStates.get(resolve(home))?.meter ?? null;
+  }
+
+  private ownerHome(): string {
+    return dirname(resolve(this.deps.claudeCredentials));
+  }
+
+  private savedReadings(): Record<string, SavedReading> {
+    try {
+      return Object.fromEntries(Object.entries(obj(this.deps.store.setting(CLAUDE_READINGS_SETTING)) ?? {}).filter((entry): entry is [string, SavedReading] => isSavedReading(entry[1])));
+    } catch {
+      return {};
+    }
+  }
+
+  private saveReading(home: string, reading: UsageReading, now: number): void {
+    try {
+      this.deps.store.setSetting(CLAUDE_READINGS_SETTING, { ...this.savedReadings(), [home]: { at: new Date(now).toISOString(), reading } });
+    } catch {}
+  }
+
+  private sampledReading(): SavedReading | null {
+    const last = this.samplesOf("claude", this.now()).at(-1);
+    if (!last) return null;
+    const main = { usedPercent: last.used, resetsAt: last.resetsAt };
+    return { at: last.at, reading: { limits: [{ label: claudeLimitLabel("weekly_all", "", null), ...main, severity: severityOf(last.used) }], main: { ...main, windowStart: null }, detail: null } };
+  }
+
+  private restore(): void {
+    const { [this.ownerHome()]: saved, ...others } = this.savedReadings();
+    const owner = saved ?? this.sampledReading();
+    if (owner) {
+      const now = Date.parse(owner.at);
+      const { main } = owner.reading;
+      const spent = main ? spentFromSamples(this.samplesOf("claude", now), main, now) : { spent24h: null, spentSince: null };
+      this.states.claude.meter = usageMeter({ id: "claude", name: "Claude", reading: owner.reading, spent, now });
+    }
+    for (const [home, { at, reading }] of Object.entries(others)) this.accountState(home).meter = accountUsage(home, reading, Date.parse(at));
+  }
+
+  private accountState(home: string): AccountState {
+    let state = this.accountStates.get(home);
+    if (!state) {
+      state = { meter: null, running: null, lastAt: Number.NEGATIVE_INFINITY, lastError: null, waitUntil: Number.NEGATIVE_INFINITY };
+      this.accountStates.set(home, state);
+    }
+    return state;
   }
 
   private accountHomes(): string[] {
@@ -475,13 +536,8 @@ export class Usage {
   checkAccount(home: string): Promise<void> {
     if (!this.enabled) return Promise.resolve();
     const key = resolve(home);
-    let state = this.accountStates.get(key);
-    if (!state) {
-      state = { meter: null, running: null, lastAt: Number.NEGATIVE_INFINITY, lastError: null, waitUntil: Number.NEGATIVE_INFINITY };
-      this.accountStates.set(key, state);
-    }
-    if (state.running) return state.running;
-    const account = state;
+    const account = this.accountState(key);
+    if (account.running) return account.running;
     account.lastAt = this.now();
     account.running = this.runAccount(key, account).finally(() => {
       account.running = null;
@@ -499,7 +555,9 @@ export class Usage {
     if (outcome.ok) {
       if (state.lastError !== null) this.deps.log("usage-ok", { meter: "claude", home });
       state.lastError = null;
-      state.meter = usageMeter({ id: "claude", name: home, reading: outcome.reading, spent: { spent24h: null, spentSince: null }, now: this.now() });
+      const now = this.now();
+      state.meter = accountUsage(home, outcome.reading, now);
+      this.saveReading(home, outcome.reading, now);
       return;
     }
     if (outcome.error !== state.lastError) this.deps.log("usage-error", { meter: "claude", home, error: outcome.error });
@@ -559,7 +617,9 @@ export class Usage {
   private async checkClaude(): Promise<Outcome> {
     const outcome = await this.claudeReading(this.deps.claudeCredentials, this.claudeWait);
     if (!outcome.ok) return failed(outcome.error);
-    return { ok: true, meter: this.finish("claude", "Claude", outcome.reading, null, this.now()) };
+    const now = this.now();
+    this.saveReading(this.ownerHome(), outcome.reading, now);
+    return { ok: true, meter: this.finish("claude", "Claude", outcome.reading, null, now) };
   }
 
   private async claudeReading(credentials: string, wait: { waitUntil: number }): Promise<ClaudeOutcome> {
@@ -646,7 +706,7 @@ export class Usage {
 
   private samplesOf(id: UsageMeterId, now: number): UsagePoint[] {
     try {
-      return this.deps.samples.usageSamples(id, new Date(now - DAY).toISOString());
+      return this.deps.store.usageSamples(id, new Date(now - DAY).toISOString());
     } catch {
       return [];
     }
@@ -654,8 +714,8 @@ export class Usage {
 
   private record(id: UsageMeterId, main: MainLimit, now: number): void {
     try {
-      this.deps.samples.addUsageSample(id, new Date(now).toISOString(), main.usedPercent, main.resetsAt);
-      this.deps.samples.pruneUsageSamples(new Date(now - USAGE_KEEP_MS).toISOString());
+      this.deps.store.addUsageSample(id, new Date(now).toISOString(), main.usedPercent, main.resetsAt);
+      this.deps.store.pruneUsageSamples(new Date(now - USAGE_KEEP_MS).toISOString());
     } catch {}
   }
 }

@@ -17,6 +17,7 @@ import {
   retryAfterMs,
   spentFromSamples,
   sumCharacterStats,
+  CLAUDE_READINGS_SETTING,
   Usage,
   USAGE_ERRORS,
   type UsageMeter,
@@ -87,6 +88,7 @@ type Reply = () => Response | Promise<Response>;
 
 type Harness = {
   usage: Usage;
+  restart(on?: boolean): void;
   store: Store;
   calls: Call[];
   events: [string, unknown][];
@@ -121,13 +123,13 @@ function harness(enabled = true, accounts: string[] = []): Harness {
     if (url.startsWith(`${ELEVENLABS_STATS_URL}?`)) return state.stats();
     return json({}, 404);
   };
-  const usage = new Usage({
-    enabled,
+  const create = (on = enabled) => new Usage({
+    enabled: on,
     pollMs: 300_000,
     claudeCredentials: join(dir, "claude", ".credentials.json"),
     accounts: () => accounts,
     elevenLabsKey: () => state.key,
-    samples: store,
+    store,
     onChange: () => {
       changes += 1;
     },
@@ -140,7 +142,11 @@ function harness(enabled = true, accounts: string[] = []): Harness {
     now: () => state.now,
   });
   const h: Harness = {
-    usage,
+    usage: create(),
+    restart: (on) => {
+      h.usage.stop();
+      h.usage = create(on);
+    },
     store,
     calls,
     events,
@@ -149,7 +155,7 @@ function harness(enabled = true, accounts: string[] = []): Harness {
     state,
     claudeCalls: () => calls.filter((call) => call.url === CLAUDE_USAGE_URL).length,
     close: () => {
-      usage.stop();
+      h.usage.stop();
       store.close();
       rmSync(dir, { recursive: true, force: true });
     },
@@ -422,6 +428,44 @@ describe("usage: checks", () => {
     await h.usage.refresh();
     assert.equal(h.usage.accountMeter("/srv/claude-micro1")!.error, USAGE_ERRORS.claudeHttp(500), "a failed check keeps the last values");
     assert.equal(h.usage.accountMeter("/srv/claude-micro1")!.leftPercent, 81.4);
+  });
+
+  test("a restart keeps the last reading of every Claude account until a check works again, with every limit and its reset; damaged ones are ignored, and off restores nothing", async () => {
+    const h = harness(true, ["/srv/claude-micro1"]);
+    h.state.claude = () => json({ ...CLAUDE_ANSWER, limits: [...CLAUDE_ANSWER.limits, { kind: "session", group: "session", percent: 98, severity: "critical", resets_at: "2026-12-05T02:00:00.000Z", scope: null, is_active: true }] });
+    await h.usage.check();
+    const claude = meter(h, "claude");
+    const micro = h.usage.accountMeter("/srv/claude-micro1");
+    assert.deepEqual(claude.limits.map((limit) => [limit.label, limit.usedPercent, limit.resetsAt]), [["Week, all models", 18.6, "2026-12-11T07:00:00.000Z"], ["Session (5 h)", 98, "2026-12-05T02:00:00.000Z"]]);
+    h.state.now += HOUR;
+    h.state.credentials = credentials(TOKEN, h.state.now - 1);
+    h.restart();
+    assert.deepEqual(h.usage.meters(), [claude]);
+    assert.deepEqual(h.usage.accountMeter("/srv/claude-micro1"), micro);
+    await h.usage.check();
+    assert.deepEqual(meter(h, "claude"), { ...claude, error: USAGE_ERRORS.claudeExpired });
+    assert.deepEqual(h.usage.accountMeter("/srv/claude-micro1"), { ...micro, error: USAGE_ERRORS.claudeExpired });
+    h.state.credentials = credentials(TOKEN, h.state.now + HOUR);
+    h.state.claude = () => json(claudeWeekly(2));
+    await h.usage.check();
+    h.restart();
+    assert.deepEqual([meter(h, "claude").leftPercent, meter(h, "claude").checkedAt, h.usage.accountMeter("/srv/claude-micro1")!.leftPercent], [98, new Date(h.state.now).toISOString(), 98], "the newest reading is the one kept");
+    h.restart(false);
+    assert.deepEqual([h.usage.meters(), h.usage.accountMeter("/srv/claude-micro1")], [[], null]);
+    h.store.setSetting(CLAUDE_READINGS_SETTING, { "/srv/claude-micro1": { at: "never", reading: { limits: [] } }, "/srv/other": { at: new Date(NOW).toISOString(), reading: { limits: [null] } }, "/srv/more": "x" });
+    h.restart();
+    assert.deepEqual(["/srv/claude-micro1", "/srv/other", "/srv/more"].map((home) => h.usage.accountMeter(home)), [null, null, null]);
+  });
+
+  test("with samples but no kept reading, as on the first start after an update, the last sample stands for the weekly limit", () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    const h = harness();
+    h.store.addUsageSample("claude", at(NOW - 3 * HOUR), 96, "2026-12-11T07:00:00.000Z");
+    h.store.addUsageSample("claude", at(NOW - HOUR), 97.1, "2026-12-11T07:00:00.000Z");
+    h.restart();
+    const { leftPercent, resetsAt, limits, spent24h, checkedAt } = meter(h, "claude");
+    assert.deepEqual([leftPercent, resetsAt, spent24h, checkedAt], [2.9, "2026-12-11T07:00:00.000Z", 1.1, at(NOW - HOUR)]);
+    assert.deepEqual(limits, [{ label: "Week, all models", usedPercent: 97.1, resetsAt: "2026-12-11T07:00:00.000Z", severity: "critical" }]);
   });
 
   test("samples older than 8 days are pruned at the next check", async () => {
