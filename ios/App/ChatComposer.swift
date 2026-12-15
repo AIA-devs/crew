@@ -447,8 +447,11 @@ enum ComposerNames {
     }
 
     static func pasted(_ board: UIPasteboard) -> [PreparedFile] {
-        if let gif = board.data(forPasteboardType: UTType.gif.identifier) {
-            return [PreparedFile(data: gif, name: "Pasted image.gif", mime: "image/gif", preview: nil)]
+        let gifs: [Data] = board.data(forPasteboardType: UTType.gif.identifier, inItemSet: nil) ?? []
+        if !gifs.isEmpty && gifs.count == board.numberOfItems {
+            return gifs.enumerated().map { (offset: Int, data: Data) -> PreparedFile in
+                PreparedFile(data: data, name: gifs.count > 1 ? "Pasted image \(offset + 1).gif" : "Pasted image.gif", mime: "image/gif", preview: nil)
+            }
         }
         if let png = board.data(forPasteboardType: UTType.png.identifier) {
             return [PreparedFile(data: png, name: "Pasted image.png", mime: "image/png", preview: nil)]

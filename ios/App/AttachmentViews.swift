@@ -67,6 +67,14 @@ final class RemoteImageCache {
         return decoded.image
     }
 
+    func ensureOriginal(_ url: URL) async {
+        guard original(url) == nil, let result = try? await URLSession.shared.data(from: url) else { return }
+        if let http = result.1 as? HTTPURLResponse, http.statusCode != 200 {
+            return
+        }
+        keepOriginal(result.0, for: url)
+    }
+
     func keepOriginal(_ data: Data, for url: URL) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let identifier = CGImageSourceGetType(source) as String?,
@@ -218,6 +226,11 @@ struct RemoteImage: View {
         }
         .task(id: url) {
             await load()
+        }
+        .onDisappear {
+            if image?.images != nil {
+                image = nil
+            }
         }
     }
 
@@ -512,6 +525,7 @@ struct ImageViewer: View {
     @Environment(CrewModel.self) private var model
     @State private var index: Int
     @State private var loaded: [String: UIImage] = [:]
+    @State private var animated: Set<String> = []
 
     init(item: ImageViewerItem) {
         self.item = item
@@ -532,7 +546,10 @@ struct ImageViewer: View {
         TabView(selection: $index) {
             ForEach(Array(item.images.enumerated()), id: \.offset) { pair in
                 ImageViewerPage(attachment: pair.element) { (image: UIImage) in
-                    loaded[pair.element.id] = image
+                    loaded[pair.element.id] = image.images?.first ?? image
+                    if image.images != nil {
+                        animated.insert(pair.element.id)
+                    }
                 }
                 .tag(pair.offset)
             }
@@ -560,9 +577,8 @@ struct ImageViewer: View {
             .buttonStyle(PressScale(scale: 0.94))
             .accessibilityLabel("Close")
             Spacer(minLength: 0)
-            if let current, let image = loaded[current.id] {
-                let still: UIImage = image.images?.first ?? image
-                if image.images != nil, let url = model.fileURL(current.id), let original = RemoteImageCache.shared.original(url) {
+            if let current, let still = loaded[current.id] {
+                if animated.contains(current.id), let url = model.fileURL(current.id), let original = RemoteImageCache.shared.original(url) {
                     ShareLink(item: SharedPicture(data: original.data, type: original.type, name: current.name), preview: SharePreview(current.name, image: Image(uiImage: still))) {
                         shareFace
                     }
@@ -655,6 +671,9 @@ struct ImageViewerPage: View {
                 return
             }
             let loaded: UIImage? = await RemoteImageCache.shared.load(url, maxPixel: 2400, budget: AnimatedPicture.viewerBudget)
+            if loaded?.images != nil {
+                await RemoteImageCache.shared.ensureOriginal(url)
+            }
             image = loaded
             failed = loaded == nil
             if let loaded {

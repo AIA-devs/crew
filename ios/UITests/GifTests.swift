@@ -28,6 +28,7 @@ final class GifTests: CrewUITestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x, dy: center.y)).tap()
         let close: XCUIElement = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the GIF did not open full screen")
+        sleep(1)
         expectPlaying(app.frame, "gif-viewer", "the GIF opened full screen")
         XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10), "no Share button for the GIF opened full screen")
         close.tap()
@@ -89,7 +90,7 @@ final class GifTests: CrewUITestCase {
                 }
             }
             if seen.contains("red") && seen.contains("blue") { break }
-            usleep(120_000)
+            usleep(UInt32.random(in: 60_000...260_000))
         }
         let attachment: XCTAttachment = XCTAttachment(screenshot: shot ?? XCUIScreen.main.screenshot())
         attachment.name = name
@@ -118,9 +119,12 @@ final class GifTests: CrewUITestCase {
         }
         var red: Int = 0
         var blue: Int = 0
+        var checked: Int = 0
         var box: CGRect = .null
-        for y in stride(from: 0, to: height, by: 2) {
-            for x in stride(from: 0, to: width, by: 2) {
+        let step: Int = max(1, Int((Double(width * height) / 40_000).squareRoot()))
+        for y in stride(from: 0, to: height, by: step) {
+            for x in stride(from: 0, to: width, by: step) {
+                checked += 1
                 let at: Int = (y * width + x) * 4
                 let isRed: Bool = near(at, 229, 72, 77)
                 let isBlue: Bool = !isRed && near(at, 62, 99, 221)
@@ -129,7 +133,7 @@ final class GifTests: CrewUITestCase {
                 box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
             }
         }
-        let total: Double = Double(((width + 1) / 2) * ((height + 1) / 2))
+        let total: Double = Double(max(checked, 1))
         let redShare: Double = Double(red) / total
         let blueShare: Double = Double(blue) / total
         let kind: String

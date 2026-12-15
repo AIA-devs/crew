@@ -2623,16 +2623,19 @@ gif_play() {
     return 1
   fi
   for _ in $(seq 1 40); do
-    if screencapture -x -R "$x,$y,$w,$h" "$out/.gif-sample.png" 2> /dev/null; then
-      result="$(run_tool color "$out/.gif-sample.png" "$x" "$y" "$w" "$h")"
+    rm -f "$out/gif-sample.png"
+    if screencapture -x -t png -R "$x,$y,$w,$h" "$out/gif-sample.png" 2> /dev/null && [ -s "$out/gif-sample.png" ]; then
+      result="$(run_tool color "$out/gif-sample.png" "$x" "$y" "$w" "$h")"
       color="${result%% *}"
       [[ "$result" == *" at "* ]] && gif_at="${result##* at }"
       [[ " $seen " == *" $color "* ]] || seen+=" $color"
       [[ " $seen " == *" red "* && " $seen " == *" blue "* ]] && break
+    else
+      result="screencapture wrote no picture"
     fi
-    sleep 0.15
+    sleep "0.$((RANDOM % 3 + 1))"
   done
-  rm -f "$out/.gif-sample.png"
+  rm -f "$out/gif-sample.png"
   note "gif $name: in $x,$y ${w}x$h seen:$seen; last: $result"
   if [[ " $seen " == *" red "* && " $seen " == *" blue "* ]]; then
     verdict "gif-plays-$name" pass
