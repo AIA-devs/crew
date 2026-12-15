@@ -50,7 +50,6 @@ struct FlockView: View {
         .onChange(of: model.state.tree) { (_: FlockTree?, _: FlockTree?) in
             relayout()
         }
-        .accessibilityIdentifier("flock")
     }
 
     @ViewBuilder
