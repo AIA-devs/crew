@@ -158,7 +158,9 @@ func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
 }
 
 func matches(_ label: String, _ needle: String) -> Bool {
-    needle.hasPrefix("=") ? label == String(needle.dropFirst()) : label.hasPrefix(needle)
+    if needle.hasPrefix("=") { return label == String(needle.dropFirst()) }
+    if needle.hasPrefix("*") { return label.contains(String(needle.dropFirst())) }
+    return label.hasPrefix(needle)
 }
 
 func find(_ app: AXUIElement, _ needle: String, role: String? = nil) -> AXUIElement? {
@@ -640,6 +642,71 @@ case "copyimage":
     board.clearContents()
     print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
 
+case "copygif":
+    guard arguments.count >= 2, let data = FileManager.default.contents(atPath: arguments[1]) else { fail("usage: copygif <path to a gif>") }
+    let board = NSPasteboard.general
+    board.clearContents()
+    print(board.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier)) ? "copied a gif, \(data.count) bytes" : "copy failed")
+
+case "color":
+    guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the median point of those pixels in screen points when the region it was captured from is given") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
+    let width = picture.width
+    let height = picture.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+    }
+    guard drawn, width > 0, height > 0 else { fail("no context") }
+    func near(_ at: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
+        abs(Int(pixels[at]) - r) + abs(Int(pixels[at + 1]) - g) + abs(Int(pixels[at + 2]) - b) < 60
+    }
+    var red = 0
+    var blue = 0
+    var columns = [Int](repeating: 0, count: width)
+    var rows = [Int](repeating: 0, count: height)
+    for y in 0..<height {
+        for x in 0..<width {
+            let at = (y * width + x) * 4
+            let isRed = near(at, 229, 72, 77)
+            let isBlue = !isRed && near(at, 62, 99, 221)
+            guard isRed || isBlue else { continue }
+            if isRed { red += 1 } else { blue += 1 }
+            columns[x] += 1
+            rows[y] += 1
+        }
+    }
+    func median(_ counts: [Int]) -> Int {
+        var left = (red + blue) / 2
+        for (index, count) in counts.enumerated() {
+            left -= count
+            if left < 0 { return index }
+        }
+        return counts.count - 1
+    }
+    let total = Double(width * height)
+    let redShare = Double(red) / total
+    let blueShare = Double(blue) / total
+    let name = redShare >= 0.05 && redShare > blueShare * 4 ? "red" : (blueShare >= 0.05 && blueShare > redShare * 4 ? "blue" : "other")
+    var line = String(format: "%@ red %.3f blue %.3f", name, redShare, blueShare)
+    if arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), rw > 0, red + blue > 0 {
+        let scale = Double(width) / rw
+        line += " at \(Int((rx + Double(median(columns)) / scale).rounded())) \(Int((ry + Double(median(rows)) / scale).rounded()))"
+    }
+    print(line)
+
+case "frames":
+    guard arguments.count >= 3 else { fail("usage: frames <pid> <label prefix, =label or *part of it>: the frame of every element with that label") }
+    var budget = 4000
+    _ = walk(application(pid(arguments[1])), budget: &budget) { element, _ in
+        if labels(element).contains(where: { matches($0, arguments[2]) }), let rect = frame(element), rect.width > 0, rect.height > 0 {
+            print("\(Int(rect.minX.rounded())) \(Int(rect.minY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))")
+        }
+        return false
+    }
+
 case "front":
     guard arguments.count >= 2 else { fail("usage: front <process name>: the frontmost app and whether that process has a window on screen") }
     let owner = arguments[1]
@@ -735,5 +802,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color")
 }

@@ -17,6 +17,7 @@ How to keep it:
 ### iPhone
 
 - The Flock is now a board like Miro's: the birds in the middle and everything they started as circles growing outward from them, with arrows for who messages whom, two when they write both ways; drag to look around, pinch to zoom, tap a circle to open its thread in T3. New sub-agents appear without moving the rest. Also on the Mac.
+- Fixed: a GIF showed as a still picture; now it plays, looping, in the chat, full screen, in a file opened from a link and in the attachment before sending, and Share sends the GIF itself; animated PNG and WebP play too. A GIF pasted into a message is no longer turned into a still picture. Also on the Mac.
 - Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
 
 ### Mac
