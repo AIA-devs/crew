@@ -40,6 +40,7 @@ function sub(agentId: string, threadId: string, extra: Partial<SubRow> = {}): Su
     base: null,
     worktree_removed_at: null,
     provider: null,
+    pinned: 0,
     ...extra,
   };
 }

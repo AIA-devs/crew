@@ -33,7 +33,7 @@ function transcript(dir = join(projects, "-home-p")) {
   };
 }
 
-function setup(opts: { inCall?: boolean; waitMs?: number } = {}) {
+function setup(opts: { inCall?: boolean; waitMs?: number; more?: string[] } = {}) {
   let offset = 0;
   const logged: { kind: string; agentId: string; detail: Record<string, unknown> }[] = [];
   const t3 = new FakeT3();
@@ -41,6 +41,7 @@ function setup(opts: { inCall?: boolean; waitMs?: number } = {}) {
   const gate = new SpeakFirst({
     t3,
     transcriptsDir: projects,
+    moreTranscriptsDirs: () => opts.more ?? [],
     agentForThread: (threadId) => (threadId === "thread-alpha" ? "alpha" : null),
     inCall: () => state.inCall,
     log: (kind, agentId, detail) => logged.push({ kind, agentId, detail: detail as Record<string, unknown> }),
@@ -188,5 +189,15 @@ describe("speak first in call turns (PreToolUse hook)", () => {
     file.tool("t1");
     assert.deepEqual(await gate.decide(input(file.path, "other-prompt", "t1"), "thread-alpha"), {});
     assert.equal(logged.at(-1)!.detail.why, "prompt not found");
+  });
+
+  test("a super agent moved to another Claude subscription writes its transcript under that profile's folder, which counts too", async () => {
+    const other = join(root, "claude-micro1", "projects");
+    mkdirSync(join(other, "-home-p"), { recursive: true });
+    const { gate, input } = setup({ more: [other] });
+    const file = transcript(join(other, "-home-p"));
+    file.prompt("p1", CALL);
+    file.tool("t1");
+    assert.equal(denied(await gate.decide(input(file.path, "p1", "t1"), "thread-alpha")), true);
   });
 });

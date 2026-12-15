@@ -47,6 +47,7 @@ describe("config", () => {
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
     assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "low"]);
     assert.deepEqual([cfg.provider, cfg.subProvider], ["", ""]);
+    assert.deepEqual([cfg.providerFallback, cfg.subProviderFallback, cfg.fallbackLeftPercent], [[], [], 3]);
     assert.equal(cfg.subSendMaxTokens, 400000);
     assert.equal(cfg.elevenLabsKeyFile, join(homedir(), ".config/crew/keys/elevenlabs.key"));
     assert.deepEqual(cfg.allowedOrigins, []);
@@ -110,6 +111,9 @@ describe("config", () => {
     const bg = loadConfig({ CREW_BG_MODEL: " claude-haiku-5-5 ", CREW_BG_EFFORT: "medium" });
     assert.deepEqual([bg.bgModel, bg.bgEffort], ["claude-haiku-5-5", "medium"]);
     assert.equal(loadConfig({ CREW_SUB_PROVIDER: " claudeSub " }).subProvider, "claudeSub");
+    const chain = loadConfig({ CREW_PROVIDER: "claudeCrew", CREW_PROVIDER_FALLBACK: " claudeCrewMicro1 , claudeCrew,claudeCrewMicro1 claudeCrewOther ", CREW_SUB_PROVIDER_FALLBACK: "claudeMicro1 > claudeAgent", CREW_FALLBACK_LEFT: "5%" });
+    assert.deepEqual([chain.providerFallback, chain.subProviderFallback, chain.fallbackLeftPercent], [["claudeCrewMicro1", "claudeCrewOther"], ["claudeMicro1"], 5], "the primary and repeats are dropped; without CREW_SUB_PROVIDER the primary is claudeAgent");
+    assert.deepEqual(["", "x", "-1", "80", "0", "2.5"].map((value) => loadConfig({ CREW_FALLBACK_LEFT: value }).fallbackLeftPercent), [3, 3, 0, 50, 0, 2.5]);
     assert.equal(loadConfig({ CREW_TURN_HOLD_MS: "0" }).turnHoldMs, 0);
   });
 

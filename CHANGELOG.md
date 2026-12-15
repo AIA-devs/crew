@@ -29,6 +29,7 @@ How to keep it:
 ### Server and agents
 
 - An agent's sub-agents and background jobs can run on another Claude subscription: set per agent, or by the agent itself with `crew sub instance`; `crew sub switch` moves a sub-agent to another subscription, and a pause on a subscription's usage limit now names that subscription.
+- When your Claude subscription's usage limit runs out, or has almost nothing left, Crew moves agents, their sub-agents and background jobs to your next subscription with their context instead of pausing them, and back to yours after the reset; a banner says so while it lasts.
 
 ## 0.1.0 (54) - 2026-12-14
 

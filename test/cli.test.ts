@@ -514,7 +514,7 @@ describe("crew CLI", () => {
     assert.match(lines[0]!, /^Alpha \(alpha\) · \S+ · model claude-fable-5-2$/);
     assert.equal(lines[1], "context: 123456 tokens (cap 300000)");
     assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
-    assert.equal(lines[3], `Thread: ${alpha}`);
+    assert.equal(lines[3], `Thread: ${alpha} · on claudeAgent`, "the T3 instance (Claude subscription) the thread runs on");
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
     assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 7 finished/);
     assert.match(run.stdout, / · done · linked · running · task vw-311 · .*«vw-311 · Turn by turn»/);

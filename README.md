@@ -53,6 +53,8 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_WORKSPACE` | Comma-separated folders the file browser of the iPhone and Mac apps shows; it never goes outside them. Keys, `.env` files and hidden folders stay hidden (`docs/ARCHITECTURE.md`, section 13.6). `off` turns folders off. | every agent's project folder, `CREW_PROJECTS_DIR`, `~/.t3/worktrees`, `CREW_HOME/agents` and `/tmp` |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
 | `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4), unless the agent names its own (`subProvider`, or `crew sub instance`). Empty = T3's default Claude. | empty |
+| `CREW_PROVIDER_FALLBACK`, `CREW_SUB_PROVIDER_FALLBACK` | Where work goes when your Claude subscription's usage limit runs out (step 4): comma-separated T3 instances on other subscriptions, in the order to try, after `CREW_PROVIDER` and `CREW_SUB_PROVIDER`. Crew moves super agents, sub-agents and `crew bg` jobs to the first one with room instead of pausing them, and back once your limit has reset. Empty = no fallback: work pauses until the reset. | empty |
+| `CREW_FALLBACK_LEFT` | With a fallback, Crew moves work ahead when a session or weekly limit of the subscription has this many percent or fewer left, so turns do not stop mid-way. | `3` |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
@@ -122,6 +124,18 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
   ```json
   "claudeWork": { "driver": "claudeAgent", "displayName": "Claude · work", "config": { "homePath": "/home/you/.claude-work", "launchArgs": "--settings /home/you/.claude/settings.json", "autoCompactWindow": "433000" } }
   ```
+- Optional: keep agents working when your own Claude limit runs out. Sign in a second subscription as above (`claudeWork`), and add one more instance on the same folder for super agents, with Crew's super-agent settings, then name both as fallbacks in `crew.env`:
+
+  ```json
+  "claudeCrewWork": { "driver": "claudeAgent", "displayName": "Claude · Crew · work", "config": { "homePath": "/home/you/.claude-work", "launchArgs": "--settings /home/you/projects/crew/config/super-agent.settings.json" } }
+  ```
+
+  ```sh
+  CREW_PROVIDER_FALLBACK=claudeCrewWork
+  CREW_SUB_PROVIDER_FALLBACK=claudeWork
+  ```
+
+  When your subscription's limit is reached, or has 3% or less left (`CREW_FALLBACK_LEFT`), Crew moves each super agent's thread with its context at its next message, moves sub-agents the limit stops and continues them at once, and starts new sub-agents and `crew bg` jobs on the fallback; the apps show a banner while it lasts. Once your limit has reset, super agents and new work go back to your own subscription; a sub-agent already moved stays until it is done. A sub-agent on an instance an agent chose on purpose (`subProvider`, `crew sub instance`, `--instance`) is never moved. More subscriptions: add their instances to both lists, in order.
 
 ## 5. The `crew` command
 
