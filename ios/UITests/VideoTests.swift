@@ -24,17 +24,7 @@ final class VideoTests: CrewUITestCase {
         }
         let screen: CGRect = app.frame
         let middle: CGRect = CGRect(x: screen.minX, y: screen.midY - screen.width * 0.28, width: screen.width, height: screen.width * 0.56)
-        var (changed, last): (Double, XCUIScreenshot) = motion(in: middle)
-        if changed <= 0.02 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let play: XCUIElement = app.buttons["Play"]
-            if play.waitForExistence(timeout: 3) {
-                play.tap()
-            }
-            let again: (Double, XCUIScreenshot) = motion(in: middle)
-            changed = max(changed, again.0)
-            last = again.1
-        }
+        let (changed, last): (Double, XCUIScreenshot) = playing(in: middle)
         let shot: XCTAttachment = XCTAttachment(screenshot: last)
         shot.name = "video-player"
         shot.lifetime = .keepAlways
@@ -50,12 +40,21 @@ final class VideoTests: CrewUITestCase {
         let title: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "clip.mp4", "~/crew-snapshot/clip.mp4")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 15), "the file viewer for ~/crew-snapshot/clip.mp4 did not open")
         XCTAssertTrue(app.buttons["Done"].exists, "the file viewer has no Done button")
-        let play: XCUIElement = app.buttons["Play"]
+        let play: XCUIElement = app.buttons["Play"].firstMatch
         let inline: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Video clip.mp4")).firstMatch
-        let shown: Bool = play.waitForExistence(timeout: 15) || inline.waitForExistence(timeout: 5)
+        let shown: Bool = inline.waitForExistence(timeout: 15) && play.waitForExistence(timeout: 5)
         sleep(2)
         attach("video-file-viewer")
-        XCTAssertTrue(shown, "the agent's clip.mp4 did not open with a player in the file viewer")
+        XCTAssertTrue(shown, "the agent's clip.mp4 did not open with a player and a Play button in the file viewer")
+        guard shown else { return }
+        let region: CGRect = inline.frame
+        play.tap()
+        let (moved, seen): (Double, XCUIScreenshot) = playing(in: region)
+        let viewer: XCTAttachment = XCTAttachment(screenshot: seen)
+        viewer.name = "video-file-viewer-playing"
+        viewer.lifetime = .keepAlways
+        add(viewer)
+        XCTAssertGreaterThan(moved, 0.02, "the video in the file viewer does not play: at most \(String(format: "%.3f", moved)) of the picture changed between shots 0.6 s apart")
     }
 
     func testVideoFromPhotosUploadsAndSends() {
@@ -209,6 +208,18 @@ final class VideoTests: CrewUITestCase {
 
     private func tiles() -> String {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Video ")).allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+    }
+
+    private func playing(in region: CGRect) -> (Double, XCUIScreenshot) {
+        let first: (Double, XCUIScreenshot) = motion(in: region)
+        if first.0 > 0.02 { return first }
+        tap(at: CGPoint(x: region.midX, y: region.midY))
+        let play: XCUIElement = app.buttons["Play"].firstMatch
+        if play.waitForExistence(timeout: 3) {
+            play.tap()
+        }
+        let again: (Double, XCUIScreenshot) = motion(in: region)
+        return again.0 > first.0 ? again : first
     }
 
     private func motion(in region: CGRect) -> (Double, XCUIScreenshot) {

@@ -3171,7 +3171,7 @@ video_moves() {
 }
 
 video() {
-  local mode="$1" tag="$2" w="$3" h="$4" paste="${5:-}" agent="${agents[4]:-}" row x y wx wy ww wh at tree result tile pane
+  local mode="$1" tag="$2" w="$3" h="$4" paste="${5:-}" agent="${agents[4]:-}" row x y wx wy ww wh at tree result tile pane region
   [ -n "$agent" ] || return 0
   look "$mode"
   quit_app
@@ -3241,6 +3241,14 @@ video() {
       verdict "video-pane-$mode" pass
     else
       verdict "video-pane-$mode" "FAIL (no player in the file pane; see ui-tree-$tag-video-pane-$mode.txt)"
+    fi
+    region="$(run_tool frame "$(app_pid)" "=Video clip.mp4")"
+    read -r x y w h _ <<< "$region"
+    if press "=Play" AXButton; then
+      video_moves "the video in the file pane" "$x $y $w $h" "pane-$mode"
+      shot "$tag-video-pane-playing-$mode"
+    else
+      verdict "video-plays-pane-$mode" "FAIL (no Play button in the file pane)"
     fi
     press "=Close the file" > /dev/null || true
     sleep 1

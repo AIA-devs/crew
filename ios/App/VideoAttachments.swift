@@ -782,11 +782,13 @@ final class ServerVideoPlayer {
     private(set) var player: AVPlayer?
     private(set) var failed: Bool = false
     private(set) var ratio: Double? = nil
+    private(set) var started: Bool = false
     @ObservationIgnored var fullScreen: Bool = false
 
     @ObservationIgnored private let audio: VideoAudio = VideoAudio()
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
+    @ObservationIgnored private var playObservation: NSKeyValueObservation?
 
     func load(_ url: URL) {
         guard player == nil else { return }
@@ -811,6 +813,20 @@ final class ServerVideoPlayer {
                 }
             }
         }
+        playObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] (observed: AVPlayer, _: NSKeyValueObservedChange<AVPlayer.TimeControlStatus>) in
+            let playing: Bool = observed.timeControlStatus != .paused
+            Task { @MainActor in
+                if playing {
+                    self?.started = true
+                }
+            }
+        }
+    }
+
+    func play() {
+        guard let player else { return }
+        started = true
+        player.play()
     }
 
     func pause() {
@@ -822,6 +838,8 @@ final class ServerVideoPlayer {
         audio.stop()
         statusObservation = nil
         sizeObservation = nil
+        playObservation = nil
+        started = false
         player = nil
     }
 }
@@ -910,6 +928,19 @@ struct ServerVideoBody: View {
                     video.fullScreen = full
                 }
                     .aspectRatio(CGFloat(video.ratio ?? ServerVideoBody.ratio(file)), contentMode: .fit)
+                    .overlay {
+                        if !video.started {
+                            Button {
+                                video.play()
+                            } label: {
+                                VideoPlayGlyph(side: 64)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DimOnPress())
+                            .accessibilityLabel("Play")
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: Radius.photo, style: .continuous))
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
