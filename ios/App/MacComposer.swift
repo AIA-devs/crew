@@ -75,8 +75,6 @@ enum MacDropKind {
         return nil
     }
 
-    static let movieTypes: [String] = [UTType.movie, UTType.video, UTType.mpeg4Movie, UTType.quickTimeMovie].map(\.identifier) + ["com.apple.m4v-video"]
-
     static func of(_ provider: NSItemProvider) -> MacDropKind? {
         let types: [UTType] = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { (type: UTType) -> Bool in
             !type.conforms(to: .url)
@@ -132,11 +130,7 @@ enum MacDropLoader {
     static func pasteFiles(agentId: String, uploads: AttachmentUploads, onToast: (String) -> Void) -> Bool {
         guard ComposerTextView.pastesFiles else { return false }
         let files: [(NSItemProvider, MacDropKind)] = UIPasteboard.general.itemProviders.compactMap { (provider: NSItemProvider) -> (NSItemProvider, MacDropKind)? in
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                return (provider, .fileURL)
-            }
-            guard let kind = MacDropKind.of(provider), kind.type?.conforms(to: .movie) == true else { return nil }
-            return (provider, kind)
+            provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? (provider, .fileURL) : nil
         }
         guard !files.isEmpty else { return false }
         attach(files, agentId: agentId, uploads: uploads, onToast: onToast)

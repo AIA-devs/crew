@@ -623,7 +623,11 @@ case "copyfile":
     let board = NSPasteboard.general
     board.clearContents()
     let url = URL(fileURLWithPath: arguments[1])
-    print(board.writeObjects([url as NSURL]) ? "copied \(url.lastPathComponent)" : "copy failed")
+    let item = NSPasteboardItem()
+    item.setString(url.absoluteString, forType: .fileURL)
+    item.setPropertyList([url.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
+    let written = board.writeObjects([item])
+    print(written ? "copied \(url.lastPathComponent) (\((board.types ?? []).map(\.rawValue).joined(separator: ",")))" : "copy failed")
 
 case "copyimage":
     guard arguments.count >= 4, let width = Int(arguments[1]), let height = Int(arguments[2]), let seed = Int(arguments[3]) else { fail("usage: copyimage <width> <height> <seed>") }

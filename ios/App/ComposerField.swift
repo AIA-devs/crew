@@ -368,8 +368,7 @@ final class ComposerTextView: UITextView {
     }
 
     static var pastesFiles: Bool {
-        let board: UIPasteboard = UIPasteboard.general
-        return board.contains(pasteboardTypes: [UTType.fileURL.identifier]) || board.contains(pasteboardTypes: MacDropKind.movieTypes)
+        UIPasteboard.general.contains(pasteboardTypes: [UTType.fileURL.identifier])
     }
     #endif
 }
