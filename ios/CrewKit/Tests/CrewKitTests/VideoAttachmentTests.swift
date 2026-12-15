@@ -151,6 +151,14 @@ final class VideoAttachmentTests: XCTestCase {
         XCTAssertEqual(other.kind, .unknown)
     }
 
+    func testSpaceNeededToCopyAndCompress() {
+        let megabytes: Int64 = 1024 * 1024
+        XCTAssertEqual(VideoShrink.spaceNeeded(bytes: 0), 200 * megabytes)
+        XCTAssertEqual(VideoShrink.spaceNeeded(bytes: 100 * 1024 * 1024), 300 * megabytes)
+        XCTAssertEqual(VideoShrink.spaceNeeded(bytes: 2 * 1024 * 1024 * 1024), 3 * 1024 * megabytes)
+        XCTAssertEqual(VideoShrink.spaceNeeded(bytes: -5), 200 * megabytes)
+    }
+
     func testCompressionPlan() {
         let megabytes = 1024 * 1024
         let small = VideoShrink.plan(name: "IMG_0001.MOV", mime: "video/quicktime", width: 1920, height: 1080, bytes: 150 * megabytes)
@@ -288,6 +296,49 @@ final class VideoAttachmentTests: XCTestCase {
         let ready = await eventually { @MainActor in uploads.readiness(for: "rvn") == .ready([file]) }
         XCTAssertTrue(ready)
         XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+    }
+
+    @MainActor
+    func testFailedCompressionKeepsTheFileAndRetryPreparesAgain() async throws {
+        let fake = FakeUploader()
+        let uploads = AttachmentUploads(uploader: fake, socketURL: { URL(string: "ws://127.0.0.1:4810/ws") })
+        let path = try tempFile(Data(repeating: 5, count: 4096), ext: "mov")
+        let id = try XCTUnwrap(uploads.begin(agentId: "rvn", name: "IMG.MOV", mime: "video/quicktime"))
+        uploads.compressing(id, progress: 0.3)
+        var runs = 0
+        uploads.prepareFailed(id, error: "Couldn’t compress the video", keeping: path) {
+            runs += 1
+            return Task<Void, Never> {}
+        }
+        var draft = try XCTUnwrap(uploads.list(for: "rvn").first)
+        XCTAssertEqual(draft.state, .failed)
+        XCTAssertEqual(draft.error, "Couldn’t compress the video")
+        XCTAssertEqual(uploads.readiness(for: "rvn"), .failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+
+        uploads.retry(id)
+        XCTAssertEqual(runs, 1)
+        draft = try XCTUnwrap(uploads.list(for: "rvn").first)
+        XCTAssertEqual(draft.state, .preparing)
+        XCTAssertNil(draft.error)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+        uploads.retry(id)
+        XCTAssertEqual(runs, 1)
+
+        uploads.prepareFailed(id, error: "Couldn’t compress the video", keeping: path) {
+            runs += 1
+            return Task<Void, Never> {}
+        }
+        uploads.remove(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(fake.count, 0)
+
+        let gone = try tempFile(Data([1]), ext: "mov")
+        uploads.prepareFailed("missing", error: "Couldn’t compress the video", keeping: gone) {
+            Task<Void, Never> {}
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
     }
 
     func testUploadAnswerWithAVideoAndTheTooLargeRefusal() {

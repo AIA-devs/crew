@@ -625,7 +625,6 @@ case "copyfile":
     let url = URL(fileURLWithPath: arguments[1])
     let item = NSPasteboardItem()
     item.setString(url.absoluteString, forType: .fileURL)
-    item.setPropertyList([url.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
     let written = board.writeObjects([item])
     print(written ? "copied \(url.lastPathComponent) (\((board.types ?? []).map(\.rawValue).joined(separator: ",")))" : "copy failed")
 

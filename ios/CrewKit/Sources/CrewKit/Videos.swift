@@ -55,6 +55,12 @@ public enum VideoShrink {
     public static let maxShortSide: Int = 1080
     public static let maxBytes: Int = 200 * 1024 * 1024
     public static let outputMime: String = "video/mp4"
+    public static let spareBytes: Int64 = 200 * 1024 * 1024
+
+    public static func spaceNeeded(bytes: Int) -> Int64 {
+        let size: Int64 = Int64(max(0, bytes))
+        return size + max(size / 2, spareBytes)
+    }
 
     public static func needsCompression(width: Int, height: Int, bytes: Int) -> Bool {
         if bytes > maxBytes { return true }

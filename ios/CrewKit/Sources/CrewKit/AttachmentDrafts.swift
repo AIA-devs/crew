@@ -146,6 +146,15 @@ public struct AttachmentDrafts: Hashable, Sendable {
         return true
     }
 
+    @discardableResult
+    public mutating func restart(_ id: String) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }), items[index].state == .failed else { return false }
+        items[index].state = .preparing
+        items[index].progress = 0
+        items[index].error = nil
+        return true
+    }
+
     public mutating func remove(_ id: String) {
         items.removeAll { $0.id == id }
     }
@@ -187,6 +196,8 @@ public final class AttachmentUploads {
     @ObservationIgnored private var sources: [String: UploadSource] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var preparations: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var again: [String: @MainActor () -> Task<Void, Never>] = [:]
+    @ObservationIgnored private var held: [String: URL] = [:]
     @ObservationIgnored private var generations: [String: Int] = [:]
     @ObservationIgnored private var counter = 0
 
@@ -270,7 +281,25 @@ public final class AttachmentUploads {
         drafts.failed(id, error: error)
     }
 
+    public func prepareFailed(_ id: String, error: String, keeping file: URL, retry: @escaping @MainActor () -> Task<Void, Never>) {
+        guard drafts.draft(id) != nil else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        prepareFailed(id, error: error)
+        release(id)
+        held[id] = file
+        again[id] = retry
+    }
+
     public func retry(_ id: String) {
+        if let rerun = again[id] {
+            guard drafts.restart(id) else { return }
+            again[id] = nil
+            held[id] = nil
+            preparing(id, task: rerun())
+            return
+        }
         guard sources[id] != nil, drafts.retry(id) else { return }
         start(id)
     }
@@ -279,6 +308,7 @@ public final class AttachmentUploads {
         preparations.removeValue(forKey: id)?.cancel()
         stop(id)
         drop(id)
+        release(id)
         drafts.remove(id)
     }
 
@@ -295,6 +325,13 @@ public final class AttachmentUploads {
     public nonisolated static func fileSize(_ file: URL) -> Int {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { return 0 }
         return (attributes[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    private func release(_ id: String) {
+        again[id] = nil
+        if let file = held.removeValue(forKey: id) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private func drop(_ id: String) {

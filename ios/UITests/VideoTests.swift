@@ -45,7 +45,9 @@ final class VideoTests: CrewUITestCase {
         attach("video-closed")
 
         openLink("~/crew-snapshot/clip.mp4")
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 15) || app.navigationBars.firstMatch.waitForExistence(timeout: 5), "the file viewer did not open")
+        let title: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "clip.mp4", "~/crew-snapshot/clip.mp4")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15), "the file viewer for ~/crew-snapshot/clip.mp4 did not open")
+        XCTAssertTrue(app.buttons["Done"].exists, "the file viewer has no Done button")
         let play: XCUIElement = app.buttons["Play"]
         let inline: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Video clip.mp4")).firstMatch
         let shown: Bool = play.waitForExistence(timeout: 15) || inline.waitForExistence(timeout: 5)
@@ -74,19 +76,20 @@ final class VideoTests: CrewUITestCase {
         if add.waitForExistence(timeout: 5) {
             add.tap()
         }
-        let tile: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Video ", ", ready")).firstMatch
+        let tile: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Video ", ", ready")).firstMatch
         let ready: Bool = tile.waitForExistence(timeout: 60)
         attach("video-picked-tile")
         XCTAssertTrue(ready, "the picked video did not upload: \(tiles())")
         guard ready else { return }
+        let name: String = String(tile.label.dropLast(", ready".count))
         let send: XCUIElement = app.buttons["Send"]
         XCTAssertTrue(send.waitForExistence(timeout: 10), "no Send button")
         send.tap()
-        let sent: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Video Video ")).firstMatch
-        XCTAssertTrue(sent.waitForExistence(timeout: 30), "the sent video is not in the chat")
+        let sent: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Video \(name), ")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 30), "the sent video \(name) is not in the chat")
         sleep(2)
         attach("video-picked-sent")
-        XCTAssertTrue(sent.label.contains("0:04"), "the sent video does not say its duration: \(sent.label)")
+        XCTAssertTrue(sent.label.hasPrefix("Video \(name), 0:04"), "the sent video does not say its duration: \(sent.label)")
     }
 
     private func labelled(containing part: String) -> XCUIElement {

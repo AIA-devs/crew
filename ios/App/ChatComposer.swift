@@ -75,7 +75,7 @@ struct ChatComposer: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasText)
         .animation(.easeOut(duration: 0.2), value: voice.active)
         .voiceAlerts(voice)
-        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: max(1, model.uploads.room(for: agentId)), selectionBehavior: .ordered, matching: .any(of: [.images, .videos]))
+        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: max(1, model.uploads.room(for: agentId)), selectionBehavior: .ordered, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { (result: Result<[URL], Error>) in
             importFiles(result)
         }
@@ -392,6 +392,11 @@ struct ChatComposer: View {
             }
             if AttachmentLimits.uploadsFromDisk(mime: mime, name: name, size: size) {
                 let video: Bool = VideoFiles.isVideo(mime: mime, name: name)
+                if video && !VideoIntake.hasRoom(for: size) {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    uploads.prepareFailed(id, error: VideoIntake.noRoom)
+                    continue
+                }
                 let task: Task<Void, Never> = Task { @MainActor in
                     let staged: URL? = await Task.detached(priority: .userInitiated) { () -> URL? in
                         defer {

@@ -1,5 +1,6 @@
 #if !targetEnvironment(macCatalyst)
 import Foundation
+import UIKit
 import CrewKit
 
 final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDelegate, @unchecked Sendable {
@@ -8,6 +9,9 @@ final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDeleg
     static var identifier: String {
         (Bundle.main.bundleIdentifier ?? "crew") + ".uploads"
     }
+
+    static let stallLimit: TimeInterval = 60
+    static let stallTick: TimeInterval = 5
 
     private let memory: URLSessionFileUploader = URLSessionFileUploader()
     private let lock: NSLock = NSLock()
@@ -70,6 +74,10 @@ final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDeleg
         request.setValue(mime.isEmpty ? "application/octet-stream" : mime, forHTTPHeaderField: "Content-Type")
         let call: BackgroundUploadCall = BackgroundUploadCall(progress: progress)
         let session: URLSession = self.session
+        let watch: Task<Void, Never> = Task { @MainActor in
+            await BackgroundFileUploader.watch(call)
+        }
+        defer { watch.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Attachment, Error>) in
                 let task: URLSessionUploadTask = lock.withLock {
@@ -81,6 +89,28 @@ final class BackgroundFileUploader: NSObject, FileUploading, URLSessionDataDeleg
             }
         } onCancel: {
             call.cancel()
+        }
+    }
+
+    @MainActor
+    static func watch(_ call: BackgroundUploadCall) async {
+        var idle: TimeInterval = 0
+        var last: Int64 = -1
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(stallTick * 1_000_000_000))
+            if Task.isCancelled { return }
+            let state: (sent: Int64, done: Bool) = call.sending
+            if state.done { return }
+            if UIApplication.shared.applicationState != .active || state.sent != last {
+                last = state.sent
+                idle = 0
+                continue
+            }
+            idle += stallTick
+            if idle >= stallLimit {
+                call.fail(.noConnection)
+                return
+            }
         }
     }
 
@@ -126,6 +156,9 @@ final class BackgroundUploadCall: @unchecked Sendable {
     private var cancelled: Bool = false
     private var body: Data = Data()
     private var reported: Double = -1
+    private var sentBytes: Int64 = 0
+    private var allSent: Bool = false
+    private var over: Bool = false
 
     init(progress: @escaping @Sendable (Double) -> Void) {
         self.progress = progress
@@ -146,7 +179,17 @@ final class BackgroundUploadCall: @unchecked Sendable {
         }
     }
 
+    var sending: (sent: Int64, done: Bool) {
+        lock.withLock { (sentBytes, allSent || over) }
+    }
+
     func sent(_ total: Int64, of expected: Int64) {
+        lock.withLock {
+            sentBytes = total
+            if expected > 0 && total >= expected {
+                allSent = true
+            }
+        }
         guard expected > 0 else { return }
         let value: Double = min(1, max(0, Double(total) / Double(expected)))
         let due: Bool = lock.withLock {
@@ -180,6 +223,7 @@ final class BackgroundUploadCall: @unchecked Sendable {
     func cancel() {
         let parts: (URLSessionTask?, CheckedContinuation<Attachment, Error>?) = lock.withLock {
             cancelled = true
+            over = true
             let parts = (task, continuation)
             continuation = nil
             return parts
@@ -188,8 +232,20 @@ final class BackgroundUploadCall: @unchecked Sendable {
         parts.1?.resume(throwing: UploadFailure.cancelled)
     }
 
+    func fail(_ failure: UploadFailure) {
+        let parts: (URLSessionTask?, CheckedContinuation<Attachment, Error>?) = lock.withLock {
+            over = true
+            let parts = (task, continuation)
+            continuation = nil
+            return parts
+        }
+        parts.0?.cancel()
+        parts.1?.resume(throwing: failure)
+    }
+
     private func finish(_ result: Result<Attachment, Error>) {
         let pending: CheckedContinuation<Attachment, Error>? = lock.withLock {
+            over = true
             let pending = continuation
             continuation = nil
             return pending

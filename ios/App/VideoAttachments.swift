@@ -36,7 +36,11 @@ enum VideoFrames {
         let generator: AVAssetImageGenerator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixel, height: maxPixel)
-        return try? await generator.image(at: .zero).image
+        return await withTaskCancellationHandler {
+            try? await generator.image(at: .zero).image
+        } onCancel: {
+            generator.cancelAllCGImageGeneration()
+        }
     }
 
     static func jpeg(_ image: CGImage) -> Data? {
@@ -47,13 +51,19 @@ enum VideoFrames {
 @MainActor
 final class VideoPosterCache {
     static let shared: VideoPosterCache = VideoPosterCache()
-    static let maxPixel: Int = 900
+    static let tileSide: CGFloat = 300
+    static let maxGrabs: Int = 2
 
     private let cache: NSCache<NSString, UIImage> = NSCache<NSString, UIImage>()
-    private var running: [String: Task<UIImage?, Never>] = [:]
+    private var failed: Set<String> = []
+    private var grabbing: Int = 0
 
     init() {
-        cache.countLimit = 80
+        cache.totalCostLimit = 40 * 1024 * 1024
+    }
+
+    static var maxPixel: Int {
+        Int((tileSide * max(1, UITraitCollection.current.displayScale)).rounded())
     }
 
     func cached(_ id: String) -> UIImage? {
@@ -64,23 +74,44 @@ final class VideoPosterCache {
         if let hit = cached(id) {
             return hit
         }
-        if let task = running[id] {
-            return await task.value
+        if failed.contains(id) {
+            return nil
         }
-        let task: Task<UIImage?, Never> = Task { @MainActor () -> UIImage? in
-            if let poster, let image = await RemoteImageCache.shared.load(poster, maxPixel: VideoPosterCache.maxPixel) {
-                return image
-            }
-            guard let stream, let frame = await VideoFrames.poster(stream, maxPixel: VideoPosterCache.maxPixel) else { return nil }
-            return UIImage(cgImage: frame)
+        let pixel: Int = VideoPosterCache.maxPixel
+        var image: UIImage? = nil
+        if let poster {
+            image = await RemoteImageCache.shared.load(poster, maxPixel: pixel)
         }
-        running[id] = task
-        let image: UIImage? = await task.value
-        running[id] = nil
-        if let image {
-            cache.setObject(image, forKey: NSString(string: id))
+        if image == nil, let stream, !Task.isCancelled {
+            image = await grab(stream, maxPixel: pixel)
         }
+        if Task.isCancelled {
+            return image
+        }
+        guard let image else {
+            failed.insert(id)
+            return nil
+        }
+        cache.setObject(image, forKey: NSString(string: id), cost: VideoPosterCache.cost(image))
         return image
+    }
+
+    private func grab(_ url: URL, maxPixel: Int) async -> UIImage? {
+        while grabbing >= VideoPosterCache.maxGrabs {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+        if Task.isCancelled { return nil }
+        grabbing += 1
+        defer { grabbing -= 1 }
+        guard let frame = await VideoFrames.poster(url, maxPixel: maxPixel) else { return nil }
+        return UIImage(cgImage: frame)
+    }
+
+    static func cost(_ image: UIImage) -> Int {
+        let width: CGFloat = image.size.width * image.scale
+        let height: CGFloat = image.size.height * image.scale
+        return max(1, Int(width * height * 4))
     }
 }
 
@@ -448,6 +479,8 @@ final class VideoPlayback: NSObject, AVPlayerViewControllerDelegate {
         guard !finished else { return }
         finished = true
         player.pause()
+        player.replaceCurrentItem(with: nil)
+        playerController.player = nil
         audio.stop()
         calls?.stop()
         calls = nil
@@ -519,6 +552,7 @@ enum VideoCompression {
         case done(URL)
         case cancelled
         case failed
+        case unsupported
     }
 
     static let presets: [String] = [AVAssetExportPresetHEVC1920x1080, AVAssetExportPreset1920x1080]
@@ -534,9 +568,14 @@ enum VideoCompression {
             }
         }
         if Task.isCancelled { return .cancelled }
-        guard let chosen, let session = AVAssetExportSession(asset: asset, presetName: chosen), let output = AttachmentStaging.target(for: "video.mp4") else {
+        guard let chosen, let session = AVAssetExportSession(asset: asset, presetName: chosen) else {
+            return .unsupported
+        }
+        guard let output = AttachmentStaging.target(for: "video.mp4") else {
             return .failed
         }
+        let grant: BackgroundGrant = BackgroundGrant("crew.video.compress")
+        defer { grant.end() }
         session.outputURL = output
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
@@ -574,6 +613,25 @@ extension VideoCompression {
                 continuation.resume(returning: compatible)
             }
         }
+    }
+}
+
+@MainActor
+final class BackgroundGrant {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 
@@ -636,6 +694,10 @@ enum VideoIntake {
             uploads.prepared(id, file: staged, name: name, mime: mime)
             return
         }
+        await compress(id: id, staged: staged, name: name, mime: mime, plan: plan, uploads: uploads)
+    }
+
+    static func compress(id: String, staged: URL, name: String, mime: String, plan: VideoPlan, uploads: AttachmentUploads) async {
         uploads.compressing(id, progress: 0)
         let outcome: VideoCompression.Outcome = await VideoCompression.run(staged) { (value: Double) in
             uploads.compressing(id, progress: value)
@@ -646,9 +708,29 @@ enum VideoIntake {
             uploads.prepared(id, file: output, name: plan.name, mime: plan.mime)
         case .cancelled:
             AttachmentStaging.remove(staged)
-        case .failed:
+        case .unsupported:
             uploads.prepared(id, file: staged, name: name, mime: mime)
+        case .failed:
+            guard !Task.isCancelled, uploads.isActive(id) else {
+                AttachmentStaging.remove(staged)
+                return
+            }
+            uploads.prepareFailed(id, error: compressionFailed, keeping: staged) {
+                Task { @MainActor in
+                    await compress(id: id, staged: staged, name: name, mime: mime, plan: plan, uploads: uploads)
+                }
+            }
         }
+    }
+
+    static let compressionFailed: String = "Couldn’t compress the video"
+    static let noRoom: String = "Not enough free space on the iPhone for this video"
+
+    static func hasRoom(for bytes: Int) -> Bool {
+        guard compresses, bytes > 0 else { return true }
+        let folder: URL = FileManager.default.temporaryDirectory
+        guard let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage else { return true }
+        return free >= VideoShrink.spaceNeeded(bytes: bytes)
     }
 }
 
@@ -667,14 +749,28 @@ enum VideoShare {
     }
 
     static func present(_ url: URL) {
-        guard let top = VideoScreen.top() else { return }
+        guard let top = VideoScreen.top() else {
+            discard(url)
+            return
+        }
         let activity: UIActivityViewController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        activity.completionWithItemsHandler = { (_: UIActivity.ActivityType?, _: Bool, _: [Any]?, _: Error?) in
+            VideoShare.discard(url)
+        }
         if let popover = activity.popoverPresentationController {
             popover.sourceView = top.view
             popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
             popover.permittedArrowDirections = []
         }
         top.present(activity, animated: true)
+    }
+
+    nonisolated static func discard(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        let folder: URL = url.deletingLastPathComponent()
+        if let left = try? FileManager.default.contentsOfDirectory(atPath: folder.path), left.isEmpty {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 }
 
@@ -684,6 +780,7 @@ final class ServerVideoPlayer {
     private(set) var player: AVPlayer?
     private(set) var failed: Bool = false
     private(set) var ratio: Double? = nil
+    @ObservationIgnored var fullScreen: Bool = false
 
     @ObservationIgnored private let audio: VideoAudio = VideoAudio()
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
@@ -729,13 +826,19 @@ final class ServerVideoPlayer {
 
 struct InlineVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    let onFullScreen: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFullScreen: onFullScreen)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller: AVPlayerViewController = AVPlayerViewController()
         controller.player = player
         controller.videoGravity = .resizeAspect
+        controller.delegate = context.coordinator
         #if !targetEnvironment(macCatalyst)
-        controller.allowsPictureInPicturePlayback = true
+        controller.allowsPictureInPicturePlayback = false
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = true
         #endif
@@ -744,8 +847,29 @@ struct InlineVideoPlayer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        context.coordinator.onFullScreen = onFullScreen
         if controller.player !== player {
             controller.player = player
+        }
+    }
+
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+        var onFullScreen: (Bool) -> Void
+
+        init(onFullScreen: @escaping (Bool) -> Void) {
+            self.onFullScreen = onFullScreen
+        }
+
+        func playerViewController(_ playerViewController: AVPlayerViewController, willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+            onFullScreen(true)
+        }
+
+        func playerViewController(_ playerViewController: AVPlayerViewController, willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+            coordinator.animate(alongsideTransition: nil) { [weak self] (context: UIViewControllerTransitionCoordinatorContext) in
+                if !context.isCancelled {
+                    self?.onFullScreen(false)
+                }
+            }
         }
     }
 }
@@ -780,7 +904,9 @@ struct ServerVideoBody: View {
                 }
                 .padding(.horizontal, 28)
             } else if let player = video.player {
-                InlineVideoPlayer(player: player)
+                InlineVideoPlayer(player: player) { (full: Bool) in
+                    video.fullScreen = full
+                }
                     .aspectRatio(CGFloat(video.ratio ?? ServerVideoBody.ratio(file)), contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.photo, style: .continuous))
                     .padding(16)
@@ -798,7 +924,9 @@ struct ServerVideoBody: View {
             }
         }
         .onDisappear {
-            video.stop()
+            if !video.fullScreen {
+                video.stop()
+            }
         }
         .onChange(of: model.calls.session != nil) { (_: Bool, calling: Bool) in
             if calling {
