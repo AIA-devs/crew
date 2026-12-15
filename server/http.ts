@@ -3,13 +3,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
-import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, NATIVE_IMAGE_MIMES } from "./files.ts";
+import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, isVideo, NATIVE_IMAGE_MIMES, normalizeMime } from "./files.ts";
 import { ART_PATH, ArtCache } from "./art.ts";
-import { type FilePolicy, handleServerFile, handleServerWorkspace } from "./serverFiles.ts";
+import { type FilePolicy, handleServerFile, handleServerWorkspace, parseRange } from "./serverFiles.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
+import { VIDEO_MAX_BYTES } from "./video.ts";
 import type { WsServer } from "./ws.ts";
 
-const UPLOAD_TIMEOUT_MS = 60 * 60_000;
+const UPLOAD_TIMEOUT_MS = 3 * 60 * 60_000;
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -64,7 +65,7 @@ async function preToolHook(deps: HttpDeps, req: IncomingMessage, res: ServerResp
   sendJson(res, 200, decision);
 }
 
-const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain"]);
+const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain", "video/mp4", "video/quicktime", "video/x-m4v", "video/webm"]);
 export const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
 
 export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
@@ -238,18 +239,19 @@ async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerRespo
   const name = url.searchParams.get("name") ?? "";
   const type = header(req.headers["content-type"]) ?? null;
   const audio = isAudio(type, name);
-  const max = audio ? AUDIO_MAX_BYTES : FILE_MAX_BYTES;
-  const tooLarge = audio ? INTAKE_ERRORS.audioTooLarge : INTAKE_ERRORS.fileTooLarge;
+  const video = !audio && isVideo(normalizeMime(type, name), name);
+  const max = audio ? AUDIO_MAX_BYTES : video ? VIDEO_MAX_BYTES : FILE_MAX_BYTES;
+  const tooLarge = audio ? INTAKE_ERRORS.audioTooLarge : video ? INTAKE_ERRORS.videoTooLarge : INTAKE_ERRORS.fileTooLarge;
   const declared = Number(req.headers["content-length"] ?? NaN);
   if (Number.isFinite(declared) && declared > max) {
     req.resume();
     return sendJson(res, 413, { ok: false, error: tooLarge });
   }
-  if (audio) {
+  if (audio || video) {
     const saved = await deps.files.saveStream(agentId, name, type, req, max);
     if (saved === "too-large") return sendJson(res, 413, { ok: false, error: tooLarge });
     if (saved === "empty") return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
-    deps.log("file-uploaded", { agentId, id: saved.id, mime: saved.mime, size: saved.size, ...(saved.duration ? { duration: saved.duration } : {}) });
+    deps.log("file-uploaded", { agentId, id: saved.id, mime: saved.mime, size: saved.size, ...(saved.duration ? { duration: saved.duration } : {}), ...(saved.width ? { width: saved.width, height: saved.height } : {}) });
     return sendJson(res, 200, { ok: true, file: saved });
   }
   const bytes = await readBytes(req, FILE_MAX_BYTES);
@@ -267,24 +269,45 @@ function serveArt(art: ArtCache, res: ServerResponse, version: string, key: stri
   res.end(head ? undefined : png);
 }
 
-function serveUpload(deps: HttpDeps, res: ServerResponse, id: string, head: boolean): void {
+function serveUpload(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, id: string, url: URL): void {
   const row = deps.files?.get(id) ?? null;
-  const path = row ? deps.files!.pathOf(row) : null;
+  const poster = url.searchParams.get("poster") === "1";
+  const path = row ? (poster ? deps.files!.posterOf(row) : deps.files!.pathOf(row)) : null;
   if (!row || !path || !isFile(path)) return sendJson(res, 404, { ok: false, error: "not found" });
+  const mime = poster ? "image/jpeg" : row.mime;
+  const name = poster ? `${row.name}.jpg` : row.name;
+  const stat = statSync(path);
+  const size = stat.size;
+  const etag = `"${size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
   const headers: Record<string, string | number> = {
-    "content-type": row.mime.startsWith("text/") ? `${row.mime}; charset=utf-8` : row.mime,
-    "content-length": statSync(path).size,
-    "content-disposition": `${INLINE_TYPES.has(row.mime) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+    "content-type": mime.startsWith("text/") ? `${mime}; charset=utf-8` : mime,
+    "content-disposition": `${INLINE_TYPES.has(mime) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
+    "accept-ranges": "bytes",
+    etag,
     "cache-control": "private, max-age=31536000, immutable",
     "x-content-type-options": "nosniff",
   };
-  if (row.mime !== "application/pdf") headers["content-security-policy"] = FILE_SANDBOX;
-  res.writeHead(200, headers);
-  if (head) {
+  if (mime !== "application/pdf") headers["content-security-policy"] = FILE_SANDBOX;
+  const range = parseRange(header(req.headers.range), size);
+  if (range === "unsatisfiable") {
+    res.writeHead(416, { ...headers, "content-range": `bytes */${size}` });
     res.end();
     return;
   }
-  createReadStream(path).on("error", () => res.destroy()).pipe(res);
+  if (!range && (header(req.headers["if-none-match"]) ?? "").split(",").some((tag) => tag.trim() === etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : size - 1;
+  if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
+  res.writeHead(range ? 206 : 200, { ...headers, "content-length": end - start + 1 });
+  if (req.method === "HEAD" || size === 0) {
+    res.end();
+    return;
+  }
+  createReadStream(path, { start, end }).on("error", () => res.destroy()).pipe(res);
 }
 
 export function createHttpServer(deps: HttpDeps): Server {
@@ -311,7 +334,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const upload = /^\/files\/(f[0-9a-f]{20})(?:\/[^/]*)?$/.exec(path);
-      if (upload) return serveUpload(deps, res, upload[1]!, req.method === "HEAD");
+      if (upload) return serveUpload(deps, req, res, upload[1]!, url);
       const drawn = ART_PATH.exec(path);
       if (drawn) return serveArt(art, res, drawn[1]!, drawn[2]!, req.method === "HEAD");
       if (path.startsWith("/art/")) return sendJson(res, 404, { ok: false, error: "not found" });

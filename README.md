@@ -13,6 +13,7 @@ The technical contract is `docs/ARCHITECTURE.md`; the product intent is `SPEC.md
 - T3 Code installed for that user and running as its background service (`t3 up`), with Claude signed in. Crew reads T3's database (`~/.t3/userdata/statev2.sqlite`, read-only) and drives T3 through its `t3` command.
 - Tailscale on the server and on every device you use Crew from, with MagicDNS and HTTPS certificates turned on for the tailnet (Tailscale admin console → DNS). Crew has no login of its own: Tailscale is the lock.
 - For voice messages, calls and recordings you send into a chat: an ElevenLabs API key with text-to-speech and speech-to-text. Text chat works without it. A recording you attach (an audio file up to 500 MB, such as an iPhone Voice Memo) is transcribed for the agent; that costs about 2 200 ElevenLabs credits per hour of audio.
+- Optional: ffmpeg (`sudo apt install ffmpeg`, with `ffprobe`). With it a video you attach gets a poster in the chat, a sheet of frames and a transcript of its sound for the agent (the transcript needs the ElevenLabs key too). Without it videos still play and reach the agent by their path.
 - Optional: the GitHub CLI `gh`, logged in (`gh auth login`) as you. Then your own open pull requests (also those your agents open with your account) join the "Waiting for you" list; bots' and other people's do not. Without it the list simply has none.
 - For the iPhone app: an invitation to the TestFlight build (or your own Apple developer account to build it yourself, see "iPhone app").
 

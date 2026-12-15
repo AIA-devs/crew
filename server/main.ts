@@ -41,6 +41,7 @@ import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
 import { loadVoices, previewLanguage, type Voice, voicePreview, voiceViews } from "./voice/voices.ts";
+import { FfmpegTools, type VideoTools } from "./video.ts";
 import { Watchdog } from "./watchdog.ts";
 import { type CallActions, Hub, WsServer } from "./ws.ts";
 
@@ -64,6 +65,7 @@ export type AppOverrides = {
   checkTimeoutMs?: number;
   git?: GitRun;
   treePollMs?: number;
+  videoTools?: VideoTools | null;
 };
 
 export type App = {
@@ -221,7 +223,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     push?.observe(msg);
   };
   const chat = new Chat(store, broadcast);
-  const files = new Files({ home: cfg.home, store, clock });
+  const files = new Files({ home: cfg.home, store, clock, video: overrides.videoTools === undefined ? FfmpegTools.find() : overrides.videoTools, log: (kind, detail) => store.addEvent(kind, null, detail) });
   const sleep = new Sleep({ store, clock, broadcast });
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
@@ -620,6 +622,7 @@ if (isMain()) {
     console.log(`crew: listening on http://${cfg.host}:${port} (home ${cfg.home}, T3 ${cfg.t3Mode}, voice ${cfg.voiceMode}, ${app.agents.list.length} agents, owner ${cfg.ownerName}, settings ${envFile ?? "environment only"})`);
     console.log(app.serverFiles ? `crew: server files open inside ${app.serverFiles.rootsText}` : "crew: server files off (CREW_FILE_ROOTS)");
     console.log(app.serverFiles?.places.length ? `crew: folders shown inside ${app.serverFiles.workspaceText}` : "crew: folders off (CREW_WORKSPACE)");
+    console.log(app.files.video ? "crew: videos get a poster, a frame sheet and a transcript (ffmpeg)" : "crew: no ffmpeg: videos get no poster, frame sheet or transcript");
     console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);

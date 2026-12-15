@@ -7,4 +7,5 @@ playwright-report/
 lab/runs/
 research/voice-samples/
 *.mp4
+!test/fixtures/video/*.mp4
 .take-*.mjs

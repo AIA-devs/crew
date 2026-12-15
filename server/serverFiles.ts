@@ -30,7 +30,7 @@ export type FilePolicy = {
 
 export type FileRefusal = "invalid" | "off" | "outside" | "denied" | "missing" | "folder" | "unreadable";
 export type SaveRefusal = FileRefusal | "readonly" | "changed" | "tooLarge" | "unwritable";
-export type FileKind = "markdown" | "text" | "image" | "audio" | "file";
+export type FileKind = "markdown" | "text" | "image" | "audio" | "video" | "file";
 
 export const TEXT_MAX_BYTES = 1024 * 1024;
 const PATH_MAX = 4096;
@@ -64,6 +64,11 @@ const AUDIO_TYPES: Record<string, string> = {
   ".opus": "audio/ogg",
   ".weba": "audio/webm",
   ".webm": "audio/webm",
+};
+const VIDEO_TYPES: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/x-m4v",
+  ".mov": "video/quicktime",
 };
 const FOLDER_MAX = 1000;
 const NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -244,6 +249,8 @@ function inspect(head: Buffer, name: string): FileInfo {
   if (bytes.toString("latin1", 0, 5) === "%PDF-") return { kind: "file", mime: PDF_MIME, secret };
   const audio = AUDIO_TYPES[extension];
   if (audio) return { kind: "audio", mime: audio, secret };
+  const video = VIDEO_TYPES[extension];
+  if (video && text === null) return { kind: "video", mime: video, secret };
   if (text === null) return { kind: "file", mime: "application/octet-stream", secret };
   const cut = truncated && text.includes("\n") ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
   const version = truncated ? undefined : versionOf(bytes);

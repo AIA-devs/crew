@@ -86,6 +86,9 @@ describe("server files", () => {
     bmp.writeUInt32LE(40, 14);
     put(join(home, "notes/old.bmp"), bmp);
     put(join(home, "notes/song.mp3"), mp3);
+    put(join(home, "notes/clip.mp4"), readFileSync(resolve(import.meta.dirname, "fixtures/video/clip.mp4")));
+    put(join(home, "notes/turned.mov"), readFileSync(resolve(import.meta.dirname, "fixtures/video/portrait.mov")));
+    put(join(home, "notes/named.mp4"), "not a video, only named like one\n");
     put(join(home, "notes/doc.pdf"), Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from([0, 1, 2, 0xff])]));
     put(join(home, "notes/renamed-pdf.bin"), Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.from([0, 0xff])]));
     put(join(home, "notes/fake.pdf"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]));
@@ -174,7 +177,7 @@ describe("server files", () => {
     assert.equal((await info("~/notes/empty.txt")).json.text, "");
   });
 
-  test("pictures from the bytes with their size, audio by extension, anything else a file; a PDF is a file of type application/pdf from its bytes", async () => {
+  test("pictures from the bytes with their size, audio and video by extension, anything else a file; a PDF is a file of type application/pdf from its bytes", async () => {
     const shot = await info("~/notes/shot.png");
     assert.deepEqual([shot.json.kind, shot.json.mime, shot.json.width, shot.json.height, shot.json.text], ["image", "image/png", 640, 480, undefined]);
     const bmp = await info("~/notes/old.bmp");
@@ -183,6 +186,10 @@ describe("server files", () => {
     assert.deepEqual([song.json.kind, song.json.mime, song.json.size, song.json.text], ["audio", "audio/mpeg", mp3.length, undefined]);
     const pdf = await info("~/notes/doc.pdf");
     assert.deepEqual([pdf.json.kind, pdf.json.mime, pdf.json.text, pdf.json.editable], ["file", "application/pdf", undefined, undefined]);
+    const clip = await info("~/notes/clip.mp4");
+    assert.deepEqual([clip.json.kind, clip.json.mime, clip.json.text], ["video", "video/mp4", undefined]);
+    assert.deepEqual([(await info("~/notes/turned.mov")).json.kind, (await info("~/notes/turned.mov")).json.mime], ["video", "video/quicktime"]);
+    assert.equal((await info("~/notes/named.mp4")).json.kind, "text", "a text file named .mp4 stays text");
     assert.deepEqual([(await info("~/notes/renamed-pdf.bin")).json.mime, (await info("~/notes/fake.pdf")).json.mime], ["application/pdf", "application/octet-stream"]);
     for (const name of ["archive.zip", "latin1.txt"]) {
       const file = await info(`~/notes/${name}`);
@@ -475,6 +482,8 @@ describe("server files", () => {
     assert.match(String(zip.headers["content-security-policy"]), /^sandbox/);
     const shot = await raw("~/notes/shot.png");
     assert.deepEqual([shot.headers["content-type"], shot.headers["content-disposition"]], ["image/png", "inline; filename*=UTF-8''shot.png"]);
+    const clip = await raw("~/notes/clip.mp4", { headers: { range: "bytes=0-7" } });
+    assert.deepEqual([clip.status, clip.headers["content-type"], clip.headers["content-disposition"], clip.body.toString("latin1", 4, 8)], [206, "video/mp4", "inline; filename*=UTF-8''clip.mp4", "ftyp"], "a video plays in place and seeks by ranges");
     assert.deepEqual(shot.body, png(640, 480));
     assert.equal((await raw("~/notes/it's (draft).md")).headers["content-disposition"], "inline; filename*=UTF-8''it%27s%20%28draft%29.md");
     const etag = String(page.headers.etag);
