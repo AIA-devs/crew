@@ -176,7 +176,8 @@ struct BubbleModel: Hashable {
     var transcriptOpen: Bool = false
 
     var images: [Attachment] { attachments.filter(\.isInlineImage) }
-    var files: [Attachment] { attachments.filter { !$0.isInlineImage } }
+    var videos: [Attachment] { attachments.filter(\.isPlayableVideo) }
+    var files: [Attachment] { attachments.filter { !$0.isInlineImage && !$0.isPlayableVideo } }
     var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var fill: Color { mine ? Palette.me : Palette.agent }
     var metaColor: Color { mine ? Palette.metaMe : Palette.text3 }
@@ -229,12 +230,20 @@ struct BubbleBody: View {
         model.voice && model.hasText && lineSize.width > 0 && transcriptSize.width > lineSize.width + 0.5
     }
 
+    private var metaOnMedia: Bool {
+        (!model.images.isEmpty || !model.videos.isEmpty) && !model.hasText && model.files.isEmpty && !model.voice && model.videos.allSatisfy { $0.transcript == nil }
+    }
+
     private var metaOnImage: Bool {
-        !model.images.isEmpty && !model.hasText && model.files.isEmpty && !model.voice
+        metaOnMedia && model.videos.isEmpty
+    }
+
+    private var metaOnVideo: Bool {
+        metaOnMedia && !model.videos.isEmpty
     }
 
     private var noMedia: Bool {
-        model.images.isEmpty && model.files.isEmpty && !model.voice
+        model.images.isEmpty && model.videos.isEmpty && model.files.isEmpty && !model.voice
     }
 
     private var onlyText: Bool {
@@ -247,7 +256,8 @@ struct BubbleBody: View {
 
     var body: some View {
         let images: [Attachment] = model.images
-        BubbleStack(fill: fixedWidth != nil, photos: !images.isEmpty) {
+        let videos: [Attachment] = model.videos
+        BubbleStack(fill: fixedWidth != nil, photos: !images.isEmpty || !videos.isEmpty) {
             if let reply = model.reply {
                 QuoteBlock(reply: reply, agentName: agentName) {
                     onJump(reply.id)
@@ -258,6 +268,9 @@ struct BubbleBody: View {
             }
             if !images.isEmpty {
                 imageSection(images)
+            }
+            if !videos.isEmpty {
+                videoSection(videos, after: !images.isEmpty)
             }
             if model.voice {
                 VoiceHead(seed: model.seed, mine: model.mine, open: transcriptLong ? model.transcriptOpen : nil)
@@ -274,7 +287,7 @@ struct BubbleBody: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
             }
-            if !metaOnImage {
+            if !metaOnMedia {
                 textSection
             }
         }
@@ -317,6 +330,24 @@ struct BubbleBody: View {
             }
         }
         .layoutValue(key: BubbleFillsWidth.self, value: true)
+    }
+
+    private func videoSection(_ videos: [Attachment], after images: Bool) -> some View {
+        BubbleVideos(videos: videos)
+            .padding(.horizontal, 3)
+            .padding(.top, images ? 0 : 3)
+            .padding(.bottom, 3)
+            .overlay(alignment: .bottomTrailing) {
+                if metaOnVideo {
+                    BubbleMeta(time: model.time, tick: model.tick, color: Color.white, tickTint: Color.white, readTint: Color.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.38), in: Capsule())
+                        .padding(.trailing, 10)
+                        .padding(.bottom, 9)
+                }
+            }
+            .layoutValue(key: BubbleFillsWidth.self, value: true)
     }
 
     @ViewBuilder
@@ -641,6 +672,14 @@ struct ChatTextBubble: View {
                 selecting = true
             } label: {
                 Label("Select Text", systemImage: "character.cursor.ibeam")
+            }
+        }
+        let videos: [Attachment] = message.attachments.filter(\.isPlayableVideo)
+        ForEach(videos) { (file: Attachment) in
+            Button {
+                VideoShare.share(file, model: model, onToast: actions.onToast)
+            } label: {
+                Label(videos.count > 1 ? "Share \(file.name)" : "Share Video", systemImage: "film")
             }
         }
         Divider()

@@ -655,6 +655,7 @@ picture_failed=""
 hit_failed=""
 gif_failed=""
 drafts_failed=""
+video_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -694,6 +695,9 @@ verdict() {
       ;;
     gif-*)
       [[ "$2" == FAIL* ]] && gif_failed+=" $1"
+      ;;
+    video-*)
+      [[ "$2" == FAIL* ]] && video_failed+=" $1"
       ;;
   esac
   return 0
@@ -3090,6 +3094,215 @@ gif() {
   quit_app
 }
 
+video_row() {
+  run_tool frames "$(app_pid)" "*$1" | awk '$3 > 40 && $4 > 40' | sort -k2 -n | tail -1
+}
+
+video_reveal() {
+  local label="$1" wx wy ww wh x y w h sx by last=""
+  for _ in $(seq 1 30); do
+    read -r wx wy ww wh <<< "$(gif_window)"
+    [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null || return 1
+    sx="$(chat_x "$wx" "$ww")"
+    by=$((wy + wh / 2))
+    read -r x y w h <<< "$(video_row "$label")"
+    if [ -n "$y" ] && [ "$y" = "$last" ]; then
+      note "video: $label stays at $x $y ${w}x$h"
+      return 0
+    fi
+    last="$y"
+    if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+      run_tool wheel "$sx" "$by" 500 > /dev/null
+    elif [ "$y" -lt $((wy + 90)) ]; then
+      run_tool wheel "$sx" "$by" "$(( wy + 130 - y > 1200 ? 1200 : wy + 130 - y ))" > /dev/null
+    elif [ $((y + h)) -gt $((wy + wh - 100)) ] && [ "$y" -gt $((wy + 130)) ]; then
+      run_tool wheel "$sx" "$by" "-$(( y + h - wy - wh + 150 > 1200 ? 1200 : y + h - wy - wh + 150 ))" > /dev/null
+    else
+      note "video: $label is in view at $x $y ${w}x$h"
+      return 0
+    fi
+    sleep 0.6
+  done
+  note "video: $label did not come into view: ${y:-not found}"
+  return 1
+}
+
+video_tile_center() {
+  local row="$1" x y w h result
+  read -r x y w h <<< "$row"
+  [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null || return 1
+  rm -f "$out/video-sample.png"
+  if screencapture -x -t png -R "$x,$y,$w,$h" "$out/video-sample.png" 2> /dev/null && [ -s "$out/video-sample.png" ]; then
+    result="$(run_tool vivid "$out/video-sample.png" "$x" "$y" "$w" "$h")"
+    rm -f "$out/video-sample.png"
+    note "video: colours in the row $row: $result" >&2
+    if [[ "$result" == vivid*" at "* ]]; then
+      result="${result#* at }"
+      echo "${result%% span*}"
+      return 0
+    fi
+  fi
+  echo "$((x + w - 170)) $((y + h / 2))"
+}
+
+video_moves() {
+  local what="$1" region="$2" name="$3" x y w h result share best="0.000"
+  read -r x y w h <<< "$region"
+  if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+    verdict "video-plays-$name" "FAIL ($what: no region to look at, got '$region')"
+    return 1
+  fi
+  for _ in 1 2 3 4 5 6; do
+    screencapture -x -t png -R "$x,$y,$w,$h" "$out/video-a.png" 2> /dev/null
+    sleep 0.6
+    screencapture -x -t png -R "$x,$y,$w,$h" "$out/video-b.png" 2> /dev/null
+    result="$(run_tool diff "$out/video-a.png" "$out/video-b.png")"
+    share="${result%% *}"
+    if awk -v a="$share" -v b="$best" 'BEGIN { exit !(a + 0 > b + 0) }'; then best="$share"; fi
+    awk -v a="$best" 'BEGIN { exit !(a + 0 > 0.05) }' && break
+  done
+  rm -f "$out/video-a.png" "$out/video-b.png"
+  note "video $name: at most $best of $x,$y ${w}x$h changed between shots 0.6 s apart"
+  if awk -v a="$best" 'BEGIN { exit !(a + 0 > 0.02) }'; then
+    verdict "video-plays-$name" pass
+  else
+    verdict "video-plays-$name" "FAIL ($what does not move: at most $best of the picture changed)"
+  fi
+}
+
+video() {
+  local mode="$1" tag="$2" w="$3" h="$4" paste="${5:-}" agent="${agents[4]:-}" row x y wx wy ww wh at tree result tile pane region
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  quit_app
+  start "$mode-$tag-video" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  video_reveal "Video clip.mp4"
+  sleep 2
+  tree="$out/ui-tree-$tag-video-$mode.txt"
+  run_tool tree "$(app_pid)" > "$tree"
+  row="$(video_row "Video clip.mp4")"
+  if [ -z "$row" ]; then
+    shot "$tag-video-no-bubble-$mode"
+    verdict "video-bubble-$mode" "FAIL (no message with Video clip.mp4 in the chat; see $(basename "$tree"))"
+    quit_app
+    return 1
+  fi
+  shot "$tag-video-chat-$mode"
+  if grep -qF "Video clip.mp4, 0:04" "$tree"; then verdict "video-bubble-duration-$mode" pass; else verdict "video-bubble-duration-$mode" "FAIL (the bubble does not say Video clip.mp4, 0:04; see $(basename "$tree"))"; fi
+  if grep -qF "Video portrait.mov" "$tree"; then verdict "video-portrait-$mode" pass; else verdict "video-portrait-$mode" "FAIL (no Video portrait.mov in the chat)"; fi
+
+  at="$(video_tile_center "$row")"
+  read -r x y <<< "$at"
+  note "video: click on the tile at $x,$y (row $row): $(run_tool clicks "$x" "$y" 1)"
+  for _ in $(seq 1 24); do
+    seen "=Close" && break
+    sleep 0.25
+  done
+  if ! seen "=Close"; then
+    shot "$tag-video-click-missed-$mode"
+    note "video: the click did not open the player; pressing the message instead: $(run_tool press "$(app_pid)" "*Video clip.mp4")"
+    for _ in $(seq 1 24); do
+      seen "=Close" && break
+      sleep 0.25
+    done
+  fi
+  if seen "=Close"; then
+    verdict "video-player-opens-$mode" pass
+    sleep 0.5
+    read -r wx wy ww wh <<< "$(gif_window)"
+    video_moves "the video in the player" "$((wx + ww / 6)) $((wy + wh / 4)) $((ww * 2 / 3)) $((wh / 2))" "player-$mode"
+    shot "$tag-video-player-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-video-player-$mode.txt"
+    press "=Close" || run_tool key escape > /dev/null
+    sleep 1.5
+    if seen "=Close"; then
+      run_tool key escape > /dev/null
+      sleep 1
+    fi
+    if seen "=Close"; then verdict "video-player-closes-$mode" "FAIL (the player is still open after Close and Escape)"; else verdict "video-player-closes-$mode" pass; fi
+  else
+    shot "$tag-video-no-player-$mode"
+    verdict "video-player-opens-$mode" "FAIL (the video did not open after a click at ${at:-nothing})"
+  fi
+
+  if reveal_link "~/crew-snapshot/clip.mp4"; then
+    for _ in $(seq 1 24); do
+      seen "=Close the file" && break
+      sleep 0.25
+    done
+    sleep 2
+    shot "$tag-video-pane-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-video-pane-$mode.txt"
+    read -r pane _ <<< "$(run_tool center "$(app_pid)" "Resize the file pane")"
+    if ! seen "=Close the file"; then
+      verdict "video-pane-$mode" "FAIL (the file pane did not open)"
+    elif seen "=Video clip.mp4" || grep -qE '\] (Play|Pause)( \||$)' "$out/ui-tree-$tag-video-pane-$mode.txt"; then
+      verdict "video-pane-$mode" pass
+    else
+      verdict "video-pane-$mode" "FAIL (no player in the file pane; see ui-tree-$tag-video-pane-$mode.txt)"
+    fi
+    region="$(run_tool frame "$(app_pid)" "=Video clip.mp4")"
+    read -r x y w h _ <<< "$region"
+    if press "=Play" AXButton; then
+      video_moves "the video in the file pane" "$x $y $w $h" "pane-$mode"
+      shot "$tag-video-pane-playing-$mode"
+    else
+      verdict "video-plays-pane-$mode" "FAIL (no Play button in the file pane)"
+    fi
+    press "=Close the file" > /dev/null || true
+    sleep 1
+  else
+    verdict "video-pane-$mode" "FAIL (no link to ~/crew-snapshot/clip.mp4)"
+  fi
+
+  if [ -n "$paste" ]; then
+    local before now
+    before="$(db "SELECT count(*) FROM files WHERE name = 'clip.mp4' AND message_id IS NOT NULL")"
+    note "copy video: $(run_tool copyfile "$HOME/crew-snapshot/clip.mp4")"
+    note "pasteboard: $(limit 10 osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types).join(",")' 2>&1)"
+    note "composer: $(run_tool click "$(app_pid)" "Message" AXTextArea)"
+    sleep 0.5
+    note "focused: $(run_tool focused "$(app_pid)")"
+    run_tool key v command > /dev/null
+    for _ in $(seq 1 30); do
+      seen "clip.mp4, " && break
+      sleep 0.25
+    done
+    if ! seen "clip.mp4, "; then
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-video-paste-first-$mode.txt"
+      note "video paste: no tile after the first ⌘V; again: $(run_tool click "$(app_pid)" "Message" AXTextArea), focused $(run_tool focused "$(app_pid)")"
+      run_tool key v command > /dev/null
+    fi
+    for _ in $(seq 1 60); do
+      seen "clip.mp4, ready" && break
+      sleep 0.25
+    done
+    sleep 1
+    tile="$(run_tool frames "$(app_pid)" "=Remove clip.mp4" | tail -1)"
+    note "video paste: tile corner $tile"
+    shot "$tag-video-paste-tile-$mode"
+    if seen "clip.mp4, ready"; then
+      verdict "video-paste-tile-$mode" pass
+      run_tool key return > /dev/null
+      for _ in $(seq 1 30); do
+        now="$(db "SELECT count(*) FROM files WHERE name = 'clip.mp4' AND message_id IS NOT NULL")"
+        [ "$now" -gt "$before" ] 2>/dev/null && break
+        sleep 0.5
+      done
+      result="$(file_row "clip.mp4")"
+      note "video paste: clip.mp4 sent $before before, $now after; the newest row: $result"
+      if [ "$now" -gt "$before" ] 2>/dev/null && [[ "$result" == "video/mp4 "* ]]; then verdict "video-paste-uploads-$mode" pass; else verdict "video-paste-uploads-$mode" "FAIL (sent $before before and $now after, the newest row is $result)"; fi
+      sleep 2
+      shot "$tag-video-paste-sent-$mode"
+    else
+      run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-video-paste-$mode.txt"
+      verdict "video-paste-tile-$mode" "FAIL (no clip.mp4 tile ready in the composer after ⌘V)"
+    fi
+  fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -3212,6 +3425,10 @@ fi
 if want hits; then
   hits dark 54-default
 fi
+if want video; then
+  video dark 55-wide 1470 920 paste
+  video light 56-narrow 900 600
+fi
 if want folders; then
   folders dark 31-wide 1470 920
   folders light 32-narrow 900 600
@@ -3276,6 +3493,9 @@ fi
 if [ -n "$hit_failed" ]; then
   note "hit test checks failed:$hit_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ]; then
+if [ -n "$video_failed" ]; then
+  note "video checks failed:$video_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ]; then
   exit 1
 fi

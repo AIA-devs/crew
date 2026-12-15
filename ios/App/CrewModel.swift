@@ -25,7 +25,7 @@ final class CrewModel {
 
     let connection: CrewConnection
     let calls: CallController
-    let uploads: AttachmentUploads = AttachmentUploads(uploader: URLSessionFileUploader(), socketURL: {
+    let uploads: AttachmentUploads = AttachmentUploads(uploader: CrewModel.uploader(), socketURL: {
         ServerAddress.parse(UserDefaults.standard.string(forKey: CrewModel.urlKey) ?? "")
     })
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -322,6 +322,10 @@ final class CrewModel {
                 AttachmentStaging.remove(file.url)
                 continue
             }
+            if VideoFiles.isVideo(mime: file.mime, name: file.name) {
+                VideoIntake.attach(id: id, staged: file.url, name: file.name, mime: file.mime, uploads: uploads)
+                continue
+            }
             uploads.prepared(id, file: file.url, name: file.name, mime: file.mime)
         }
     }
@@ -338,6 +342,19 @@ final class CrewModel {
     func fileURL(_ fileId: String) -> URL? {
         guard let serverURL else { return nil }
         return FileEndpoint.download(socket: serverURL, fileId: fileId)
+    }
+
+    func posterURL(_ fileId: String) -> URL? {
+        guard let serverURL else { return nil }
+        return FileEndpoint.poster(socket: serverURL, fileId: fileId)
+    }
+
+    nonisolated static func uploader() -> any FileUploading {
+        #if targetEnvironment(macCatalyst)
+        URLSessionFileUploader()
+        #else
+        BackgroundFileUploader.shared
+        #endif
     }
 
     var webURL: URL? {

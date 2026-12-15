@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { fileViewUrl } from "./filePaths.ts";
 
-export type ServerFileKind = "markdown" | "text" | "image" | "audio" | "file";
+export type ServerFileKind = "markdown" | "text" | "image" | "audio" | "video" | "file";
 
 export type ServerFile = {
   path: string;
@@ -22,7 +22,7 @@ export type FileLoad = { state: "loading" } | { state: "ready"; file: ServerFile
 
 export type FileEntry = { key: number; path: string; line: number | null; load: FileLoad };
 
-const KINDS: ReadonlySet<string> = new Set(["markdown", "text", "image", "audio", "file"]);
+const KINDS: ReadonlySet<string> = new Set(["markdown", "text", "image", "audio", "video", "file"]);
 const MAX_STACK = 20;
 
 let stack: FileEntry[] = [];

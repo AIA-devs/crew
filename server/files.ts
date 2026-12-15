@@ -5,6 +5,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FileRow, Store, TranscriptInfo } from "./store.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
+import { clock, describeVideo, FRAMES_FILE, POSTER_FILE, SOUND_FILE, type VideoTools } from "./video.ts";
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
@@ -18,8 +19,9 @@ export const NATIVE_IMAGE_MAX_SIDE = 2000;
 const NAME_MAX = 120;
 const NAME_MAX_BYTES = 200;
 
-export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; transcript?: TranscriptInfo };
-export type AttachedFile = Attachment & { path: string };
+export type Attachment = { id: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number; poster?: boolean; transcript?: TranscriptInfo };
+export type FramesFile = { path: string; mime: "image/jpeg"; size: number; width: number; height: number; count: number; at: number[] };
+export type AttachedFile = Attachment & { path: string; frames?: FramesFile; sound?: boolean };
 
 const EXTENSION_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -37,6 +39,11 @@ const EXTENSION_TYPES: Record<string, string> = {
   ".zip": "application/zip",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".3gp": "video/3gpp",
   ".m4a": "audio/mp4",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
@@ -56,6 +63,13 @@ const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([".m4a", ".mp3", ".wav", "
 
 export function isAudio(mime: string | null | undefined, name: string): boolean {
   return (mime ?? "").trim().toLowerCase().startsWith("audio/") || AUDIO_EXTENSIONS.has(extname(name).toLowerCase());
+}
+
+const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp"]);
+
+export function isVideo(mime: string | null | undefined, name: string): boolean {
+  if (isAudio(mime, name)) return false;
+  return (mime ?? "").trim().toLowerCase().startsWith("video/") || VIDEO_EXTENSIONS.has(extname(name).toLowerCase());
 }
 
 const TYPE_EXTENSIONS: Record<string, string> = {
@@ -177,6 +191,7 @@ export function toAttachment(row: FileRow): Attachment {
     size: row.size,
     ...(row.width && row.height ? { width: row.width, height: row.height } : {}),
     ...(row.duration !== null && row.duration > 0 ? { duration: Math.round(row.duration * 10) / 10 } : {}),
+    ...(row.media?.poster ? { poster: true } : {}),
     ...(row.transcript ? { transcript: row.transcript } : {}),
   };
 }
@@ -272,6 +287,7 @@ export function isAttachmentList(value: unknown): value is Attachment[] {
 export function attachmentLabel(attachments: { name: string; mime: string }[]): string {
   if (attachments.length === 0) return "";
   if (attachments.every((file) => NATIVE_IMAGE_MIMES.has(file.mime))) return attachments.length === 1 ? "Image" : `${attachments.length} images`;
+  if (attachments.every((file) => isVideo(file.mime, file.name))) return attachments.length === 1 ? "Video" : `${attachments.length} videos`;
   const first = attachments[0]!.name;
   return attachments.length === 1 ? first : `${first} and ${attachments.length - 1} more`;
 }
@@ -280,34 +296,78 @@ export function attachmentLines(files: { path: string }[]): string {
   return files.map((file) => `(attached: ${file.path})\n`).join("");
 }
 
+export function publicAttachment(file: AttachedFile): Attachment {
+  const { path: _path, frames: _frames, sound: _sound, ...attachment } = file;
+  return attachment;
+}
+
+export function videoLine(file: AttachedFile): string | null {
+  if (!isVideo(file.mime, file.name)) return null;
+  const facts = [
+    file.duration ? clock(file.duration) : null,
+    file.width && file.height ? `${file.width}×${file.height}` : null,
+    file.sound === true ? "with sound" : file.sound === false ? "no sound" : null,
+    file.frames ? `${file.frames.count === 1 ? "a frame" : `${file.frames.count} frames`} at ${file.frames.at.map(clock).join(", ")} in one picture${file.frames.count > 1 ? ", left to right, then down" : ""}: ${file.frames.path}` : null,
+  ].filter(Boolean);
+  return facts.length > 0 ? `(video ${file.name}: ${facts.join(" · ")})` : null;
+}
+
 export function nativeImages(value: unknown): AttachedFile[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (file): file is AttachedFile =>
-      !!file &&
-      typeof file.path === "string" &&
-      NATIVE_IMAGE_MIMES.has(file.mime) &&
-      typeof file.size === "number" &&
-      file.size > 0 &&
-      file.size <= NATIVE_IMAGE_MAX_BYTES &&
-      (typeof file.width !== "number" || file.width <= NATIVE_IMAGE_MAX_SIDE) &&
-      (typeof file.height !== "number" || file.height <= NATIVE_IMAGE_MAX_SIDE),
-  );
+  return value
+    .flatMap((file) => (file && typeof file === "object" && file.frames && typeof file.frames === "object" ? [file, { id: `${file.id}-frames`, name: `${file.name}.frames.jpg`, ...file.frames }] : [file]))
+    .filter(
+      (file): file is AttachedFile =>
+        !!file &&
+        typeof file.path === "string" &&
+        NATIVE_IMAGE_MIMES.has(file.mime) &&
+        typeof file.size === "number" &&
+        file.size > 0 &&
+        file.size <= NATIVE_IMAGE_MAX_BYTES &&
+        (typeof file.width !== "number" || file.width <= NATIVE_IMAGE_MAX_SIDE) &&
+        (typeof file.height !== "number" || file.height <= NATIVE_IMAGE_MAX_SIDE),
+    );
 }
 
 export class Files {
   readonly dir: string;
+  readonly video: VideoTools | null;
   private readonly store: Store;
   private readonly clock: () => Date;
+  private readonly log: (kind: string, detail: object) => void;
 
-  constructor(opts: { home: string; store: Store; clock: () => Date }) {
+  constructor(opts: { home: string; store: Store; clock: () => Date; video?: VideoTools | null; log?: (kind: string, detail: object) => void }) {
     this.dir = join(opts.home, "files");
     this.store = opts.store;
     this.clock = opts.clock;
+    this.video = opts.video ?? null;
+    this.log = opts.log ?? (() => {});
   }
 
   pathOf(file: { id: string; name: string }): string {
     return join(this.dir, file.id, file.name);
+  }
+
+  posterOf(file: { id: string }): string {
+    return join(this.dir, file.id, POSTER_FILE);
+  }
+
+  framesOf(file: { id: string }): string {
+    return join(this.dir, file.id, FRAMES_FILE);
+  }
+
+  soundOf(file: { id: string }): string {
+    return join(this.dir, file.id, SOUND_FILE);
+  }
+
+  attached(row: FileRow): AttachedFile {
+    const frames = row.media?.frames;
+    return {
+      ...toAttachment(row),
+      path: this.pathOf(row),
+      ...(row.media ? { sound: row.media.audio } : {}),
+      ...(frames ? { frames: { path: this.framesOf(row), mime: "image/jpeg", size: frames.size, width: frames.width, height: frames.height, count: frames.count, at: frames.at } } : {}),
+    };
   }
 
   save(agentId: string, rawName: string, rawMime: string | null, bytes: Buffer): Attachment {
@@ -350,6 +410,14 @@ export class Files {
     }
     const path = join(folder, name);
     renameSync(part, path);
+    if (isVideo(mime, name)) {
+      const started = Date.now();
+      const video = await describeVideo(path, folder, this.video);
+      if (video?.error) this.log("video-describe-failed", { id, error: video.error });
+      const row = this.store.addFile({ id, agentId, name, mime, size, width: video?.width ?? null, height: video?.height ?? null, duration: video?.duration ?? null, media: video?.media ?? null });
+      this.log("video-described", { id, ms: Date.now() - started, poster: !!video?.media?.poster, frames: video?.media?.frames?.count ?? 0, audio: !!video?.media?.audio, tools: !!this.video });
+      return toAttachment(row);
+    }
     const duration = isAudio(mime, name) ? audioDuration(path) : null;
     return toAttachment(this.store.addFile({ id, agentId, name, mime, size, width: null, height: null, duration }));
   }
@@ -377,7 +445,7 @@ export class Files {
     for (const id of ids) {
       const row = this.get(id);
       if (!row || row.agentId !== agentId) return { error: INTAKE_ERRORS.noAttachment };
-      files.push({ ...toAttachment(row), path: this.pathOf(row) });
+      files.push(this.attached(row));
     }
     return files;
   }

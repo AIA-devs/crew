@@ -1,6 +1,7 @@
+import { rmSync } from "node:fs";
 import { extname, join } from "node:path";
 import type { Chat } from "./chat.ts";
-import { type AttachedFile, type Attachment, type Files, isAudio, toAttachment } from "./files.ts";
+import { type AttachedFile, type Attachment, type Files, isAudio, isVideo, toAttachment } from "./files.ts";
 import type { FileRow, OutboxRow, Store, TranscriptInfo } from "./store.ts";
 import { TRANSCRIPT_ERRORS } from "./texts.ts";
 import type { LongTranscript, LongWord } from "./voice/longform.ts";
@@ -166,17 +167,21 @@ export class Transcripts {
   prepare(files: AttachedFile[]): { files: AttachedFile[]; pending: string[] } {
     const pending: string[] = [];
     const out = files.map((file) => {
-      if (!isAudio(file.mime, file.name)) return file;
+      if (!this.transcribable(file)) return file;
       let row = this.deps.store.file(file.id);
-      if (!row) return file;
+      if (!row || (isVideo(row.mime, row.name) && !row.media?.audio)) return file;
       if (!row.transcript) {
         const tooLong = row.duration !== null && row.duration > TRANSCRIBE_MAX_SECONDS;
         row = this.deps.store.setFileTranscript(row.id, tooLong ? { state: "skipped", error: TRANSCRIPT_ERRORS.tooLong } : { state: "pending" }) ?? row;
       }
       if (row.transcript?.state === "pending") pending.push(row.id);
-      return { ...toAttachment(row), path: file.path };
+      return { ...file, ...toAttachment(row), path: file.path };
     });
     return { files: out, pending };
+  }
+
+  private transcribable(file: { mime: string; name: string }): boolean {
+    return isAudio(file.mime, file.name) || (isVideo(file.mime, file.name) && this.deps.files.video !== null);
   }
 
   start(ids: string[]): void {
@@ -242,14 +247,26 @@ export class Transcripts {
     const timeout = AbortSignal.timeout(transcribeTimeoutMs(row.duration, this.deps.timeoutMs));
     const signal = AbortSignal.any([this.controller.signal, timeout]);
     const started = Date.now();
+    const video = isVideo(row.mime, row.name);
+    const sound = this.deps.files.soundOf(row);
     let result: LongTranscript;
     try {
-      result = await voice.transcribeFile(this.deps.files.pathOf(row), row.mime, signal);
+      if (video) {
+        try {
+          if (!this.deps.files.video) throw new Error("no ffmpeg");
+          await this.deps.files.video.extractAudio(this.deps.files.pathOf(row), sound, signal);
+        } catch (error) {
+          if (this.stopped) return;
+          return this.fail(row, timeout.aborted ? TRANSCRIPT_ERRORS.timeout : TRANSCRIPT_ERRORS.noSound, error instanceof Error ? error.message : String(error));
+        }
+      }
+      result = await voice.transcribeFile(video ? sound : this.deps.files.pathOf(row), video ? "audio/mp4" : row.mime, signal);
     } catch (error) {
       if (this.stopped) return;
       return this.fail(row, reason(error, timeout.aborted), error instanceof Error ? error.message : String(error));
     } finally {
       this.controller = null;
+      if (video) rmSync(sound, { force: true });
     }
     if (this.stopped) return;
     if (!result.text && result.words.every((word) => word.type !== "word")) return this.fail(row, TRANSCRIPT_ERRORS.silent, "no speech");

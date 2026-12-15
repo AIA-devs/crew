@@ -14,6 +14,15 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- You can attach videos up to 2 GB from Photos, Files or the share sheet; in the chat they show a picture and their length, and a tap plays them full screen. A video over 1080p or 200 MB is compressed on the phone first, and the upload goes on with the phone locked or another app open. Also on the Mac, where videos are dragged in or pasted and go as they are.
+- A video file an agent links opens in a player in the file viewer. Also on the Mac and the web page.
+
+### Server and agents
+
+- An agent gets a video you send as a file, a sheet of frames from it and a transcript of its sound (the frames and the transcript need ffmpeg on the server).
+
 ## 0.1.0 (57) - 2026-12-15
 
 ### iPhone

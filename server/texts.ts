@@ -65,6 +65,7 @@ export const INTAKE_ERRORS = {
   tooManyAttachments: "At most 10 attachments per message.",
   fileTooLarge: "The file is larger than 25 MB.",
   audioTooLarge: "The recording is larger than 500 MB.",
+  videoTooLarge: "The video is larger than 2 GB.",
   fileEmpty: "The file is empty.",
   memoryLineChanged: "This line has changed. Look again.",
   memoryCorrection: "Write the corrected line, up to 1000 characters.",
@@ -125,6 +126,7 @@ export const TRANSCRIPT_ERRORS = {
   silent: "No speech in the recording.",
   tooLong: "Longer than 4 hours: not transcribed.",
   noVoice: "Speech-to-text isn’t set up on the server.",
+  noSound: "Crew couldn’t take the sound out of this video.",
 } as const;
 
 const KNOWN: [RegExp, string][] = [

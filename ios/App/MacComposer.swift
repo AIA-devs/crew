@@ -80,22 +80,33 @@ enum MacDropKind {
             !type.conforms(to: .url)
         }
         let isFile: Bool = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        let movie: UTType? = types.first { (type: UTType) -> Bool in
+            type.conforms(to: .movie)
+        }
         if isFile {
-            if let type = types.first(where: { $0.conforms(to: .data) }) {
+            if let type = movie ?? types.first(where: { $0.conforms(to: .data) }) {
                 return .representation(type)
             }
             return .fileURL
         }
-        let media: UTType? = types.first { (type: UTType) -> Bool in
+        let media: UTType? = movie ?? types.first { (type: UTType) -> Bool in
             type.conforms(to: .image) || type.conforms(to: .audiovisualContent) || type.conforms(to: .pdf)
         }
         return media.map { .representation($0) }
     }
 
     static func provisionalName(_ provider: NSItemProvider, kind: MacDropKind) -> String {
-        let base: String = provider.suggestedName ?? "File"
-        guard (base as NSString).pathExtension.isEmpty, let ext = kind.type?.preferredFilenameExtension else { return base }
+        let base: String = provider.suggestedName ?? (kind.type?.conforms(to: .movie) == true ? "Video" : "File")
+        guard (base as NSString).pathExtension.isEmpty, let ext = fileExtension(kind.type) else { return base }
         return "\(base).\(ext)"
+    }
+
+    static func fileExtension(_ type: UTType?) -> String? {
+        guard let type else { return nil }
+        if let ext = type.preferredFilenameExtension {
+            return ext
+        }
+        return type.conforms(to: .movie) ? "mov" : nil
     }
 }
 
@@ -132,7 +143,7 @@ enum MacDropLoader {
         case .representation(let type):
             let fallback: String = MacDropKind.provisionalName(provider, kind: kind)
             _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { (url: URL?, _: Error?) in
-                let name: String = url.map(MacDropLoader.name) ?? fallback
+                let name: String = url.map { MacDropLoader.name($0, type: type) } ?? fallback
                 let staged: URL? = url.flatMap { AttachmentStaging.take($0, name: name) }
                 Task { @MainActor in
                     finish(staged: staged, name: name, type: type, id: id, uploads: uploads)
@@ -172,6 +183,12 @@ enum MacDropLoader {
         return name.isEmpty ? "File" : name
     }
 
+    static func name(_ url: URL, type: UTType) -> String {
+        let name: String = self.name(url)
+        guard (name as NSString).pathExtension.isEmpty, let ext = MacDropKind.fileExtension(type) else { return name }
+        return "\(name).\(ext)"
+    }
+
     @MainActor
     static func finish(staged: URL?, name: String, type: UTType?, id: String, uploads: AttachmentUploads) {
         guard let staged else {
@@ -183,6 +200,10 @@ enum MacDropLoader {
         if size > AttachmentLimits.maxBytes(mime: mime, name: name) {
             AttachmentStaging.remove(staged)
             uploads.prepareFailed(id, error: AttachmentLimits.tooLargeText(mime: mime, name: name))
+            return
+        }
+        if VideoFiles.isVideo(mime: mime, name: name) {
+            VideoIntake.attach(id: id, staged: staged, name: name, mime: mime, uploads: uploads)
             return
         }
         if AttachmentLimits.uploadsFromDisk(mime: mime, name: name, size: size) {

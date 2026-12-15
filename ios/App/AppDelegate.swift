@@ -15,9 +15,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         #if !targetEnvironment(macCatalyst)
         cards.install()
         callKit.install()
+        BackgroundFileUploader.shared.start()
         #endif
         return true
     }
+
+    #if !targetEnvironment(macCatalyst)
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        BackgroundFileUploader.shared.handleEvents(identifier: identifier, completion: completionHandler)
+    }
+    #endif
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         push.registered(deviceToken: deviceToken)

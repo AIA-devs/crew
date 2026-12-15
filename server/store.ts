@@ -151,6 +151,7 @@ export type LiveCardRow = { env: DeviceEnv; channelId: string | null; startedAt:
 
 export type TranscriptState = "pending" | "done" | "failed" | "skipped";
 export type TranscriptInfo = { state: TranscriptState; id?: string; name?: string; words?: number; language?: string; speakers?: number; duration?: number; error?: string };
+export type FileMedia = { audio: boolean; poster?: boolean; frames?: { count: number; width: number; height: number; size: number; at: number[] } };
 export type FileRow = {
   id: string;
   agentId: string;
@@ -161,6 +162,7 @@ export type FileRow = {
   height: number | null;
   duration: number | null;
   transcript: TranscriptInfo | null;
+  media: FileMedia | null;
   messageId: number | null;
   createdAt: string;
 };
@@ -251,6 +253,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
   ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
   ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
+  ["files", "media_json", "ALTER TABLE files ADD COLUMN media_json TEXT"],
   ["agent_threads", "rules", "ALTER TABLE agent_threads ADD COLUMN rules TEXT"],
 ];
 
@@ -903,10 +906,10 @@ export class Store {
       .run(key, JSON.stringify(value ?? null), this.now());
   }
 
-  addFile(row: Omit<FileRow, "messageId" | "createdAt" | "duration" | "transcript"> & { duration?: number | null; messageId?: number | null }): FileRow {
+  addFile(row: Omit<FileRow, "messageId" | "createdAt" | "duration" | "transcript" | "media"> & { duration?: number | null; media?: FileMedia | null; messageId?: number | null }): FileRow {
     this.db
-      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, duration, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, row.duration ?? null, row.messageId ?? null, this.now());
+      .prepare("INSERT INTO files(id, agent_id, name, mime, size, width, height, duration, media_json, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.agentId, row.name, row.mime, row.size, row.width, row.height, row.duration ?? null, row.media ? JSON.stringify(row.media) : null, row.messageId ?? null, this.now());
     return this.file(row.id)!;
   }
 
@@ -934,6 +937,7 @@ export class Store {
       height: row.height == null ? null : Number(row.height),
       duration: row.duration == null ? null : Number(row.duration),
       transcript: row.transcript_json == null ? null : ((parse(row.transcript_json) as TranscriptInfo | null) ?? null),
+      media: row.media_json == null ? null : ((parse(row.media_json) as FileMedia | null) ?? null),
       messageId: row.message_id == null ? null : Number(row.message_id),
       createdAt: String(row.created_at),
     };
