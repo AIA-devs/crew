@@ -135,20 +135,16 @@ final class VideoTests: CrewUITestCase {
     }
 
     private func closePlayer() {
-        for _ in 0..<3 {
-            for name in ["Close", "Done", "Dismiss"] {
-                let button: XCUIElement = app.buttons[name]
-                if button.exists && button.isHittable {
-                    button.tap()
-                    sleep(1)
-                    return
-                }
+        let chat: XCUIElement = app.buttons["Attach"]
+        for _ in 0..<6 {
+            let close: XCUIElement = app.buttons["Close"].firstMatch
+            if close.exists, let frame = try? close.snapshot().frame, !frame.isEmpty {
+                tap(at: CGPoint(x: frame.midX, y: frame.midY))
+                if chat.waitForExistence(timeout: 3) { return }
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            sleep(1)
         }
-        app.swipeDown(velocity: .fast)
-        sleep(1)
     }
 
     private func openLink(_ path: String) {
