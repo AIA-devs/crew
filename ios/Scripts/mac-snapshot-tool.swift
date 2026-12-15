@@ -649,7 +649,7 @@ case "copygif":
     print(board.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier)) ? "copied a gif, \(data.count) bytes" : "copy failed")
 
 case "color":
-    guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the middle of those pixels in screen points when the region it was captured from is given") }
+    guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the median point of those pixels in screen points when the region it was captured from is given") }
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
     let width = picture.width
     let height = picture.height
@@ -665,10 +665,8 @@ case "color":
     }
     var red = 0
     var blue = 0
-    var minX = width
-    var minY = height
-    var maxX = -1
-    var maxY = -1
+    var columns = [Int](repeating: 0, count: width)
+    var rows = [Int](repeating: 0, count: height)
     for y in 0..<height {
         for x in 0..<width {
             let at = (y * width + x) * 4
@@ -676,20 +674,26 @@ case "color":
             let isBlue = !isRed && near(at, 62, 99, 221)
             guard isRed || isBlue else { continue }
             if isRed { red += 1 } else { blue += 1 }
-            minX = min(minX, x)
-            minY = min(minY, y)
-            maxX = max(maxX, x)
-            maxY = max(maxY, y)
+            columns[x] += 1
+            rows[y] += 1
         }
+    }
+    func median(_ counts: [Int]) -> Int {
+        var left = (red + blue) / 2
+        for (index, count) in counts.enumerated() {
+            left -= count
+            if left < 0 { return index }
+        }
+        return counts.count - 1
     }
     let total = Double(width * height)
     let redShare = Double(red) / total
     let blueShare = Double(blue) / total
     let name = redShare >= 0.05 && redShare > blueShare * 4 ? "red" : (blueShare >= 0.05 && blueShare > redShare * 4 ? "blue" : "other")
     var line = String(format: "%@ red %.3f blue %.3f", name, redShare, blueShare)
-    if arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), rw > 0, maxX >= 0 {
+    if arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), rw > 0, red + blue > 0 {
         let scale = Double(width) / rw
-        line += " at \(Int((rx + Double(minX + maxX) / 2 / scale).rounded())) \(Int((ry + Double(minY + maxY) / 2 / scale).rounded()))"
+        line += " at \(Int((rx + Double(median(columns)) / scale).rounded())) \(Int((ry + Double(median(rows)) / scale).rounded()))"
     }
     print(line)
 
