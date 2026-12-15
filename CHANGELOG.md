@@ -16,7 +16,12 @@ How to keep it:
 
 ### iPhone
 
+- The Flock is now a board like Miro's: the birds in the middle and everything they started as circles growing outward from them, with arrows for who messages whom, two when they write both ways; drag to look around, pinch to zoom, tap a circle to open its thread in T3. New sub-agents appear without moving the rest. Also on the Mac.
 - Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
+
+### Mac
+
+- The Flock board moves with a drag or a two-finger scroll and zooms with a pinch or ⌘-scroll; right-click a circle for its details.
 
 ## 0.1.0 (54) - 2026-12-14
 

@@ -27,7 +27,7 @@ final class FlockTests: CrewUITestCase {
         let rightward: Bool = before.midX < app.windows.firstMatch.frame.width / 2
         let from: CGVector = CGVector(dx: rightward ? 0.3 : 0.7, dy: 0.62)
         let to: CGVector = CGVector(dx: rightward ? 0.55 : 0.45, dy: 0.55)
-        app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
+        app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: .slow, thenHoldForDuration: 0.4)
         sleep(2)
         XCTAssertTrue(mover.exists, "the node left the screen after a short drag")
         let shift: CGFloat = mover.frame.midX - before.midX
