@@ -328,7 +328,12 @@ struct ChatView: View {
                             atBottom = false
                         }
                 }
-                .modifier(WatchesTail(latch: latch))
+                .onAppear {
+                    latch.tails += 1
+                }
+                .onDisappear {
+                    latch.tails -= 1
+                }
                 .id(ChatView.bottomId)
             }
             .padding(.top, 4)
@@ -483,16 +488,17 @@ struct ChatView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation, above: String?) {
+        let far: Bool = latch.tails < 1
         withAnimation(animation) {
             proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
         }
-        settleAtBottom(proxy, above: above, after: 0.45, tries: 5)
+        settleAtBottom(proxy, above: far ? above : nil, after: 0.45, tries: 5)
     }
 
     private func settleAtBottom(_ proxy: ScrollViewProxy, above: String?, after delay: Double, tries: Int) {
         guard tries > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            if atBottom && !latch.tailShown, let above {
+            if atBottom && latch.tails < 1, let above {
                 proxy.scrollTo(above, anchor: .bottom)
             } else if !atBottom || latch.gap > TracksBottom.exact {
                 proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
@@ -603,26 +609,8 @@ struct TracksBottom: ViewModifier {
 
 final class BottomLatch {
     var bottom: Bool = true
-    var tailShown: Bool = true
+    var tails: Int = 0
     var gap: CGFloat = 0
-}
-
-struct WatchesTail: ViewModifier {
-    let latch: BottomLatch
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .onScrollVisibilityChange(threshold: 0.01) { (shown: Bool) in
-                    latch.tailShown = shown
-                }
-                .onDisappear {
-                    latch.tailShown = false
-                }
-        } else {
-            content
-        }
-    }
 }
 
 struct ChatTopBar: View {
