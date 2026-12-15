@@ -654,6 +654,7 @@ secret_failed=""
 picture_failed=""
 hit_failed=""
 gif_failed=""
+drafts_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -684,6 +685,9 @@ verdict() {
       ;;
     picture-*)
       [[ "$2" == FAIL* ]] && picture_failed+=" $1"
+      ;;
+    draft-*)
+      [[ "$2" == FAIL* ]] && drafts_failed+=" $1"
       ;;
     hit-*)
       [[ "$2" == FAIL* ]] && hit_failed+=" $1"
@@ -2352,6 +2356,104 @@ composer_scroll() {
   quit_app
 }
 
+draft_length() {
+  [[ "$look_caret" =~ length\ ([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || echo "?"
+}
+
+draft_read() {
+  local name="$1"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.8
+  composer_look "$name"
+}
+
+draft_texts() { db "SELECT count(*) FROM messages WHERE role = 'andrei' AND json_extract(body_json, '\$.text') = ?" "$1"; }
+
+draft_kill() {
+  note "kill -9: $(app_pid)"
+  pkill -9 -x "$process" || true
+  wait_gone 40 || note "the app is still running after kill -9"
+  sleep 1
+}
+
+drafts() {
+  local mode="$1" tag="$2" w="$3" h="$4" offline="${5:-}" agent="${agents[4]:-${agents[0]:-}}" other="${agents[1]:-}" typed len port server_pid queued before after
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" -crewDraftsReset YES || return 1
+  open_chat "$agent" chat 3
+  typed="DRAFTKEPT typed before the kill $mode"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.5
+  run_tool type "$typed" > /dev/null
+  sleep 1
+  composer_look "$tag-draft-typed-$mode"
+  if [ -n "$other" ]; then
+    open_chat "$other" chat 2
+    open_chat "$agent" chat 2
+    draft_read "$tag-draft-switched-$mode"
+    len="$(draft_length)"
+    if [[ "$look_ocr" == *DRAFTKEPT* ]] || [ "$len" = "${#typed}" ]; then verdict "draft-kept-switching-chats-$mode" "pass (ocr: $look_ocr; length $len of ${#typed})"; else verdict "draft-kept-switching-chats-$mode" "FAIL (ocr: $look_ocr; $look_caret)"; fi
+  fi
+  sleep 1.5
+  draft_kill
+  start "$mode-$tag-killed" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  draft_read "$tag-draft-after-kill-$mode"
+  shot "$tag-draft-after-kill-$mode"
+  len="$(draft_length)"
+  if [[ "$look_ocr" == *DRAFTKEPT* ]] || [ "$len" = "${#typed}" ]; then verdict "draft-kept-after-kill-$mode" "pass (ocr: $look_ocr; length $len of ${#typed})"; else verdict "draft-kept-after-kill-$mode" "FAIL (ocr: $look_ocr; length $len of ${#typed}; $look_caret)"; fi
+  composer_clear
+  sleep 1.5
+  draft_kill
+  start "$mode-$tag-cleared" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  draft_read "$tag-draft-cleared-$mode"
+  len="$(draft_length)"
+  if [[ "$look_ocr" != *DRAFTKEPT* ]] && [ "$len" = 0 ]; then verdict "draft-cleared-after-kill-$mode" "pass (ocr: $look_ocr; length $len)"; else verdict "draft-cleared-after-kill-$mode" "FAIL (the cleared draft came back: ocr $look_ocr; length $len)"; fi
+  if [ -z "$offline" ]; then
+    quit_app
+    return 0
+  fi
+  port="$(echo "$socket" | sed -E 's#^wss?://[^/:]+:([0-9]+).*#\1#')"
+  server_pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -z "$server_pid" ]; then
+    verdict "draft-unsent-message-sent-after-kill-$mode" "FAIL (not checkable: no server listening on $port)"
+    quit_app
+    return 0
+  fi
+  queued="Queued while the server was stopped $mode"
+  note "server $server_pid stopped: $(kill -STOP "$server_pid" 2>&1)"
+  sleep 75
+  shot "$tag-draft-server-stopped-$mode"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  run_tool type "$queued" > /dev/null
+  sleep 0.5
+  run_tool key return > /dev/null
+  sleep 2
+  shot "$tag-draft-queued-$mode"
+  draft_kill
+  note "server $server_pid continued: $(kill -CONT "$server_pid" 2>&1)"
+  sleep 4
+  before="$(draft_texts "$queued")"
+  start "$mode-$tag-resent" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  for _ in $(seq 1 20); do
+    after="$(draft_texts "$queued")"
+    [ "$after" = 0 ] || break
+    sleep 0.5
+  done
+  sleep 5
+  after="$(draft_texts "$queued")"
+  shot "$tag-draft-resent-$mode"
+  if [ "$before" = 0 ] && [ "$after" = 1 ]; then
+    verdict "draft-unsent-message-sent-after-kill-$mode" "pass (on the server before the relaunch: $before, after: $after)"
+  else
+    verdict "draft-unsent-message-sent-after-kill-$mode" "FAIL (on the server before the relaunch: $before, after: $after; 0 then 1 expected)"
+  fi
+  quit_app
+}
+
 page_default() {
   local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
   [ -n "$first" ] && [ -n "$second" ] || return 0
@@ -3017,6 +3119,7 @@ else
   note "not sandboxed: defaults in ~/Library/Preferences"
 fi
 defaults write "$prefs" crew.serverURL -string "$socket"
+defaults write "$prefs" crewDraftsReset -bool true
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
 if want screen; then
@@ -3073,6 +3176,10 @@ if want composer; then
 fi
 if want page; then
   page_default light 46-default "$width" "$height"
+fi
+if want drafts; then
+  drafts light 52-default "$width" "$height"
+  drafts dark 53-wide 1470 920 offline
 fi
 if want switches; then
   switches light 37-default "$width" "$height"
@@ -3160,12 +3267,15 @@ fi
 if [ -n "$picture_failed" ]; then
   note "picture pane checks failed:$picture_failed"
 fi
+if [ -n "$drafts_failed" ]; then
+  note "draft checks failed:$drafts_failed"
+fi
 if [ -n "$gif_failed" ]; then
   note "gif checks failed:$gif_failed"
 fi
 if [ -n "$hit_failed" ]; then
   note "hit test checks failed:$hit_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ]; then
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ]; then
   exit 1
 fi

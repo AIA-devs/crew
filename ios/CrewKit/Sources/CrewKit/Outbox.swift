@@ -89,8 +89,7 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], now: Date) -> OutboxItem {
-        let clientId = ClientID.make()
+    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], clientId: String = ClientID.make(), now: Date) -> OutboxItem {
         let target: Int? = replyTo?.id ?? replyToId
         return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId, replyTo: target, attachments: attachments.map(\.id)), replyTo: replyTo, attachments: attachments, clientId: clientId, now: now)
     }
@@ -194,6 +193,18 @@ public struct Outbox: Hashable, Sendable {
 
     public mutating func remove(clientId: String) {
         items.removeAll { $0.clientId == clientId }
+    }
+
+    public mutating func restore(_ pending: [PendingSend]) {
+        for send in pending where item(send.clientId) == nil {
+            add(kind: .text, agentId: send.agentId, text: send.text, questionId: nil, frame: .send(agentId: send.agentId, text: send.text, clientId: send.clientId, replyTo: send.replyToId, attachments: send.attachments.map(\.id)), replyTo: send.reply, attachments: send.attachments, clientId: send.clientId, now: send.createdAt)
+            items[items.count - 1].failed = send.failed
+            items[items.count - 1].error = send.error
+        }
+    }
+
+    public mutating func dropPendingTexts() {
+        items.removeAll { $0.kind == .text && $0.ackedAt == nil }
     }
 
     public mutating func dropFailedAnswers(questionId: String) {
