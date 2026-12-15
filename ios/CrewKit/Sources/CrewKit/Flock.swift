@@ -331,7 +331,7 @@ public enum FlockTone: String, Hashable, Sendable {
 public enum FlockText {
     public static let title: String = "Flock"
     public static func hint(desk: Bool) -> String {
-        desk ? "Click anything to open its thread in T3. Right-click for details." : "Tap anything to open its thread in T3. Touch and hold for details."
+        desk ? "Click a circle to open its thread in T3, right-click it for details. Drag or scroll to move around; pinch or hold ⌘ and scroll to zoom." : "Tap a circle to open its thread in T3, touch and hold it for details. Drag to move around, pinch to zoom, double-tap to zoom in."
     }
 
     public static let loading: String = "Looking for the birds…"
@@ -422,6 +422,44 @@ public enum FlockText {
         if node.more > 0 { parts.append(more(node.more)) }
         return parts.joined(separator: ". ")
     }
+
+    public static func wrap(_ text: String, width: Int, lines: Int) -> [String] {
+        guard width > 1, lines > 0 else { return [] }
+        var words: [Substring] = text.split(whereSeparator: { $0 == " " || $0.isNewline })
+        var out: [String] = []
+        var current: String = ""
+        var cut: Bool = false
+        while !words.isEmpty {
+            let word = words.removeFirst()
+            let joined = current.isEmpty ? String(word) : current + " " + word
+            if joined.count <= width {
+                current = joined
+                continue
+            }
+            if current.isEmpty {
+                current = String(word.prefix(width))
+                words.insert(word.dropFirst(width), at: 0)
+            } else {
+                words.insert(word, at: 0)
+            }
+            out.append(current)
+            current = ""
+            if out.count == lines {
+                cut = !words.isEmpty
+                break
+            }
+        }
+        if !current.isEmpty { out.append(current) }
+        if cut, let last = out.last {
+            var room: Substring = Substring(last)
+            if room.count >= width {
+                room = room.prefix(width - 1)
+                if let space = room.lastIndex(of: " ") { room = room[..<space] }
+            }
+            out[out.count - 1] = room.trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return out
+    }
 }
 
 public enum FlockTint {
@@ -445,6 +483,35 @@ public struct FlockPoint: Hashable, Sendable {
         self.x = x
         self.y = y
     }
+
+    public static let zero: FlockPoint = FlockPoint(x: 0, y: 0)
+
+    public static func polar(_ radius: Double, _ angle: Double) -> FlockPoint {
+        FlockPoint(x: radius * cos(angle), y: radius * sin(angle))
+    }
+
+    public static func + (a: FlockPoint, b: FlockPoint) -> FlockPoint { FlockPoint(x: a.x + b.x, y: a.y + b.y) }
+    public static func - (a: FlockPoint, b: FlockPoint) -> FlockPoint { FlockPoint(x: a.x - b.x, y: a.y - b.y) }
+    public static func * (a: FlockPoint, k: Double) -> FlockPoint { FlockPoint(x: a.x * k, y: a.y * k) }
+
+    public var length: Double { hypot(x, y) }
+
+    public var unit: FlockPoint {
+        let length = self.length
+        return length > 0 ? FlockPoint(x: x / length, y: y / length) : .zero
+    }
+
+    public func distance(to other: FlockPoint) -> Double { (self - other).length }
+}
+
+public struct FlockSize: Hashable, Sendable {
+    public var width: Double
+    public var height: Double
+
+    public init(width: Double, height: Double) {
+        self.width = width
+        self.height = height
+    }
 }
 
 public struct FlockRect: Hashable, Sendable {
@@ -460,179 +527,301 @@ public struct FlockRect: Hashable, Sendable {
         self.height = height
     }
 
+    public init(center: FlockPoint, radius: Double) {
+        self.init(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+    }
+
     public var maxX: Double { x + width }
     public var maxY: Double { y + height }
     public var midX: Double { x + width / 2 }
     public var midY: Double { y + height / 2 }
+    public var center: FlockPoint { FlockPoint(x: midX, y: midY) }
+
+    public func union(_ other: FlockRect) -> FlockRect {
+        let left = min(x, other.x)
+        let top = min(y, other.y)
+        return FlockRect(x: left, y: top, width: max(maxX, other.maxX) - left, height: max(maxY, other.maxY) - top)
+    }
+
+    public func insetBy(_ d: Double) -> FlockRect {
+        FlockRect(x: x + d, y: y + d, width: max(0, width - 2 * d), height: max(0, height - 2 * d))
+    }
+
+    public func intersects(_ other: FlockRect) -> Bool {
+        x < other.maxX && other.x < maxX && y < other.maxY && other.y < maxY
+    }
+
+    public func contains(_ p: FlockPoint) -> Bool {
+        p.x >= x && p.x <= maxX && p.y >= y && p.y <= maxY
+    }
 }
 
-public struct FlockMetrics: Hashable, Sendable {
-    public var outer: Double = 16
-    public var gap: Double = 18
-    public var cardMinWidth: Double = 340
-    public var maxColumns: Int = 3
-    public var padding: Double = 14
-    public var avatar: Double = 46
-    public var birdRow: Double = 62
-    public var row: Double = 52
-    public var icon: Double = 30
-    public var firstIndent: Double = 34
-    public var indent: Double = 28
-    public var moreRow: Double = 26
-    public var emptyRow: Double = 30
-    public var lane: Double = 5
-    public var lanes: Int = 3
-
-    public var laneRoom: Double { 4 + Double(max(0, lanes - 1)) * lane + 12 }
+public struct FlockGeometry: Hashable, Sendable {
+    public var birdRadius: Double = 34
+    public var nodeRadius: Double = 22
+    public var smallRadius: Double = 15
+    public var spacing: Double = 140
+    public var step: Double = 165
+    public var birdGap: Double = 190
+    public var firstRing: Double = 150
+    public var labelWidth: Double = 136
+    public var labelGap: Double = 6
+    public var titleChars: Int = 19
+    public var birdLabel: Double = 38
+    public var chipRadius: Double = 10
+    public var nodeLabel: Double = 46
 
     public init() {}
 
-    public static let phone: FlockMetrics = FlockMetrics()
+    public static let standard: FlockGeometry = FlockGeometry()
 
-    public static var desk: FlockMetrics {
-        var metrics = FlockMetrics()
-        metrics.outer = 24
-        metrics.gap = 24
-        metrics.cardMinWidth = 380
-        return metrics
+    public func radius(_ node: FlockNode) -> Double {
+        switch node.kind {
+        case .bird: return birdRadius
+        case .task: return smallRadius
+        default: return nodeRadius
+        }
     }
 }
 
-public struct FlockPlacement: Hashable, Sendable, Identifiable {
+public struct FlockSpot: Hashable, Sendable, Identifiable {
     public var node: FlockNode
     public var depth: Int
-    public var frame: FlockRect
-    public var icon: FlockPoint
-    public var column: Int
+    public var center: FlockPoint
+    public var radius: Double
     public var style: FlockBranchStyle
+    public var labelAbove: Bool
 
     public var id: String { node.id }
+
+    public var circle: FlockRect { FlockRect(center: center, radius: radius) }
+
+    public func label(_ geometry: FlockGeometry) -> FlockRect {
+        let height = node.isBird ? geometry.birdLabel : geometry.nodeLabel
+        let y = labelAbove ? center.y - radius - geometry.labelGap - height : center.y + radius + geometry.labelGap
+        return FlockRect(x: center.x - geometry.labelWidth / 2, y: y, width: geometry.labelWidth, height: height)
+    }
 }
 
-public struct FlockCard: Hashable, Sendable, Identifiable {
-    public var bird: FlockPlacement
-    public var frame: FlockRect
-    public var empty: FlockRect?
-
-    public var id: String { bird.node.id }
-}
-
-public struct FlockBranch: Hashable, Sendable, Identifiable {
-    public var childId: String
-    public var trunkX: Double
-    public var trunkTop: Double
-    public var bend: Double
-    public var end: FlockPoint
-    public var trunk: FlockBranchStyle
-    public var twig: FlockBranchStyle
-    public var dotted: Bool
-
-    public var id: String { childId }
-}
-
-public struct FlockMore: Hashable, Sendable, Identifiable {
+public struct FlockChip: Hashable, Sendable, Identifiable {
     public var parentId: String
     public var count: Int
-    public var frame: FlockRect
+    public var center: FlockPoint
+    public var radius: Double
 
-    public var id: String { parentId }
+    public var id: String { FlockChip.id(parentId) }
+
+    public static func id(_ parentId: String) -> String { "more:\(parentId)" }
 }
 
-public struct FlockRoute: Hashable, Sendable, Identifiable {
-    public enum Shape: Hashable, Sendable {
-        case bracket([FlockPoint])
+public struct FlockCurve: Hashable, Sendable {
+    public var start: FlockPoint
+    public var control1: FlockPoint
+    public var control2: FlockPoint
+    public var end: FlockPoint
+
+    public init(start: FlockPoint, control1: FlockPoint, control2: FlockPoint, end: FlockPoint) {
+        self.start = start
+        self.control1 = control1
+        self.control2 = control2
+        self.end = end
     }
-
-    public var id: String
-    public var a: String
-    public var b: String
-    public var kind: String
-    public var count: Int
-    public var lastAt: String
-    public var forward: Bool
-    public var backward: Bool
-    public var fresh: Bool
-    public var shape: Shape
-
-    public var start: FlockPoint { point(at: 0) }
-    public var end: FlockPoint { point(at: 1) }
-    public var middle: FlockPoint { point(at: 0.5) }
-    public var link: FlockLink { FlockLink(from: a, to: b, kind: kind, count: count, lastAt: lastAt) }
 
     public func point(at t: Double) -> FlockPoint {
         let t = min(1, max(0, t))
-        switch shape {
-        case .bracket(let points):
-            guard let first = points.first else { return FlockPoint(x: 0, y: 0) }
-            var lengths: [Double] = []
-            for i in 1..<max(1, points.count) where points.count > 1 {
-                lengths.append(hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y))
-            }
-            let total = lengths.reduce(0, +)
-            guard total > 0 else { return first }
-            var left = t * total
-            for (i, length) in lengths.enumerated() {
-                if left <= length || i == lengths.count - 1 {
-                    let f = length > 0 ? min(1, left / length) : 0
-                    let a = points[i]
-                    let b = points[i + 1]
-                    return FlockPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
-                }
-                left -= length
-            }
-            return points[points.count - 1]
-        }
+        let u = 1 - t
+        let a = u * u * u
+        let b = 3 * u * u * t
+        let c = 3 * u * t * t
+        let d = t * t * t
+        return FlockPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x, y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+    }
+
+    public func direction(at t: Double) -> FlockPoint {
+        let t = min(1, max(0, t))
+        let u = 1 - t
+        let first = (control1 - start) * (3 * u * u)
+        let second = (control2 - control1) * (6 * u * t)
+        let third = (end - control2) * (3 * t * t)
+        let tangent = (first + second + third).unit
+        return tangent == .zero ? (end - start).unit : tangent
+    }
+
+    public var bounds: FlockRect {
+        let xs = [start.x, control1.x, control2.x, end.x]
+        let ys = [start.y, control1.y, control2.y, end.y]
+        let left = xs.min() ?? 0
+        let top = ys.min() ?? 0
+        return FlockRect(x: left, y: top, width: (xs.max() ?? 0) - left, height: (ys.max() ?? 0) - top)
+    }
+}
+
+public struct FlockEdge: Hashable, Sendable, Identifiable {
+    public var from: String
+    public var to: String
+    public var curve: FlockCurve
+    public var style: FlockBranchStyle
+    public var dotted: Bool
+
+    public var id: String { to }
+}
+
+public struct FlockArrow: Hashable, Sendable, Identifiable {
+    public var from: String
+    public var to: String
+    public var kind: String
+    public var count: Int
+    public var lastAt: String
+    public var curve: FlockCurve
+
+    public var id: String { "\(from)>\(to)" }
+    public var link: FlockLink { FlockLink(from: from, to: to, kind: kind, count: count, lastAt: lastAt) }
+    public var badge: FlockPoint { curve.point(at: 0.5) }
+}
+
+public struct FlockCamera: Hashable, Sendable {
+    public var center: FlockPoint
+    public var zoom: Double
+
+    public static let zooms: ClosedRange<Double> = 0.12...3
+    public static let titles: Double = 0.45
+    public static let states: Double = 0.6
+    public static let details: Double = 1.3
+
+    public init(center: FlockPoint = .zero, zoom: Double = 1) {
+        self.center = center
+        self.zoom = FlockCamera.clamp(zoom)
+    }
+
+    public static func clamp(_ zoom: Double) -> Double {
+        guard zoom.isFinite else { return 1 }
+        return min(zooms.upperBound, max(zooms.lowerBound, zoom))
+    }
+
+    public var showsTitles: Bool { zoom >= FlockCamera.titles }
+    public var showsStates: Bool { zoom >= FlockCamera.states }
+    public var showsDetails: Bool { zoom >= FlockCamera.details }
+
+    public var textScale: Double { zoom >= 1 ? zoom : pow(zoom, 0.6) }
+
+    public func titleChars(_ widest: Int) -> Int {
+        max(min(12, widest), min(widest, Int((Double(widest) * pow(min(1, zoom), 0.4)).rounded(.down))))
+    }
+
+    public func screen(_ p: FlockPoint, in size: FlockSize) -> FlockPoint {
+        FlockPoint(x: (p.x - center.x) * zoom + size.width / 2, y: (p.y - center.y) * zoom + size.height / 2)
+    }
+
+    public func world(_ p: FlockPoint, in size: FlockSize) -> FlockPoint {
+        FlockPoint(x: (p.x - size.width / 2) / zoom + center.x, y: (p.y - size.height / 2) / zoom + center.y)
+    }
+
+    public func visible(in size: FlockSize) -> FlockRect {
+        let corner = world(.zero, in: size)
+        return FlockRect(x: corner.x, y: corner.y, width: size.width / zoom, height: size.height / zoom)
+    }
+
+    public func panned(x: Double, y: Double) -> FlockCamera {
+        FlockCamera(center: FlockPoint(x: center.x - x / zoom, y: center.y - y / zoom), zoom: zoom)
+    }
+
+    public func zoomed(by factor: Double, at anchor: FlockPoint, in size: FlockSize) -> FlockCamera {
+        let target = FlockCamera.clamp(zoom * (factor.isFinite && factor > 0 ? factor : 1))
+        let fixed = world(anchor, in: size)
+        return FlockCamera(center: FlockPoint(x: fixed.x - (anchor.x - size.width / 2) / target, y: fixed.y - (anchor.y - size.height / 2) / target), zoom: target)
+    }
+
+    public static func fit(_ rect: FlockRect, in size: FlockSize, margin: Double = 24, zooms: ClosedRange<Double> = 0.12...1) -> FlockCamera {
+        let width = max(1, size.width - 2 * margin)
+        let height = max(1, size.height - 2 * margin)
+        let zoom = min(width / max(1, rect.width), height / max(1, rect.height))
+        return FlockCamera(center: rect.center, zoom: min(zooms.upperBound, max(zooms.lowerBound, zoom)))
     }
 }
 
 public struct FlockLayout: Hashable, Sendable {
-    public var size: FlockRect
-    public var columns: Int
-    public var cards: [FlockCard]
-    public var nodes: [FlockPlacement]
-    public var branches: [FlockBranch]
-    public var more: [FlockMore]
-    public var routes: [FlockRoute]
+    public var spots: [FlockSpot]
+    public var chips: [FlockChip]
+    public var edges: [FlockEdge]
+    public var arrows: [FlockArrow]
+    public var bounds: FlockRect
+    public var birds: FlockRect
     public var counts: FlockCounts
+    public var geometry: FlockGeometry
+    private var index: [String: Int]
 
-    public var animated: Bool {
-        branches.contains { $0.twig.flows || $0.trunk.flows } || routes.contains { $0.fresh } || nodes.contains { $0.node.status == .running || $0.node.status == .waiting }
+    public func spot(_ id: String) -> FlockSpot? {
+        index[id].map { spots[$0] }
     }
 
-    public func placement(_ id: String) -> FlockPlacement? {
-        nodes.first { $0.node.id == id }
+    public var positions: [String: FlockPoint] {
+        var out: [String: FlockPoint] = [:]
+        for spot in spots { out[spot.id] = spot.center }
+        return out
     }
 
-    public static func columns(width: Double, metrics: FlockMetrics) -> Int {
-        let available = width - 2 * metrics.outer
-        let fit = Int(((available + metrics.gap) / (metrics.cardMinWidth + metrics.gap)).rounded(.down))
-        return min(max(1, fit), max(1, metrics.maxColumns))
+    public func neighbours(of id: String) -> Set<String> {
+        guard index[id] != nil else { return [] }
+        var out: Set<String> = [id]
+        for edge in edges where edge.from == id || edge.to == id {
+            out.insert(edge.from)
+            out.insert(edge.to)
+        }
+        for arrow in arrows where arrow.from == id || arrow.to == id {
+            out.insert(arrow.from)
+            out.insert(arrow.to)
+        }
+        return out
     }
 
-    public static func make(tree: FlockTree, order: [String] = [], width: Double, metrics: FlockMetrics = .phone, now: Date = Date()) -> FlockLayout {
+    public func animated(now: Date) -> Bool {
+        spots.contains { $0.node.status == .running || $0.node.status == .waiting || $0.node.status == .queued }
+            || edges.contains { $0.style.flows || $0.style == .waiting }
+            || arrows.contains { FlockText.isFresh($0.link, now: now) }
+    }
+
+    public static func make(tree: FlockTree, order: [String] = [], geometry: FlockGeometry = .standard, keeping previous: FlockLayout? = nil) -> FlockLayout {
         let forest = FlockForest(tree)
         let birds = ordered(forest.birds, by: order)
-        let columns = min(columns(width: width, metrics: metrics), max(1, birds.count))
-        let trailing = tree.links.isEmpty ? 0 : max(0, metrics.laneRoom - metrics.outer)
-        let available = max(120, width - 2 * metrics.outer - trailing)
-        let cardWidth = (available - Double(columns - 1) * metrics.gap) / Double(columns)
-        var heights = Array(repeating: 0.0, count: columns)
-        var cards: [FlockCard] = []
-        var nodes: [FlockPlacement] = []
-        var branches: [FlockBranch] = []
-        var more: [FlockMore] = []
-        for (index, bird) in birds.enumerated() {
-            let column = index % columns
-            let x = metrics.outer + Double(column) * (cardWidth + metrics.gap)
-            let top = heights[column]
-            var card = place(bird: bird, forest: forest, x: x, top: top, width: cardWidth, column: column, metrics: metrics, nodes: &nodes, branches: &branches, more: &more)
-            card.frame.height = max(card.frame.height, metrics.padding * 2 + metrics.birdRow)
-            cards.append(card)
-            heights[column] = card.frame.maxY + metrics.gap
+        var plan = Plan(forest: forest, geometry: geometry)
+        plan.lay(birds)
+        let centers = plan.merge(previous?.positions ?? [:])
+        var spots: [FlockSpot] = []
+        var chips: [FlockChip] = []
+        var index: [String: Int] = [:]
+        for id in plan.order {
+            guard let center = centers[id], let node = forest.node(id) else { continue }
+            let style = FlockBranchStyle.strongest(FlockBranchStyle.of(node), forest.strongest(under: id))
+            let radius = geometry.radius(node)
+            index[id] = spots.count
+            spots.append(FlockSpot(node: node, depth: plan.depth[id] ?? 0, center: center, radius: radius, style: style, labelAbove: plan.labelAbove(id, at: center)))
+            if node.more > 0 {
+                chips.append(FlockChip(parentId: id, count: node.more, center: center + FlockPoint.polar(radius, -Double.pi / 4), radius: geometry.chipRadius))
+            }
         }
-        let routes = route(tree.links, nodes: nodes, cards: cards, metrics: metrics, now: now)
-        let height = max(0, (heights.max() ?? 0) - metrics.gap) + metrics.outer
-        return FlockLayout(size: FlockRect(x: 0, y: 0, width: width, height: height), columns: columns, cards: cards, nodes: nodes, branches: branches, more: more, routes: routes, counts: forest.counts)
+        var edges: [FlockEdge] = []
+        for spot in spots where !spot.node.isBird {
+            guard let parentId = plan.parent[spot.id], let parent = index[parentId].map({ spots[$0] }) else { continue }
+            edges.append(FlockEdge(from: parentId, to: spot.id, curve: branch(from: parent.center, parent.radius, to: spot.center, spot.radius), style: spot.style, dotted: spot.node.background || spot.node.kind == .outside))
+        }
+        let arrows = arrows(tree.links, spots: spots, index: index, parent: plan.parent)
+        var bounds: FlockRect?
+        var ring: FlockRect?
+        for spot in spots {
+            let box = spot.circle.union(spot.label(geometry))
+            bounds = bounds.map { $0.union(box) } ?? box
+            if spot.node.isBird { ring = ring.map { $0.union(box) } ?? box }
+        }
+        for chip in chips {
+            let box = FlockRect(center: chip.center, radius: chip.radius)
+            bounds = bounds.map { $0.union(box) } ?? box
+        }
+        for arrow in arrows {
+            let box = FlockRect(center: arrow.badge, radius: 14)
+            bounds = bounds.map { $0.union(box) } ?? box
+        }
+        let empty = FlockRect(x: -120, y: -120, width: 240, height: 240)
+        return FlockLayout(spots: spots, chips: chips, edges: edges, arrows: arrows, bounds: (bounds ?? empty).insetBy(-24), birds: (ring ?? empty).insetBy(-24), counts: forest.counts, geometry: geometry, index: index)
     }
 
     static func ordered(_ birds: [FlockNode], by order: [String]) -> [FlockNode] {
@@ -645,160 +834,198 @@ public struct FlockLayout: Hashable, Sendable {
         }.map(\.element)
     }
 
-    private static func place(bird: FlockNode, forest: FlockForest, x: Double, top: Double, width: Double, column: Int, metrics: FlockMetrics, nodes: inout [FlockPlacement], branches: inout [FlockBranch], more: inout [FlockMore]) -> FlockCard {
-        let half = metrics.icon / 2
-        let birdIcon = FlockPoint(x: x + metrics.padding + metrics.avatar / 2, y: top + metrics.padding + metrics.avatar / 2)
-        let birdFrame = FlockRect(x: x + metrics.padding, y: top + metrics.padding, width: width - 2 * metrics.padding, height: metrics.birdRow)
-        let birdPlacement = FlockPlacement(node: bird, depth: 0, frame: birdFrame, icon: birdIcon, column: column, style: FlockBranchStyle.strongest(FlockBranchStyle.of(bird), forest.strongest(under: bird.id)))
-        nodes.append(birdPlacement)
-        var y = top + metrics.padding + metrics.birdRow
-        var icons: [String: FlockPoint] = [bird.id: birdIcon]
-        var radius: [String: Double] = [bird.id: metrics.avatar / 2]
-        let right = x + width - metrics.padding
-        func iconX(_ depth: Int) -> Double {
-            birdIcon.x + metrics.firstIndent + Double(depth - 1) * metrics.indent
-        }
-        func walk(_ parent: FlockNode, depth: Int) {
-            let children = forest.children(of: parent.id)
-            guard let parentIcon = icons[parent.id] else { return }
-            var styles: [FlockBranchStyle] = children.map { FlockBranchStyle.strongest(FlockBranchStyle.of($0), forest.strongest(under: $0.id)) }
-            if parent.more > 0 { styles.append(.finished) }
-            var below: [FlockBranchStyle] = Array(repeating: .finished, count: styles.count)
-            var running: FlockBranchStyle = .finished
-            for i in stride(from: styles.count - 1, through: 0, by: -1) {
-                running = FlockBranchStyle.strongest(running, styles[i])
-                below[i] = running
-            }
-            var trunkTop = parentIcon.y + (radius[parent.id] ?? half)
-            for (i, child) in children.enumerated() {
-                let cx = iconX(depth)
-                let frame = FlockRect(x: cx - half, y: y, width: max(60, right - (cx - half)), height: metrics.row)
-                let center = FlockPoint(x: cx, y: frame.midY)
-                nodes.append(FlockPlacement(node: child, depth: depth, frame: frame, icon: center, column: column, style: styles[i]))
-                branches.append(FlockBranch(childId: child.id, trunkX: parentIcon.x, trunkTop: trunkTop, bend: center.y, end: FlockPoint(x: cx - half - 2, y: center.y), trunk: below[i], twig: styles[i], dotted: child.background || child.kind == .outside))
-                icons[child.id] = center
-                radius[child.id] = half
-                trunkTop = center.y
-                y += metrics.row
-                walk(child, depth: depth + 1)
-            }
-            if parent.more > 0 {
-                let cx = iconX(depth)
-                let frame = FlockRect(x: cx - half, y: y, width: max(60, right - (cx - half)), height: metrics.moreRow)
-                more.append(FlockMore(parentId: parent.id, count: parent.more, frame: frame))
-                branches.append(FlockBranch(childId: "more:\(parent.id)", trunkX: parentIcon.x, trunkTop: trunkTop, bend: frame.midY, end: FlockPoint(x: cx - 6, y: frame.midY), trunk: .finished, twig: .finished, dotted: true))
-                y += metrics.moreRow
-            }
-        }
-        walk(bird, depth: 1)
-        var empty: FlockRect?
-        if forest.children(of: bird.id).isEmpty && bird.more == 0 {
-            let ex = iconX(1) - half
-            empty = FlockRect(x: ex, y: y, width: max(60, right - ex), height: metrics.emptyRow)
-            y += metrics.emptyRow
-        }
-        let frame = FlockRect(x: x, y: top, width: width, height: y + metrics.padding - top)
-        return FlockCard(bird: birdPlacement, frame: frame, empty: empty)
+    static func branch(from p: FlockPoint, _ rp: Double, to c: FlockPoint, _ rc: Double) -> FlockCurve {
+        let direct = (c - p).unit
+        let outP = p.length > 1 ? p.unit : direct
+        let outC = c.length > 1 ? c.unit : direct
+        let leave = (outP + direct).unit == .zero ? direct : (outP + direct).unit
+        let arrive = (outC + direct).unit == .zero ? direct : (outC + direct).unit
+        let start = p + leave * rp
+        let end = c - arrive * rc
+        let reach = start.distance(to: end) * 0.4
+        return FlockCurve(start: start, control1: start + leave * reach, control2: end - arrive * reach, end: end)
+    }
+
+    static func arc(from a: FlockSpot, to b: FlockSpot, bow extra: Double) -> FlockCurve {
+        let span = b.center - a.center
+        let length = span.length
+        let along = span.unit
+        let side = FlockPoint(x: along.y, y: -along.x)
+        let bow = max(extra, min(140, max(36, length * 0.22)))
+        let middle = (a.center + b.center) * 0.5
+        let control = middle + side * (2 * bow)
+        let start = a.center + (control - a.center).unit * (a.radius + 2)
+        let end = b.center + (control - b.center).unit * (b.radius + 3)
+        return FlockCurve(start: start, control1: start + (control - start) * (2.0 / 3.0), control2: end + (control - end) * (2.0 / 3.0), end: end)
     }
 
     private struct Pair: Hashable {
-        var a: String
-        var b: String
+        var from: String
+        var to: String
     }
 
-    private static func route(_ links: [FlockLink], nodes: [FlockPlacement], cards: [FlockCard], metrics: FlockMetrics, now: Date) -> [FlockRoute] {
-        let placed = Dictionary(nodes.map { ($0.node.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let cardOf = Dictionary(cards.map { ($0.bird.node.agentId, $0) }, uniquingKeysWith: { a, _ in a })
-        var merged: [Pair: FlockRoute] = [:]
-        var order: [Pair] = []
-        for link in links {
-            guard placed[link.from] != nil, placed[link.to] != nil else { continue }
-            let forward = link.from <= link.to
-            let pair = forward ? Pair(a: link.from, b: link.to) : Pair(a: link.to, b: link.from)
-            if var existing = merged[pair] {
-                existing.count += link.count
-                if link.lastAt > existing.lastAt { existing.lastAt = link.lastAt }
-                if forward { existing.forward = true } else { existing.backward = true }
-                if link.kind == FlockLink.peer { existing.kind = FlockLink.peer }
-                merged[pair] = existing
+    private static func arrows(_ links: [FlockLink], spots: [FlockSpot], index: [String: Int], parent: [String: String]) -> [FlockArrow] {
+        var merged: [Pair: FlockLink] = [:]
+        for link in links where link.from != link.to && index[link.from] != nil && index[link.to] != nil {
+            let pair = Pair(from: link.from, to: link.to)
+            if var known = merged[pair] {
+                known.count += link.count
+                if link.lastAt > known.lastAt { known.lastAt = link.lastAt }
+                if link.kind == FlockLink.peer { known.kind = FlockLink.peer }
+                merged[pair] = known
             } else {
-                merged[pair] = FlockRoute(id: "\(pair.a)>\(pair.b)", a: pair.a, b: pair.b, kind: link.kind, count: link.count, lastAt: link.lastAt, forward: forward, backward: !forward, fresh: false, shape: .bracket([]))
-                order.append(pair)
+                merged[pair] = link
             }
         }
-        var columns: [Int: (x: Double, maxX: Double)] = [:]
-        var stacks: [Int: [FlockRect]] = [:]
-        for card in cards {
-            columns[card.bird.column] = (card.frame.x, card.frame.maxX)
-            stacks[card.bird.column, default: []].append(card.frame)
+        var out: [FlockArrow] = []
+        for (pair, link) in merged {
+            guard let a = index[pair.from].map({ spots[$0] }), let b = index[pair.to].map({ spots[$0] }), a.center.distance(to: b.center) > 1 else { continue }
+            let related = parent[pair.to] == pair.from || parent[pair.from] == pair.to
+            out.append(FlockArrow(from: pair.from, to: pair.to, kind: link.kind, count: link.count, lastAt: link.lastAt, curve: arc(from: a, to: b, bow: related ? 60 : 0)))
         }
-        var lanes: [Int: [(lane: Int, low: Double, high: Double)]] = [:]
-        func laneX(_ gutter: Int, _ y1: Double, _ y2: Double) -> Double {
-            let low = min(y1, y2)
-            let high = max(y1, y2)
-            var taken = lanes[gutter] ?? []
-            var lane = max(0, metrics.lanes - 1)
-            for candidate in 0..<max(1, metrics.lanes) where !taken.contains(where: { $0.lane == candidate && $0.low <= high + 8 && low <= $0.high + 8 }) {
-                lane = candidate
-                break
+        return out.sorted { $0.id < $1.id }
+    }
+
+    private struct Plan {
+        let forest: FlockForest
+        let geometry: FlockGeometry
+        var ideal: [String: FlockPoint] = [:]
+        var depth: [String: Int] = [:]
+        var parent: [String: String] = [:]
+        var order: [String] = []
+        var leafCount: [String: Double] = [:]
+
+        init(forest: FlockForest, geometry: FlockGeometry) {
+            self.forest = forest
+            self.geometry = geometry
+        }
+
+        mutating func leaves(_ id: String) -> Double {
+            if let known = leafCount[id] { return known }
+            leafCount[id] = 1
+            var total: Double = 0
+            for child in forest.children(of: id) { total += leaves(child.id) }
+            let value = max(1, total)
+            leafCount[id] = value
+            return value
+        }
+
+        mutating func lay(_ birds: [FlockNode]) {
+            guard !birds.isEmpty else { return }
+            let step = geometry.step
+            if birds.count == 1, let bird = birds.first {
+                let total = leaves(bird.id)
+                let alpha = 2 * Double.pi / total
+                let first = max(step, total * geometry.spacing / (2 * Double.pi))
+                place(bird.id, at: .zero, depth: 0, parent: nil)
+                fan(bird.id, from: -Double.pi / 2 - alpha / 2, alpha: alpha, first: first, depth: 1)
+                return
             }
-            taken.append((lane, low, high))
-            lanes[gutter] = taken
-            return (columns[gutter]?.maxX ?? 0) + 4 + Double(lane) * metrics.lane
-        }
-        var corridors: [Double: Int] = [:]
-        var routes: [FlockRoute] = []
-        let pending: [FlockRoute] = order.compactMap { merged[$0] }.sorted { lhs, rhs in
-            span(lhs, placed) == span(rhs, placed) ? lhs.id < rhs.id : span(lhs, placed) < span(rhs, placed)
-        }
-        for var route in pending {
-            guard let a = placed[route.a], let b = placed[route.b], let left = columns[min(a.column, b.column)], let right = columns[max(a.column, b.column)] else { continue }
-            route.fresh = FlockText.isFresh(route.link, now: now)
-            var points: [FlockPoint]
-            if a.column == b.column {
-                let x = laneX(a.column, a.icon.y, b.icon.y)
-                points = [FlockPoint(x: left.maxX - 2, y: a.icon.y), FlockPoint(x: x, y: a.icon.y), FlockPoint(x: x, y: b.icon.y), FlockPoint(x: left.maxX - 2, y: b.icon.y)]
-            } else {
-                let (l, r) = a.column < b.column ? (a, b) : (b, a)
-                if r.column == l.column + 1 {
-                    let x = laneX(l.column, l.icon.y, r.icon.y)
-                    points = [FlockPoint(x: left.maxX - 2, y: l.icon.y), FlockPoint(x: x, y: l.icon.y), FlockPoint(x: x, y: r.icon.y), FlockPoint(x: right.x + 2, y: r.icon.y)]
-                } else {
-                    let base = corridor(columns: (l.column + 1)...(r.column - 1), near: (l.icon.y + r.icon.y) / 2, stacks: stacks, metrics: metrics)
-                    let used = corridors[base, default: 0]
-                    corridors[base] = used + 1
-                    let y = base + Double((used + 1) / 2) * metrics.lane * (used % 2 == 0 ? 1 : -1)
-                    let x1 = laneX(l.column, l.icon.y, y)
-                    let x2 = laneX(r.column - 1, y, r.icon.y)
-                    points = [FlockPoint(x: left.maxX - 2, y: l.icon.y), FlockPoint(x: x1, y: l.icon.y), FlockPoint(x: x1, y: y), FlockPoint(x: x2, y: y), FlockPoint(x: x2, y: r.icon.y), FlockPoint(x: right.x + 2, y: r.icon.y)]
+            let weights: [Double] = birds.map { leaves($0.id) }
+            let total = weights.reduce(0, +)
+            let count = Double(birds.count)
+            var first = max(geometry.firstRing + step, total * geometry.spacing / (2 * Double.pi * 0.8))
+            var alpha = geometry.spacing / first
+            var pad = 0.0
+            var spans: [Double] = []
+            for _ in 0..<8 {
+                alpha = geometry.spacing / first
+                pad = max(0, (2 * Double.pi - total * alpha) / count)
+                spans = weights.map { $0 * alpha + pad }
+                var tightest = Double.pi
+                for i in spans.indices {
+                    tightest = min(tightest, (spans[i] + spans[(i + 1) % spans.count]) / 2)
                 }
-                if l.node.id != a.node.id { points.reverse() }
+                let need = max(geometry.firstRing, geometry.birdGap / (2 * sin(max(0.01, tightest) / 2)))
+                if first - step >= need - 0.5 { break }
+                first = need + step
             }
-            route.shape = .bracket(points.reduce(into: [FlockPoint]()) { kept, point in
-                if kept.last != point { kept.append(point) }
-            })
-            routes.append(route)
-        }
-        return routes.sorted { $0.id < $1.id }
-    }
-
-    private static func corridor(columns: ClosedRange<Int>, near: Double, stacks: [Int: [FlockRect]], metrics: FlockMetrics) -> Double {
-        var candidates: [Double] = []
-        for column in columns {
-            let frames = (stacks[column] ?? []).sorted { $0.y < $1.y }
-            if frames.isEmpty { candidates.append(near) }
-            for (i, frame) in frames.enumerated() {
-                candidates.append(i + 1 < frames.count ? (frame.maxY + frames[i + 1].y) / 2 : frame.maxY + metrics.gap / 2)
+            var cursor = -Double.pi / 2 - spans[0] / 2
+            for (i, bird) in birds.enumerated() {
+                place(bird.id, at: .polar(first - step, cursor + spans[i] / 2), depth: 0, parent: nil)
+                fan(bird.id, from: cursor + pad / 2, alpha: alpha, first: first, depth: 1)
+                cursor += spans[i]
             }
         }
-        let free = candidates.filter { y in
-            columns.allSatisfy { column in !(stacks[column] ?? []).contains { y > $0.y - 2 && y < $0.maxY + 2 } }
-        }
-        return free.min { abs($0 - near) < abs($1 - near) } ?? near
-    }
 
-    private static func span(_ route: FlockRoute, _ placed: [String: FlockPlacement]) -> Double {
-        guard let a = placed[route.a], let b = placed[route.b] else { return .infinity }
-        return abs(a.icon.y - b.icon.y)
+        private mutating func place(_ id: String, at point: FlockPoint, depth: Int, parent: String?) {
+            ideal[id] = point
+            self.depth[id] = depth
+            if let parent { self.parent[id] = parent }
+            order.append(id)
+        }
+
+        private mutating func fan(_ id: String, from start: Double, alpha: Double, first: Double, depth: Int) {
+            let radius = first + Double(depth - 1) * geometry.step
+            var cursor = start
+            for child in forest.children(of: id) {
+                let width = leaves(child.id) * alpha
+                place(child.id, at: .polar(radius, cursor + width / 2), depth: depth, parent: id)
+                fan(child.id, from: cursor, alpha: alpha, first: first, depth: depth + 1)
+                cursor += width
+            }
+        }
+
+        func isLeaf(_ id: String) -> Bool {
+            forest.children(of: id).isEmpty
+        }
+
+        func labelAbove(_ id: String, at center: FlockPoint) -> Bool {
+            let length = center.length
+            guard length > 1 else { return false }
+            let lower = center.y / length
+            if forest.node(id)?.isBird == false && isLeaf(id) { return lower < -0.35 }
+            return lower > 0.35
+        }
+
+        func footprint(_ id: String, at center: FlockPoint) -> FlockRect {
+            guard let node = forest.node(id) else { return FlockRect(center: center, radius: geometry.nodeRadius) }
+            let spot = FlockSpot(node: node, depth: 0, center: center, radius: geometry.radius(node), style: .quiet, labelAbove: labelAbove(id, at: center))
+            return spot.circle.union(spot.label(geometry)).insetBy(-8)
+        }
+
+        func merge(_ kept: [String: FlockPoint]) -> [String: FlockPoint] {
+            guard order.contains(where: { kept[$0] != nil }) else { return ideal }
+            var placed: [String: FlockPoint] = [:]
+            var boxes: [FlockRect] = []
+            for id in order {
+                if let point = kept[id] {
+                    placed[id] = point
+                    boxes.append(footprint(id, at: point))
+                }
+            }
+            for id in order where placed[id] == nil {
+                guard let want = ideal[id] else { continue }
+                var target = want
+                var origin = FlockPoint.zero
+                if let parentId = parent[id], let parentIdeal = ideal[parentId], let parentPlaced = placed[parentId] {
+                    target = parentPlaced + (want - parentIdeal)
+                    origin = parentPlaced
+                }
+                let point = free(id, near: target, away: origin, boxes: boxes)
+                placed[id] = point
+                boxes.append(footprint(id, at: point))
+            }
+            return placed
+        }
+
+        func free(_ id: String, near target: FlockPoint, away origin: FlockPoint, boxes: [FlockRect]) -> FlockPoint {
+            func fits(_ point: FlockPoint) -> Bool {
+                let box = footprint(id, at: point)
+                return !boxes.contains { $0.intersects(box) }
+            }
+            if fits(target) { return target }
+            let outward = (target - origin).unit == .zero ? FlockPoint(x: 0, y: -1) : (target - origin).unit
+            let base = atan2(outward.y, outward.x)
+            for ring in 1...14 {
+                let reach = Double(ring) * geometry.spacing * 0.45
+                for turn in 0..<16 {
+                    let offset = Double((turn + 1) / 2) * (Double.pi / 8) * (turn % 2 == 0 ? 1 : -1)
+                    let point = target + .polar(reach, base + offset)
+                    if fits(point) { return point }
+                }
+            }
+            return target
+        }
     }
 }
