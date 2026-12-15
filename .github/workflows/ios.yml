@@ -33,9 +33,9 @@ on:
         type: boolean
         default: false
       iphone_runner:
-        description: The runner for iphone_ui (xcode-27 or macos-26 when macos-15 has no capacity)
+        description: The runner for iphone_ui (macos-15 or xcode-27 when macos-26 has no capacity)
         type: string
-        default: macos-15
+        default: macos-26
       iphone_only:
         description: Only these iphone_ui tests, comma-separated as Class or Class/testMethod; empty runs all
         type: string
@@ -68,7 +68,7 @@ concurrency:
 jobs:
   build:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.perf) }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -178,7 +178,7 @@ jobs:
 
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
-    runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
+    runs-on: ${{ inputs.iphone_runner || 'macos-26' }}
     timeout-minutes: 60
     env:
       CREW_PORT: "4831"
@@ -251,6 +251,14 @@ jobs:
             "${picked[@]}" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
           grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
+      - name: Save the server events
+        if: ${{ always() }}
+        run: |
+          node --no-warnings -e '
+            const { DatabaseSync } = require("node:sqlite");
+            const db = new DatabaseSync(process.argv[1], { readOnly: true });
+            for (const row of db.prepare("SELECT * FROM events ORDER BY id").all()) console.log(JSON.stringify(row));
+          ' "$RUNNER_TEMP/crew-home/crew.sqlite" > "$UI_DIR/server-events.jsonl" 2>&1 || true
       - name: Check the app diagnostics
         if: ${{ always() }}
         run: |

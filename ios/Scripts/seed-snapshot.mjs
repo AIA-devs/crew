@@ -73,6 +73,7 @@ class Socket {
   constructor(url) {
     this.frames = [];
     this.waiters = [];
+    this.closed = null;
     this.ws = new WebSocket(url);
     this.ws.on("message", (data, isBinary) => {
       if (isBinary) return;
@@ -85,10 +86,21 @@ class Socket {
       for (const waiter of this.waiters.slice()) {
         if (waiter.pred(frame)) {
           this.waiters.splice(this.waiters.indexOf(waiter), 1);
+          clearTimeout(waiter.timer);
           waiter.ok(frame);
         }
       }
     });
+    this.ws.on("close", (code) => {
+      this.closed = code;
+      for (const waiter of this.waiters.splice(0)) {
+        clearTimeout(waiter.timer);
+        waiter.fail(this.closedError(waiter.label));
+      }
+    });
+  }
+  closedError(label) {
+    return new Error(`the server closed the socket (${this.closed}) before ${label}`);
   }
   opened() {
     return new Promise((ok, fail) => {
@@ -96,13 +108,14 @@ class Socket {
       this.ws.once("error", fail);
     });
   }
-  waitFor(pred, label, ms = 20000) {
+  waitFor(pred, label, ms = 60000) {
     const seen = this.frames.find(pred);
     if (seen) return Promise.resolve(seen);
+    if (this.closed !== null) return Promise.reject(this.closedError(label));
     return new Promise((ok, fail) => {
-      const waiter = { pred, ok };
+      const waiter = { pred, label, ok, fail };
       this.waiters.push(waiter);
-      setTimeout(() => {
+      waiter.timer = setTimeout(() => {
         const at = this.waiters.indexOf(waiter);
         if (at >= 0) {
           this.waiters.splice(at, 1);
@@ -788,7 +801,7 @@ try {
   if (agents.length === 0) throw new Error("the server has no agents");
   socket = new Socket(socketUrl);
   await socket.opened();
-  const snapshot = await socket.waitFor((f) => f.t === "snapshot", "snapshot", 10000);
+  const snapshot = await socket.waitFor((f) => f.t === "snapshot", "snapshot");
   if (busy > 0) {
     await keepBusy(agents, busy);
     socket.ws.close();
