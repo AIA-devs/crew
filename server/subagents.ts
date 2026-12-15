@@ -64,7 +64,7 @@ export type SubStartInput = { title: string; model?: string | null; noWorktree?:
 
 export type InstanceView = { id: string; name: string; driver: string | null; home: string | null; own: boolean; known: boolean };
 
-export type SwitchResult = { text: string; threadId: string; from: string; to: string; outcome: "resumed" | "next-turn" | "idle" | "same" };
+export type SwitchResult = { text: string; threadId: string; from: string; to: string; outcome: "resumed" | "held" | "idle" | "same" };
 
 export function limitSwitchText(from: string, to: string): string {
   return `[Crew] Your previous turn stopped on the usage limit of ${from}. Crew moved this thread to ${to}: continue where you left off.`;
@@ -301,10 +301,17 @@ export class Subagents {
     const from = current?.instanceId || sub.provider || this.globalProvider();
     const fromLabel = this.instanceLabel(this.instance(from));
     const toLabel = this.instanceLabel(to);
+    const pause = () => {
+      const held = this.deps.limits?.get(threadId) ?? null;
+      return held !== null && held.resumedAt === null ? held : null;
+    };
     if (from === to.id) {
       if (sub.provider !== to.id) this.deps.store.updateSub(threadId, { provider: to.id });
+      const held = pause();
+      if (held) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» already runs on ${toLabel}`, limitSwitchText(this.instanceLabel(this.instance(held.provider || this.globalProvider())), toLabel));
       return { text: `${threadId} «${sub.title}» already runs on ${toLabel}`, threadId, from, to: to.id, outcome: "same" };
     }
+    if (this.isRunning(sub)) throw new UserError(`${threadId} «${sub.title}» is running a turn on ${fromLabel}, and T3 moves a thread to another instance only between turns: switch it when this turn ends.`, 409);
     const effort = sub.bg ? (this.deps.bg ?? BG_DEFAULTS).effort : SUBAGENT_EFFORT;
     const selection: ModelSelection = { instanceId: to.id, model: current?.model || sub.model || DEFAULT_MODEL, options: current?.options ?? [{ id: "effort", value: effort }] };
     try {
@@ -316,15 +323,21 @@ export class Subagents {
     this.deps.store.updateSub(threadId, { provider: to.id });
     this.deps.store.addEvent("subagent-switched", agentId, { threadId, from, to: to.id });
     this.deps.onChange(agentId);
-    const pause = this.deps.limits?.get(threadId) ?? null;
-    if (pause && pause.resumedAt === null) {
-      const sent = await this.deliver(agentId, this.deps.store.sub(threadId) ?? sub, limitSwitchText(fromLabel, toLabel));
-      this.deps.limits!.clear(threadId, `switched to ${to.id}`);
-      const held = sent !== null && "held" in sent;
-      return { text: `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}; ${held ? "Crew tells it to continue as soon as its turn can take a message" : "it continues there now"}`, threadId, from, to: to.id, outcome: "resumed" };
-    }
-    if (this.isRunning(this.deps.store.sub(threadId) ?? sub)) return { text: `${threadId} «${sub.title}» moves from ${fromLabel} to ${toLabel} from its next turn; the turn running now stays on ${fromLabel}`, threadId, from, to: to.id, outcome: "next-turn" };
+    if (pause()) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}`, limitSwitchText(fromLabel, toLabel));
     return { text: `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}; its next message runs there`, threadId, from, to: to.id, outcome: "idle" };
+  }
+
+  private async continueSwitched(agentId: string, sub: SubRow, from: string, to: string, head: string, message: string): Promise<SwitchResult> {
+    const threadId = sub.thread_id;
+    let sent: Delivered | null;
+    try {
+      sent = await this.deliver(agentId, this.deps.store.sub(threadId) ?? sub, message);
+    } catch (error) {
+      return { text: `${head}, but the message to continue failed: ${errorText(error).replace(/\.+$/, "")}. It stays paused until the reset; run crew sub switch ${threadId} ${to} again to retry.`, threadId, from, to, outcome: "held" };
+    }
+    this.deps.limits!.clear(threadId, `switched to ${to}`);
+    const held = sent !== null && "held" in sent;
+    return { text: `${head}; ${held ? "Crew tells it to continue as soon as its turn can take a message" : "it continues there now"}`, threadId, from, to, outcome: "resumed" };
   }
 
   isRunning(sub: SubRow): boolean {

@@ -175,7 +175,7 @@ export class Limits {
       ...(account ? { account: account.name, home: account.home } : {}),
     };
     const shown = this.shownAt(pause);
-    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && (p.account ?? null) === (pause.account ?? null));
+    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && (p.home ?? null) === (pause.home ?? null));
     const known = before !== null && !before.quiet && !before.told;
     const noticed = !pause.quiet && !known && !others.some((p) => Math.abs(Date.parse(this.shownAt(p)) - Date.parse(shown)) < 5 * 60_000);
     all[input.threadId] = pause;
@@ -191,7 +191,7 @@ export class Limits {
     if (!pause) return null;
     delete all[threadId];
     const tell = passed && pause.resumedAt !== null && !pause.told && !pause.quiet;
-    if (tell) for (const other of Object.values(all)) if (other.agentId === pause.agentId && other.resumedAt !== null && (other.account ?? null) === (pause.account ?? null)) all[other.threadId] = { ...other, told: true };
+    if (tell) for (const other of Object.values(all)) if (other.agentId === pause.agentId && other.resumedAt !== null && (other.home ?? null) === (pause.home ?? null)) all[other.threadId] = { ...other, told: true };
     this.write(all);
     this.deps.store.addEvent("limit-cleared", pause.agentId, { threadId, kind: pause.kind, reason, resumed: pause.resumedAt !== null });
     if (tell) this.deps.notice(pause.agentId, pause.account ? TEXT.limitResumedOn(pause.account) : TEXT.limitResumed);
@@ -225,7 +225,12 @@ export class Limits {
       this.deps.banner(null);
       return;
     }
-    const first = [...held].sort((a, b) => this.shownAt(a).localeCompare(this.shownAt(b)))[0]!;
-    this.deps.banner(TEXT.limitBanner(this.label(this.shownAt(first)), first.account));
+    const sorted = [...held].sort((a, b) => this.shownAt(a).localeCompare(this.shownAt(b)));
+    const firsts = sorted.filter((pause, index) => sorted.findIndex((other) => (other.home ?? null) === (pause.home ?? null)) === index);
+    if (firsts.length > 1) {
+      this.deps.banner(TEXT.limitBannerMany(firsts.map((pause) => ({ when: this.label(this.shownAt(pause)), account: pause.account ?? null }))));
+      return;
+    }
+    this.deps.banner(TEXT.limitBanner(this.label(this.shownAt(sorted[0]!)), sorted[0]!.account));
   }
 }

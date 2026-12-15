@@ -14,6 +14,7 @@ export const TEXT = {
   limitResumed: "Claude’s usage limit has reset: Crew continued the paused work.",
   limitResumedOn: (account: string) => `The usage limit of ${account} has reset: Crew continued the paused work.`,
   limitBanner: (when: string, account?: string | null) => (account ? `The usage limit of ${account}: agents paused until ${when}, then they continue.` : `Claude’s usage limit: agents paused until ${when}, then they continue.`),
+  limitBannerMany: (entries: { when: string; account: string | null }[]) => `Usage limits: agents paused until ${entries.map((entry) => `${entry.when} (${entry.account ?? "Claude"})`).join(", ")}, then they continue.`,
   runInterrupted: "The agent’s turn was interrupted.",
   runStopped: "The agent’s turn was stopped by hand in T3.",
   resent: (cancelled: boolean) => `The agent’s turn was ${cancelled ? "cancelled" : "interrupted"}. Crew sent the last message again.`,

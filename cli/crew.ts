@@ -23,8 +23,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew sub instance [<name>|--reset]      the T3 provider instance your new sub-agents and bg jobs start on:
                                           without arguments it and every Claude instance with its usage left;
                                           <name> makes it your default, --reset goes back to the configured one
-  crew sub switch <id> <instance>         move a sub-agent to another instance (its context goes along); one
-                                          paused by a usage limit continues there at once
+  crew sub switch <id> <instance>         move a sub-agent to another instance between turns (its context
+                                          goes along); one paused by a usage limit continues there at once
   crew sub send [--force] <id> <text>|-   message a sub-agent: into its running turn at once, or a new turn
                                           when it is idle (held until its thread has started, or until a
                                           T3 prompt its turn waits on is answered); refused

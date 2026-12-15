@@ -617,7 +617,7 @@ describe("crew sub instance and crew sub switch", () => {
     for (const sub of app.store.activeSubs("alpha")) app.subs.mark("alpha", sub.thread_id, "stopped");
   });
 
-  test("switch moves an idle sub-agent to another instance with its model and effort, a running one from its next turn, and refuses what it cannot move", async () => {
+  test("switch moves an idle sub-agent to another instance with its model and effort, and refuses what it cannot move, a running turn included", async () => {
     await crew(["sub", "instance", "claudeMicro1"], { env });
     const start = await crew(["sub", "start", "--title", "Конвейер", "--task", "conveyor"], { env, input: "Запусти конвейер." });
     const placeholder = start.stdout.split(" ")[0]!;
@@ -636,11 +636,13 @@ describe("crew sub instance and crew sub switch", () => {
     assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`${id} · active · idle, waits for a message · task conveyor · on claudeSub · `));
     assert.equal((await crew(["sub", "switch", id, "claudeSub"], { env })).stdout, `${id} «Конвейер» already runs on claudeSub (Claude · Sub-agents)\n`);
 
-    const running = await crew(["sub", "switch", bg, "claudeSub"], { env });
-    assert.equal(running.stdout, `${bg} «Посмотри очередь» moves from claudeMicro1 (Claude · micro1) to claudeSub (Claude · Sub-agents) from its next turn; the turn running now stays on claudeMicro1 (Claude · micro1)\n`);
-    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: bg, selection: { instanceId: "claudeSub", model: "claude-sonnet-5-5", options: [{ id: "effort", value: "low" }] } });
-
     const count = app.fake.selectionSets.length;
+    const running = await crew(["sub", "switch", bg, "claudeSub"], { env });
+    assert.equal(running.code, 1);
+    assert.equal(running.stderr, `crew: ${bg} «Посмотри очередь» is running a turn on claudeMicro1 (Claude · micro1), and T3 moves a thread to another instance only between turns: switch it when this turn ends.\n`);
+    assert.equal(app.store.sub(bg)!.provider, "claudeMicro1");
+    await assert.rejects(app.fake.setSelection(bg, { instanceId: "claudeSub", model: "claude-sonnet-5-5", options: [] }), /has an active turn/);
+
     assert.equal((await crew(["sub", "switch", id, "codexMicro1"], { env })).code, 1);
     app.fake.failNextSelection = "thread busy";
     const failed = await crew(["sub", "switch", id, "claudeMicro1"], { env });

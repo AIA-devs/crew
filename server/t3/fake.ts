@@ -396,6 +396,7 @@ export class FakeT3 implements T3 {
     }
     const thread = this.threads.get(threadId);
     if (!thread || thread.deletedAt) throw new Error("T3 thread not found");
+    if (this.activeRun(threadId) && selection.instanceId !== thread.selection?.instanceId) throw new Error(`Thread ${threadId} has an active turn. Wait for it to finish, then retry the provider selection change.`);
     this.selectionSets.push({ threadId, selection: { ...selection } });
     thread.selection = { ...selection };
     thread.model = selection.model;

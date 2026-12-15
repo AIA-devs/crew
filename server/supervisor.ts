@@ -968,10 +968,11 @@ export class Supervisor {
     const { pause, first } = limits.pause({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "sub", run, hit, provider: sub.provider, account });
     if (!first) return;
     const at = this.deps.agents.stamp(new Date(limits.shownAt(pause)));
-    const limit = account ? `the usage limit of ${account.provider} (${account.name})` : "Claude's usage limit";
+    const named = account ? (account.name !== account.provider ? `${account.provider} (${account.name})` : account.provider) : null;
+    const limit = named ? `the usage limit of ${named}` : "Claude's usage limit";
     const switchable = account !== null || this.deps.subs?.otherAccounts?.(sub) === true;
     const after = switchable ? `. To continue it sooner on another subscription: crew sub switch ${sub.thread_id} <instance> (crew sub instance lists them with their limits).` : "; nothing to do.";
-    const text = [`[${subHeader(sub)} · paused: ${account ? `usage limit of ${account.provider} (${account.name})` : "Claude usage limit"}]`, `Its turn stopped on ${limit}, which resets ${at}. Crew continues it ${account ? "there " : ""}by itself after the reset${after}`].join("\n");
+    const text = [`[${subHeader(sub)} · paused: ${named ? `usage limit of ${named}` : "Claude usage limit"}]`, `Its turn stopped on ${limit}, which resets ${at}. Crew continues it ${account ? "there " : ""}by itself after the reset${after}`].join("\n");
     await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId, limit: true, ...(sub.provider ? { provider: sub.provider } : {}) }, summary: `${kindOf(sub)} ${sub.thread_id} «${sub.title}» paused by ${limit} until ${at}` });
   }
 
