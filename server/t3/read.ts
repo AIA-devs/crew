@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
-import { groupSenders, helperOrder, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
+import { groupSenders, helperOrder, selectionOf, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -173,6 +173,7 @@ export class T3Reader {
       settled: payload.settledOverride === "settled" || payload.settledOverride === "active" ? payload.settledOverride : null,
       limitAutoResume: payload.limitRecovery?.autoResume === true,
       parentThreadId: typeof payload.lineage?.parentThreadId === "string" ? payload.lineage.parentThreadId : null,
+      selection: selectionOf(payload.modelSelection),
     };
   }
 

@@ -6,7 +6,7 @@ import type { Config } from "./config.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
-import { isLimitText, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
+import { isLimitText, type LimitAccount, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
 import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
@@ -92,7 +92,7 @@ export type SupervisorDeps = {
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
   wake?(how: string, at: string): void;
-  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void> };
+  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean };
   settler?: { kick(): Promise<void> };
   prompts?: Prompts;
   pullRequests?: { list(): OwnedPullRequest[] };
@@ -964,11 +964,15 @@ export class Supervisor {
     const store = this.deps.store;
     store.updateSub(sub.thread_id, { last_handled_run_id: run.runId, last_run_status: run.status });
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: run.status, limit: true });
-    const { pause, first } = limits.pause({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "sub", run, hit });
+    const account = this.deps.subs?.limitAccount?.(sub) ?? null;
+    const { pause, first } = limits.pause({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "sub", run, hit, provider: sub.provider, account });
     if (!first) return;
     const at = this.deps.agents.stamp(new Date(limits.shownAt(pause)));
-    const text = [`[${subHeader(sub)} · paused: Claude usage limit]`, `Its turn stopped on Claude's usage limit, which resets ${at}. Crew continues it by itself after the reset; nothing to do.`].join("\n");
-    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId, limit: true }, summary: `${kindOf(sub)} ${sub.thread_id} «${sub.title}» paused by Claude's usage limit until ${at}` });
+    const limit = account ? `the usage limit of ${account.provider} (${account.name})` : "Claude's usage limit";
+    const switchable = account !== null || this.deps.subs?.otherAccounts?.(sub) === true;
+    const after = switchable ? `. To continue it sooner on another subscription: crew sub switch ${sub.thread_id} <instance> (crew sub instance lists them with their limits).` : "; nothing to do.";
+    const text = [`[${subHeader(sub)} · paused: ${account ? `usage limit of ${account.provider} (${account.name})` : "Claude usage limit"}]`, `Its turn stopped on ${limit}, which resets ${at}. Crew continues it ${account ? "there " : ""}by itself after the reset${after}`].join("\n");
+    await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId, limit: true, ...(sub.provider ? { provider: sub.provider } : {}) }, summary: `${kindOf(sub)} ${sub.thread_id} «${sub.title}» paused by ${limit} until ${at}` });
   }
 
   async handleInterruptedSub(sub: SubRow, run: T3Run): Promise<boolean> {

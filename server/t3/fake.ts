@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Thread, T3TurnItem } from "./types.ts";
-import { groupSenders, helperOrder, isTerminal, openItem, T3ReadError, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Thread, T3TurnItem } from "./types.ts";
+import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string };
@@ -48,6 +48,9 @@ export class FakeT3 implements T3 {
   projects = new Map<string, string>();
   readonly projectTitles = new Map<string, string>();
   failNextAddProject: string | null = null;
+  instanceList: T3Instance[] | null = [...BUILT_IN_INSTANCES];
+  readonly selectionSets: { threadId: string; selection: ModelSelection }[] = [];
+  failNextSelection: string | null = null;
   now: () => Date;
   private timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -371,6 +374,7 @@ export class FakeT3 implements T3 {
       throw new Error(message);
     }
     const threadId = this.createThread({ title: input.title, projectRoot: input.projectRoot, model: input.model, branch: input.branch ?? null, worktreePath: input.worktreeBase ? `/fake/worktrees/${input.branch ?? threadIdTail()}` : null });
+    if (input.model) this.threads.get(threadId)!.selection = { instanceId: input.provider || "claudeAgent", model: input.model, options: input.effort ? [{ id: "effort", value: input.effort }] : [] };
     const runId = this.enqueueRun(threadId, input.message);
     if (this.failAfterStart) {
       const message = this.failAfterStart;
@@ -378,6 +382,23 @@ export class FakeT3 implements T3 {
       throw new Error(message);
     }
     return { threadId, runId, link: this.link(threadId) };
+  }
+
+  instances(): T3Instance[] | null {
+    return this.instanceList ? this.instanceList.map((instance) => ({ ...instance })) : null;
+  }
+
+  async setSelection(threadId: string, selection: ModelSelection): Promise<void> {
+    if (this.failNextSelection) {
+      const message = this.failNextSelection;
+      this.failNextSelection = null;
+      throw new Error(message);
+    }
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.deletedAt) throw new Error("T3 thread not found");
+    this.selectionSets.push({ threadId, selection: { ...selection } });
+    thread.selection = { ...selection };
+    thread.model = selection.model;
   }
 
   async forkThread(sourceThreadId: string, title: string): Promise<string> {

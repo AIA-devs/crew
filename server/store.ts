@@ -35,6 +35,7 @@ export type AgentRow = {
   read_up_to: number | null;
   look: string | null;
   archived_at: string | null;
+  sub_provider: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -96,6 +97,7 @@ export type SubRow = {
   linked: number;
   base: string | null;
   worktree_removed_at: string | null;
+  provider: string | null;
 };
 
 export type QueueRow = { id: number; agent_id: string; thread_id: string | null; kind: "start" | "send"; payload: Record<string, unknown>; created_at: string };
@@ -241,6 +243,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["agents", "read_up_to", "ALTER TABLE agents ADD COLUMN read_up_to INTEGER"],
   ["agents", "look", "ALTER TABLE agents ADD COLUMN look TEXT"],
   ["agents", "archived_at", "ALTER TABLE agents ADD COLUMN archived_at TEXT"],
+  ["agents", "sub_provider", "ALTER TABLE agents ADD COLUMN sub_provider TEXT"],
+  ["subagents", "provider", "ALTER TABLE subagents ADD COLUMN provider TEXT"],
   ["devices", "live_activity_token", "ALTER TABLE devices ADD COLUMN live_activity_token TEXT"],
   ["devices", "live_activities", "ALTER TABLE devices ADD COLUMN live_activities INTEGER"],
   ["files", "duration", "ALTER TABLE files ADD COLUMN duration REAL"],
@@ -588,11 +592,11 @@ export class Store {
     this.db.prepare("DELETE FROM client_frames WHERE created_at < ?").run(before);
   }
 
-  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg" | "linked" | "base" | "worktree_removed_at"> & Partial<SubRow>): SubRow {
+  addSub(row: Omit<SubRow, "created_at" | "updated_at" | "last_run_id" | "last_run_status" | "last_handled_run_id" | "activity_text" | "activity_at" | "watchdog_json" | "task" | "alias" | "bg" | "linked" | "base" | "worktree_removed_at" | "provider"> & Partial<SubRow>): SubRow {
     const now = this.now();
     this.db
       .prepare(
-        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg, linked, base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO subagents(thread_id, agent_id, title, project_root, branch, link, model, state, created_at, updated_at, last_run_id, last_run_status, last_handled_run_id, activity_text, activity_at, watchdog_json, task, alias, bg, linked, base, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         row.thread_id,
@@ -616,6 +620,7 @@ export class Store {
         row.bg ?? 0,
         row.linked ?? 0,
         row.base ?? null,
+        row.provider ?? null,
       );
     return this.sub(row.thread_id)!;
   }

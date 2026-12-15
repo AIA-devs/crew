@@ -326,7 +326,7 @@ describe("crew CLI", () => {
     app.fake.narrate(id!, "Читаю макет");
     await app.supervisor.poll();
     const list = await crew(["sub", "list"], { env });
-    assert.match(list.stdout, new RegExp(`^${id} · active · running · task login-screen · last just now "Читаю макет" · «Экран входа»\\n$`));
+    assert.match(list.stdout, new RegExp(`^${id} · active · running · task login-screen · on claudeAgent · last just now "Читаю макет" · «Экран входа»\\n$`));
     assert.equal(app.store.sub(id!)!.task, "login-screen");
 
     const show = await crew(["sub", "show", id!.slice(0, 8), "--messages", "1"], { env });
@@ -397,7 +397,7 @@ describe("crew CLI", () => {
     await app.subs.idle("alpha");
     const empty = await crew(["bg"], { env, input: "  " });
     assert.equal(empty.code, 1);
-    assert.equal(empty.stderr, 'crew: usage: crew bg [--model sonnet|haiku|opus|fable] "<what to do>" (or the text on stdin)\n');
+    assert.equal(empty.stderr, 'crew: usage: crew bg [--model sonnet|haiku|opus|fable] [--instance <name>] "<what to do>" (or the text on stdin)\n');
     for (const id of [placeholder, piped.stdout.split(" ")[0]!]) app.subs.mark("alpha", id, "stopped");
   });
 
@@ -527,5 +527,129 @@ describe("crew CLI", () => {
     assert.notEqual(app.store.agent("alpha")!.current_thread_id, alpha);
     const run = await crew(["say", "из старого треда"], { env });
     assert.equal(run.code, 0);
+  });
+});
+
+describe("crew sub instance and crew sub switch", () => {
+  let app: TestApp;
+  let env: Record<string, string> = {};
+  const OWN_LINE = "Your Claude profile does not load the global rules file: read it first.";
+
+  before(async () => {
+    app = makeApp();
+    writeFileSync(join(app.fx.rulesDir, "SUBAGENT.md"), `# Sub-agent of {{name}}\n\nRules apply.{{#ownProfile}} ${OWN_LINE}{{/ownProfile}}\n`);
+    app.fake.instanceList = [
+      { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
+      { id: "codex", driver: "codex", name: "Codex", home: null },
+      { id: "claudeSub", driver: "claudeAgent", name: "Claude · Sub-agents", home: null },
+      { id: "claudeMicro1", driver: "claudeAgent", name: "Claude · micro1", home: "/srv/claude-micro1" },
+      { id: "codexMicro1", driver: "codex", name: "Codex · micro1", home: "/srv/codex-micro1" },
+    ];
+    const { alpha } = await boot(app);
+    const port = await app.listen();
+    env = { CREW_HOME: app.fx.home, CREW_PORT: String(port), T3CODE_THREAD_ID: alpha };
+  });
+
+  after(async () => {
+    await app.cleanup();
+  });
+
+  const startInput = (title: string) => {
+    const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === title);
+    assert.ok(call && call.kind === "start", `no start for ${title}`);
+    return call.input;
+  };
+
+  test("an agent lists the Claude instances, picks its default for new sub-agents and bg jobs, overrides it per start, and goes back with --reset", async () => {
+    const listed = await crew(["sub", "instance"], { env });
+    assert.equal(listed.code, 0, listed.stderr);
+    const claudeHome = app.cfg.claudeHome;
+    assert.equal(
+      listed.stdout,
+      [
+        "New sub-agents and bg jobs start on claudeAgent (Claude) (the default; crew sub instance <name> changes it).",
+        "Claude instances in T3:",
+        `  claudeAgent (Claude) · profile ${claudeHome} · usage not checked yet`,
+        `  claudeSub (Claude · Sub-agents) · profile ${claudeHome} · usage not checked yet`,
+        "  claudeMicro1 (Claude · micro1) · own profile /srv/claude-micro1 · usage not checked yet",
+        "",
+      ].join("\n"),
+    );
+    const codex = await crew(["sub", "instance", "codexMicro1"], { env });
+    assert.equal(codex.code, 1);
+    assert.equal(codex.stderr, "crew: codexMicro1 is a codex instance, and Crew runs sub-agents and bg jobs on Claude models: pick a Claude instance (claudeAgent, claudeSub, claudeMicro1)\n");
+    const unknown = await crew(["sub", "instance", "claudeMicro2"], { env });
+    assert.equal(unknown.stderr, "crew: T3 has no provider instance claudeMicro2; its Claude instances: claudeAgent, claudeSub, claudeMicro1\n");
+    assert.equal(app.store.agent("alpha")!.sub_provider, null, "a refused name changes nothing");
+    assert.equal((await crew(["sub", "instance", "a", "b"], { env })).stderr, "crew: usage: crew sub instance [<name>|--reset]\n");
+
+    const set = await crew(["sub", "instance", "claudeMicro1"], { env });
+    assert.equal(set.stdout, "new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1); the ones already started stay where they are (crew sub switch <id> claudeMicro1 moves one)\n");
+    assert.equal(app.store.agent("alpha")!.sub_provider, "claudeMicro1");
+    assert.match((await crew(["sub", "instance"], { env })).stdout, /^New sub-agents and bg jobs start on claudeMicro1 \(Claude · micro1\), chosen with crew sub instance \(without it: claudeAgent; crew sub instance --reset goes back\)\.\n/);
+    assert.match((await crew(["status"], { env })).stdout, /\nSub-agents: 0 open \(0 running\), 0 finished; new ones and bg jobs start on claudeMicro1\n/);
+
+    assert.equal((await crew(["sub", "start", "--title", "Разметка", "--task", "label"], { env, input: "Размечай задачи." })).code, 0);
+    assert.equal((await crew(["bg", "Проверь", "лимиты"], { env })).code, 0);
+    assert.equal((await crew(["bg", "--instance", "claudeSub", "--model", "opus", "Сверь", "отчёт"], { env })).code, 0);
+    assert.equal((await crew(["sub", "start", "--title", "Личное", "--instance=claudeSub"], { env, input: "Сделай на личной." })).code, 0);
+    const refused = await crew(["sub", "start", "--title", "Кодекс", "--instance", "codexMicro1"], { env, input: "x" });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /^crew: codexMicro1 is a codex instance/);
+    await app.subs.idle("alpha");
+    assert.deepEqual(["Разметка", "Проверь лимиты", "Сверь отчёт", "Личное"].map((title) => [title, startInput(title).provider, startInput(title).model]), [
+      ["Разметка", "claudeMicro1", "claude-opus-5-5"],
+      ["Проверь лимиты", "claudeMicro1", "claude-sonnet-5-5"],
+      ["Сверь отчёт", "claudeSub", "claude-opus-5-5"],
+      ["Личное", "claudeSub", "claude-opus-5-5"],
+    ]);
+    assert.ok(startInput("Разметка").message.includes(`Rules apply. ${OWN_LINE}\n`), "a sub-agent on its own Claude profile is told to read the global rules");
+    assert.ok(startInput("Личное").message.includes("Rules apply.\n"), "one on the default profile is not");
+    assert.ok(!startInput("Личное").message.includes(OWN_LINE));
+    assert.equal(app.fake.calls.some((c) => c.kind === "start" && c.input.title === "Кодекс"), false);
+    const list = (await crew(["sub", "list"], { env })).stdout;
+    assert.match(list, / · on claudeMicro1 · .*«Разметка»/);
+    assert.match(list, / · on claudeSub · .*«Личное»/);
+
+    const reset = await crew(["sub", "instance", "--reset"], { env });
+    assert.equal(reset.stdout, "back to the default: new sub-agents and bg jobs start on claudeAgent (Claude)\n");
+    assert.equal(app.store.agent("alpha")!.sub_provider, null);
+    for (const sub of app.store.activeSubs("alpha")) app.subs.mark("alpha", sub.thread_id, "stopped");
+  });
+
+  test("switch moves an idle sub-agent to another instance with its model and effort, a running one from its next turn, and refuses what it cannot move", async () => {
+    await crew(["sub", "instance", "claudeMicro1"], { env });
+    const start = await crew(["sub", "start", "--title", "Конвейер", "--task", "conveyor"], { env, input: "Запусти конвейер." });
+    const placeholder = start.stdout.split(" ")[0]!;
+    const job = await crew(["bg", "Посмотри", "очередь"], { env });
+    await app.subs.idle("alpha");
+    const id = app.subs.resolve("alpha", placeholder).thread_id;
+    const bg = app.subs.resolve("alpha", job.stdout.split(" ")[0]!).thread_id;
+    app.fake.reply(id, "Конвейер запущен.");
+    await app.supervisor.poll();
+
+    const moved = await crew(["sub", "switch", id.slice(0, 8), "claudeSub"], { env });
+    assert.equal(moved.code, 0, moved.stderr);
+    assert.equal(moved.stdout, `${id} «Конвейер» moved from claudeMicro1 (Claude · micro1) to claudeSub (Claude · Sub-agents); its next message runs there\n`);
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: id, selection: { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.equal(app.store.sub(id)!.provider, "claudeSub");
+    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`${id} · active · idle, waits for a message · task conveyor · on claudeSub · `));
+    assert.equal((await crew(["sub", "switch", id, "claudeSub"], { env })).stdout, `${id} «Конвейер» already runs on claudeSub (Claude · Sub-agents)\n`);
+
+    const running = await crew(["sub", "switch", bg, "claudeSub"], { env });
+    assert.equal(running.stdout, `${bg} «Посмотри очередь» moves from claudeMicro1 (Claude · micro1) to claudeSub (Claude · Sub-agents) from its next turn; the turn running now stays on claudeMicro1 (Claude · micro1)\n`);
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: bg, selection: { instanceId: "claudeSub", model: "claude-sonnet-5-5", options: [{ id: "effort", value: "low" }] } });
+
+    const count = app.fake.selectionSets.length;
+    assert.equal((await crew(["sub", "switch", id, "codexMicro1"], { env })).code, 1);
+    app.fake.failNextSelection = "thread busy";
+    const failed = await crew(["sub", "switch", id, "claudeMicro1"], { env });
+    assert.equal(failed.stderr, `crew: T3 did not move ${id} to claudeMicro1: thread busy\n`);
+    assert.equal(app.store.sub(id)!.provider, "claudeSub", "a refused switch keeps the instance");
+    app.subs.mark("alpha", id, "done");
+    assert.equal((await crew(["sub", "switch", id, "claudeMicro1"], { env })).stderr, `crew: ${id} «Конвейер» is done: there is nothing to switch.\n`);
+    assert.equal(app.fake.selectionSets.length, count);
+    for (const args of [["sub", "switch"], ["sub", "switch", id], ["sub", "switch", id, "claudeSub", "extra"]]) assert.equal((await crew(args, { env })).stderr, "crew: usage: crew sub switch <id> <instance>\n");
+    app.subs.mark("alpha", bg, "stopped");
   });
 });

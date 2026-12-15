@@ -1,4 +1,5 @@
-import { basename, dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
@@ -6,7 +7,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Health, type T3Helper, type T3Image, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -164,6 +165,20 @@ export class RealT3 implements T3 {
 
   link(threadId: string): string {
     return this.reader.link(threadId);
+  }
+
+  instances(): T3Instance[] | null {
+    let settings: unknown;
+    try {
+      settings = JSON.parse(readFileSync(this.settingsFile, "utf8"));
+    } catch {
+      return null;
+    }
+    return parseInstances(settings, (path) => resolve(path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path));
+  }
+
+  setSelection(threadId: string, selection: ModelSelection): Promise<void> {
+    return this.organizer.setModelSelection(threadId, selection);
   }
 
   defaultSelection(projectRoot: string): ModelSelection | null {
