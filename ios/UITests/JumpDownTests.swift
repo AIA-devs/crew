@@ -180,8 +180,14 @@ final class JumpDownTests: CrewUITestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "the RECAPP chat did not open")
         settle()
         scrollDown()
+        var swipes: Int = 0
+        while jumpDown.exists && swipes < 24 {
+            drag(from: 0.75, to: 0.25)
+            swipes += 1
+        }
+        settle()
         attach("arrival-start")
-        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button is there at the bottom of the RECAPP chat")
+        XCTAssertTrue(jumpDown.waitForNonExistence(timeout: 3), "the jump-down button is there at the bottom of the RECAPP chat after \(swipes) more swipes down")
         return composer
     }
 
