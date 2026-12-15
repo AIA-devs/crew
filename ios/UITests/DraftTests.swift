@@ -39,9 +39,7 @@ final class DraftTests: CrewUITestCase {
 
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 4), "the reply bar did not close")
-        messageField.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.85)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard did not open")
-        messageField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 5))
+        clear(messageField)
         XCTAssertEqual(text(of: messageField), "", "the draft did not clear")
         Thread.sleep(forTimeInterval: 1.5)
         relaunchKeepingDrafts()
@@ -54,6 +52,18 @@ final class DraftTests: CrewUITestCase {
 
     private var messageField: XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@ AND (label == %@ OR placeholderValue == %@)", [XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue], "Message", "Message")).firstMatch
+    }
+
+    private func clear(_ field: XCUIElement) {
+        for _ in 0..<5 {
+            let left: Int = text(of: field).count
+            guard left > 0 else { return }
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.85)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard did not open")
+            Thread.sleep(forTimeInterval: 0.5)
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left + 3))
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 
     private func text(of field: XCUIElement) -> String {
