@@ -417,7 +417,7 @@ export class Agents {
       .replaceAll("{{projectRoot}}", agent.projectRoot)
       .replaceAll("{{memoryDir}}", this.memoryDir(agent.id))
       .replaceAll("{{provider}}", this.provider())
-      .replaceAll("{{subProvider}}", this.deps.cfg.subProvider || "claudeAgent")
+      .replaceAll("{{subProvider}}", agent.subProvider || this.deps.cfg.subProvider || "claudeAgent")
       .replaceAll("{{crewMaintainer}}", other)
       .replaceAll("{{owner}}", ownerName());
   }

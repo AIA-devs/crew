@@ -164,6 +164,17 @@ describe("config", () => {
     assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: file })), /agents\.json: "maintainsCrew": true is set on x, z; only one agent maintains Crew/);
   });
 
+  test("an agent may name the T3 provider instance for its sub-agents (\"subProvider\"), in the agents file and in an app agent's agent.json; blank or not a string is none", () => {
+    mkdirSync(join(dir, "providers"), { recursive: true });
+    const file = join(dir, "providers", "agents.json");
+    writeFileSync(file, JSON.stringify([{ id: "x", projectRoot: "/p", subProvider: " claudeMicro1 " }, { id: "y", projectRoot: "/p", subProvider: "  " }, { id: "z", projectRoot: "/p", subProvider: 7 }]));
+    assert.deepEqual(loadAgents(loadConfig({ CREW_AGENTS: file })).map((a) => a.subProvider ?? null), ["claudeMicro1", null, null]);
+    const home = join(dir, "providers", "home");
+    mkdirSync(join(home, "agents", "made"), { recursive: true });
+    writeFileSync(join(home, "agents", "made", "agent.json"), JSON.stringify({ id: "made", name: "Made", projectRoot: "/p/made", subProvider: "claudeMicro1" }));
+    assert.equal(loadAppAgents(home, new Set()).agents[0]!.subProvider, "claudeMicro1");
+  });
+
   test("an agents file entry may carry a look, its baseLook; an invalid one stops the start naming the agent", () => {
     mkdirSync(join(dir, "looks"), { recursive: true });
     writeFileSync(join(dir, "looks", "agents.json"), JSON.stringify([{ id: "x", name: "X", projectRoot: "/p", look: "round-brown-fan" }, { id: "y", name: "Y", projectRoot: "/p", look: null }, { id: "z", name: "Z", projectRoot: "/p" }]));

@@ -18,6 +18,7 @@ export type AgentConfig = {
   connectors?: string[];
   linkLaunched?: boolean;
   maintainsCrew?: boolean;
+  subProvider?: string;
   baseLook?: Look;
   createdAt?: string;
   sourceThreadId?: string;
@@ -50,6 +51,7 @@ export type Config = {
   t3Bin: string;
   t3Db: string;
   t3Mode: "real" | "fake";
+  claudeHome: string;
   claudeTranscripts: string;
   voiceMode: "elevenlabs" | "fake";
   voiceId: string;
@@ -260,6 +262,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
+    claudeHome: claudeDir,
     claudeTranscripts: join(claudeDir, "projects"),
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
     voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
@@ -312,6 +315,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
+function subProviderOf(value: unknown): { subProvider?: string } {
+  return typeof value === "string" && value.trim() ? { subProvider: value.trim() } : {};
+}
+
 export function loadAgents(cfg: Config): AgentConfig[] {
   if (!existsSync(cfg.agentsFile)) throw new Error(`no agents file at ${cfg.agentsFile}: copy config/agents.example.json there and edit it, or point CREW_AGENTS at your file (README, "Agents")`);
   const raw: unknown = JSON.parse(readFileSync(cfg.agentsFile, "utf8"));
@@ -341,6 +348,7 @@ export function loadAgents(cfg: Config): AgentConfig[] {
       ...(Array.isArray(item.connectors) ? { connectors: item.connectors.map((name) => String(name)) } : {}),
       ...(item.linkLaunched === true ? { linkLaunched: true } : {}),
       ...(item.maintainsCrew === true ? { maintainsCrew: true } : {}),
+      ...subProviderOf(item.subProvider),
       ...(baseLook ? { baseLook } : {}),
     };
   });
@@ -373,6 +381,7 @@ export function readAppAgent(home: string, id: string): AgentConfig {
     ...(typeof raw.forkThreadId === "string" && raw.forkThreadId ? { forkThreadId: raw.forkThreadId } : {}),
     ...(typeof raw.createdBy === "string" && raw.createdBy ? { createdBy: raw.createdBy } : {}),
     ...(typeof raw.boundThreadId === "string" && raw.boundThreadId ? { boundThreadId: raw.boundThreadId } : {}),
+    ...subProviderOf(raw.subProvider),
   };
 }
 

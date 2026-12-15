@@ -19,6 +19,10 @@ How to keep it:
 - Fixed: a GIF showed as a still picture; now it plays, looping, in the chat, full screen, in a file opened from a link and in the attachment before sending, and Share sends the GIF itself; animated PNG and WebP play too. A GIF pasted into a message is no longer turned into a still picture. Also on the Mac.
 - Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
 
+### Server and agents
+
+- An agent's sub-agents and background jobs can run on another Claude subscription: set per agent, or by the agent itself with `crew sub instance`; `crew sub switch` moves a sub-agent to another subscription, and a pause on a subscription's usage limit now names that subscription.
+
 ## 0.1.0 (54) - 2026-12-14
 
 ### iPhone

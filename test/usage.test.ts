@@ -92,14 +92,14 @@ type Harness = {
   events: [string, unknown][];
   reads: string[];
   changes: () => number;
-  state: { now: number; credentials: string | null; key: string | null; claude: Reply; subscription: Reply; stats: Reply };
+  state: { now: number; credentials: string | null; accounts: Record<string, string | null>; key: string | null; claude: Reply; subscription: Reply; stats: Reply };
   claudeCalls: () => number;
   close(): void;
 };
 
 const harnesses: Harness[] = [];
 
-function harness(enabled = true): Harness {
+function harness(enabled = true, accounts: string[] = []): Harness {
   const dir = tempDir("crew-usage-");
   const store = new Store(join(dir, "crew.sqlite"));
   const calls: Call[] = [];
@@ -109,6 +109,7 @@ function harness(enabled = true): Harness {
   const state = {
     now: NOW,
     credentials: credentials() as string | null,
+    accounts: {} as Record<string, string | null>,
     key: KEY as string | null,
     claude: (() => json(CLAUDE_ANSWER)) as Reply,
     subscription: (() => json(SUBSCRIPTION)) as Reply,
@@ -124,6 +125,7 @@ function harness(enabled = true): Harness {
     enabled,
     pollMs: 300_000,
     claudeCredentials: join(dir, "claude", ".credentials.json"),
+    accounts: () => accounts,
     elevenLabsKey: () => state.key,
     samples: store,
     onChange: () => {
@@ -133,7 +135,7 @@ function harness(enabled = true): Harness {
     fetch: fakeFetch(calls, route),
     readCredentials: (path) => {
       reads.push(path);
-      return state.credentials;
+      return Object.hasOwn(state.accounts, path) ? state.accounts[path]! : state.credentials;
     },
     now: () => state.now,
   });
@@ -395,6 +397,26 @@ describe("usage: checks", () => {
     assert.deepEqual([meter(h, "claude").spent24h, meter(h, "claude").spentSince, meter(h, "claude").checkedAt], [20, "2026-12-04T07:00:00.000Z", "2026-12-05T00:00:00.000Z"]);
     assert.equal(h.reads.length, 3);
     assert.ok(h.changes() > changes);
+  });
+
+  test("another Claude account (a T3 instance with its own profile) is checked with its own sign-in and kept apart: no app meter, no samples, its own errors", async () => {
+    const h = harness(true, ["/srv/claude-micro1", "/srv/claude-micro1/", "/srv/claude-empty"]);
+    h.state.accounts["/srv/claude-micro1/.credentials.json"] = credentials("sk-ant-oat01-micro1");
+    h.state.accounts["/srv/claude-empty/.credentials.json"] = null;
+    await h.usage.check();
+    assert.deepEqual(h.usage.meters().map((item) => item.id), ["claude", "elevenlabs"], "the apps keep their two meters");
+    assert.deepEqual(h.calls.filter((call) => call.url === CLAUDE_USAGE_URL).map((call) => call.headers.authorization).sort(), ["Bearer sk-ant-oat01-micro1", `Bearer ${TOKEN}`], "one request per account, each with its own token");
+    const micro = h.usage.accountMeter("/srv/claude-micro1/")!;
+    assert.deepEqual([micro.leftPercent, micro.resetsAt, micro.spent24h, micro.limits.map((limit) => limit.label), micro.error], [81.4, "2026-12-11T07:00:00.000Z", null, ["Week, all models"], null]);
+    assert.equal(h.usage.accountMeter("/srv/claude-empty"), null);
+    assert.equal(h.usage.accountMeter("/srv/other"), null);
+    assert.equal(h.store.usageSamples("claude", "2000-01-01T00:00:00.000Z").length, 1, "only the main account keeps samples");
+    assert.deepEqual(h.events, [["usage-error", { meter: "claude", home: "/srv/claude-empty", error: USAGE_ERRORS.claudeSignInMissing }]]);
+    h.state.now += 2 * MINUTE;
+    h.state.claude = () => json({}, 500);
+    await h.usage.refresh();
+    assert.equal(h.usage.accountMeter("/srv/claude-micro1")!.error, USAGE_ERRORS.claudeHttp(500), "a failed check keeps the last values");
+    assert.equal(h.usage.accountMeter("/srv/claude-micro1")!.leftPercent, 81.4);
   });
 
   test("samples older than 8 days are pruned at the next check", async () => {

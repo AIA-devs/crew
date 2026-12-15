@@ -256,10 +256,11 @@ export class Api {
           base: body.base ? str(body.base) : null,
           brief: str(body.brief),
           task: body.task ? str(body.task) : null,
+          instance: body.instance ? str(body.instance) : null,
         });
         return this.startReply(started);
       },
-      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text), body.model ? str(body.model) : null)),
+      bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text), body.model ? str(body.model) : null, body.instance ? str(body.instance) : null)),
       "agenda/add": (agentId, body) => {
         const { item, updated } = deps.agents.addAgenda(agentId, str(body.text), body.task ? str(body.task) : null);
         return { text: `a${item.id} ${updated ? "updated" : "added"}`, id: `a${item.id}`, updated };
@@ -350,6 +351,15 @@ export class Api {
         const shown = deps.subs.show(agentId, str(body.id), Number(body.messages ?? 6));
         return { text: shown.text, id: shown.sub.thread_id };
       },
+      "sub/instance": (agentId, body) => {
+        if (body.reset === true) return deps.subs.setDefaultProvider(agentId, null);
+        if (body.instance) return deps.subs.setDefaultProvider(agentId, str(body.instance));
+        return deps.subs.instanceReport(agentId);
+      },
+      "sub/switch": async (agentId, body) => {
+        const switched = await deps.subs.switchInstance(agentId, str(body.id), str(body.instance));
+        return { ...switched, id: switched.threadId };
+      },
       "sub/done": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "done");
         const worktree = await deps.subs.closeWorktree(row);
@@ -405,14 +415,14 @@ export class Api {
   }
 
   private subJson(row: SubRow): Record<string, unknown> {
-    return { id: row.thread_id, title: row.title, state: row.state, status: this.deps.subs.statusOf(row), runStatus: row.last_run_status, activity: row.activity_text, activityAt: row.activity_at, link: row.link, branch: row.branch, task: row.task, linked: row.linked === 1 };
+    return { id: row.thread_id, title: row.title, state: row.state, status: this.deps.subs.statusOf(row), runStatus: row.last_run_status, activity: row.activity_text, activityAt: row.activity_at, link: row.link, branch: row.branch, task: row.task, linked: row.linked === 1, instance: row.provider };
   }
 
   private subLine(row: SubRow): string {
     const now = this.deps.clock();
     const activity = row.activity_text ? ` "${short(row.activity_text, 60)}"` : "";
     const status = row.state === "active" || row.state === "queued" ? this.deps.subs.statusOf(row) : (row.last_run_status ?? "-");
-    return `${row.thread_id} · ${row.state}${row.linked ? " · linked" : ""} · ${status} · task ${row.task ?? "-"} · last ${ago(row.activity_at ?? row.updated_at, now)}${activity} · «${row.title}»`;
+    return `${row.thread_id} · ${row.state}${row.linked ? " · linked" : ""} · ${status} · task ${row.task ?? "-"}${row.provider ? ` · on ${row.provider}` : ""} · last ${ago(row.activity_at ?? row.updated_at, now)}${activity} · «${row.title}»`;
   }
 
   private status(agentId: string): Result {
@@ -447,7 +457,7 @@ export class Api {
       `Thread: ${row.current_thread_id ?? "-"}`,
       `Open questions: ${questions.length}`,
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
-      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished`,
+      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; new ones and bg jobs start on ${deps.subs.defaultProvider(agentId)}`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
       `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
