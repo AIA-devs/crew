@@ -38,7 +38,9 @@ enum HitTestGuard {
         }
         #endif
         guard enabled else { return }
+        #if DEBUG
         watchWindows()
+        #endif
         var stack: [UIView] = [window]
         if let root = window.rootViewController?.view {
             stack.append(root)
@@ -56,9 +58,10 @@ enum HitTestGuard {
         guard !covered.isEmpty, covered.count + shared != reported, reports < maxLogs else { return }
         reported = covered.count + shared
         reports += 1
-        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.suffix(3).joined(separator: ", "))")
+        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.prefix(3).joined(separator: ", "))")
     }
 
+    #if DEBUG
     private static func watchWindows() {
         guard originalMove == nil, let method = class_getInstanceMethod(UIView.self, moveSelector) else { return }
         let original: IMP = method_getImplementation(method)
@@ -71,15 +74,14 @@ enum HitTestGuard {
     }
 
     private static func moved(_ pointer: UnsafeMutableRawPointer) {
-        #if DEBUG
         HitTestProbe.moved(pointer)
-        #endif
         let object: AnyObject = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
         let cls: AnyClass = type(of: object)
         guard !seen.contains(ObjectIdentifier(cls)) else { return }
         patch(cls)
         report()
     }
+    #endif
 
     private static func patch(_ cls: AnyClass) {
         let id: ObjectIdentifier = ObjectIdentifier(cls)
@@ -138,10 +140,14 @@ enum HitTestGuard {
                 HitTestGuard.reentered(view, event: event)
             }
             HitTestGuard.inside[key] = depth + 1
+            #if DEBUG
             HitTestGuard.running += 1
             HitTestGuard.hits += 1
+            #endif
             defer {
+                #if DEBUG
                 HitTestGuard.running -= 1
+                #endif
                 if depth == 0 {
                     HitTestGuard.inside.removeValue(forKey: key)
                 } else {
