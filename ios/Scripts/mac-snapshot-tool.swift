@@ -623,7 +623,10 @@ case "copyfile":
     let board = NSPasteboard.general
     board.clearContents()
     let url = URL(fileURLWithPath: arguments[1])
-    print(board.writeObjects([url as NSURL]) ? "copied \(url.lastPathComponent)" : "copy failed")
+    let item = NSPasteboardItem()
+    item.setString(url.absoluteString, forType: .fileURL)
+    let written = board.writeObjects([item])
+    print(written ? "copied \(url.lastPathComponent) (\((board.types ?? []).map(\.rawValue).joined(separator: ",")))" : "copy failed")
 
 case "copyimage":
     guard arguments.count >= 4, let width = Int(arguments[1]), let height = Int(arguments[2]), let seed = Int(arguments[3]) else { fail("usage: copyimage <width> <height> <seed>") }
@@ -647,6 +650,80 @@ case "copygif":
     let board = NSPasteboard.general
     board.clearContents()
     print(board.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier)) ? "copied a gif, \(data.count) bytes" : "copy failed")
+
+case "vivid":
+    guard arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), rw > 0 else { fail("usage: vivid <png> x y w h: the share of strongly coloured pixels in a picture captured from that screen region, the middle of their span and the span in screen points") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
+    let width = picture.width
+    let height = picture.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+    }
+    guard drawn, width > 0, height > 0 else { fail("no context") }
+    var count = 0
+    var checked = 0
+    var minX = width
+    var maxX = -1
+    var minY = height
+    var maxY = -1
+    for y in stride(from: 0, to: height, by: 2) {
+        for x in stride(from: 0, to: width, by: 2) {
+            checked += 1
+            let at = (y * width + x) * 4
+            let r = Int(pixels[at])
+            let g = Int(pixels[at + 1])
+            let b = Int(pixels[at + 2])
+            let high = max(r, g, b)
+            let low = min(r, g, b)
+            guard high > 170, high - low > 150 else { continue }
+            count += 1
+            minX = min(minX, x)
+            maxX = max(maxX, x)
+            minY = min(minY, y)
+            maxY = max(maxY, y)
+        }
+    }
+    let share = Double(count) / Double(max(checked, 1))
+    let scale = Double(width) / rw
+    if count > 20 {
+        let cx = Int((rx + Double(minX + maxX) / 2 / scale).rounded())
+        let cy = Int((ry + Double(minY + maxY) / 2 / scale).rounded())
+        let sx = Int((rx + Double(minX) / scale).rounded())
+        let sy = Int((ry + Double(minY) / scale).rounded())
+        print(String(format: "vivid %.3f at %d %d span %d %d %d %d", share, cx, cy, sx, sy, Int(Double(maxX - minX) / scale), Int(Double(maxY - minY) / scale)))
+    } else {
+        print(String(format: "none %.3f", share))
+    }
+
+case "diff":
+    guard arguments.count >= 3 else { fail("usage: diff <png> <png>: the share of pixels that differ between two pictures of the same size") }
+    func rgba(_ path: String) -> (Int, Int, [UInt8])? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let width = picture.width
+        let height = picture.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? (width, height, pixels) : nil
+    }
+    guard let first = rgba(arguments[1]), let second = rgba(arguments[2]) else { fail("no image") }
+    guard first.0 == second.0, first.1 == second.1 else { fail("the pictures differ in size: \(first.0)x\(first.1) and \(second.0)x\(second.1)") }
+    var changed = 0
+    var checked = 0
+    var at = 0
+    while at + 3 < first.2.count {
+        checked += 1
+        let delta = abs(Int(first.2[at]) - Int(second.2[at])) + abs(Int(first.2[at + 1]) - Int(second.2[at + 1])) + abs(Int(first.2[at + 2]) - Int(second.2[at + 2]))
+        if delta > 40 { changed += 1 }
+        at += 4 * 5
+    }
+    print(String(format: "%.3f changed", Double(changed) / Double(max(checked, 1))))
 
 case "color":
     guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the median point of those pixels in screen points when the region it was captured from is given") }
@@ -802,5 +879,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color|vivid|diff")
 }

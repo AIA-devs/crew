@@ -74,6 +74,27 @@ final class DraftsTests: XCTestCase {
         XCTAssertTrue(ServerDrafts.collect(texts: ComposerDrafts(), replies: ReplyTargets(), uploads: AttachmentDrafts(), outbox: []).isEmpty)
     }
 
+    func testAnUploadedVideoComesBackWithItsPosterAndLength() throws {
+        let clip = Attachment(id: "fv1", name: "clip.mp4", mime: "video/mp4", size: 79_987, width: 480, height: 270, duration: 4, poster: true)
+        var uploads = AttachmentDrafts()
+        uploads.add(agentId: "rvn", name: "clip.mp4", mime: "video/mp4", preview: Data([0xFF, 0xD8]), id: "v")
+        uploads.setDuration("v", 4)
+        uploads.compressing("v", 0.5)
+        XCTAssertTrue(ServerDrafts.collect(texts: ComposerDrafts(), replies: ReplyTargets(), uploads: uploads, outbox: []).isEmpty)
+        _ = uploads.prepared("v", name: "clip.mp4", mime: "video/mp4", size: 79_987)
+        uploads.uploaded("v", file: clip, now: start)
+        let drafts = ServerDrafts.collect(texts: ComposerDrafts(), replies: ReplyTargets(), uploads: uploads, outbox: [])
+        let store = DraftStore(directory: directory)
+        store.save(SavedDrafts(servers: ["wss://a/ws": drafts]))
+        let files = try XCTUnwrap(store.load().drafts(for: "wss://a/ws").restorable(now: start).chats["rvn"]?.files)
+        var again = AttachmentDrafts()
+        let back = try XCTUnwrap(again.restore(agentId: "rvn", files: files).first)
+        XCTAssertEqual(back.file, clip)
+        XCTAssertEqual(back.duration, 4)
+        XCTAssertEqual(back.preview, Data([0xFF, 0xD8]))
+        XCTAssertTrue(back.isVideo)
+    }
+
     func testTheStoreKeepsEachServerApartAndRemovesTheFileWhenNothingIsLeft() throws {
         let store = DraftStore(directory: directory.appendingPathComponent("nested", isDirectory: true))
         XCTAssertEqual(store.load(), SavedDrafts())

@@ -174,7 +174,7 @@ struct SharedFileRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: AudioFiles.isAudio(mime: file.mime, name: file.name) ? "waveform" : "doc")
+            Image(systemName: AudioFiles.isAudio(mime: file.mime, name: file.name) ? "waveform" : (VideoFiles.isVideo(mime: file.mime, name: file.name) ? "film" : "doc"))
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Palette.accent)
                 .frame(width: AvatarSize.sheet, height: AvatarSize.sheet)

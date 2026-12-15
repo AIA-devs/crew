@@ -249,6 +249,7 @@ public enum ServerFileKind: String, Hashable, Sendable, Decodable {
     case text
     case image
     case audio
+    case video
     case file
     case unknown
 
