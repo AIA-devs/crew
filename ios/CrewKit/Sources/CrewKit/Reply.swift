@@ -83,6 +83,14 @@ public struct ReplyTargets: Hashable, Sendable {
         byAgent[agentId] = nil
     }
 
+    public mutating func restore(_ reply: ReplyRef, agentId: String) {
+        byAgent[agentId] = reply
+    }
+
+    public mutating func clearAll() {
+        byAgent = [:]
+    }
+
     public mutating func clearSent(_ items: [OutboxItem]) {
         for item in items {
             guard let sent = item.frame.replyTo, byAgent[item.agentId]?.id == sent else { continue }
@@ -109,9 +117,15 @@ public struct SeenOutbox: Hashable, Sendable {
 }
 
 public struct ComposerDrafts: Hashable, Sendable {
-    private var texts: [String: String] = [:]
+    public private(set) var texts: [String: String] = [:]
 
     public init() {}
+
+    public init(_ chats: [String: ChatDraft]) {
+        for (agentId, chat) in chats {
+            set(chat.text, for: agentId)
+        }
+    }
 
     public func text(for agentId: String) -> String {
         texts[agentId] ?? ""

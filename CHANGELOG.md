@@ -14,14 +14,24 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (57) - 2026-12-15
+
 ### iPhone
 
+- A message you are typing is kept in its chat until you send it, with the reply you started and the attachments already uploaded, through switching chats, quitting, a crash or a restart of the phone. A message sent while the server could not be reached is kept too and goes out once it can. Also on the Mac.
+- The Flock is now a board like Miro's: the birds in the middle and everything they started as circles growing outward from them, with arrows for who messages whom, two when they write both ways; drag to look around, pinch to zoom, tap a circle to open its thread in T3. New sub-agents appear without moving the rest. Also on the Mac.
 - Fixed: a GIF showed as a still picture; now it plays, looping, in the chat, full screen, in a file opened from a link and in the attachment before sending, and Share sends the GIF itself; animated PNG and WebP play too. A GIF pasted into a message is no longer turned into a still picture. Also on the Mac.
 - Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
+
+### Mac
+
+- The Flock board moves with a drag or a two-finger scroll and zooms with a pinch or ⌘-scroll; right-click a circle for its details.
+- Fixed: the app could crash when the message field resized its text while the pointer was over the window, for example when a long message was sent.
 
 ### Server and agents
 
 - An agent's sub-agents and background jobs can run on another Claude subscription: set per agent, or by the agent itself with `crew sub instance`; `crew sub switch` moves a sub-agent to another subscription, and a pause on a subscription's usage limit now names that subscription.
+- When your Claude subscription's usage limit runs out, or has almost nothing left, Crew moves agents, their sub-agents and background jobs to your next subscription with their context instead of pausing them, and back to yours after the reset; a banner says so while it lasts.
 
 ## 0.1.0 (54) - 2026-12-14
 

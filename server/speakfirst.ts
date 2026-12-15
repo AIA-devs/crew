@@ -6,6 +6,7 @@ import type { T3 } from "./t3/types.ts";
 export type SpeakFirstDeps = {
   t3: T3;
   transcriptsDir: string;
+  moreTranscriptsDirs?(): string[];
   agentForThread(threadId: string): string | null;
   inCall(agentId: string): boolean;
   log?(kind: string, agentId: string, detail: object): void;
@@ -117,8 +118,12 @@ export class SpeakFirst {
   private transcript(path: unknown): string | null {
     if (typeof path !== "string" || !isAbsolute(path) || !path.endsWith(".jsonl")) return null;
     const clean = normalize(path);
-    const root = normalize(this.deps.transcriptsDir).replace(/[\\/]+$/, "") + sep;
-    return clean.startsWith(root) ? clean : null;
+    let more: string[] = [];
+    try {
+      more = this.deps.moreTranscriptsDirs?.() ?? [];
+    } catch {}
+    const roots = [this.deps.transcriptsDir, ...more].map((dir) => normalize(dir).replace(/[\\/]+$/, "") + sep);
+    return roots.some((root) => clean.startsWith(root)) ? clean : null;
   }
 
   private async look(path: string, promptId: string, toolUseId: string, cursor: Cursor | null): Promise<Cursor> {

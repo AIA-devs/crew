@@ -652,7 +652,9 @@ look_caret=""
 page_failed=""
 secret_failed=""
 picture_failed=""
+hit_failed=""
 gif_failed=""
+drafts_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -683,6 +685,12 @@ verdict() {
       ;;
     picture-*)
       [[ "$2" == FAIL* ]] && picture_failed+=" $1"
+      ;;
+    draft-*)
+      [[ "$2" == FAIL* ]] && drafts_failed+=" $1"
+      ;;
+    hit-*)
+      [[ "$2" == FAIL* ]] && hit_failed+=" $1"
       ;;
     gif-*)
       [[ "$2" == FAIL* ]] && gif_failed+=" $1"
@@ -1152,6 +1160,26 @@ flock_view() {
       shot "$tag-flock-menu-$mode"
       note "$(run_tool key escape)"
       sleep 1
+      run_tool pointer move "$((x + width / 2 + 3))" "$((y + height / 2 + 2))" > /dev/null
+      sleep 0.3
+      run_tool pointer move "$((x + width / 2))" "$((y + height / 2))" > /dev/null
+      sleep 1
+      shot "$tag-flock-hover-$mode"
+      note "$(run_tool wheel "$((x + width / 2 + 90))" "$((y + height / 2 + 70))" -240)"
+      sleep 1.5
+      local moved
+      moved="$(run_tool frame "$(app_pid)" "Карта птиц")"
+      note "Карта птиц before the wheel: $at, after: $moved"
+      if [[ "$moved" =~ ^-?[0-9]+\ -?[0-9]+\  ]] && [ "$moved" != "$at" ]; then
+        verdict "flock-wheel-$tag-$mode" "PASS: scrolling moves the board"
+      else
+        verdict "flock-wheel-$tag-$mode" "FAIL: the board stayed put under the scroll wheel"
+      fi
+      shot "$tag-flock-scrolled-$mode"
+      press "Zoom In" || true
+      press "Zoom In" || true
+      sleep 1.5
+      shot "$tag-flock-zoomed-$mode"
     else
       note "no Карта птиц node: $at"
     fi
@@ -2328,6 +2356,104 @@ composer_scroll() {
   quit_app
 }
 
+draft_length() {
+  [[ "$look_caret" =~ length\ ([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || echo "?"
+}
+
+draft_read() {
+  local name="$1"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.8
+  composer_look "$name"
+}
+
+draft_texts() { db "SELECT count(*) FROM messages WHERE role = 'andrei' AND json_extract(body_json, '\$.text') = ?" "$1"; }
+
+draft_kill() {
+  note "kill -9: $(app_pid)"
+  pkill -9 -x "$process" || true
+  wait_gone 40 || note "the app is still running after kill -9"
+  sleep 1
+}
+
+drafts() {
+  local mode="$1" tag="$2" w="$3" h="$4" offline="${5:-}" agent="${agents[4]:-${agents[0]:-}}" other="${agents[1]:-}" typed len port server_pid queued before after
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" -crewDraftsReset YES || return 1
+  open_chat "$agent" chat 3
+  typed="DRAFTKEPT typed before the kill $mode"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.5
+  run_tool type "$typed" > /dev/null
+  sleep 1
+  composer_look "$tag-draft-typed-$mode"
+  if [ -n "$other" ]; then
+    open_chat "$other" chat 2
+    open_chat "$agent" chat 2
+    draft_read "$tag-draft-switched-$mode"
+    len="$(draft_length)"
+    if [[ "$look_ocr" == *DRAFTKEPT* ]] || [ "$len" = "${#typed}" ]; then verdict "draft-kept-switching-chats-$mode" "pass (ocr: $look_ocr; length $len of ${#typed})"; else verdict "draft-kept-switching-chats-$mode" "FAIL (ocr: $look_ocr; $look_caret)"; fi
+  fi
+  sleep 1.5
+  draft_kill
+  start "$mode-$tag-killed" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  draft_read "$tag-draft-after-kill-$mode"
+  shot "$tag-draft-after-kill-$mode"
+  len="$(draft_length)"
+  if [[ "$look_ocr" == *DRAFTKEPT* ]] || [ "$len" = "${#typed}" ]; then verdict "draft-kept-after-kill-$mode" "pass (ocr: $look_ocr; length $len of ${#typed})"; else verdict "draft-kept-after-kill-$mode" "FAIL (ocr: $look_ocr; length $len of ${#typed}; $look_caret)"; fi
+  composer_clear
+  sleep 1.5
+  draft_kill
+  start "$mode-$tag-cleared" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  draft_read "$tag-draft-cleared-$mode"
+  len="$(draft_length)"
+  if [[ "$look_ocr" != *DRAFTKEPT* ]] && [ "$len" = 0 ]; then verdict "draft-cleared-after-kill-$mode" "pass (ocr: $look_ocr; length $len)"; else verdict "draft-cleared-after-kill-$mode" "FAIL (the cleared draft came back: ocr $look_ocr; length $len)"; fi
+  if [ -z "$offline" ]; then
+    quit_app
+    return 0
+  fi
+  port="$(echo "$socket" | sed -E 's#^wss?://[^/:]+:([0-9]+).*#\1#')"
+  server_pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  if [ -z "$server_pid" ]; then
+    verdict "draft-unsent-message-sent-after-kill-$mode" "FAIL (not checkable: no server listening on $port)"
+    quit_app
+    return 0
+  fi
+  queued="Queued while the server was stopped $mode"
+  note "server $server_pid stopped: $(kill -STOP "$server_pid" 2>&1)"
+  sleep 75
+  shot "$tag-draft-server-stopped-$mode"
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  run_tool type "$queued" > /dev/null
+  sleep 0.5
+  run_tool key return > /dev/null
+  sleep 2
+  shot "$tag-draft-queued-$mode"
+  draft_kill
+  note "server $server_pid continued: $(kill -CONT "$server_pid" 2>&1)"
+  sleep 4
+  before="$(draft_texts "$queued")"
+  start "$mode-$tag-resent" "$w" "$h" -crewDraftsReset NO || return 1
+  open_chat "$agent" chat 3
+  for _ in $(seq 1 20); do
+    after="$(draft_texts "$queued")"
+    [ "$after" = 0 ] || break
+    sleep 0.5
+  done
+  sleep 5
+  after="$(draft_texts "$queued")"
+  shot "$tag-draft-resent-$mode"
+  if [ "$before" = 0 ] && [ "$after" = 1 ]; then
+    verdict "draft-unsent-message-sent-after-kill-$mode" "pass (on the server before the relaunch: $before, after: $after)"
+  else
+    verdict "draft-unsent-message-sent-after-kill-$mode" "FAIL (on the server before the relaunch: $before, after: $after; 0 then 1 expected)"
+  fi
+  quit_app
+}
+
 page_default() {
   local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
   [ -n "$first" ] && [ -n "$second" ] || return 0
@@ -2612,6 +2738,159 @@ picture() {
   fi
 }
 
+window_center() {
+  local info
+  info="$(run_tool window "$process" | head -1)"
+  if [[ "$info" =~ ^[0-9]+\ (-?[0-9]+),(-?[0-9]+)\ ([0-9]+)x([0-9]+) ]]; then
+    echo "$((BASH_REMATCH[1] + BASH_REMATCH[3] / 2)) $((BASH_REMATCH[2] + BASH_REMATCH[4] / 2))"
+  fi
+}
+
+ips_has() {
+  local tag="$1" pattern="$2"
+  [ -f "$out/crash-$tag.ips" ] && grep -q "$pattern" "$out/crash-$tag.ips"
+}
+
+hit_update() {
+  local mode="$1" tag="$2" kind="$3" guard="$4" name since log at x y crashed=no args
+  name="hit-update-$kind-$guard-$mode"
+  args=(-crewHitUpdate "$kind" -crewHitUpdateAfter 10)
+  [ "$guard" = unguarded ] && args+=(-crewHitGuard NO)
+  defaults write com.apple.CrashReporter DialogType none
+  look "$mode"
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  touch "$out/.before-$name"
+  start "$name-$tag" 1280 860 "${args[@]}" || return 1
+  at="$(window_center)"
+  read -r x y <<< "$at"
+  if [ -n "${y:-}" ]; then
+    note "$name: $(run_tool jiggle "$x" "$y" 30 20 20000)"
+  else
+    note "$name: no window to move the pointer over ($at)"
+    sleep 20
+  fi
+  sleep 2
+  if [ -z "$(app_pid)" ]; then
+    crashed=yes
+    for _ in 1 2 3 4; do
+      crash_report "$name"
+      [ -f "$out/crash-$name.ips" ] && break
+      sleep 4
+    done
+  fi
+  shot "$tag-$name"
+  quit_app
+  log="$(app_log "$since" 1000)"
+  echo "$log" > "$out/app-log-$name.txt"
+  note "$name: crashed $crashed, hook lines: $(grep " · hit-update-hook: " <<< "$log" | sed 's/.* · hit-update-hook: //' | tr '\n' ';')"
+  note "$name: hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log"), hit-nested lines $(grep -c " · hit-nested: " <<< "$log")"
+  if [ "$guard" = unguarded ]; then
+    if [ "$crashed" = no ]; then
+      verdict "repro-$name" "FAIL (the app did not crash without the guard)"
+    elif ips_has "$name" "precondition_failure"; then
+      verdict "repro-$name" "pass (crashed in AttributeGraph's precondition_failure, as on Andrei's Mac)"
+    else
+      verdict "repro-$name" "pass (crashed; no AttributeGraph precondition in the crash report)"
+    fi
+    return 0
+  fi
+  if [ "$crashed" = yes ]; then
+    verdict "$name" "FAIL (the app quit)"
+    return 0
+  fi
+  if ! grep -q "hit-update-hook: round [0-9]* $kind: alive after it" <<< "$log"; then
+    verdict "$name" "FAIL (the hook never ran inside an update)"
+  elif ! grep -q "hit-update-hook: round [0-9]* $kind: in sizeThatFits, it sees a SwiftUI update: yes" <<< "$log"; then
+    verdict "$name" "FAIL (inside sizeThatFits the guard does not see a SwiftUI update)"
+  elif ! grep -q "hit-update-hook: armed: .* outside an update it sees one: no" <<< "$log"; then
+    verdict "$name" "FAIL (outside an update the guard sees one: it would answer every hit test with none)"
+  elif ! grep -q " · hit-update: " <<< "$log"; then
+    verdict "$name" "FAIL (no hit-update line)"
+  else
+    verdict "$name" pass
+  fi
+  if ! grep -q "hit-guard: on: [1-9].* · SwiftUI update check on · " <<< "$log"; then
+    verdict "hit-guard-update-check-$kind-$guard-$mode" "FAIL (the hit-guard line does not say the update check is on)"
+  fi
+}
+
+hit_send() {
+  local mode="$1" tag="$2" guard="$3" rounds="${4:-6}" a="${agents[4]:-${agents[0]:-}}" name since log args=() i n lines at x y jiggling crashed=0 sent=0
+  [ -n "$a" ] || return 0
+  name="hit-send-$guard-$mode"
+  [ "$guard" = unguarded ] && args=(-crewHitGuard NO)
+  defaults write com.apple.CrashReporter DialogType none
+  look "$mode"
+  quit_app
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  for i in $(seq 1 "$rounds"); do
+    if [ -z "$(app_pid)" ]; then
+      start "$name-$tag-$i" 1280 860 ${args[@]+"${args[@]}"} || break
+      open_chat "$a" chat 3
+    fi
+    note "$name $i composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+    at="$(run_tool center "$(app_pid)" "=Message")"
+    lines="SENDSTART $i first line of a long message"
+    for n in $(seq 2 40); do lines+=$'\n'"Line $n of long message $i"; done
+    printf '%s' "$lines" | pbcopy
+    run_tool key v command > /dev/null
+    sleep 1.2
+    [ "$i" -eq 1 ] && shot "$tag-$name-pasted"
+    touch "$out/.before-$name-$i"
+    read -r x y <<< "$at"
+    if [ -n "${y:-}" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+      run_tool jiggle "$x" "$y" 80 12 3000 > /dev/null &
+      jiggling=$!
+      sleep 0.6
+      run_tool key return > /dev/null
+      wait "$jiggling"
+    else
+      run_tool key return > /dev/null
+      sleep 3
+    fi
+    sleep 1
+    if [ -z "$(app_pid)" ]; then
+      crashed=$((crashed + 1))
+      note "$name $i: the app quit when the long message was sent"
+      crash_report "$name-$i"
+      continue
+    fi
+    sent=$((sent + 1))
+  done
+  quit_app
+  log="$(app_log "$since" 1000)"
+  echo "$log" > "$out/app-log-$name.txt"
+  note "$name: $sent of $rounds long messages sent without a crash, $crashed crashes, hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log")"
+  if [ "$guard" = unguarded ]; then
+    note "repro-$name: the app quit $crashed times in $rounds sends of a long message without the guard"
+    return 0
+  fi
+  if [ "$crashed" -gt 0 ]; then
+    verdict "$name" "FAIL (the app quit $crashed times in $rounds sends of a long message)"
+  elif [ "$sent" -eq 0 ]; then
+    verdict "$name" "FAIL (no message was sent)"
+  elif ! grep -q " · hit-deferred: UIKit asked for a hover update forcing a hit test during a SwiftUI update" <<< "$log"; then
+    verdict "$name" "FAIL (no hover update was deferred: the composer's layout did not ask for one, so the check proves nothing)"
+  elif ! grep -q "ComposerField.sizeThatFits" <<< "$log"; then
+    verdict "$name" "FAIL (the deferred hover update did not come from the composer's layout)"
+  else
+    verdict "$name" "pass ($sent sends)"
+  fi
+}
+
+hits() {
+  local mode="$1" tag="$2" bars
+  bars="$(defaults read -g AppleShowScrollBars 2>/dev/null || echo unset)"
+  defaults write -g AppleShowScrollBars -string WhenScrolling
+  note "hits: scroll bars $bars, now WhenScrolling (overlay scroll bars, as with a trackpad)"
+  hit_update "$mode" "$tag" direct unguarded
+  hit_update "$mode" "$tag" direct guarded
+  hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-12}"
+  hit_send "$mode" "$tag" guarded "${HIT_SEND_ROUNDS:-6}"
+  if [ "$bars" = unset ]; then defaults delete -g AppleShowScrollBars 2>/dev/null || true; else defaults write -g AppleShowScrollBars -string "$bars"; fi
+}
+
 gif_at=""
 
 gif_play() {
@@ -2840,6 +3119,7 @@ else
   note "not sandboxed: defaults in ~/Library/Preferences"
 fi
 defaults write "$prefs" crew.serverURL -string "$socket"
+defaults write "$prefs" crewDraftsReset -bool true
 note "defaults: $(defaults read "$prefs" 2>&1 | tr '\n' ' ')"
 
 if want screen; then
@@ -2897,6 +3177,10 @@ fi
 if want page; then
   page_default light 46-default "$width" "$height"
 fi
+if want drafts; then
+  drafts light 52-default "$width" "$height"
+  drafts dark 53-wide 1470 920 offline
+fi
 if want switches; then
   switches light 37-default "$width" "$height"
   switches dark 38-wide 1470 920
@@ -2924,6 +3208,9 @@ fi
 if want gif; then
   gif dark 52-wide 1470 920
   gif light 53-narrow 900 600
+fi
+if want hits; then
+  hits dark 54-default
 fi
 if want folders; then
   folders dark 31-wide 1470 920
@@ -2980,9 +3267,15 @@ fi
 if [ -n "$picture_failed" ]; then
   note "picture pane checks failed:$picture_failed"
 fi
+if [ -n "$drafts_failed" ]; then
+  note "draft checks failed:$drafts_failed"
+fi
 if [ -n "$gif_failed" ]; then
   note "gif checks failed:$gif_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ]; then
+if [ -n "$hit_failed" ]; then
+  note "hit test checks failed:$hit_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ]; then
   exit 1
 fi

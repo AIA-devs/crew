@@ -67,6 +67,9 @@ export type Config = {
   startWarnTokens: number;
   provider: string;
   subProvider: string;
+  providerFallback: string[];
+  subProviderFallback: string[];
+  fallbackLeftPercent: number;
   subSendMaxTokens: number;
   bgModel: string;
   bgEffort: string;
@@ -210,6 +213,25 @@ export function usageOn(value: string | undefined, fake: boolean): boolean {
   return !fake;
 }
 
+export function instanceList(value: string | undefined, primary: string | undefined): string[] {
+  const first = (primary ?? "").trim() || "claudeAgent";
+  const out: string[] = [];
+  for (const item of (value ?? "").split(/[\s,>]+/)) {
+    const id = item.trim();
+    if (id && id !== first && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+export const FALLBACK_LEFT_DEFAULT = 3;
+
+export function leftPercent(value: string | undefined): number {
+  const text = (value ?? "").trim().replace(/%$/, "");
+  const number = text === "" ? Number.NaN : Number(text);
+  if (!Number.isFinite(number)) return FALLBACK_LEFT_DEFAULT;
+  return Math.min(50, Math.max(0, number));
+}
+
 function list(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")
@@ -278,6 +300,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
     subProvider: (env.CREW_SUB_PROVIDER ?? "").trim(),
+    providerFallback: instanceList(env.CREW_PROVIDER_FALLBACK, env.CREW_PROVIDER),
+    subProviderFallback: instanceList(env.CREW_SUB_PROVIDER_FALLBACK, env.CREW_SUB_PROVIDER),
+    fallbackLeftPercent: leftPercent(env.CREW_FALLBACK_LEFT),
     subSendMaxTokens: int(env.CREW_SUB_SEND_MAX_TOKENS, 400000),
     bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "low",

@@ -19,8 +19,9 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
     public var error: String?
     public var file: Attachment?
     public var preview: Data?
+    public var readyAt: Date?
 
-    public init(id: String, agentId: String, name: String, mime: String, size: Int = 0, state: State = .preparing, progress: Double = 0, error: String? = nil, file: Attachment? = nil, preview: Data? = nil) {
+    public init(id: String, agentId: String, name: String, mime: String, size: Int = 0, state: State = .preparing, progress: Double = 0, error: String? = nil, file: Attachment? = nil, preview: Data? = nil, readyAt: Date? = nil) {
         self.id = id
         self.agentId = agentId
         self.name = name
@@ -31,6 +32,7 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
         self.error = error
         self.file = file
         self.preview = preview
+        self.readyAt = readyAt
     }
 
     public var isImage: Bool { mime.lowercased().hasPrefix("image/") }
@@ -50,6 +52,8 @@ public struct AttachmentDrafts: Hashable, Sendable {
 
     public init() {}
 
+    public var all: [AttachmentDraft] { items }
+
     public func list(for agentId: String) -> [AttachmentDraft] {
         items.filter { $0.agentId == agentId }
     }
@@ -68,6 +72,22 @@ public struct AttachmentDrafts: Hashable, Sendable {
         let draft = AttachmentDraft(id: id, agentId: agentId, name: name, mime: mime, size: size, state: .preparing, progress: 0, preview: preview)
         items.append(draft)
         return draft
+    }
+
+    @discardableResult
+    public mutating func restore(agentId: String, files: [DraftFile]) -> [AttachmentDraft] {
+        var added: [AttachmentDraft] = []
+        for saved in files where room(for: agentId) > 0 {
+            guard !items.contains(where: { $0.agentId == agentId && $0.file?.id == saved.file.id }) else { continue }
+            let draft = AttachmentDraft(id: ClientID.make(), agentId: agentId, name: saved.file.name, mime: saved.file.mime, size: saved.file.size, state: .ready, progress: 1, file: saved.file, preview: saved.preview, readyAt: saved.readyAt)
+            items.append(draft)
+            added.append(draft)
+        }
+        return added
+    }
+
+    public mutating func removeAll() {
+        items = []
     }
 
     public mutating func setPreview(_ id: String, _ data: Data?) {
@@ -97,12 +117,13 @@ public struct AttachmentDrafts: Hashable, Sendable {
         }
     }
 
-    public mutating func uploaded(_ id: String, file: Attachment) {
+    public mutating func uploaded(_ id: String, file: Attachment, now: Date = Date()) {
         update(id) { draft in
             draft.state = .ready
             draft.progress = 1
             draft.error = nil
             draft.file = file
+            draft.readyAt = now
             draft.mime = file.mime
             draft.size = file.size
         }
@@ -166,6 +187,7 @@ public final class AttachmentUploads {
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var generations: [String: Int] = [:]
     @ObservationIgnored private var counter = 0
+    @ObservationIgnored public var onChange: (@MainActor () -> Void)?
 
     public init(uploader: any FileUploading, socketURL: @escaping @MainActor () -> URL?) {
         self.uploader = uploader
@@ -232,6 +254,7 @@ public final class AttachmentUploads {
         stop(id)
         drop(id)
         drafts.remove(id)
+        onChange?()
     }
 
     public func take(agentId: String) -> [Attachment] {
@@ -241,7 +264,24 @@ public final class AttachmentUploads {
             stop(id)
             drop(id)
         }
+        onChange?()
         return files
+    }
+
+    public func restore(_ chats: [String: ChatDraft]) {
+        for (agentId, chat) in chats.sorted(by: { $0.key < $1.key }) where !chat.files.isEmpty {
+            drafts.restore(agentId: agentId, files: chat.files)
+        }
+    }
+
+    public func removeAll() {
+        for id in Array(tasks.keys) {
+            stop(id)
+        }
+        for id in Array(sources.keys) {
+            drop(id)
+        }
+        drafts.removeAll()
     }
 
     public nonisolated static func fileSize(_ file: URL) -> Int {
@@ -309,6 +349,7 @@ public final class AttachmentUploads {
         case .success(let file):
             drop(id)
             drafts.uploaded(id, file: file)
+            onChange?()
         case .failure(let error):
             if let failure = error as? UploadFailure {
                 if failure == .cancelled { return }
