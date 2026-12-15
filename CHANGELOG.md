@@ -30,7 +30,7 @@ How to keep it:
 
 - The Flock opens from the bird button in the sidebar or with ⇧⌘L, in up to three columns; right-click anything in it for its details and its link. TestFlight shows it as Mac build 0.1.0 (55).
 - Fixed: a chat left scrolled far up and opened again after new messages came stayed where it was; now it opens at the "Unread messages" line.
-- Fixed: the app could crash while the pointer moved over a chat that was changing, for example right after saving a secret card or sending a message.
+- Fixed: the app could crash while the pointer moved over a chat that was changing, for example right after saving a secret card, sending a message or closing a picture in the side pane.
 
 ### Server and agents
 

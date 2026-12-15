@@ -54,6 +54,7 @@ final class MacZoomAnchor: UIView {
         #if DEBUG
         resetRootForTest()
         HitTestHooks.arm(window)
+        HitTestProbe.arm()
         #endif
     }
 
