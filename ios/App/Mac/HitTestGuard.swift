@@ -403,6 +403,9 @@ enum HitUpdateHook {
         default:
             view.text = round % 2 == 1 ? long : "Short probe text"
             view.layoutManager.ensureLayout(for: view.textContainer)
+            if round % 2 == 1 {
+                view.setContentOffset(CGPoint(x: 0, y: max(0, view.contentSize.height - view.bounds.height)), animated: false)
+            }
         }
         AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): alive after it · \(HitTestGuard.answered - answered) hit tests answered none, \(HitTestGuard.deferred - deferred) hover updates deferred")
     }

@@ -2751,7 +2751,10 @@ hit_send() {
 }
 
 hits() {
-  local mode="$1" tag="$2"
+  local mode="$1" tag="$2" bars
+  bars="$(defaults read -g AppleShowScrollBars 2>/dev/null || echo unset)"
+  defaults write -g AppleShowScrollBars -string WhenScrolling
+  note "hits: scroll bars $bars, now WhenScrolling (overlay scroll bars, as with a trackpad)"
   hit_update "$mode" "$tag" direct unguarded
   hit_update "$mode" "$tag" direct guarded
   hit_update "$mode" "$tag" text unguarded
@@ -2759,6 +2762,7 @@ hits() {
   hit_update "$mode" "$tag" text nodefer
   hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-6}"
   hit_send "$mode" "$tag" guarded "${HIT_SEND_ROUNDS:-6}"
+  if [ "$bars" = unset ]; then defaults delete -g AppleShowScrollBars 2>/dev/null || true; else defaults write -g AppleShowScrollBars -string "$bars"; fi
 }
 
 steps="${SNAPSHOT_STEPS:-all}"
