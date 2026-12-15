@@ -52,7 +52,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_FILE_ROOTS` | Comma-separated folders inside which a file path in an agent's message opens in the apps. Keys, tokens, `.env` files, `~/.ssh` and other hidden folders never open (`docs/ARCHITECTURE.md`, section 13.5). `off` turns it off. | your home folder, `/tmp`, `CREW_HOME` and every agent's project folder |
 | `CREW_WORKSPACE` | Comma-separated folders the file browser of the iPhone and Mac apps shows; it never goes outside them. Keys, `.env` files and hidden folders stay hidden (`docs/ARCHITECTURE.md`, section 13.6). `off` turns folders off. | every agent's project folder, `CREW_PROJECTS_DIR`, `~/.t3/worktrees`, `CREW_HOME/agents` and `/tmp` |
 | `CREW_PROVIDER` | The T3 provider instance super agents run on (step 4). Empty = T3's default Claude. | empty |
-| `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4). Empty = T3's default Claude. | empty |
+| `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4), unless the agent names its own (`subProvider`, or `crew sub instance`). Empty = T3's default Claude. | empty |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
@@ -85,7 +85,7 @@ One entry per super agent:
 - `projectRoot`: the folder the agent works in. Add each one to T3 once: `t3 project add ~/projects/my-project`.
 - `identity`: the agent's area file, relative to `agents.json` (an absolute path works too). It describes the area: what it is, what is binding there, what the agent may do without asking. Start from `config/agent.example.md`; `{{name}}`, `{{owner}}` and `{{projectRoot}}` are filled in by Crew. Its first paragraph after the heading is what your other agents read about this area when they decide whose fault something is (`crew tell`), so say there what the agent owns.
 - `worktrees`: `true` when `projectRoot` is a git repository and sub-agents should each work in their own worktree; `false` for a plain folder. When a sub-agent is closed (`crew sub done` or `stop`), Crew removes its worktree if it is clean and merged into its base branch, and keeps it otherwise.
-- Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder), `linkLaunched` (follow threads other threads launch in that project) and `maintainsCrew` (`true` on at most one agent, when its area is your Crew install itself: your other agents then propose fixes for Crew's faults and annoyances to it with `crew tell`; without one they bring them to you). See `docs/ARCHITECTURE.md`, section 3.
+- Optional: `connectors` (the claude.ai connectors the project keeps, e.g. `["Slack", "Figma"]`; the others are switched off for that folder), `linkLaunched` (follow threads other threads launch in that project), `maintainsCrew` (`true` on at most one agent, when its area is your Crew install itself: your other agents then propose fixes for Crew's faults and annoyances to it with `crew tell`; without one they bring them to you) and `subProvider` (the T3 provider instance this agent's sub-agents and `crew bg` jobs start on, for example one signed in to another Claude subscription; it wins over `CREW_SUB_PROVIDER`, step 4). See `docs/ARCHITECTURE.md`, section 3.
 
 Crew reads the file only at start: restart Crew after a change. Without the file Crew refuses to start and says where it looked.
 
@@ -117,6 +117,11 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
   ```
 
   Create the instance before you set `CREW_SUB_PROVIDER`.
+- Optional: another Claude subscription for some agents' sub-agents (a work account, say). Sign Claude Code in to it in its own folder (`CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`), add a Claude instance whose home folder (`config.homePath` in T3's settings) is that folder, and name it in that agent's `subProvider`, or let the agent pick it with `crew sub instance <id>`. Give the instance the same settings your own Claude has, since Claude Code reads `settings.json` and `CLAUDE.md` from that folder, not from `~/.claude`: `"launchArgs": "--settings /home/you/.claude/settings.json"` brings your settings, Crew tells sub-agents on such an instance to read `~/.claude/CLAUDE.md`, and `autoCompactWindow` as for `claudeSub`. Crew checks that subscription's usage like your own (it reads the sign-in from `<homePath>/.credentials.json`), names it when its limit pauses a sub-agent, and the agent can move the sub-agent to another instance with `crew sub switch`:
+
+  ```json
+  "claudeWork": { "driver": "claudeAgent", "displayName": "Claude · work", "config": { "homePath": "/home/you/.claude-work", "launchArgs": "--settings /home/you/.claude/settings.json", "autoCompactWindow": "433000" } }
+  ```
 
 ## 5. The `crew` command
 

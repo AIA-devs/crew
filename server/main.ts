@@ -242,7 +242,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       supervisor?.pushAgent(agentId);
     } catch {}
   };
-  const limits = new Limits({ store, clock, timeZone: cfg.timezone, meters: () => usage.meters(), notice: (agentId, text) => void chat.notice(agentId, text), banner: (text) => banner("limit", "info", text) });
+  const limits = new Limits({ store, clock, timeZone: cfg.timezone, meters: () => usage.meters(), accountMeter: (home) => usage.accountMeter(home), notice: (agentId, text) => void chat.notice(agentId, text), banner: (text) => banner("limit", "info", text) });
   const fileAgents = overrides.agents ?? loadAgents(cfg);
   const fileIds = new Set(fileAgents.map((agent) => agent.id));
   const made = loadAppAgents(cfg.home, fileIds);
@@ -288,6 +288,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     bg: { model: cfg.bgModel, effort: cfg.bgEffort },
     provider: cfg.subProvider,
+    claudeHome: cfg.claudeHome,
+    meter: (home) => (home === null ? (usage.meters().find((meter) => meter.id === "claude") ?? null) : usage.accountMeter(home)),
+    limits,
     sendMaxTokens: cfg.subSendMaxTokens,
     closeWorktree: overrides.closeWorktree ?? (fake ? undefined : closeWorktree),
   });
@@ -357,6 +360,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     enabled: cfg.usage,
     pollMs: cfg.usagePollMs,
     claudeCredentials: cfg.claudeCredentials,
+    accounts: () => {
+      const known = subs;
+      const list = known?.instanceList() ?? [];
+      return list.flatMap((item) => {
+        const view = known!.instance(item.id, list);
+        return view.own && view.home !== null ? [view.home] : [];
+      });
+    },
     elevenLabsKey: () => (cfg.usageFake ? "fake" : readElevenLabsKey(cfg.elevenLabsKeyFile)),
     samples: store,
     onChange: () => broadcast({ t: "usage", meters: usage.meters() }),

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Store } from "./store.ts";
 
 export type UsageSeverity = "normal" | "warning" | "critical";
@@ -326,6 +327,7 @@ export type UsageDeps = {
   enabled: boolean;
   pollMs: number;
   claudeCredentials: string;
+  accounts?(): string[];
   elevenLabsKey(): string | null;
   samples: UsageSamples;
   onChange(): void;
@@ -368,6 +370,10 @@ type Outcome = { ok: true; meter: UsageMeter } | { ok: false; error: string } | 
 
 type MeterState = { meter: UsageMeter | null; running: Promise<void> | null; lastAt: number; lastError: string | null };
 
+type AccountState = MeterState & { waitUntil: number };
+
+type ClaudeOutcome = { ok: true; reading: UsageReading } | { ok: false; error: string };
+
 function readText(path: string): string | null {
   try {
     return readFileSync(path, "utf8");
@@ -392,8 +398,9 @@ export class Usage {
     claude: { meter: null, running: null, lastAt: Number.NEGATIVE_INFINITY, lastError: null },
     elevenlabs: { meter: null, running: null, lastAt: Number.NEGATIVE_INFINITY, lastError: null },
   };
+  private readonly accountStates = new Map<string, AccountState>();
   private json = "[]";
-  private claudeWaitUntil = Number.NEGATIVE_INFINITY;
+  private readonly claudeWait = { waitUntil: Number.NEGATIVE_INFINITY };
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: UsageDeps) {
@@ -406,6 +413,18 @@ export class Usage {
 
   meters(): UsageMeter[] {
     return USAGE_METERS.map((id) => this.states[id].meter).filter((meter): meter is UsageMeter => meter !== null);
+  }
+
+  accountMeter(home: string): UsageMeter | null {
+    return this.accountStates.get(resolve(home))?.meter ?? null;
+  }
+
+  private accountHomes(): string[] {
+    try {
+      return [...new Set((this.deps.accounts?.() ?? []).map((home) => resolve(home)))];
+    } catch {
+      return [];
+    }
   }
 
   start(): void {
@@ -429,12 +448,52 @@ export class Usage {
       if (state.running) runs.push(state.running);
       else if (now - state.lastAt > USAGE_REFRESH_MIN_MS) runs.push(this.checkMeter(id));
     }
+    for (const home of this.accountHomes()) {
+      const state = this.accountStates.get(home);
+      if (state?.running) runs.push(state.running);
+      else if (!state || now - state.lastAt > USAGE_REFRESH_MIN_MS) runs.push(this.checkAccount(home));
+    }
     return runs.length > 0 ? Promise.all(runs).then(() => undefined) : null;
   }
 
   check(): Promise<void> {
     if (!this.enabled) return Promise.resolve();
-    return Promise.all(USAGE_METERS.map((id) => this.checkMeter(id))).then(() => undefined);
+    return Promise.all([...USAGE_METERS.map((id) => this.checkMeter(id)), ...this.accountHomes().map((home) => this.checkAccount(home))]).then(() => undefined);
+  }
+
+  checkAccount(home: string): Promise<void> {
+    if (!this.enabled) return Promise.resolve();
+    const key = resolve(home);
+    let state = this.accountStates.get(key);
+    if (!state) {
+      state = { meter: null, running: null, lastAt: Number.NEGATIVE_INFINITY, lastError: null, waitUntil: Number.NEGATIVE_INFINITY };
+      this.accountStates.set(key, state);
+    }
+    if (state.running) return state.running;
+    const account = state;
+    account.lastAt = this.now();
+    account.running = this.runAccount(key, account).finally(() => {
+      account.running = null;
+    });
+    return account.running;
+  }
+
+  private async runAccount(home: string, state: AccountState): Promise<void> {
+    let outcome: ClaudeOutcome;
+    try {
+      outcome = await this.claudeReading(join(home, ".credentials.json"), state);
+    } catch {
+      outcome = { ok: false, error: USAGE_ERRORS.claudeAnswer };
+    }
+    if (outcome.ok) {
+      if (state.lastError !== null) this.deps.log("usage-ok", { meter: "claude", home });
+      state.lastError = null;
+      state.meter = usageMeter({ id: "claude", name: home, reading: outcome.reading, spent: { spent24h: null, spentSince: null }, now: this.now() });
+      return;
+    }
+    if (outcome.error !== state.lastError) this.deps.log("usage-error", { meter: "claude", home, error: outcome.error });
+    state.lastError = outcome.error;
+    if (state.meter) state.meter = { ...state.meter, error: outcome.error };
   }
 
   checkMeter(id: UsageMeterId): Promise<void> {
@@ -487,11 +546,17 @@ export class Usage {
   }
 
   private async checkClaude(): Promise<Outcome> {
+    const outcome = await this.claudeReading(this.deps.claudeCredentials, this.claudeWait);
+    if (!outcome.ok) return failed(outcome.error);
+    return { ok: true, meter: this.finish("claude", "Claude", outcome.reading, null, this.now()) };
+  }
+
+  private async claudeReading(credentials: string, wait: { waitUntil: number }): Promise<ClaudeOutcome> {
     const started = this.now();
-    if (started < this.claudeWaitUntil) return failed(USAGE_ERRORS.claudeWait);
-    const signIn = claudeSignIn((this.deps.readCredentials ?? readText)(this.deps.claudeCredentials));
-    if (!signIn) return failed(USAGE_ERRORS.claudeSignInMissing);
-    if (signIn.expiresAt !== null && signIn.expiresAt <= started) return failed(USAGE_ERRORS.claudeExpired);
+    if (started < wait.waitUntil) return { ok: false, error: USAGE_ERRORS.claudeWait };
+    const signIn = claudeSignIn((this.deps.readCredentials ?? readText)(credentials));
+    if (!signIn) return { ok: false, error: USAGE_ERRORS.claudeSignInMissing };
+    if (signIn.expiresAt !== null && signIn.expiresAt <= started) return { ok: false, error: USAGE_ERRORS.claudeExpired };
     let response: Response;
     try {
       response = await this.fetcher()(CLAUDE_USAGE_URL, {
@@ -499,25 +564,23 @@ export class Usage {
         signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
       });
     } catch {
-      return failed(USAGE_ERRORS.claudeNoAnswer);
+      return { ok: false, error: USAGE_ERRORS.claudeNoAnswer };
     }
     if (!response.ok) {
       await discard(response);
-      if (response.status === 401 || response.status === 403) return failed(USAGE_ERRORS.claudeExpired);
+      if (response.status === 401 || response.status === 403) return { ok: false, error: USAGE_ERRORS.claudeExpired };
       if (response.status === 429) {
         const now = this.now();
-        this.claudeWaitUntil = now + retryAfterMs(response.headers.get("retry-after"), now);
-        return failed(USAGE_ERRORS.claudeWait);
+        wait.waitUntil = now + retryAfterMs(response.headers.get("retry-after"), now);
+        return { ok: false, error: USAGE_ERRORS.claudeWait };
       }
-      return failed(USAGE_ERRORS.claudeHttp(response.status));
+      return { ok: false, error: USAGE_ERRORS.claudeHttp(response.status) };
     }
-    let reading: UsageReading;
     try {
-      reading = parseClaudeUsage(await response.json());
+      return { ok: true, reading: parseClaudeUsage(await response.json()) };
     } catch {
-      return failed(USAGE_ERRORS.claudeAnswer);
+      return { ok: false, error: USAGE_ERRORS.claudeAnswer };
     }
-    return { ok: true, meter: this.finish("claude", "Claude", reading, null, this.now()) };
   }
 
   private async checkElevenLabs(): Promise<Outcome> {

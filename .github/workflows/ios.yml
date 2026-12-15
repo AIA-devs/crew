@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, secrets, question, select, jump, reply, attach, sends, composer, page, drafts, switches, call, keys, files, picture, gif, folders, voice, sheets, agents, flock); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, secrets, question, select, jump, reply, attach, sends, composer, page, drafts, switches, call, keys, files, picture, gif, hits, folders, voice, sheets, agents, flock); empty runs all
         type: string
         default: ""
       snapshot_runner:

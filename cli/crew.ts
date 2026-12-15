@@ -11,14 +11,20 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew ask                                post a question card (JSON on stdin), prints its id
   crew close <qid> --answer <text>        close a card ${owner} answered in conversation
   crew call --reason <text>               ring ${owner} (blocked or urgent only), prints the call id
-  crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>]
+  crew sub start --title <t> --task <slug> [--model opus|fable] [--no-worktree] [--base <ref>] [--instance <name>]
                                           start a sub-agent (brief on stdin); prints <id> starting at once;
                                           the id works in every sub command, and a failed start comes back
-                                          as a [Sub-agent …] event
-  crew bg [--model sonnet|haiku|opus|fable] <text>|-
+                                          as a [Sub-agent …] event; --instance picks the T3 provider instance
+                                          (a Claude subscription) for this one
+  crew bg [--model sonnet|haiku|opus|fable] [--instance <name>] <text>|-
                                           quick background job (look-up, simple command) on a fast model: a
                                           sub-agent in the project folder, prints <id> starting «title»; its
                                           result comes back as an event, then Crew marks it done and archives it
+  crew sub instance [<name>|--reset]      the T3 provider instance your new sub-agents and bg jobs start on:
+                                          without arguments it and every Claude instance with its usage left;
+                                          <name> makes it your default, --reset goes back to the configured one
+  crew sub switch <id> <instance>         move a sub-agent to another instance between turns (its context
+                                          goes along); one paused by a usage limit continues there at once
   crew sub send [--force] <id> <text>|-   message a sub-agent: into its running turn at once, or a new turn
                                           when it is idle (held until its thread has started, or until a
                                           T3 prompt its turn waits on is answered); refused
@@ -263,17 +269,20 @@ async function main(argv: string[]): Promise<string> {
     case "bg": {
       let words = rest;
       let model: string | null = null;
-      if (words[0] === "--model") {
-        model = words[1] ?? "";
-        words = words.slice(2);
-      } else if (words[0]?.startsWith("--model=")) {
-        model = words[0].slice("--model=".length);
-        words = words.slice(1);
+      let instance: string | null = null;
+      for (;;) {
+        const name = words[0] === "--model" || words[0]?.startsWith("--model=") ? "model" : words[0] === "--instance" || words[0]?.startsWith("--instance=") ? "instance" : null;
+        if (!name) break;
+        const value = words[0]!.includes("=") ? words[0]!.slice(words[0]!.indexOf("=") + 1) : (words[1] ?? "");
+        words = words.slice(words[0]!.includes("=") ? 1 : 2);
+        if (name === "model") model = value;
+        else instance = value;
       }
       if (model !== null && !["sonnet", "haiku", "opus", "fable"].includes(model)) throw new CliError("--model must be sonnet, haiku, opus or fable");
+      if (instance !== null && !instance.trim()) throw new CliError("--instance needs a T3 provider instance (crew sub instance lists them)");
       const text = words.length === 0 ? await readStdin("job text") : await textArg(words, "job text");
-      if (!text.trim()) throw new CliError('usage: crew bg [--model sonnet|haiku|opus|fable] "<what to do>" (or the text on stdin)');
-      return call("bg", { text, ...(model ? { model } : {}) });
+      if (!text.trim()) throw new CliError('usage: crew bg [--model sonnet|haiku|opus|fable] [--instance <name>] "<what to do>" (or the text on stdin)');
+      return call("bg", { text, ...(model ? { model } : {}), ...(instance ? { instance } : {}) });
     }
     case "tell": {
       const parsed = parse(rest, ["task"]);
@@ -385,13 +394,30 @@ async function sub(args: string[]): Promise<string> {
   const [action, ...rest] = args;
   switch (action) {
     case "start": {
-      const parsed = parse(rest, ["title", "model", "base", "task"]);
+      const parsed = parse(rest, ["title", "model", "base", "task", "instance"]);
       const title = requireFlag(parsed, "title");
       const model = flag(parsed, "model");
       if (model && model !== "opus" && model !== "fable") throw new CliError("--model must be opus or fable");
+      const instance = flag(parsed, "instance");
+      if (instance !== undefined && !instance.trim()) throw new CliError("--instance needs a T3 provider instance (crew sub instance lists them)");
       const brief = await readStdin("brief");
       if (!brief.trim()) throw new CliError("the brief on stdin is empty");
-      return call("sub/start", { title, model: model ?? null, noWorktree: parsed.flags.has("no-worktree"), base: flag(parsed, "base") ?? null, task: flag(parsed, "task") ?? null, brief });
+      return call("sub/start", { title, model: model ?? null, noWorktree: parsed.flags.has("no-worktree"), base: flag(parsed, "base") ?? null, task: flag(parsed, "task") ?? null, brief, ...(instance ? { instance } : {}) });
+    }
+    case "instance": {
+      const parsed = parse(rest, []);
+      const usage = "usage: crew sub instance [<name>|--reset]";
+      if ([...parsed.flags.keys()].some((name) => name !== "reset") || parsed.positional.length > 1) throw new CliError(usage);
+      if (parsed.flags.has("reset")) {
+        if (parsed.positional.length > 0) throw new CliError(usage);
+        return call("sub/instance", { reset: true });
+      }
+      return call("sub/instance", parsed.positional[0] ? { instance: parsed.positional[0] } : {});
+    }
+    case "switch": {
+      const [id, instance, ...extra] = rest;
+      if (!id || !instance || extra.length > 0 || id.startsWith("--") || instance.startsWith("--")) throw new CliError("usage: crew sub switch <id> <instance>");
+      return call("sub/switch", { id, instance });
     }
     case "send": {
       const args = [...rest];
@@ -429,7 +455,7 @@ async function sub(args: string[]): Promise<string> {
       return call(`sub/${action}`, { id });
     }
     default:
-      throw new CliError("usage: crew sub start|send|list|show|link|done|stop (crew --help)");
+      throw new CliError("usage: crew sub start|send|list|show|link|done|stop|instance|switch (crew --help)");
   }
 }
 

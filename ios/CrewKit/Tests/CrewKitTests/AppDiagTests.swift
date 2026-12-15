@@ -104,6 +104,25 @@ final class AppDiagTests: XCTestCase {
         XCTAssertEqual(CrashMark.name(11), "SIGSEGV")
     }
 
+    func testCrashMarkKeepsADeepStack() {
+        let frames: [UInt64] = (0..<200).map { (index: Int) -> UInt64 in 0x1_8000_0000 + UInt64(index) * 16 }
+        XCTAssertEqual(CrashMark.parse(CrashMark.encode(signal: 6, frames: frames))?.frames, frames)
+    }
+
+    func testLongTextSplitsIntoPartsThatFitAnEvent() {
+        let lines: [String] = (0..<300).map { (index: Int) -> String in "\(index) SwiftUI +0x12f77b4 " + String(repeating: "x", count: 100) }
+        let parts: [String] = AppDiagText.parts(["crashed: SIGABRT"] + lines)
+        XCTAssertGreaterThan(parts.count, 1)
+        XCTAssertTrue(parts.allSatisfy { (part: String) -> Bool in part.count <= AppDiagOutbox.detailLimit })
+        XCTAssertTrue(parts[0].hasPrefix("crashed: SIGABRT\n0 SwiftUI"))
+        XCTAssertTrue(parts[1].hasPrefix("part 2 of \(parts.count)\n"))
+        let joined: [String] = parts.enumerated().flatMap { (index: Int, part: String) -> [String] in
+            Array(part.components(separatedBy: "\n").dropFirst(index == 0 ? 0 : 1))
+        }
+        XCTAssertEqual(joined, ["crashed: SIGABRT"] + lines)
+        XCTAssertEqual(AppDiagText.parts(["short", "text"]), ["short\ntext"])
+    }
+
     private func record(phase: String, clean: Bool = false) -> RunRecord {
         var record = RunRecord(launch: "a1b2", build: "0.1.0 (43)", startedAt: 1_781_000_000_000, phase: phase)
         record.beatAt = 1_781_000_000_000 + 754_000
