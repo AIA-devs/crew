@@ -1049,16 +1049,17 @@ describe("a fallback chain of Claude subscriptions", () => {
   const limitNotices = (agentId: string) => notices(app, agentId).filter((t) => /limit|failed/.test(t));
   const lastSelection = (threadId: string) => app.fake.selections.filter((s) => s.threadId === threadId).at(-1)?.modelSelection?.instanceId ?? null;
 
-  function chainApp(used: { owner: number; micro: number } | null = null, env: Record<string, string> = {}): { microHome: string } {
+  function chainApp(used: { owner: number; micro: number; ownerReset?: string | null } | null = null, env: Record<string, string> = {}): { signIn: (expiresAt: number | null) => void; restart: () => Promise<void> } {
     const state = used;
     const usageFetch = async (url: string, init: { headers: Record<string, string> }) => {
       if (url !== CLAUDE_USAGE_URL || !state) return new Response("{}", { status: 404 });
       const micro = init.headers.authorization === "Bearer micro1-token";
       const percent = micro ? state.micro : state.owner;
-      const resetsAt = micro ? MICRO_RESET : RESET;
+      const resetsAt = micro ? MICRO_RESET : state.ownerReset === undefined ? RESET : state.ownerReset;
       return new Response(JSON.stringify({ limits: [{ kind: "weekly_all", group: "weekly", percent, percent_precise: percent, severity: "normal", resets_at: resetsAt, scope: null, is_active: true }] }), { status: 200 });
     };
-    app = makeApp({ env: { ...CHAIN, ...(used ? { CREW_USAGE: "on" } : {}), ...env }, overrides: used ? { usageFetch } : {} });
+    const overrides = used ? { usageFetch } : {};
+    app = makeApp({ env: { ...CHAIN, ...(used ? { CREW_USAGE: "on" } : {}), ...env }, overrides });
     const microHome = join(app.fx.dir, "claude-micro1");
     app.fake.instanceList = [
       { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
@@ -1067,11 +1068,18 @@ describe("a fallback chain of Claude subscriptions", () => {
       { id: "claudeCrewMicro1", driver: "claudeAgent", name: "Claude · Crew · micro1", home: microHome },
       { id: "claudeMicro1", driver: "claudeAgent", name: "Claude · micro1", home: microHome },
     ];
-    for (const [dir, token] of [[join(app.fx.dir, "claude"), "main-token"], [microHome, "micro1-token"]] as const) {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: null } }));
-    }
-    return { microHome };
+    const signIn = (expiresAt: number | null) => {
+      for (const [dir, token] of [[join(app.fx.dir, "claude"), "main-token"], [microHome, "micro1-token"]] as const) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt } }));
+      }
+    };
+    signIn(null);
+    const restart = async () => {
+      await app.stop();
+      app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake, overrides });
+    };
+    return { signIn, restart };
   }
 
   test("a super agent the owner's limit stops moves to the next subscription at once with its context instead of pausing, and its next message after the reset brings it back", async () => {
@@ -1244,6 +1252,94 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.deepEqual(app.limits.list(), []);
     await app.agents.kick("alpha");
     assert.ok(sentTo(app, alpha).at(-1)!.endsWith(`\n\n[Sub-agent ${thread} «Сделать рассылку» · moved to claudeMicro1 (Claude · micro1)]\nIts turn stopped on the usage limit of Andrei's Claude subscription (it resets Tue 2026-12-01 13:00), so Crew moved it to claudeMicro1 (Claude · micro1) with its context, and it continues there now; nothing to do.`));
+  });
+
+  test("while Claude's sign-in has expired and no check works, a restart does not bring work back to a subscription whose limit is still reached; it goes back after the reset without any new reading", async () => {
+    const used = { owner: 50, micro: 10 };
+    const { signIn, restart } = chainApp(used);
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    const idle = await sub(app);
+    app.fake.reply(idle, "Готово, жду.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    const say = async (text: string) => {
+      await app.actions.andreiText("alpha", text);
+      const sent = sentTo(app, alpha).at(-1)!;
+      app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+      return [lastSelection(alpha), sent.includes("[Crew · moved]")];
+    };
+    used.owner = 97;
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual(await say("Как дела?"), ["claudeCrewMicro1", true]);
+    app.clock.set("2026-12-01T11:00:00.000Z");
+    signIn(app.clock.ms - 1);
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual(await say("А сейчас?"), ["claudeCrewMicro1", false], "a failed check is not room");
+    await restart();
+    await app.supervisor.poll();
+    assert.deepEqual(await say("Перезапустили?"), ["claudeCrewMicro1", false], "before the first check after the restart");
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual(await say("Точно?"), ["claudeCrewMicro1", false], "after a first check that failed");
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit is reached until 13:00: agents work on Claude · micro1 meanwhile.");
+    const fresh = await startSub(app, "alpha", { title: "Новая", brief: "Сделай." });
+    const job = (await (await app.subs.background("alpha", "Проверь сборку.")).started)!;
+    const chosen = await startSub(app, "alpha", { title: "Только личная", brief: "Сделай.", instance: "claudeSub" });
+    assert.deepEqual([fresh, job, chosen].map((id) => app.store.sub(id)!.provider), ["claudeMicro1", "claudeMicro1", "claudeSub"], "new work starts on the next one, an instance chosen on purpose stays");
+    await app.subs.send("alpha", idle, "Ещё одно.");
+    assert.equal(app.store.sub(idle)!.provider, "claudeMicro1", "an idle one leaves the subscription without room");
+    assert.deepEqual(app.store.events("agent-moved").map((e) => (e.detail as { to: string }).to), ["claudeCrewMicro1"]);
+    app.clock.set("2026-12-01T13:00:30.000Z");
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.equal(app.usage.meters()[0]!.checkedAt, "2026-12-01T10:00:00.000Z", "still no new reading");
+    assert.equal(app.hub.bannerFrame().text, "");
+    assert.deepEqual(await say("А теперь?"), ["claudeCrew", true]);
+    const back = await startSub(app, "alpha", { title: "Опять личная", brief: "Сделай." });
+    assert.equal(app.store.sub(back)!.provider, "claudeSub");
+  });
+
+  test("work paused with no subscription left stays paused through a restart without a reading, and a fresh reading that shows room brings it back before the reset", async () => {
+    const used = { owner: 97, micro: 10 };
+    const { signIn, restart } = chainApp(used);
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    assert.deepEqual([app.store.sub(thread)!.provider, lastSelection(alpha)], ["claudeMicro1", "claudeCrewMicro1"]);
+    app.fake.hitLimit(thread, MICRO_RESET);
+    app.fake.hitLimit(alpha, MICRO_RESET);
+    await app.supervisor.poll();
+    const paused = () => app.limits.list().map((p) => [p.threadId, p.moved ?? null]).sort();
+    assert.deepEqual(paused(), [[alpha, null], [thread, null]].sort());
+    signIn(app.clock.ms - 1);
+    await restart();
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual(paused(), [[alpha, null], [thread, null]].sort());
+    assert.deepEqual([app.store.sub(thread)!.provider, lastSelection(alpha)], ["claudeMicro1", "claudeCrewMicro1"]);
+    signIn(null);
+    used.owner = 2;
+    await app.usage.check();
+    await app.supervisor.poll();
+    assert.deepEqual([app.store.sub(thread)!.provider, lastSelection(alpha)], ["claudeSub", "claudeCrew"]);
+  });
+
+  test("a reached limit whose reset time is not known holds without new readings for a week, the longest window, and not forever", async () => {
+    const { signIn, restart } = chainApp({ owner: 99, micro: 10, ownerReset: null });
+    await app.usage.check();
+    signIn(app.clock.ms - 1);
+    await restart();
+    const ok = () => app.fallback.room("claudeCrew", "claude-opus-5-5").ok;
+    app.clock.set("2026-12-08T09:59:00.000Z");
+    assert.equal(ok(), false);
+    app.clock.set("2026-12-08T10:00:00.000Z");
+    assert.equal(ok(), true);
   });
 
   test("in a call, his words the limit stopped are sent again on the next subscription and the answer is spoken", async () => {

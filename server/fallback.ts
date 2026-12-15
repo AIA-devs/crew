@@ -8,6 +8,7 @@ export type Role = "agent" | "sub";
 
 export const ACCOUNT_LIMITS_SETTING = "accountLimits";
 export const UNKNOWN_LIMIT_MS = 30 * 60_000;
+export const LONGEST_WINDOW_MS = 7 * 24 * 60 * 60_000;
 export const INSTANCES_TTL_MS = 10_000;
 const CLAUDE_DRIVER = "claudeAgent";
 const MODEL_FAMILIES = new Set(["opus", "fable", "sonnet", "haiku"]);
@@ -171,7 +172,8 @@ export class Fallback {
     for (const limit of meter?.limits ?? []) {
       if (limit.scope && limit.scope !== family) continue;
       if (limit.usedPercent < threshold) continue;
-      if (limit.resetsAt && Date.parse(limit.resetsAt) <= now) continue;
+      const ends = limit.resetsAt ? Date.parse(limit.resetsAt) : Date.parse(meter!.checkedAt) + LONGEST_WINDOW_MS;
+      if (ends <= now) continue;
       why ??= "meter";
       later(limit.resetsAt);
     }

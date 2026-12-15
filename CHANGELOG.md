@@ -22,6 +22,7 @@ How to keep it:
 ### Server and agents
 
 - An agent gets a video you send as a file, a sheet of frames from it and a transcript of its sound (the frames and the transcript need ffmpeg on the server).
+- Fixed: after a restart of Crew, agents could go back to a Claude subscription whose usage limit was still reached; now they stay on the other one until the limit resets or has room again, and the Claude usage indicator keeps its last values through a restart.
 
 ## 0.1.0 (57) - 2026-12-15
 

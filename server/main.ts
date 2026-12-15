@@ -387,7 +387,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       });
     },
     elevenLabsKey: () => (cfg.usageFake ? "fake" : readElevenLabsKey(cfg.elevenLabsKeyFile)),
-    samples: store,
+    store,
     onChange: () => broadcast({ t: "usage", meters: usage.meters() }),
     log: (kind, detail) => store.addEvent(kind, null, detail),
     fetch: overrides.usageFetch ?? (cfg.usageFake ? fakeUsageFetch(() => clock().getTime()) : undefined),
