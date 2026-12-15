@@ -22,7 +22,8 @@ final class FlockTests: CrewUITestCase {
         XCTAssertGreaterThan(Double(pinched), Double(opened) * 1.5, "pinching did not zoom the board")
         attach("flock-light-zoomed")
 
-        let mover: XCUIElement = try XCTUnwrap(visibleNode(), "no node on the screen after zooming")
+        let found: XCUIElement = try XCTUnwrap(visibleNode(), "no node on the screen after zooming")
+        let mover: XCUIElement = app.buttons[found.identifier]
         let before: CGRect = mover.frame
         let rightward: Bool = before.midX < app.windows.firstMatch.frame.width / 2
         let from: CGVector = CGVector(dx: rightward ? 0.3 : 0.7, dy: 0.62)
@@ -89,9 +90,12 @@ final class FlockTests: CrewUITestCase {
     private func visibleNode() -> XCUIElement? {
         let window: CGRect = app.windows.firstMatch.frame
         let nodes: [XCUIElement] = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "flock.node.")).allElementsBoundByIndex
-        return nodes.first { (element: XCUIElement) in
+        let inside: [XCUIElement] = nodes.filter { (element: XCUIElement) in
             let frame: CGRect = element.frame
-            return frame.midX > window.width * 0.2 && frame.midX < window.width * 0.8 && frame.midY > window.height * 0.2 && frame.midY < window.height * 0.8
+            return frame.midX > window.width * 0.05 && frame.midX < window.width * 0.95 && frame.midY > window.height * 0.25 && frame.midY < window.height * 0.8
+        }
+        return inside.min { (one: XCUIElement, other: XCUIElement) in
+            abs(one.frame.midX - window.midX) + abs(one.frame.midY - window.midY) < abs(other.frame.midX - window.midX) + abs(other.frame.midY - window.midY)
         }
     }
 }
