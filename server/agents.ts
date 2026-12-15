@@ -8,6 +8,7 @@ import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
+import { type Fallback, movedNote } from "./fallback.ts";
 import { limitHit } from "./limits.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
@@ -258,6 +259,7 @@ export type AgentsDeps = {
   voices?: Voice[];
   random?: () => number;
   limits?: { held(threadId: string): boolean; paused(threadId: string): boolean };
+  fallback?: Fallback;
 };
 
 const LIMIT_PASS: ReadonlySet<string> = new Set([...ANDREI_SOURCES, "call-control"]);
@@ -901,19 +903,58 @@ export class Agents {
     }
   }
 
-  selectionFor(agentId: string): ModelSelection | null {
+  instanceFor(agentId: string, model: string | null, current: string | null): string {
+    const fallback = this.deps.fallback;
+    if (!fallback?.enabled("agent") || this.config(agentId).sourceThreadId) return this.provider();
+    return fallback.pick("agent", model) ?? (current !== null && fallback.inChain("agent", current) ? current : this.provider());
+  }
+
+  currentSelection(agentId: string): ModelSelection | null {
+    const threadId = this.row(agentId).current_thread_id;
+    if (!threadId || !this.deps.fallback?.enabled("agent")) return null;
+    try {
+      return this.deps.t3.thread(threadId)?.selection ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  selectionFor(agentId: string, current: ModelSelection | null = this.currentSelection(agentId)): ModelSelection | null {
     if (this.config(agentId).sourceThreadId) return null;
     const model = this.row(agentId).model || DEFAULT_MODEL;
-    if (model !== DEFAULT_MODEL) return null;
-    return { instanceId: this.provider(), model, options: [{ id: "effort", value: CHAT_EFFORT }] };
+    const instanceId = this.instanceFor(agentId, model === DEFAULT_MODEL ? model : current?.model || model, current?.instanceId ?? null);
+    if (model === DEFAULT_MODEL) return { instanceId, model, options: [{ id: "effort", value: CHAT_EFFORT }] };
+    if (current && current.instanceId !== instanceId) return { ...current, instanceId };
+    return null;
+  }
+
+  private moveNote(agentId: string, current: ModelSelection | null, next: ModelSelection | null): string | null {
+    const fallback = this.deps.fallback;
+    if (!fallback || !current || !next || current.instanceId === next.instanceId) return null;
+    const from = fallback.account(current.instanceId);
+    const to = fallback.account(next.instanceId);
+    if (from.key === to.key) return null;
+    const chain = fallback.chain("agent");
+    const back = chain.indexOf(current.instanceId) > chain.indexOf(next.instanceId) && chain.includes(next.instanceId);
+    const until = back ? null : fallback.until(current.instanceId, next.model);
+    this.deps.store.addEvent("agent-moved", agentId, { from: current.instanceId, to: next.instanceId, back, until });
+    return movedNote({ from, to, toLabel: fallback.label(next.instanceId), until, back, stamp: (iso) => this.stamp(new Date(iso)) });
+  }
+
+  wouldMove(agentId: string): boolean {
+    const current = this.currentSelection(agentId);
+    const next = this.selectionFor(agentId, current);
+    return current !== null && next !== null && current.instanceId !== next.instanceId;
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
     this.beginSend(threadId);
     try {
-      const modelSelection = this.selectionFor(agentId);
+      const current = this.currentSelection(agentId);
+      const modelSelection = this.selectionFor(agentId, current);
+      const note = payload.moveNoted === true ? null : this.moveNote(agentId, current, modelSelection);
       const images = nativeImages(payload.attachments);
-      const result = await this.deps.t3.send(threadId, text, { ...(modelSelection ? { modelSelection } : {}), ...(images.length > 0 ? { images } : {}) });
+      const result = await this.deps.t3.send(threadId, note ? `${text}\n\n${note}` : text, { ...(modelSelection ? { modelSelection } : {}), ...(images.length > 0 ? { images } : {}) });
       this.syncWarm(agentId);
       this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
       if (images.length > 0) this.deps.store.addEvent(result.attached === images.length ? "images-attached" : "images-path-only", agentId, { runId: result.runId, images: images.length, attached: result.attached ?? 0, ...(result.attachError ? { error: result.attachError } : {}) });
@@ -963,7 +1004,7 @@ export class Agents {
     return this.bootstrapText(agentId, { items: [], text, source: "created", callId: null, payload: {} }, header);
   }
 
-  bootstrapText(agentId: string, unit: Unit, header: string[] | null = null): string {
+  bootstrapText(agentId: string, unit: Unit, header: string[] | null = null, instance: string | null = null): string {
     const agent = this.config(agentId);
     const store = this.deps.store;
     const queued = store.outbox(agentId);
@@ -1001,8 +1042,11 @@ export class Agents {
         archive = [];
       }
     }
+    const fallback = this.deps.fallback;
+    const own = instance !== null && fallback ? fallback.account(instance) : null;
+    const profile = own?.own ? [CREW_MESSAGES.ownProfile(fallback!.label(instance!))] : [];
     return [
-      ...(header ?? [`[Crew · new context · ${this.stamp()}]`, ...archive]),
+      ...(header ?? [`[Crew · new context · ${this.stamp()}]`, ...archive, ...profile]),
       this.renderRules(agent).trim(),
       "",
       "## index.md, as it is now",
@@ -1064,8 +1108,9 @@ export class Agents {
       const rules = this.rulesVersion(agent);
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
-        const message = this.bootstrapText(agentId, unit);
-        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: this.provider() });
+        const instance = this.instanceFor(agentId, model, null);
+        const message = this.bootstrapText(agentId, unit, null, instance);
+        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance });
       }
       const fresh = started;
       store.tx(() => {
@@ -1360,11 +1405,11 @@ export class Agents {
     }
   }
 
-  resumeAfterLimit(agentId: string, threadId: string, text: string): Promise<SendResult> {
+  resumeAfterLimit(agentId: string, threadId: string, text: string, extra: Record<string, unknown> = {}): Promise<SendResult> {
     return this.chain(`agent:${agentId}`, async () => {
       const row = this.row(agentId);
       if (row.current_thread_id !== threadId || row.stale !== 0 || this.gone.has(agentId)) return { ok: false, error: "context changed" };
-      return this.rawSend(agentId, threadId, stampHeader(text, this.stamp()), "resume", null, { text });
+      return this.rawSend(agentId, threadId, stampHeader(text, this.stamp()), "resume", null, { text, ...extra });
     });
   }
 
@@ -1373,6 +1418,11 @@ export class Agents {
       const row = this.row(agentId);
       const threadId = row.current_thread_id;
       if (!threadId || row.stale !== 0 || row.prepare_run_id || this.refreshing.has(agentId) || this.gone.has(agentId) || this.hasOutbox(agentId)) return false;
+      if (source === "keepalive" && this.wouldMove(agentId)) {
+        this.deps.store.updateAgent(agentId, { last_keepalive_at: this.deps.clock().toISOString() });
+        this.deps.store.addEvent("keepalive-skipped", agentId, { reason: "moving to another subscription" });
+        return false;
+      }
       const result = await this.rawSend(agentId, threadId, text, source, null, { text, ...(reason ? { reason } : {}) });
       if (!result.ok || !result.runId) return false;
       if (source === "keepalive") this.deps.store.updateAgent(agentId, { last_keepalive_at: this.deps.clock().toISOString() });

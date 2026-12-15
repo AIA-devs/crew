@@ -337,7 +337,8 @@ export class Api {
                 : sent.delivery === "held"
                   ? `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`
                   : `delivered to ${sent.threadId}`;
-        return { text, ...sent };
+        const moved = sent.movedTo ? `; Crew first moved it to ${deps.subs.instanceLabel(deps.subs.instance(sent.movedTo))} with its context, as the usage limit of its subscription is reached` : "";
+        return { text: `${text}${moved}`, ...sent };
       },
       "sub/list": (agentId) => {
         const rows = deps.subs.listed(agentId);
@@ -450,11 +451,17 @@ export class Api {
     const agenda = deps.store.agenda(agentId);
     const schedules = deps.schedules?.lines(agentId) ?? [];
     const sleep = deps.sleep?.state() ?? null;
+    let instance: string | null = null;
+    if (row.current_thread_id) {
+      try {
+        instance = deps.t3.thread(row.current_thread_id)?.selection?.instanceId ?? null;
+      } catch {}
+    }
     const lines = [
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
       `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
-      `Thread: ${row.current_thread_id ?? "-"}`,
+      `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}`,
       `Open questions: ${questions.length}`,
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
       `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; new ones and bg jobs start on ${deps.subs.defaultProvider(agentId)}`,

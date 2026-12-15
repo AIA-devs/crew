@@ -497,6 +497,10 @@ export class FakeT3 implements T3 {
     }
     const runId = this.enqueueRun(threadId, message);
     thread.settled = null;
+    if (opts.modelSelection && !opts.steer) {
+      thread.selection = { ...opts.modelSelection };
+      thread.model = opts.modelSelection.model;
+    }
     if (this.failAfterSend) {
       const error = this.failAfterSend;
       this.failAfterSend = null;

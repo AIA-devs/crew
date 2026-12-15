@@ -22,6 +22,7 @@ export type LimitPause = {
   provider?: string | null;
   account?: string | null;
   home?: string | null;
+  moved?: string | null;
 };
 
 export type LimitAccount = { provider: string; name: string; home: string };
@@ -34,6 +35,7 @@ export const RESUME_STUCK_MS = 10 * 60_000;
 export const RESUME_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 export const LIMIT_RESUME_TEXT = "[Crew] Claude's usage limit stopped your previous turn. It has reset now: continue where you left off.";
 export const limitCallText = (when: string): string => `Лимит Claude закончился, продолжу после ${when}.`;
+export const LIMIT_MOVED_CALL_TEXT = "Лимит этой подписки Claude закончился, перехожу на другую. Повтори, пожалуйста.";
 export const LIMIT_RESUME_AGENT_TEXT = ["[Crew · usage limit reset]", "Claude's usage limit stopped your previous turn. It has reset now: continue where you left off."].join("\n");
 
 export function isLimitText(text: string): boolean {
@@ -82,7 +84,7 @@ export type LimitsDeps = {
   banner(text: string | null): void;
 };
 
-export type PauseInput = { agentId: string; threadId: string; kind: PauseKind; run: T3Run; hit: T3Limit; quiet?: boolean; provider?: string | null; account?: LimitAccount | null };
+export type PauseInput = { agentId: string; threadId: string; kind: PauseKind; run: T3Run; hit: T3Limit; quiet?: boolean; provider?: string | null; account?: LimitAccount | null; moved?: string | null };
 
 function isPause(value: unknown): value is LimitPause {
   const p = value as LimitPause;
@@ -99,7 +101,7 @@ export class Limits {
   private read(): Record<string, LimitPause> {
     const raw = this.deps.store.setting(LIMIT_SETTING);
     const out: Record<string, LimitPause> = {};
-    if (raw && typeof raw === "object") for (const value of Object.values(raw as Record<string, unknown>)) if (isPause(value)) out[value.threadId] = { ...value, ordinal: Number(value.ordinal) || 0, tries: Number(value.tries) || 0, resumedAt: value.resumedAt ?? null, resetAt: value.resetAt ?? null, quiet: value.quiet === true, told: value.told === true };
+    if (raw && typeof raw === "object") for (const value of Object.values(raw as Record<string, unknown>)) if (isPause(value)) out[value.threadId] = { ...value, ordinal: Number(value.ordinal) || 0, tries: Number(value.tries) || 0, resumedAt: value.resumedAt ?? null, resetAt: value.resetAt ?? null, quiet: value.quiet === true, told: value.told === true, moved: typeof value.moved === "string" && value.moved ? value.moved : null };
     return out;
   }
 
@@ -157,7 +159,8 @@ export class Limits {
     const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
     const base = Number.isFinite(resetMs) ? resetMs + RESUME_AFTER_RESET_MS : now.getTime() + UNKNOWN_RESET_MS;
     const backoff = RESUME_BACKOFF_MS[Math.min(tries, RESUME_BACKOFF_MS.length - 1)]!;
-    const resumeAt = new Date(Math.max(base, now.getTime() + backoff)).toISOString();
+    const moved = input.moved || null;
+    const resumeAt = moved ? now.toISOString() : new Date(Math.max(base, now.getTime() + backoff)).toISOString();
     const pause: LimitPause = {
       threadId: input.threadId,
       agentId: input.agentId,
@@ -173,14 +176,15 @@ export class Limits {
       quiet: input.quiet === true,
       ...(input.provider ? { provider: input.provider } : {}),
       ...(account ? { account: account.name, home: account.home } : {}),
+      ...(moved ? { moved } : {}),
     };
     const shown = this.shownAt(pause);
-    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && (p.home ?? null) === (pause.home ?? null));
-    const known = before !== null && !before.quiet && !before.told;
-    const noticed = !pause.quiet && !known && !others.some((p) => Math.abs(Date.parse(this.shownAt(p)) - Date.parse(shown)) < 5 * 60_000);
+    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && !p.moved && (p.home ?? null) === (pause.home ?? null));
+    const known = before !== null && !before.quiet && !before.moved && !before.told;
+    const noticed = !pause.quiet && !moved && !known && !others.some((p) => Math.abs(Date.parse(this.shownAt(p)) - Date.parse(shown)) < 5 * 60_000);
     all[input.threadId] = pause;
     this.write(all);
-    this.deps.store.addEvent("limit-paused", input.agentId, { threadId: input.threadId, kind: input.kind, runId: input.run.runId, resetAt: pause.resetAt, resumeAt, tries, quiet: pause.quiet, ...(pause.provider ? { provider: pause.provider } : {}) });
+    this.deps.store.addEvent("limit-paused", input.agentId, { threadId: input.threadId, kind: input.kind, runId: input.run.runId, resetAt: pause.resetAt, resumeAt, tries, quiet: pause.quiet, ...(pause.provider ? { provider: pause.provider } : {}), ...(moved ? { moved } : {}) });
     if (noticed) this.deps.notice(input.agentId, TEXT.limitPaused(this.label(shown), pause.account));
     return { pause, noticed, first: before === null };
   }
@@ -190,7 +194,7 @@ export class Limits {
     const pause = all[threadId];
     if (!pause) return null;
     delete all[threadId];
-    const tell = passed && pause.resumedAt !== null && !pause.told && !pause.quiet;
+    const tell = passed && pause.resumedAt !== null && !pause.told && !pause.quiet && !pause.moved;
     if (tell) for (const other of Object.values(all)) if (other.agentId === pause.agentId && other.resumedAt !== null && (other.home ?? null) === (pause.home ?? null)) all[other.threadId] = { ...other, told: true };
     this.write(all);
     this.deps.store.addEvent("limit-cleared", pause.agentId, { threadId, kind: pause.kind, reason, resumed: pause.resumedAt !== null });
@@ -211,6 +215,14 @@ export class Limits {
     this.write(all);
   }
 
+  markMoved(threadId: string, from: string, to: string): void {
+    const all = this.read();
+    const pause = all[threadId];
+    if (!pause) return;
+    all[threadId] = { ...pause, provider: from, moved: to, resumedAt: null, resumeAt: this.deps.clock().toISOString() };
+    this.write(all);
+  }
+
   retryLater(threadId: string): void {
     const all = this.read();
     const pause = all[threadId];
@@ -220,7 +232,7 @@ export class Limits {
   }
 
   refreshBanner(all: Record<string, LimitPause> = this.read()): void {
-    const held = Object.values(all).filter((pause) => pause.resumedAt === null && !pause.quiet);
+    const held = Object.values(all).filter((pause) => pause.resumedAt === null && !pause.quiet && !pause.moved);
     if (held.length === 0) {
       this.deps.banner(null);
       return;

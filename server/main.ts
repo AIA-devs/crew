@@ -3,13 +3,13 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
-import { type AgentConfig, applyEnvFile, type Config, loadAgents, loadAppAgents, loadConfig, validSpeechRate } from "./config.ts";
+import { type AgentConfig, applyEnvFile, type Config, FALLBACK_LEFT_DEFAULT, loadAgents, loadAppAgents, loadConfig, validSpeechRate } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
@@ -34,9 +34,10 @@ import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
-import type { T3 } from "./t3/types.ts";
+import { CLAUDE_DRIVER, type T3 } from "./t3/types.ts";
 import { FAKE_CLAUDE_CREDENTIALS, fakeUsageFetch, type Fetcher, Usage } from "./usage.ts";
 import { Limits } from "./limits.ts";
+import { Fallback } from "./fallback.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
@@ -83,6 +84,7 @@ export type App = {
   pullRequests: PullRequests;
   usage: Usage;
   limits: Limits;
+  fallback: Fallback;
   watchdog: Watchdog;
   api: Api;
   ws: WsServer;
@@ -243,6 +245,18 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     } catch {}
   };
   const limits = new Limits({ store, clock, timeZone: cfg.timezone, meters: () => usage.meters(), accountMeter: (home) => usage.accountMeter(home), notice: (agentId, text) => void chat.notice(agentId, text), banner: (text) => banner("limit", "info", text) });
+  const fallback = new Fallback({
+    store,
+    clock,
+    chains: { agent: [cfg.provider || "claudeAgent", ...(cfg.providerFallback ?? [])], sub: [cfg.subProvider || "claudeAgent", ...(cfg.subProviderFallback ?? [])] },
+    leftPercent: cfg.fallbackLeftPercent ?? FALLBACK_LEFT_DEFAULT,
+    claudeHome: cfg.claudeHome,
+    instances: () => t3.instances?.() ?? null,
+    ownerMeter: () => usage.meters().find((meter) => meter.id === "claude") ?? null,
+    accountMeter: (home) => usage.accountMeter(home),
+    banner: (text) => banner("fallback", "info", text),
+    label: (iso) => limits.label(iso),
+  });
   const fileAgents = overrides.agents ?? loadAgents(cfg);
   const fileIds = new Set(fileAgents.map((agent) => agent.id));
   const made = loadAppAgents(cfg.home, fileIds);
@@ -270,6 +284,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     voices,
     random: overrides.random,
     limits,
+    fallback,
   });
   agents.init();
   agents.assignVoices();
@@ -291,6 +306,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     claudeHome: cfg.claudeHome,
     meter: (home) => (home === null ? (usage.meters().find((meter) => meter.id === "claude") ?? null) : usage.accountMeter(home)),
     limits,
+    fallback,
     sendMaxTokens: cfg.subSendMaxTokens,
     closeWorktree: overrides.closeWorktree ?? (fake ? undefined : closeWorktree),
   });
@@ -376,7 +392,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     readCredentials: cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined,
     now: () => clock().getTime(),
   });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback });
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
@@ -472,6 +488,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const speakFirst = new SpeakFirst({
     t3,
     transcriptsDir: cfg.claudeTranscripts,
+    moreTranscriptsDirs: () => (t3.instances?.() ?? []).filter((item) => item.driver === CLAUDE_DRIVER && item.home !== null && resolve(item.home) !== resolve(cfg.claudeHome)).map((item) => join(item.home!, "projects")),
     agentForThread: (threadId) => agents.agentForThread(threadId),
     inCall: (agentId) => calls?.activeCall(agentId)?.status === "active",
     log: (kind, agentId, detail) => log(kind, agentId, detail),
@@ -532,6 +549,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     pullRequests,
     usage,
     limits,
+    fallback,
     watchdog,
     api,
     ws: wsServer,
