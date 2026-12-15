@@ -384,11 +384,15 @@ enum HitUpdateHook {
         AppHealth.shared.log("hit-update-hook", "armed: \(mode ?? "?") in \(Int(delay)) s · \(GraphUpdate.text) · outside an update it sees one: \(GraphUpdate.running ? "yes" : "no")")
     }
 
+    static func updated(_ mode: String, round: Int) {
+        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in updateUIView, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
+    }
+
     static func run(_ view: UITextView, mode: String, round: Int) {
         GraphUpdate.look()
         let answered: Int = HitTestGuard.answered
         let deferred: Int = HitTestGuard.deferred
-        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in updateUIView, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
+        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in sizeThatFits, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
         switch mode {
         case "direct":
             if let window = view.window, let host = root(window) {
@@ -399,7 +403,6 @@ enum HitUpdateHook {
         default:
             view.text = round % 2 == 1 ? long : "Short probe text"
             view.layoutManager.ensureLayout(for: view.textContainer)
-            view.layoutIfNeeded()
         }
         AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): alive after it · \(HitTestGuard.answered - answered) hit tests answered none, \(HitTestGuard.deferred - deferred) hover updates deferred")
     }
@@ -445,6 +448,7 @@ struct HitUpdateProbe: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let view: UITextView = UITextView(usingTextLayoutManager: false)
+        view.layoutManager.allowsNonContiguousLayout = false
         view.isEditable = false
         view.font = UIFont.preferredFont(forTextStyle: .body)
         view.text = "Short probe text"
@@ -454,13 +458,22 @@ struct HitUpdateProbe: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        guard round > 0, round != context.coordinator.done else { return }
-        context.coordinator.done = round
-        HitUpdateHook.run(view, mode: mode, round: round)
+        guard round > 0, round != context.coordinator.updated else { return }
+        context.coordinator.updated = round
+        HitUpdateHook.updated(mode, round: round)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        if round > 0, round != context.coordinator.done {
+            context.coordinator.done = round
+            HitUpdateHook.run(uiView, mode: mode, round: round)
+        }
+        return CGSize(width: proposal.width ?? 420, height: proposal.height ?? 160)
     }
 
     final class Coordinator {
         var done: Int = 0
+        var updated: Int = 0
     }
 }
 

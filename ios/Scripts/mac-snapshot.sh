@@ -2674,8 +2674,8 @@ hit_update() {
   fi
   if ! grep -q "hit-update-hook: round [0-9]* $kind: alive after it" <<< "$log"; then
     verdict "$name" "FAIL (the hook never ran inside an update)"
-  elif ! grep -q "hit-update-hook: round [0-9]* $kind: in updateUIView, it sees a SwiftUI update: yes" <<< "$log"; then
-    verdict "$name" "FAIL (inside updateUIView the guard does not see a SwiftUI update)"
+  elif ! grep -q "hit-update-hook: round [0-9]* $kind: in sizeThatFits, it sees a SwiftUI update: yes" <<< "$log"; then
+    verdict "$name" "FAIL (inside sizeThatFits the guard does not see a SwiftUI update)"
   elif ! grep -q "hit-update-hook: armed: .* outside an update it sees one: no" <<< "$log"; then
     verdict "$name" "FAIL (outside an update the guard sees one: it would answer every hit test with none)"
   elif [ "$kind" = text ] && [ "$guard" = guarded ] && ! grep -q " · hit-deferred: " <<< "$log"; then
@@ -2690,65 +2690,63 @@ hit_update() {
   fi
 }
 
-hit_draft() {
-  local mode="$1" tag="$2" guard="$3" rounds="${4:-4}" a="${agents[4]:-}" b="${agents[1]:-}" c="${agents[2]:-}" d="${agents[3]:-}" name since log args=() i n lines at x y jiggling crashed=0 back=0
-  [ -n "$a" ] && [ -n "$d" ] || return 0
-  name="hit-draft-$guard-$mode"
+hit_send() {
+  local mode="$1" tag="$2" guard="$3" rounds="${4:-6}" a="${agents[4]:-${agents[0]:-}}" name since log args=() i n lines at x y jiggling crashed=0 sent=0
+  [ -n "$a" ] || return 0
+  name="hit-send-$guard-$mode"
   [ "$guard" = unguarded ] && args=(-crewHitGuard NO)
   defaults write com.apple.CrashReporter DialogType none
   look "$mode"
   quit_app
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  lines="DRAFTSTART first line of a long draft"
-  for n in $(seq 2 40); do lines+=$'\n'"Draft line $n of a long unsent message"; done
   for i in $(seq 1 "$rounds"); do
     if [ -z "$(app_pid)" ]; then
       start "$name-$tag-$i" 1280 860 ${args[@]+"${args[@]}"} || break
       open_chat "$a" chat 3
-      note "$name composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
-      printf '%s' "$lines" | pbcopy
-      run_tool key v command > /dev/null
-      sleep 1.5
-      [ "$i" -eq 1 ] && shot "$tag-$name-draft"
     fi
+    note "$name $i composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+    lines="SENDSTART $i first line of a long message"
+    for n in $(seq 2 40); do lines+=$'\n'"Line $n of long message $i"; done
+    printf '%s' "$lines" | pbcopy
+    run_tool key v command > /dev/null
+    sleep 1.2
+    [ "$i" -eq 1 ] && shot "$tag-$name-pasted"
     touch "$out/.before-$name-$i"
-    open_chat "$b" chat 1
-    open_chat "$c" chat 1
-    open_chat "$d" chat 1.5
     at="$(window_center)"
     read -r x y <<< "$at"
     if [ -n "${y:-}" ]; then
-      run_tool jiggle "$x" "$y" 40 30 4000 > /dev/null &
+      run_tool jiggle "$x" "$((y - 120))" 60 40 3000 > /dev/null &
       jiggling=$!
       sleep 0.6
-      open_chat "$a" chat 0.2
+      run_tool key return > /dev/null
       wait "$jiggling"
     else
-      open_chat "$a" chat 4
+      run_tool key return > /dev/null
+      sleep 3
     fi
     sleep 1
     if [ -z "$(app_pid)" ]; then
       crashed=$((crashed + 1))
-      note "$name $i: the app quit when the chat with the long draft opened again"
+      note "$name $i: the app quit when the long message was sent"
       crash_report "$name-$i"
       continue
     fi
-    back=$((back + 1))
+    sent=$((sent + 1))
   done
   quit_app
   log="$(app_log "$since" 1000)"
   echo "$log" > "$out/app-log-$name.txt"
-  note "$name: $back of $rounds switches back without a crash, $crashed crashes, hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log")"
+  note "$name: $sent of $rounds long messages sent without a crash, $crashed crashes, hit-update lines $(grep -c " · hit-update: " <<< "$log"), hit-deferred lines $(grep -c " · hit-deferred: " <<< "$log"), hit-nil lines $(grep -c " · hit-nil: " <<< "$log")"
   if [ "$guard" = unguarded ]; then
-    note "repro-$name: the app quit $crashed times in $rounds switches back to a long draft without the guard"
+    note "repro-$name: the app quit $crashed times in $rounds sends of a long message without the guard"
     return 0
   fi
   if [ "$crashed" -gt 0 ]; then
-    verdict "$name" "FAIL (the app quit $crashed times in $rounds switches back to a long draft)"
-  elif [ "$back" -eq 0 ]; then
-    verdict "$name" "FAIL (no switch back ran)"
+    verdict "$name" "FAIL (the app quit $crashed times in $rounds sends of a long message)"
+  elif [ "$sent" -eq 0 ]; then
+    verdict "$name" "FAIL (no message was sent)"
   else
-    verdict "$name" "pass ($back switches)"
+    verdict "$name" "pass ($sent sends)"
   fi
 }
 
@@ -2759,8 +2757,8 @@ hits() {
   hit_update "$mode" "$tag" text unguarded
   hit_update "$mode" "$tag" text guarded
   hit_update "$mode" "$tag" text nodefer
-  hit_draft "$mode" "$tag" unguarded "${HIT_DRAFT_ROUNDS:-6}"
-  hit_draft "$mode" "$tag" guarded "${HIT_DRAFT_ROUNDS:-6}"
+  hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-6}"
+  hit_send "$mode" "$tag" guarded "${HIT_SEND_ROUNDS:-6}"
 }
 
 steps="${SNAPSHOT_STEPS:-all}"
