@@ -4,29 +4,40 @@ import ImageIO
 import UniformTypeIdentifiers
 
 final class GifTests: CrewUITestCase {
+    struct Sample {
+        let kind: String
+        let center: CGPoint?
+    }
+
     func testGIFPlaysInTheChatFullScreenAndInTheFileViewer() {
         openChat("Chats")
-        let bubble: XCUIElement = app.buttons["Image loop.gif"].firstMatch
-        var found: Bool = bubble.waitForExistence(timeout: 30)
-        for _ in 0..<8 where !(found && bubble.isHittable) {
+        let row: XCUIElement = labelled(containing: "Image loop.gif")
+        var found: Bool = row.waitForExistence(timeout: 30)
+        for _ in 0..<8 where !(found && row.isHittable) {
             app.swipeDown()
-            found = bubble.waitForExistence(timeout: 2)
+            found = row.waitForExistence(timeout: 2)
         }
-        XCTAssertTrue(found && bubble.isHittable, "no seeded GIF in the Chats chat")
-        expectPlaying(bubble, "gif-bubble", "the GIF in the chat")
+        XCTAssertTrue(found, "no message with the seeded GIF in the Chats chat")
+        guard found else { return }
+        let inChat: Sample? = expectPlaying(row.frame, "gif-bubble", "the GIF in the chat")
 
-        bubble.tap()
+        guard let center = inChat?.center else {
+            XCTFail("the GIF was not found on the screen to open it")
+            return
+        }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x, dy: center.y)).tap()
         let close: XCUIElement = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the GIF did not open full screen")
-        expectPlaying(app.windows.firstMatch, "gif-viewer", "the GIF opened full screen")
+        expectPlaying(app.frame, "gif-viewer", "the GIF opened full screen")
         XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10), "no Share button for the GIF opened full screen")
         close.tap()
-        XCTAssertTrue(bubble.waitForExistence(timeout: 10), "the chat did not come back after closing the GIF")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the chat did not come back after closing the GIF")
 
         openLink("~/crew-snapshot/loop.gif")
-        let shown: XCUIElement = app.images["loop.gif"]
-        let target: XCUIElement = shown.waitForExistence(timeout: 15) ? shown : app.windows.firstMatch
-        expectPlaying(target, "gif-file", "the GIF opened by its link")
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 15) || app.navigationBars.firstMatch.waitForExistence(timeout: 5), "the file viewer did not open")
+        sleep(1)
+        let screen: CGRect = app.frame
+        expectPlaying(CGRect(x: screen.minX, y: screen.minY + 120, width: screen.width, height: screen.height - 120), "gif-file", "the GIF opened by its link")
     }
 
     func testPastedGIFStaysAGIFAndPlays() throws {
@@ -41,33 +52,39 @@ final class GifTests: CrewUITestCase {
         paste.tap()
         allowPaste()
 
-        let tile: XCUIElement = labelled("Pasted image.gif")
-        if !tile.waitForExistence(timeout: 20) {
+        let remove: XCUIElement = app.buttons["Remove Pasted image.gif"]
+        if !remove.waitForExistence(timeout: 20) {
             attach("gif-paste-no-tile")
-            XCTFail("the pasted GIF is not in the composer as Pasted image.gif (a pasted GIF used to become a still PNG)")
+            XCTFail("the pasted GIF is not in the composer as Pasted image.gif (a pasted GIF used to become a still Pasted image.png)")
             return
         }
-        let ready: XCUIElement = labelled("Pasted image.gif, ready")
-        XCTAssertTrue(ready.waitForExistence(timeout: 30), "the pasted GIF did not upload: \(tile.label)")
-        expectPlaying(ready, "gif-paste-tile", "the pasted GIF in the composer")
+        let ready: XCUIElement = labelled(containing: "Pasted image.gif, ready")
+        XCTAssertTrue(ready.waitForExistence(timeout: 30), "the pasted GIF did not upload")
+        let corner: CGRect = remove.frame
+        let tile: CGRect = CGRect(x: corner.midX + 5 - 64, y: corner.midY - 5, width: 64, height: 64)
+        expectPlaying(tile, "gif-paste-tile", "the pasted GIF in the composer")
 
         let send: XCUIElement = app.buttons["Send"]
         XCTAssertTrue(send.waitForExistence(timeout: 10), "no Send button")
         send.tap()
-        let sent: XCUIElement = newest(app.buttons.matching(NSPredicate(format: "label == %@", "Image Pasted image.gif")))
+        let sent: XCUIElement = newest(containing: "Image Pasted image.gif")
         XCTAssertTrue(sent.waitForExistence(timeout: 30), "the sent GIF is not in the chat")
-        expectPlaying(sent, "gif-paste-sent", "the sent GIF in the chat")
+        sleep(1)
+        expectPlaying(sent.frame, "gif-paste-sent", "the sent GIF in the chat")
     }
 
-    private func expectPlaying(_ element: XCUIElement, _ name: String, _ what: String) {
+    @discardableResult
+    private func expectPlaying(_ region: CGRect, _ name: String, _ what: String) -> Sample? {
         var seen: Set<String> = []
+        var last: Sample? = nil
         var shot: XCUIScreenshot? = nil
         let end: Date = Date().addingTimeInterval(10)
         while Date() < end {
             let screen: XCUIScreenshot = XCUIScreen.main.screenshot()
-            if let color = centerColor(screen, of: element) {
-                seen.insert(color)
-                if color == "red" || color == "blue" {
+            if let sample = sample(screen, in: region) {
+                seen.insert(sample.kind)
+                if sample.center != nil {
+                    last = sample
                     shot = screen
                 }
             }
@@ -78,43 +95,66 @@ final class GifTests: CrewUITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertTrue(seen.contains("red") && seen.contains("blue"), "\(what) does not play: its center showed only \(seen.sorted()) in 10 seconds, the GIF has red and blue frames")
+        XCTAssertTrue(seen.contains("red") && seen.contains("blue"), "\(what) does not play: \(region) showed only \(seen.sorted()) in 10 seconds, the GIF has red and blue frames")
+        return last
     }
 
-    private func centerColor(_ screen: XCUIScreenshot, of element: XCUIElement) -> String? {
-        guard element.exists, let image = screen.image.cgImage else { return nil }
-        let box: CGRect = element.frame
-        guard box.width > 8, box.height > 8 else { return nil }
+    private func sample(_ screen: XCUIScreenshot, in region: CGRect) -> Sample? {
+        guard let image = screen.image.cgImage, region.width > 8, region.height > 8 else { return nil }
         let scale: CGFloat = CGFloat(image.width) / max(app.frame.width, 1)
-        let side: CGFloat = 6
-        let rect: CGRect = CGRect(x: (box.midX - side / 2) * scale, y: (box.midY - side / 2) * scale, width: side * scale, height: side * scale).integral
+        let rect: CGRect = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral
         guard let crop = image.cropping(to: rect) else { return nil }
-        var pixel: [UInt8] = [0, 0, 0, 0]
-        let drawn: Bool = pixel.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let width: Int = crop.width
+        let height: Int = crop.height
+        var pixels: [UInt8] = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else { return nil }
-        let red: Int = Int(pixel[0])
-        let green: Int = Int(pixel[1])
-        let blue: Int = Int(pixel[2])
-        if red > 170 && green < 130 && blue < 130 { return "red" }
-        if blue > 170 && red < 130 && green < 160 { return "blue" }
-        return "other \(red),\(green),\(blue)"
+        guard drawn, width > 0, height > 0 else { return nil }
+        func near(_ at: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
+            abs(Int(pixels[at]) - r) + abs(Int(pixels[at + 1]) - g) + abs(Int(pixels[at + 2]) - b) < 60
+        }
+        var red: Int = 0
+        var blue: Int = 0
+        var box: CGRect = .null
+        for y in stride(from: 0, to: height, by: 2) {
+            for x in stride(from: 0, to: width, by: 2) {
+                let at: Int = (y * width + x) * 4
+                let isRed: Bool = near(at, 229, 72, 77)
+                let isBlue: Bool = !isRed && near(at, 62, 99, 221)
+                guard isRed || isBlue else { continue }
+                if isRed { red += 1 } else { blue += 1 }
+                box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        let total: Double = Double(((width + 1) / 2) * ((height + 1) / 2))
+        let redShare: Double = Double(red) / total
+        let blueShare: Double = Double(blue) / total
+        let kind: String
+        if redShare >= 0.05 && redShare > blueShare * 4 {
+            kind = "red"
+        } else if blueShare >= 0.05 && blueShare > redShare * 4 {
+            kind = "blue"
+        } else {
+            kind = String(format: "other (red %.2f, blue %.2f)", redShare, blueShare)
+        }
+        let center: CGPoint? = box.isNull ? nil : CGPoint(x: region.minX + box.midX / scale, y: region.minY + box.midY / scale)
+        return Sample(kind: kind, center: kind == "red" || kind == "blue" ? center : nil)
     }
 
-    private func labelled(_ prefix: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    private func labelled(containing part: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
 
-    private func newest(_ query: XCUIElementQuery) -> XCUIElement {
+    private func newest(containing part: String) -> XCUIElement {
+        let query: XCUIElementQuery = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part))
         let deadline: Date = Date().addingTimeInterval(30)
         while query.count == 0 && Date() < deadline {
             usleep(250_000)
         }
-        let all: [XCUIElement] = query.allElementsBoundByIndex
+        let all: [XCUIElement] = query.allElementsBoundByIndex.filter { (element: XCUIElement) -> Bool in element.frame.height > 40 }
         return all.max { (a: XCUIElement, b: XCUIElement) -> Bool in a.frame.minY < b.frame.minY } ?? query.firstMatch
     }
 

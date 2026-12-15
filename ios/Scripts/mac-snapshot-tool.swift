@@ -158,7 +158,9 @@ func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
 }
 
 func matches(_ label: String, _ needle: String) -> Bool {
-    needle.hasPrefix("=") ? label == String(needle.dropFirst()) : label.hasPrefix(needle)
+    if needle.hasPrefix("=") { return label == String(needle.dropFirst()) }
+    if needle.hasPrefix("*") { return label.contains(String(needle.dropFirst())) }
+    return label.hasPrefix(needle)
 }
 
 func find(_ app: AXUIElement, _ needle: String, role: String? = nil) -> AXUIElement? {
@@ -647,26 +649,56 @@ case "copygif":
     print(board.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier)) ? "copied a gif, \(data.count) bytes" : "copy failed")
 
 case "color":
-    guard arguments.count >= 2 else { fail("usage: color <png>: the average color of the picture, named red, blue or other") }
+    guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the middle of those pixels in screen points when the region it was captured from is given") }
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
-    var pixel = [UInt8](repeating: 0, count: 4)
-    let drawn = pixel.withUnsafeMutableBytes { buffer -> Bool in
-        guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-        context.interpolationQuality = .medium
-        context.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let width = picture.width
+    let height = picture.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         return true
     }
-    guard drawn else { fail("no context") }
-    let (r, g, b) = (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
-    let name = r > 170 && g < 130 && b < 130 ? "red" : (b > 170 && r < 130 && g < 160 ? "blue" : "other")
-    print("\(name) \(r) \(g) \(b)")
+    guard drawn, width > 0, height > 0 else { fail("no context") }
+    func near(_ at: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
+        abs(Int(pixels[at]) - r) + abs(Int(pixels[at + 1]) - g) + abs(Int(pixels[at + 2]) - b) < 60
+    }
+    var red = 0
+    var blue = 0
+    var minX = width
+    var minY = height
+    var maxX = -1
+    var maxY = -1
+    for y in 0..<height {
+        for x in 0..<width {
+            let at = (y * width + x) * 4
+            let isRed = near(at, 229, 72, 77)
+            let isBlue = !isRed && near(at, 62, 99, 221)
+            guard isRed || isBlue else { continue }
+            if isRed { red += 1 } else { blue += 1 }
+            minX = min(minX, x)
+            minY = min(minY, y)
+            maxX = max(maxX, x)
+            maxY = max(maxY, y)
+        }
+    }
+    let total = Double(width * height)
+    let redShare = Double(red) / total
+    let blueShare = Double(blue) / total
+    let name = redShare >= 0.05 && redShare > blueShare * 4 ? "red" : (blueShare >= 0.05 && blueShare > redShare * 4 ? "blue" : "other")
+    var line = String(format: "%@ red %.3f blue %.3f", name, redShare, blueShare)
+    if arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), rw > 0, maxX >= 0 {
+        let scale = Double(width) / rw
+        line += " at \(Int((rx + Double(minX + maxX) / 2 / scale).rounded())) \(Int((ry + Double(minY + maxY) / 2 / scale).rounded()))"
+    }
+    print(line)
 
-case "centers":
-    guard arguments.count >= 3 else { fail("usage: centers <pid> <label prefix>: the centers of every element with that label") }
+case "frames":
+    guard arguments.count >= 3 else { fail("usage: frames <pid> <label prefix, =label or *part of it>: the frame of every element with that label") }
     var budget = 4000
     _ = walk(application(pid(arguments[1])), budget: &budget) { element, _ in
         if labels(element).contains(where: { matches($0, arguments[2]) }), let rect = frame(element), rect.width > 0, rect.height > 0 {
-            print("\(Int(rect.midX.rounded())) \(Int(rect.midY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))")
+            print("\(Int(rect.minX.rounded())) \(Int(rect.minY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))")
         }
         return false
     }
@@ -766,5 +798,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|centers|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color")
 }
