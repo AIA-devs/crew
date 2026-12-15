@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import CrewKit
 
@@ -30,6 +31,11 @@ final class CrewModel {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var started: Bool = false
     @ObservationIgnored private var drafts: ComposerDrafts = ComposerDrafts()
+    @ObservationIgnored private let draftStore: DraftStore?
+    @ObservationIgnored private var savedDrafts: SavedDrafts = SavedDrafts()
+    @ObservationIgnored private var sending: [PendingSend] = []
+    @ObservationIgnored private var draftTask: Task<Void, Never>?
+    @ObservationIgnored private var terminateObserver: NSObjectProtocol?
     @ObservationIgnored private var seenOutbox: SeenOutbox = SeenOutbox()
     @ObservationIgnored private var cachedState: CrewState?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -54,13 +60,32 @@ final class CrewModel {
         }
         serverURL = url
         environments = Environments.stored(UserDefaults.standard.data(forKey: CrewModel.environmentsKey))
-        let connection = CrewConnection(url: url ?? ServerAddress.unset)
+        let draftStore: DraftStore? = DraftStore.applicationSupport()
+        self.draftStore = draftStore
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "crewDraftsReset") {
+            draftStore?.save(SavedDrafts())
+        }
+        #endif
+        let saved: SavedDrafts = draftStore?.load() ?? SavedDrafts()
+        let restored: ServerDrafts = url.map { saved.drafts(for: $0.absoluteString).restorable(now: Date()) } ?? ServerDrafts()
+        savedDrafts = saved
+        let connection = CrewConnection(url: url ?? ServerAddress.unset, pending: restored.pending)
         self.connection = connection
         calls = CallController(connection: connection)
         if let url, let cached = store?.load(server: url.absoluteString) {
             state = cached
             cachedState = cached
             LookArt.shared.setURLs(cached.artURLs(socket: url))
+        }
+        restoreDrafts(restored)
+        uploads.onChange = { [weak self] in
+            self?.noteDraftChange()
+        }
+        terminateObserver = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] (_: Notification) in
+            MainActor.assumeIsolated {
+                self?.saveDrafts(wait: true)
+            }
         }
         #if targetEnvironment(macCatalyst)
         lifecycle = SocketLifecycle(keepsSocket: true)
@@ -113,9 +138,14 @@ final class CrewModel {
         switch event {
         case .changed(let snapshot):
             state = snapshot.state
+            let outboxChanged: Bool = snapshot.outbox != outbox
             outbox = snapshot.outbox
             LookArt.shared.setURLs(snapshot.state.artURLs(socket: serverURL))
             noteOutbox(snapshot.outbox)
+            if outboxChanged {
+                settleSending()
+                noteDraftChange()
+            }
             scheduleSave()
             if cardSweep.shouldEnd(snapshot.state) {
                 onCardsIdle?()
@@ -159,6 +189,7 @@ final class CrewModel {
             returnToForeground()
             return
         }
+        saveDrafts(wait: true)
         saveSnapshot()
         if background, parkIfIdle() {
             return
@@ -214,6 +245,9 @@ final class CrewModel {
     private func deskPhaseChanged(_ phase: ScenePhase) {
         isForeground = phase == .active
         desk.sceneChanged(phase)
+        if phase != .active {
+            saveDrafts(wait: true)
+        }
         if phase == .active {
             let connection = self.connection
             Task { await connection.reconnectNow() }
@@ -245,11 +279,15 @@ final class CrewModel {
     func send(text: String, to agentId: String, attachments: [Attachment] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
-        let replyTo: Int? = replyTargets.reply(for: agentId)?.id
+        let reply: ReplyRef? = replyTargets.reply(for: agentId)
+        let replyTo: Int? = reply?.id
+        let clientId: String = ClientID.make()
+        sending.append(PendingSend(clientId: clientId, agentId: agentId, text: trimmed, replyToId: replyTo, reply: reply, attachments: attachments, createdAt: Date()))
         clearReply(agentId: agentId)
         drafts.set("", for: agentId)
+        saveDrafts(wait: false)
         let connection = self.connection
-        Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo, attachments: attachments) }
+        Task { _ = await connection.sendText(agentId: agentId, text: trimmed, replyTo: replyTo, attachments: attachments, clientId: clientId) }
     }
 
     func sendVoice(agentId: String, data: Data, mime: String, questionId: String? = nil, replyTo: Int? = nil, attachments: [Attachment] = []) {
@@ -321,6 +359,7 @@ final class CrewModel {
         var next = replyTargets
         guard next.set(message) else { return }
         replyTargets = next
+        noteDraftChange()
     }
 
     func clearReply(agentId: String) {
@@ -328,6 +367,7 @@ final class CrewModel {
         var next = replyTargets
         next.clear(agentId: agentId)
         replyTargets = next
+        noteDraftChange()
     }
 
     func draft(for agentId: String) -> String {
@@ -335,7 +375,60 @@ final class CrewModel {
     }
 
     func setDraft(_ text: String, for agentId: String) {
+        guard drafts.text(for: agentId) != text else { return }
         drafts.set(text, for: agentId)
+        noteDraftChange()
+    }
+
+    private func restoreDrafts(_ restored: ServerDrafts) {
+        drafts = ComposerDrafts(restored.chats)
+        var targets: ReplyTargets = replyTargets
+        targets.clearAll()
+        for (agentId, chat) in restored.chats {
+            if let reply = chat.reply {
+                targets.restore(reply, agentId: agentId)
+            }
+        }
+        replyTargets = targets
+        uploads.removeAll()
+        uploads.restore(restored.chats)
+        sending = []
+        var pending: Outbox = Outbox()
+        pending.restore(restored.pending)
+        outbox = pending.items
+        _ = seenOutbox.fresh(pending.items)
+    }
+
+    private func noteDraftChange() {
+        guard draftTask == nil, draftStore != nil else { return }
+        draftTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.draftTask = nil
+            self.saveDrafts(wait: false)
+        }
+    }
+
+    private func saveDrafts(wait: Bool) {
+        draftTask?.cancel()
+        draftTask = nil
+        guard let draftStore, let server = serverURL?.absoluteString else { return }
+        let current: ServerDrafts = ServerDrafts.collect(texts: drafts, replies: replyTargets, uploads: uploads.drafts, outbox: outbox, sending: sending)
+        if current == savedDrafts.drafts(for: server) && !wait { return }
+        savedDrafts.set(current, for: server)
+        if wait {
+            draftStore.save(savedDrafts)
+        } else {
+            draftStore.saveLater(savedDrafts)
+        }
+    }
+
+    private func settleSending() {
+        guard !sending.isEmpty else { return }
+        let known: Set<String> = Set(outbox.map(\.clientId))
+        sending.removeAll { (send: PendingSend) -> Bool in
+            known.contains(send.clientId) || state.messages(for: send.agentId).contains { $0.clientId == send.clientId }
+        }
     }
 
     private func noteOutbox(_ items: [OutboxItem]) {
@@ -491,15 +584,18 @@ final class CrewModel {
         }
         UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
         guard url != serverURL else { return true }
+        saveDrafts(wait: true)
         serverURL = url
         saveTask?.cancel()
         saveTask = nil
         cachedState = nil
         snapshots?.clear()
+        let restored: ServerDrafts = savedDrafts.drafts(for: url.absoluteString).restorable(now: Date())
+        restoreDrafts(restored)
         let connection = self.connection
         let begin: Bool = started
         Task {
-            await connection.setURL(url)
+            await connection.setURL(url, pending: restored.pending)
             if begin {
                 await connection.start()
             }

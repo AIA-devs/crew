@@ -287,8 +287,8 @@ public actor CrewConnection {
     }
 
     @discardableResult
-    public func sendText(agentId: String, text: String, replyTo: Int? = nil, attachments: [Attachment] = []) -> String {
-        let item = outbox.addText(agentId: agentId, text: text, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, attachments: attachments, now: now())
+    public func sendText(agentId: String, text: String, replyTo: Int? = nil, attachments: [Attachment] = [], clientId: String = ClientID.make()) -> String {
+        let item = outbox.addText(agentId: agentId, text: text, replyTo: replyRef(agentId: agentId, id: replyTo), replyToId: replyTo, attachments: attachments, clientId: clientId, now: now())
         transmit([item.clientId])
         publish()
         return item.clientId

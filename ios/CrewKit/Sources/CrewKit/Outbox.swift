@@ -89,8 +89,7 @@ public struct Outbox: Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], now: Date) -> OutboxItem {
-        let clientId = ClientID.make()
+    public mutating func addText(agentId: String, text: String, replyTo: ReplyRef? = nil, replyToId: Int? = nil, attachments: [Attachment] = [], clientId: String = ClientID.make(), now: Date) -> OutboxItem {
         let target: Int? = replyTo?.id ?? replyToId
         return add(kind: .text, agentId: agentId, text: text, questionId: nil, frame: .send(agentId: agentId, text: text, clientId: clientId, replyTo: target, attachments: attachments.map(\.id)), replyTo: replyTo, attachments: attachments, clientId: clientId, now: now)
     }

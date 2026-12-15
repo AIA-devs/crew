@@ -65,6 +65,9 @@ final class DraftsTests: XCTestCase {
         XCTAssertEqual(pending.attachments, [pdf])
         XCTAssertEqual(pending.createdAt, start)
         XCTAssertTrue(pending.failed)
+        let typed = PendingSend(clientId: "typed-1", agentId: "heartbit", text: "только что отправил", createdAt: start)
+        let early = ServerDrafts.collect(texts: texts, replies: replies, uploads: uploads, outbox: outbox.items, sending: [typed, PendingSend(clientId: waiting.clientId, agentId: "rvn", text: "ушло без ответа", createdAt: start), PendingSend(clientId: delivered.clientId, agentId: "rvn", text: "дошло", createdAt: start)])
+        XCTAssertEqual(early.pending.map(\.clientId), [waiting.clientId, "typed-1"])
         XCTAssertTrue(ServerDrafts.collect(texts: ComposerDrafts(), replies: ReplyTargets(), uploads: AttachmentDrafts(), outbox: []).isEmpty)
     }
 

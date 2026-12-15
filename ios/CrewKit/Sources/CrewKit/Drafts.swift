@@ -68,7 +68,7 @@ public struct ServerDrafts: Codable, Hashable, Sendable {
 
     public var isEmpty: Bool { chats.isEmpty && pending.isEmpty }
 
-    public static func collect(texts: ComposerDrafts, replies: ReplyTargets, uploads: AttachmentDrafts, outbox: [OutboxItem]) -> ServerDrafts {
+    public static func collect(texts: ComposerDrafts, replies: ReplyTargets, uploads: AttachmentDrafts, outbox: [OutboxItem], sending: [PendingSend] = []) -> ServerDrafts {
         var chats: [String: ChatDraft] = [:]
         for (agentId, text) in texts.texts {
             chats[agentId, default: ChatDraft()].text = text
@@ -80,7 +80,9 @@ public struct ServerDrafts: Codable, Hashable, Sendable {
             guard let file = draft.file, let readyAt = draft.readyAt else { continue }
             chats[draft.agentId, default: ChatDraft()].files.append(DraftFile(file: file, preview: draft.preview, readyAt: readyAt))
         }
-        return ServerDrafts(chats: chats.filter { !$0.value.isEmpty }, pending: outbox.compactMap(PendingSend.init))
+        let known = Set(outbox.map(\.clientId))
+        let pending = outbox.compactMap(PendingSend.init) + sending.filter { !known.contains($0.clientId) }
+        return ServerDrafts(chats: chats.filter { !$0.value.isEmpty }, pending: pending)
     }
 
     public func restorable(now: Date) -> ServerDrafts {

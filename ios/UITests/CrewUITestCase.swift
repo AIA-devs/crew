@@ -9,6 +9,13 @@ class CrewUITestCase: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.launchArguments = ["-crew.serverURL", socket, "-crewDraftsReset", "YES"]
+        app.launch()
+        dismissAlerts()
+    }
+
+    func relaunchKeepingDrafts() {
+        app.terminate()
         app.launchArguments = ["-crew.serverURL", socket]
         app.launch()
         dismissAlerts()

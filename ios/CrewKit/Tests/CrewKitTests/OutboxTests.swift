@@ -49,6 +49,14 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(outbox.item(item.clientId)?.text, "hi")
     }
 
+    func testTextKeepsTheClientIdItWasGiven() {
+        var outbox = Outbox()
+        let item = outbox.addText(agentId: "rvn", text: "hi", clientId: "made-by-the-app", now: start)
+        XCTAssertEqual(item.clientId, "made-by-the-app")
+        XCTAssertEqual(item.frame, .send(agentId: "rvn", text: "hi", clientId: "made-by-the-app"))
+        XCTAssertNotEqual(outbox.addText(agentId: "rvn", text: "hi", now: start).clientId, "made-by-the-app")
+    }
+
     func testResendKeepsUnackedOnly() {
         var outbox = Outbox()
         let a = outbox.addText(agentId: "rvn", text: "a", now: start)
