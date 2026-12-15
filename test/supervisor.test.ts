@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { classifyActivity } from "../server/activity.ts";
@@ -7,6 +8,8 @@ import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
 import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts";
+import { limitSwitchText } from "../server/subagents.ts";
+import { CLAUDE_USAGE_URL } from "../server/usage.ts";
 import { boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
@@ -913,6 +916,70 @@ describe("Claude's usage limit", () => {
     await app.supervisor.poll();
     assert.deepEqual(app.limits.list(), []);
     assert.deepEqual(limitNotices("alpha"), [PAUSED, RESUMED], "one notice for both when they go on");
+  });
+
+  test("a sub-agent on its own subscription's instance is paused by that subscription's limit: the event, the notice and the banner name it, its reset comes from that account, and crew sub switch moves it and continues it at once, or again once T3 takes the message", async () => {
+    const usageFetch = async (url: string, init: { headers: Record<string, string> }) => {
+      const micro = init.headers.authorization === "Bearer micro1-token";
+      const resetsAt = micro ? RESET : "2026-12-01T15:00:00.000Z";
+      if (url !== CLAUDE_USAGE_URL) return new Response("{}", { status: 404 });
+      return new Response(JSON.stringify({ limits: [{ kind: "weekly_all", group: "weekly", percent: 100, percent_precise: 100, severity: "critical", resets_at: resetsAt, scope: null, is_active: true }] }), { status: 200 });
+    };
+    app = makeApp({ env: { CREW_USAGE: "on" }, overrides: { usageFetch } });
+    const microHome = join(app.fx.dir, "claude-micro1");
+    app.fake.instanceList = [
+      { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
+      { id: "claudeSub", driver: "claudeAgent", name: "Claude · Sub-agents", home: null },
+      { id: "claudeMicro1", driver: "claudeAgent", name: "Claude · micro1", home: microHome },
+    ];
+    for (const [dir, token] of [[join(app.fx.dir, "claude"), "main-token"], [microHome, "micro1-token"]] as const) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: null } }));
+    }
+    await app.usage.check();
+    assert.equal(app.usage.accountMeter(microHome)!.resetsAt, RESET);
+    const { alpha } = await boot(app);
+    app.subs.setDefaultProvider("alpha", "claudeMicro1");
+    const thread = await sub(app);
+    const personal = await startSub(app, "alpha", { title: "Личное", brief: "Сделай на личной.", instance: "claudeSub" });
+    app.fake.hitLimit(thread, null);
+    app.fake.hitLimit(personal, "2026-12-01T14:00:00.000Z");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    const notes = sentTo(app, alpha).join("\n\n");
+    const advice = (id: string) => `To continue it sooner on another subscription: crew sub switch ${id} <instance> \\(crew sub instance lists them with their limits\\)\\.`;
+    assert.match(notes, new RegExp(`\\[Sub-agent ${thread} «Сделать рассылку» · paused: usage limit of claudeMicro1 \\(Claude · micro1\\)\\]\nIts turn stopped on the usage limit of claudeMicro1 \\(Claude · micro1\\), which resets Tue 2026-12-01 13:00\\. Crew continues it there by itself after the reset\\. ${advice(thread)}`));
+    assert.match(notes, new RegExp(`\\[Sub-agent ${personal} «Личное» · paused: Claude usage limit\\]\nIts turn stopped on Claude's usage limit, which resets Tue 2026-12-01 14:00\\. Crew continues it by itself after the reset\\. ${advice(personal)}`));
+    assert.deepEqual([app.limits.get(thread)!.resumeAt, app.limits.get(thread)!.provider, app.limits.get(thread)!.account], ["2026-12-01T13:01:00.000Z", "claudeMicro1", "Claude · micro1"], "the reset T3 did not give comes from that account's meter, not the main one");
+    assert.deepEqual(limitNotices("alpha").sort(), ["Claude’s usage limit is reached: paused until 14:00, then Crew continues.", "The usage limit of Claude · micro1 is reached: paused until 13:00, then Crew continues."], "one notice per subscription");
+    assert.equal(app.hub.bannerFrame().text, "Usage limits: agents paused until 13:00 (Claude · micro1), 14:00 (Claude), then they continue.", "pauses on two subscriptions list both");
+
+    const refusal = "The previous provider is still running background agents or commands, and switching would end them";
+    app.fake.failNextSend = `${refusal}.`;
+    const refused = await app.subs.switchInstance("alpha", thread, "claudeSub");
+    assert.equal(refused.outcome, "held");
+    assert.equal(refused.text, `${thread} «Сделать рассылку» moved from claudeMicro1 (Claude · micro1) to claudeSub (Claude · Sub-agents), but the message to continue failed: T3 did not accept the message: ${refusal}. It stays paused until the reset; run crew sub switch ${thread} claudeSub again to retry.`);
+    assert.equal(app.limits.get(thread)!.resumedAt, null, "a continue T3 refused keeps the pause");
+    const switched = await app.subs.switchInstance("alpha", thread, "claudeSub");
+    assert.equal(switched.outcome, "resumed", "the same switch again sends the continue it could not send");
+    assert.equal(switched.text, `${thread} «Сделать рассылку» already runs on claudeSub (Claude · Sub-agents); it continues there now`);
+    assert.equal(sentTo(app, thread).at(-1), limitSwitchText("claudeMicro1 (Claude · micro1)", "claudeSub (Claude · Sub-agents)"));
+    assert.equal(app.fake.thread(thread)!.selection!.instanceId, "claudeSub");
+    assert.equal(app.store.sub(thread)!.provider, "claudeSub");
+    assert.equal(app.limits.get(thread), null);
+    assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit: agents paused until 14:00, then they continue.");
+    app.clock.set("2026-12-01T13:01:00.000Z");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread).filter((t) => t === LIMIT_RESUME_TEXT), [], "a moved sub-agent is not resumed again after the old reset");
+    app.fake.reply(thread, "Рассылка готова.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.ok(sentTo(app, alpha).includes(`[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nРассылка готова.`), "its turn on the new instance ends as usual");
+    assert.deepEqual(app.limits.list().map((pause) => pause.threadId), [personal]);
   });
 
   test("a pause survives a restart, and a resume that hits the limit again waits longer instead of looping", async () => {

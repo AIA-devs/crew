@@ -18,6 +18,7 @@ export type T3Thread = {
   settled: "settled" | "active" | null;
   limitAutoResume: boolean;
   parentThreadId?: string | null;
+  selection?: ModelSelection | null;
 };
 
 export type LaunchedThread = T3Thread & { launcherThreadId: string };
@@ -80,6 +81,38 @@ export type StartInput = { projectRoot: string; message: string; title: string; 
 
 export type ModelSelection = { instanceId: string; model: string; options?: { id: string; value: unknown }[] };
 
+export type T3Instance = { id: string; driver: string; name: string; home: string | null };
+
+export const CLAUDE_DRIVER = "claudeAgent";
+
+export const BUILT_IN_INSTANCES: readonly T3Instance[] = [
+  { id: "claudeAgent", driver: CLAUDE_DRIVER, name: "Claude", home: null },
+  { id: "codex", driver: "codex", name: "Codex", home: null },
+];
+
+export function parseInstances(settings: unknown, expand: (path: string) => string): T3Instance[] {
+  const found = new Map<string, T3Instance>(BUILT_IN_INSTANCES.map((instance) => [instance.id, instance]));
+  const raw = settings !== null && typeof settings === "object" ? (settings as Record<string, unknown>).providerInstances : null;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [...found.values()];
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || value === null || typeof value !== "object" || Array.isArray(value)) continue;
+    const item = value as Record<string, unknown>;
+    if (typeof item.driver !== "string" || !item.driver || item.enabled === false) continue;
+    const config = item.config !== null && typeof item.config === "object" ? (item.config as Record<string, unknown>) : {};
+    const home = typeof config.homePath === "string" && config.homePath.trim() ? expand(config.homePath.trim()) : null;
+    found.set(id, { id, driver: item.driver, name: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : id, home });
+  }
+  return [...found.values()];
+}
+
+export function selectionOf(value: unknown): ModelSelection | null {
+  if (value === null || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.instanceId !== "string" || !raw.instanceId || typeof raw.model !== "string") return null;
+  const options = Array.isArray(raw.options) ? raw.options.filter((option): option is { id: string; value: unknown } => option !== null && typeof option === "object" && typeof (option as { id?: unknown }).id === "string") : undefined;
+  return { instanceId: raw.instanceId, model: raw.model, ...(options ? { options } : {}) };
+}
+
 export type T3Image = { path: string; name: string; mime: string; size: number };
 
 export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[]; steer?: boolean };
@@ -129,6 +162,8 @@ export interface T3 {
   runActivity(runId: string): { at: string; text: string } | null;
   latestTurnItem(runId: string): T3TurnItem | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
+  instances?(): T3Instance[] | null;
+  setSelection?(threadId: string, selection: ModelSelection): Promise<void>;
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   link(threadId: string): string;
   startThread(input: StartInput): Promise<StartResult>;

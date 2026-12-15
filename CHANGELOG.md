@@ -23,6 +23,11 @@ How to keep it:
 ### Mac
 
 - The Flock board moves with a drag or a two-finger scroll and zooms with a pinch or ⌘-scroll; right-click a circle for its details.
+- Fixed: the app could crash when the message field resized its text while the pointer was over the window, for example when a long message was sent.
+
+### Server and agents
+
+- An agent's sub-agents and background jobs can run on another Claude subscription: set per agent, or by the agent itself with `crew sub instance`; `crew sub switch` moves a sub-agent to another subscription, and a pause on a subscription's usage limit now names that subscription.
 
 ## 0.1.0 (54) - 2026-12-14
 

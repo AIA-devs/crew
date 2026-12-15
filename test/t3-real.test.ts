@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { homedir } from "node:os";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -201,6 +202,28 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
     await t3.send("th-9", "в звонке", { modelSelection });
     assert.deepEqual(commands.map((c) => [c.type, c.modelSelection]), [["message.dispatch", modelSelection]]);
+  });
+
+  test("the provider instances come from T3's settings.json with the built-in ones, profiles resolved; a thread moves to another instance by its model selection", async () => {
+    const settings = join(dir, "settings.json");
+    assert.equal(t3.instances(), null, "no settings file, no list");
+    writeFileSync(settings, JSON.stringify({ providerInstances: { claudeSub: { driver: "claudeAgent", displayName: "Claude · Sub-agents", config: { autoCompactWindow: "433000" } }, claudeMicro1: { driver: "claudeAgent", displayName: "Claude · micro1", config: { homePath: "~/.claude-micro1" } }, codexMicro1: { driver: "codex", displayName: "Codex · micro1", config: { homePath: "/srv/codex/../codex-micro1" } }, off: { driver: "claudeAgent", enabled: false }, broken: { displayName: "no driver" } } }));
+    try {
+      assert.deepEqual(t3.instances(), [
+        { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
+        { id: "codex", driver: "codex", name: "Codex", home: null },
+        { id: "claudeSub", driver: "claudeAgent", name: "Claude · Sub-agents", home: null },
+        { id: "claudeMicro1", driver: "claudeAgent", name: "Claude · micro1", home: join(homedir(), ".claude-micro1") },
+        { id: "codexMicro1", driver: "codex", name: "Codex · micro1", home: "/srv/codex-micro1" },
+      ]);
+      writeFileSync(settings, "{");
+      assert.equal(t3.instances(), null, "a broken file is no list");
+    } finally {
+      rmSync(settings, { force: true });
+    }
+    const selection = { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] };
+    await t3.setSelection("th-30", selection);
+    assert.deepEqual(commands.map((c) => [c.type, c.threadId, c.modelSelection]), [["thread.model-selection.set", "th-30", selection]]);
   });
 
   test("steer sends his words into the running turn the way T3's own app does", async () => {

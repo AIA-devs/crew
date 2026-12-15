@@ -32,7 +32,7 @@ function build(): void {
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p1", "HeartBit", "/projects/heartbit", "2026-11-01", null);
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p0", "Old", "/projects/old", "2026-10-01", "2026-11-01");
   const thread = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?)");
-  thread.run("t1", "p1", "Crew · HeartBit", "2026-12-01T09:59:00.000Z", null, null, JSON.stringify({ modelSelection: { model: "claude-opus-5-5" }, worktreePath: "/wt/x", branch: "crew/heartbit/x-ab12" }));
+  thread.run("t1", "p1", "Crew · HeartBit", "2026-12-01T09:59:00.000Z", null, null, JSON.stringify({ modelSelection: { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }, { value: "no id" }] }, worktreePath: "/wt/x", branch: "crew/heartbit/x-ab12" }));
   thread.run("t2", "p1", "Archived one", "2026-12-01T09:00:00.000Z", "2026-12-01T09:30:00.000Z", null, "{}");
   thread.run("t3", "p1", "Crew · HeartBit", "2026-11-30T09:00:00.000Z", null, null, JSON.stringify({ settledOverride: "settled", settledAt: "2026-11-30T10:00:00.000Z" }));
   thread.run("t4", "p1", "Deleted one", "2026-12-01T09:00:00.000Z", null, "2026-12-01T09:40:00.000Z", "{}");
@@ -166,8 +166,10 @@ describe("T3Reader on a fixture database", () => {
       settled: null,
       limitAutoResume: false,
       parentThreadId: null,
+      selection: { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] },
     });
     assert.equal(reader.thread("c1")!.parentThreadId, "t1");
+    assert.equal(reader.thread("t3")!.selection, null, "a thread without an instance in its model selection has none");
     assert.equal(reader.thread("t3")!.settled, "settled");
     assert.equal(reader.thread("t5")!.settled, "active");
     assert.equal(reader.thread("t5")!.limitAutoResume, true);

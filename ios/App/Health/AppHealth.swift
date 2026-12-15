@@ -92,7 +92,7 @@ final class AppHealth: @unchecked Sendable {
                 lines.append("stack of the crashed thread\(sameBoot ? "" : " (system frames unresolved: the device restarted)"):")
                 lines.append(contentsOf: StackSampler.describe(crash.frames, old: old, resolve: sameBoot))
             }
-            log("previous-run", lines.joined(separator: "\n"))
+            log("previous-run", lines: lines)
         }
         Task.detached {
             await connection.attachAppDiags(outbox)
@@ -137,6 +137,12 @@ final class AppHealth: @unchecked Sendable {
     func log(_ event: String, _ detail: String, dedupe: Bool = false) {
         guard let outbox, outbox.add(event, detail, dedupe: dedupe) else { return }
         flush()
+    }
+
+    func log(_ event: String, lines: [String]) {
+        for (index, part) in AppDiagText.parts(lines).enumerated() {
+            log(index == 0 ? event : "\(event)-stack", part)
+        }
     }
 
     private func flush() {

@@ -351,7 +351,7 @@ describe("new contexts", () => {
     assert.equal(since[0], "(nothing)");
     const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
     assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
-    assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · https:\/\/app\.t3\.codes\//);
+    assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · on claudeAgent · https:\/\/app\.t3\.codes\//);
     assert.match(first, /\n## Open questions to Andrei\n\(none\)\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## Other super agents \(crew tell <id>\)\nbeta · Beta · [^\n]*\/projects\/beta\n## Your conversations with other super agents, last 3 days \(crew reply <id>\)\n\(none\)\n## What reached you/);
     assert.doesNotMatch(first, /asleep/);
   });
@@ -410,21 +410,27 @@ describe("new contexts", () => {
     assert.deepEqual(app.fake.selections.map((entry) => [entry.threadId, entry.modelSelection?.instanceId]), [[thread, "claudeCrew"]]);
     await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." });
     const sub = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; title: string } }).input).find((input) => input.title === "Рассылка")!;
-    assert.equal(sub.provider, undefined);
+    assert.equal(sub.provider, "claudeAgent");
   });
 
-  test("CREW_SUB_PROVIDER starts sub-agents and background jobs on that T3 provider instance and names it in the rules; super agents keep CREW_PROVIDER", async () => {
-    const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub" });
+  test("CREW_SUB_PROVIDER starts sub-agents and background jobs on that T3 provider instance and names it in the rules; super agents keep CREW_PROVIDER; an agent's own subProvider wins for its sub-agents", async () => {
+    const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub" }, (defaults) => [defaults[0]!, { ...defaults[1], subProvider: " claudeMicro1 " }]);
     writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nYours: {{provider}}. Sub-agents: {{subProvider}}.\n");
     app = makeApp({ fx });
     await app.actions.andreiText("alpha", "привет");
+    await app.actions.andreiText("beta", "привет");
     const starts = () => app!.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
     assert.equal(starts()[0]!.provider, "claudeCrew");
     assert.ok(starts()[0]!.message.includes("Yours: claudeCrew. Sub-agents: claudeSub."));
+    assert.equal(starts()[1]!.provider, "claudeCrew", "an agent's subProvider does not move the agent itself");
+    assert.ok(starts()[1]!.message.includes("Yours: claudeCrew. Sub-agents: claudeMicro1."));
     await (await app.subs.start("alpha", { title: "Рассылка", brief: "Сделай рассылку." })).started;
     await (await app.subs.background("alpha", "Посчитай строки в server/")).started;
-    assert.deepEqual(starts().slice(1).map((input) => [input.title, input.provider]), [["Рассылка", "claudeSub"], ["Посчитай строки в server/", "claudeSub"]]);
-    assert.deepEqual(app.store.events("subagent-start").map((event) => (event.detail as { provider: string }).provider), ["claudeSub", "claudeSub"]);
+    await (await app.subs.start("beta", { title: "Разметка", brief: "Размечай." })).started;
+    await (await app.subs.background("beta", "Проверь лимиты")).started;
+    assert.deepEqual(starts().slice(2).map((input) => [input.title, input.provider]), [["Рассылка", "claudeSub"], ["Посчитай строки в server/", "claudeSub"], ["Разметка", "claudeMicro1"], ["Проверь лимиты", "claudeMicro1"]]);
+    assert.deepEqual(app.store.events("subagent-start").map((event) => [(event.detail as { title: string }).title, (event.detail as { provider: string }).provider]).sort(), [["Посчитай строки в server/", "claudeSub"], ["Проверь лимиты", "claudeMicro1"], ["Разметка", "claudeMicro1"], ["Рассылка", "claudeSub"]]);
+    assert.deepEqual(app.store.subs("beta").map((sub) => sub.provider), ["claudeMicro1", "claudeMicro1"]);
   });
 
   test("CREW_OWNER_NAME names the owner in the rules, the header lines and the new context's sections", async () => {

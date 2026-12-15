@@ -1,18 +1,70 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
+import SwiftUI
 import ObjectiveC
+
+enum GraphUpdate {
+    typealias Current = @convention(c) () -> UInt32
+
+    nonisolated(unsafe) private static var current: Current?
+    nonisolated(unsafe) private static var none: UInt32 = 2
+    nonisolated(unsafe) private static var looked: Bool = false
+
+    static func look() {
+        guard !looked else { return }
+        looked = true
+        let everywhere: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let symbol = dlsym(everywhere, "AGGraphGetCurrentAttribute") else { return }
+        if let value = dlsym(everywhere, "AGAttributeNil") {
+            none = value.load(as: UInt32.self)
+        }
+        let found: Current = unsafeBitCast(symbol, to: Current.self)
+        current = found
+        DispatchQueue.main.async {
+            GraphUpdate.none = found()
+        }
+    }
+
+    static var running: Bool {
+        guard let current else { return false }
+        return current() != none
+    }
+
+    static var text: String {
+        current == nil ? "no SwiftUI update check (AGGraphGetCurrentAttribute not found)" : "SwiftUI update check on"
+    }
+}
 
 enum HitTestGuard {
     typealias ContextCall = @convention(c) (UnsafeMutableRawPointer, Selector, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     typealias HitCall = @convention(c) (UnsafeMutableRawPointer, Selector, CGPoint, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     typealias MoveCall = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
+    typealias HoverCall = @convention(c) (UnsafeMutableRawPointer, Selector, UnsafeMutableRawPointer?, Bool) -> Void
 
     static let contextSelector: Selector = NSSelectorFromString("_hitTestWithContext:")
     static let hitSelector: Selector = #selector(UIView.hitTest(_:with:))
     static let moveSelector: Selector = #selector(UIView.didMoveToWindow)
+    static let hoverSelector: Selector = NSSelectorFromString("_setNeedsUpdateForWindow:forcingHitTest:")
     static let maxLogs: Int = 5
+    static let maxChain: Int = 3
+
+    private struct Postponed {
+        let event: AnyObject
+        let window: AnyObject?
+        var forcing: Bool
+    }
 
     nonisolated(unsafe) private static var enabled: Bool = true
+    nonisolated(unsafe) private static var originalHover: IMP?
+    nonisolated(unsafe) private static var hoverDepth: Int = 0
+    nonisolated(unsafe) private static var pending: [Postponed] = []
+    nonisolated(unsafe) private static var chained: Int = 0
+    nonisolated(unsafe) private static var updateLogs: Int = 0
+    nonisolated(unsafe) private static var deferLogs: Int = 0
+    nonisolated(unsafe) private static var dropLogs: Int = 0
+    nonisolated(unsafe) private(set) static var answered: Int = 0
+    nonisolated(unsafe) private(set) static var deferred: Int = 0
+    nonisolated(unsafe) private(set) static var dropped: Int = 0
     nonisolated(unsafe) private static var originalContext: IMP?
     nonisolated(unsafe) private static var originalHit: IMP?
     nonisolated(unsafe) private static var contextGuard: IMP?
@@ -38,6 +90,8 @@ enum HitTestGuard {
         }
         #endif
         guard enabled else { return }
+        GraphUpdate.look()
+        coverHover()
         #if DEBUG
         watchWindows()
         #endif
@@ -58,7 +112,84 @@ enum HitTestGuard {
         guard !covered.isEmpty, covered.count + shared != reported, reports < maxLogs else { return }
         reported = covered.count + shared
         reports += 1
-        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(covered.prefix(3).joined(separator: ", "))")
+        AppHealth.shared.log("hit-guard", "on: \(covered.count) hosting view classes patched, \(shared) more share the patched method · \(GraphUpdate.text) · \(originalHover == nil ? "hover updates not covered" : "nested hover updates deferred") · \(covered.prefix(3).joined(separator: ", "))")
+    }
+
+    private static func coverHover() {
+        guard originalHover == nil, let cls = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(cls, hoverSelector) else { return }
+        originalHover = method_getImplementation(method)
+        let block: @convention(block) (UnsafeMutableRawPointer, UnsafeMutableRawPointer?, Bool) -> Void = { (event: UnsafeMutableRawPointer, window: UnsafeMutableRawPointer?, forcing: Bool) in
+            HitTestGuard.hover(event, window, forcing)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hover(_ event: UnsafeMutableRawPointer, _ window: UnsafeMutableRawPointer?, _ forcing: Bool) {
+        let reason: String?
+        if hoverDepth > 0 {
+            reason = "inside another hover update"
+        } else if !inside.isEmpty {
+            reason = "inside a hosting view hit test"
+        } else if GraphUpdate.running {
+            reason = "during a SwiftUI update"
+        } else {
+            reason = nil
+        }
+        if let reason {
+            postpone(event, window, forcing, reason: reason)
+            return
+        }
+        guard let original = originalHover else { return }
+        hoverDepth += 1
+        defer { hoverDepth -= 1 }
+        unsafeBitCast(original, to: HoverCall.self)(event, hoverSelector, window, forcing)
+    }
+
+    private static func postpone(_ event: UnsafeMutableRawPointer, _ window: UnsafeMutableRawPointer?, _ forcing: Bool, reason: String) {
+        deferred += 1
+        let target: AnyObject = Unmanaged<AnyObject>.fromOpaque(event).takeUnretainedValue()
+        let place: AnyObject? = window.map { (pointer: UnsafeMutableRawPointer) -> AnyObject in
+            Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+        }
+        if let index = pending.firstIndex(where: { (item: Postponed) -> Bool in item.event === target && item.window === place }) {
+            pending[index].forcing = pending[index].forcing || forcing
+        } else {
+            pending.append(Postponed(event: target, window: place, forcing: forcing))
+            if pending.count == 1 {
+                DispatchQueue.main.async {
+                    HitTestGuard.flushHover()
+                }
+            }
+        }
+        guard deferLogs < maxLogs else { return }
+        deferLogs += 1
+        AppHealth.shared.crumb("hover update deferred")
+        AppHealth.shared.log("hit-deferred", lines: ["UIKit asked for a hover update\(forcing ? " forcing a hit test" : "") \(reason); it runs on the next turn of the main queue instead · \(deferred) times this launch, \(answered) hit tests answered none during an update"] + stackLines(skip: 2))
+    }
+
+    private static func flushHover() {
+        let list: [Postponed] = pending
+        pending = []
+        for item in list {
+            let event: UnsafeMutableRawPointer = Unmanaged<AnyObject>.passUnretained(item.event).toOpaque()
+            let window: UnsafeMutableRawPointer? = item.window.map { (object: AnyObject) -> UnsafeMutableRawPointer in
+                Unmanaged<AnyObject>.passUnretained(object).toOpaque()
+            }
+            hover(event, window, item.forcing)
+        }
+        withExtendedLifetime(list) {}
+        guard !pending.isEmpty else {
+            chained = 0
+            return
+        }
+        chained += 1
+        guard chained > maxChain else { return }
+        dropped += pending.count
+        pending = []
+        chained = 0
+        guard dropLogs < maxLogs else { return }
+        dropLogs += 1
+        AppHealth.shared.log("hit-deferred", "UIKit kept asking for a hover update from inside the deferred one \(maxChain) turns in a row; the rest is dropped until the pointer moves · \(dropped) dropped this launch")
     }
 
     #if DEBUG
@@ -134,6 +265,10 @@ enum HitTestGuard {
 
     private static func makeHitGuard() -> IMP {
         let block: @convention(block) (UnsafeMutableRawPointer, CGPoint, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = { (view: UnsafeMutableRawPointer, point: CGPoint, event: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? in
+            if GraphUpdate.running {
+                HitTestGuard.duringUpdate(view, event: event)
+                return nil
+            }
             let key: UInt = UInt(bitPattern: view)
             let depth: Int = HitTestGuard.inside[key] ?? 0
             if depth > 0 {
@@ -172,9 +307,9 @@ enum HitTestGuard {
         return "event type \(event.type.rawValue)"
     }
 
-    private static func stack(skip: Int) -> String {
-        let addresses: [UInt64] = Thread.callStackReturnAddresses.dropFirst(skip).prefix(90).map { UInt64($0.uintValue) }
-        return StackSampler.describe(addresses).joined(separator: "\n")
+    static func stackLines(skip: Int) -> [String] {
+        let addresses: [UInt64] = Thread.callStackReturnAddresses.dropFirst(skip).prefix(200).map { UInt64($0.uintValue) }
+        return StackSampler.describe(addresses)
     }
 
     private static func reentered(_ view: UnsafeMutableRawPointer, event: UnsafeMutableRawPointer?) {
@@ -182,7 +317,7 @@ enum HitTestGuard {
         AppHealth.shared.crumb("hit test nested")
         guard nestedLogs < maxLogs else { return }
         nestedLogs += 1
-        AppHealth.shared.log("hit-nested", "a second hit test started inside the hit test of \(describe(view)) · \(eventText(event)) · nested \(nested) times this launch\n\(stack(skip: 2))")
+        AppHealth.shared.log("hit-nested", lines: ["a second hit test started inside the hit test of \(describe(view)) · \(eventText(event)) · nested \(nested) times this launch"] + stackLines(skip: 2))
     }
 
     private static func caughtNil(_ view: UnsafeMutableRawPointer) {
@@ -190,7 +325,15 @@ enum HitTestGuard {
         AppHealth.shared.crumb("hit test without context")
         guard nilLogs < maxLogs else { return }
         nilLogs += 1
-        AppHealth.shared.log("hit-nil", "UIKit asked \(describe(view)) for its gesture container without a hit test context; answered none instead of crashing · \(caught) times this launch, \(nested) nested hit tests\n\(stack(skip: 2))")
+        AppHealth.shared.log("hit-nil", lines: ["UIKit asked \(describe(view)) for its gesture container without a hit test context; answered none instead of crashing · \(caught) times this launch, \(nested) nested hit tests"] + stackLines(skip: 2))
+    }
+
+    private static func duringUpdate(_ view: UnsafeMutableRawPointer, event: UnsafeMutableRawPointer?) {
+        answered += 1
+        guard updateLogs < maxLogs else { return }
+        updateLogs += 1
+        AppHealth.shared.crumb("hit test during an update")
+        AppHealth.shared.log("hit-update", lines: ["a hit test reached \(describe(view)) while SwiftUI was updating; answered none instead of crashing · \(eventText(event)) · \(answered) times this launch, \(deferred) hover updates deferred"] + stackLines(skip: 2))
     }
 }
 
@@ -215,6 +358,106 @@ enum HitTestHooks {
             }
             AppHealth.shared.log("hit-hook", "alive after \(hosts.count) calls without a context")
         }
+    }
+}
+
+@MainActor
+enum HitUpdateHook {
+    static var mode: String? {
+        let value: String = UserDefaults.standard.string(forKey: "crewHitUpdate") ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    static var delay: Double {
+        let value: Double = UserDefaults.standard.double(forKey: "crewHitUpdateAfter")
+        return value > 0 ? value : 10
+    }
+
+    static func ready() {
+        GraphUpdate.look()
+        AppHealth.shared.log("hit-update-hook", "armed: \(mode ?? "?") in \(Int(delay)) s · \(GraphUpdate.text) · outside an update it sees one: \(GraphUpdate.running ? "yes" : "no")")
+    }
+
+    static func updated(_ mode: String, round: Int) {
+        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in updateUIView, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
+    }
+
+    static func run(_ view: UIView, mode: String, round: Int) {
+        GraphUpdate.look()
+        let answered: Int = HitTestGuard.answered
+        let deferred: Int = HitTestGuard.deferred
+        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in sizeThatFits, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
+        if let window = view.window, let host = root(window) {
+            _ = host.hitTest(CGPoint(x: host.bounds.midX, y: host.bounds.midY), with: nil)
+        } else {
+            AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): no hosting view in the window")
+        }
+        AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): alive after it · \(HitTestGuard.answered - answered) hit tests answered none, \(HitTestGuard.deferred - deferred) hover updates deferred")
+    }
+
+    static func root(_ window: UIWindow) -> UIView? {
+        var queue: [UIView] = [window]
+        while !queue.isEmpty {
+            let view: UIView = queue.removeFirst()
+            if NSStringFromClass(type(of: view)).contains("_UIHostingView") {
+                return view
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+}
+
+struct HitUpdateProbeView: View {
+    let mode: String
+    @State private var round: Int = 0
+
+    var body: some View {
+        HitUpdateProbe(mode: mode, round: round)
+            .frame(width: 420, height: 160)
+            .task {
+                HitUpdateHook.ready()
+                try? await Task.sleep(nanoseconds: UInt64(HitUpdateHook.delay * 1_000_000_000))
+                for _ in 0..<6 {
+                    round += 1
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+    }
+}
+
+struct HitUpdateProbe: UIViewRepresentable {
+    let mode: String
+    let round: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view: UIView = UIView()
+        view.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.35)
+        view.accessibilityLabel = "Hit update probe"
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        guard round > 0, round != context.coordinator.updated else { return }
+        context.coordinator.updated = round
+        HitUpdateHook.updated(mode, round: round)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        if round > 0, round != context.coordinator.done {
+            context.coordinator.done = round
+            HitUpdateHook.run(uiView, mode: mode, round: round)
+        }
+        return CGSize(width: proposal.width ?? 420, height: proposal.height ?? 160)
+    }
+
+    final class Coordinator {
+        var done: Int = 0
+        var updated: Int = 0
     }
 }
 

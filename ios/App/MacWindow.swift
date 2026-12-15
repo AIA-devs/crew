@@ -515,6 +515,13 @@ struct MacWindow: ViewModifier {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
+            #if DEBUG
+            .overlay {
+                if let mode = HitUpdateHook.mode {
+                    HitUpdateProbeView(mode: mode)
+                }
+            }
+            #endif
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
     }
 }
