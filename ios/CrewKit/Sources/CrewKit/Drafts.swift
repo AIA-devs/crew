@@ -2,6 +2,7 @@ import Foundation
 
 public struct DraftFile: Codable, Hashable, Sendable {
     public static let keep: TimeInterval = 6 * 24 * 60 * 60
+    public static let previewLimit: Int = 256 * 1024
 
     public var file: Attachment
     public var preview: Data?
@@ -78,7 +79,8 @@ public struct ServerDrafts: Codable, Hashable, Sendable {
         }
         for draft in uploads.all where draft.state == .ready {
             guard let file = draft.file, let readyAt = draft.readyAt else { continue }
-            chats[draft.agentId, default: ChatDraft()].files.append(DraftFile(file: file, preview: draft.preview, readyAt: readyAt))
+            let preview: Data? = (draft.preview?.count ?? 0) <= DraftFile.previewLimit ? draft.preview : nil
+            chats[draft.agentId, default: ChatDraft()].files.append(DraftFile(file: file, preview: preview, readyAt: readyAt))
         }
         let known = Set(outbox.map(\.clientId))
         let pending = outbox.compactMap(PendingSend.init) + sending.filter { !known.contains($0.clientId) }

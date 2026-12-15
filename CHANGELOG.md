@@ -17,6 +17,7 @@ How to keep it:
 ### iPhone
 
 - A message you are typing is kept in its chat until you send it, with the reply you started and the attachments already uploaded, through switching chats, quitting, a crash or a restart of the phone. A message sent while the server could not be reached is kept too and goes out once it can. Also on the Mac.
+- Fixed: a GIF showed as a still picture; now it plays, looping, in the chat, full screen, in a file opened from a link and in the attachment before sending, and Share sends the GIF itself; animated PNG and WebP play too. A GIF pasted into a message is no longer turned into a still picture. Also on the Mac.
 - Fixed: in a long chat with the keyboard open, the round ↓ button tapped far up sometimes left the chat empty, with no button to bring the messages back; now it always brings you to the newest message.
 
 ## 0.1.0 (54) - 2026-12-14

@@ -5,14 +5,34 @@ import QuickLook
 import UniformTypeIdentifiers
 import CrewKit
 
+struct DecodedPicture: @unchecked Sendable {
+    let image: UIImage
+    let cost: Int
+    let animated: Bool
+}
+
+final class OriginalPicture: NSObject {
+    let data: Data
+    let type: UTType
+
+    init(data: Data, type: UTType) {
+        self.data = data
+        self.type = type
+    }
+}
+
 @MainActor
 final class RemoteImageCache {
     static let shared = RemoteImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
+    private let originals = NSCache<NSString, OriginalPicture>()
 
     init() {
         cache.countLimit = 120
+        cache.totalCostLimit = AnimatedPicture.cacheBudget
+        originals.countLimit = 40
+        originals.totalCostLimit = 64 * 1024 * 1024
     }
 
     private static func key(_ url: URL, maxPixel: Int) -> NSString {
@@ -23,7 +43,11 @@ final class RemoteImageCache {
         cache.object(forKey: RemoteImageCache.key(url, maxPixel: maxPixel))
     }
 
-    func load(_ url: URL, maxPixel: Int) async -> UIImage? {
+    func original(_ url: URL) -> OriginalPicture? {
+        originals.object(forKey: NSString(string: url.absoluteString))
+    }
+
+    func load(_ url: URL, maxPixel: Int, budget: Int = AnimatedPicture.bubbleBudget) async -> UIImage? {
         if let hit = cached(url, maxPixel: maxPixel) {
             return hit
         }
@@ -32,25 +56,127 @@ final class RemoteImageCache {
         if let http = result.1 as? HTTPURLResponse, http.statusCode != 200 {
             return nil
         }
-        let image: UIImage? = await Task.detached(priority: .userInitiated) {
-            RemoteImageCache.decode(data, maxPixel: maxPixel)
+        let decoded: DecodedPicture? = await Task.detached(priority: .userInitiated) {
+            RemoteImageCache.picture(data, maxPixel: maxPixel, budget: budget)
         }.value
-        if let image {
-            cache.setObject(image, forKey: RemoteImageCache.key(url, maxPixel: maxPixel))
+        guard let decoded else { return nil }
+        cache.setObject(decoded.image, forKey: RemoteImageCache.key(url, maxPixel: maxPixel), cost: decoded.cost)
+        if decoded.animated {
+            keepOriginal(data, for: url)
         }
-        return image
+        return decoded.image
+    }
+
+    func ensureOriginal(_ url: URL) async {
+        guard original(url) == nil, let result = try? await URLSession.shared.data(from: url) else { return }
+        if let http = result.1 as? HTTPURLResponse, http.statusCode != 200 {
+            return
+        }
+        keepOriginal(result.0, for: url)
+    }
+
+    func keepOriginal(_ data: Data, for url: URL) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let identifier = CGImageSourceGetType(source) as String?,
+              let type = UTType(identifier) else { return }
+        originals.setObject(OriginalPicture(data: data, type: type), forKey: NSString(string: url.absoluteString), cost: data.count)
     }
 
     nonisolated static func decode(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = frame(source, index: 0, maxPixel: maxPixel) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
+    nonisolated static func picture(_ data: Data, maxPixel: Int, budget: Int) -> DecodedPicture? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let frames: Int = CGImageSourceGetCount(source)
+        if AnimatedPicture.isAnimated(type: CGImageSourceGetType(source) as String?, frames: frames),
+           let animated = animation(source, frames: frames, maxPixel: maxPixel, budget: budget) {
+            return animated
+        }
+        guard let image = frame(source, index: 0, maxPixel: maxPixel) else { return nil }
+        return DecodedPicture(image: UIImage(cgImage: image), cost: 0, animated: false)
+    }
+
+    nonisolated static func frame(_ source: CGImageSource, index: Int, maxPixel: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
+        return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
+    }
+
+    nonisolated static func animation(_ source: CGImageSource, frames: Int, maxPixel: Int, budget: Int) -> DecodedPicture? {
+        guard let first = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (first[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (first[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else { return nil }
+        let plan: AnimationPlan = AnimatedPicture.plan(frames: frames, width: width, height: height, maxPixel: maxPixel, budget: budget)
+        let delays: [Double] = AnimatedPicture.merged(delays: (0..<frames).map { delay(source, index: $0) }, kept: plan.kept)
+        var images: [UIImage] = []
+        var kept: [Double] = []
+        var cost: Int = 0
+        for (offset, index) in plan.kept.enumerated() {
+            guard let image = frame(source, index: index, maxPixel: plan.maxPixel) else {
+                if !kept.isEmpty {
+                    kept[kept.count - 1] += delays[offset]
+                }
+                continue
+            }
+            cost += image.bytesPerRow * image.height
+            images.append(UIImage(cgImage: image))
+            kept.append(delays[offset])
+        }
+        guard images.count > 1 else { return nil }
+        let track: AnimationTrack = AnimatedPicture.track(delays: kept)
+        guard let animated = UIImage.animatedImage(with: track.slots.map { images[$0] }, duration: track.duration) else { return nil }
+        return DecodedPicture(image: animated, cost: cost, animated: true)
+    }
+
+    nonisolated static func delay(_ source: CGImageSource, index: Int) -> Double {
+        let properties: [CFString: Any] = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
+        let kinds: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+        ]
+        for (dictionary, unclamped, clamped) in kinds {
+            guard let values = properties[dictionary] as? [CFString: Any] else { continue }
+            return AnimatedPicture.delay(unclamped: (values[unclamped] as? NSNumber)?.doubleValue, clamped: (values[clamped] as? NSNumber)?.doubleValue)
+        }
+        return AnimatedPicture.defaultDelay
+    }
+}
+
+struct AnimatedImageView: UIViewRepresentable {
+    let image: UIImage
+    var mode: UIView.ContentMode = .scaleAspectFill
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view: UIImageView = UIImageView(image: image)
+        view.contentMode = mode
+        view.clipsToBounds = true
+        view.isAccessibilityElement = false
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            view.setContentHuggingPriority(.defaultLow, for: axis)
+            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if view.image !== image {
+            view.image = image
+        }
+        if view.contentMode != mode {
+            view.contentMode = mode
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: image.size)
     }
 }
 
@@ -83,7 +209,9 @@ struct RemoteImage: View {
         let shown: UIImage? = image ?? url.flatMap { RemoteImageCache.shared.cached($0, maxPixel: maxPixel) }
         ZStack {
             Palette.muted
-            if let shown {
+            if let shown, shown.images != nil {
+                AnimatedImageView(image: shown)
+            } else if let shown {
                 Image(uiImage: shown)
                     .resizable()
                     .scaledToFill()
@@ -98,6 +226,11 @@ struct RemoteImage: View {
         }
         .task(id: url) {
             await load()
+        }
+        .onDisappear {
+            if image?.images != nil {
+                image = nil
+            }
         }
     }
 
@@ -389,8 +522,10 @@ struct ImageViewerItem: Identifiable {
 struct ImageViewer: View {
     let item: ImageViewerItem
     @Environment(\.dismiss) private var dismiss
+    @Environment(CrewModel.self) private var model
     @State private var index: Int
     @State private var loaded: [String: UIImage] = [:]
+    @State private var animated: Set<String> = []
 
     init(item: ImageViewerItem) {
         self.item = item
@@ -411,7 +546,10 @@ struct ImageViewer: View {
         TabView(selection: $index) {
             ForEach(Array(item.images.enumerated()), id: \.offset) { pair in
                 ImageViewerPage(attachment: pair.element) { (image: UIImage) in
-                    loaded[pair.element.id] = image
+                    loaded[pair.element.id] = image.images?.first ?? image
+                    if image.images != nil {
+                        animated.insert(pair.element.id)
+                    }
                 }
                 .tag(pair.offset)
             }
@@ -439,19 +577,66 @@ struct ImageViewer: View {
             .buttonStyle(PressScale(scale: 0.94))
             .accessibilityLabel("Close")
             Spacer(minLength: 0)
-            if let current, let image = loaded[current.id] {
-                ShareLink(item: Image(uiImage: image), preview: SharePreview(current.name, image: Image(uiImage: image))) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: Metrics.glassButton, height: Metrics.glassButton)
-                        .glassSurface(Circle(), interactive: true)
+            if let current, let still = loaded[current.id] {
+                if animated.contains(current.id), let url = model.fileURL(current.id), let original = RemoteImageCache.shared.original(url) {
+                    ShareLink(item: SharedPicture(data: original.data, type: original.type, name: current.name), preview: SharePreview(current.name, image: Image(uiImage: still))) {
+                        shareFace
+                    }
+                    .accessibilityLabel("Share")
+                } else {
+                    ShareLink(item: Image(uiImage: still), preview: SharePreview(current.name, image: Image(uiImage: still))) {
+                        shareFace
+                    }
+                    .accessibilityLabel("Share")
                 }
-                .accessibilityLabel("Share")
             }
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, 8)
+    }
+
+    private var shareFace: some View {
+        Image(systemName: "square.and.arrow.up")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: Metrics.glassButton, height: Metrics.glassButton)
+            .glassSurface(Circle(), interactive: true)
+    }
+}
+
+struct SharedPicture: Transferable {
+    let data: Data
+    let type: UTType
+    let name: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .gif) { (picture: SharedPicture) -> Data in
+            picture.data
+        }
+        .exportingCondition { (picture: SharedPicture) -> Bool in
+            picture.type == .gif
+        }
+        .suggestedFileName { (picture: SharedPicture) -> String? in
+            picture.name
+        }
+        DataRepresentation(exportedContentType: .png) { (picture: SharedPicture) -> Data in
+            picture.data
+        }
+        .exportingCondition { (picture: SharedPicture) -> Bool in
+            picture.type == .png
+        }
+        .suggestedFileName { (picture: SharedPicture) -> String? in
+            picture.name
+        }
+        DataRepresentation(exportedContentType: .webP) { (picture: SharedPicture) -> Data in
+            picture.data
+        }
+        .exportingCondition { (picture: SharedPicture) -> Bool in
+            picture.type == .webP
+        }
+        .suggestedFileName { (picture: SharedPicture) -> String? in
+            picture.name
+        }
     }
 }
 
@@ -485,7 +670,10 @@ struct ImageViewerPage: View {
                 if image == nil { failed = true }
                 return
             }
-            let loaded: UIImage? = await RemoteImageCache.shared.load(url, maxPixel: 2400)
+            let loaded: UIImage? = await RemoteImageCache.shared.load(url, maxPixel: 2400, budget: AnimatedPicture.viewerBudget)
+            if loaded?.images != nil {
+                await RemoteImageCache.shared.ensureOriginal(url)
+            }
             image = loaded
             failed = loaded == nil
             if let loaded {
@@ -600,8 +788,34 @@ enum AttachmentPreparer {
     }
 
     static func thumbnail(_ data: Data, maxPixel: Int) -> Data? {
+        if let animated = animatedThumbnail(data, maxPixel: maxPixel) {
+            return animated
+        }
         guard let image = RemoteImageCache.decode(data, maxPixel: maxPixel) else { return nil }
         return image.jpegData(compressionQuality: 0.7)
+    }
+
+    static func animatedThumbnail(_ data: Data, maxPixel: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let frames: Int = CGImageSourceGetCount(source)
+        guard AnimatedPicture.isAnimated(type: CGImageSourceGetType(source) as String?, frames: frames),
+              let first = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (first[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (first[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else { return nil }
+        let plan: AnimationPlan = AnimatedPicture.plan(frames: frames, width: width, height: height, maxPixel: maxPixel, budget: AnimatedPicture.tileBudget)
+        let delays: [Double] = AnimatedPicture.merged(delays: (0..<frames).map { RemoteImageCache.delay(source, index: $0) }, kept: plan.kept)
+        let images: [(CGImage, Double)] = plan.kept.enumerated().compactMap { (offset: Int, index: Int) -> (CGImage, Double)? in
+            RemoteImageCache.frame(source, index: index, maxPixel: plan.maxPixel).map { ($0, delays[offset]) }
+        }
+        guard images.count > 1 else { return nil }
+        let output: NSMutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.gif.identifier as CFString, images.count, nil) else { return nil }
+        CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for (image, delay) in images {
+            CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay]] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 
     static func shrink(data: Data, name: String, mime: String) -> PreparedFile {
@@ -726,7 +940,9 @@ struct AttachmentTile: View {
 
     @ViewBuilder
     private var face: some View {
-        if let data = draft.preview, let image = UIImage(data: data) {
+        if let data = draft.preview, AnimatedPreview.isAnimated(data) {
+            AnimatedPreview(data: data)
+        } else if let data = draft.preview, let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -784,6 +1000,31 @@ struct AttachmentTile: View {
         case .uploading: return "\(draft.name), uploading \(Int((draft.progress * 100).rounded())) percent"
         case .ready: return "\(draft.name), ready"
         case .failed: return "\(draft.name), \(draft.error ?? "upload failed"). Tap to retry"
+        }
+    }
+}
+
+struct AnimatedPreview: View {
+    let data: Data
+    @State private var image: UIImage? = nil
+
+    static func isAnimated(_ data: Data) -> Bool {
+        data.starts(with: Array("GIF8".utf8))
+    }
+
+    var body: some View {
+        ZStack {
+            Palette.muted
+            if let image {
+                AnimatedImageView(image: image)
+            }
+        }
+        .task(id: data) {
+            let source: Data = data
+            let pixel: Int = Int(AttachmentTile.side * 3)
+            image = await Task.detached(priority: .userInitiated) {
+                RemoteImageCache.picture(source, maxPixel: pixel, budget: AnimatedPicture.tileBudget)?.image
+            }.value
         }
     }
 }
