@@ -179,7 +179,7 @@ jobs:
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
     runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CREW_PORT: "4831"
       UI_DIR: iphone-ui
