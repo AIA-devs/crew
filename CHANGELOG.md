@@ -20,7 +20,7 @@ How to keep it:
 
 ### Mac
 
-- Fixed: the app could crash when a chat with a long unsent draft, or another long text, was laid out again while the pointer was over the window, for example right after switching chats.
+- Fixed: the app could crash when the message field resized its text while the pointer was over the window, for example when a long message was sent.
 
 ## 0.1.0 (54) - 2026-12-14
 
