@@ -1,20 +1,53 @@
 import XCTest
 
 final class FlockTests: CrewUITestCase {
-    func testFlockShowsTheTreeAndOpensAThreadInT3() throws {
+    func testFlockIsABoardToMoveZoomAndOpenThreadsFrom() throws {
         openFlock()
         attach("flock-light")
-        XCTAssertTrue(scrollTo(node("Measure the T3 queries")), "no nested sub-agent of a delegated task in the Flock")
-        sleep(1)
-        attach("flock-light-workers")
-        scrollTo(node("Миграция отчётов"), up: true)
+        for title in ["Measure the T3 queries", "Research T3 child threads", "RVN orchestrator", "Hotfix 2.4.2"] {
+            XCTAssertTrue(node(title).exists, "no \(title) on the board")
+        }
 
+        let opened: Int = zoomLevel()
+        app.buttons["flock.zoomIn"].tap()
+        sleep(1)
+        XCTAssertGreaterThan(zoomLevel(), opened, "the zoom button did not zoom in")
+        app.buttons["flock.fit"].tap()
+        sleep(1)
+
+        let board: XCUIElement = app.descendants(matching: .any)["flock.board"]
+        board.pinch(withScale: 2.4, velocity: 2)
+        sleep(1)
+        let pinched: Int = zoomLevel()
+        XCTAssertGreaterThan(Double(pinched), Double(opened) * 1.5, "pinching did not zoom the board")
+        attach("flock-light-zoomed")
+
+        let mover: XCUIElement = try XCTUnwrap(visibleNode(), "no node on the screen after zooming")
+        let before: CGRect = mover.frame
+        let rightward: Bool = before.midX < app.windows.firstMatch.frame.width / 2
+        let from: CGVector = CGVector(dx: rightward ? 0.3 : 0.7, dy: 0.62)
+        let to: CGVector = CGVector(dx: rightward ? 0.55 : 0.45, dy: 0.55)
+        app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
+        sleep(2)
+        XCTAssertTrue(mover.exists, "the node left the screen after a short drag")
+        let shift: CGFloat = mover.frame.midX - before.midX
+        XCTAssertGreaterThan(rightward ? shift : -shift, 40, "dragging did not move the board")
+        attach("flock-light-moved")
+
+        app.buttons["flock.fit"].tap()
+        sleep(1)
+        XCTAssertLessThanOrEqual(zoomLevel(), opened + 1, "Show Everything did not zoom back out")
         let migration: XCUIElement = node("Миграция отчётов")
+        XCTAssertTrue(migration.waitForExistence(timeout: 5), "no Миграция отчётов after Show Everything")
         migration.press(forDuration: 1.2)
         let menuItem: XCUIElement = app.buttons["Open in T3"]
         XCTAssertTrue(menuItem.waitForExistence(timeout: 5), "no Open in T3 in the long press menu")
         attach("flock-light-menu")
         app.buttons["Copy Link"].firstMatch.tap()
+
+        app.buttons["flock.legend"].tap()
+        sleep(1)
+        attach("flock-light-legend")
 
         app.terminate()
         app.launchArguments += ["-crew.theme", "dark"]
@@ -22,11 +55,13 @@ final class FlockTests: CrewUITestCase {
         dismissAlerts()
         openFlock()
         attach("flock-dark")
-        XCTAssertTrue(scrollTo(node("Measure the T3 queries")), "no nested sub-agent of a delegated task in the dark Flock")
+        app.buttons["flock.zoomIn"].tap()
+        app.buttons["flock.zoomIn"].tap()
+        sleep(2)
+        attach("flock-dark-zoomed")
+        app.buttons["flock.fit"].tap()
         sleep(1)
-        attach("flock-dark-workers")
 
-        scrollTo(node("Миграция отчётов"), up: true)
         node("Миграция отчётов").tap()
         let safari: XCUIApplication = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "tapping a thread did not open its link")
@@ -46,15 +81,17 @@ final class FlockTests: CrewUITestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     }
 
-    @discardableResult
-    private func scrollTo(_ element: XCUIElement, up: Bool = false) -> Bool {
-        let height: CGFloat = app.windows.firstMatch.frame.height
-        for _ in 0..<10 {
-            if element.exists && element.isHittable && element.frame.minY > 120 && element.frame.maxY < height - 60 { return true }
-            let from: CGVector = CGVector(dx: 0.5, dy: up ? 0.3 : 0.75)
-            let to: CGVector = CGVector(dx: 0.5, dy: up ? 0.75 : 0.3)
-            app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
+    private func zoomLevel() -> Int {
+        let label: String = app.staticTexts["flock.zoom"].label
+        return Int(label.filter(\.isNumber)) ?? 0
+    }
+
+    private func visibleNode() -> XCUIElement? {
+        let window: CGRect = app.windows.firstMatch.frame
+        let nodes: [XCUIElement] = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "flock.node.")).allElementsBoundByIndex
+        return nodes.first { (element: XCUIElement) in
+            let frame: CGRect = element.frame
+            return frame.midX > window.width * 0.2 && frame.midX < window.width * 0.8 && frame.midY > window.height * 0.2 && frame.midY < window.height * 0.8
         }
-        return element.exists && element.isHittable
     }
 }
