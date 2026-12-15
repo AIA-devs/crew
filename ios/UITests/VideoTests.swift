@@ -68,19 +68,22 @@ final class VideoTests: CrewUITestCase {
         library.tap()
         sleep(3)
         attach("video-picker")
-        guard let video = pickerVideo(timeout: 20) else {
+        guard let video = pickerVideo(timeout: 60) else {
             attach("video-picker-no-video")
+            attachTree("video-picker-tree")
             XCTFail("no video in the photo picker (the workflow adds clip.mp4 to the simulator's library)")
             return
         }
-        video.tap()
-        let add: XCUIElement = app.buttons["Add"]
-        if add.waitForExistence(timeout: 5) {
-            add.tap()
-        }
+        tap(at: CGPoint(x: video.midX, y: video.midY))
+        sleep(2)
+        attach("video-picker-chosen")
+        confirmPicker()
         let tile: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Video ", ", ready")).firstMatch
         let ready: Bool = tile.waitForExistence(timeout: 60)
         attach("video-picked-tile")
+        if !ready {
+            attachTree("video-picked-tree")
+        }
         XCTAssertTrue(ready, "the picked video did not upload: \(tiles())")
         guard ready else { return }
         let name: String = String(tile.label.dropLast(", ready".count))
@@ -163,17 +166,45 @@ final class VideoTests: CrewUITestCase {
         row.tap()
     }
 
-    private func pickerVideo(timeout: TimeInterval) -> XCUIElement? {
+    private func pickerVideo(timeout: TimeInterval) -> CGRect? {
         let deadline: Date = Date().addingTimeInterval(timeout)
         let cell: XCUIElement = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Video,")).firstMatch
-        let other: XCUIElement = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@ AND NOT (label CONTAINS[c] %@)", "Video,", "Photo,")).firstMatch
         repeat {
-            for element in [cell, other] where element.exists && element.isHittable {
-                return element
+            if cell.exists {
+                let frame: CGRect = cell.frame
+                if frame.width > 40 && frame.height > 40 && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                    return frame
+                }
             }
             usleep(500_000)
         } while Date() < deadline
         return nil
+    }
+
+    private func confirmPicker() {
+        for name in ["Add", "Done"] {
+            let button: XCUIElement = app.buttons[name]
+            if button.waitForExistence(timeout: 3) {
+                let frame: CGRect = button.frame
+                tap(at: CGPoint(x: frame.midX, y: frame.midY))
+                return
+            }
+        }
+        let cancel: XCUIElement = app.buttons["Cancel"].firstMatch
+        guard cancel.exists else { return }
+        let frame: CGRect = cancel.frame
+        tap(at: CGPoint(x: app.frame.maxX - frame.midX, y: frame.midY))
+    }
+
+    private func tap(at point: CGPoint) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+    }
+
+    private func attachTree(_ name: String) {
+        let tree: XCTAttachment = XCTAttachment(string: app.debugDescription)
+        tree.name = name
+        tree.lifetime = .keepAlways
+        add(tree)
     }
 
     private func tiles() -> String {
