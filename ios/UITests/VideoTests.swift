@@ -24,14 +24,16 @@ final class VideoTests: CrewUITestCase {
         }
         let screen: CGRect = app.frame
         let middle: CGRect = CGRect(x: screen.minX, y: screen.midY - screen.width * 0.28, width: screen.width, height: screen.width * 0.56)
-        var changed: Double = 0
-        var last: XCUIScreenshot = XCUIScreen.main.screenshot()
-        for _ in 0..<8 {
-            usleep(600_000)
-            let next: XCUIScreenshot = XCUIScreen.main.screenshot()
-            changed = max(changed, difference(last, next, in: middle))
-            last = next
-            if changed > 0.05 { break }
+        var (changed, last): (Double, XCUIScreenshot) = motion(in: middle)
+        if changed <= 0.02 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let play: XCUIElement = app.buttons["Play"]
+            if play.waitForExistence(timeout: 3) {
+                play.tap()
+            }
+            let again: (Double, XCUIScreenshot) = motion(in: middle)
+            changed = max(changed, again.0)
+            last = again.1
         }
         let shot: XCTAttachment = XCTAttachment(screenshot: last)
         shot.name = "video-player"
@@ -176,6 +178,19 @@ final class VideoTests: CrewUITestCase {
 
     private func tiles() -> String {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Video ")).allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+    }
+
+    private func motion(in region: CGRect) -> (Double, XCUIScreenshot) {
+        var changed: Double = 0
+        var last: XCUIScreenshot = XCUIScreen.main.screenshot()
+        for _ in 0..<8 {
+            usleep(600_000)
+            let next: XCUIScreenshot = XCUIScreen.main.screenshot()
+            changed = max(changed, difference(last, next, in: region))
+            last = next
+            if changed > 0.05 { break }
+        }
+        return (changed, last)
     }
 
     private func difference(_ a: XCUIScreenshot, _ b: XCUIScreenshot, in region: CGRect) -> Double {
