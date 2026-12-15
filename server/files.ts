@@ -415,7 +415,7 @@ export class Files {
       const video = await describeVideo(path, folder, this.video);
       if (video?.error) this.log("video-describe-failed", { id, error: video.error });
       const row = this.store.addFile({ id, agentId, name, mime, size, width: video?.width ?? null, height: video?.height ?? null, duration: video?.duration ?? null, media: video?.media ?? null });
-      this.log("video-described", { id, ms: Date.now() - started, poster: !!video?.media.poster, frames: video?.media.frames?.count ?? 0, audio: !!video?.media.audio, tools: !!this.video });
+      this.log("video-described", { id, ms: Date.now() - started, poster: !!video?.media?.poster, frames: video?.media?.frames?.count ?? 0, audio: !!video?.media?.audio, tools: !!this.video });
       return toAttachment(row);
     }
     const duration = isAudio(mime, name) ? audioDuration(path) : null;

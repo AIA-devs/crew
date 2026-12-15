@@ -306,7 +306,7 @@ export class FfmpegTools implements VideoTools {
   }
 }
 
-export type DescribedVideo = { width: number | null; height: number | null; duration: number | null; media: VideoMedia; error?: string };
+export type DescribedVideo = { width: number | null; height: number | null; duration: number | null; media: VideoMedia | null; error?: string };
 
 export async function describeVideo(path: string, folder: string, tools: VideoTools | null): Promise<DescribedVideo | null> {
   const index = mp4Info(path);
@@ -320,7 +320,7 @@ export async function describeVideo(path: string, folder: string, tools: VideoTo
     }
   }
   probe = probe ? { ...probe, keyframes: index?.keyframes ?? null } : index;
-  if (!probe) return error ? { width: null, height: null, duration: null, media: { audio: false }, error } : null;
+  if (!probe) return error ? { width: null, height: null, duration: null, media: null, error } : null;
   const media: VideoMedia = { audio: probe.audio };
   const plan = tools ? renderPlan(probe, folder) : null;
   if (tools && plan) {
