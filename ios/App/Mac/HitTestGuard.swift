@@ -55,7 +55,6 @@ enum HitTestGuard {
     }
 
     nonisolated(unsafe) private static var enabled: Bool = true
-    nonisolated(unsafe) private static var deferring: Bool = true
     nonisolated(unsafe) private static var originalHover: IMP?
     nonisolated(unsafe) private static var hoverDepth: Int = 0
     nonisolated(unsafe) private static var pending: [Postponed] = []
@@ -89,9 +88,6 @@ enum HitTestGuard {
         if UserDefaults.standard.object(forKey: "crewHitGuard") != nil && !UserDefaults.standard.bool(forKey: "crewHitGuard") {
             enabled = false
         }
-        if UserDefaults.standard.object(forKey: "crewHitDefer") != nil && !UserDefaults.standard.bool(forKey: "crewHitDefer") {
-            deferring = false
-        }
         #endif
         guard enabled else { return }
         GraphUpdate.look()
@@ -120,7 +116,7 @@ enum HitTestGuard {
     }
 
     private static func coverHover() {
-        guard deferring, originalHover == nil, let cls = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(cls, hoverSelector) else { return }
+        guard originalHover == nil, let cls = NSClassFromString("UIHoverEvent"), let method = class_getInstanceMethod(cls, hoverSelector) else { return }
         originalHover = method_getImplementation(method)
         let block: @convention(block) (UnsafeMutableRawPointer, UnsafeMutableRawPointer?, Bool) -> Void = { (event: UnsafeMutableRawPointer, window: UnsafeMutableRawPointer?, forcing: Bool) in
             HitTestGuard.hover(event, window, forcing)
@@ -377,8 +373,6 @@ enum HitUpdateHook {
         return value > 0 ? value : 10
     }
 
-    static let long: String = (1...120).map { (line: Int) -> String in "Probe line \(line) of a long text that needs a scroller" }.joined(separator: "\n")
-
     static func ready() {
         GraphUpdate.look()
         AppHealth.shared.log("hit-update-hook", "armed: \(mode ?? "?") in \(Int(delay)) s · \(GraphUpdate.text) · outside an update it sees one: \(GraphUpdate.running ? "yes" : "no")")
@@ -388,24 +382,15 @@ enum HitUpdateHook {
         AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in updateUIView, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
     }
 
-    static func run(_ view: UITextView, mode: String, round: Int) {
+    static func run(_ view: UIView, mode: String, round: Int) {
         GraphUpdate.look()
         let answered: Int = HitTestGuard.answered
         let deferred: Int = HitTestGuard.deferred
         AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): in sizeThatFits, it sees a SwiftUI update: \(GraphUpdate.running ? "yes" : "no")")
-        switch mode {
-        case "direct":
-            if let window = view.window, let host = root(window) {
-                _ = host.hitTest(CGPoint(x: host.bounds.midX, y: host.bounds.midY), with: nil)
-            } else {
-                AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): no hosting view in the window")
-            }
-        default:
-            view.text = round % 2 == 1 ? long : "Short probe text"
-            view.layoutManager.ensureLayout(for: view.textContainer)
-            if round % 2 == 1 {
-                view.setContentOffset(CGPoint(x: 0, y: max(0, view.contentSize.height - view.bounds.height)), animated: false)
-            }
+        if let window = view.window, let host = root(window) {
+            _ = host.hitTest(CGPoint(x: host.bounds.midX, y: host.bounds.midY), with: nil)
+        } else {
+            AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): no hosting view in the window")
         }
         AppHealth.shared.log("hit-update-hook", "round \(round) \(mode): alive after it · \(HitTestGuard.answered - answered) hit tests answered none, \(HitTestGuard.deferred - deferred) hover updates deferred")
     }
@@ -449,24 +434,20 @@ struct HitUpdateProbe: UIViewRepresentable {
         Coordinator()
     }
 
-    func makeUIView(context: Context) -> UITextView {
-        let view: UITextView = UITextView(usingTextLayoutManager: false)
-        view.layoutManager.allowsNonContiguousLayout = false
-        view.isEditable = false
-        view.font = UIFont.preferredFont(forTextStyle: .body)
-        view.text = "Short probe text"
+    func makeUIView(context: Context) -> UIView {
+        let view: UIView = UIView()
         view.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.35)
         view.accessibilityLabel = "Hit update probe"
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: UIView, context: Context) {
         guard round > 0, round != context.coordinator.updated else { return }
         context.coordinator.updated = round
         HitUpdateHook.updated(mode, round: round)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
         if round > 0, round != context.coordinator.done {
             context.coordinator.done = round
             HitUpdateHook.run(uiView, mode: mode, round: round)

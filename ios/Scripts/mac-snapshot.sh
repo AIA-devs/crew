@@ -2629,10 +2629,7 @@ hit_update() {
   local mode="$1" tag="$2" kind="$3" guard="$4" name since log at x y crashed=no args
   name="hit-update-$kind-$guard-$mode"
   args=(-crewHitUpdate "$kind" -crewHitUpdateAfter 10)
-  case "$guard" in
-    unguarded) args+=(-crewHitGuard NO) ;;
-    nodefer) args+=(-crewHitDefer NO) ;;
-  esac
+  [ "$guard" = unguarded ] && args+=(-crewHitGuard NO)
   defaults write com.apple.CrashReporter DialogType none
   look "$mode"
   quit_app
@@ -2678,9 +2675,7 @@ hit_update() {
     verdict "$name" "FAIL (inside sizeThatFits the guard does not see a SwiftUI update)"
   elif ! grep -q "hit-update-hook: armed: .* outside an update it sees one: no" <<< "$log"; then
     verdict "$name" "FAIL (outside an update the guard sees one: it would answer every hit test with none)"
-  elif [ "$kind" = text ] && [ "$guard" = guarded ] && ! grep -q " · hit-deferred: " <<< "$log"; then
-    verdict "$name" "FAIL (no hover update was deferred)"
-  elif { [ "$kind" = direct ] || [ "$guard" = nodefer ]; } && ! grep -q " · hit-update: " <<< "$log"; then
+  elif ! grep -q " · hit-update: " <<< "$log"; then
     verdict "$name" "FAIL (no hit-update line)"
   else
     verdict "$name" pass
@@ -2705,6 +2700,7 @@ hit_send() {
       open_chat "$a" chat 3
     fi
     note "$name $i composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+    at="$(run_tool center "$(app_pid)" "=Message")"
     lines="SENDSTART $i first line of a long message"
     for n in $(seq 2 40); do lines+=$'\n'"Line $n of long message $i"; done
     printf '%s' "$lines" | pbcopy
@@ -2712,10 +2708,9 @@ hit_send() {
     sleep 1.2
     [ "$i" -eq 1 ] && shot "$tag-$name-pasted"
     touch "$out/.before-$name-$i"
-    at="$(window_center)"
     read -r x y <<< "$at"
-    if [ -n "${y:-}" ]; then
-      run_tool jiggle "$x" "$((y - 120))" 60 40 3000 > /dev/null &
+    if [ -n "${y:-}" ] && [ "$x" -eq "$x" ] 2>/dev/null; then
+      run_tool jiggle "$x" "$y" 80 12 3000 > /dev/null &
       jiggling=$!
       sleep 0.6
       run_tool key return > /dev/null
@@ -2745,6 +2740,10 @@ hit_send() {
     verdict "$name" "FAIL (the app quit $crashed times in $rounds sends of a long message)"
   elif [ "$sent" -eq 0 ]; then
     verdict "$name" "FAIL (no message was sent)"
+  elif ! grep -q " · hit-deferred: UIKit asked for a hover update forcing a hit test during a SwiftUI update" <<< "$log"; then
+    verdict "$name" "FAIL (no hover update was deferred: the composer's layout did not ask for one, so the check proves nothing)"
+  elif ! grep -q "ComposerField.sizeThatFits" <<< "$log"; then
+    verdict "$name" "FAIL (the deferred hover update did not come from the composer's layout)"
   else
     verdict "$name" "pass ($sent sends)"
   fi
@@ -2757,10 +2756,7 @@ hits() {
   note "hits: scroll bars $bars, now WhenScrolling (overlay scroll bars, as with a trackpad)"
   hit_update "$mode" "$tag" direct unguarded
   hit_update "$mode" "$tag" direct guarded
-  hit_update "$mode" "$tag" text unguarded
-  hit_update "$mode" "$tag" text guarded
-  hit_update "$mode" "$tag" text nodefer
-  hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-6}"
+  hit_send "$mode" "$tag" unguarded "${HIT_SEND_ROUNDS:-12}"
   hit_send "$mode" "$tag" guarded "${HIT_SEND_ROUNDS:-6}"
   if [ "$bars" = unset ]; then defaults delete -g AppleShowScrollBars 2>/dev/null || true; else defaults write -g AppleShowScrollBars -string "$bars"; fi
 }
