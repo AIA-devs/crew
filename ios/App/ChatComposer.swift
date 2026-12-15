@@ -75,7 +75,7 @@ struct ChatComposer: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasText)
         .animation(.easeOut(duration: 0.2), value: voice.active)
         .voiceAlerts(voice)
-        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: max(1, model.uploads.room(for: agentId)), selectionBehavior: .ordered, matching: .images)
+        .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: max(1, model.uploads.room(for: agentId)), selectionBehavior: .ordered, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { (result: Result<[URL], Error>) in
             importFiles(result)
         }
@@ -325,6 +325,31 @@ struct ChatComposer: View {
         let stamp: String = ComposerNames.stamp(Date())
         for (offset, item) in items.enumerated() {
             let type: UTType? = item.supportedContentTypes.first
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) && !item.supportedContentTypes.contains(where: { $0.conforms(to: .image) }) {
+                let movieType: UTType? = item.supportedContentTypes.first { $0.conforms(to: .movie) }
+                let ext: String = movieType?.preferredFilenameExtension ?? "mov"
+                let name: String = ComposerNames.video(stamp: stamp, index: offset + 1, count: items.count, ext: ext)
+                let mime: String = AttachmentPreparer.mime(for: movieType, name: name)
+                guard let id = uploads.begin(agentId: agentId, name: name, mime: mime) else {
+                    onToast(ChatComposer.limitText)
+                    return
+                }
+                let task: Task<Void, Never> = Task { @MainActor in
+                    let movie: PickedMovie? = try? await item.loadTransferable(type: PickedMovie.self)
+                    guard let movie else {
+                        if uploads.isActive(id) {
+                            uploads.prepareFailed(id, error: "Couldn’t read the video")
+                        }
+                        return
+                    }
+                    let loadedExt: String = movie.url.pathExtension
+                    let finalName: String = loadedExt.isEmpty ? name : ComposerNames.video(stamp: stamp, index: offset + 1, count: items.count, ext: loadedExt)
+                    let finalMime: String = AttachmentPreparer.mime(for: UTType(filenameExtension: loadedExt) ?? movieType, name: finalName)
+                    await VideoIntake.prepare(id: id, staged: movie.url, name: finalName, mime: finalMime, uploads: uploads)
+                }
+                uploads.preparing(id, task: task)
+                continue
+            }
             let mime: String = AttachmentPreparer.mime(for: type, name: "")
             let ext: String = type?.preferredFilenameExtension ?? "jpg"
             let name: String = ComposerNames.photo(stamp: stamp, index: offset + 1, count: items.count, ext: ext)
@@ -360,13 +385,14 @@ struct ChatComposer: View {
                 onToast(ChatComposer.limitText)
                 return
             }
-            if size > AttachmentLimits.maxBytes(mime: mime, name: name) {
+            if size > AttachmentLimits.maxBytes(mime: mime, name: name) && VideoIntake.checksSizeFirst(mime: mime, name: name) {
                 if scoped { url.stopAccessingSecurityScopedResource() }
                 uploads.prepareFailed(id, error: AttachmentLimits.tooLargeText(mime: mime, name: name))
                 continue
             }
             if AttachmentLimits.uploadsFromDisk(mime: mime, name: name, size: size) {
-                Task { @MainActor in
+                let video: Bool = VideoFiles.isVideo(mime: mime, name: name)
+                let task: Task<Void, Never> = Task { @MainActor in
                     let staged: URL? = await Task.detached(priority: .userInitiated) { () -> URL? in
                         defer {
                             if scoped { url.stopAccessingSecurityScopedResource() }
@@ -374,11 +400,18 @@ struct ChatComposer: View {
                         return AttachmentStaging.copy(url, name: name)
                     }.value
                     guard let staged else {
-                        uploads.prepareFailed(id, error: "Couldn’t read the file")
+                        if uploads.isActive(id) {
+                            uploads.prepareFailed(id, error: "Couldn’t read the file")
+                        }
                         return
                     }
-                    uploads.prepared(id, file: staged, name: name, mime: mime)
+                    if video {
+                        await VideoIntake.prepare(id: id, staged: staged, name: name, mime: mime, uploads: uploads)
+                    } else {
+                        uploads.prepared(id, file: staged, name: name, mime: mime)
+                    }
                 }
+                uploads.preparing(id, task: task)
                 continue
             }
             Task { @MainActor in
@@ -444,6 +477,11 @@ enum ComposerNames {
     static func photo(stamp: String, index: Int, count: Int, ext: String) -> String {
         let suffix: String = count > 1 ? " (\(index))" : ""
         return "Photo \(stamp)\(suffix).\(ext.lowercased())"
+    }
+
+    static func video(stamp: String, index: Int, count: Int, ext: String) -> String {
+        let suffix: String = count > 1 ? " (\(index))" : ""
+        return "Video \(stamp)\(suffix).\(ext.lowercased())"
     }
 
     static func pasted(_ board: UIPasteboard) -> [PreparedFile] {

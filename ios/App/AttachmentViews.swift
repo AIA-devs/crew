@@ -771,6 +771,9 @@ enum AttachmentPreparer {
         if let audio = AudioFiles.mime(forName: name) {
             return audio
         }
+        if let video = VideoFiles.mime(forName: name) {
+            return video
+        }
         return "application/octet-stream"
     }
 
@@ -913,6 +916,9 @@ struct AttachmentTile: View {
                 .frame(width: AttachmentTile.side, height: AttachmentTile.side)
                 .clipShape(shape)
                 .overlay {
+                    videoMarks
+                }
+                .overlay {
                     status
                 }
                 .overlay {
@@ -948,7 +954,7 @@ struct AttachmentTile: View {
                 .scaledToFill()
         } else {
             VStack(spacing: 4) {
-                Image(systemName: draft.isImage ? "photo" : (draft.isAudio ? "waveform" : "doc"))
+                Image(systemName: draft.isImage ? "photo" : (draft.isAudio ? "waveform" : (draft.isVideo ? "film" : "doc")))
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Palette.accent)
                 Text(AttachmentTile.ext(draft.name))
@@ -963,6 +969,23 @@ struct AttachmentTile: View {
     }
 
     @ViewBuilder
+    private var videoMarks: some View {
+        if draft.isVideo {
+            ZStack {
+                if draft.state == .ready {
+                    VideoPlayGlyph(side: 26)
+                }
+                if let duration = draft.duration, draft.state != .compressing {
+                    VideoClockBadge(text: AttachmentText.clock(duration), small: true)
+                        .padding(4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
     private var status: some View {
         switch draft.state {
         case .preparing:
@@ -970,6 +993,21 @@ struct AttachmentTile: View {
                 Color.black.opacity(0.28)
                 ProgressView()
                     .tint(Color.white)
+            }
+        case .compressing:
+            ZStack {
+                Color.black.opacity(0.4)
+                UploadRing(progress: draft.progress)
+                    .frame(width: 24, height: 24)
+                    .padding(.bottom, 12)
+                Text("Compressing…")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 3)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         case .uploading:
             ZStack {
@@ -997,6 +1035,7 @@ struct AttachmentTile: View {
     static func spoken(_ draft: AttachmentDraft) -> String {
         switch draft.state {
         case .preparing: return "\(draft.name), preparing"
+        case .compressing: return "\(draft.name), compressing \(Int((draft.progress * 100).rounded())) percent"
         case .uploading: return "\(draft.name), uploading \(Int((draft.progress * 100).rounded())) percent"
         case .ready: return "\(draft.name), ready"
         case .failed: return "\(draft.name), \(draft.error ?? "upload failed"). Tap to retry"

@@ -343,6 +343,10 @@ struct ServerFileBody: View {
                 ServerAudioBody(file: file, url: rawURL(file), downloading: session.downloading) {
                     session.startDownload(socket: model.serverURL)
                 }
+            case .video:
+                ServerVideoBody(file: file, url: rawURL(file), downloading: session.downloading) {
+                    session.startDownload(socket: model.serverURL)
+                }
             default:
                 if file.isPDF {
                     ServerPDFBody(session: session, file: file)
