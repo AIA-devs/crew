@@ -78,8 +78,9 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
     public var height: Int?
     public var duration: Double?
     public var transcript: AttachmentTranscript?
+    public var poster: Bool
 
-    public init(id: String, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil, duration: Double? = nil, transcript: AttachmentTranscript? = nil) {
+    public init(id: String, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil, duration: Double? = nil, transcript: AttachmentTranscript? = nil, poster: Bool = false) {
         self.id = id
         self.name = name
         self.mime = mime
@@ -88,6 +89,7 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         self.height = height
         self.duration = duration
         self.transcript = transcript
+        self.poster = poster
     }
 
     public init?(json: JSONValue?) {
@@ -100,10 +102,11 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         self.height = json["height"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
         self.duration = Attachment.seconds(json["duration"]?.doubleValue)
         self.transcript = AttachmentTranscript(json: json["transcript"])
+        self.poster = json["poster"]?.boolValue == true
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, mime, size, width, height, duration, transcript
+        case id, name, mime, size, width, height, duration, transcript, poster
     }
 
     public init(from decoder: Decoder) throws {
@@ -116,6 +119,22 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
         height = c.lenient(Int.self, .height).flatMap { $0 > 0 ? $0 : nil }
         duration = Attachment.seconds(c.lenient(Double.self, .duration))
         transcript = c.lenient(AttachmentTranscript.self, .transcript)
+        poster = c.lenient(Bool.self, .poster) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(mime, forKey: .mime)
+        try c.encode(size, forKey: .size)
+        try c.encodeIfPresent(width, forKey: .width)
+        try c.encodeIfPresent(height, forKey: .height)
+        try c.encodeIfPresent(duration, forKey: .duration)
+        try c.encodeIfPresent(transcript, forKey: .transcript)
+        if poster {
+            try c.encode(true, forKey: .poster)
+        }
     }
 
     public var isImage: Bool {
@@ -132,6 +151,22 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
 
     public var audioDuration: Double? {
         duration ?? transcript?.duration
+    }
+
+    public var isVideo: Bool {
+        VideoFiles.isVideo(mime: mime, name: name)
+    }
+
+    public var isPlayableVideo: Bool {
+        VideoFiles.isPlayable(mime: mime, name: name)
+    }
+
+    public var videoDuration: Double? {
+        duration ?? transcript?.duration
+    }
+
+    public var videoRatio: Double {
+        aspectRatio ?? 16.0 / 9.0
     }
 
     public var aspectRatio: Double? {
@@ -183,17 +218,22 @@ public enum AttachmentLimits {
     public static let maxPerMessage: Int = 10
     public static let maxFileBytes: Int = 25 * 1024 * 1024
     public static let maxAudioBytes: Int = 500 * 1024 * 1024
+    public static let maxVideoBytes: Int = 2 * 1024 * 1024 * 1024
     public static let imageMaxSide: Int = 2000
     public static let imageSoftMaxBytes: Int = 3_670_016
     public static let agentImageMaxBytes: Int = 3_932_160
     public static let inlineImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
     public static func maxBytes(mime: String, name: String) -> Int {
-        AudioFiles.isAudio(mime: mime, name: name) ? maxAudioBytes : maxFileBytes
+        if AudioFiles.isAudio(mime: mime, name: name) { return maxAudioBytes }
+        if VideoFiles.isVideo(mime: mime, name: name) { return maxVideoBytes }
+        return maxFileBytes
     }
 
     public static func tooLargeText(mime: String, name: String) -> String {
-        AudioFiles.isAudio(mime: mime, name: name) ? "Larger than 500 MB" : "Larger than 25 MB"
+        if AudioFiles.isAudio(mime: mime, name: name) { return "Larger than 500 MB" }
+        if VideoFiles.isVideo(mime: mime, name: name) { return "Larger than 2 GB" }
+        return "Larger than 25 MB"
     }
 
     public static func problem(size: Int, mime: String, name: String) -> String? {
@@ -203,7 +243,7 @@ public enum AttachmentLimits {
     }
 
     public static func uploadsFromDisk(mime: String, name: String, size: Int) -> Bool {
-        AudioFiles.isAudio(mime: mime, name: name) || size > maxFileBytes
+        AudioFiles.isAudio(mime: mime, name: name) || VideoFiles.isVideo(mime: mime, name: name) || size > maxFileBytes
     }
 }
 
@@ -222,6 +262,7 @@ public enum AttachmentText {
     public static func summary(_ list: [Attachment]) -> String {
         guard let first = list.first else { return "" }
         if list.allSatisfy(\.isImage) { return list.count == 1 ? "Image" : "\(list.count) images" }
+        if list.allSatisfy(\.isVideo) { return list.count == 1 ? "Video" : "\(list.count) videos" }
         return list.count == 1 ? first.name : "\(first.name) and \(list.count - 1) more"
     }
 
@@ -239,6 +280,24 @@ public enum AttachmentText {
         let hours = minutes / 60
         let rest = minutes % 60
         return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
+    }
+
+    public static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0:00" }
+        let total = max(1, Int(min(seconds, 1_000_000_000).rounded()))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let rest = total % 60
+        let two = rest < 10 ? "0\(rest)" : "\(rest)"
+        if hours > 0 {
+            let mm = minutes < 10 ? "0\(minutes)" : "\(minutes)"
+            return "\(hours):\(mm):\(two)"
+        }
+        return "\(minutes):\(two)"
+    }
+
+    public static func videoClock(_ file: Attachment) -> String? {
+        file.videoDuration.map { clock($0) }
     }
 
     public static func count(_ value: Int) -> String {
@@ -290,8 +349,17 @@ public enum AttachmentText {
         return (base.isEmpty ? "recording" : base) + ".transcript.md"
     }
 
+    public static func spokenVideo(_ file: Attachment) -> String {
+        guard let clock = videoClock(file) else { return "Video \(file.name)" }
+        return "Video \(file.name), \(clock)"
+    }
+
     public static func spoken(_ file: Attachment) -> String {
-        guard file.isAudio else { return "\(file.name), \(size(file.size))" }
+        if file.isPlayableVideo { return spokenVideo(file) }
+        guard file.isAudio else {
+            guard file.isVideo, let clock = videoClock(file) else { return "\(file.name), \(size(file.size))" }
+            return "\(file.name), \(clock), \(size(file.size))"
+        }
         var parts: [String] = [file.name, audioDetail(file)]
         if let state = file.transcript {
             parts.append(transcript(state))
@@ -335,6 +403,11 @@ public enum FileEndpoint {
     public static func download(socket: URL, fileId: String) -> URL? {
         guard let base = httpBase(socket: socket) else { return nil }
         return URL(string: "\(base.absoluteString)/files/\(encodeComponent(fileId))")
+    }
+
+    public static func poster(socket: URL, fileId: String) -> URL? {
+        guard let base = httpBase(socket: socket) else { return nil }
+        return URL(string: "\(base.absoluteString)/files/\(encodeComponent(fileId))?poster=1")
     }
 
     private static let kept: Set<UInt8> = Set(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()".utf8))

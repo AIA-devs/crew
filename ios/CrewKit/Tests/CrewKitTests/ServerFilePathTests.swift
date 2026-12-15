@@ -176,7 +176,7 @@ final class ServerFilePathTests: XCTestCase {
         XCTAssertEqual(file.height, 800)
         XCTAssertNotNil(file.modifiedAt)
         XCTAssertNil(file.text)
-        let future = #"{"ok":true,"path":"/a.bin","kind":"video","size":1}"#
+        let future = #"{"ok":true,"path":"/a.bin","kind":"hologram","size":1}"#
         guard case .file(let other) = try XCTUnwrap(ServerFileResponse.decode(Data(future.utf8))) else { return XCTFail("not a file") }
         XCTAssertEqual(other.kind, .unknown)
         XCTAssertEqual(other.name, "a.bin")

@@ -4,6 +4,7 @@ import Observation
 public struct AttachmentDraft: Hashable, Sendable, Identifiable {
     public enum State: String, Hashable, Sendable {
         case preparing
+        case compressing
         case uploading
         case ready
         case failed
@@ -19,8 +20,9 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
     public var error: String?
     public var file: Attachment?
     public var preview: Data?
+    public var duration: Double?
 
-    public init(id: String, agentId: String, name: String, mime: String, size: Int = 0, state: State = .preparing, progress: Double = 0, error: String? = nil, file: Attachment? = nil, preview: Data? = nil) {
+    public init(id: String, agentId: String, name: String, mime: String, size: Int = 0, state: State = .preparing, progress: Double = 0, error: String? = nil, file: Attachment? = nil, preview: Data? = nil, duration: Double? = nil) {
         self.id = id
         self.agentId = agentId
         self.name = name
@@ -31,11 +33,16 @@ public struct AttachmentDraft: Hashable, Sendable, Identifiable {
         self.error = error
         self.file = file
         self.preview = preview
+        self.duration = duration
     }
 
     public var isImage: Bool { mime.lowercased().hasPrefix("image/") }
 
     public var isAudio: Bool { AudioFiles.isAudio(mime: mime, name: name) }
+
+    public var isVideo: Bool { VideoFiles.isVideo(mime: mime, name: name) }
+
+    public var isBusy: Bool { state == .preparing || state == .compressing || state == .uploading }
 }
 
 public enum AttachmentReadiness: Hashable, Sendable {
@@ -72,6 +79,19 @@ public struct AttachmentDrafts: Hashable, Sendable {
 
     public mutating func setPreview(_ id: String, _ data: Data?) {
         update(id) { $0.preview = data }
+    }
+
+    public mutating func setDuration(_ id: String, _ seconds: Double?) {
+        update(id) { $0.duration = seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+    }
+
+    public mutating func compressing(_ id: String, _ value: Double) {
+        update(id) { draft in
+            guard draft.state == .preparing || draft.state == .compressing else { return }
+            draft.state = .compressing
+            draft.progress = min(1, max(0, value.isFinite ? value : 0))
+            draft.error = nil
+        }
     }
 
     public mutating func prepared(_ id: String, name: String, mime: String, size: Int) -> Bool {
@@ -132,7 +152,7 @@ public struct AttachmentDrafts: Hashable, Sendable {
         let list = list(for: agentId)
         if list.isEmpty { return .empty }
         if list.contains(where: { $0.state == .failed }) { return .failed }
-        if list.contains(where: { $0.state == .preparing || $0.state == .uploading }) { return .uploading }
+        if list.contains(where: \.isBusy) { return .uploading }
         return .ready(list.compactMap(\.file))
     }
 
@@ -164,6 +184,7 @@ public final class AttachmentUploads {
     @ObservationIgnored private let socketURL: @MainActor () -> URL?
     @ObservationIgnored private var sources: [String: UploadSource] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var preparations: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var generations: [String: Int] = [:]
     @ObservationIgnored private var counter = 0
 
@@ -193,8 +214,30 @@ public final class AttachmentUploads {
         drafts.setPreview(id, data)
     }
 
+    public func setDuration(_ id: String, _ seconds: Double?) {
+        drafts.setDuration(id, seconds)
+    }
+
+    public func compressing(_ id: String, progress: Double) {
+        drafts.compressing(id, progress)
+    }
+
+    public func isActive(_ id: String) -> Bool {
+        drafts.draft(id) != nil
+    }
+
+    public func preparing(_ id: String, task: Task<Void, Never>) {
+        guard drafts.draft(id) != nil else {
+            task.cancel()
+            return
+        }
+        preparations.removeValue(forKey: id)?.cancel()
+        preparations[id] = task
+    }
+
     public func prepared(_ id: String, data: Data, name: String, mime: String) {
         guard drafts.draft(id) != nil else { return }
+        preparations[id] = nil
         drop(id)
         if drafts.prepared(id, name: name, mime: mime, size: data.count) {
             sources[id] = .data(data)
@@ -207,6 +250,7 @@ public final class AttachmentUploads {
             try? FileManager.default.removeItem(at: file)
             return
         }
+        preparations[id] = nil
         drop(id)
         let size: Int = AttachmentUploads.fileSize(file)
         if drafts.prepared(id, name: name, mime: mime, size: size) {
@@ -218,6 +262,7 @@ public final class AttachmentUploads {
     }
 
     public func prepareFailed(_ id: String, error: String) {
+        preparations[id] = nil
         stop(id)
         drop(id)
         drafts.failed(id, error: error)
@@ -229,6 +274,7 @@ public final class AttachmentUploads {
     }
 
     public func remove(_ id: String) {
+        preparations.removeValue(forKey: id)?.cancel()
         stop(id)
         drop(id)
         drafts.remove(id)
