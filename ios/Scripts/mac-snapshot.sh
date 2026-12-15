@@ -1160,6 +1160,26 @@ flock_view() {
       shot "$tag-flock-menu-$mode"
       note "$(run_tool key escape)"
       sleep 1
+      run_tool pointer move "$((x + width / 2 + 3))" "$((y + height / 2 + 2))" > /dev/null
+      sleep 0.3
+      run_tool pointer move "$((x + width / 2))" "$((y + height / 2))" > /dev/null
+      sleep 1
+      shot "$tag-flock-hover-$mode"
+      note "$(run_tool wheel "$((x + width / 2 + 90))" "$((y + height / 2 + 70))" -240)"
+      sleep 1.5
+      local moved
+      moved="$(run_tool frame "$(app_pid)" "Карта птиц")"
+      note "Карта птиц before the wheel: $at, after: $moved"
+      if [[ "$moved" =~ ^-?[0-9]+\ -?[0-9]+\  ]] && [ "$moved" != "$at" ]; then
+        verdict "flock-wheel-$tag-$mode" "PASS: scrolling moves the board"
+      else
+        verdict "flock-wheel-$tag-$mode" "FAIL: the board stayed put under the scroll wheel"
+      fi
+      shot "$tag-flock-scrolled-$mode"
+      press "Zoom In" || true
+      press "Zoom In" || true
+      sleep 1.5
+      shot "$tag-flock-zoomed-$mode"
     else
       note "no Карта птиц node: $at"
     fi
