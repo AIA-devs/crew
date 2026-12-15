@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (56) - 2026-12-15
+
 ### iPhone
 
 - A message you are typing is kept in its chat until you send it, with the reply you started and the attachments already uploaded, through switching chats, quitting, a crash or a restart of the phone. A message sent while the server could not be reached is kept too and goes out once it can. Also on the Mac.
