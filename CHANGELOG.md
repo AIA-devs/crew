@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (58) - 2026-12-16
+
 ### iPhone
 
 - You can attach videos up to 2 GB from Photos, Files or the share sheet; in the chat they show a picture and their length, and a tap plays them full screen. A video over 1080p or 200 MB is compressed on the phone first, and the upload goes on with the phone locked or another app open. Also on the Mac, where videos are dragged in or pasted and go as they are.
