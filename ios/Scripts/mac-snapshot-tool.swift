@@ -640,6 +640,37 @@ case "copyimage":
     board.clearContents()
     print(board.setData(data as Data, forType: .png) ? "copied a \(width)x\(height) png, \(data.length) bytes" : "copy failed")
 
+case "copygif":
+    guard arguments.count >= 2, let data = FileManager.default.contents(atPath: arguments[1]) else { fail("usage: copygif <path to a gif>") }
+    let board = NSPasteboard.general
+    board.clearContents()
+    print(board.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier)) ? "copied a gif, \(data.count) bytes" : "copy failed")
+
+case "color":
+    guard arguments.count >= 2 else { fail("usage: color <png>: the average color of the picture, named red, blue or other") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let drawn = pixel.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.interpolationQuality = .medium
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return true
+    }
+    guard drawn else { fail("no context") }
+    let (r, g, b) = (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
+    let name = r > 170 && g < 130 && b < 130 ? "red" : (b > 170 && r < 130 && g < 160 ? "blue" : "other")
+    print("\(name) \(r) \(g) \(b)")
+
+case "centers":
+    guard arguments.count >= 3 else { fail("usage: centers <pid> <label prefix>: the centers of every element with that label") }
+    var budget = 4000
+    _ = walk(application(pid(arguments[1])), budget: &budget) { element, _ in
+        if labels(element).contains(where: { matches($0, arguments[2]) }), let rect = frame(element), rect.width > 0, rect.height > 0 {
+            print("\(Int(rect.midX.rounded())) \(Int(rect.midY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))")
+        }
+        return false
+    }
+
 case "front":
     guard arguments.count >= 2 else { fail("usage: front <process name>: the frontmost app and whether that process has a window on screen") }
     let owner = arguments[1]
@@ -735,5 +766,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|centers|frame|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color")
 }

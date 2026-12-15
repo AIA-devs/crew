@@ -815,7 +815,7 @@ struct ServerImageBody: View {
         }
         let data: Data = result.0
         let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-            RemoteImageCache.decode(data, maxPixel: 2400)
+            RemoteImageCache.picture(data, maxPixel: 2400, budget: AnimatedPicture.viewerBudget)?.image
         }.value
         image = decoded
         failed = decoded == nil

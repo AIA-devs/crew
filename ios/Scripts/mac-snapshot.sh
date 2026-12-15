@@ -652,6 +652,7 @@ look_caret=""
 page_failed=""
 secret_failed=""
 picture_failed=""
+gif_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -682,6 +683,9 @@ verdict() {
       ;;
     picture-*)
       [[ "$2" == FAIL* ]] && picture_failed+=" $1"
+      ;;
+    gif-*)
+      [[ "$2" == FAIL* ]] && gif_failed+=" $1"
       ;;
   esac
   return 0
@@ -2608,6 +2612,126 @@ picture() {
   fi
 }
 
+gif_play() {
+  local what="$1" x="$2" y="$3" name="$4" color seen=""
+  for _ in $(seq 1 40); do
+    if screencapture -x -R "$((x - 3)),$((y - 3)),6,6" "$out/.gif-sample.png" 2> /dev/null; then
+      color="$(run_tool color "$out/.gif-sample.png")"
+      color="${color%% *}"
+      [[ " $seen " == *" $color "* ]] || seen+=" $color"
+      [[ " $seen " == *" red "* && " $seen " == *" blue "* ]] && break
+    fi
+    sleep 0.15
+  done
+  rm -f "$out/.gif-sample.png"
+  note "gif $name: colors at $x,$y:$seen"
+  if [[ " $seen " == *" red "* && " $seen " == *" blue "* ]]; then
+    verdict "gif-plays-$name" pass
+  else
+    verdict "gif-plays-$name" "FAIL ($what showed only$seen at its center; the GIF has red and blue frames)"
+  fi
+}
+
+gif_newest() {
+  run_tool centers "$(app_pid)" "$1" | sort -k2 -n | tail -1
+}
+
+gif() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[4]:-}" at x y info wx wy ww wh pane row
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  quit_app
+  start "$mode-$tag-gif" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  reveal_link "=Image loop.gif" peek
+  read -r x y _ <<< "$(gif_newest "=Image loop.gif")"
+  if ! [ "${y:-x}" -eq "${y:-x}" ] 2>/dev/null; then
+    shot "$tag-gif-no-bubble-$mode"
+    verdict "gif-plays-bubble-$mode" "FAIL (no GIF in the chat)"
+    quit_app
+    return 1
+  fi
+  gif_play "the GIF in the chat" "$x" "$y" "bubble-$mode"
+  shot "$tag-gif-chat-$mode"
+
+  run_tool clicks "$x" "$y" 1 > /dev/null
+  for _ in $(seq 1 24); do
+    seen "=Close" && break
+    sleep 0.25
+  done
+  sleep 1
+  info="$(run_tool window "$process" | head -1)"
+  read -r _ wx ww <<< "$info"
+  wy="${wx#*,}"
+  wx="${wx%,*}"
+  wh="${ww#*x}"
+  ww="${ww%x*}"
+  if seen "=Close" && [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null; then
+    gif_play "the GIF opened full screen" "$((wx + ww / 2))" "$((wy + wh / 2))" "viewer-$mode"
+    shot "$tag-gif-viewer-$mode"
+    if seen "=Share"; then verdict "gif-viewer-share-$mode" pass; else verdict "gif-viewer-share-$mode" "FAIL (no Share button)"; fi
+    press "=Close" || run_tool key escape > /dev/null
+    sleep 1.5
+  else
+    shot "$tag-gif-no-viewer-$mode"
+    verdict "gif-plays-viewer-$mode" "FAIL (the GIF did not open full screen: $info)"
+  fi
+
+  if reveal_link "~/crew-snapshot/loop.gif"; then
+    for _ in $(seq 1 24); do
+      seen "=Close the file" && break
+      sleep 0.25
+    done
+    sleep 1.5
+    at="$(run_tool centers "$(app_pid)" "=loop.gif" | awk '$4 > 100' | sort -k4 -n | tail -1)"
+    read -r x y _ <<< "$at"
+    if ! [ "${y:-x}" -eq "${y:-x}" ] 2>/dev/null; then
+      read -r pane _ <<< "$(run_tool center "$(app_pid)" "Resize the file pane")"
+      x="$(( (${pane:-$wx} + wx + ww) / 2 ))"
+      y="$((wy + wh / 2))"
+      note "gif pane: no element named loop.gif ($at), sampled the pane's middle"
+    fi
+    gif_play "the GIF in the file pane" "$x" "$y" "pane-$mode"
+    shot "$tag-gif-pane-$mode"
+    press "=Close the file" > /dev/null || true
+    sleep 1
+  else
+    verdict "gif-plays-pane-$mode" "FAIL (no link to ~/crew-snapshot/loop.gif)"
+  fi
+
+  if [ -f "$HOME/crew-snapshot/loop.gif" ]; then
+    note "copy gif: $(run_tool copygif "$HOME/crew-snapshot/loop.gif")"
+    note "composer: $(run_tool click "$(app_pid)" "Message")"
+    sleep 0.5
+    run_tool key v command > /dev/null
+    for _ in $(seq 1 40); do
+      seen "Pasted image.gif, ready" && break
+      sleep 0.25
+    done
+    read -r x y _ <<< "$(gif_newest "Pasted image.gif, ready")"
+    if [ "${y:-x}" -eq "${y:-x}" ] 2>/dev/null; then
+      gif_play "the pasted GIF in the composer" "$x" "$y" "paste-tile-$mode"
+      shot "$tag-gif-paste-tile-$mode"
+      run_tool key return > /dev/null
+      sleep 3
+      row="$(file_row "Pasted image.gif")"
+      note "gif paste: the newest Pasted image.gif row: $row"
+      if [[ "$row" == "image/gif "* ]]; then verdict "gif-paste-uploads-gif-$mode" pass; else verdict "gif-paste-uploads-gif-$mode" "FAIL (uploaded as $row)"; fi
+      read -r x y _ <<< "$(gif_newest "=Image Pasted image.gif")"
+      if [ "${y:-x}" -eq "${y:-x}" ] 2>/dev/null; then
+        gif_play "the sent GIF in the chat" "$x" "$y" "paste-sent-$mode"
+        shot "$tag-gif-paste-sent-$mode"
+      else
+        verdict "gif-plays-paste-sent-$mode" "FAIL (the sent GIF is not in the chat)"
+      fi
+    else
+      shot "$tag-gif-paste-no-tile-$mode"
+      verdict "gif-plays-paste-tile-$mode" "FAIL (no Pasted image.gif in the composer after ⌘V: $(run_tool centers "$(app_pid)" "Pasted image" | tr '\n' ';'))"
+    fi
+  fi
+  quit_app
+}
+
 steps="${SNAPSHOT_STEPS:-all}"
 want() { [ "$steps" = all ] || [[ ",$steps," == *",$1,"* ]]; }
 
@@ -2718,6 +2842,10 @@ if want picture; then
   picture dark 50-wide 1470 920 guarded 10
   picture light 51-narrow 900 600 guarded 6
 fi
+if want gif; then
+  gif dark 52-wide 1470 920
+  gif light 53-narrow 900 600
+fi
 if want folders; then
   folders dark 31-wide 1470 920
   folders light 32-narrow 900 600
@@ -2773,6 +2901,9 @@ fi
 if [ -n "$picture_failed" ]; then
   note "picture pane checks failed:$picture_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ]; then
+if [ -n "$gif_failed" ]; then
+  note "gif checks failed:$gif_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ]; then
   exit 1
 fi
