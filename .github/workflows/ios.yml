@@ -33,9 +33,9 @@ on:
         type: boolean
         default: false
       iphone_runner:
-        description: The runner for iphone_ui (macos-15 or xcode-27 when macos-26 has no capacity)
+        description: The runner for iphone_ui (macos-26 or xcode-27 when macos-15 has no capacity)
         type: string
-        default: macos-26
+        default: macos-15
       iphone_only:
         description: Only these iphone_ui tests, comma-separated as Class or Class/testMethod; empty runs all
         type: string
@@ -178,7 +178,7 @@ jobs:
 
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
-    runs-on: ${{ inputs.iphone_runner || 'macos-26' }}
+    runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
     timeout-minutes: 60
     env:
       CREW_PORT: "4831"
