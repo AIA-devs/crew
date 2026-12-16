@@ -28,6 +28,8 @@ final class ComposerScrollTests: CrewUITestCase {
         field.tap()
         settle()
         paste(into: field)
+        let deadline: Date = Date().addingTimeInterval(30)
+        while (field.value as? String)?.contains("OMEGA") != true && Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
         settle()
         attach("composer-pasted-screen")
         let pasted: String = try read(field, name: "composer-pasted")
