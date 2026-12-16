@@ -149,9 +149,7 @@ final class VideoTests: CrewUITestCase {
 
     private func openLink(_ path: String) {
         let link: XCUIElement = app.links.matching(NSPredicate(format: "label BEGINSWITH %@", path)).firstMatch
-        if !link.exists {
-            _ = reveal(message(path))
-        }
+        _ = reveal(link.exists ? link : message(path))
         if link.waitForExistence(timeout: 5) {
             link.tap()
             return
