@@ -79,6 +79,11 @@ export class Hub {
     return this.callSockets.release(client);
   }
 
+  moveCall(fromCallId: string, toCallId: string): void {
+    const displaced = this.callSockets.move(fromCallId, toCallId);
+    if (displaced && displaced.readyState === WebSocket.OPEN) displaced.send(JSON.stringify(movedFrame(toCallId)));
+  }
+
   sendAudio(callId: string, header: object, bytes: Buffer): number {
     const bound = this.callSockets.get(callId);
     const targets = bound && bound.readyState === WebSocket.OPEN ? [bound] : [...this.clients];

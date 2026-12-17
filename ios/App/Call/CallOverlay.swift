@@ -3,6 +3,7 @@ import SwiftUI
 
 enum CallSince {
     static func of(_ session: CallSession, state: CrewState) -> Date? {
+        if session.transfer != nil { return session.since }
         guard let callId = session.callId else { return nil }
         if let call = state.calls[callId], call.direction == .incoming, let started = CrewDate.parse(call.startedAt) {
             return started
@@ -128,7 +129,7 @@ struct CallMiniPill: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let name: String = model.agentName(session.agentId)
+        let name: String = model.callName(session)
         HStack(spacing: 8) {
             Button {
                 model.calls.maximize()
@@ -162,10 +163,14 @@ struct CallMiniPill: View {
     private func summary(name: String) -> some View {
         HStack(spacing: 8) {
             CallPhaseDot(phase: phase)
-            Text(name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
+            CallTransferWatch(transfer: session.transfer) { (shown: CallTransfer?) in
+                Text(shown?.line ?? name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.smooth(duration: 0.26), value: shown)
+            }
             CallTimer(since: since)
                 .font(.subheadline)
                 .monospacedDigit()
@@ -178,8 +183,7 @@ struct CallMiniPill: View {
     }
 
     private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+        CallSince.of(session, state: model.state)
     }
 
     private func accessibility(name: String) -> String {

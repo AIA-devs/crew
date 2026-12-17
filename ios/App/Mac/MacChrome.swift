@@ -128,7 +128,7 @@ struct MacCallStripRow: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let name: String = model.agentName(session.agentId)
+        let name: String = model.callName(session)
         HStack(spacing: 8) {
             Button {
                 model.calls.maximize()
@@ -187,10 +187,14 @@ struct MacCallStripRow: View {
     private func summary(name: String) -> some View {
         HStack(spacing: 8) {
             CallPhaseDot(phase: phase)
-            Text("Call with \(name)")
-                .font(.crew(.subheadline).weight(.semibold))
-                .foregroundStyle(Palette.work)
-                .lineLimit(1)
+            CallTransferWatch(transfer: session.transfer) { (shown: CallTransfer?) in
+                Text(shown?.line ?? "Call with \(name)")
+                    .font(.crew(.subheadline).weight(.semibold))
+                    .foregroundStyle(Palette.work)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.smooth(duration: 0.26), value: shown)
+            }
             CallTimer(since: since)
                 .font(.crew(.subheadline))
                 .monospacedDigit()
@@ -207,8 +211,7 @@ struct MacCallStripRow: View {
     }
 
     private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+        CallSince.of(session, state: model.state)
     }
 
     private func accessibility(name: String) -> String {

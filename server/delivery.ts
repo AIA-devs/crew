@@ -121,6 +121,13 @@ export class CallSockets<T> {
     this.byCall.delete(callId);
   }
 
+  move(fromCallId: string, toCallId: string): T | null {
+    const socket = this.byCall.get(fromCallId) ?? null;
+    if (socket === null) return null;
+    this.byCall.delete(fromCallId);
+    return this.bind(toCallId, socket);
+  }
+
   release(socket: T): string[] {
     const released: string[] = [];
     for (const [callId, bound] of this.byCall) {

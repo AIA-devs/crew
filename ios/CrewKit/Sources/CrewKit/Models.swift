@@ -445,6 +445,87 @@ public struct TranscriptLine: Codable, Hashable, Sendable {
     }
 }
 
+public struct CallEnvironment: Codable, Hashable, Sendable {
+    public var name: String
+    public var url: String
+
+    public init(name: String, url: String) {
+        self.name = name
+        self.url = url
+    }
+}
+
+public struct CallPeer: Codable, Hashable, Sendable {
+    public var agentId: String
+    public var name: String
+    public var callId: String?
+    public var environment: CallEnvironment?
+    public var ticket: String?
+
+    public init(agentId: String, name: String, callId: String? = nil, environment: CallEnvironment? = nil, ticket: String? = nil) {
+        self.agentId = agentId
+        self.name = name
+        self.callId = callId
+        self.environment = environment
+        self.ticket = ticket
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentId, name, callId, environment, ticket
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agentId = try c.decode(String.self, forKey: .agentId)
+        name = c.lenient(String.self, .name) ?? ""
+        callId = c.lenient(String.self, .callId)
+        environment = c.lenient(CallEnvironment.self, .environment)
+        ticket = c.lenient(String.self, .ticket)
+    }
+}
+
+public struct CallOrigin: Codable, Hashable, Sendable {
+    public var agentId: String
+    public var name: String
+    public var callId: String?
+    public var environment: CallEnvironment?
+    public var ticket: String?
+    public var note: String?
+
+    public init(agentId: String, name: String, callId: String? = nil, environment: CallEnvironment? = nil, ticket: String? = nil, note: String? = nil) {
+        self.agentId = agentId
+        self.name = name
+        self.callId = callId
+        self.environment = environment
+        self.ticket = ticket
+        self.note = note
+    }
+
+    public init(_ peer: CallPeer, note: String? = nil) {
+        self.init(agentId: peer.agentId, name: peer.name, callId: peer.callId, environment: peer.environment, ticket: peer.ticket, note: note)
+    }
+
+    public var peer: CallPeer {
+        CallPeer(agentId: agentId, name: name, callId: callId, environment: environment, ticket: ticket)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let peer = try CallPeer(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(peer, note: c.lenient(String.self, .note))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try peer.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(note, forKey: .note)
+    }
+}
+
 public struct CallView: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var agentId: String
@@ -454,8 +535,10 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
     public var startedAt: String
     public var endedAt: String?
     public var transcript: [TranscriptLine]
+    public var from: CallOrigin?
+    public var to: CallPeer?
 
-    public init(id: String, agentId: String, direction: CallDirection, status: CallStatus, reason: String? = nil, startedAt: String, endedAt: String? = nil, transcript: [TranscriptLine] = []) {
+    public init(id: String, agentId: String, direction: CallDirection, status: CallStatus, reason: String? = nil, startedAt: String, endedAt: String? = nil, transcript: [TranscriptLine] = [], from: CallOrigin? = nil, to: CallPeer? = nil) {
         self.id = id
         self.agentId = agentId
         self.direction = direction
@@ -464,12 +547,14 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.transcript = transcript
+        self.from = from
+        self.to = to
     }
 
     public var isLive: Bool { status == .active || status == .ringing }
 
     enum CodingKeys: String, CodingKey {
-        case id, agentId, direction, status, reason, startedAt, endedAt, transcript
+        case id, agentId, direction, status, reason, startedAt, endedAt, transcript, from, to
     }
 
     public init(from decoder: Decoder) throws {
@@ -482,6 +567,8 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
         startedAt = c.lenient(String.self, .startedAt) ?? ""
         endedAt = c.lenient(String.self, .endedAt)
         transcript = (c.lenient([Lossy<TranscriptLine>].self, .transcript) ?? []).compactMap(\.value)
+        from = c.lenient(CallOrigin.self, .from)
+        to = c.lenient(CallPeer.self, .to)
     }
 }
 

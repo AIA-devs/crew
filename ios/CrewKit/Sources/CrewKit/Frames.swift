@@ -238,7 +238,7 @@ public enum ClientFrame: Hashable, Sendable {
     case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil, attachments: [String] = [])
     case answer(agentId: String, questionId: String, value: String, clientId: String)
     case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?, replyTo: Int? = nil, attachments: [String] = [])
-    case callStart(agentId: String, clientId: String?)
+    case callStart(agentId: String, clientId: String?, ticket: String? = nil)
     case callAccept(callId: String)
     case callDecline(callId: String)
     case callEnd(callId: String)
@@ -276,7 +276,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(_, _, let clientId, _, _): return clientId
         case .answer(_, _, _, let clientId): return clientId
         case .voiceMessage(_, _, let clientId, _, _, _): return clientId
-        case .callStart(_, let clientId): return clientId
+        case .callStart(_, let clientId, _): return clientId
         case .memoryFix(_, _, _, _, let clientId): return clientId
         default: return nil
         }
@@ -303,7 +303,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(let agentId, let text, _, let replyTo, let attachments): return .send(agentId: agentId, text: text, clientId: clientId, replyTo: replyTo, attachments: attachments)
         case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
         case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo, let attachments): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo, attachments: attachments)
-        case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
+        case .callStart(let agentId, _, let ticket): return .callStart(agentId: agentId, clientId: clientId, ticket: ticket)
         case .memoryFix(let agentId, let itemId, let action, let text, _): return .memoryFix(agentId: agentId, itemId: itemId, action: action, text: text, clientId: clientId)
         default: return self
         }
@@ -324,9 +324,10 @@ public enum ClientFrame: Hashable, Sendable {
             if let replyTo, questionId == nil { object["replyTo"] = .number(Double(replyTo)) }
             if !attachments.isEmpty, questionId == nil { object["attachments"] = .array(attachments.map { .string($0) }) }
             return .object(object)
-        case .callStart(let agentId, let clientId):
+        case .callStart(let agentId, let clientId, let ticket):
             var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId)]
             if let clientId { object["clientId"] = .string(clientId) }
+            if let ticket { object["ticket"] = .string(ticket) }
             return .object(object)
         case .callAccept(let callId):
             return ["t": "call.accept", "callId": .string(callId)]

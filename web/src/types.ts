@@ -92,6 +92,12 @@ export type CallStatus = "ringing" | "active" | "ended" | "missed" | "declined";
 
 export type TranscriptLine = { who: "andrei" | "agent"; text: string; at: string };
 
+export type CallEnvironment = { name: string; url: string };
+
+export type CallPeer = { agentId: string; name: string; callId?: string; environment?: CallEnvironment; ticket?: string };
+
+export type CallOrigin = CallPeer & { note: string | null };
+
 export type CallView = {
   id: string;
   agentId: string;
@@ -101,6 +107,8 @@ export type CallView = {
   startedAt: string;
   endedAt: string | null;
   transcript: TranscriptLine[];
+  from?: CallOrigin;
+  to?: CallPeer;
 };
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
@@ -132,6 +140,8 @@ export type CallBody = {
   startedAt: string;
   endedAt?: string | null;
   transcript?: TranscriptLine[];
+  from?: CallOrigin;
+  to?: CallPeer;
 };
 
 export type T3Request = { kind: "user_input" | "command" | "link" | string; link: string; requestId?: string };
@@ -263,7 +273,7 @@ export type ClientFrame =
   | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
   | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number; attachments?: string[] }
-  | { t: "call.start"; agentId: string; clientId?: string }
+  | { t: "call.start"; agentId: string; clientId?: string; ticket?: string }
   | { t: "call.text"; agentId: string; callId: string; text: string; clientId: string }
   | { t: "call.accept"; callId: string }
   | { t: "call.decline"; callId: string }

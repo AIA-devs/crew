@@ -14,6 +14,8 @@ import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { CrewTree } from "./tree.ts";
+import type { TransferInput, Transferred } from "./transfers.ts";
+import { TRANSFER_TEXT } from "./texts.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import { steerPlan, type T3, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
@@ -38,6 +40,8 @@ export type ApiDeps = {
   peers?: Peers;
   tree?: () => CrewTree;
   roster?: { createByAgent(creatorId: string, raw: Record<string, unknown> & { name: unknown; project: unknown }): Promise<{ agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean }> };
+  transfers?: { transfer(agentId: string, input: TransferInput): Promise<Transferred> };
+  directory?: { report(server: string | null): Promise<{ text: string; servers: object[] }> };
 };
 
 type Body = Record<string, unknown>;
@@ -389,6 +393,17 @@ export class Api {
       reply: (agentId, body) => {
         const sent = this.peers().reply(agentId, str(body.id), str(body.text), body.task ? str(body.task) : null);
         return { text: sent.text, id: sent.id, to: sent.to };
+      },
+      transfer: async (agentId, body) => {
+        if (!this.deps.transfers) throw new UserError("calls cannot be transferred here", 503);
+        const done = await this.deps.transfers.transfer(agentId, { target: body.target, thread: body.thread, note: body.note });
+        return { text: done.text, callId: done.callId, to: done.to };
+      },
+      directory: async (_agentId, body) => {
+        if (!this.deps.directory) throw new UserError("the directory is not available", 503);
+        if (body.server !== undefined && body.server !== null && typeof body.server !== "string") throw new UserError(TRANSFER_TEXT.directoryUsage);
+        const report = await this.deps.directory.report(typeof body.server === "string" && body.server.trim() ? body.server : null);
+        return { text: report.text, servers: report.servers };
       },
     };
   }
@@ -820,6 +835,11 @@ export class Api {
         case "ring": {
           const call = deps.actions.ring(agentId, str(body.reason) || "Тестовый звонок");
           result = { callId: call.id };
+          break;
+        }
+        case "transfer": {
+          const call = await deps.actions.transferCall(str(body.callId), agentId, str(body.note) || null);
+          result = { callId: call.id, call };
           break;
         }
         case "agent-message": {

@@ -145,6 +145,44 @@ final class ConnectionTests: XCTestCase {
         await connection.stop()
     }
 
+    func testChangingTheServerIsSaidBetweenTheOldSocketAndTheNewOne() async throws {
+        let pool = try snapshotPool()
+        let home = URL(string: "ws://test/ws")!
+        let mac = URL(string: "ws://mac/ws")!
+        let connection = CrewConnection(url: home, settings: fastSettings(), factory: { pool.make($0) })
+        let collector = Task { () -> [String] in
+            var seen: [String] = []
+            for await event in connection.events {
+                switch event {
+                case .changed(let snapshot):
+                    if seen.last != snapshot.state.connection.rawValue { seen.append(snapshot.state.connection.rawValue) }
+                case .frame(.snapshot):
+                    seen.append("snapshot")
+                case .server(let url):
+                    seen.append(url.absoluteString)
+                default:
+                    break
+                }
+                if seen.filter({ $0 == "snapshot" }).count == 2 { break }
+            }
+            return seen
+        }
+        await connection.start()
+        let ready = await eventually { let s = await connection.state; return s.ready && s.connection == .open }
+        XCTAssertTrue(ready)
+        await connection.setURL(home)
+        await connection.setURL(mac)
+        let seen = await collector.value
+        XCTAssertEqual(seen.filter { $0.hasPrefix("ws://") }, [mac.absoluteString])
+        let at = try XCTUnwrap(seen.firstIndex(of: mac.absoluteString))
+        XCTAssertEqual(seen[..<at].filter { $0 == "snapshot" }.count, 1)
+        XCTAssertEqual(seen[..<at].last, "offline")
+        XCTAssertEqual(seen[(at + 1)...].filter { $0 == "snapshot" }.count, 1)
+        XCTAssertEqual(seen.last, "snapshot")
+        XCTAssertEqual(pool.transports.count, 2)
+        await connection.stop()
+    }
+
     func testReplayingTheCapturedSessionThroughTheConnection() async throws {
         let lines = try Fixture.session()
         let pool = TransportPool { transport in

@@ -5,7 +5,7 @@ import { type Config, loadConfig } from "../server/config.ts";
 import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
 import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import type { CallDeps, CallView } from "../server/voice/call.ts";
+import type { Arrival, CallDeps, CallPeer, CallView } from "../server/voice/call.ts";
 import { fakeTranscribeFile } from "../server/voice/longform.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
 
@@ -198,6 +198,36 @@ export class StubCalls implements CallLike {
   get(callId: string): CallView | null {
     const call = this.calls.get(callId);
     return call ? { ...call } : null;
+  }
+
+  private readonly opened = new Set<string>();
+
+  async open(agentId: string, arrival: Arrival): Promise<CallView> {
+    this.log.push(`open ${agentId} from ${arrival.from.agentId}`);
+    const call = this.make(agentId, "in", "active", null);
+    this.opened.add(call.id);
+    return { ...call, from: { ...arrival.from, note: arrival.note } };
+  }
+
+  abandon(callId: string, why: string): boolean {
+    this.log.push(`abandon ${callId} ${why}`);
+    if (!this.opened.delete(callId)) return false;
+    this.calls.delete(callId);
+    return true;
+  }
+
+  claim(callId: string): CallView | null {
+    this.log.push(`claim ${callId}`);
+    return null;
+  }
+
+  async transfer(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView> {
+    this.log.push(`transfer ${callId} ${to.agentId}`);
+    return this.make(to.agentId, "in", "active", null);
+  }
+
+  async transferAway(callId: string, to: CallPeer): Promise<void> {
+    this.log.push(`transferAway ${callId} ${to.environment?.name ?? ""}/${to.agentId}`);
   }
 }
 

@@ -9,7 +9,7 @@ struct CallScreen: View {
 
     private var calls: CallController { model.calls }
 
-    private var name: String { model.agentName(session.agentId) }
+    private var name: String { model.callName(session) }
 
     private var call: CallView? {
         session.callId.flatMap { model.state.calls[$0] }
@@ -24,8 +24,7 @@ struct CallScreen: View {
     }
 
     private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+        CallSince.of(session, state: model.state)
     }
 
     var body: some View {
@@ -38,6 +37,11 @@ struct CallScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 6)
                     .accessibilityHidden(true)
+                    .overlay(alignment: .top) {
+                        CallTransferBanner(transfer: session.transfer)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 10)
+                    }
                 CallPhasePill(phase: phase, agentName: name, activity: activity, level: level)
                     .padding(.horizontal, 24)
                 notices
@@ -82,6 +86,9 @@ struct CallScreen: View {
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+            if let server = model.callServer(session) {
+                CallServerCaption(server: server)
+            }
             CallTimer(since: since)
                 .font(.body)
                 .monospacedDigit()
@@ -96,7 +103,7 @@ struct CallScreen: View {
     @ViewBuilder
     private var notices: some View {
         let other: CallView? = calls.otherRing
-        let offline: Bool = calls.connection != .open
+        let offline: Bool = calls.connection != .open && !session.moving
         if other != nil || offline {
             VStack(spacing: 10) {
                 if let other {
@@ -152,7 +159,7 @@ struct CallScreen: View {
                 calls.typeInChat()
             }
             Spacer(minLength: 4)
-            CallSolidButton(systemImage: "phone.down.fill", label: session.callId == nil ? "Cancel" : "End", fill: CallStyle.end, spoken: "End call") {
+            CallSolidButton(systemImage: "phone.down.fill", label: session.callId == nil && !session.moving ? "Cancel" : "End", fill: CallStyle.end, spoken: "End call") {
                 calls.end()
             }
         }

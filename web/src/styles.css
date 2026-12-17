@@ -4247,6 +4247,147 @@ button.chat-sub-agenda:hover {
 .st-sub.is-empty {
   opacity: 0;
 }
+.call-where {
+  display: grid;
+  max-width: calc(100% - 48px);
+  min-height: 18px;
+  margin: 4px 24px 0;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+.call-server,
+.call-handoff {
+  grid-area: 1 / 1;
+  justify-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.call-server {
+  color: color-mix(in srgb, currentColor 55%, transparent);
+  transition: opacity var(--d-fade) linear;
+}
+.call-handoff {
+  color: color-mix(in srgb, currentColor 82%, transparent);
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--d-collapse) var(--ease-exit), transform var(--d-collapse) var(--ease-exit);
+}
+.call-where.is-moved .call-server {
+  opacity: 0;
+}
+.call-where.is-moved .call-handoff {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--d-msg) var(--ease-enter) 120ms, transform var(--d-msg) var(--ease-enter) 120ms;
+}
+.st-phone-title .call-where {
+  margin: 2px 0 0;
+}
+.call-stage.is-tap .st-top,
+.call-stage.is-tap .st-center,
+.call-stage.is-tap .st-body,
+.call-stage.is-tap .st-ctl {
+  opacity: 0;
+  transition: opacity var(--d-fade) linear;
+}
+.st-tap {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  cursor: pointer;
+  animation: fade-in var(--d-msg) var(--ease-enter) both;
+}
+.st-tap-go {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.st-tap-skip {
+  margin-top: 22px;
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: transform var(--d-press) var(--ease-standard);
+}
+.st-tap-skip:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+.st-tap-skip:active {
+  transform: scale(0.96);
+}
+.st-tap-skip:focus-visible {
+  outline: 2px solid color-mix(in srgb, currentColor 75%, transparent);
+  outline-offset: 2px;
+}
+.st-tap-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-bottom: 10px;
+}
+.st-tap-ring::before {
+  content: "";
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  animation: ping 1.6s var(--ease-enter) infinite;
+}
+.st-tap .cb {
+  width: 84px;
+  height: 84px;
+  border-radius: 42px;
+}
+.st-tap:hover:not(:has(.st-tap-skip:hover)) .cb {
+  transform: scale(1.04);
+}
+.st-tap:active:not(:has(.st-tap-skip:active)) .cb {
+  transform: scale(0.94);
+}
+.st-tap-go:focus-visible {
+  outline: none;
+}
+.st-tap-go:focus-visible .cb {
+  outline: 2px solid color-mix(in srgb, currentColor 75%, transparent);
+  outline-offset: 4px;
+}
+.st-tap-label {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.st-tap-note {
+  max-width: 320px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
 
 .rings {
   position: relative;
@@ -6785,6 +6926,8 @@ button.chat-sub-agenda:hover {
   .msg-enter,
   .st-in,
   .st-av,
+  .call-handoff,
+  .st-tap .cb,
   .call-phase.is-in,
   .lay-rec > *,
   .ring-card,

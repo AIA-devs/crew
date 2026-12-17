@@ -319,7 +319,12 @@ export class Supervisor {
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
   }
 
-  private speakEarly(agentId: string, threadId: string): void {
+  flushEarly(agentId: string): void {
+    const threadId = this.deps.store.agent(agentId)?.current_thread_id ?? null;
+    if (threadId) this.speakEarly(agentId, threadId, true);
+  }
+
+  private speakEarly(agentId: string, threadId: string, whole = false): void {
     const calls = this.deps.calls();
     const call = calls.activeCall(agentId);
     if (!call || call.status !== "active" || !calls.agentInterim) return;
@@ -347,7 +352,7 @@ export class Supervisor {
           continue;
         }
       }
-      const upTo = !message.streaming ? message.text.length : send.source === "andrei-call" ? finishedSentences(message.text, from) : from;
+      const upTo = !message.streaming || whole ? message.text.length : send.source === "andrei-call" ? finishedSentences(message.text, from) : from;
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);

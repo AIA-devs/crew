@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { calls } from "./callSession.ts";
 import { client } from "./client.ts";
 import { App } from "./components/App.tsx";
 import { watchInput } from "./inputDiag.ts";
@@ -22,6 +23,7 @@ for (const type of ["dragover", "drop"] as const) {
   });
 }
 client.start();
+calls.takeCallRoute();
 watchInput();
 watchPaste();
 primeOnFirstGesture();

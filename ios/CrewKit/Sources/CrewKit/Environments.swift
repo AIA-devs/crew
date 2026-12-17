@@ -50,6 +50,12 @@ public enum Environments {
         return choices.first { FileEndpoint.httpBase(socket: $0.socket) == base }
     }
 
+    public static func known(_ choices: [EnvironmentChoice], web: String) -> EnvironmentChoice? {
+        guard let parts = URLComponents(string: web.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
+        return current(choices, socket: socket(web: web))
+    }
+
     public static func stored(_ data: Data?) -> [EnvironmentChoice] {
         guard let data, let choices = try? JSONDecoder().decode([EnvironmentChoice].self, from: data) else { return [] }
         return choices

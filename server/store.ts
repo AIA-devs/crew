@@ -517,6 +517,19 @@ export class Store {
     };
   }
 
+  sentToCall(agentId: string, callId: string): boolean {
+    return this.db.prepare("SELECT 1 AS x FROM sends WHERE agent_id = ? AND call_id = ? LIMIT 1").get(agentId, callId) !== undefined;
+  }
+
+  transferTurns(since: string, marker: string): { agentId: string; callId: string; text: string }[] {
+    return this.db
+      .prepare(
+        "SELECT agent_id, call_id, json_extract(payload_json, '$.text') AS text, created_at FROM sends WHERE source = 'andrei-call' AND call_id IS NOT NULL AND created_at >= ? AND instr(json_extract(payload_json, '$.text'), ?) > 0 UNION ALL SELECT agent_id, call_id, text, created_at FROM outbox WHERE source = 'andrei-call' AND call_id IS NOT NULL AND created_at >= ? AND instr(text, ?) > 0 ORDER BY created_at",
+      )
+      .all(since, marker, since, marker)
+      .map((row) => ({ agentId: String(row.agent_id), callId: String(row.call_id), text: String(row.text) }));
+  }
+
   enqueue(agentId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): number {
     const result = this.db
       .prepare("INSERT INTO outbox(agent_id, text, source, call_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)")

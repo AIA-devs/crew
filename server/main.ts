@@ -10,6 +10,7 @@ import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
 import { Chat } from "./chat.ts";
 import { type AgentConfig, applyEnvFile, type Config, FALLBACK_LEFT_DEFAULT, loadAgents, loadAppAgents, loadConfig, validSpeechRate } from "./config.ts";
+import { Directory, localSource } from "./directory.ts";
 import { errorText } from "./errors.ts";
 import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
@@ -29,6 +30,7 @@ import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { Settler } from "./settler.ts";
+import { Transfers } from "./transfers.ts";
 import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
@@ -67,6 +69,7 @@ export type AppOverrides = {
   git?: GitRun;
   treePollMs?: number;
   videoTools?: VideoTools | null;
+  fetch?: typeof fetch;
 };
 
 export type App = {
@@ -99,6 +102,8 @@ export type App = {
   roster: Roster;
   peers: Peers;
   tree: TreeSource;
+  transfers: Transfers;
+  directory: Directory;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -232,6 +237,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let subs: Subagents | null = null;
   let schedules: Scheduler | null = null;
   let peers: Peers | null = null;
+  let transfers: Transfers | null = null;
+  let directory: Directory | null = null;
   const voices = overrides.voices ?? catalogue(cfg, store);
   const speechRateNow = () => validSpeechRate(store.setting("speechRate")) ?? cfg.speechRate;
   const setSpeechRate = (value: unknown) => {
@@ -282,6 +289,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
     peerLines: (agentId) => peers?.lines(agentId) ?? { agents: [], conversations: [] },
+    serverLines: () => directory?.bootstrapLines() ?? [],
+    serversReady: () => directory?.ready() ?? Promise.resolve(),
     sleep: () => sleep.state(),
     voices,
     random: overrides.random,
@@ -336,15 +345,17 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   });
   const memory = new Memory({ store, clock, dir: (agentId) => agents.memoryDir(agentId), has: (agentId) => agents.has(agentId), log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
   let ws: WsServer | null = null;
-  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
+  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => (transfers ? transfers.ticketed(calls!) : calls!), clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
     sendToAgent: async (agentId, text, source, callId, opts) => {
       const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.steer ? { steer: true } : undefined });
       if (!result.ok) throw new Error(result.error);
-      return { merged: result.merged === true, runId: result.runId };
+      return { merged: result.merged === true, runId: result.runId, queued: result.queued };
     },
+    turnSent: (agentId, callId) => agents.turnSent(agentId, callId),
+    withdrawTurn: (agentId, callId) => agents.withdrawTurn(agentId, callId),
     saveCall: (call) => actions.saveCall(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
     broadcast,
@@ -359,6 +370,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     prepareCall: (agentId, callId) => agents.prepareCall(agentId, callId),
     speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
+    agentName: (agentId) => agents.displayName(agentId),
+    moveClient: (fromCallId, toCallId) => hub.moveCall(fromCallId, toCallId),
+    flushEarly: (agentId) => supervisor?.flushEarly(agentId),
+    notice: (agentId, text) => void chat.notice(agentId, text),
   };
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();
@@ -441,6 +456,50 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     notice: (agentId, text) => void chat.notice(agentId, text),
     git: overrides.git,
   });
+  transfers = new Transfers({
+    environments: cfg.environments,
+    environmentName: cfg.environmentName,
+    frontAgent: cfg.frontAgent,
+    allowedOrigins: cfg.allowedOrigins,
+    calls: () => calls!,
+    agents,
+    resolve: (from, target) => peers!.resolve(from, target),
+    subThread: (agentId, ref) => subs!.resolve(agentId, ref).thread_id,
+    store,
+    t3,
+    voiceChatFor: (creatorId, threadId) => roster.voiceChatFor(creatorId, threadId),
+    post: (agentId, body) => void chat.post(agentId, "system", "notice", body),
+    log: (kind, agentId, detail) => log(kind, agentId, detail),
+    fetch: overrides.fetch,
+  });
+  transfers.checkFront();
+  const known = transfers;
+  directory = new Directory({
+    environments: cfg.environments,
+    environmentName: cfg.environmentName,
+    source: localSource({
+      views: () =>
+        agents.list.flatMap((agent) => {
+          try {
+            const view = supervisor!.agentView(agent.id);
+            return [{ id: agent.id, name: view.name, status: view.status }];
+          } catch {
+            return [];
+          }
+        }),
+      front: () => known.front(),
+      about: (agentId) => agents.areaSummary(agentId),
+      sourceThread: (agentId) => (agents.has(agentId) ? (agents.config(agentId).sourceThreadId ?? null) : null),
+      threadTitle: (threadId) => t3.thread(threadId)?.title ?? null,
+      inCall: (agentId) => {
+        const status = calls?.activeCall(agentId)?.status;
+        return status === "active" || status === "ringing";
+      },
+      subagents: (agentId) => store.subs(agentId).filter((sub) => sub.state === "active" || sub.state === "queued").map((sub) => ({ id: sub.thread_id, title: sub.title, task: sub.task, status: subs!.statusOf(sub) })),
+    }),
+    fetch: overrides.fetch,
+    log: (kind, detail) => log(kind, null, detail),
+  });
   const tree = new TreeSource({
     t3,
     store,
@@ -450,7 +509,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     log,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build(), transfers, directory });
   const wsServer = new WsServer({
     hub,
     store,
@@ -507,6 +566,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     serverFiles: () => serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
+    handoff: (req, res) => known.handoff(req, res),
+    directory: () => directory!.local(),
     log: (kind, detail) => log(kind, null, detail),
     voicePreview: (voiceId, language) => voicePreview(voices, voice, cfg.home, voiceId, previewLanguage(language)),
     health: () => {
@@ -566,6 +627,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     roster,
     peers: peers!,
     tree,
+    transfers,
+    directory,
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
@@ -626,7 +689,13 @@ function isMain(): boolean {
 
 if (isMain()) {
   const envFile = applyEnvFile();
-  const cfg = loadConfig();
+  let cfg: Config;
+  try {
+    cfg = loadConfig();
+  } catch (error) {
+    console.error(`crew: cannot start: ${errorText(error)}`);
+    process.exit(1);
+  }
   let app: App;
   try {
     app = createApp(cfg);

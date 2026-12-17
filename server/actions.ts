@@ -8,7 +8,7 @@ import { isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import { transcriptLine, type Transcripts } from "./transcripts.ts";
-import type { CallView } from "./voice/call.ts";
+import { type CallView, TRANSFERRED } from "./voice/call.ts";
 import type { VoiceProvider } from "./voice/provider.ts";
 
 export type QuestionInput = {
@@ -26,16 +26,21 @@ export type CallControl = {
   activeCall(agentId: string): CallView | null;
   start?(agentId: string): CallView;
   get?(callId: string): CallView | null;
+  follow?(callId: string): CallView | null;
   typed?(callId: string, text: string): Promise<void>;
+  claim?(callId: string): CallView | null;
+  transfer?(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView>;
 };
 
-export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown };
+export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown; ticket?: unknown };
 
 export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
 
 const NOTHING = async () => null;
 
 export const STALE_CALL_NOTICE_MS = 15 * 60 * 1000;
+
+const LOST_TRANSFER_MS = 24 * 60 * 60 * 1000;
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
@@ -129,7 +134,15 @@ export class Actions {
       const calls = this.deps.calls();
       if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
       this.wake("call");
-      const call = calls.start(agentId);
+      const ticket = str(frame.ticket);
+      const claimed = ticket && calls.get?.(ticket)?.agentId === agentId ? (calls.claim?.(ticket) ?? null) : null;
+      let call: CallView;
+      try {
+        call = claimed ?? calls.start(agentId);
+      } catch (error) {
+        if (error instanceof UserError) return reject(error.message);
+        throw error;
+      }
       return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
     }
     if (kind === "call.text") {
@@ -138,7 +151,8 @@ export class Actions {
       const calls = this.deps.calls();
       if (!text) return reject(INTAKE_ERRORS.emptyMessage);
       const call = calls.get?.(callId) ?? null;
-      if (!calls.typed || !call || call.agentId !== agentId || call.status !== "active") return reject(INTAKE_ERRORS.noActiveCall);
+      const live = call ? (calls.follow?.(callId) ?? call) : null;
+      if (!calls.typed || !call || !live || (call.agentId !== agentId && live.agentId !== agentId) || live.status !== "active") return reject(INTAKE_ERRORS.noActiveCall);
       const typed = calls.typed.bind(calls);
       return { ack: this.frames.accept(clientId, kind, agentId, { callId }), duplicate: false, callId, error: null, run: () => typed(callId, text) };
     }
@@ -361,6 +375,13 @@ export class Actions {
     return call;
   }
 
+  transferCall(callId: string, agentId: string, note: string | null = null): Promise<CallView> {
+    this.requireAgent(agentId);
+    const calls = this.deps.calls();
+    if (!calls.transfer) throw new UserError("calls cannot be transferred here", 503);
+    return calls.transfer(callId, { agentId, note });
+  }
+
   markRead(agentId: string): void {
     this.requireAgent(agentId);
     const last = this.deps.store.lastMessageId(agentId);
@@ -380,6 +401,8 @@ export class Actions {
       startedAt: call.startedAt,
       endedAt: call.endedAt,
       transcript: call.transcript,
+      ...(call.from ? { from: call.from } : {}),
+      ...(call.to ? { to: call.to } : {}),
     };
     const known = this.callMessages.get(call.id) ?? this.deps.store.findCall(call.id)?.id;
     if (known) {
@@ -415,6 +438,8 @@ export class Actions {
         startedAt: String(body.startedAt ?? message.createdAt),
         endedAt: body.endedAt ?? null,
         transcript: Array.isArray(body.transcript) ? body.transcript : [],
+        ...(body.from && typeof body.from === "object" ? { from: body.from } : {}),
+        ...(body.to && typeof body.to === "object" ? { to: body.to } : {}),
       };
       frames.push({ t: "message", message }, { t: "call", call });
     }
@@ -443,6 +468,25 @@ export class Actions {
         closed += 1;
       }
       if (stale.length > 0) void this.deps.agents.kick(agentId).catch(() => {});
+    }
+    return closed + this.closeLostTransfers();
+  }
+
+  private closeLostTransfers(): number {
+    const store = this.deps.store;
+    const since = new Date(this.deps.clock().getTime() - LOST_TRANSFER_MS).toISOString();
+    const seen = new Set<string>();
+    let closed = 0;
+    for (const turn of store.transferTurns(since, TRANSFERRED)) {
+      const key = `${turn.agentId} ${turn.callId}`;
+      if (seen.has(key) || !this.deps.agents.has(turn.agentId) || store.findCall(turn.callId)) continue;
+      seen.add(key);
+      if (store.eventsOfKinds(["call-transfer-abandoned", "stale-call-closed"], 1, { agentId: turn.agentId, callId: turn.callId }).length > 0) continue;
+      const from = /^\((.+?)(?: on [^()]+)? transferred this live call to you/m.exec(turn.text)?.[1] ?? "another agent";
+      this.deps.agents.queue(turn.agentId, `${ownerHeader("call ended")}\nThe call ${from} transferred to you never reached you: Crew restarted. Reply (silent).`, "call-control", { callId: turn.callId });
+      store.addEvent("stale-call-closed", turn.agentId, { callId: turn.callId, status: "pre-opened" });
+      void this.deps.agents.kick(turn.agentId).catch(() => {});
+      closed += 1;
     }
     return closed;
   }

@@ -49,6 +49,8 @@ export type HttpDeps = {
   serverFiles?: FilePolicy | null | (() => FilePolicy | null);
   art?: ArtCache;
   preToolHook?(input: Record<string, unknown>, threadId: string): Promise<object>;
+  handoff?(req: IncomingMessage, res: ServerResponse): Promise<void>;
+  directory?(): object;
 };
 
 const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -310,6 +312,12 @@ function serveUpload(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
   createReadStream(path, { start, end }).on("error", () => res.destroy()).pipe(res);
 }
 
+function serveDirectory(deps: HttpDeps, req: IncomingMessage, res: ServerResponse): void {
+  if (!deps.directory) return sendJson(res, 404, { ok: false, error: "not found" });
+  if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "use GET" });
+  sendJson(res, 200, deps.directory());
+}
+
 export function createHttpServer(deps: HttpDeps): Server {
   const art = deps.art ?? new ArtCache();
   const serverFiles = () => (typeof deps.serverFiles === "function" ? deps.serverFiles() : (deps.serverFiles ?? null));
@@ -319,6 +327,8 @@ export function createHttpServer(deps: HttpDeps): Server {
     const handle = async () => {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
       if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: deps.environments ?? [] });
+      if (path === "/api/handoff") return deps.handoff ? deps.handoff(req, res) : sendJson(res, 404, { ok: false, error: "not found" });
+      if (path === "/api/directory") return serveDirectory(deps, req, res);
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
       if (path === "/api/notify") return deps.api.notify(req, res);
       if (path === "/api/devices") return deps.api.devices(req, res);

@@ -255,6 +255,8 @@ export type AgentsDeps = {
   subLines?(agentId: string): string[];
   scheduleLines?(agentId: string): string[];
   peerLines?(agentId: string): { agents: string[]; conversations: string[] };
+  serverLines?(): string[];
+  serversReady?(): Promise<void>;
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
@@ -620,6 +622,18 @@ export class Agents {
 
   hasOutbox(agentId: string): boolean {
     return this.deps.store.outboxSize(agentId) > 0;
+  }
+
+  turnSent(agentId: string, callId: string): boolean {
+    const store = this.deps.store;
+    return !store.outbox(agentId).some((item) => item.call_id === callId) && store.sentToCall(agentId, callId);
+  }
+
+  withdrawTurn(agentId: string, callId: string): boolean {
+    const store = this.deps.store;
+    if (this.chains.has(`agent:${agentId}`) || store.sentToCall(agentId, callId)) return false;
+    for (const item of store.outbox(agentId)) if (item.call_id === callId) store.dequeue(item.id);
+    return true;
   }
 
   kick(agentId: string, force = false): Promise<void> {
@@ -1023,6 +1037,7 @@ export class Agents {
     const agenda = store.agenda(agentId).map(agendaLine);
     const schedules = this.deps.scheduleLines?.(agentId) ?? [];
     const peers = this.deps.peerLines?.(agentId) ?? { agents: [], conversations: [] };
+    const servers = this.deps.serverLines?.() ?? [];
     const sleep = this.deps.sleep?.() ?? null;
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const chat = store
@@ -1065,6 +1080,7 @@ export class Agents {
       ...(peers.agents.length > 0
         ? ["## Other super agents (crew tell <id>)", peers.agents.join("\n"), "## Your conversations with other super agents, last 3 days (crew reply <id>)", peers.conversations.length > 0 ? peers.conversations.join("\n") : "(none)"]
         : []),
+      ...(servers.length > 0 ? ["## Other Crew servers (crew transfer <Server>[/<agent>], crew directory)", servers.join("\n")] : []),
       `## What reached you since ${ownerName()}'s last message`,
       since.length > 0 ? since.join("\n") : "(nothing)",
       `## The last messages of your chat with ${ownerName()}`,
@@ -1109,6 +1125,7 @@ export class Agents {
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const instance = this.instanceFor(agentId, model, null);
+        await this.deps.serversReady?.().catch(() => {});
         const message = this.bootstrapText(agentId, unit, null, instance);
         started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance });
       }

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { playbackLevel, startRingtone } from "../audio/index.ts";
 import { calls, type Session } from "../callSession.ts";
-import { duration, parseTime } from "../time.ts";
+import { duration } from "../time.ts";
+import { callSince, transferLeft, transferLine, type TransferNote } from "../transfer.ts";
 import type { ActivityKind, CallView, Phase } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { runFigureMotion } from "../figureMotion.ts";
@@ -59,13 +60,66 @@ export function stagePhase(session: Session, phase: Phase | undefined, offline: 
   return agent;
 }
 
-function startOf(session: Session, call: CallView | null): number {
-  return call?.direction === "in" ? (parseTime(call.startedAt) ?? session.since) : session.since;
-}
-
 function Timer({ since }: { since: number }) {
   const now = useNow(1000);
   return <>{duration(now - since)}</>;
+}
+
+function CallWhere({ server, transfer, className, order }: { server: string | null; transfer: TransferNote | undefined; className?: string; order?: number }) {
+  const [moved, setMoved] = useState(() => transferLeft(transfer, Date.now()) > 0);
+  const at = transfer?.at;
+  useEffect(() => {
+    const left = transferLeft(transfer, Date.now());
+    setMoved(left > 0);
+    if (left <= 0) return;
+    const t = setTimeout(() => setMoved(false), left);
+    return () => clearTimeout(t);
+  }, [at]);
+  const line = transfer ? transferLine(transfer) : "";
+  return (
+    <p className={cls("call-where", moved && "is-moved", className)} style={order === undefined ? undefined : { ["--i" as string]: order }}>
+      <span className="call-server" aria-hidden={moved}>
+        {server ?? ""}
+      </span>
+      <span className="call-handoff" aria-hidden="true">
+        {line}
+      </span>
+      <span className="sr-only" aria-live="polite">
+        {moved ? line : ""}
+      </span>
+    </p>
+  );
+}
+
+function TapToContinue({ name, button }: { name: string; button: RefObject<HTMLButtonElement | null> }) {
+  const note = useId();
+  return (
+    <div className="st-tap" onClick={() => calls.continueCall()}>
+      <button type="button" ref={button} className="st-tap-go" aria-label="Tap to continue the call" aria-describedby={note}>
+        <span className="st-tap-ring" aria-hidden="true">
+          <span className="cb green">
+            <PhoneFillIcon size={32} />
+          </span>
+        </span>
+        <span className="st-tap-label" aria-hidden="true">
+          Tap to continue the call
+        </span>
+      </button>
+      <p className="st-tap-note" id={note}>
+        {name} is on the line. Your browser plays sound only after a tap.
+      </p>
+      <button
+        type="button"
+        className="st-tap-skip"
+        onClick={(e) => {
+          e.stopPropagation();
+          calls.hangUp();
+        }}
+      >
+        Not now
+      </button>
+    </div>
+  );
 }
 
 type PillState = { phase: StagePhase; activity: ActivityKind | null };
@@ -190,6 +244,7 @@ export function CallStage({
   call,
   phase,
   activity,
+  server,
   offline,
   voiceWarning,
   otherRing,
@@ -203,6 +258,7 @@ export function CallStage({
   call: CallView | null;
   phase: Phase | undefined;
   activity: ActivityKind | null;
+  server: string | null;
   offline: boolean;
   voiceWarning: string;
   otherRing: { call: CallView; agentName: string } | null;
@@ -216,7 +272,9 @@ export function CallStage({
   const root = useRef<HTMLDivElement>(null);
   const tr = useRef<HTMLDivElement>(null);
   const hangup = useRef<HTMLButtonElement>(null);
-  const sessionKey = session ? `${session.agentId}:${session.since}` : null;
+  const tap = useRef<HTMLButtonElement>(null);
+  const sessionKey = session ? String(session.since) : null;
+  const tapping = !!session?.tap;
 
   useEffect(() => {
     if (session) {
@@ -258,8 +316,8 @@ export function CallStage({
   const open = !!session && !minimized;
 
   useEffect(() => {
-    if (open && entered) hangup.current?.focus({ focusVisible: false } as FocusOptions);
-  }, [open, entered]);
+    if (open && entered) (tapping ? tap.current : hangup.current)?.focus({ focusVisible: false } as FocusOptions);
+  }, [open, entered, tapping]);
 
   const stage = live ? stagePhase(live.session, live.phase, offline) : "connecting";
   useLevels(root, open, stage === "speaking");
@@ -275,17 +333,17 @@ export function CallStage({
   if (!live) return null;
   const s = live.session;
   const name = live.agentName;
-  const since = startOf(s, live.call);
+  const since = callSince(s, live.call);
   const visible = transcript.slice(-3);
   const offset = transcript.length - visible.length;
   const micErr = s.micError ? splitError(s.micError, name) : null;
-  const sub = !s.micError && s.mic === "starting" ? (s.micNote ?? "Turning on the microphone…") : !s.micError && s.muted ? "Your microphone is off" : "";
+  const sub = s.leaving ? `Moving the call to ${s.leaving}…` : !s.micError && s.mic === "starting" ? (s.micNote ?? "Turning on the microphone…") : !s.micError && s.muted ? "Your microphone is off" : "";
   const closing = !session;
 
   return (
     <div
       ref={root}
-      className={cls("call-stage", narrow && "is-phone", entered && !!session && "is-open", live.mini && "is-mini", closing && "is-closing")}
+      className={cls("call-stage", narrow && "is-phone", entered && !!session && "is-open", live.mini && "is-mini", closing && "is-closing", tapping && "is-tap")}
       role="dialog"
       aria-modal={open}
       aria-label={`Call with ${name}`}
@@ -294,7 +352,7 @@ export function CallStage({
       data-phase={stage}
     >
       <div className="stage-bg" aria-hidden="true" />
-      <div className="st-top st-in" style={{ ["--i" as string]: 0 }}>
+      <div className="st-top st-in" style={{ ["--i" as string]: 0 }} inert={tapping}>
         {narrow ? (
           <button type="button" className="glass-btn st-min" onClick={onMinimize} aria-label="Minimize call" title="Minimize">
             <MinimizeIcon size={20} strokeWidth={2} />
@@ -311,10 +369,11 @@ export function CallStage({
           </>
         )}
       </div>
-      <div className="st-center">
+      <div className="st-center" inert={tapping}>
         {narrow && (
           <div className="st-phone-title st-in" style={{ ["--i" as string]: 1 }}>
             <h2 className="call-name">{name}</h2>
+            <CallWhere server={server} transfer={s.transfer} />
             <span className="st-time call-timer">{s.callId ? <Timer since={since} /> : "0:00"}</span>
           </div>
         )}
@@ -322,9 +381,12 @@ export function CallStage({
           <Rings agentId={s.agentId} agentName={name} phase={stage} size={narrow ? "phone" : "desk"} />
         </div>
         {!narrow && (
-          <h2 className="call-name st-in" style={{ ["--i" as string]: 2 }}>
-            {name}
-          </h2>
+          <>
+            <h2 className="call-name st-in" style={{ ["--i" as string]: 2 }}>
+              {name}
+            </h2>
+            <CallWhere server={server} transfer={s.transfer} className="st-in" order={2} />
+          </>
         )}
         <div className="st-in" style={{ ["--i" as string]: 3 }}>
           <PhasePill phase={stage} activity={live.activity} />
@@ -333,7 +395,7 @@ export function CallStage({
           {sub}
         </p>
       </div>
-      <div className="st-body">
+      <div className="st-body" inert={tapping}>
         {otherRing && (
           <div className="call-other" role="alert">
             <PhoneIcon size={16} />
@@ -420,8 +482,8 @@ export function CallStage({
           )}
         </div>
       </div>
-      <div className={cls("st-ctl", narrow && "is-phone")}>
-        <CallText agentId={s.agentId} callId={s.callId} name={name} />
+      <div className={cls("st-ctl", narrow && "is-phone")} inert={tapping}>
+        <CallText agentId={s.agentId} callId={s.leaving ? null : s.callId} name={name} />
         <div className="st-ctl-row">
           <button
             type="button"
@@ -466,6 +528,7 @@ export function CallStage({
           </button>
         )}
       </div>
+      {s.tap && !closing && <TapToContinue name={name} button={tap} />}
     </div>
   );
 }
@@ -508,7 +571,7 @@ export function CallBar({
         <div className="callbar-inner" role="region" aria-label={`Call with ${live.agentName}`}>
           <span className="bar-dot" aria-hidden="true" />
           <span className="bar-title">Call with {live.agentName}</span>
-          <span className="bar-time">{live.session.callId ? <Timer since={startOf(live.session, live.call)} /> : "0:00"}</span>
+          <span className="bar-time">{live.session.callId ? <Timer since={callSince(live.session, live.call)} /> : "0:00"}</span>
           <span className={cls("bar-phase", `phase-${stage}`, pill.activity && `act-${pill.activity}`)} data-activity={pill.activity ?? undefined}>
             <PhaseGlyph phase={stage} activity={pill.activity} />
             <span>{pillLabel(pill)}</span>

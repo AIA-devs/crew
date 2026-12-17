@@ -18,6 +18,24 @@ export function sharedContext(): AudioContext {
   return shared;
 }
 
+export function audioRunning(waitMs: number): Promise<boolean> {
+  let context: AudioContext;
+  try {
+    context = sharedContext();
+  } catch {
+    return Promise.resolve(true);
+  }
+  if (context.state === "running") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timer);
+      resolve(context.state === "running");
+    };
+    const timer = setTimeout(settle, waitMs);
+    context.resume().then(settle, settle);
+  });
+}
+
 export function unlockAudio(): void {
   const context = sharedContext();
   const buffer = context.createBuffer(1, 1, context.sampleRate);

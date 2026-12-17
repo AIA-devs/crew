@@ -75,6 +75,11 @@ public struct SystemCallBook: Hashable, Sendable {
         calls.values.first { $0.uuid == uuid }
     }
 
+    public func call(of session: CallSession) -> SystemCall? {
+        if let callId = session.callId, let call = calls[callId] { return call }
+        return session.legs.reversed().lazy.compactMap { calls[$0] }.first
+    }
+
     public func rings(_ callId: String) -> Bool {
         guard let call = calls[callId] else { return false }
         return !call.answered
@@ -103,6 +108,17 @@ public struct SystemCallBook: Hashable, Sendable {
         return call
     }
 
+    @discardableResult
+    public mutating func follow(_ session: CallSession?) -> SystemCall? {
+        guard let session, let callId = session.callId, calls[callId] == nil else { return nil }
+        guard let old = calls.values.first(where: { $0.answered && session.legs.contains($0.callId) }) else { return nil }
+        var moved = SystemCall(callId: callId, agentId: session.agentId, uuid: old.uuid, reportedAt: old.reportedAt)
+        moved.answered = true
+        calls.removeValue(forKey: old.callId)
+        calls[callId] = moved
+        return moved
+    }
+
     public mutating func removeAll() -> [SystemCall] {
         let all = Array(calls.values)
         calls = [:]
@@ -114,7 +130,7 @@ public struct SystemCallBook: Hashable, Sendable {
         for call in calls.values.sorted(by: { $0.reportedAt < $1.reportedAt }) {
             let view: CallView? = known[call.callId]
             if call.answered {
-                if session?.callId == call.callId { continue }
+                if session?.callId == call.callId || session?.legs.contains(call.callId) == true { continue }
                 ended.append((call, view.map { SystemCallEnd.of($0.status) } ?? .failed))
                 continue
             }

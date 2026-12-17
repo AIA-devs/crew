@@ -2,7 +2,8 @@ import { type DragEvent, useEffect, useRef, useState } from "react";
 import { addFiles } from "../attachments.ts";
 import type { ConnState, Outgoing } from "../client.ts";
 import { calls as callSessions, type Session } from "../callSession.ts";
-import { duration, parseTime } from "../time.ts";
+import { duration } from "../time.ts";
+import { callSince, otherDeviceCall } from "../transfer.ts";
 import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util.ts";
@@ -18,10 +19,6 @@ import { ConnIndicator } from "./Sidebar.tsx";
 function HeaderTimer({ since }: { since: number }) {
   const now = useNow(1000);
   return <>{duration(now - since)}</>;
-}
-
-export function callStart(session: Session, call: CallView | null): number {
-  return call?.direction === "in" ? (parseTime(call.startedAt) ?? session.since) : session.since;
 }
 
 export function statusParts(agent: AgentView, activityShown = false): string[] {
@@ -103,7 +100,7 @@ export function ChatPane({
   const link = safeUrl(agent.link);
   const inCall = !!session && session.agentId === agent.id;
   const dot = agentDot(agent, inCall);
-  const strip = liveCall && liveCall.status === "active" && liveCall.id !== session?.callId ? liveCall : null;
+  const strip = otherDeviceCall(liveCall, session);
   const activity = inCall ? null : activityOf(agent);
   const parts = statusParts(agent, !!activity);
   const agenda = agendaCount(agent);
@@ -144,7 +141,7 @@ export function ChatPane({
       {inCall && session && (
         <span className="chat-sub-call">
           <PhoneIcon size={12} strokeWidth={2.2} />
-          <HeaderTimer since={callStart(session, sessionCall)} />
+          <HeaderTimer since={callSince(session, sessionCall)} />
         </span>
       )}
       <ActivityTag kind={activity} />

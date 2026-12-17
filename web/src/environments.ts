@@ -39,6 +39,14 @@ function load(): Promise<EnvironmentLink[]> {
   return cached;
 }
 
+export function environmentLinks(): Promise<EnvironmentLink[]> {
+  return load();
+}
+
+export function currentServer(): Promise<string | null> {
+  return load().then((links) => links.find((l) => l.current)?.name ?? null);
+}
+
 export function useEnvironments(): EnvironmentLink[] {
   const [links, setLinks] = useState<EnvironmentLink[]>([]);
   useEffect(() => {

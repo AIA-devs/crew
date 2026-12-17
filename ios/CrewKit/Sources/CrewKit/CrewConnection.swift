@@ -16,6 +16,7 @@ public enum CrewEvent: Sendable {
     case audio(CallAudioHeader, Data)
     case stopAudio(callId: String)
     case moved(callId: String)
+    case server(URL)
 }
 
 public enum AckResult: Hashable, Sendable {
@@ -270,6 +271,7 @@ public actor CrewConnection {
         let wasRunning = running
         stop()
         state = CrewState()
+        continuation.yield(.server(url))
         if wasRunning { start() }
     }
 

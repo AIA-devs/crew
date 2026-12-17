@@ -2,6 +2,7 @@ import { clampSpeechRate } from "./audio/stretch.ts";
 import { parseLook } from "./brand/bird.ts";
 import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, UsageMeter, VoiceView } from "./types.ts";
 import { usageOf } from "./usage.ts";
+import { withPeers } from "./transfer.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -118,7 +119,7 @@ function newAgentOf(value: unknown): NewAgentInfo | null {
 export function callFromBody(m: Message): CallView | null {
   const b = m.body as CallBody | null;
   if (!b || typeof b.callId !== "string") return null;
-  return {
+  return withPeers({
     id: b.callId,
     agentId: m.agentId,
     direction: b.direction,
@@ -126,8 +127,10 @@ export function callFromBody(m: Message): CallView | null {
     reason: b.reason ?? null,
     startedAt: b.startedAt ?? m.createdAt,
     endedAt: b.endedAt ?? null,
-    transcript: Array.isArray(b.transcript) ? b.transcript : []
-  };
+    transcript: Array.isArray(b.transcript) ? b.transcript : [],
+    from: b.from,
+    to: b.to
+  });
 }
 
 function ownBundle(): string | null {
@@ -899,7 +902,7 @@ export class CrewClient {
         this.applyMessage(frame.message);
         return;
       case "call":
-        this.applyCall(frame.call);
+        this.applyCall(withPeers(frame.call));
         return;
       case "call.phase":
         this.set({ phases: { ...this.state.phases, [frame.callId]: frame.phase } });

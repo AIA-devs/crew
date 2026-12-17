@@ -45,7 +45,8 @@ type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look 
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
-type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+type CallPeer = { agentId: string; name: string; callId?: string; environment?: { name: string; url: string }; ticket?: string };
+type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[]; from?: CallPeer & { note: string | null }; to?: CallPeer };
 type Frame = Record<string, any>;
 type PullRequest = { repo: string; number: number; title: string; url: string; createdAt: string; updatedAt: string; review: "approved" | "changes_requested" | "review_required" | null; checks: "passing" | "failing" | "running" | null; conflicts: boolean; author: string | null };
 type OpenPr = { agentId: string | null; pr: PullRequest };
@@ -217,9 +218,15 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { createError: "", createMs: 400, lookError: "", archiveError: "", restoreError: "", greetingAfterMs: 700, callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay };
+const DEFAULT_CONFIG = { createError: "", createMs: 400, lookError: "", archiveError: "", restoreError: "", greetingAfterMs: 700, callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay, environments: [] as { name: string; url: string }[], handoverMs: 300, handoverHold: false, handoverSpeechMs: 2400, legSpeechMs: 150, followMs: 8000, claimMs: 30000 };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
+let successors = new Map<string, string>();
+let preopened = new Map<string, CallView>();
+let followed = new Set<string>();
+let moving = new Set<string>();
+let held: (() => void)[] = [];
+let audioSeq = new Map<string, { seq: number; item: number }>();
 let ignored: Frame[] = [];
 let bound = new Map<string, WebSocket>();
 let missedUnseen = new Map<string, number>();
@@ -282,6 +289,12 @@ function reset(): void {
   seq = 100;
   config = { ...DEFAULT_CONFIG };
   accepted = new Map();
+  successors = new Map();
+  preopened = new Map();
+  followed = new Set();
+  moving = new Set();
+  held = [];
+  audioSeq = new Map();
   ignored = [];
   bound = new Map();
   missedUnseen = new Map();
@@ -899,16 +912,136 @@ function replyRef(agentId: string, raw: unknown): object | undefined {
   return { id: m.id, role: m.role, text: flat.length > 280 ? `${flat.slice(0, 279)}…` : flat, ...(m.body?.via === "voice" ? { via: "voice" } : {}) };
 }
 
+function callBody(c: CallView): object {
+  return { callId: c.id, direction: c.direction, status: c.status, reason: c.reason, startedAt: c.startedAt, endedAt: c.endedAt, transcript: c.transcript, ...(c.from ? { from: c.from } : {}), ...(c.to ? { to: c.to } : {}) };
+}
+
 function saveCall(c: CallView): void {
   calls.set(c.id, c);
   const m = messages.find((x) => x.kind === "call" && x.body?.callId === c.id);
-  const body = { callId: c.id, direction: c.direction, status: c.status, reason: c.reason, startedAt: c.startedAt, endedAt: c.endedAt, transcript: c.transcript };
   if (m) {
-    m.body = body;
+    m.body = callBody(c);
     broadcast({ t: "message", message: m });
   }
   broadcast({ t: "call", call: c });
   refresh(c.agentId);
+}
+
+function liveCallId(id: string): string {
+  let at = id;
+  for (let hops = 0; successors.has(at) && hops < 20; hops++) at = successors.get(at) as string;
+  return at;
+}
+
+function peerOf(c: CallView, extra: Partial<CallPeer> = {}): CallPeer {
+  return { agentId: c.agentId, name: agentById(c.agentId)?.name ?? c.agentId, ...extra };
+}
+
+function audioFrame(callId: string): { t: string; callId: string; seq: number; item: number; mime: string } {
+  const at = audioSeq.get(callId) ?? { seq: 0, item: 0 };
+  const next = { seq: at.seq + 1, item: at.item + 1 };
+  audioSeq.set(callId, next);
+  return { t: "call.audio", callId, seq: next.seq, item: next.item, mime: "audio/mpeg" };
+}
+
+function sayBeforeMove(old: CallView, text: string): void {
+  phase(old.id, "speaking");
+  const header = JSON.stringify(audioFrame(old.id));
+  const audio = silenceMp3(config.handoverSpeechMs);
+  for (const ws of clients) {
+    if (ws.readyState !== WebSocket.OPEN || dead.has(ws)) continue;
+    ws.send(header);
+    ws.send(audio, { binary: true });
+  }
+  old.transcript.push({ who: "agent", text, at: new Date().toISOString() });
+}
+
+function afterHandover(step: () => void): void {
+  if (config.handoverHold) held.push(step);
+  else later(config.handoverMs, step);
+}
+
+function announce(c: CallView): void {
+  calls.set(c.id, c);
+  post(c.agentId, "agent", "call", callBody(c));
+  broadcast({ t: "call", call: c });
+  refresh(c.agentId);
+  phase(c.id, "thinking");
+}
+
+function speakLeg(c: CallView): void {
+  later(config.legSpeechMs, () => {
+    if (calls.get(c.id)?.status === "active") speak(c, "Я на связи, продолжаем.", silenceMp3(1500));
+  });
+}
+
+function endLeg(c: CallView, to?: CallPeer): void {
+  c.status = "ended";
+  c.endedAt = new Date().toISOString();
+  if (to) c.to = to;
+  saveCall(c);
+}
+
+function legId(): string {
+  return `c${randomBytes(6).toString("hex")}`;
+}
+
+function transferCall(oldId: string, agentId: string, note: string | null, endFirst: boolean): { id: string } | string {
+  const old = calls.get(liveCallId(oldId));
+  const target = agentById(agentId);
+  if (!old || old.status !== "active") return "You are not in a live call: crew transfer moves a live call.";
+  if (moving.has(old.id)) return "This call is already being transferred.";
+  if (!target) return `There is no agent ${agentId}.`;
+  if (target.id === old.agentId) return "You already hold this call.";
+  moving.add(old.id);
+  const from = peerOf(old, { callId: old.id });
+  const next: CallView = { id: legId(), agentId: target.id, direction: "in", status: "active", reason: null, startedAt: new Date().toISOString(), endedAt: null, transcript: [], from: { ...from, note } };
+  const to = { agentId: target.id, name: target.name, callId: next.id };
+  sayBeforeMove(old, `Переключаю на ${target.name}.`);
+  post(old.agentId, "system", "notice", { text: `Call transferred to ${target.name}.`, transfer: { from, to } });
+  post(target.id, "system", "notice", { text: note ? `Call transferred from ${from.name}: ${note}` : `Call transferred from ${from.name}`, transfer: { from, to } });
+  saveCall(old);
+  phase(old.id, "thinking");
+  afterHandover(() => {
+    moving.delete(old.id);
+    if (calls.get(old.id)?.status !== "active") return;
+    const ws = bound.get(old.id);
+    if (ws) bound.set(next.id, ws);
+    successors.set(old.id, next.id);
+    if (endFirst) endLeg(old, to);
+    announce(next);
+    if (!endFirst) endLeg(old, to);
+    later(config.followMs, () => {
+      if (followed.has(next.id) || calls.get(next.id)?.status !== "active") return;
+      endLeg(next);
+      post(target.id, "system", "notice", { text: `${from.name} transferred a call here, but the app did not follow it: call ${target.name} to go on.` });
+    });
+    speakLeg(next);
+  });
+  return { id: next.id };
+}
+
+function transferAway(oldId: string, agentId: string, environment: { name: string; url: string }, note: string | null): { id: string } | string {
+  const old = calls.get(liveCallId(oldId));
+  const target = agentById(agentId);
+  if (!old || old.status !== "active") return "You are not in a live call: crew transfer moves a live call.";
+  if (moving.has(old.id)) return "This call is already being transferred.";
+  if (!target) return `There is no agent ${agentId}.`;
+  moving.add(old.id);
+  const here = config.environments.find((e) => e.url !== environment.url) ?? { name: "Here", url: "http://127.0.0.1" };
+  sayBeforeMove(old, `Передаю на ${environment.name}.`);
+  post(old.agentId, "system", "notice", { text: `Call transferred to ${target.name} on ${environment.name}.`, transfer: { from: peerOf(old, { callId: old.id }), to: { agentId: target.id, name: target.name, environment } } });
+  saveCall(old);
+  phase(old.id, "thinking");
+  afterHandover(() => {
+    moving.delete(old.id);
+    if (calls.get(old.id)?.status !== "active") return;
+    const ticket = randomBytes(16).toString("hex");
+    preopened.set(ticket, { id: legId(), agentId: target.id, direction: "in", status: "active", reason: null, startedAt: new Date().toISOString(), endedAt: null, transcript: [], from: { ...peerOf(old), environment: here, note } });
+    later(config.claimMs, () => preopened.delete(ticket));
+    endLeg(old, { agentId: target.id, name: target.name, environment, ticket });
+  });
+  return { id: old.id };
 }
 
 function newCall(agentId: string, direction: "in" | "out", status: string, reason: string | null): CallView {
@@ -925,10 +1058,9 @@ function phase(callId: string, p: string): void {
   broadcast({ t: "call.phase", callId, phase: p });
 }
 
-function speak(c: CallView, text: string): void {
+function speak(c: CallView, text: string, audio = silentMp3()): void {
   phase(c.id, "speaking");
-  const audio = silentMp3();
-  const header = JSON.stringify({ t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+  const header = JSON.stringify(audioFrame(c.id));
   for (const ws of clients) {
     if (ws.readyState !== WebSocket.OPEN || dead.has(ws)) continue;
     ws.send(header);
@@ -1005,7 +1137,8 @@ function findQuestion(agentId: string, questionId: unknown): Message | undefined
 
 function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
   const agentId = String(frame.agentId ?? "");
-  const callId = String(frame.callId ?? "");
+  const callId = liveCallId(String(frame.callId ?? ""));
+  if (frame.callId) followed.add(callId);
   const clientId = typeof frame.clientId === "string" ? frame.clientId : "";
   if (clientId && accepted.has(clientId)) {
     ack(ws, clientId, accepted.get(clientId) ?? null);
@@ -1237,6 +1370,17 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "call.start": {
       if (!agentById(agentId)) return;
+      const ticket = typeof frame.ticket === "string" ? frame.ticket : "";
+      const claimed = ticket ? preopened.get(ticket) : undefined;
+      if (claimed && claimed.agentId === agentId) {
+        preopened.delete(ticket);
+        bind(claimed.id, ws);
+        announce(claimed);
+        if (clientId) ack(ws, clientId, claimed.id);
+        speakLeg(claimed);
+        return;
+      }
+      for (const [key, leg] of preopened) if (leg.agentId === agentId) preopened.delete(key);
       if (config.raceRing) {
         config.raceRing = false;
         newCall(agentId, "out", "ringing", "Хотел сам тебе позвонить");
@@ -1260,7 +1404,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       } else if (!existing && !ringing) {
         const greetingMs = config.greetingMs > 0 ? config.greetingMs : 200;
         phase(c.id, "speaking");
-        send(ws, { t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+        send(ws, audioFrame(c.id));
         if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(silenceMp3(greetingMs), { binary: true });
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
@@ -1391,6 +1535,22 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
         saveCall(c);
       }
       return json(res, 200, c ?? null);
+    }
+    case "/__mock/transfer": {
+      const result = transferCall(String(body.callId ?? ""), String(body.agentId ?? ""), body.note ? String(body.note) : null, body.endFirst === true);
+      return typeof result === "string" ? json(res, 409, { ok: false, error: result }) : json(res, 200, result);
+    }
+    case "/__mock/release-transfer": {
+      const steps = held;
+      held = [];
+      for (const step of steps) step();
+      return json(res, 200, { ok: true, released: steps.length });
+    }
+    case "/__mock/transfer-away": {
+      const env = body.environment && typeof body.environment.url === "string" ? { name: String(body.environment.name ?? "Elsewhere"), url: String(body.environment.url) } : null;
+      if (!env) return json(res, 400, { ok: false, error: "environment: { name, url }" });
+      const result = transferAway(String(body.callId ?? ""), String(body.agentId ?? ""), env, body.note ? String(body.note) : null);
+      return typeof result === "string" ? json(res, 409, { ok: false, error: result }) : json(res, 200, result);
     }
     case "/__mock/move": {
       const id = String(body.callId);
@@ -1663,6 +1823,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/healthz") return json(res, 200, { ok: true });
+  if (path === "/api/environments") return json(res, 200, { ok: true, environments: config.environments });
   if (path === "/api/files") {
     void upload(req, res, url);
     return;

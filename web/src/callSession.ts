@@ -1,7 +1,10 @@
+import { Arrival, serverAnswers } from "./arrival.ts";
 import * as audio from "./audio/index.ts";
 import { client, newClientId } from "./client.ts";
+import { environmentLinks } from "./environments.ts";
 import { endTone } from "./notify.ts";
 import { toast } from "./toast.ts";
+import { ARRIVAL_TIMEOUT_MS, callSince, moveSession, ownsLeg, sameDocument, startsWithGreeting, transferOf, type LocalMove, type Outcome, type RemoteMove, type Server, type TransferNote } from "./transfer.ts";
 import type { CallView } from "./types.ts";
 import { keepScreenOn } from "./wakeLock.ts";
 import { joinWavs } from "./wavJoin.ts";
@@ -19,13 +22,20 @@ export type Session = {
   since: number;
   queued: number;
   unspoken: number[];
+  legs: string[];
   speaking?: boolean;
   ringing?: boolean;
+  firstAt?: number;
+  transfer?: TransferNote;
+  leaving?: string;
+  tap?: boolean;
 };
 
 const MAX_QUEUED = 6;
 const CONNECT_TIMEOUT = 15000;
 const RECONNECT_GRACE = 15000;
+const LEAVE_WAIT_MS = 3000;
+const LEAVE_POLL_MS = 100;
 
 const silentPlayer: Player = {
   enqueue() {},
@@ -102,25 +112,42 @@ class CallSessions {
   private cues = new audio.ThinkingCues();
   private cuePhase: string | null = null;
   private cueTimer: ReturnType<typeof setInterval> | null = null;
+  private servers: Server[] | null = null;
+  private arrival = new Arrival({
+    idle: () => this.session === null,
+    servers: () => this.servers,
+    start: (agentId, ticket) => this.start(agentId, ticket),
+    showTap: (agentId) => this.showTap(agentId),
+    dropTap: () => {
+      if (this.session?.tap) this.teardown();
+    },
+    serverKnown: (name) => {
+      const s = this.session;
+      if (name && this.startTicket && s?.transfer && !s.transfer.server) this.patch({ transfer: { ...s.transfer, server: name } });
+    }
+  });
+  private startTicket: string | null = null;
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     client.on("call", (c) => this.onCall(c));
     client.on("ack", (clientId, callId, error) => this.onAck(clientId, callId, error));
     client.on("moved", (callId) => {
-      if (this.session?.callId !== callId) return;
+      if (!ownsLeg(this.session, callId)) return;
       this.release();
       toast("The call continues on another device");
     });
     client.on("audio", (h, data) => {
-      if (this.session?.callId !== h.callId) return;
+      const s = this.session;
+      if (!s?.callId || !ownsLeg(s, h.callId)) return;
       this.pickUp();
       this.cues.quiet(performance.now());
-      if (this.talkingOver(h.callId)) return;
-      if (h.kind ? h.kind !== "filler" : client.phase(h.callId) === "speaking") this.spokenAudio++;
+      if (this.talkingOver(s.callId)) return;
+      if (h.callId === s.callId && (h.kind ? h.kind !== "filler" : client.phase(h.callId) === "speaking")) this.spokenAudio++;
       const greeting = h.kind ? h.kind === "greeting" : this.greetingOpen;
       if (greeting) this.greetingPlayed = true;
       this.ensurePlayer().enqueue(data, { greeting });
-      if (h.kind !== "filler" && !this.session.speaking) this.patch({ speaking: true });
+      if (h.kind !== "filler" && this.session && !this.session.speaking) this.patch({ speaking: true });
     });
     client.on("stopAudio", (callId) => {
       if (this.session?.callId === callId) {
@@ -130,6 +157,7 @@ class CallSessions {
     });
     client.on("snapshot", () => this.onSnapshot());
     client.subscribe(() => {
+      this.arrival.tryNow();
       const s = this.session;
       if (this.ringback && s?.callId && (client.phase(s.callId) === "speaking" || client.getState().calls[s.callId]?.direction === "out")) this.pickUp();
       if (!s) return;
@@ -144,9 +172,13 @@ class CallSessions {
       }
     });
     setTimeout(() => whenIdle(() => void audio.prewarmCallAudio()), PREWARM_DELAY);
+    void environmentLinks().then((links) => {
+      this.servers = links;
+      this.arrival.tryNow();
+    });
     window.addEventListener("pagehide", () => {
-      const id = this.session?.callId;
-      if (id) client.callFrame({ t: "call.end", callId: id });
+      const s = this.session;
+      if (s?.callId && !s.leaving) client.callFrame({ t: "call.end", callId: s.callId });
     });
   }
 
@@ -215,14 +247,14 @@ class CallSessions {
     }
   }
 
-  private begin(agentId: string, callId: string | null): void {
+  private begin(agentId: string, callId: string | null, since = Date.now()): void {
     void keepScreenOn(true);
     this.dropped = false;
     this.greetingOpen = callId === null;
     this.greetingPlayed = false;
     this.seenLines = callId ? (client.getState().calls[callId]?.transcript.length ?? 0) : 0;
     this.spokenAudio = 0;
-    this.set({ agentId, callId, muted: false, mic: "starting", micError: null, micNote: null, since: Date.now(), queued: 0, unspoken: [] });
+    this.set({ agentId, callId, muted: false, mic: "starting", micError: null, micNote: null, since, queued: 0, unspoken: [], legs: [] });
     this.cues.reset();
     this.cuePhase = null;
     if (this.cueTimer) clearInterval(this.cueTimer);
@@ -230,33 +262,56 @@ class CallSessions {
     this.openMic();
   }
 
-  start(agentId: string): void {
-    if (this.session) return;
+  start(agentId: string, ticket?: string): void {
+    const waiting = this.session?.tap ? this.session : null;
+    if (this.session && !waiting) return;
     this.unlock();
     const player = this.ensurePlayer();
     const clientId = newClientId();
-    if (!client.callFrame({ t: "call.start", agentId, clientId })) {
-      toast("No connection to the server, the call didn’t start");
+    if (!client.callFrame({ t: "call.start", agentId, clientId, ...(ticket ? { ticket } : {}) })) {
+      if (waiting) this.teardown();
+      toast(ticket ? this.arrival.didNotReach() : "No connection to the server, the call didn’t start");
       return;
     }
-    try {
-      this.ringback = audio.startRingback();
-      player.holdFor(RINGBACK_HOLD_SECONDS);
-      this.ringbackTimer = setTimeout(() => this.pickUp(), RINGBACK_MAX_MS);
-    } catch (err) {
-      console.error(err);
+    if (!ticket) {
+      try {
+        this.ringback = audio.startRingback();
+        player.holdFor(RINGBACK_HOLD_SECONDS);
+        this.ringbackTimer = setTimeout(() => this.pickUp(), RINGBACK_MAX_MS);
+      } catch (err) {
+        console.error(err);
+      }
     }
     this.startClientId = clientId;
-    this.begin(agentId, null);
+    this.begin(agentId, null, waiting?.since);
+    this.startTicket = ticket ?? null;
     if (this.ringback) this.patch({ ringing: true });
     this.connectTimer = setTimeout(() => {
       this.connectTimer = null;
       if (this.session && !this.session.callId) {
-        toast("Couldn’t start the call");
+        toast(this.startTicket ? this.arrival.didNotReach() : "Couldn’t start the call", this.startTicket ? 6000 : undefined);
         this.abandon();
         this.teardown();
       }
-    }, CONNECT_TIMEOUT);
+    }, ticket ? ARRIVAL_TIMEOUT_MS : CONNECT_TIMEOUT);
+  }
+
+  continueCall(): void {
+    const s = this.session;
+    const ticket = s?.tap ? this.arrival.tapped() : null;
+    if (s && ticket) this.start(s.agentId, ticket);
+  }
+
+  takeCallRoute(trusted = false): void {
+    this.arrival.take(trusted);
+  }
+
+  private showTap(agentId: string): void {
+    this.set({ agentId, callId: null, muted: false, mic: "starting", micError: null, micNote: null, since: Date.now(), queued: 0, unspoken: [], legs: [], tap: true });
+  }
+
+  private nameOf(agentId: string): string {
+    return client.getState().agents.find((a) => a.id === agentId)?.name ?? agentId;
   }
 
   accept(call: CallView): void {
@@ -289,9 +344,13 @@ class CallSessions {
   hangUp(): void {
     const s = this.session;
     if (!s) return;
+    if (s.leaving) {
+      this.missMove(s.leaving);
+      return;
+    }
     const phrases = this.buffered.slice();
-    if (s.callId) this.sendEnd(s.callId);
-    else this.abandon();
+    if (s.callId && !s.leaving) this.sendEnd(s.callId);
+    else if (!s.callId && !s.tap) this.abandon();
     this.teardown();
     const joined = phrases.length > 0 ? joinWavs(phrases) : null;
     if (joined) {
@@ -338,8 +397,84 @@ class CallSessions {
     this.startClientId = null;
     if (this.session && this.session.callId !== callId) this.patch({ callId });
     const c = client.getState().calls[callId];
-    if (c) this.trackTranscript(c);
+    if (c) {
+      this.trackTranscript(c);
+      this.noteArrival(c);
+    }
     this.flushUtterances();
+  }
+
+  private noteArrival(c: CallView): void {
+    const s = this.session;
+    if (!s || s.callId !== c.id || startsWithGreeting(c)) return;
+    this.greetingOpen = false;
+    if (!this.startTicket || s.transfer || !c.from?.environment) return;
+    this.patch({ transfer: { from: c.from.name, to: this.nameOf(c.agentId), server: this.arrival.server(), at: Date.now() } });
+  }
+
+  private follow(move: LocalMove): void {
+    const s = this.session;
+    if (!s?.callId || s.leaving || s.legs.includes(move.callId)) return;
+    const state = client.getState();
+    const note: TransferNote = { from: move.from ?? this.nameOf(s.agentId), to: move.to ?? this.nameOf(move.agentId), server: null, at: Date.now() };
+    this.streamId = null;
+    this.streamFrames = [];
+    this.streams = new WeakMap();
+    this.greetingOpen = false;
+    this.spokenAudio = 0;
+    this.seenLines = state.calls[move.callId]?.transcript.length ?? 0;
+    this.set(moveSession(s, move, note, callSince(s, state.calls[s.callId] ?? null)));
+    client.callFrame({ t: "call.accept", callId: move.callId });
+    this.diag("transfer", `${s.callId} → ${move.callId}`);
+    this.flushUtterances();
+    const next = client.getState().calls[move.callId];
+    if (next) this.onCall(next);
+  }
+
+  private leave(move: RemoteMove): void {
+    const s = this.session;
+    if (!s?.callId || s.leaving) return;
+    this.pendingEnds.delete(s.callId);
+    this.streamId = null;
+    this.streamFrames = [];
+    this.patch({ leaving: move.server, transfer: { from: this.nameOf(s.agentId), to: move.name, server: move.server, at: Date.now() } });
+    this.diag("transfer-away", move.server);
+    const since = s.since;
+    void serverAnswers(move.health).then((ok) => {
+      if (this.session?.since !== since || !this.session.leaving) return;
+      if (ok) this.depart(move.url, since);
+      else this.missMove(move.server);
+    });
+  }
+
+  private depart(url: string, since: number): void {
+    const until = Date.now() + LEAVE_WAIT_MS;
+    const go = () => {
+      this.leaveTimer = null;
+      if (this.session?.since !== since || !this.session.leaving) return;
+      if ((this.player?.isPlaying() ?? false) && Date.now() < until) {
+        this.leaveTimer = setTimeout(go, LEAVE_POLL_MS);
+        return;
+      }
+      if (!sameDocument(url, window.location.href)) {
+        window.location.assign(url);
+        return;
+      }
+      this.teardown();
+      history.replaceState(history.state, "", new URL(url).hash);
+      this.takeCallRoute(true);
+    };
+    go();
+  }
+
+  private missMove(server: string): void {
+    const s = this.session;
+    if (!s) return;
+    const phrases = this.buffered.slice();
+    this.teardown();
+    const joined = phrases.length > 0 ? joinWavs(phrases) : null;
+    if (joined) client.sendVoice(s.agentId, "audio/wav", joined);
+    toast(`The call did not reach ${server}`, 6000);
   }
 
   private onAck(clientId: string, callId: string | null, error: string | null): void {
@@ -353,7 +488,8 @@ class CallSessions {
     if (error || !callId) {
       this.startClientId = null;
       if (s.callId) return;
-      toast(error ? `Couldn’t start the call: ${error}` : "Couldn’t start the call");
+      if (this.startTicket) toast(this.arrival.didNotReach(), 6000);
+      else toast(error ? `Couldn’t start the call: ${error}` : "Couldn’t start the call");
       this.teardown();
       return;
     }
@@ -427,7 +563,7 @@ class CallSessions {
   private onSpeechFrames(frames: Float32Array[], first: boolean): void {
     const s = this.session;
     if (first) {
-      this.streamId = s?.callId && !s.muted && client.connected ? newClientId() : null;
+      this.streamId = s?.callId && !s.muted && !s.leaving && client.connected ? newClientId() : null;
       this.streamFrames = [];
     }
     if (!this.streamId) return;
@@ -451,7 +587,7 @@ class CallSessions {
 
   private talkingOver(callId: string): boolean {
     const s = this.session;
-    if (!s || s.muted || !this.capture?.inSpeech()) return false;
+    if (!s || s.muted || s.leaving || !this.capture?.inSpeech()) return false;
     this.player?.stopAll();
     if (s.speaking) this.patch({ speaking: false });
     if (!this.bargedIn) {
@@ -476,7 +612,7 @@ class CallSessions {
   }
 
   private flushUtterances(): void {
-    const callId = this.session?.callId;
+    const callId = this.session?.leaving ? null : this.session?.callId;
     if (callId) {
       while (this.buffered.length > 0) {
         const wav = this.buffered[0]!;
@@ -525,7 +661,7 @@ class CallSessions {
   private onSpeechStart(): void {
     this.cues.quiet(performance.now());
     const s = this.session;
-    if (!s?.callId || s.muted) return;
+    if (!s?.callId || s.muted || s.leaving) return;
     const playing = this.player?.isPlaying() ?? false;
     this.greetingOpen = false;
     if (playing || client.phase(s.callId) === "speaking") {
@@ -546,19 +682,37 @@ class CallSessions {
 
   private onCall(c: CallView): void {
     const s = this.session;
-    if (s && !s.callId && c.agentId === s.agentId && c.direction === "in" && c.status === "active") {
+    if (s && !s.callId && !s.tap && c.agentId === s.agentId && c.direction === "in" && c.status === "active") {
       this.link(c.id);
       return;
     }
+    if (s?.callId === c.id && c.to?.environment && this.servers === null) {
+      void environmentLinks().then((links) => {
+        this.servers = links;
+        this.onCall(c);
+      });
+      return;
+    }
+    const outcome = transferOf(s, c, this.servers ?? []);
+    if (outcome) {
+      this.settle(outcome, this.dropped || Date.now() - this.reconnectedAt < RECONNECT_GRACE);
+      return;
+    }
     if (s?.callId === c.id) {
-      if (c.status !== "active" && c.status !== "ringing") this.finishRemote(this.dropped || Date.now() - this.reconnectedAt < RECONNECT_GRACE);
+      this.noteArrival(c);
       return;
     }
     const a = this.abandoned;
-    if (a && a.agentId === c.agentId && c.direction === "in" && c.status === "active" && Date.now() - a.at < 30000) {
+    if (a && !c.from && a.agentId === c.agentId && c.direction === "in" && c.status === "active" && Date.now() - a.at < 30000) {
       this.abandoned = null;
       this.sendEnd(c.id);
     }
+  }
+
+  private settle(outcome: Outcome, lost: boolean): void {
+    if (outcome.kind === "local") this.follow(outcome);
+    else if (outcome.kind === "remote") this.leave(outcome);
+    else if (!this.session?.leaving) this.finishRemote(lost);
   }
 
   private onSnapshot(): void {
@@ -566,10 +720,15 @@ class CallSessions {
       if (client.callFrame({ t: "call.end", callId })) this.pendingEnds.delete(callId);
     }
     const s = this.session;
-    if (!s?.callId) return;
+    if (!s?.callId || s.leaving) return;
     const c = client.getState().calls[s.callId];
-    if (!c || (c.status !== "active" && c.status !== "ringing")) {
+    if (!c) {
       this.finishRemote(true);
+      return;
+    }
+    const outcome = transferOf(s, c, this.servers ?? []);
+    if (outcome) {
+      this.settle(outcome, true);
       return;
     }
     this.reconnectedAt = Date.now();
@@ -606,6 +765,10 @@ class CallSessions {
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.connectTimer = null;
     this.startClientId = null;
+    this.startTicket = null;
+    if (this.leaveTimer) clearTimeout(this.leaveTimer);
+    this.leaveTimer = null;
+    this.arrival.end();
     try {
       this.capture?.stop();
     } catch (err) {

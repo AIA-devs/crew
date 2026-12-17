@@ -1,3 +1,4 @@
+import Accessibility
 import CrewKit
 import Foundation
 import Observation
@@ -56,6 +57,9 @@ final class CallController {
     @ObservationIgnored private var heldMic: Int?
     @ObservationIgnored private var declinedEarly: [String: Date] = [:]
     @ObservationIgnored weak var system: CallSystem?
+    @ObservationIgnored var onSwitchServer: ((CallServerSwitch) -> Void)?
+    @ObservationIgnored var onReturnHome: (() -> Task<Void, Never>?)?
+    @ObservationIgnored private var announced: Date?
 
     init(connection: CrewConnection) {
         crew = connection
@@ -129,7 +133,7 @@ final class CallController {
             apply(machine.connection(status))
         case .frame(let frame):
             switch frame {
-            case .snapshot, .message, .call, .callPhase, .ack:
+            case .snapshot, .message, .call, .callPhase, .ack, .agent:
                 apply(machine.receive(frame, now: Date()))
             default:
                 break
@@ -140,7 +144,21 @@ final class CallController {
             apply(machine.stopAudio(callId: callId))
         case .moved(let callId):
             apply(machine.moved(callId: callId))
+        case .server(let url):
+            serverChanged(url)
         }
+    }
+
+    func serverChanged(_ url: URL) {
+        apply(machine.serverChanged(url, now: Date()))
+    }
+
+    func setServers(_ servers: [EnvironmentChoice]) {
+        machine.servers = servers
+    }
+
+    func refuseMove() {
+        apply(machine.refuseMove(now: Date()))
     }
 
     func start(agentId: String) {
@@ -173,7 +191,7 @@ final class CallController {
     }
 
     func end() {
-        if let callId = session?.callId, system?.requestEnd(callId) == true { return }
+        if let callId = session?.callId ?? session?.legs.last, system?.requestEnd(callId) == true { return }
         apply(machine.hangUp(now: Date()))
     }
 
@@ -184,7 +202,7 @@ final class CallController {
     }
 
     func toggleMute() {
-        if let session, let callId = session.callId, system?.requestMute(callId, muted: !session.muted) == true { return }
+        if let session, let callId = session.callId ?? session.legs.last, system?.requestMute(callId, muted: !session.muted) == true { return }
         apply(machine.toggleMute())
     }
 
@@ -204,7 +222,7 @@ final class CallController {
     }
 
     func systemEnded(callId: String) {
-        guard session?.callId == callId else { return }
+        guard let session, session.callId == callId || session.legs.contains(callId) else { return }
         apply(machine.hangUp(now: Date()))
     }
 
@@ -268,13 +286,19 @@ final class CallController {
     }
 
     private func apply(_ effects: [CallEffect]) {
+        var target: CallServerSwitch?
+        var home: Task<Void, Never>?
         for effect in effects {
             switch effect {
             case .send(let frame, let binary):
                 outgoing.yield(OutgoingCallFrame(frame: frame, binary: binary))
             case .sendVoice(let agentId, let mime, let data):
                 let crew = self.crew
-                Task { _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data) }
+                let returned: Task<Void, Never>? = home
+                Task {
+                    await returned?.value
+                    _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data)
+                }
             case .openMic(let token):
                 openMic(token)
             case .closeMic:
@@ -301,14 +325,25 @@ final class CallController {
                 TonePlayer.shared.playEndTone()
             case .playCue(let cue):
                 engine.playCue(cue)
+            case .nextLeg:
+                engine.nextLeg()
+            case .switchServer(let next):
+                target = next
+            case .returnHome:
+                home = onReturnHome?()
             }
         }
         sync()
+        if let target { onSwitchServer?(target) }
     }
 
     private func sync() {
         let wasActive = session != nil
         if session != machine.session { session = machine.session }
+        if let transfer = machine.session?.transfer, transfer.at != announced {
+            announced = transfer.at
+            AccessibilityNotification.Announcement(transfer.spoken).post()
+        }
         if phase != machine.phase { phase = machine.phase }
         let ring = machine.ringing
         if ring != ringing { ringing = ring }

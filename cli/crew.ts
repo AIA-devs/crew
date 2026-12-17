@@ -44,6 +44,16 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew reply <t-id> [--task <slug>] <text>|-
                                           answer in that conversation; at most 12 messages per conversation,
                                           20 per hour from you
+  crew transfer <agent>|back [--note <text>]
+                                          in a live call: hand it to another super agent of this server, or back
+                                          to who handed it to you; --note is one or two sentences for them
+  crew transfer --thread <id> [--note <text>]
+                                          …to the voice chat of a T3 thread (a sub-agent id, a thread id or a
+                                          T3 link); Crew makes one when there is none
+  crew transfer <Server>[/<agent>] [--note <text>]
+                                          …to an agent on another Crew server (its front agent when none is named)
+  crew directory [<Server>]               every Crew server with its agents, status and area; with a server
+                                          named, also each agent's sub-agents
   crew agent create --name <id> --project <path> [--title "<display name>"] [--thread <T3 thread id or link>]
                     [--description "<one line>"] [--model opus|fable] [--brief]
                                           a new super agent, only when ${owner} asks for a separate agent: in
@@ -301,6 +311,19 @@ async function main(argv: string[]): Promise<string> {
       const text = words.length === 0 ? await readStdin("message") : await textArg(words, "message");
       if (!text.trim()) throw new CliError(usage);
       return call("reply", { id, task: flag(parsed, "task") ?? null, text });
+    }
+    case "transfer": {
+      const usage = "usage: crew transfer <agent>|back|<Server>[/<agent>] [--note <text>], or crew transfer --thread <id> [--note <text>]";
+      const parsed = parse(rest, ["note", "thread"]);
+      if ([...parsed.flags.entries()].some(([name, value]) => (name !== "note" && name !== "thread") || typeof value !== "string")) throw new CliError(usage);
+      const thread = flag(parsed, "thread")?.trim() ?? "";
+      const target = parsed.positional.join(" ").trim();
+      if (thread ? parsed.positional.length > 0 : parsed.positional.length !== 1 || !target) throw new CliError(usage);
+      return call("transfer", { ...(thread ? { thread } : { target }), note: flag(parsed, "note") ?? null });
+    }
+    case "directory": {
+      if (rest.length > 1 || rest.some((word) => word.startsWith("-"))) throw new CliError("usage: crew directory [<Server>]");
+      return call("directory", { server: rest[0] ?? null });
     }
     case "agent": {
       const usage = 'usage: crew agent create --name <id> --project <path> [--title "<display name>"] [--thread <T3 thread id or link>] [--description "<one line>"] [--model opus|fable] [--brief]';

@@ -61,7 +61,9 @@ extension Message {
             reason: body["reason"]?.stringValue,
             startedAt: body["startedAt"]?.stringValue ?? createdAt,
             endedAt: body["endedAt"]?.stringValue,
-            transcript: transcript
+            transcript: transcript,
+            from: CallPeer(body["from"]).map { CallOrigin($0, note: body["from"]?["note"]?.stringValue) },
+            to: CallPeer(body["to"])
         )
     }
 
@@ -71,6 +73,17 @@ extension Message {
     }
 
     public var createdDate: Date? { CrewDate.parse(createdAt) }
+}
+
+extension CallPeer {
+    init?(_ value: JSONValue?) {
+        guard let value, let agentId = value["agentId"]?.stringValue else { return nil }
+        var environment: CallEnvironment?
+        if let name = value["environment"]?["name"]?.stringValue, let url = value["environment"]?["url"]?.stringValue {
+            environment = CallEnvironment(name: name, url: url)
+        }
+        self.init(agentId: agentId, name: value["name"]?.stringValue ?? "", callId: value["callId"]?.stringValue, environment: environment, ticket: value["ticket"]?.stringValue)
+    }
 }
 
 public enum CrewDate {
