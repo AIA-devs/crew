@@ -14,11 +14,11 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (61) - 2026-12-18
+## 0.1.0 (60) - 2026-12-18
 
 ### Web and iPhone
 
-- "Waiting for you" is now "Tasks", and its first section is your own to-do list: add a task, tick it off or back, tap its title to rename it, swipe or × to delete; done tasks stay struck through below the open ones. Open tasks count on the Tasks row in grey. Also on the Mac, where the menu command is now Tasks (⌘0); TestFlight shows it as Mac build 0.1.0 (60).
+- "Waiting for you" is now "Tasks", and its first section is your own to-do list: add a task, tick it off or back, tap its title to rename it, swipe or × to delete; done tasks stay struck through below the open ones. Open tasks count on the Tasks row in grey. Also on the Mac, where the menu command is now Tasks (⌘0); TestFlight shows it as Mac build 0.1.0 (61).
 
 ### Server and agents
 
