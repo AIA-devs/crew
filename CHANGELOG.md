@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Sub-agents spend less on checks: the full local checks once before the merge, CI only when the change needs it, one background wait instead of polling, and a stop after the merge instead of watching CI.
+
 ## 0.1.0 (59) - 2026-12-16
 
 ### iPhone
