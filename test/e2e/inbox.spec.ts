@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { expectFrame, frames, open, shot, trackPage } from "./helpers.ts";
+import { expectFrame, frames, goOnline, ignoredFrames, open, shot, trackPage } from "./helpers.ts";
 
 trackPage(test);
 
@@ -8,7 +8,19 @@ function inboxRow(page: Page) {
 }
 
 function inbox(page: Page) {
-  return page.getByRole("region", { name: "Waiting for you" });
+  return page.getByRole("region", { name: "Tasks" });
+}
+
+function todos(page: Page) {
+  return inbox(page).getByRole("region", { name: "To-do" });
+}
+
+function todoTitles(page: Page) {
+  return todos(page).locator(".todo-item:not(.is-leaving) .todo-title");
+}
+
+async function todo(request: APIRequestContext, title: string, done = false): Promise<{ id: string }> {
+  return (await request.post("/__mock/todo", { data: { title, done } })).json();
 }
 
 async function agenda(request: APIRequestContext, agentId: string, text: string): Promise<{ id: string }> {
@@ -32,10 +44,10 @@ async function ids(page: Page, section: string): Promise<string[]> {
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("the Waiting for you row sits above the agents with a summary and a counter in its tone, and opens the list in the chat column", async ({ page, request }) => {
+  test("the Tasks row sits above the agents with a summary and a counter in its tone, and opens the list in the chat column", async ({ page, request }) => {
     await open(page, "#/rvn");
     const row = inboxRow(page);
-    await expect(row.locator(".contact-name")).toHaveText("Waiting for you");
+    await expect(row.locator(".contact-name")).toHaveText("Tasks");
     await expect(row.locator(".contact-preview")).toHaveText("2 questions");
     await expect(row.locator(".badge")).toHaveText("2");
     await expect(row.locator(".badge")).toHaveClass(/badge-wait/);
@@ -52,10 +64,10 @@ test.describe("desktop", () => {
     await expect(page).toHaveURL(/#\/inbox$/);
     await expect(row).toHaveAttribute("aria-current", "page");
     await expect(page.locator('.contact[aria-current="page"]')).toHaveCount(0);
-    await expect(inbox(page).getByRole("heading", { level: 1 })).toHaveText("Waiting for you");
+    await expect(inbox(page).getByRole("heading", { level: 1 })).toHaveText("Tasks");
     await expect(inbox(page).locator(".chat-sub")).toHaveText("2 questions · 1 to discuss");
     await expect(page.getByRole("complementary", { name: "Sub-agents panel" })).toHaveCount(0);
-    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["Needs an answer2", "To discuss1"]);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do", "Needs an answer2", "To discuss1"]);
     const questions = await ids(page, "answer");
     expect(questions).toHaveLength(2);
     await expect(inbox(page).locator(`[data-inbox="${questions[0]}"] .qcard`)).toHaveClass(/is-urgent/);
@@ -69,7 +81,8 @@ test.describe("desktop", () => {
     await page.evaluate(() => localStorage.setItem("crew.ui", JSON.stringify({ left: "rail" })));
     await page.reload();
     await expect(page.locator(".app")).toHaveAttribute("data-left", "rail");
-    await expect(inboxRow(page)).toHaveAttribute("aria-label", "Waiting for you, 3 items wait for you");
+    await expect(inboxRow(page)).toHaveAttribute("aria-label", "Tasks, 3 items wait for you");
+    await expect(inboxRow(page)).toHaveAttribute("title", "Tasks");
     await expect(inboxRow(page).locator(".badge")).toHaveText("3");
     await expect(inbox(page)).toBeVisible();
   });
@@ -89,7 +102,8 @@ test.describe("desktop", () => {
     await other.getByRole("textbox", { name: "Reply in your own words" }).press("Enter");
     await expectFrame(request, { t: "answer", agentId: "rvn", questionId: "q2", value: "Давай завтра утром" });
     await expect(inbox(page).locator(".inbox-item")).toHaveCount(0);
-    await expect(inbox(page).locator(".inbox-empty")).toContainText("Nothing waits for you");
+    await expect(inbox(page).locator(".chat-sub")).toHaveText("Nothing waits for you");
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do"]);
 
     await agenda(request, "rvn", "Who reconciles the export");
     await inbox(page).locator(".inbox-agent").first().click();
@@ -177,11 +191,13 @@ test.describe("desktop", () => {
     await expect(entry).toHaveCount(0);
   });
 
-  test("with only things to discuss the counter is quiet, and with nothing the list shows its empty state", async ({ page, request }) => {
+  test("with only things to discuss the counter is quiet, and with nothing the list keeps only its To-do section with the add row", async ({ page, request }) => {
     await open(page, "#/inbox");
     await request.post("/__mock/inbox-clear");
-    await expect(inbox(page).locator(".inbox-empty")).toContainText("Nothing waits for you");
-    await expect(inbox(page).locator(".inbox-empty-check")).toBeVisible();
+    await expect(inbox(page).locator(".inbox-item")).toHaveCount(0);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do"]);
+    await expect(todos(page).getByRole("textbox", { name: "New task" })).toBeVisible();
+    await expect(inbox(page).locator(".chat-intro")).toHaveCount(0);
     await expect(inbox(page).locator(".chat-sub")).toHaveText("Nothing waits for you");
     await expect(inboxRow(page).locator(".contact-preview")).toHaveText("Nothing waits for you");
     await expect(inboxRow(page).locator(".badge")).toHaveCount(0);
@@ -190,8 +206,209 @@ test.describe("desktop", () => {
     await agenda(request, "heartbit", "Show the onboarding demo");
     await expect(inboxRow(page).locator(".badge")).toHaveText("1");
     await expect(inboxRow(page).locator(".badge")).toHaveClass(/badge-quiet/);
-    await expect(inbox(page).locator(".inbox-empty")).toHaveCount(0);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do", "To discuss1"]);
     await expect(inbox(page).locator('[data-section="agenda"] .inbox-item')).toContainText("Show the onboarding demo");
+  });
+});
+
+test.describe("to-do on the desktop", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the To-do section comes first; Enter adds a task at the bottom of the open ones, clears the field and keeps focus", async ({ page, request }) => {
+    await todo(request, "Renew the domain");
+    await todo(request, "Send the November invoice", true);
+    await open(page, "#/inbox");
+    await expect(inbox(page).locator(".inbox-section").first()).toHaveAttribute("data-section", "todo");
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do1", "Needs an answer2"]);
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Send the November invoice"]);
+
+    const field = todos(page).getByRole("textbox", { name: "New task" });
+    await expect(field).toHaveAttribute("placeholder", "New task");
+    await expect(field).toHaveAttribute("maxlength", "200");
+    await field.click();
+    await field.fill("  Call   the bank ");
+    await field.press("Enter");
+    await expectFrame(request, { t: "todo.add", title: "Call the bank" });
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Call the bank", "Send the November invoice"]);
+
+    await page.keyboard.type("Pay the rent");
+    await page.keyboard.press("Enter");
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Call the bank", "Pay the rent", "Send the November invoice"]);
+    await expect(field).toBeFocused();
+    await expect(todos(page).locator(".inbox-section-head")).toHaveText("To-do3");
+    await expect(inbox(page).locator(".chat-sub")).toHaveText("2 questions · 3 to do");
+
+    await field.fill("   ");
+    await field.press("Enter");
+    await page.waitForTimeout(300);
+    expect((await frames(request)).filter((f) => f.t === "todo.add")).toHaveLength(2);
+  });
+
+  test("the check marks a task done, struck through below the open ones, and a second click brings it back", async ({ page, request }) => {
+    const first = await todo(request, "Renew the domain");
+    await todo(request, "Call the bank");
+    await todo(request, "Pay the rent");
+    await open(page, "#/inbox");
+    const item = todos(page).locator(`[data-todo="${first.id}"]`);
+    await expect(item.locator(".todo-title")).toHaveCSS("text-decoration-line", "none");
+
+    await todos(page).getByRole("button", { name: "Mark done: Renew the domain" }).click();
+    await expectFrame(request, { t: "todo.set", id: first.id, done: true });
+    await expect(item).toHaveClass(/is-done/);
+    await expect(item.locator(".todo-title")).toHaveCSS("text-decoration-line", "line-through");
+    await expect(todoTitles(page)).toHaveText(["Call the bank", "Pay the rent", "Renew the domain"]);
+    await expect(todos(page).locator(".inbox-section-head")).toHaveText("To-do2");
+    await expect(inboxRow(page).locator(".contact-preview")).toHaveText("2 questions · 2 to do");
+
+    await todos(page).getByRole("button", { name: "Mark not done: Renew the domain" }).click();
+    await expectFrame(request, { t: "todo.set", id: first.id, done: false });
+    await expect(item).not.toHaveClass(/is-done/);
+    await expect(item.locator(".todo-title")).toHaveCSS("text-decoration-line", "none");
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Call the bank", "Pay the rent"]);
+    await expect(todos(page).locator(".inbox-section-head")).toHaveText("To-do3");
+  });
+
+  test("a click on the title edits it in place: Enter saves, Escape cancels, an empty title keeps the old one, leaving the field saves", async ({ page, request }) => {
+    const item = await todo(request, "Renew the domain");
+    await open(page, "#/inbox");
+    const title = todos(page).locator(`[data-todo="${item.id}"] .todo-title`);
+    const edit = todos(page).getByRole("textbox", { name: "Edit task" });
+
+    await todos(page).getByRole("button", { name: "Edit task: Renew the domain" }).click();
+    await expect(edit).toBeFocused();
+    await expect(edit).toHaveValue("Renew the domain");
+    await expect(edit).toHaveAttribute("maxlength", "200");
+    await edit.fill("Renew the domain until Friday");
+    await edit.press("Enter");
+    await expectFrame(request, { t: "todo.set", id: item.id, title: "Renew the domain until Friday" });
+    await expect(edit).toHaveCount(0);
+    await expect(title).toHaveText("Renew the domain until Friday");
+    await expect(todos(page).getByRole("button", { name: "Edit task: Renew the domain until Friday" })).toBeFocused();
+
+    await title.click();
+    await edit.fill("Something else");
+    await edit.press("Escape");
+    await expect(edit).toHaveCount(0);
+    await expect(title).toHaveText("Renew the domain until Friday");
+
+    await title.click();
+    await edit.fill("   ");
+    await edit.press("Enter");
+    await expect(edit).toHaveCount(0);
+    await expect(title).toHaveText("Renew the domain until Friday");
+
+    await title.click();
+    await edit.fill("Renew it today");
+    await inbox(page).getByRole("heading", { level: 1 }).click();
+    await expectFrame(request, { t: "todo.set", id: item.id, title: "Renew it today" });
+    await expect(title).toHaveText("Renew it today");
+    expect((await frames(request)).filter((f) => f.t === "todo.set")).toHaveLength(2);
+  });
+
+  test("the delete button shows on hover or focus and removes the task", async ({ page, request }) => {
+    const first = await todo(request, "Renew the domain");
+    await todo(request, "Call the bank");
+    await open(page, "#/inbox");
+    const row = todos(page).locator(`[data-todo="${first.id}"]`);
+    const remove = row.getByRole("button", { name: "Delete task: Renew the domain" });
+    await expect(remove).toHaveCSS("opacity", "0");
+    await row.hover();
+    await expect(remove).toHaveCSS("opacity", "1");
+    await page.mouse.move(0, 0);
+    await expect(remove).toHaveCSS("opacity", "0");
+    await remove.focus();
+    await expect(remove).toHaveCSS("opacity", "1");
+
+    await remove.click();
+    await expectFrame(request, { t: "todo.remove", id: first.id });
+    await expect(row).toHaveCount(0);
+    await expect(todoTitles(page)).toHaveText(["Call the bank"]);
+    await expect(todos(page).locator(".inbox-section-head")).toHaveText("To-do1");
+  });
+
+  test("the Tasks row counts open to-dos and ends its summary with N to do; to-dos alone keep the counter quiet", async ({ page, request }) => {
+    await open(page, "#/rvn");
+    const row = inboxRow(page);
+    await todo(request, "Renew the domain");
+    await todo(request, "Call the bank");
+    await todo(request, "Send the November invoice", true);
+    await expect(row.locator(".contact-preview")).toHaveText("2 questions · 2 to do");
+    await expect(row.locator(".badge")).toHaveText("4");
+    await expect(row.locator(".badge")).toHaveClass(/badge-wait/);
+
+    await request.post("/__mock/inbox-clear");
+    await expect(row.locator(".contact-preview")).toHaveText("2 to do");
+    await expect(row.locator(".badge")).toHaveText("2");
+    await expect(row.locator(".badge")).toHaveClass(/badge-quiet/);
+    await expect(row).toHaveAttribute("data-tone", "quiet");
+
+    await agenda(request, "heartbit", "Show the onboarding demo");
+    await expect(row.locator(".contact-preview")).toHaveText("1 to discuss · 2 to do");
+    await expect(row.locator(".badge")).toHaveText("3");
+    await expect(row.locator(".badge")).toHaveClass(/badge-quiet/);
+
+    await row.click();
+    await expect(inbox(page).locator(".chat-sub")).toHaveText("1 to discuss · 2 to do");
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do2", "To discuss1"]);
+  });
+
+  test("a toggle, an edit or a delete the server does not confirm comes back after 6 s with a toast", async ({ page, request }) => {
+    await page.clock.install();
+    const item = await todo(request, "Renew the domain");
+    await todo(request, "Call the bank");
+    await open(page, "#/inbox");
+    const row = todos(page).locator(`[data-todo="${item.id}"]`);
+
+    await request.post("/__mock/config", { data: { dropNext: 1 } });
+    await row.getByRole("button", { name: "Mark done: Renew the domain" }).click();
+    await expect(row).toHaveClass(/is-done/);
+    await page.waitForTimeout(300);
+    expect((await ignoredFrames(request)).some((f) => f.t === "todo.set" && f.id === item.id && f.done === true)).toBe(true);
+    await expect(row).toHaveClass(/is-done/);
+    await page.clock.fastForward(6500);
+    await expect(page.locator(".toast")).toHaveText("Couldn’t update the task", { timeout: 10_000 });
+    await expect(row).not.toHaveClass(/is-done/);
+    await page.clock.fastForward(5000);
+    await expect(page.locator(".toast")).toHaveCount(0);
+
+    await request.post("/__mock/config", { data: { dropNext: 1 } });
+    await row.locator(".todo-title").click();
+    const edit = todos(page).getByRole("textbox", { name: "Edit task" });
+    await edit.fill("Renew it today");
+    await edit.press("Enter");
+    await expect(row.locator(".todo-title")).toHaveText("Renew it today");
+    await page.waitForTimeout(300);
+    await page.clock.fastForward(6500);
+    await expect(page.locator(".toast")).toHaveText("Couldn’t update the task", { timeout: 10_000 });
+    await expect(row.locator(".todo-title")).toHaveText("Renew the domain");
+    await page.clock.fastForward(5000);
+
+    await request.post("/__mock/config", { data: { dropNext: 1 } });
+    await row.hover();
+    await row.getByRole("button", { name: "Delete task: Renew the domain" }).click();
+    await expect(row).toHaveCount(0);
+    await page.waitForTimeout(300);
+    await page.clock.fastForward(6500);
+    await expect(page.locator(".toast")).toHaveText("Couldn’t update the task", { timeout: 10_000 });
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Call the bank"]);
+    expect((await frames(request)).filter((f) => f.t.startsWith("todo."))).toHaveLength(0);
+  });
+
+  test("the add field is disabled while offline, keeps the typed text, and adds it once connected again", async ({ page, request }) => {
+    await open(page, "#/inbox");
+    const field = todos(page).getByRole("textbox", { name: "New task" });
+    await field.fill("Renew the domain");
+    await request.post("/__mock/offline", { data: { on: true } });
+    await expect(field).toBeDisabled();
+    await expect(field).toHaveValue("Renew the domain");
+    await request.post("/__mock/offline", { data: { on: false } });
+    await goOnline(page);
+    await expect(field).toBeEnabled({ timeout: 15_000 });
+    await field.press("Enter");
+    await expectFrame(request, { t: "todo.add", title: "Renew the domain" });
+    await expect(todoTitles(page)).toHaveText(["Renew the domain"]);
   });
 });
 
@@ -201,7 +418,7 @@ test.describe("pull requests on the desktop", () => {
   test("open pull requests get their own section with chips, a GitHub link in a new tab, and Open chat only when an agent has the repository", async ({ page, request }) => {
     await open(page, "#/inbox");
     await seedPrs(request);
-    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["Needs an answer2", "Pull requests3"]);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do", "Needs an answer2", "Pull requests3"]);
     expect(await ids(page, "prs")).toEqual(["pr:acme/reports-api#42", "pr:acme/infra#7", "pr:acme/heartbit-ios#118"]);
     await expect(inbox(page).locator(".chat-sub")).toHaveText("2 questions · 3 pull requests");
     await expect(inboxRow(page).locator(".contact-preview")).toHaveText("2 questions · 3 pull requests");
@@ -249,7 +466,7 @@ test.describe("pull requests on the desktop", () => {
   test("with only pull requests and things to discuss left the counter is quiet; a new pull request comes in with the next frame", async ({ page, request }) => {
     await open(page, "#/inbox");
     await request.post("/__mock/inbox-clear");
-    await expect(inbox(page).locator(".inbox-empty")).toBeVisible();
+    await expect(inbox(page).locator(".inbox-item")).toHaveCount(0);
     await seedPrs(request, { add: { repo: "acme/infra", number: 9, title: "Pin the Playwright version", review: null, checks: null } });
     const pr = prItem(page, "pr:acme/infra#9");
     await expect(pr).toBeVisible();
@@ -257,7 +474,7 @@ test.describe("pull requests on the desktop", () => {
     await expect(inboxRow(page).locator(".contact-preview")).toHaveText("1 pull request");
     await agenda(request, "heartbit", "Show the onboarding demo");
     await expect(inboxRow(page).locator(".contact-preview")).toHaveText("1 pull request · 1 to discuss");
-    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["Pull requests1", "To discuss1"]);
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do", "Pull requests1", "To discuss1"]);
     await expect(inboxRow(page).locator(".badge")).toHaveText("2");
     await expect(inboxRow(page).locator(".badge")).toHaveClass(/badge-quiet/);
     await seedPrs(request, { clear: true });
@@ -281,13 +498,13 @@ test.describe("pull requests on the desktop", () => {
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
-  test("the waiting row opens the list instead of a chat, and stays at the top of the list when nothing waits", async ({ page, request }) => {
+  test("the Tasks row opens the list instead of a chat, and stays at the top of the list when nothing waits", async ({ page, request }) => {
     await open(page);
     const waiting = page.locator(".waiting-row");
-    await expect(waiting).toHaveText("2 open questions");
+    await expect(waiting).toHaveText("Tasks · 2 open questions");
     await waiting.tap();
     await expect(page).toHaveURL(/#\/inbox$/);
-    await expect(inbox(page).getByRole("heading", { level: 1 })).toHaveText("Waiting for you");
+    await expect(inbox(page).getByRole("heading", { level: 1 })).toHaveText("Tasks");
     await expect(inbox(page).locator(".inbox-item")).toHaveCount(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await shot(page, "inbox-phone");
@@ -296,12 +513,48 @@ test.describe("phone", () => {
     await expect(inbox(page)).toHaveCount(0);
 
     await request.post("/__mock/inbox-clear");
-    await expect(waiting).toHaveText("Nothing waits for you");
+    await expect(waiting).toHaveText("Tasks · Nothing waits for you");
     await expect(waiting).toHaveClass(/is-quiet/);
     await agenda(request, "rvn", "Who reconciles the export");
-    await expect(waiting).toHaveText("1 to discuss");
+    await expect(waiting).toHaveText("Tasks · 1 to discuss");
     await expect(waiting).toHaveClass(/is-quiet/);
     await waiting.tap();
     await expect(inbox(page).locator('[data-section="agenda"] .inbox-item')).toContainText("Who reconciles the export");
+  });
+
+  test("at phone width the To-do section comes first with its add row, and every task shows its delete button", async ({ page, request }) => {
+    const first = await todo(request, "Renew the domain");
+    await todo(request, "Send the November invoice", true);
+    await open(page);
+    const waiting = page.locator(".waiting-row");
+    await expect(waiting).toHaveText("Tasks · 3 waiting for you");
+    await expect(waiting).not.toHaveClass(/is-quiet/);
+    await waiting.tap();
+    await expect(inbox(page).locator(".inbox-section").first()).toHaveAttribute("data-section", "todo");
+    await expect(inbox(page).locator(".inbox-section-head")).toHaveText(["To-do1", "Needs an answer2"]);
+    await expect(inbox(page).locator(".chat-sub")).toHaveText("2 questions · 1 to do");
+    await expect(todos(page).getByRole("button", { name: "Delete task: Renew the domain" })).toHaveCSS("opacity", "1");
+    await expect(todos(page).getByRole("button", { name: "Delete task: Send the November invoice" })).toHaveCSS("opacity", "1");
+    const field = todos(page).getByRole("textbox", { name: "New task" });
+    await expect(field).toBeVisible();
+    expect(await field.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await shot(page, "inbox-phone-todo");
+
+    await field.tap();
+    await field.fill("Call the bank");
+    await field.press("Enter");
+    await expectFrame(request, { t: "todo.add", title: "Call the bank" });
+    await expect(todoTitles(page)).toHaveText(["Renew the domain", "Call the bank", "Send the November invoice"]);
+    await todos(page).getByRole("button", { name: "Mark done: Renew the domain" }).tap();
+    await expectFrame(request, { t: "todo.set", id: first.id, done: true });
+    await todos(page).getByRole("button", { name: "Delete task: Renew the domain" }).tap();
+    await expectFrame(request, { t: "todo.remove", id: first.id });
+    await expect(todoTitles(page)).toHaveText(["Call the bank", "Send the November invoice"]);
+
+    await inbox(page).getByRole("button", { name: "Back to agents" }).tap();
+    await request.post("/__mock/inbox-clear");
+    await expect(waiting).toHaveText("Tasks · 1 to do");
+    await expect(waiting).toHaveClass(/is-quiet/);
   });
 });

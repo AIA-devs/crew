@@ -7,10 +7,12 @@ struct InboxView: View {
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var removals: AgendaRemovals = AgendaRemovals()
+    @State private var todoEdits: TodoEdits = TodoEdits()
+    @State private var toast: String? = nil
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            content(model.state.inboxPage(now: context.date, calendar: Calendar.current))
+            content(model.state.inboxPage(now: context.date, calendar: Calendar.current, todoEdits: todoEdits))
         }
         .background(Palette.canvas.ignoresSafeArea())
         .navigationTitle(InboxText.title)
@@ -22,6 +24,9 @@ struct InboxView: View {
         .onChange(of: model.state.inbox) { _, items in
             removals.confirm(items.compactMap(\.agenda))
         }
+        .onChange(of: model.state.todos) { _, items in
+            todoEdits.confirm(items)
+        }
         .task(id: removals.deadline) {
             guard let deadline = removals.deadline else { return }
             let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
@@ -32,12 +37,34 @@ struct InboxView: View {
             }
             removals.expire(now: max(Date(), deadline))
         }
+        .task(id: todoEdits.deadline) {
+            guard let deadline = todoEdits.deadline else { return }
+            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
+            do {
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            } catch {
+                return
+            }
+            let late: [String] = todoEdits.expire(now: max(Date(), deadline), current: model.state.todos)
+            if !late.isEmpty {
+                CrewHaptics.warning()
+                show(toast: TodoText.failed)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                ToastLabel(text: toast)
+                    .padding(.bottom, 24)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func content(_ page: InboxPage) -> some View {
-        let ids: [String] = page.sections.flatMap(\.entries).map(\.id)
+        let ids: [String] = page.todo.rows.map(\.id) + page.sections.flatMap(\.entries).map(\.id)
         return List {
-            if !page.isEmpty {
+            if !page.isEmpty || model.state.ready {
                 Text(page.summary)
                     .font(.crew(.subheadline))
                     .foregroundStyle(Palette.text2)
@@ -46,6 +73,13 @@ struct InboxView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
+            TodoListSection(section: page.todo, toggle: { (row: TodoRow) in
+                toggleTodo(row)
+            }, rename: { (row: TodoRow, text: String) in
+                renameTodo(row, text)
+            }, delete: { (row: TodoRow) in
+                deleteTodo(row)
+            })
             ForEach(page.sections) { (section: InboxSection) in
                 Section {
                     ForEach(section.entries) { (entry: InboxEntry) in
@@ -63,11 +97,6 @@ struct InboxView: View {
         .animation(.snappy, value: ids)
         .refreshable {
             await refresh()
-        }
-        .overlay {
-            if page.isEmpty && model.state.ready {
-                ContentUnavailableView(InboxText.empty, systemImage: "checkmark.circle")
-            }
         }
     }
 
@@ -238,6 +267,227 @@ struct InboxView: View {
         guard let item = entry.agenda, removals.begin(item.id, at: Date()) else { return }
         CrewHaptics.light()
         model.removeAgendaItem(agentId: entry.agentId, itemId: item.id)
+    }
+
+    private func toggleTodo(_ row: TodoRow) {
+        let done: Bool = !row.done
+        todoEdits.setDone(row.id, done, at: Date())
+        CrewHaptics.light()
+        model.setTodo(id: row.id, done: done)
+    }
+
+    private func renameTodo(_ row: TodoRow, _ text: String) {
+        let title: String = TodoText.clean(text)
+        guard TodoText.fits(title), title != row.title else { return }
+        todoEdits.setTitle(row.id, title, at: Date())
+        model.setTodo(id: row.id, title: title)
+    }
+
+    private func deleteTodo(_ row: TodoRow) {
+        guard todoEdits.remove(row.id, at: Date()) else { return }
+        CrewHaptics.light()
+        model.removeTodo(id: row.id)
+    }
+
+    private func show(toast text: String) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            toast = text
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if toast == text {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    toast = nil
+                }
+            }
+        }
+    }
+}
+
+enum TodoFocus: Hashable {
+    case add
+    case edit(String)
+}
+
+struct TodoListSection: View {
+    let section: TodoSection
+    let toggle: (TodoRow) -> Void
+    let rename: (TodoRow, String) -> Void
+    let delete: (TodoRow) -> Void
+    @Environment(CrewModel.self) private var model
+    @State private var draft: String = ""
+    @State private var editing: String? = nil
+    @State private var editText: String = ""
+    @FocusState private var focus: TodoFocus?
+
+    private var online: Bool {
+        model.state.connection == .open
+    }
+
+    var body: some View {
+        Section {
+            ForEach(section.rows) { (row: TodoRow) in
+                todoRow(row)
+            }
+            addRow
+        } header: {
+            CrewSectionHeader(title: section.title, detail: section.detail)
+        }
+        .listRowBackground(Palette.cell)
+    }
+
+    private func todoRow(_ row: TodoRow) -> some View {
+        let checkLabel: String = row.done ? "Mark as not done: \(row.title)" : "Mark as done: \(row.title)"
+        let state: String = row.done ? "Done" : ""
+        return HStack(alignment: .center, spacing: 12) {
+            Button {
+                toggle(row)
+            } label: {
+                Image(systemName: row.done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(row.done ? Palette.accent : Palette.text3)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(checkLabel)
+            if editing == row.id {
+                editField(row)
+            } else {
+                Button {
+                    startEditing(row)
+                } label: {
+                    Text(verbatim: row.title)
+                        .font(.crew(.body))
+                        .strikethrough(row.done)
+                        .foregroundStyle(row.done ? Palette.text2 : Palette.text)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(DimOnPress())
+                .accessibilityValue(state)
+                .accessibilityHint("Edits the task")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                remove(row)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .contextMenu {
+            if editing != row.id {
+                Button(role: .destructive) {
+                    remove(row)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    private func editField(_ row: TodoRow) -> some View {
+        TextField(row.title, text: $editText)
+            .textFieldStyle(.plain)
+            .font(.crew(.body))
+            .foregroundStyle(Palette.text)
+            .submitLabel(.done)
+            .focused($focus, equals: .edit(row.id))
+            .onSubmit {
+                commit(row.id)
+            }
+            .onKeyPress(.escape) {
+                cancelEditing()
+                return .handled
+            }
+            .onChange(of: editText) { _, value in
+                let limited: String = TodoText.limited(value)
+                if limited != value {
+                    editText = limited
+                }
+            }
+            .onChange(of: focus) { old, new in
+                guard old == .edit(row.id), new != old else { return }
+                commit(row.id)
+            }
+            .onAppear {
+                focus = .edit(row.id)
+            }
+    }
+
+    private var addRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "plus")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(online ? Palette.accentText : Palette.text3)
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            TextField(TodoText.placeholder, text: $draft, prompt: Text(TodoText.placeholder).foregroundStyle(Palette.text3))
+                .textFieldStyle(.plain)
+                .font(.crew(.body))
+                .foregroundStyle(Palette.text)
+                .submitLabel(.done)
+                .focused($focus, equals: .add)
+                .onSubmit {
+                    submit()
+                }
+                .onChange(of: draft) { _, value in
+                    let limited: String = TodoText.limited(value)
+                    if limited != value {
+                        draft = limited
+                    }
+                }
+                .disabled(!online)
+        }
+    }
+
+    private func submit() {
+        let text: String = draft
+        guard online, TodoText.fits(text) else { return }
+        draft = ""
+        focus = .add
+        Task { @MainActor in
+            let added: Bool = await model.addTodo(text)
+            if !added && draft.isEmpty {
+                draft = text
+            }
+            if focus == nil {
+                focus = .add
+            }
+        }
+    }
+
+    private func startEditing(_ row: TodoRow) {
+        if let current = editing, current != row.id {
+            commit(current)
+        }
+        editText = row.title
+        editing = row.id
+        focus = .edit(row.id)
+    }
+
+    private func commit(_ id: String) {
+        guard editing == id else { return }
+        editing = nil
+        let text: String = editText
+        if let row = section.rows.first(where: { $0.id == id }) {
+            rename(row, text)
+        }
+    }
+
+    private func cancelEditing() {
+        editing = nil
+        focus = nil
+    }
+
+    private func remove(_ row: TodoRow) {
+        if editing == row.id {
+            editing = nil
+        }
+        delete(row)
     }
 }
 
@@ -445,7 +695,7 @@ struct InboxPromptNotice: View {
     }
 }
 
-struct WaitingForYouRow: View {
+struct TasksRow: View {
     let page: InboxPage
 
     static func badge(_ tone: InboxTone) -> BadgeKind {
@@ -475,7 +725,7 @@ struct WaitingForYouRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if page.count > 0 {
-                BadgeView(count: page.count, kind: WaitingForYouRow.badge(page.tone))
+                BadgeView(count: page.count, kind: TasksRow.badge(page.tone))
                     .animation(.snappy, value: page.count)
             }
         }

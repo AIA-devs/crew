@@ -5,10 +5,10 @@ import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { clock, duration, listTime } from "../time.ts";
-import type { AgentView, InboxItem, Message, SleepState, UsageMeter } from "../types.ts";
+import type { AgentView, InboxItem, Message, SleepState, TodoItem, UsageMeter } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
-import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
+import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, openTodos, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { EnvSwitcher } from "./EnvSwitcher.tsx";
@@ -595,10 +595,11 @@ function inboxCountLabel(n: number): string {
   return n === 1 ? "1 item waits for you" : `${n} items wait for you`;
 }
 
-function InboxRow({ items, selected, rail, onOpen }: { items: InboxItem[]; selected: boolean; rail: boolean; onOpen: () => void }) {
+function InboxRow({ items, todos, selected, rail, onOpen }: { items: InboxItem[]; todos: number; selected: boolean; rail: boolean; onOpen: () => void }) {
   const tone = inboxTone(items);
-  const summary = inboxSummary(items);
-  const label = items.length > 0 ? inboxCountLabel(items.length) : "Nothing waits for you";
+  const summary = inboxSummary(items, todos);
+  const total = items.length + todos;
+  const label = total > 0 ? inboxCountLabel(total) : "Nothing waits for you";
   return (
     <div className="inbox-slot">
       <button
@@ -606,8 +607,8 @@ function InboxRow({ items, selected, rail, onOpen }: { items: InboxItem[]; selec
         className={cls("inbox-row", selected && "is-selected")}
         onClick={onOpen}
         aria-current={selected ? "page" : undefined}
-        aria-label={rail ? `Waiting for you, ${label}` : undefined}
-        title={rail ? "Waiting for you" : undefined}
+        aria-label={rail ? `Tasks, ${label}` : undefined}
+        title={rail ? "Tasks" : undefined}
         data-tone={tone}
       >
         <span className="contact-avatar">
@@ -615,7 +616,7 @@ function InboxRow({ items, selected, rail, onOpen }: { items: InboxItem[]; selec
         </span>
         <span className="contact-main">
           <span className="contact-top">
-            <span className="contact-name">Waiting for you</span>
+            <span className="contact-name">Tasks</span>
           </span>
           <span className="contact-bottom">
             <span className="contact-preview">
@@ -624,18 +625,20 @@ function InboxRow({ items, selected, rail, onOpen }: { items: InboxItem[]; selec
           </span>
         </span>
         <span className="counter-slot">
-          <Counter value={items.length} tone={tone} label={label} />
+          <Counter value={total} tone={tone} label={label} />
         </span>
       </button>
     </div>
   );
 }
 
-function phoneWaitingText(items: InboxItem[]): string {
-  const n = items.length;
-  if (items.every((i) => i.kind === "question")) return count(n, "open question");
-  if (items.every((i) => i.kind === "agenda")) return `${n} to discuss`;
-  if (items.every((i) => i.kind === "pr")) return count(n, "pull request");
+function phoneWaitingText(items: InboxItem[], todos: number): string {
+  const n = items.length + todos;
+  if (n === 0) return "Nothing waits for you";
+  if (items.length === 0) return `${n} to do`;
+  if (todos === 0 && items.every((i) => i.kind === "question")) return count(n, "open question");
+  if (todos === 0 && items.every((i) => i.kind === "agenda")) return `${n} to discuss`;
+  if (todos === 0 && items.every((i) => i.kind === "pr")) return count(n, "pull request");
   return `${n} waiting for you`;
 }
 
@@ -651,6 +654,7 @@ export function Sidebar({
   sleep,
   mode,
   inbox,
+  todos,
   inboxSelected,
   usage,
   canCreate,
@@ -669,6 +673,7 @@ export function Sidebar({
   sleep: SleepState;
   mode: LeftPanel | "phone";
   inbox: InboxItem[] | null;
+  todos: TodoItem[] | null;
   inboxSelected: boolean;
   usage: UsageMeter[];
   canCreate: boolean;
@@ -680,6 +685,7 @@ export function Sidebar({
   const rail = mode === "rail";
   const waiting = agents.reduce((n, a) => n + attentionOf(a), 0);
   const firstWaiting = agents.find((a) => attentionOf(a) > 0);
+  const todoCount = openTodos(todos);
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const nav = useRef<HTMLElement>(null);
   useFlip(nav, agents.map((a) => a.id).join(" "), phone ? "phone" : "desktop");
@@ -736,9 +742,9 @@ export function Sidebar({
         <EnvSwitcher kind="phone" />
         {inbox
           ? (
-              <button type="button" className={cls("waiting-row", (inbox.length === 0 || inboxTone(inbox) === "quiet") && "is-quiet")} onClick={onInbox}>
+              <button type="button" className={cls("waiting-row", inboxTone(inbox) === "quiet" && "is-quiet")} onClick={onInbox}>
                 <span className="waiting-dot" aria-hidden="true" />
-                <span className="waiting-text">{inbox.length > 0 ? phoneWaitingText(inbox) : "Nothing waits for you"}</span>
+                <span className="waiting-text">Tasks · {phoneWaitingText(inbox, todoCount)}</span>
                 <ChevronRightIcon size={18} strokeWidth={2.2} />
               </button>
             )
@@ -766,7 +772,7 @@ export function Sidebar({
           {canCreate && !rail && <NewAgentButton kind="head" />}
         </header>
         {!rail && <EnvSwitcher kind="side" />}
-        {inbox && <InboxRow items={inbox} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
+        {inbox && <InboxRow items={inbox} todos={todoCount} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}
         <footer className="sidebar-foot">
           <UsageButton meters={usage} mode={rail ? "rail" : "open"} />

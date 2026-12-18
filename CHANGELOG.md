@@ -14,8 +14,13 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- "Waiting for you" is now "Tasks", and its first section is your own to-do list: add a task, tick it off or back, tap its title to rename it, swipe or × to delete; done tasks stay struck through below the open ones. Open tasks count on the Tasks row in grey. Also on the Mac, where the menu command is now Tasks (⌘0).
+
 ### Server and agents
 
+- Agents can add, tick off, rename and delete tasks on your to-do list when you ask them (`crew todo`).
 - Sub-agents spend less on checks: the full local checks once before the merge, CI only when the change needs it, one background wait instead of polling, and a stop after the merge instead of watching CI.
 
 ## 0.1.0 (59) - 2026-12-16

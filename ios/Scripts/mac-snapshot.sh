@@ -144,12 +144,12 @@ overview() {
   shot "01-list-$mode"
   [ "$mode" = light ] && run_tool tree "$(app_pid)" > "$out/ui-tree-list.txt"
   local pressed
-  pressed="$(run_tool press "$(app_pid)" "Waiting for you")"
-  note "waiting for you: $pressed"
+  pressed="$(run_tool press "$(app_pid)" "Tasks, ")"
+  note "tasks: $pressed"
   if [[ "$pressed" == pressed* || "$pressed" == clicked* ]]; then
     sleep 3
-    shot "02-waiting-for-you-$mode"
-    [ "$mode" = light ] && run_tool tree "$(app_pid)" > "$out/ui-tree-waiting-for-you.txt"
+    shot "02-tasks-$mode"
+    [ "$mode" = light ] && run_tool tree "$(app_pid)" > "$out/ui-tree-tasks.txt"
   fi
   quit_app
 }
@@ -1848,7 +1848,7 @@ other_answer() {
   start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$question_agent" chat 3
   shot "$tag-question-chat-$mode"
-  if other_answer_click chat "$mode" "$tag" && press "Waiting for you"; then
+  if other_answer_click chat "$mode" "$tag" && press "Tasks, "; then
     sleep 2
     other_answer_click waiting "$mode" "$tag"
   fi
@@ -1911,7 +1911,7 @@ attach() {
     hover_row "$(agent_name "$hovered")," "$tag-hover-row-$mode" || note "hover over a row skipped"
   fi
   hover_row "$(agent_name "$agent")," "$tag-hover-selected-$mode" || note "hover over the selected row skipped"
-  hover_row "Waiting for you" "$tag-hover-inbox-$mode" || true
+  hover_row "Tasks, " "$tag-hover-inbox-$mode" || true
   run_tool pointer move 5 5 > /dev/null
 
   open -R "$zip"

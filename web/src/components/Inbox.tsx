@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { client, type ConnState, type Outgoing } from "../client.ts";
 import { ageLabel, clock } from "../time.ts";
-import type { AgentView, CallBody, InboxItem, InboxKind, Message, PullRequest } from "../types.ts";
+import type { AgentView, CallBody, InboxItem, InboxKind, Message, PullRequest, TodoItem } from "../types.ts";
 import { cls, inboxSummary, safeUrl } from "../util.ts";
 import { useDonePending, useLeavingRows, type Row } from "./Agenda.tsx";
 import { Avatar } from "./Avatar.tsx";
@@ -10,6 +10,7 @@ import { NoticeBody } from "./MessageList.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { SecretCard } from "./SecretCard.tsx";
 import { ConnIndicator } from "./Sidebar.tsx";
+import { TodoSection, useTodoChanges } from "./Todos.tsx";
 import { messageTick } from "../ticks.ts";
 
 type SectionKey = "answer" | "calls" | "prs" | "agenda";
@@ -230,6 +231,7 @@ function ItemBody({
 
 export function InboxPane({
   items,
+  todos,
   agents,
   messages,
   outbox,
@@ -242,6 +244,7 @@ export function InboxPane({
   onCall
 }: {
   items: InboxItem[];
+  todos: TodoItem[];
   agents: AgentView[];
   messages: Record<string, Message[]>;
   outbox: Outgoing[];
@@ -256,7 +259,8 @@ export function InboxPane({
   const rows = useLeavingRows(items);
   const agendaIds = items.filter((i) => i.kind === "agenda").map((i) => i.id);
   const { pending, mark } = useDonePending(agendaIds);
-  const summary = inboxSummary(items);
+  const todo = useTodoChanges(todos);
+  const summary = inboxSummary(items, todo.shown.filter((t) => !t.done).length);
   const actions: Actions = { online: conn === "open", callBusy, onOpenChat, onCall };
   const byAgent = new Map(agents.map((a) => [a.id, a]));
 
@@ -304,7 +308,7 @@ export function InboxPane({
         <span>Crew</span>
       </button>
       <div className="phone-head-title">
-        <h1 className="chat-name">Waiting for you</h1>
+        <h1 className="chat-name">Tasks</h1>
         <p className="chat-sub">
           <span className="chat-sub-text">{summary}</span>
         </p>
@@ -315,7 +319,7 @@ export function InboxPane({
     <header className="chat-head inbox-head">
       <InboxGlyph size={32} />
       <div className="chat-title">
-        <h1 className="chat-name">Waiting for you</h1>
+        <h1 className="chat-name">Tasks</h1>
         <p className="chat-sub">
           <span className="chat-sub-text">{summary}</span>
         </p>
@@ -324,34 +328,26 @@ export function InboxPane({
   );
 
   return (
-    <section className={cls("chat inbox", narrow && "chat-phone")} aria-label="Waiting for you">
+    <section className={cls("chat inbox", narrow && "chat-phone")} aria-label="Tasks">
       {head}
       <div className="inbox-scroll">
-        {rows.length === 0 ? (
-          <div className="chat-intro inbox-empty">
-            <span className="inbox-empty-check" aria-hidden="true">
-              <CheckIcon size={30} strokeWidth={2.2} />
-            </span>
-            <p className="chat-intro-name">Nothing waits for you</p>
-          </div>
-        ) : (
-          <div className="inbox-inner">
-            {SECTIONS.map((section) => {
-              const list = rows.filter((r) => SECTION_OF[r.item.kind] === section.key);
-              if (list.length === 0) return null;
-              const shown = list.filter((r) => !r.leaving).length;
-              return (
-                <section key={section.key} className="inbox-section" aria-label={section.title} data-section={section.key}>
-                  <h2 className="inbox-section-head">
-                    <span>{section.title}</span>
-                    {shown > 0 && <span className="inbox-section-count">{shown}</span>}
-                  </h2>
-                  <ul className="inbox-list">{list.map(renderRow)}</ul>
-                </section>
-              );
-            })}
-          </div>
-        )}
+        <div className="inbox-inner">
+          <TodoSection todos={todo.shown} online={actions.online} onChange={todo.change} />
+          {SECTIONS.map((section) => {
+            const list = rows.filter((r) => SECTION_OF[r.item.kind] === section.key);
+            if (list.length === 0) return null;
+            const shown = list.filter((r) => !r.leaving).length;
+            return (
+              <section key={section.key} className="inbox-section" aria-label={section.title} data-section={section.key}>
+                <h2 className="inbox-section-head">
+                  <span>{section.title}</span>
+                  {shown > 0 && <span className="inbox-section-count">{shown}</span>}
+                </h2>
+                <ul className="inbox-list">{list.map(renderRow)}</ul>
+              </section>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

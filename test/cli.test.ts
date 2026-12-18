@@ -45,7 +45,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]", "crew app-log [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew todo add <title>|-", "crew todo done <id> [<id>…]", "crew todo undone <id> [<id>…]", "crew todo rename <id> <title>|-", "crew todo remove <id> [<id>…]", "crew todo list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]", "crew app-log [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -454,6 +454,44 @@ describe("crew CLI", () => {
     assert.deepEqual(app.store.events("sleep-on").map((e) => [e.agentId, (e.detail as { how: string }).how]), [["alpha", "agent"]]);
     assert.equal((await crew(["agenda", "done", id], { env })).stdout, `${id} done\n`);
     assert.equal((await crew(["agenda", "list"], { env })).stdout, "(empty)\n");
+  });
+
+  test("todo add, done, undone, rename, remove and list change the owner's own list in the list order; unknown ids and refusals come back as one line", async () => {
+    assert.equal((await crew(["todo", "list"], { env })).stdout, "(empty)\n");
+    const added = await crew(["todo", "add", "Купить", "молоко"], { env });
+    assert.equal(added.code, 0, added.stderr);
+    assert.match(added.stdout, /^t\d+ added\n$/);
+    const milk = added.stdout.trim().split(" ")[0]!;
+    const piped = await crew(["todo", "add", "-"], { env, input: "Позвонить\nмаме\n" });
+    assert.equal(piped.code, 0, piped.stderr);
+    const call = piped.stdout.trim().split(" ")[0]!;
+    assert.equal((await crew(["todo", "add", "x".repeat(201)], { env })).stderr, "crew: the title is 201 characters; keep it to one line of at most 200\n");
+    assert.equal((await crew(["todo", "add"], { env })).stderr, "crew: usage: crew todo add <title>|-\n");
+    const done = await crew(["todo", "done", milk.slice(1), "t99999"], { env });
+    assert.equal(done.code, 0, done.stderr);
+    assert.equal(done.stdout, `${milk} done\nno task t99999 on the list (crew todo list)\n`);
+    assert.equal((await crew(["todo", "done", milk], { env })).stdout, `${milk} was already done\n`);
+    const unknown = await crew(["todo", "done", "t99999", "x"], { env });
+    assert.equal(unknown.code, 1);
+    assert.equal(unknown.stderr, "crew: no task t99999 on the list (crew todo list) no task x on the list (crew todo list)\n");
+    assert.equal((await crew(["todo", "done"], { env })).stderr, "crew: usage: crew todo done <id> [<id>…]\n");
+    const stamp = app.agents.stamp(app.clock.now());
+    assert.equal((await crew(["todo", "list"], { env })).stdout, `${call} · to do · Позвонить маме\n${milk} · done ${stamp} · Купить молоко\n`);
+    assert.equal((await crew(["todo", "rename", call, "Позвонить", "папе"], { env })).stdout, `${call} renamed\n`);
+    const missing = await crew(["todo", "rename", "t99999", "x"], { env });
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stderr, "crew: no task t99999 on the list (crew todo list)\n");
+    assert.equal((await crew(["todo", "rename", call], { env })).stderr, "crew: usage: crew todo rename <id> <title>|-\n");
+    assert.equal((await crew(["todo", "undone", milk, call], { env })).stdout, `${milk} is open again\n${call} was not done\n`);
+    assert.deepEqual(app.todos.items().map((item) => [item.id, item.title, item.done]), [[milk, "Купить молоко", false], [call, "Позвонить папе", false]]);
+    assert.deepEqual(app.store.events("todo-rename").map((e) => [e.agentId, e.detail]), [["alpha", { itemId: call, title: "Позвонить папе", by: "alpha" }]]);
+    assert.equal((await crew(["todo", "remove", milk, "t99999"], { env })).stdout, `${milk} removed\nno task t99999 on the list (crew todo list)\n`);
+    assert.equal((await crew(["todo", "remove", milk], { env })).code, 1);
+    assert.equal(app.store.todo(Number(milk.slice(1))), null);
+    assert.equal((await crew(["todo", "list", "all"], { env })).stderr, "crew: usage: crew todo list\n");
+    assert.equal((await crew(["todo", "tick", call], { env })).stderr, "crew: usage: crew todo add|done|undone|rename|remove|list (crew --help)\n");
+    assert.equal((await crew(["todo", "remove", call], { env })).stdout, `${call} removed\n`);
+    assert.equal((await crew(["todo", "list"], { env })).stdout, "(empty)\n");
   });
 
   test("later and watch: set, list, cancel; refusals come back as one line; status lists them", async () => {

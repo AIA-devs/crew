@@ -411,6 +411,26 @@ public actor CrewConnection {
         rawSend(.sleepSet(on: on))
     }
 
+    @discardableResult
+    public func addTodo(title: String) -> Bool {
+        let clean = TodoText.clean(title)
+        guard TodoText.fits(clean) else { return false }
+        return rawSend(.todoAdd(title: clean))
+    }
+
+    @discardableResult
+    public func setTodo(id: String, done: Bool? = nil, title: String? = nil) -> Bool {
+        let clean = title.map(TodoText.clean)
+        if let clean, !TodoText.fits(clean) { return false }
+        guard done != nil || clean != nil else { return false }
+        return rawSend(.todoSet(id: id, done: done, title: clean))
+    }
+
+    @discardableResult
+    public func removeTodo(id: String) -> Bool {
+        rawSend(.todoRemove(id: id))
+    }
+
     public func sendCallFrame(_ frame: ClientFrame, binary: Data? = nil) -> Bool {
         rawSend(frame, binary: binary)
     }
@@ -824,7 +844,7 @@ public actor CrewConnection {
         }
         state.apply(frame, refresh: refresh)
         switch frame {
-        case .snapshot(_, let lists, _, _, _, _, _, _):
+        case .snapshot(_, let lists, _, _, _, _, _, _, _):
             let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
             outbox.settle(with: all)
         case .memory(_, let view):

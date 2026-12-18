@@ -8,6 +8,7 @@ import { lookKey } from "../web/src/brand/bird.ts";
 import { fakeReply } from "../server/main.ts";
 import { setOwnerName } from "../server/protocol.ts";
 import { Store } from "../server/store.ts";
+import { type TodoItem, Todos } from "../server/todos.ts";
 import { Clock, tempDir } from "./helpers.ts";
 
 const dir = tempDir();
@@ -344,6 +345,85 @@ describe("store", () => {
     store.enqueue("a", "words", "andrei-text", null, {});
     assert.equal(store.dropOutbox("a", "profile"), 1);
     assert.deepEqual(store.outbox("a").map((item) => item.text), ["words"]);
+    store.close();
+  });
+
+  test("todos: an older database gets the table; open by id, then the 20 most recently done; titles folded and refused when empty or over 200; each change an event and one broadcast", () => {
+    const clock = new Clock();
+    const path = join(dir, "todos.sqlite");
+    const old = new Store(path, clock.now);
+    old.db.exec("DROP TABLE todos");
+    old.close();
+    const store = new Store(path, clock.now);
+    const frames: { t: string; items: TodoItem[] }[] = [];
+    const todos = new Todos({ store, broadcast: (msg) => frames.push(msg as { t: string; items: TodoItem[] }) });
+    assert.deepEqual(todos.items(), []);
+    const milk = todos.add("  Купить\n\tмолоко  ", null);
+    const at = clock.now().toISOString();
+    assert.deepEqual(milk, { id: "t1", title: "Купить молоко", done: false, createdAt: at, updatedAt: at, doneAt: null });
+    assert.deepEqual(frames, [{ t: "todos", items: [milk] }]);
+    assert.throws(() => todos.add(" \n ", null), { message: "the title is empty; give one line of at most 200 characters" });
+    assert.throws(() => todos.add("x".repeat(201), "alpha"), { message: "the title is 201 characters; keep it to one line of at most 200" });
+    assert.equal(frames.length, 1);
+    const long = todos.add(` ${"y".repeat(200)} `, "alpha");
+    assert.equal(long.title, "y".repeat(200));
+    assert.equal(store.todo(2)!.createdBy, "alpha");
+    assert.equal(store.todo(1)!.createdBy, "andrei");
+    frames.length = 0;
+    clock.advance(1000);
+    assert.equal(todos.setDone("1", true, null), "changed");
+    assert.deepEqual(frames.at(-1)!.items.map((item) => [item.id, item.done, item.doneAt]), [["t2", false, null], ["t1", true, clock.now().toISOString()]]);
+    assert.equal(todos.setDone("t1", true, "alpha"), "same");
+    assert.equal(todos.setDone("t99", true, null), "unknown");
+    assert.equal(todos.setDone("x1", true, null), "unknown");
+    assert.equal(todos.rename("t2", `${"y".repeat(200)}\n`, null), "same");
+    assert.equal(frames.length, 1);
+    assert.throws(() => todos.rename("t2", "", null), { message: "the title is empty; give one line of at most 200 characters" });
+    clock.advance(1000);
+    assert.equal(todos.rename("t2", "Позвонить   маме", "alpha"), "changed");
+    assert.equal(todos.update("t2", { title: "Позвонить маме", done: false }, null), "same");
+    assert.equal(frames.length, 2);
+    assert.deepEqual(store.todo(2), { id: 2, title: "Позвонить маме", createdAt: at, updatedAt: clock.now().toISOString(), doneAt: null, createdBy: "alpha" });
+    assert.equal(todos.update("t1", { title: "Купить кефир", done: false }, null), "changed");
+    assert.equal(frames.length, 3);
+    assert.deepEqual(todos.items().map((item) => [item.id, item.title, item.done]), [["t1", "Купить кефир", false], ["t2", "Позвонить маме", false]]);
+    assert.equal(todos.remove("t2", null), "changed");
+    assert.equal(todos.remove("t2", null), "unknown");
+    assert.equal(store.todo(2), null);
+    assert.deepEqual(frames.at(-1), { t: "todos", items: todos.items() });
+    assert.equal(frames.length, 4);
+    const kinds = ["todo-add", "todo-done", "todo-undone", "todo-rename", "todo-remove"];
+    const events = store.events().filter((e) => kinds.includes(e.kind)).reverse();
+    assert.deepEqual(
+      events.map((e) => [e.kind, e.agentId, e.detail]),
+      [
+        ["todo-add", null, { itemId: "t1", title: "Купить молоко", by: "andrei" }],
+        ["todo-add", "alpha", { itemId: "t2", title: "y".repeat(200), by: "alpha" }],
+        ["todo-done", null, { itemId: "t1", title: "Купить молоко", by: "andrei" }],
+        ["todo-rename", "alpha", { itemId: "t2", title: "Позвонить маме", by: "alpha" }],
+        ["todo-rename", null, { itemId: "t1", title: "Купить кефир", by: "andrei" }],
+        ["todo-undone", null, { itemId: "t1", title: "Купить кефир", by: "andrei" }],
+        ["todo-remove", null, { itemId: "t2", title: "Позвонить маме", by: "andrei" }],
+      ],
+    );
+    for (let i = 0; i < 24; i += 1) todos.add(`Задача ${i}`, null);
+    const ids = todos.items().map((item) => item.id);
+    assert.deepEqual(ids, ["t1", ...Array.from({ length: 24 }, (_, i) => `t${i + 3}`)]);
+    for (const id of ids.slice(0, 22)) {
+      clock.advance(1000);
+      todos.setDone(id, true, null);
+    }
+    const shown = todos.items();
+    assert.deepEqual(shown.map((item) => item.id), [...ids.slice(22), ...ids.slice(2, 22).reverse()]);
+    assert.equal(shown.filter((item) => item.done).length, 20);
+    assert.deepEqual([store.todo(1)!.doneAt !== null, store.todo(3)!.doneAt !== null], [true, true]);
+    clock.advance(1000);
+    assert.equal(todos.setDone("t1", false, null), "changed");
+    assert.equal(todos.setDone("t3", false, null), "changed");
+    clock.advance(1000);
+    assert.equal(todos.setDone("t3", true, null), "changed");
+    assert.deepEqual(todos.items().map((item) => item.id).slice(0, 6), ["t1", "t24", "t25", "t26", "t3", "t23"]);
+    assert.equal(todos.items().length, 24);
     store.close();
   });
 });

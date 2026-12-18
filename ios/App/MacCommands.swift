@@ -100,7 +100,7 @@ struct MacChatItems: View {
     let router: MacRouter
 
     var body: some View {
-        Button("Waiting for You") {
+        Button("Tasks") {
             router.perform(.select(.inbox))
         }
         .keyboardShortcut("0", modifiers: .command)

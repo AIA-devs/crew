@@ -722,6 +722,19 @@ async function seedNewAgents(snapshot) {
   return { created: { id: createdId, name: created.name }, archived: { id: archivedId, name: archived.name } };
 }
 
+async function seedTodos() {
+  const titles = ["Renew the passport", "Book a dentist appointment", "Send the Atlas invoice"];
+  const ids = [];
+  for (const title of titles) {
+    socket.send({ t: "todo.add", title });
+    const frame = await socket.waitFor((f) => f.t === "todos" && Array.isArray(f.items) && f.items.some((item) => item.title === title), `to-do ${title}`, 10000);
+    ids.push(frame.items.find((item) => item.title === title).id);
+  }
+  socket.send({ t: "todo.set", id: ids[0], done: true });
+  await socket.waitFor((f) => f.t === "todos" && Array.isArray(f.items) && f.items.some((item) => item.id === ids[0] && item.done), `to-do ${ids[0]} done`, 10000);
+  return ids;
+}
+
 async function waitMissed(agentId, callId) {
   log(`waiting for the call ${callId} to be missed (about a minute)`);
   await socket.waitFor((f) => f.t === "call" && f.call.id === callId && f.call.status === "missed", `${agentId} missed call`, 90000);
@@ -832,6 +845,10 @@ try {
     log(`scenario ${i + 1} on ${agent.id}`);
     results.push({ agentId: agent.id, ...(await scenarios[i](agent.id)) });
   }
+  const todos = await seedTodos().catch((error) => {
+    log(`to-dos: ${error.message}`);
+    return null;
+  });
   await dev("auto-reply-delay", { ms: 1000 });
   const made = newAgents
     ? await seedNewAgents(snapshot).catch((error) => {
@@ -851,6 +868,7 @@ try {
     folder: results.find((result) => result.folder) ?? null,
     scenarios: results,
     newAgents: made,
+    todos,
   };
   await sleep(500);
   socket.ws.close();

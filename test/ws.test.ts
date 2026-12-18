@@ -6,6 +6,7 @@ import { LOOKING_PING_MS } from "../server/delivery.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
+import { parseTodoAdd, parseTodoRemove, parseTodoSet } from "../server/ws.ts";
 import { boot, Clock, fixture, makeApp, type TestApp, waitFor, sentTo, unstamp, userMessages } from "./helpers.ts";
 
 type Frame = { t: string; [key: string]: any };
@@ -84,6 +85,7 @@ describe("WebSocket protocol", () => {
     assert.deepEqual(Object.keys(view).sort(), ["activity", "agenda", "alias", "attention", "baseLook", "contextTokens", "deliveredUpTo", "id", "lastMessageAt", "link", "look", "model", "name", "openQuestions", "persona", "pinnedAt", "projectDir", "projectName", "readMessageId", "readUpTo", "schedules", "status", "subagents", "unread", "voiceId"]);
     assert.deepEqual([view.name, view.projectName, view.alias, view.persona, view.activity, view.agenda, view.pinnedAt, view.lastMessageAt, view.deliveredUpTo, view.readUpTo, view.look, view.baseLook], ["Alpha", "Alpha", null, null, null, [], null, null, null, null, null, null]);
     assert.equal(snapshot.sleep, null);
+    assert.deepEqual(snapshot.todos, []);
     assert.deepEqual(snapshot.archived, []);
     assert.deepEqual(snapshot.usage, []);
     assert.deepEqual(Object.keys(snapshot.newAgent).sort(), ["looks", "projectsDir", "voiceChats"]);
@@ -333,6 +335,50 @@ describe("WebSocket protocol", () => {
       assert.deepEqual(app.store.events("sleep-off").map((e) => (e.detail as { how: string }).how), ["text"]);
       assert.deepEqual(app.store.events("sleep-on").map((e) => (e.detail as { how: string }).how), ["client"]);
       assert.equal(app.store.events("ws-rejected").length, 1);
+    } finally {
+      other.close();
+    }
+  });
+
+  test("todo.add, todo.set and todo.remove change the to-do list for every page; malformed or refused frames are logged and change nothing; the snapshot carries the list", async () => {
+    const { client } = await connect();
+    const port = Number(new URL(client.socket.url).port);
+    const other = new Client(port);
+    try {
+      await other.open();
+      await other.find((f) => f.t === "snapshot");
+      client.send({ t: "todo.add", title: "  Купить\n молоко " });
+      const added = await other.find((f) => f.t === "todos" && f.items.length === 1);
+      const at = app.clock.now().toISOString();
+      assert.deepEqual(added.items, [{ id: "t1", title: "Купить молоко", done: false, createdAt: at, updatedAt: at, doneAt: null }]);
+      await client.find((f) => f.t === "todos");
+      const rejected = app.store.events("ws-rejected").length;
+      client.send({ t: "todo.add", title: "   " });
+      client.send({ t: "todo.add", title: "x".repeat(201) });
+      client.send({ t: "todo.add" });
+      client.send({ t: "todo.set", id: "t1" });
+      client.send({ t: "todo.set", id: "1", done: true });
+      client.send({ t: "todo.set", id: "t1", done: "yes" });
+      client.send({ t: "todo.set", id: "t1", title: "" });
+      client.send({ t: "todo.remove", id: "first" });
+      client.send({ t: "todo.set", id: "t99", done: true });
+      client.send({ t: "todo.remove", id: "t99" });
+      client.send({ t: "todo.set", id: "t1", done: false, title: "Купить молоко" });
+      app.clock.advance(1000);
+      client.send({ t: "todo.set", id: "t1", done: true, title: "Купить кефир" });
+      const done = await other.find((f) => f.t === "todos" && f.items[0]?.done === true);
+      assert.deepEqual(done.items.map((item: { id: string; title: string; done: boolean; doneAt: string }) => [item.id, item.title, item.done, item.doneAt]), [["t1", "Купить кефир", true, app.clock.now().toISOString()]]);
+      assert.equal(other.frames.filter((f) => f.t === "todos").length, 2);
+      assert.equal(app.store.events("ws-rejected").length, rejected + 8);
+      assert.deepEqual(app.store.events("ws-rejected", 8).map((e) => (e.detail as { error: string }).error), Array(8).fill("bad todo frame"));
+      assert.deepEqual(app.store.events("todo-done").map((e) => [e.agentId, e.detail]), [[null, { itemId: "t1", title: "Купить кефир", by: "andrei" }]]);
+      const reconnect = new Client(port);
+      await reconnect.open();
+      assert.deepEqual((await reconnect.find((f) => f.t === "snapshot")).todos, done.items);
+      reconnect.close();
+      client.send({ t: "todo.remove", id: "t1" });
+      await other.find((f) => f.t === "todos" && f.items.length === 0);
+      assert.equal(app.store.todo(1), null);
     } finally {
       other.close();
     }
@@ -943,5 +989,22 @@ describe("WebSocket frames of the iPhone app", () => {
     });
     assert.equal(JSON.parse(first).t, "snapshot");
     socket.close();
+  });
+});
+
+describe("to-do frames", () => {
+  test("parse folds and checks the title, needs a t-id, and todo.set needs done or a title", () => {
+    assert.deepEqual(parseTodoAdd({ title: " Купить \n молоко " }), { title: "Купить молоко" });
+    assert.deepEqual(parseTodoAdd({ title: "x".repeat(200) }), { title: "x".repeat(200) });
+    for (const bad of [{}, { title: "" }, { title: " \t " }, { title: 5 }, { title: "x".repeat(201) }]) assert.equal(parseTodoAdd(bad), null, JSON.stringify(bad));
+    assert.deepEqual(parseTodoSet({ id: "t3", done: true }), { id: "t3", change: { done: true } });
+    assert.deepEqual(parseTodoSet({ id: "t3", title: " New  name " }), { id: "t3", change: { title: "New name" } });
+    assert.deepEqual(parseTodoSet({ id: "t3", done: false, title: "x" }), { id: "t3", change: { done: false, title: "x" } });
+    assert.deepEqual(parseTodoSet({ id: "t3", done: null, title: "x" }), { id: "t3", change: { title: "x" } });
+    for (const bad of [{ id: "t3" }, { id: "t3", done: null }, { id: "3", done: true }, { id: "t", done: true }, { id: 3, done: true }, { id: "t3", done: 1 }, { id: "t3", title: " " }, { id: "t3", done: true, title: "x".repeat(201) }]) {
+      assert.equal(parseTodoSet(bad), null, JSON.stringify(bad));
+    }
+    assert.deepEqual(parseTodoRemove({ id: "t12" }), { id: "t12" });
+    for (const bad of [{}, { id: "12" }, { id: "a12" }, { id: "t12 " }]) assert.equal(parseTodoRemove(bad), null, JSON.stringify(bad));
   });
 });

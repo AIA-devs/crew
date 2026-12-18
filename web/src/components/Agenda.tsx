@@ -6,7 +6,7 @@ import type { AgendaItem, AgentView } from "../types.ts";
 import { cls } from "../util.ts";
 import { CheckIcon } from "./icons.tsx";
 
-const CONFIRM_MS = 6000;
+export const CONFIRM_MS = 6000;
 const LEAVE_MS = 220;
 const NONE: AgendaItem[] = [];
 

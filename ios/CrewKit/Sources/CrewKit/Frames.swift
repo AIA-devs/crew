@@ -24,9 +24,10 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 public enum ServerFrame: Hashable, Sendable {
-    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil, usage: [UsageMeter]? = nil)
+    case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil, usage: [UsageMeter]? = nil, todos: [TodoItem]? = nil)
     case sleep(SleepState?)
     case inbox([InboxItem])
+    case todos([TodoItem])
     case usage([UsageMeter])
     case memory(agentId: String, view: MemoryView?)
     case tree(FlockTree)
@@ -54,6 +55,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .snapshot: return "snapshot"
         case .sleep: return "sleep"
         case .inbox: return "inbox"
+        case .todos: return "todos"
         case .usage: return "usage"
         case .memory: return "memory"
         case .tree: return "tree"
@@ -92,7 +94,7 @@ private struct RawFrame: Decodable {
     let frame: ServerFrame
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree, todos
     }
 
     init(from decoder: Decoder) throws {
@@ -113,11 +115,14 @@ private struct RawFrame: Decodable {
             let inbox = c.lenient([Lossy<InboxItem>].self, .inbox).map { $0.compactMap(\.value) }
             let archived = c.lenient([Lossy<ArchivedAgent>].self, .archived).map { $0.compactMap(\.value) }
             let usage = c.lenient([Lossy<UsageMeter>].self, .usage).map { $0.compactMap(\.value) }
-            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent), usage: usage)
+            let todos = c.lenient([Lossy<TodoItem>].self, .todos).map { $0.compactMap(\.value) }
+            return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent), usage: usage, todos: todos)
         case "sleep":
             return .sleep(c.lenient(SleepState.self, .sleep))
         case "inbox":
             return c.lenient([Lossy<InboxItem>].self, .items).map { .inbox($0.compactMap(\.value)) }
+        case "todos":
+            return c.lenient([Lossy<TodoItem>].self, .items).map { .todos($0.compactMap(\.value)) }
         case "usage":
             return c.lenient([Lossy<UsageMeter>].self, .meters).map { .usage($0.compactMap(\.value)) }
         case "memory":
@@ -265,6 +270,9 @@ public enum ClientFrame: Hashable, Sendable {
     case treeWatch(on: Bool)
     case inboxRefresh
     case usageRefresh
+    case todoAdd(title: String)
+    case todoSet(id: String, done: Bool?, title: String?)
+    case todoRemove(id: String)
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
     case agentCreate(nonce: String, name: String, look: Look, area: String, persona: String?, threadUrl: String? = nil)
     case agentLook(nonce: String, agentId: String, look: Look)
@@ -398,6 +406,15 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "inbox.refresh"]
         case .usageRefresh:
             return ["t": "usage.refresh"]
+        case .todoAdd(let title):
+            return ["t": "todo.add", "title": .string(title)]
+        case .todoSet(let id, let done, let title):
+            var object: [String: JSONValue] = ["t": "todo.set", "id": .string(id)]
+            if let done { object["done"] = .bool(done) }
+            if let title { object["title"] = .string(title) }
+            return .object(object)
+        case .todoRemove(let id):
+            return ["t": "todo.remove", "id": .string(id)]
         case .memoryFix(let agentId, let itemId, let action, let text, let clientId):
             var object: [String: JSONValue] = ["t": "memory.fix", "clientId": .string(clientId), "agentId": .string(agentId), "itemId": .string(itemId), "action": .string(action.rawValue)]
             if action == .correct, let text { object["text"] = .string(text) }

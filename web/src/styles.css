@@ -7117,14 +7117,143 @@ button.chat-sub-agenda:hover {
 .inbox-agenda.is-pending .inbox-done-check svg {
   animation: agenda-pop 260ms var(--ease-pop) both;
 }
-.inbox-empty-check {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  display: grid;
+.todo-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.todo-item,
+.todo-add {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 8px 6px 14px;
+}
+.todo-item + .todo-item::before,
+.todo-list:not(:empty) + .todo-add::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 48px;
+  right: 0;
+  height: 1px;
+  background: var(--border);
+}
+.todo-item.is-leaving {
+  animation: agenda-out 220ms var(--ease-exit) both;
+}
+.todo-check {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1.5px solid var(--text3);
+  color: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--d-fade), border-color var(--d-fade), color var(--d-fade), transform var(--d-press) var(--ease-standard);
+}
+.todo-check:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.todo-check:active {
+  transform: scale(0.92);
+}
+.todo-item.is-done .todo-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.todo-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 0;
+  font-size: 15px;
+  line-height: 21px;
+  text-align: left;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: color var(--d-fade);
+}
+.todo-item.is-done .todo-title {
+  color: var(--text2);
+  text-decoration: line-through;
+}
+.todo-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--text);
+  outline: none;
+}
+.todo-field::placeholder {
+  color: var(--text3);
+}
+.todo-field:disabled {
+  opacity: 0.5;
+}
+.todo-edit {
+  margin-left: -6px;
+  padding: 4px 5px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.todo-plus {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
   place-items: center;
-  background: var(--work-soft);
-  color: var(--work);
+  color: var(--text3);
+  transition: color var(--d-fade);
+}
+.todo-add:focus-within .todo-plus {
+  color: var(--accent);
+}
+.todo-remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text3);
+  opacity: 0;
+  transition: opacity var(--d-fade), background-color var(--d-fade), color var(--d-fade);
+}
+.todo-item:hover .todo-remove,
+.todo-item:focus-within .todo-remove {
+  opacity: 1;
+}
+.todo-remove:hover {
+  background: var(--muted);
+  color: var(--text);
+}
+@media (hover: none) {
+  .todo-remove {
+    opacity: 1;
+  }
 }
 
 .memory-layer {
@@ -7458,6 +7587,35 @@ button.chat-sub-agenda:hover {
     font-size: 17px;
     line-height: 22px;
   }
+  .todo-item,
+  .todo-add {
+    gap: 12px;
+    min-height: 50px;
+    padding: 7px 8px 7px 16px;
+  }
+  .todo-item + .todo-item::before,
+  .todo-list:not(:empty) + .todo-add::before {
+    left: 54px;
+    height: 0.5px;
+    background: var(--border-strong);
+  }
+  .todo-check,
+  .todo-plus {
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+  }
+  .todo-title,
+  .todo-field {
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .todo-remove {
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    opacity: 1;
+  }
   .inbox-call-text .callrow-label {
     font-size: 15px;
     line-height: 20px;
@@ -7585,6 +7743,7 @@ button.chat-sub-agenda:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .inbox-item.is-leaving,
+  .todo-item.is-leaving,
   .memory-dialog {
     transform: none !important;
   }

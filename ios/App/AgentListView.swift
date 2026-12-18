@@ -295,13 +295,13 @@ struct ChatListScreen: View {
             path.append(.inbox)
         } label: {
             HoverRow(selected: isSelected(.inbox)) { (_: Bool) in
-                WaitingForYouRow(page: inbox)
+                TasksRow(page: inbox)
             }
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .listRowBackground(rowBackground(.inbox))
         .listRowSeparator(.hidden)
-        .accessibilityLabel(WaitingForYouRow.accessibility(inbox))
+        .accessibilityLabel(TasksRow.accessibility(inbox))
         .accessibilityHint("Opens the list")
     }
 

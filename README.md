@@ -14,7 +14,7 @@ The technical contract is `docs/ARCHITECTURE.md`; the product intent is `SPEC.md
 - Tailscale on the server and on every device you use Crew from, with MagicDNS and HTTPS certificates turned on for the tailnet (Tailscale admin console → DNS). Crew has no login of its own: Tailscale is the lock.
 - For voice messages, calls and recordings you send into a chat: an ElevenLabs API key with text-to-speech and speech-to-text. Text chat works without it. A recording you attach (an audio file up to 500 MB, such as an iPhone Voice Memo) is transcribed for the agent; that costs about 2 200 ElevenLabs credits per hour of audio.
 - Optional: ffmpeg (`sudo apt install ffmpeg`, with `ffprobe`). With it a video you attach gets a poster in the chat, a sheet of frames and a transcript of its sound for the agent (the transcript needs the ElevenLabs key too). Without it videos still play and reach the agent by their path.
-- Optional: the GitHub CLI `gh`, logged in (`gh auth login`) as you. Then your own open pull requests (also those your agents open with your account) join the "Waiting for you" list; bots' and other people's do not. Without it the list simply has none.
+- Optional: the GitHub CLI `gh`, logged in (`gh auth login`) as you. Then your own open pull requests (also those your agents open with your account) join the list on the "Tasks" tab; bots' and other people's do not. Without it the list simply has none.
 - For the iPhone app: an invitation to the TestFlight build (or your own Apple developer account to build it yourself, see "iPhone app").
 
 ## 1. Get the code and build the web app
@@ -61,7 +61,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
 | `T3_BIN` | The `t3` binary. | the newest `~/.t3/runtime/versions/*/t3`, else `t3` on `PATH` |
 | `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
-| `CREW_PR_QUERY` | The GitHub search for the pull requests in "Waiting for you", run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
+| `CREW_PR_QUERY` | The GitHub search for the pull requests on the "Tasks" tab, run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
 | `CREW_USAGE` | The small usage indicators: how much of your Claude subscription limit and of your ElevenLabs credits is left, and the last 24 hours. Claude's comes from the Claude Code sign-in of the server's user (`~/.claude/.credentials.json`, or `CLAUDE_CONFIG_DIR`), ElevenLabs' from its key; `off` turns them off. | on |
 
 Every other setting (models, timings, token limits) is in `docs/ARCHITECTURE.md`, section 3; the defaults are meant to stay.

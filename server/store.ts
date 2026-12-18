@@ -42,6 +42,8 @@ export type AgentRow = {
 
 export type AgendaRow = { id: number; agentId: string; text: string; task: string | null; createdAt: string; updatedAt: string; doneAt: string | null; doneBy: string | null };
 
+export type TodoRow = { id: number; title: string; createdAt: string; updatedAt: string; doneAt: string | null; createdBy: string | null };
+
 export type PeerMessageRow = { id: number; conversation: number; from: string; to: string; text: string; task: string | null; createdAt: string };
 
 export type ScheduleKind = "reminder" | "watch";
@@ -204,6 +206,8 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, agent_id TEXT, name TEXT, 
 CREATE INDEX IF NOT EXISTS files_unused_idx ON files(created_at) WHERE message_id IS NULL;
 CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, task TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS agenda_agent_idx ON agenda(agent_id, done_at, id);
+CREATE TABLE IF NOT EXISTS todos(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, created_at TEXT, updated_at TEXT, done_at TEXT, created_by TEXT);
+CREATE INDEX IF NOT EXISTS todos_done_idx ON todos(done_at, id);
 CREATE TABLE IF NOT EXISTS memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT);
 CREATE INDEX IF NOT EXISTS memory_fixes_agent_idx ON memory_fixes(agent_id, done_at, id);
 CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
@@ -1008,6 +1012,53 @@ export class Store {
     if (item.doneAt) return "already";
     this.db.prepare("UPDATE agenda SET done_at = ?, done_by = ? WHERE id = ? AND done_at IS NULL").run(this.now(), by, id);
     return "done";
+  }
+
+  private toTodo(row: Record<string, unknown>): TodoRow {
+    return {
+      id: Number(row.id),
+      title: String(row.title ?? ""),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      doneAt: row.done_at == null ? null : String(row.done_at),
+      createdBy: row.created_by == null ? null : String(row.created_by),
+    };
+  }
+
+  todos(doneLimit: number): TodoRow[] {
+    const open = this.db.prepare("SELECT * FROM todos WHERE done_at IS NULL ORDER BY id").all();
+    const done = this.db.prepare("SELECT * FROM todos WHERE done_at IS NOT NULL ORDER BY done_at DESC, id DESC LIMIT ?").all(doneLimit);
+    return [...open, ...done].map((row) => this.toTodo(row));
+  }
+
+  todo(id: number): TodoRow | null {
+    const row = this.db.prepare("SELECT * FROM todos WHERE id = ?").get(id);
+    return row ? this.toTodo(row) : null;
+  }
+
+  addTodo(title: string, createdBy: string): TodoRow {
+    const now = this.now();
+    const result = this.db.prepare("INSERT INTO todos(title, created_at, updated_at, created_by) VALUES (?, ?, ?, ?)").run(title, now, now, createdBy);
+    return this.todo(Number(result.lastInsertRowid))!;
+  }
+
+  updateTodo(id: number, fields: { title?: string; doneAt?: string | null }): TodoRow | null {
+    const sets: string[] = [];
+    const values: (string | null)[] = [];
+    if (fields.title !== undefined) {
+      sets.push("title = ?");
+      values.push(fields.title);
+    }
+    if (fields.doneAt !== undefined) {
+      sets.push("done_at = ?");
+      values.push(fields.doneAt);
+    }
+    this.db.prepare(`UPDATE todos SET ${[...sets, "updated_at = ?"].join(", ")} WHERE id = ?`).run(...values, this.now(), id);
+    return this.todo(id);
+  }
+
+  deleteTodo(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM todos WHERE id = ?").run(id).changes) > 0;
   }
 
   private toPeer(row: Record<string, unknown>): PeerMessageRow {

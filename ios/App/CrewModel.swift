@@ -521,6 +521,20 @@ final class CrewModel {
         Task { await connection.setSleep(on) }
     }
 
+    func addTodo(_ title: String) async -> Bool {
+        await connection.addTodo(title: title)
+    }
+
+    func setTodo(id: String, done: Bool? = nil, title: String? = nil) {
+        let connection = self.connection
+        Task { await connection.setTodo(id: id, done: done, title: title) }
+    }
+
+    func removeTodo(id: String) {
+        let connection = self.connection
+        Task { await connection.removeTodo(id: id) }
+    }
+
     func call(agentId: String) {
         if let session = calls.session, session.agentId == agentId {
             calls.maximize()

@@ -14,6 +14,7 @@ import type { SleepState } from "./sleep.ts";
 import { AGENT_ERRORS, humanError, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
+import { type TodoChange, type TodoItem, validTitle } from "./todos.ts";
 import { type CrewTree, TREE_POLL_MS, treeKey } from "./tree.ts";
 import type { UsageMeter } from "./usage.ts";
 import type { VoiceView } from "./voice/voices.ts";
@@ -147,6 +148,10 @@ export type WsDeps = {
   setPinned?(agentId: string, pinned: boolean): void;
   sleep?(): SleepState;
   setSleep?(on: boolean): void;
+  todos?(): TodoItem[];
+  todoAdd?(title: string): void;
+  todoSet?(id: string, change: TodoChange): void;
+  todoRemove?(id: string): void;
   deviceRegistered?(device: DeviceRow): void;
   answerSecret?(input: SecretAnswerInput): Promise<SecretResult>;
   inbox?(): InboxItem[];
@@ -218,6 +223,27 @@ export function parsePin(frame: Record<string, unknown>, agentIds: readonly stri
   return { agentId, pinned: frame.pinned };
 }
 
+export function parseTodoAdd(frame: Record<string, unknown>): { title: string } | null {
+  const title = validTitle(frame.title);
+  return title === null ? null : { title };
+}
+
+export function parseTodoSet(frame: Record<string, unknown>): { id: string; change: TodoChange } | null {
+  const id = str(frame.id);
+  const done = frame.done ?? undefined;
+  const raw = frame.title ?? undefined;
+  if (!/^t\d+$/.test(id) || (done === undefined && raw === undefined)) return null;
+  if (done !== undefined && typeof done !== "boolean") return null;
+  const title = raw === undefined ? undefined : validTitle(raw);
+  if (title === null) return null;
+  return { id, change: { ...(done === undefined ? {} : { done }), ...(title === undefined ? {} : { title }) } };
+}
+
+export function parseTodoRemove(frame: Record<string, unknown>): { id: string } | null {
+  const id = str(frame.id);
+  return /^t\d+$/.test(id) ? { id } : null;
+}
+
 export function parseAppDiag(frame: Record<string, unknown>, now: number): AppDiag | null {
   const app = frame.app === "mac" || frame.app === "iphone" ? frame.app : null;
   const event = str(frame.event).trim().slice(0, 40);
@@ -227,13 +253,14 @@ export function parseAppDiag(frame: Record<string, unknown>, now: number): AppDi
   return { app, build: str(frame.build).slice(0, 40), launch: str(frame.launch).slice(0, 16), seq, clientAt: new Date(at).toISOString(), event, detail: str(frame.detail).slice(0, 8000) };
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "usage" | "archived" | "newAgent">): {
+export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "todos" | "usage" | "archived" | "newAgent">): {
   t: "snapshot";
   agents: AgentView[];
   messages: Record<string, Message[]>;
   speechRate?: number;
   sleep: SleepState;
   inbox: InboxItem[];
+  todos: TodoItem[];
   usage: UsageMeter[];
   archived: ArchivedAgent[];
   newAgent?: NewAgentInfo;
@@ -242,7 +269,7 @@ export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "sp
   for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
   const rate = deps.speechRate?.();
   const newAgent = deps.newAgent?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], usage: deps.usage?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
+  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], todos: deps.todos?.() ?? [], usage: deps.usage?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
 }
 
 type MemoryWatch = { agentId: string; sig: string; json: string };
@@ -689,6 +716,33 @@ export class WsServer {
         }
         this.deps.setSleep?.(frame.on);
         return;
+      case "todo.add": {
+        const input = parseTodoAdd(frame);
+        if (!input) {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad todo frame" });
+          return;
+        }
+        this.deps.todoAdd?.(input.title);
+        return;
+      }
+      case "todo.set": {
+        const input = parseTodoSet(frame);
+        if (!input) {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad todo frame" });
+          return;
+        }
+        this.deps.todoSet?.(input.id, input.change);
+        return;
+      }
+      case "todo.remove": {
+        const input = parseTodoRemove(frame);
+        if (!input) {
+          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad todo frame" });
+          return;
+        }
+        this.deps.todoRemove?.(input.id);
+        return;
+      }
       case "call.accept":
         this.bind(callId, socket);
         await this.deps.calls().accept(callId);

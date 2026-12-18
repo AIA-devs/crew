@@ -192,6 +192,15 @@ export type InboxItem = {
   pr?: PullRequest;
 };
 
+export type TodoItem = {
+  id: string;
+  title: string;
+  done: boolean;
+  createdAt: string;
+  updatedAt: string;
+  doneAt: string | null;
+};
+
 export type UsageSeverity = "normal" | "warning" | "critical";
 
 export type UsageLimit = { label: string; usedPercent: number; resetsAt: string | null; severity: UsageSeverity };
@@ -232,11 +241,12 @@ export type MemorySection = { key: MemorySectionKey; title: string; file: "index
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 
 export type ServerFrame =
-  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
+  | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; todos?: TodoItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
   | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
   | { t: "agent.removed"; agentId: string }
   | { t: "archived"; archived: ArchivedAgent[] }
   | { t: "inbox"; items: InboxItem[] }
+  | { t: "todos"; items: TodoItem[] }
   | { t: "usage"; meters: UsageMeter[] }
   | { t: "memory"; memory: MemoryView | null; agentId?: string }
   | { t: "sleep"; sleep: SleepState }
@@ -286,6 +296,9 @@ export type ClientFrame =
   | { t: "sleep.set"; on: boolean }
   | { t: "memory.get"; agentId: string | null }
   | { t: "inbox.refresh" }
+  | { t: "todo.add"; title: string }
+  | { t: "todo.set"; id: string; done?: boolean; title?: string }
+  | { t: "todo.remove"; id: string }
   | { t: "usage.refresh" }
   | { t: "memory.fix"; clientId: string; agentId: string; itemId: string; action: MemoryAction; text?: string }
   | { t: "agent.create"; nonce: string; name: string; look: Look; area: string; persona: string | null; threadUrl?: string }

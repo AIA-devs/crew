@@ -51,6 +51,7 @@ type PullRequest = { repo: string; number: number; title: string; url: string; c
 type OpenPr = { agentId: string | null; pr: PullRequest };
 type InboxItem = { id: string; agentId: string | null; kind: "question" | "secret" | "prompt" | "missed-call" | "pr" | "agenda"; urgent: boolean; at: string; message?: Message; agenda?: AgendaItem; prompt?: { text: string; kind: string; link: string }; pr?: PullRequest };
 type Prompt = { id: string; agentId: string; text: string; kind: string; link: string; at: string };
+type TodoItem = { id: string; title: string; done: boolean; createdAt: string; updatedAt: string; doneAt: string | null };
 type UsageSeverity = "normal" | "warning" | "critical";
 type UsageLimit = { label: string; usedPercent: number; resetsAt: string | null; severity: UsageSeverity };
 type UsageMeter = { id: "claude" | "elevenlabs"; name: string; leftPercent: number; severity: UsageSeverity; resetsAt: string | null; spent24h: number | null; spentSince: string | null; pace: boolean; limits: UsageLimit[]; detail: string | null; checkedAt: string; error: string | null };
@@ -234,6 +235,8 @@ let uploads: { agentId: string; name: string; mime: string; size: number }[] = [
 let heldUploads: (() => void)[] = [];
 let sleep: Sleep = null;
 let agendaSeq = 0;
+let todos: TodoItem[] = [];
+let todoSeq = 0;
 let prompts: Prompt[] = [];
 let prs: OpenPr[] = [];
 let prsOnRefresh: OpenPr[] | null = null;
@@ -294,6 +297,8 @@ function reset(): void {
   for (const release of heldUploads.splice(0)) release();
   sleep = null;
   agendaSeq = 0;
+  todos = [];
+  todoSeq = 0;
   prompts = [];
   promptSeq = 0;
   prs = [];
@@ -697,6 +702,57 @@ function inboxItems(): InboxItem[] {
   return out.sort((x, y) => rank(x) - rank(y) || (x.at < y.at ? -1 : x.at > y.at ? 1 : 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
 }
 
+const TODO_MAX = 200;
+const TODO_DONE_SHOWN = 20;
+
+function todoTitle(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const title = value.replace(/\s+/g, " ").trim();
+  return title && title.length <= TODO_MAX ? title : null;
+}
+
+function todoNum(t: TodoItem): number {
+  return Number(t.id.slice(1));
+}
+
+function todoList(): TodoItem[] {
+  const open = todos.filter((t) => !t.done).sort((a, b) => todoNum(a) - todoNum(b));
+  const done = todos.filter((t) => t.done).sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "") || todoNum(b) - todoNum(a));
+  return [...open, ...done.slice(0, TODO_DONE_SHOWN)];
+}
+
+function addTodo(title: string, done = false): TodoItem {
+  const now = new Date().toISOString();
+  const item: TodoItem = { id: `t${++todoSeq}`, title, done, createdAt: now, updatedAt: now, doneAt: done ? now : null };
+  todos.push(item);
+  broadcast({ t: "todos", items: todoList() });
+  return item;
+}
+
+function setTodo(id: unknown, change: { done?: unknown; title?: unknown }): void {
+  const item = todos.find((t) => t.id === id);
+  if (!item) return;
+  const done = typeof change.done === "boolean" ? change.done : undefined;
+  const title = change.title === undefined ? undefined : todoTitle(change.title);
+  if (done === undefined && title === undefined) return;
+  if (title === null) return;
+  if ((done === undefined || done === item.done) && (title === undefined || title === item.title)) return;
+  const now = new Date().toISOString();
+  if (done !== undefined && done !== item.done) {
+    item.done = done;
+    item.doneAt = done ? now : null;
+  }
+  if (title !== undefined) item.title = title;
+  item.updatedAt = now;
+  broadcast({ t: "todos", items: todoList() });
+}
+
+function removeTodo(id: unknown): void {
+  if (!todos.some((t) => t.id === id)) return;
+  todos = todos.filter((t) => t.id !== id);
+  broadcast({ t: "todos", items: todoList() });
+}
+
 function scheduleInbox(): void {
   if (inboxQueued) return;
   inboxQueued = true;
@@ -851,7 +907,7 @@ function broadcast(frame: object): void {
 function snapshot(): object {
   const byAgent: Record<string, Message[]> = {};
   for (const a of agents) byAgent[a.id] = messages.filter((m) => m.agentId === a.id).slice(-200);
-  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems(), usage, archived, newAgent: NEW_AGENT };
+  return { t: "snapshot", agents: sortedAgents(), messages: byAgent, speechRate, sleep, inbox: inboxItems(), todos: todoList(), usage, archived, newAgent: NEW_AGENT };
 }
 
 function agentById(id: string): AgentView | undefined {
@@ -1138,6 +1194,17 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       agentResult(ws, frame.nonce, { agentId });
       return;
     }
+    case "todo.add": {
+      const title = todoTitle(frame.title);
+      if (title) addTodo(title);
+      return;
+    }
+    case "todo.set":
+      setTodo(frame.id, { done: frame.done, title: frame.title });
+      return;
+    case "todo.remove":
+      removeTodo(frame.id);
+      return;
     case "agenda.done": {
       const agent = agentById(agentId);
       if (!agent || !agent.agenda.some((i) => i.id === frame.itemId)) return;
@@ -1561,6 +1628,11 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       const item: AgendaItem = { id: `a${++agendaSeq}`, text: String(body.text ?? ""), task: body.task ? String(body.task) : null, createdAt: body.createdAt ?? now, updatedAt: now };
       updateAgent(a.id, { agenda: [...a.agenda, item] });
       return json(res, 200, item);
+    }
+    case "/__mock/todo": {
+      const title = todoTitle(body.title);
+      if (!title) return json(res, 400, { error: "bad title" });
+      return json(res, 200, addTodo(title, body.done === true));
     }
     case "/__mock/schedule": {
       const a = agentById(String(body.agentId));

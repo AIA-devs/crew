@@ -54,6 +54,13 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
   crew agenda list                        your open list to discuss
+  crew todo add <title>|-                 ${owner}'s own to-do list (the Tasks tab of his apps), changed only when
+                                          he asks: add a task, a short title in his words; prints its id (t12)
+  crew todo done <id> [<id>…]             tick tasks off his list
+  crew todo undone <id> [<id>…]           open ticked tasks again
+  crew todo rename <id> <title>|-         change a task's title
+  crew todo remove <id> [<id>…]           delete tasks from his list
+  crew todo list                          his list: open tasks, then the 20 most recently done, with their ids
   crew later --at <when> [--task <slug>] <text>|-
                                           wake me once at a time in your time zone ("thu 10:00", "18:00",
                                           "2026-12-04 10:00", "tomorrow 09:30", "+2h"); prints its id (r12)
@@ -321,6 +328,8 @@ async function main(argv: string[]): Promise<string> {
     }
     case "agenda":
       return agenda(rest);
+    case "todo":
+      return todo(rest);
     case "later":
       return later(rest);
     case "watch":
@@ -350,6 +359,30 @@ async function agenda(args: string[]): Promise<string> {
       return call("agenda/list", {});
     default:
       throw new CliError("usage: crew agenda add|done|list (crew --help)");
+  }
+}
+
+async function todo(args: string[]): Promise<string> {
+  const [action, ...rest] = args;
+  switch (action) {
+    case "add":
+      if (rest.length === 0) throw new CliError("usage: crew todo add <title>|-");
+      return call("todo/add", { title: await textArg(rest, "title") });
+    case "done":
+    case "undone":
+    case "remove":
+      if (rest.length === 0) throw new CliError(`usage: crew todo ${action} <id> [<id>…]`);
+      return call(`todo/${action}`, { ids: rest });
+    case "rename": {
+      const [id, ...words] = rest;
+      if (!id || words.length === 0) throw new CliError("usage: crew todo rename <id> <title>|-");
+      return call("todo/rename", { id, title: await textArg(words, "title") });
+    }
+    case "list":
+      if (rest.length > 0) throw new CliError("usage: crew todo list");
+      return call("todo/list", {});
+    default:
+      throw new CliError("usage: crew todo add|done|undone|rename|remove|list (crew --help)");
   }
 }
 

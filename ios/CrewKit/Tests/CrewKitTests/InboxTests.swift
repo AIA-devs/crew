@@ -55,9 +55,9 @@ final class InboxTests: XCTestCase {
     }
 
     func testTheSnapshotCarriesTheInboxAndAnOlderOneDoesNot() throws {
-        guard case .snapshot(_, _, _, _, let inbox, _, _, _) = try Fixture.frame("snapshot-v19.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, _, _, let inbox, _, _, _, _) = try Fixture.frame("snapshot-v19.json") else { return XCTFail("not a snapshot") }
         XCTAssertEqual(inbox?.map(\.id), ["q17", "s20", "pturn-item:approval:thread-sub-2:7"])
-        guard case .snapshot(_, _, _, _, let old, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, _, _, let old, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
         XCTAssertNil(old)
 
         var state = CrewState()
@@ -181,6 +181,206 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(InboxText.summary([item(.prompt, 1)]), "1 prompt in T3")
         XCTAssertEqual(InboxText.summary([item(.prompt, 1), item(.prompt, 2), item(.missedCall, 1), item(.missedCall, 2), item(.agenda, 1)]), "2 prompts in T3 · 2 missed calls · 1 to discuss")
         XCTAssertEqual(InboxText.summary([]), "Nothing waits for you")
+    }
+
+    func testTheRowAndThePageAreCalledTasks() {
+        XCTAssertEqual(InboxText.title, "Tasks")
+        XCTAssertEqual(InboxText.empty, "Nothing waits for you")
+        XCTAssertEqual(TodoText.sectionTitle, "To-do")
+        XCTAssertEqual(TodoText.placeholder, "New task")
+    }
+
+    func testTheSummaryEndsWithTheOpenTodos() {
+        let question = InboxItem(id: "q1", agentId: "rvn", kind: .question, message: Message(id: 1, agentId: "rvn", role: .agent, kind: .question, body: ["questionId": "q1", "question": "Ок?", "status": "open"], createdAt: ""))
+        let missed = InboxItem(id: "c1", agentId: "rvn", kind: .missedCall)
+        XCTAssertEqual(InboxText.summary([question, missed], todos: 3), "1 question · 1 missed call · 3 to do")
+        XCTAssertEqual(InboxText.summary([question], todos: 1), "1 question · 1 to do")
+        XCTAssertEqual(InboxText.summary([], todos: 1), "1 to do")
+        XCTAssertEqual(InboxText.summary([], todos: 0), "Nothing waits for you")
+        XCTAssertEqual(InboxText.summary([InboxItem(id: "x1", agentId: "rvn", kind: InboxKind(rawValue: "review"))], todos: 2), "2 to do")
+    }
+
+    func todos() -> [TodoItem] {
+        [
+            TodoItem(id: "t2", title: "Call the bank", createdAt: "2026-12-18T09:00:00.000Z"),
+            TodoItem(id: "t5", title: "Buy a charger", createdAt: "2026-12-18T09:30:00.000Z"),
+            TodoItem(id: "t9", title: "Book the flight", createdAt: "2026-12-18T10:00:00.000Z"),
+            TodoItem(id: "t4", title: "Renew the domain", done: true, createdAt: "2026-12-17T09:00:00.000Z", doneAt: "2026-12-18T08:00:00.000Z"),
+            TodoItem(id: "t1", title: "Pay rent", done: true, createdAt: "2026-12-16T09:00:00.000Z", doneAt: "2026-12-17T08:00:00.000Z"),
+        ]
+    }
+
+    func testOpenTodosCountButNeverMakeTheRowAmber() throws {
+        var state = try state()
+        let attention = state.totalAttention
+        let badge = DeskBadge.count(state)
+        state.apply(.todos(todos()))
+        XCTAssertEqual(state.totalAttention, attention)
+        XCTAssertEqual(DeskBadge.count(state), badge)
+        let page = state.inboxPage(now: Date(), calendar: utc)
+        XCTAssertEqual(page.count, 7 + 3)
+        XCTAssertEqual(page.summary, "2 questions · 1 secret · 1 prompt in T3 · 1 missed call · 2 to discuss · 3 to do")
+        XCTAssertEqual(page.tone, .attention)
+        XCTAssertEqual(page.sections.map(\.kind), [.needsAnswer, .missedCalls, .toDiscuss])
+
+        state.apply(.inbox(try items().filter { $0.kind == .agenda }))
+        let quiet = state.inboxPage(now: Date(), calendar: utc)
+        XCTAssertEqual(quiet.count, 2 + 3)
+        XCTAssertEqual(quiet.summary, "2 to discuss · 3 to do")
+        XCTAssertEqual(quiet.tone, .muted)
+
+        state.apply(.inbox([]))
+        let only = state.inboxPage(now: Date(), calendar: utc)
+        XCTAssertEqual(only.count, 3)
+        XCTAssertFalse(only.isEmpty)
+        XCTAssertEqual(only.summary, "3 to do")
+        XCTAssertEqual(only.tone, .muted)
+        XCTAssertEqual(only.sections, [])
+
+        state.apply(.todos(todos().filter(\.done)))
+        let finished = state.inboxPage(now: Date(), calendar: utc)
+        XCTAssertEqual(finished.count, 0)
+        XCTAssertTrue(finished.isEmpty)
+        XCTAssertEqual(finished.summary, "Nothing waits for you")
+        XCTAssertEqual(finished.todo.rows.map(\.id), ["t4", "t1"])
+        XCTAssertEqual(finished.todo.detail, "0")
+    }
+
+    func testTheTodoSectionKeepsTheServersOrderOpenFirst() throws {
+        var state = CrewState()
+        XCTAssertEqual(state.inboxPage(now: Date(), calendar: utc).todo, TodoSection())
+        state.apply(.todos(todos()))
+        let section = state.inboxPage(now: Date(), calendar: utc).todo
+        XCTAssertEqual(section.title, "To-do")
+        XCTAssertEqual(section.rows.map(\.id), ["t2", "t5", "t9", "t4", "t1"])
+        XCTAssertEqual(section.rows.map(\.done), [false, false, false, true, true])
+        XCTAssertEqual(section.rows.map(\.pending), [false, false, false, false, false])
+        XCTAssertEqual(section.openCount, 3)
+        XCTAssertEqual(section.detail, "3")
+    }
+
+    func testAToggleShowsAtOnceAndWaitsForTheTodosFrame() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertNil(edits.deadline)
+        edits.setDone("t5", true, at: sent)
+        edits.setDone("t1", false, at: sent.addingTimeInterval(1))
+        XCTAssertTrue(edits.isPending("t5"))
+        XCTAssertTrue(edits.isPending("t1"))
+        XCTAssertFalse(edits.isPending("t2"))
+        XCTAssertEqual(edits.deadline, sent.addingTimeInterval(6))
+
+        let rows = edits.rows(todos())
+        XCTAssertEqual(rows.map(\.id), ["t1", "t2", "t9", "t5", "t4"])
+        XCTAssertEqual(rows.map(\.done), [false, false, false, true, true])
+        XCTAssertEqual(rows.map(\.pending), [true, false, false, true, false])
+        XCTAssertEqual(rows[3].item.doneAt, CrewDate.format(sent))
+        XCTAssertNil(rows[0].item.doneAt)
+
+        var state = CrewState()
+        state.apply(.todos(todos()))
+        let page = state.inboxPage(now: sent, calendar: utc, todoEdits: edits)
+        XCTAssertEqual(page.todo.rows, rows)
+        XCTAssertEqual(page.count, 3)
+        XCTAssertEqual(page.summary, "3 to do")
+
+        edits.confirm(todos())
+        XCTAssertTrue(edits.isPending("t5"))
+        XCTAssertTrue(edits.isPending("t1"))
+        var server = todos()
+        server[1].done = true
+        edits.confirm(server)
+        XCTAssertFalse(edits.isPending("t5"))
+        XCTAssertTrue(edits.isPending("t1"))
+        server[4].done = false
+        edits.confirm(server)
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertNil(edits.deadline)
+        XCTAssertEqual(edits.rows(todos()).map(\.id), ["t2", "t5", "t9", "t4", "t1"])
+    }
+
+    func testAToggleBackAndForthWaitsForTheLastValue() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        edits.setDone("t2", true, at: sent)
+        edits.setDone("t2", false, at: sent.addingTimeInterval(1))
+        XCTAssertEqual(edits.deadline, sent.addingTimeInterval(7))
+        var server = todos()
+        server[0].done = true
+        edits.confirm(server)
+        XCTAssertTrue(edits.isPending("t2"))
+        XCTAssertEqual(edits.rows(server).first?.id, "t2")
+        XCTAssertEqual(edits.rows(server).first?.done, false)
+        edits.confirm(todos())
+        XCTAssertTrue(edits.isEmpty)
+    }
+
+    func testAnEditShowsAtOnceAndIsConfirmedFieldByField() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        edits.setTitle("t9", "Book the flight to Lisbon", at: sent)
+        edits.setDone("t9", true, at: sent)
+        let rows = edits.rows(todos())
+        XCTAssertEqual(rows.map(\.id), ["t2", "t5", "t9", "t4", "t1"])
+        XCTAssertEqual(rows[2].title, "Book the flight to Lisbon")
+        XCTAssertTrue(rows[2].done)
+
+        var server = todos()
+        server[2].done = true
+        edits.confirm(server)
+        XCTAssertTrue(edits.isPending("t9"))
+        XCTAssertEqual(edits.changes["t9"]?.done, nil)
+        XCTAssertEqual(edits.changes["t9"]?.title, "Book the flight to Lisbon")
+        server[2].title = "Book the flight to Lisbon"
+        edits.confirm(server)
+        XCTAssertTrue(edits.isEmpty)
+    }
+
+    func testADeleteHidesTheRowUntilTheTodosFrameDropsIt() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        XCTAssertTrue(edits.remove("t5", at: sent))
+        XCTAssertFalse(edits.remove("t5", at: sent.addingTimeInterval(1)))
+        edits.setDone("t5", true, at: sent.addingTimeInterval(2))
+        edits.setTitle("t5", "x", at: sent.addingTimeInterval(2))
+        XCTAssertEqual(edits.changes["t5"], TodoChange(removed: true, sentAt: sent))
+        XCTAssertEqual(edits.rows(todos()).map(\.id), ["t2", "t9", "t4", "t1"])
+        edits.confirm(todos())
+        XCTAssertTrue(edits.isPending("t5"))
+        edits.confirm(todos().filter { $0.id != "t5" })
+        XCTAssertTrue(edits.isEmpty)
+    }
+
+    func testAChangeToATodoThatWentAwayIsDropped() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        edits.setDone("t2", true, at: sent)
+        edits.setTitle("t9", "Book it", at: sent)
+        edits.confirm(todos().filter { $0.id != "t2" && $0.id != "t9" })
+        XCTAssertTrue(edits.isEmpty)
+    }
+
+    func testAnUnconfirmedChangeComesBackAfterSixSeconds() throws {
+        let sent = try XCTUnwrap(CrewDate.parse("2026-12-18T10:00:00.000Z"))
+        var edits = TodoEdits()
+        edits.setDone("t2", true, at: sent)
+        edits.remove("t4", at: sent.addingTimeInterval(4))
+        edits.setTitle("t9", "Book the flight", at: sent.addingTimeInterval(1))
+        XCTAssertEqual(edits.expire(now: sent.addingTimeInterval(5.9), current: todos()), [])
+        XCTAssertTrue(edits.isPending("t2"))
+        XCTAssertFalse(edits.isPending("t9"))
+        XCTAssertEqual(edits.expire(now: sent.addingTimeInterval(6), current: todos()), ["t2"])
+        XCTAssertFalse(edits.isPending("t2"))
+        XCTAssertTrue(edits.isPending("t4"))
+        XCTAssertEqual(edits.rows(todos()).map(\.id), ["t2", "t5", "t9", "t1"])
+        XCTAssertEqual(edits.rows(todos()).first?.done, false)
+        XCTAssertEqual(edits.deadline, sent.addingTimeInterval(10))
+        XCTAssertEqual(edits.expire(now: sent.addingTimeInterval(10), current: todos()), ["t4"])
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertEqual(edits.rows(todos()), TodoEdits().rows(todos()))
+        XCTAssertTrue(edits.remove("t4", at: sent.addingTimeInterval(11)))
+        XCTAssertEqual(TodoEdits.confirmWindow, 6)
     }
 
     func testItemAgesUseTheThresholdsOfTheAgentPage() throws {

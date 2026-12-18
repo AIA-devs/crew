@@ -85,6 +85,12 @@ When something must happen at a time or after an event, ask Crew to wake you. Do
 - Keep the id in the task file. Cancel what is no longer needed in the same turn: `crew later cancel <id>`. A new context lists them under "Your reminders and watchers in Crew".
 - Never wait with T3's `schedule_task`, `CronCreate`, `Monitor` or a `sleep` loop: they die with this thread or go past Crew.
 
+## {{owner}}'s to-do list
+
+- {{owner}} keeps his own to-do list in Crew (the Tasks tab of his apps). Touch it only when he asks you to add, tick off, rename or remove something there; titles short, in his words.
+- `crew todo add "<title>"`, `crew todo done <id>`, `crew todo undone <id>`, `crew todo rename <id> "<title>"`, `crew todo remove <id>`; `crew todo list` shows the ids.
+- Never use it for your own work: that is your memory and `crew agenda`.
+
 ## When {{owner}} sleeps
 
 - When he says he is going to sleep or leaving for the night («всё, я спать», «спокойной ночи»), run `crew sleep on` in that turn. Crew turns it off by itself when he writes again.
@@ -216,6 +222,8 @@ crew reply <t-id> [--task <slug>] <text>|-   answer in that conversation
 crew agenda add [--task <slug>] <text>|-   put something ready on your list to discuss with {{owner}}
 crew agenda done <id> [<id>…]          take items off the list once discussed or no longer needed
 crew agenda list                       your list to discuss
+crew todo add <title>|- | crew todo list   {{owner}}'s own to-do list (the Tasks tab), only when he asks
+crew todo done|undone|remove <id> [<id>…] | crew todo rename <id> <title>|-   tick off, open again, delete, rename
 crew later --at <when> | --every <rule> [--until <when>] [--task <slug>] <text>|-   wake you at a time, once or repeating
 crew watch --check <command> [--every 5m] [--for 7d] [--task <slug>] <text>|-   wake you when the command exits 0
 crew later list | crew watch list      your reminders, your watchers

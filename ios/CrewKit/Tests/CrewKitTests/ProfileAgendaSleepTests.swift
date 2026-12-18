@@ -4,7 +4,7 @@ import XCTest
 
 final class ProfileAgendaSleepTests: XCTestCase {
     func v17() throws -> (agents: [AgentView], messages: [String: [Message]], sleep: SleepState?) {
-        guard case .snapshot(let agents, let messages, _, let sleep, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else {
+        guard case .snapshot(let agents, let messages, _, let sleep, _, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else {
             throw XCTSkip("snapshot-v17.json is not a snapshot")
         }
         return (agents, messages, sleep)
@@ -79,7 +79,7 @@ final class ProfileAgendaSleepTests: XCTestCase {
         XCTAssertNil(old.lastMessageAt)
         XCTAssertNil(old.deliveredUpTo)
         XCTAssertNil(old.readUpTo)
-        guard case .snapshot(_, _, _, let sleep, _, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(_, _, _, let sleep, _, _, _, _, _) = try Fixture.frame("snapshot-full.json") else { return XCTFail("not a snapshot") }
         XCTAssertNil(sleep)
     }
 
@@ -145,6 +145,73 @@ final class ProfileAgendaSleepTests: XCTestCase {
         XCTAssertNil(ClientFrame.agentPin(agentId: "rvn", pinned: true).clientId)
     }
 
+    func testTodoFrames() {
+        XCTAssertEqual(ClientFrame.todoAdd(title: "Call the bank / \"today\"").encoded(), #"{"t":"todo.add","title":"Call the bank / \"today\""}"#)
+        XCTAssertEqual(ClientFrame.todoSet(id: "t12", done: true, title: nil).encoded(), #"{"done":true,"id":"t12","t":"todo.set"}"#)
+        XCTAssertEqual(ClientFrame.todoSet(id: "t12", done: false, title: nil).encoded(), #"{"done":false,"id":"t12","t":"todo.set"}"#)
+        XCTAssertEqual(ClientFrame.todoSet(id: "t12", done: nil, title: "Renew the domain").encoded(), #"{"id":"t12","t":"todo.set","title":"Renew the domain"}"#)
+        XCTAssertEqual(ClientFrame.todoSet(id: "t12", done: true, title: "Renew").encoded(), #"{"done":true,"id":"t12","t":"todo.set","title":"Renew"}"#)
+        XCTAssertEqual(ClientFrame.todoRemove(id: "t12").encoded(), #"{"id":"t12","t":"todo.remove"}"#)
+        XCTAssertNil(ClientFrame.todoAdd(title: "x").clientId)
+        XCTAssertNil(ClientFrame.todoSet(id: "t1", done: true, title: nil).clientId)
+        XCTAssertNil(ClientFrame.todoRemove(id: "t1").clientId)
+    }
+
+    func testTodoTitlesAreFoldedAndLimited() {
+        XCTAssertEqual(TodoText.clean("  Call\tthe \n bank  "), "Call the bank")
+        XCTAssertEqual(TodoText.clean(" \n "), "")
+        XCTAssertTrue(TodoText.fits(String(repeating: "a", count: 200)))
+        XCTAssertTrue(TodoText.fits("  " + String(repeating: "a", count: 200) + "  "))
+        XCTAssertFalse(TodoText.fits(String(repeating: "a", count: 201)))
+        XCTAssertFalse(TodoText.fits("   "))
+        XCTAssertFalse(TodoText.fits(String(repeating: "😀", count: 101)))
+        XCTAssertEqual(TodoText.limited(String(repeating: "a", count: 250)), String(repeating: "a", count: 200))
+        XCTAssertEqual(TodoText.limited("a" + String(repeating: "😀", count: 100)), "a" + String(repeating: "😀", count: 99))
+        XCTAssertEqual(TodoText.limited("short"), "short")
+    }
+
+    func testConnectionSendsTheTodoFrames() async throws {
+        var settings = ConnectionSettings()
+        settings.retryBase = 0.02
+        settings.retryCap = 0.1
+        settings.tickInterval = 0.02
+        let snapshot = try Fixture.text("snapshot-v17.json")
+        let pool = TransportPool { $0.deliver(text: snapshot) }
+        let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings, factory: { pool.make($0) })
+        let offline = await connection.addTodo(title: "Call the bank")
+        XCTAssertFalse(offline)
+        await connection.start()
+        _ = await eventually { await connection.state.connection == .open }
+        let refused = await [
+            connection.addTodo(title: "  \n "),
+            connection.addTodo(title: String(repeating: "a", count: 201)),
+            connection.setTodo(id: "t1"),
+            connection.setTodo(id: "t1", title: "   "),
+        ]
+        XCTAssertEqual(refused, [false, false, false, false])
+        let sent = await [
+            connection.addTodo(title: "  Call   the bank \n"),
+            connection.setTodo(id: "t1", done: true),
+            connection.setTodo(id: "t2", title: " Renew  the domain "),
+            connection.removeTodo(id: "t3"),
+        ]
+        XCTAssertEqual(sent, [true, true, true, true])
+        let transport = try XCTUnwrap(pool.transports.first)
+        let written = await eventually { transport.sentTypes.contains("todo.remove") }
+        XCTAssertTrue(written)
+        let todoTexts = transport.sentTexts.filter { $0.contains("\"todo.") }
+        XCTAssertEqual(todoTexts, [
+            #"{"t":"todo.add","title":"Call the bank"}"#,
+            #"{"done":true,"id":"t1","t":"todo.set"}"#,
+            #"{"id":"t2","t":"todo.set","title":"Renew the domain"}"#,
+            #"{"id":"t3","t":"todo.remove"}"#,
+        ])
+        transport.deliver(text: #"{"t":"todos","items":[{"id":"t1","title":"Call the bank","done":true}]}"#)
+        let applied = await eventually { await connection.state.todos.map(\.id) == ["t1"] }
+        XCTAssertTrue(applied)
+        await connection.stop()
+    }
+
     func testProfileText() {
         XCTAssertNil(AgentProfileText.clean("   \n"))
         XCTAssertNil(AgentProfileText.clean(nil))
@@ -198,7 +265,7 @@ final class AgentOrderTests: XCTestCase {
     }
 
     func testSnapshotFixtureIsAlreadyInListOrder() throws {
-        guard case .snapshot(let agents, _, _, _, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
+        guard case .snapshot(let agents, _, _, _, _, _, _, _, _) = try Fixture.frame("snapshot-v17.json") else { return XCTFail("not a snapshot") }
         let expected = ["claude-workers", "rvn", "recapp", "heartbit", "yourproblemsuka"]
         XCTAssertEqual(agents.map(\.id), expected)
         XCTAssertEqual(AgentOrder.sorted(agents.reversed()).map(\.id), expected)

@@ -5,7 +5,7 @@ import { chirp, closeNotification, notify } from "../notify.ts";
 import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
 import { toast, useToasts } from "../toast.ts";
-import type { InboxItem, Message } from "../types.ts";
+import type { InboxItem, Message, TodoItem } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
 import { activityOf } from "./Activity.tsx";
@@ -24,6 +24,7 @@ import { AgentInfo, SubPanel } from "./SubPanel.tsx";
 
 const EMPTY: Message[] = [];
 const NO_ITEMS: InboxItem[] = [];
+const NO_TODOS: TodoItem[] = [];
 
 const IDLE_MS = 10 * 60_000;
 const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
@@ -421,6 +422,7 @@ export function App() {
   const inboxPane = (
     <InboxPane
       items={state.inbox ?? NO_ITEMS}
+      todos={state.todos ?? NO_TODOS}
       agents={state.agents}
       messages={state.messages}
       outbox={state.outbox}
@@ -522,6 +524,7 @@ export function App() {
               sleep={state.sleep}
               mode={narrow ? "phone" : left}
               inbox={state.inbox}
+              todos={state.todos}
               inboxSelected={!narrow && inboxShown}
               usage={state.usage}
               canCreate={state.newAgent !== null}

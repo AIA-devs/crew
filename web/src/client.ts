@@ -1,6 +1,6 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
 import { parseLook } from "./brand/bird.ts";
-import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, UsageMeter, VoiceView } from "./types.ts";
+import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, TodoItem, UsageMeter, VoiceView } from "./types.ts";
 import { usageOf } from "./usage.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
@@ -37,6 +37,7 @@ export type State = {
   banner: { level: "info" | "error"; text: string } | null;
   outbox: Outgoing[];
   inbox: InboxItem[] | null;
+  todos: TodoItem[] | null;
   usage: UsageMeter[];
   memories: Record<string, MemoryView | null>;
   archived: ArchivedAgent[];
@@ -216,6 +217,11 @@ function inboxOf(value: unknown): InboxItem[] | null {
   return value.filter((i): i is InboxItem => !!i && typeof i.id === "string" && typeof i.kind === "string" && (typeof i.agentId === "string" || (i.kind === "pr" && i.agentId === null)));
 }
 
+function todosOf(value: unknown): TodoItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((i): i is TodoItem => !!i && typeof i.id === "string" && typeof i.title === "string" && typeof i.done === "boolean");
+}
+
 export function memoryItemOf(view: MemoryView | null | undefined, itemId: string) {
   for (const section of view?.sections ?? []) {
     const item = section.items.find((i) => i.id === itemId);
@@ -262,6 +268,7 @@ export class CrewClient {
     banner: null,
     outbox: [],
     inbox: null,
+    todos: null,
     usage: [],
     memories: {},
     archived: [],
@@ -570,6 +577,18 @@ export class CrewClient {
     return this.rawSend({ t: "inbox.refresh" });
   }
 
+  addTodo(title: string): boolean {
+    return this.rawSend({ t: "todo.add", title });
+  }
+
+  setTodo(id: string, change: { done?: boolean; title?: string }): boolean {
+    return this.rawSend({ t: "todo.set", id, ...change });
+  }
+
+  removeTodo(id: string): boolean {
+    return this.rawSend({ t: "todo.remove", id });
+  }
+
   refreshUsage(): boolean {
     return this.rawSend({ t: "usage.refresh" });
   }
@@ -833,7 +852,7 @@ export class CrewClient {
         const rejoin = this.freshSocket;
         this.freshSocket = false;
         this.applySnapshot((frame.agents ?? []).map(agentOf), frame.messages ?? {}, clampSpeechRate(frame.speechRate), sleepOf(frame.sleep), inboxOf(frame.inbox), rejoin);
-        this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent), usage: usageOf(frame.usage) });
+        this.set({ archived: archivedOf(frame.archived), newAgent: newAgentOf(frame.newAgent), usage: usageOf(frame.usage), todos: todosOf(frame.todos) });
         this.checkLanding();
         return;
       }
@@ -842,6 +861,9 @@ export class CrewClient {
         if (inbox) this.set({ inbox });
         return;
       }
+      case "todos":
+        if (Array.isArray(frame.items)) this.set({ todos: todosOf(frame.items) });
+        return;
       case "usage":
         if (Array.isArray(frame.meters)) this.set({ usage: usageOf(frame.meters) });
         return;

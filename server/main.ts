@@ -32,6 +32,7 @@ import { Settler } from "./settler.ts";
 import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
+import { Todos } from "./todos.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
 import { CLAUDE_DRIVER, type T3 } from "./t3/types.ts";
@@ -94,6 +95,7 @@ export type App = {
   calls: CallLike;
   push: Push;
   sleep: Sleep;
+  todos: Todos;
   serverFiles: FilePolicy | null;
   schedules: Scheduler;
   roster: Roster;
@@ -227,6 +229,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const chat = new Chat(store, broadcast);
   const files = new Files({ home: cfg.home, store, clock, video: overrides.videoTools === undefined ? FfmpegTools.find() : overrides.videoTools, log: (kind, detail) => store.addEvent(kind, null, detail) });
   const sleep = new Sleep({ store, clock, broadcast });
+  const todos = new Todos({ store, broadcast });
   let supervisor: Supervisor | null = null;
   let calls: CallLike | null = null;
   let subs: Subagents | null = null;
@@ -450,7 +453,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     log,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
+  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
   const wsServer = new WsServer({
     hub,
     store,
@@ -471,6 +474,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     setPinned: (agentId, pinned) => void agents.setPinned(agentId, pinned),
     sleep: () => sleep.state(),
     setSleep: (on) => void sleep.set(on, null, "client", "always"),
+    todos: () => todos.items(),
+    todoAdd: (title) => void todos.add(title, null),
+    todoSet: (id, change) => void todos.update(id, change, null),
+    todoRemove: (id) => void todos.remove(id, null),
     deviceRegistered: () => push?.scheduleBadge(),
     answerSecret: (input) => prompts.answer(input),
     inbox: () => supervisor!.inbox(),
@@ -559,6 +566,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     calls,
     push,
     sleep,
+    todos,
     get serverFiles() {
       return serverFiles;
     },

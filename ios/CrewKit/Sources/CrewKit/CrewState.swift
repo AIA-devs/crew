@@ -31,6 +31,7 @@ public struct CrewState: Hashable, Sendable {
     public var speechRate: Double = SpeechRate.min
     public var sleep: SleepState?
     public var inbox: [InboxItem] = []
+    public var todos: [TodoItem] = []
     public var usage: [UsageMeter] = []
     public var memory: [String: MemoryView] = [:]
     public var memoryMissing: Set<String> = []
@@ -59,7 +60,7 @@ public struct CrewState: Hashable, Sendable {
 
     public mutating func apply(_ frame: ServerFrame) {
         switch frame {
-        case .snapshot(let agents, let lists, let rate, let sleep, let inbox, let archived, let newAgent, let usage):
+        case .snapshot(let agents, let lists, let rate, let sleep, let inbox, let archived, let newAgent, let usage, let todos):
             var sortedLists: [String: [Message]] = [:]
             var calls: [String: CallView] = [:]
             for (agentId, list) in lists {
@@ -90,6 +91,7 @@ public struct CrewState: Hashable, Sendable {
             self.archived = archived ?? []
             self.newAgent = newAgent
             self.usage = usage ?? []
+            self.todos = todos ?? []
         case .archived(let list):
             archived = list
         case .agentRemoved(let agentId):
@@ -98,6 +100,8 @@ public struct CrewState: Hashable, Sendable {
             self.sleep = sleep
         case .inbox(let items):
             inbox = items
+        case .todos(let items):
+            todos = items
         case .usage(let meters):
             usage = meters
         case .memory(let agentId, let view):

@@ -83,6 +83,24 @@ final class SnapshotStoreTests: XCTestCase {
         XCTAssertTrue(old.ready)
     }
 
+    func testTheCacheKeepsTodosAndAnOlderCacheHasNone() throws {
+        var state = try liveState()
+        let todos = [
+            TodoItem(id: "t2", title: "Call the bank", createdAt: "2026-12-18T09:00:00.000Z", updatedAt: "2026-12-18T09:00:00.000Z"),
+            TodoItem(id: "t1", title: "Renew the domain", done: true, createdAt: "2026-12-17T09:00:00.000Z", updatedAt: "2026-12-18T08:00:00.000Z", doneAt: "2026-12-18T08:00:00.000Z"),
+        ]
+        state.apply(.todos(todos))
+        let store = SnapshotStore(directory: directory)
+        try store.save(state, server: "wss://claude-box/ws")
+        let restored = try XCTUnwrap(store.load(server: "wss://claude-box/ws"))
+        XCTAssertEqual(restored.todos, todos)
+        XCTAssertEqual(restored.agents, state.agents)
+        let older = #"{"version":1,"savedAt":1800000000,"agents":[],"voices":[],"messages":{},"inbox":[]}"#
+        let old = try SnapshotStore.decode(Data(older.utf8)).restored()
+        XCTAssertEqual(old.todos, [])
+        XCTAssertTrue(old.ready)
+    }
+
     func testOtherVersionIsIgnoredButItsServerIsKept() throws {
         var cache = CachedCrew(state: try liveState(), server: "wss://crew.example.ts.net:8443/ws")
         cache.version = 99

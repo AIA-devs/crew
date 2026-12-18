@@ -13,6 +13,7 @@ import { type StartResult, steeredSubText, type Subagents } from "./subagents.ts
 import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
+import { todoLabel, type Todos } from "./todos.ts";
 import type { CrewTree } from "./tree.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import { steerPlan, type T3, threadGone } from "./t3/types.ts";
@@ -34,6 +35,7 @@ export type ApiDeps = {
   push: Push;
   clients(): ClientState[];
   sleep?: Sleep;
+  todos?: Todos;
   schedules?: Scheduler;
   peers?: Peers;
   tree?: () => CrewTree;
@@ -135,6 +137,10 @@ function startLine(event: EventRow | null, threadId: string | null): string {
 
 function cutText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function unknownTodo(id: string): string {
+  return `no task ${todoLabel(id)} on the list (crew todo list)`;
 }
 
 function shortId(id: string): string {
@@ -287,6 +293,32 @@ export class Api {
         const lines = items.map((item) => `a${item.id} · ${item.task ?? "-"} · ${item.text} · since ${deps.agents.stamp(new Date(item.createdAt))}`);
         return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items: items.map((item) => ({ id: `a${item.id}`, text: item.text, task: item.task, createdAt: item.createdAt })) };
       },
+      "todo/add": (agentId, body) => {
+        const item = this.todos().add(str(body.title), agentId);
+        return { text: `${item.id} added`, id: item.id };
+      },
+      "todo/done": (agentId, body) =>
+        this.todoEach(body, "done", (id) => {
+          const outcome = this.todos().setDone(id, true, agentId);
+          return outcome === "unknown" ? null : outcome === "changed" ? "done" : "was already done";
+        }),
+      "todo/undone": (agentId, body) =>
+        this.todoEach(body, "undone", (id) => {
+          const outcome = this.todos().setDone(id, false, agentId);
+          return outcome === "unknown" ? null : outcome === "changed" ? "is open again" : "was not done";
+        }),
+      "todo/remove": (agentId, body) => this.todoEach(body, "remove", (id) => (this.todos().remove(id, agentId) === "unknown" ? null : "removed")),
+      "todo/rename": (agentId, body) => {
+        const id = str(body.id).trim();
+        if (!id) throw new UserError("usage: crew todo rename <id> <title>|-");
+        if (this.todos().rename(id, str(body.title), agentId) === "unknown") throw new UserError(unknownTodo(id), 404);
+        return { text: `${todoLabel(id)} renamed`, id: todoLabel(id) };
+      },
+      "todo/list": () => {
+        const items = this.todos().items();
+        const lines = items.map((item) => `${item.id} · ${item.doneAt ? `done ${deps.agents.stamp(new Date(item.doneAt))}` : "to do"} · ${item.title}`);
+        return { text: lines.length > 0 ? lines.join("\n") : "(empty)", items };
+      },
       "later/add": (agentId, body) => {
         const result = this.scheduler().addReminder(agentId, { at: body.at ? str(body.at) : null, every: body.every ? str(body.every) : null, until: body.until ? str(body.until) : null, task: body.task ? str(body.task) : null, text: str(body.text) });
         return { text: result.text, id: `r${result.row.id}`, existed: result.existed, nextAt: result.row.nextAt };
@@ -396,6 +428,28 @@ export class Api {
   private peers(): Peers {
     if (!this.deps.peers) throw new UserError("messages between super agents are not available", 503);
     return this.deps.peers;
+  }
+
+  private todos(): Todos {
+    if (!this.deps.todos) throw new UserError("the to-do list is not available", 503);
+    return this.deps.todos;
+  }
+
+  private todoEach(body: Body, action: string, apply: (id: string) => string | null): Result {
+    const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((id) => str(id).trim()).filter(Boolean);
+    if (ids.length === 0) throw new UserError(`usage: crew todo ${action} <id> [<id>…]`);
+    const lines: string[] = [];
+    let known = 0;
+    for (const id of ids) {
+      const said = apply(id);
+      if (said === null) lines.push(unknownTodo(id));
+      else {
+        known += 1;
+        lines.push(`${todoLabel(id)} ${said}`);
+      }
+    }
+    if (known === 0) throw new UserError(lines.join("\n"), 404);
+    return { text: lines.join("\n") };
   }
 
   private scheduler(): Scheduler {

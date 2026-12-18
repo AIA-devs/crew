@@ -104,6 +104,27 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(state.usage, [])
     }
 
+    func testTodosKeepTheNewestListAndAnOlderSnapshotClearsThem() throws {
+        var state = CrewState()
+        XCTAssertEqual(state.todos, [])
+        let bank = TodoItem(id: "t1", title: "Call the bank")
+        let domain = TodoItem(id: "t2", title: "Renew the domain", done: true, doneAt: "2026-12-18T08:00:00.000Z")
+        state.apply(.snapshot(agents: [], messages: [:], todos: [bank, domain]))
+        XCTAssertEqual(state.todos, [bank, domain])
+        state.apply(.todos([domain]))
+        XCTAssertEqual(state.todos, [domain])
+        state.apply(ServerFrame.decode(#"{"t":"todos"}"#) ?? .ping)
+        XCTAssertEqual(state.todos, [domain])
+        state.apply(.inbox([]))
+        state.remove(agentId: "rvn")
+        XCTAssertEqual(state.todos, [domain])
+        state.apply(.todos([]))
+        XCTAssertEqual(state.todos, [])
+        state.apply(.todos([bank]))
+        state.apply(try Fixture.frame("snapshot-full.json"))
+        XCTAssertEqual(state.todos, [])
+    }
+
     func testMessageCap() {
         var state = CrewState()
         for id in (1...(CrewState.maxMessages + 5)).reversed() {

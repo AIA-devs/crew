@@ -266,12 +266,14 @@ public struct InboxPage: Hashable, Sendable {
     public var summary: String
     public var count: Int
     public var tone: InboxTone
+    public var todo: TodoSection
 
-    public init(sections: [InboxSection], summary: String, count: Int, tone: InboxTone) {
+    public init(sections: [InboxSection], summary: String, count: Int, tone: InboxTone, todo: TodoSection = TodoSection()) {
         self.sections = sections
         self.summary = summary
         self.count = count
         self.tone = tone
+        self.todo = todo
     }
 
     public var isEmpty: Bool { count == 0 }
@@ -282,12 +284,11 @@ public struct InboxPage: Hashable, Sendable {
 }
 
 public enum InboxText {
-    public static let title = "Waiting for you"
+    public static let title = "Tasks"
     public static let empty = "Nothing waits for you"
 
-    public static func summary(_ items: [InboxItem]) -> String {
+    public static func summary(_ items: [InboxItem], todos: Int = 0) -> String {
         let shown = items.filter(\.isShowable)
-        guard !shown.isEmpty else { return empty }
         func count(_ kind: InboxKind) -> Int { shown.filter { $0.kind == kind }.count }
         let parts: [String] = [
             words(count(.question), "question", "questions"),
@@ -296,7 +297,9 @@ public enum InboxText {
             words(count(.missedCall), "missed call", "missed calls"),
             words(count(.pr), "pull request", "pull requests"),
             words(count(.agenda), "to discuss", "to discuss"),
+            TodoText.count(todos),
         ].compactMap { $0 }
+        guard !parts.isEmpty else { return empty }
         return parts.joined(separator: " · ")
     }
 
@@ -320,7 +323,7 @@ extension CrewState {
         return messages(for: message.agentId).last { $0.id == message.id } ?? message
     }
 
-    public func inboxPage(now: Date, calendar: Calendar) -> InboxPage {
+    public func inboxPage(now: Date, calendar: Calendar, todoEdits: TodoEdits = TodoEdits()) -> InboxPage {
         let shown = inbox.filter(\.isShowable)
         var grouped: [InboxSectionKind: [InboxEntry]] = [:]
         for item in shown {
@@ -343,6 +346,8 @@ extension CrewState {
             guard let entries = grouped[kind], !entries.isEmpty else { return nil }
             return InboxSection(kind: kind, entries: entries)
         }
-        return InboxPage(sections: sections, summary: InboxText.summary(shown), count: shown.count, tone: InboxText.tone(shown))
+        let todo = TodoSection(rows: todoEdits.rows(todos))
+        let open = todo.openCount
+        return InboxPage(sections: sections, summary: InboxText.summary(shown, todos: open), count: shown.count + open, tone: InboxText.tone(shown), todo: todo)
     }
 }

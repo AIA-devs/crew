@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView, InboxItem, InboxKind, Message, SecretBody, SleepState, SubView } from "./types.ts";
+import type { AgentStatus, AgentView, InboxItem, InboxKind, Message, SecretBody, SleepState, SubView, TodoItem } from "./types.ts";
 
 export function cls(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -180,8 +180,12 @@ export function sleepOf(value: unknown): SleepState {
   return { since: v.since, by: typeof v.by === "string" ? v.by : null };
 }
 
-export function inboxSummary(items: InboxItem[]): string {
-  if (items.length === 0) return "Nothing waits for you";
+export function openTodos(todos: TodoItem[] | null | undefined): number {
+  return todos ? todos.filter((t) => !t.done).length : 0;
+}
+
+export function inboxSummary(items: InboxItem[], todos = 0): string {
+  if (items.length === 0 && todos === 0) return "Nothing waits for you";
   const n = (kind: InboxKind) => items.filter((i) => i.kind === kind).length;
   const parts: string[] = [];
   if (n("question")) parts.push(count(n("question"), "question"));
@@ -190,6 +194,7 @@ export function inboxSummary(items: InboxItem[]): string {
   if (n("missed-call")) parts.push(count(n("missed-call"), "missed call"));
   if (n("pr")) parts.push(count(n("pr"), "pull request"));
   if (n("agenda")) parts.push(`${n("agenda")} to discuss`);
+  if (todos) parts.push(`${todos} to do`);
   return parts.join(" · ");
 }
 
