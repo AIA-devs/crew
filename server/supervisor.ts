@@ -93,7 +93,7 @@ export type SupervisorDeps = {
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
   wake?(how: string, at: string): void;
-  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean; moveOnLimit?(sub: SubRow): Promise<LimitMove | null> };
+  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean; moveOnLimit?(sub: SubRow): Promise<LimitMove | null>; settleInstance?(sub: SubRow): Promise<boolean> };
   settler?: { kick(): Promise<void> };
   prompts?: Prompts;
   pullRequests?: { list(): OwnedPullRequest[] };
@@ -466,6 +466,22 @@ export class Supervisor {
         await this.resumeLimited();
       } catch (error) {
         note(error, null, null);
+      }
+      if (this.deps.fallback) {
+        for (const agent of this.deps.agents.list) {
+          try {
+            await this.deps.agents.settleInstance(agent.id);
+          } catch (error) {
+            note(error, agent.id, null);
+          }
+        }
+        for (const sub of this.ownSubs()) {
+          try {
+            await this.deps.subs?.settleInstance?.(sub);
+          } catch (error) {
+            note(error, sub.agent_id, sub.thread_id);
+          }
+        }
       }
       if (this.deps.prompts) {
         try {

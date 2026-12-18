@@ -17,7 +17,7 @@ function build(): void {
   db.exec(`
     CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
     CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
-    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL, provider_instance_id TEXT);
     CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL);
@@ -37,10 +37,14 @@ function build(): void {
   thread.run("t3", "p1", "Crew · HeartBit", "2026-11-30T09:00:00.000Z", null, null, JSON.stringify({ settledOverride: "settled", settledAt: "2026-11-30T10:00:00.000Z" }));
   thread.run("t4", "p1", "Deleted one", "2026-12-01T09:00:00.000Z", null, "2026-12-01T09:40:00.000Z", "{}");
   thread.run("t5", "p1", "Kept open", "2026-12-01T09:00:00.000Z", null, null, JSON.stringify({ settledOverride: "active", limitRecovery: { runId: "rx", resetAt: "2026-12-01T12:00:00.000Z", autoResume: true } }));
-  const run = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, '{}')");
-  run.run("r1", "t1", 1, "completed", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z");
-  run.run("r2", "t1", 2, "interrupted", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z");
-  run.run("r3", "t1", 3, "running", "2026-12-01T10:04:00.000Z", null);
+  const run = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, '{}', ?)");
+  run.run("r1", "t1", 1, "completed", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z", "claudeCrewMicro1");
+  run.run("r2", "t1", 2, "interrupted", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z", "claudeCrewMicro1");
+  run.run("r3", "t1", 3, "running", "2026-12-01T10:04:00.000Z", null, "claudeCrew");
+  run.run("q1", "q", 1, "completed", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z", "claudeCrewMicro1");
+  run.run("q2", "q", 2, "failed", "2026-12-01T10:02:00.000Z", "2026-12-01T10:03:00.000Z", "claudeCrew");
+  run.run("q3", "q", 3, "cancelled", "2026-12-01T10:04:00.000Z", "2026-12-01T10:04:00.000Z", "claudeMicro1");
+  run.run("q4", "q", 4, "queued", "2026-12-01T10:05:00.000Z", null, "claudeSub");
   const msg = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?, ?, ?)");
   msg.run("m1", "t1", "r1", "user", 0, "2026-12-01T10:00:00.000Z", JSON.stringify({ text: "[Andrei · text]\nпривет", createdBy: "user" }));
   msg.run("m2", "t1", "r1", "assistant", 0, "2026-12-01T10:00:30.000Z", JSON.stringify({ text: "Смотрю память" }));
@@ -185,6 +189,12 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.latestRun("t1")?.runId, "r3");
     assert.equal(reader.latestRun("t1")?.completedAt, null);
     assert.equal(reader.latestRun("none"), null);
+  });
+
+  test("the instance a thread last ran on: the newest run that started, not one queued or cancelled", () => {
+    assert.equal(reader.ranOn("t1"), "claudeCrew");
+    assert.equal(reader.ranOn("q"), "claudeCrew");
+    assert.equal(reader.ranOn("none"), null);
   });
 
   test("final assistant text ignores narration earlier in the run and the thinking T3 keeps as assistant messages", () => {
@@ -372,7 +382,7 @@ describe("T3Reader on a fixture database", () => {
   test("the database is opened read-only", () => {
     reader.runs("t1");
     const before = new DatabaseSync(dbPath, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs").get();
-    assert.equal(Number(before?.n), 8);
+    assert.equal(Number(before?.n), 12);
     assert.throws(() => (reader as unknown as { db: DatabaseSync }).db.exec("DELETE FROM orchestration_v2_projection_runs"), /readonly|read-only|attempt to write/i);
   });
 });
