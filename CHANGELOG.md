@@ -18,6 +18,7 @@ How to keep it:
 
 - Fixed: after a Claude usage limit reset, agents moved to another subscription went back only with their next message, so an agent nobody wrote to stayed on the other subscription for hours; now idle agents and the sub-agents Crew moved go back at once, and a running turn goes back when it ends. Sub-agents of an agent with a chosen instance stay where they are.
 - Fixed: a warning that ended while the app was closed or in the background stayed on screen after the app reconnected; now it goes away.
+- Sub-agents spend less on checks: the full local checks once before the merge, CI only when the change needs it, one background wait instead of polling, and a stop after the merge instead of watching CI.
 
 ## 0.1.0 (59) - 2026-12-16
 
