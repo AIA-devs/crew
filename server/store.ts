@@ -749,6 +749,11 @@ export class Store {
     return row ? { id: Number(row.id), at: String(row.at), kind: String(row.kind), agentId: String(row.agent_id), detail: parse(row.detail_json) } : null;
   }
 
+  lastThreadEvent(kind: string, threadId: string): EventRow | null {
+    const row = this.db.prepare("SELECT * FROM events WHERE kind = ? AND json_extract(detail_json, '$.threadId') = ? ORDER BY id DESC LIMIT 1").get(kind, threadId);
+    return row ? { id: Number(row.id), at: String(row.at), kind: String(row.kind), agentId: row.agent_id == null ? null : String(row.agent_id), detail: parse(row.detail_json) } : null;
+  }
+
   events(kind?: string, limit = 100): EventRow[] {
     const rows = kind
       ? this.db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?").all(kind, limit)

@@ -138,6 +138,7 @@ export interface T3 {
   thread(threadId: string): T3Thread | null;
   runs(threadId: string, afterOrdinal?: number): T3Run[];
   latestRun(threadId: string): T3Run | null;
+  ranOn?(threadId: string): string | null;
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   contextTokens(threadId: string): { used: number; max: number } | null;

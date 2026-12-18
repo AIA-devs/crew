@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve as resolvePath, sep } from "node:path";
 import type { Agents } from "./agents.ts";
-import { DEFAULT_MODEL, MODEL_SLUGS, renderSections } from "./agents.ts";
+import { DEFAULT_MODEL, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
@@ -166,6 +166,7 @@ export class Subagents {
   private readonly deps: SubsDeps;
   private readonly failedStarts = new Map<string, number>();
   private readonly pumps = new Map<string, { again: boolean; done: Promise<void> }>();
+  private readonly moveFailedAt = new Map<string, number>();
 
   constructor(deps: SubsDeps) {
     this.deps = deps;
@@ -254,7 +255,61 @@ export class Subagents {
     return { from, to, outcome: "resumed" };
   }
 
-  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string; note: string } | null> {
+  async settleInstance(sub: SubRow): Promise<boolean> {
+    const fallback = this.deps.fallback;
+    if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return false;
+    const threadId = sub.thread_id;
+    const failed = this.moveFailedAt.get(threadId);
+    if (failed !== undefined && this.now() - failed < MOVE_RETRY_MS) return false;
+    const current = this.threadSelection(threadId);
+    const from = current?.instanceId || sub.provider || this.globalProvider();
+    const model = current?.model || sub.model || DEFAULT_MODEL;
+    const chain = fallback.chain("sub");
+    const to = fallback.pick("sub", model);
+    if (to === null || to === from || chain.indexOf(to) >= chain.indexOf(from)) return false;
+    if (fallback.account(to).key === fallback.account(from).key) return false;
+    const ready = () => !this.deps.limits?.get(threadId) && this.deps.store.queuedFor(threadId) === 0 && !this.isRunning(sub) && this.deps.t3.backgroundTasks(threadId) === 0 && !this.switchedByHand(threadId);
+    if (!ready()) return false;
+    let moved: boolean;
+    try {
+      moved = await this.deps.agents.withThread(threadId, async () => {
+        const fresh = this.threadSelection(threadId);
+        if (!ready() || (fresh?.instanceId ?? null) !== (current?.instanceId ?? null)) return false;
+        await this.deps.t3.setSelection!(threadId, this.selectionTo(sub, fresh, to));
+        return true;
+      });
+    } catch (error) {
+      this.moveFailedAt.set(threadId, this.now());
+      this.deps.store.addEvent("subagent-switch-failed", sub.agent_id, { threadId, from, to, error: errorText(error), auto: "back" });
+      return false;
+    }
+    if (!moved) return false;
+    this.moveFailedAt.delete(threadId);
+    this.deps.store.updateSub(threadId, { provider: to });
+    this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: "back" });
+    this.deps.onChange(sub.agent_id);
+    return true;
+  }
+
+  private switchedByHand(threadId: string): boolean {
+    const last = this.deps.store.lastThreadEvent("subagent-switched", threadId);
+    return last !== null && !(last.detail as { auto?: string } | null)?.auto;
+  }
+
+  private backNote(sub: SubRow): string | null {
+    const fallback = this.deps.fallback;
+    if (!fallback?.enabled("sub")) return null;
+    const ran = this.deps.agents.ranOn(sub.thread_id);
+    const now = this.threadSelection(sub.thread_id)?.instanceId ?? null;
+    if (!ran || !now || ran === now || fallback.account(ran).key === fallback.account(now).key) return null;
+    const last = this.deps.store.lastThreadEvent("subagent-switched", sub.thread_id);
+    const detail = last?.detail as { auto?: string; to?: string } | null;
+    if (detail?.auto !== "back" || detail.to !== now) return null;
+    const stamp = (iso: string) => this.deps.agents.stamp(new Date(iso));
+    return movedNote({ from: fallback.account(ran), to: fallback.account(now), toLabel: this.instanceLabel(this.instance(now)), until: null, back: true, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
+  }
+
+  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string; note: string | null } | null> {
     const fallback = this.deps.fallback;
     if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return null;
     const threadId = sub.thread_id;
@@ -274,7 +329,7 @@ export class Subagents {
     this.deps.store.updateSub(threadId, { provider: to });
     this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: room.why });
     const stamp = (iso: string) => this.deps.agents.stamp(new Date(iso));
-    const note = movedNote({ from: fallback.account(from), to: fallback.account(to), toLabel: this.instanceLabel(this.instance(to)), until: room.until, back: false, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
+    const note = this.deps.agents.ranOn(threadId) === to ? null : movedNote({ from: fallback.account(from), to: fallback.account(to), toLabel: this.instanceLabel(this.instance(to)), until: room.until, back: false, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
     return { from, to, note };
   }
 
@@ -729,7 +784,9 @@ export class Subagents {
         }
         const moved = plan.running ? null : await this.moveIdle(sub);
         if (moved) movedTo = moved.to;
-        const text = [...texts, ...(moved ? [moved.note] : [])].join("\n\n");
+        const back = moved || plan.running ? null : this.backNote(sub);
+        const note = moved ? moved.note : back;
+        const text = [...texts, ...(note ? [note] : [])].join("\n\n");
         const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
         this.deps.store.dequeueSub(rows.map((row) => row.id));
         merged = rows.length;

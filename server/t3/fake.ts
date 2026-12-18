@@ -3,7 +3,7 @@ import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnsw
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
-type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string };
+type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string; instance?: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
@@ -103,8 +103,14 @@ export class FakeT3 implements T3 {
   }
 
   private runView(run: FakeRun): T3Run {
-    const { interruptReason: _reason, limit: _limit, steerInto: _steerInto, ...view } = run;
+    const { interruptReason: _reason, limit: _limit, steerInto: _steerInto, instance: _instance, ...view } = run;
     return { ...view };
+  }
+
+  ranOn(threadId: string): string | null {
+    this.readCheck();
+    const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
+    return runs[runs.length - 1]?.instance ?? null;
   }
 
   latestRun(threadId: string): T3Run | null {
@@ -495,12 +501,12 @@ export class FakeT3 implements T3 {
       else this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: target.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
       return { runId: target.runId, delivery: "steered" };
     }
-    const runId = this.enqueueRun(threadId, message);
-    thread.settled = null;
     if (opts.modelSelection && !opts.steer) {
       thread.selection = { ...opts.modelSelection };
       thread.model = opts.modelSelection.model;
     }
+    const runId = this.enqueueRun(threadId, message);
+    thread.settled = null;
     if (this.failAfterSend) {
       const error = this.failAfterSend;
       this.failAfterSend = null;
@@ -604,7 +610,7 @@ export class FakeT3 implements T3 {
     const ordinal = runs.length + 1;
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     const busy = this.busy(threadId);
-    const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null };
+    const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null, instance: this.threads.get(threadId)?.selection?.instanceId ?? null };
     runs.push(run);
     const messageId = randomUUID();
     this.messageList.get(threadId)!.push({ id: messageId, threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
@@ -642,6 +648,7 @@ export class FakeT3 implements T3 {
     const next = (this.runList.get(run.threadId) ?? []).find((r) => r.status === "queued");
     if (next) {
       next.status = "running";
+      next.instance = this.threads.get(run.threadId)?.selection?.instanceId ?? next.instance ?? null;
       this.scheduleAutoReply(next);
     }
   }

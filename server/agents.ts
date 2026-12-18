@@ -26,6 +26,7 @@ export const DEFAULT_MODEL = "claude-opus-5-5";
 export const MODEL_SLUGS: Record<string, string> = { opus: "claude-opus-5-5", fable: "claude-fable-5-2" };
 export const REFRESH_RETRY_MS = 60_000;
 export const OUTBOX_RETRY_MS = 30_000;
+export const MOVE_RETRY_MS = 60_000;
 export const MAX_ATTEMPTS = 120;
 export const MISSING_GRACE_MS = 2 * 60 * 1000;
 export const ADOPT_WINDOW_MS = 10 * 60 * 1000;
@@ -286,6 +287,7 @@ export class Agents {
   private readonly cliMessages = new Map<string, number[]>();
   private readonly lastTopic = new Map<string, { threadId: string; topic: string }>();
   private readonly warmed = new Map<string, string>();
+  private readonly moveFailedAt = new Map<string, number>();
 
   constructor(deps: AgentsDeps) {
     this.deps = deps;
@@ -928,23 +930,80 @@ export class Agents {
     return null;
   }
 
-  private moveNote(agentId: string, current: ModelSelection | null, next: ModelSelection | null): string | null {
+  ranOn(threadId: string): string | null {
+    try {
+      return this.deps.t3.ranOn?.(threadId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private isBack(from: string, to: string): boolean {
+    const chain = this.deps.fallback?.chain("agent") ?? [];
+    return chain.includes(to) && chain.indexOf(from) > chain.indexOf(to);
+  }
+
+  private moveNote(agentId: string, threadId: string, current: ModelSelection | null, next: ModelSelection | null): string | null {
     const fallback = this.deps.fallback;
-    if (!fallback || !current || !next || current.instanceId === next.instanceId) return null;
-    const from = fallback.account(current.instanceId);
-    const to = fallback.account(next.instanceId);
+    if (!fallback || !current || this.config(agentId).sourceThreadId) return null;
+    const target = next ?? current;
+    const ran = this.ranOn(threadId) ?? current.instanceId;
+    if (ran === target.instanceId) return null;
+    const from = fallback.account(ran);
+    const to = fallback.account(target.instanceId);
     if (from.key === to.key) return null;
-    const chain = fallback.chain("agent");
-    const back = chain.indexOf(current.instanceId) > chain.indexOf(next.instanceId) && chain.includes(next.instanceId);
-    const until = back ? null : fallback.until(current.instanceId, next.model);
-    this.deps.store.addEvent("agent-moved", agentId, { from: current.instanceId, to: next.instanceId, back, until });
-    return movedNote({ from, to, toLabel: fallback.label(next.instanceId), until, back, stamp: (iso) => this.stamp(new Date(iso)) });
+    const back = this.isBack(ran, target.instanceId);
+    const until = back ? null : fallback.until(ran, target.model);
+    if (current.instanceId !== target.instanceId) this.deps.store.addEvent("agent-moved", agentId, { from: ran, to: target.instanceId, back, until });
+    return movedNote({ from, to, toLabel: fallback.label(target.instanceId), until, back, stamp: (iso) => this.stamp(new Date(iso)) });
   }
 
   wouldMove(agentId: string): boolean {
+    const threadId = this.row(agentId).current_thread_id;
+    const current = this.currentSelection(agentId);
+    if (!threadId || current === null || this.config(agentId).sourceThreadId) return false;
+    const target = this.selectionFor(agentId, current)?.instanceId ?? current.instanceId;
+    return (this.ranOn(threadId) ?? current.instanceId) !== target;
+  }
+
+  private backMove(agentId: string): { threadId: string; current: ModelSelection; next: ModelSelection } | null {
+    const fallback = this.deps.fallback;
+    const row = this.row(agentId);
+    const threadId = row.current_thread_id;
+    if (!fallback || !threadId || row.stale !== 0 || row.prepare_run_id || row.reset_requested_at || this.gone.has(agentId) || this.refreshing.has(agentId) || this.hasOutbox(agentId)) return null;
     const current = this.currentSelection(agentId);
     const next = this.selectionFor(agentId, current);
-    return current !== null && next !== null && current.instanceId !== next.instanceId;
+    if (!current || !next || !this.isBack(current.instanceId, next.instanceId)) return null;
+    if (fallback.account(current.instanceId).key === fallback.account(next.instanceId).key || !fallback.room(next.instanceId, next.model).ok) return null;
+    if (this.deps.callActive(agentId) || this.deps.limits?.paused(threadId) || this.threadBusy(threadId) || this.deps.t3.backgroundTasks(threadId) > 0) return null;
+    return { threadId, current, next };
+  }
+
+  settleInstance(agentId: string): Promise<boolean> {
+    const t3 = this.deps.t3;
+    if (!this.deps.fallback?.enabled("agent") || !t3.setSelection || !this.byId.has(agentId) || this.config(agentId).sourceThreadId) return Promise.resolve(false);
+    const failed = this.moveFailedAt.get(agentId);
+    if (failed !== undefined && this.deps.clock().getTime() - failed < MOVE_RETRY_MS) return Promise.resolve(false);
+    if (!this.backMove(agentId)) return Promise.resolve(false);
+    return this.chain(`agent:${agentId}`, async () => {
+      const move = this.byId.has(agentId) ? this.backMove(agentId) : null;
+      if (!move) return false;
+      const { threadId, current, next } = move;
+      this.beginSend(threadId);
+      try {
+        await t3.setSelection!(threadId, next);
+      } catch (error) {
+        this.moveFailedAt.set(agentId, this.deps.clock().getTime());
+        this.deps.store.addEvent("agent-move-failed", agentId, { threadId, from: current.instanceId, to: next.instanceId, error: errorText(error) });
+        return false;
+      } finally {
+        this.endSend(threadId);
+      }
+      this.moveFailedAt.delete(agentId);
+      this.deps.store.addEvent("agent-moved", agentId, { from: current.instanceId, to: next.instanceId, back: true, until: null, idle: true });
+      this.deps.onChange(agentId);
+      return true;
+    });
   }
 
   private async rawSend(agentId: string, threadId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): Promise<SendResult> {
@@ -952,7 +1011,7 @@ export class Agents {
     try {
       const current = this.currentSelection(agentId);
       const modelSelection = this.selectionFor(agentId, current);
-      const note = payload.moveNoted === true ? null : this.moveNote(agentId, current, modelSelection);
+      const note = payload.moveNoted === true ? null : this.moveNote(agentId, threadId, current, modelSelection);
       const images = nativeImages(payload.attachments);
       const result = await this.deps.t3.send(threadId, note ? `${text}\n\n${note}` : text, { ...(modelSelection ? { modelSelection } : {}), ...(images.length > 0 ? { images } : {}) });
       this.syncWarm(agentId);

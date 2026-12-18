@@ -58,6 +58,10 @@ export class RealT3 implements T3 {
     return this.reader.latestRun(threadId);
   }
 
+  ranOn(threadId: string): string | null {
+    return this.reader.ranOn(threadId);
+  }
+
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[] {
     return this.reader.messages(threadId, opts);
   }

@@ -567,7 +567,7 @@ describe("WebSocket protocol", () => {
     await waitFor(() => app.stub.log.includes(`decline ${second.id}`));
   });
 
-  test("a banner is sent on connect while active, and errors in a frame do not drop the socket", async () => {
+  test("the banner is sent on connect, an empty one too so a client clears a banner it missed the end of, and errors in a frame do not drop the socket", async () => {
     app = makeApp();
     await boot(app);
     app.hub.setBanner("t3db", "error", "База T3 не читается: locked");
@@ -581,6 +581,10 @@ describe("WebSocket protocol", () => {
     await client.find((f) => f.t === "message" && f.message.kind === "notice" && f.message.body.text === "This question wasn’t found.");
     app.hub.setBanner("t3db", "error", null);
     await client.find((f) => f.t === "banner" && f.text === "");
+    const later = new Client(port);
+    await later.open();
+    assert.deepEqual(await later.find((f) => f.t === "banner"), { t: "banner", level: "info", text: "" });
+    later.close();
   });
 
   test("tree.watch sends the tree at once and again only when it changed; nothing after off or without watchers; a malformed frame is ignored", async () => {
