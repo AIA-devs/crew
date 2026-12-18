@@ -1115,7 +1115,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     const sent = sentTo(app, alpha).length;
     app.fake.reply(alpha, "Почти готово.");
     await app.supervisor.poll();
-    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === alpha).map((s) => s.selection), [{ instanceId: "claudeCrew", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] }], "moved back with its model and effort, without a message");
+    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === alpha).map((s) => s.selection), [{ instanceId: "claudeCrew", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] }], "moved back with its model and effort, without a message");
     assert.equal(sentTo(app, alpha).length, sent);
     const moved = () => app.store.events("agent-moved").filter((e) => e.agentId === "alpha").map((e) => e.detail);
     assert.deepEqual(moved(), [{ from: "claudeCrewMicro1", to: "claudeCrew", back: true, until: null, idle: true }]);

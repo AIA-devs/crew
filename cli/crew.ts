@@ -76,7 +76,7 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew later cancel <id> [<id>…]          cancel reminders (r12) or watchers (w3); crew watch cancel too
   crew sleep on|off                       ${owner}'s sleep mode: alerts arrive quietly, only a call rings
   crew recall <slug> [--messages N]       the last chat messages filed under a topic, word for word
-  crew model opus|fable                   model for your future contexts
+  crew model opus|fable                   your model, from your next message on
   crew reset --reason <text>              drop a context that has gone wrong, after this turn
   crew status                             open questions, sub-agents, lists, context size, model
 

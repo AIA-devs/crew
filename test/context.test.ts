@@ -393,6 +393,8 @@ describe("new contexts", () => {
     assert.match(app.fake.sentTo(thread)[0]!, /^\[Andrei · call · /);
     assert.deepEqual(app.fake.selections.map((entry) => [entry.threadId, entry.modelSelection?.options?.[0]?.value]), [[thread, "medium"]]);
     assert.equal(app.fake.runs(thread).length, 2);
+    const start = app.fake.calls.find((entry) => entry.kind === "start");
+    assert.equal(start && start.kind === "start" ? start.input.effort : null, "medium", "the new context's first turn in a call starts at the call's effort");
   });
 
   test("CREW_PROVIDER starts super agent threads on that T3 provider instance and names it in the rules and every message's model selection; sub-agents keep the default", async () => {
@@ -403,6 +405,7 @@ describe("new contexts", () => {
     const thread = app.store.agent("alpha")!.current_thread_id!;
     const starts = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
     assert.equal(starts[0]!.provider, "claudeCrew");
+    assert.equal((starts[0] as { effort?: string }).effort, "high", "a new context's first turn in the chat starts at the chat's effort");
     assert.ok(starts[0]!.message.includes("Switch with instanceId claudeCrew."));
     app.fake.reply(thread, "[[topic: general]]\nпривет");
     await app.supervisor.poll();

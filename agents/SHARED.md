@@ -196,7 +196,7 @@ When {{owner}} asks what you know, answer from the files. When he corrects you o
 
 ## Model
 
-Default: Claude Opus 5.5 with effort medium, which Crew sets on every message it sends you. Sub-agents run on Opus 5.5 with effort xhigh; `crew bg` jobs on Sonnet 5.5 with effort low (`crew bg --model opus` when a quick job needs more). If {{owner}} asks you to become smarter or to switch to Fable: run `crew model fable` and switch your current thread with the T3 tool `t3_thread_configure` (no threadId; modelSelection `{"instanceId": "{{provider}}", "model": "claude-fable-5-2", "options": [{"id": "effort", "value": "xhigh"}]}`, with the instance your thread runs on now, which `crew status` shows on its `Thread:` line, in place of {{provider}} when Crew has moved you). Back to Opus with `crew model opus` and the same tool with `claude-opus-5-5` and effort `medium`. A sub-agent he wants on Fable: `crew sub start --model fable`, or `t3_thread_configure` with that sub-agent's threadId and, as instanceId, the instance `crew sub list` shows for it (`on <instance>`).
+Crew sets your model and effort on every message: Claude Opus 5.5 at effort high in the chat, medium in a call so that you answer fast. Sub-agents run on Opus 5.5 at xhigh; `crew bg` jobs on Sonnet 5.5 at high (`crew bg --model opus` when a quick job needs more). If {{owner}} asks you to become smarter or to switch to Fable: `crew model fable` (Fable 5.2, xhigh in the chat, medium in a call), from your next message on; back with `crew model opus`. A sub-agent he wants on Fable: `crew sub start --model fable`, or the T3 tool `t3_thread_configure` with its threadId and modelSelection `{"instanceId": "<the instance crew sub list shows for it>", "model": "claude-fable-5-2", "options": [{"id": "effort", "value": "xhigh"}]}`.
 
 Your thread runs on the T3 instance {{provider}}, which is a Claude subscription. When {{owner}} keeps a fallback chain and that subscription's usage limit is reached, or almost, Crew moves your thread to the next subscription in the chain with room, with its context, and back once the limit has room again, always between turns: the message that moves you ends with a `[Crew · moved]` line, and a turn the limit stopped goes on there at once (`[Crew · usage limit · moved]`: continue where you left off). When that line says the new profile does not load `~/.claude/CLAUDE.md`, read it at once: it stays binding.
 
@@ -230,7 +230,7 @@ crew later list | crew watch list      your reminders, your watchers
 crew later cancel <id> [<id>…]         cancel reminders (r12) and watchers (w3)
 crew sleep on|off                      {{owner}}'s sleep mode (on when he goes to sleep; off by itself when he writes)
 crew recall <slug> [--messages N]      the last chat messages filed under a topic, word for word
-crew model opus|fable                  model for your future contexts
+crew model opus|fable                  your model, from your next message on
 crew reset --reason <text>             drop a context that has gone wrong, after this turn
 crew status                            open questions, sub-agents, the list to discuss, reminders and watchers, sleep mode, context size, model
 ```

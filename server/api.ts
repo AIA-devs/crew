@@ -405,7 +405,7 @@ export class Api {
       },
       model: (agentId, body) => {
         const slug = deps.agents.setModel(agentId, str(body.model));
-        return { text: `model for future contexts: ${slug}`, model: slug };
+        return { text: `model from your next message on: ${slug}`, model: slug };
       },
       reset: (agentId, body) => {
         const reason = str(body.reason).trim();

@@ -37,13 +37,13 @@ describe("sub-agent naming", () => {
     assert.throws(() => modelSlug("gpt"), /unknown model/);
   });
 
-  test("background jobs: the configured model and effort by default; sonnet and haiku at that effort, opus and fable at medium", () => {
+  test("background jobs: the configured model and effort by default; sonnet and haiku at that effort, opus and fable at high", () => {
     const defaults = { model: "claude-sonnet-5-5", effort: "low" };
     assert.deepEqual(backgroundModel(null, defaults), { model: "claude-sonnet-5-5", effort: "low" });
     assert.deepEqual(backgroundModel("haiku", defaults), { model: "claude-haiku-5-5", effort: "low" });
     assert.deepEqual(backgroundModel("sonnet", { model: "claude-haiku-5-5", effort: "high" }), { model: "claude-sonnet-5-5", effort: "high" });
-    assert.deepEqual(backgroundModel("opus", defaults), { model: "claude-opus-5-5", effort: "medium" });
-    assert.deepEqual(backgroundModel("fable", defaults), { model: "claude-fable-5-2", effort: "medium" });
+    assert.deepEqual(backgroundModel("opus", defaults), { model: "claude-opus-5-5", effort: "high" });
+    assert.deepEqual(backgroundModel("fable", defaults), { model: "claude-fable-5-2", effort: "high" });
     assert.deepEqual(backgroundModel(null, { model: "haiku", effort: "low" }), { model: "claude-haiku-5-5", effort: "low" });
     assert.throws(() => backgroundModel("gpt", defaults), /unknown model gpt \(use sonnet, haiku, opus or fable\)/);
   });
@@ -258,8 +258,8 @@ describe("Subagents", () => {
     assert.equal(call.input.worktreeBase, undefined);
     assert.equal(call.input.branch, undefined);
     assert.equal(call.input.model, "claude-haiku-5-5");
-    assert.equal(call.input.effort, "low", "a background job starts on the background model at its effort, set explicitly");
-    assert.deepEqual(app.store.events("subagent-start").map((e) => [(e.detail as { model: string }).model, (e.detail as { effort: string }).effort]), [["claude-haiku-5-5", "low"]]);
+    assert.equal(call.input.effort, "high", "a background job starts on the background model at its effort, set explicitly");
+    assert.deepEqual(app.store.events("subagent-start").map((e) => [(e.detail as { model: string }).model, (e.detail as { effort: string }).effort]), [["claude-haiku-5-5", "high"]]);
     assert.equal(call.input.message, `# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\n${job}\n\n${backgroundLine()}\n`);
     assert.equal(app.store.sub(real)!.bg, 1);
     app.fake.reply(real, "Сборка зелёная.");

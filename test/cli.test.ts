@@ -401,7 +401,7 @@ describe("crew CLI", () => {
     for (const id of [placeholder, piped.stdout.split(" ")[0]!]) app.subs.mark("alpha", id, "stopped");
   });
 
-  test("bg runs on the background model at low effort; --model picks another one for the job", async () => {
+  test("bg runs on the background model at high effort; --model picks another one for the job", async () => {
     const plain = await crew(["bg", "Найди", "ссылку"], { env });
     assert.equal(plain.code, 0, plain.stderr);
     const opus = await crew(["bg", "--model", "opus", "Разбери", "лог"], { env });
@@ -413,9 +413,9 @@ describe("crew CLI", () => {
       const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === title);
       return call && call.kind === "start" ? [call.input.model, call.input.effort] : null;
     };
-    assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-5", "low"]);
-    assert.deepEqual(started("Разбери лог"), ["claude-opus-5-5", "medium"]);
-    assert.deepEqual(started("Сколько места на диске"), ["claude-haiku-5-5", "low"]);
+    assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-5", "high"]);
+    assert.deepEqual(started("Разбери лог"), ["claude-opus-5-5", "high"]);
+    assert.deepEqual(started("Сколько места на диске"), ["claude-haiku-5-5", "high"]);
     const bad = await crew(["bg", "--model", "gpt", "x"], { env });
     assert.equal(bad.code, 1);
     assert.equal(bad.stderr, "crew: --model must be sonnet, haiku, opus or fable\n");
@@ -535,7 +535,7 @@ describe("crew CLI", () => {
   });
 
   test("model and reset", async () => {
-    assert.equal((await crew(["model", "fable"], { env })).stdout, "model for future contexts: claude-fable-5-2\n");
+    assert.equal((await crew(["model", "fable"], { env })).stdout, "model from your next message on: claude-fable-5-2\n");
     assert.equal(app.store.agent("alpha")!.model, "claude-fable-5-2");
     assert.equal((await crew(["model", "gpt"], { env })).stderr, "crew: usage: crew model opus|fable\n");
     assert.equal((await crew(["reset", "--reason", "тема закрыта"], { env })).stdout, "this context will be dropped after this turn; your next input starts a new one\n");

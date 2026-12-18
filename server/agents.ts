@@ -35,7 +35,9 @@ export const ADOPT_SKEW_MS = 5_000;
 export const SINCE_LINES = 8;
 export const CALL_PREP_MAX_MS = 120_000;
 export const CALL_PREP_POLL_MS = 250;
-export const CHAT_EFFORT = "medium";
+export const CHAT_EFFORT = "high";
+export const FABLE_CHAT_EFFORT = "xhigh";
+export const CALL_EFFORT = "medium";
 export const SINCE_CHARS = 260;
 export const AREA_CHARS = 240;
 export const TAIL_CHARS = 700;
@@ -921,13 +923,19 @@ export class Agents {
     }
   }
 
+  turnEffort(agentId: string, model: string): string {
+    let inCall = false;
+    try {
+      inCall = this.deps.callActive(agentId);
+    } catch {}
+    return inCall ? CALL_EFFORT : model === MODEL_SLUGS.fable ? FABLE_CHAT_EFFORT : CHAT_EFFORT;
+  }
+
   selectionFor(agentId: string, current: ModelSelection | null = this.currentSelection(agentId)): ModelSelection | null {
     if (this.config(agentId).sourceThreadId) return null;
     const model = this.row(agentId).model || DEFAULT_MODEL;
-    const instanceId = this.instanceFor(agentId, model === DEFAULT_MODEL ? model : current?.model || model, current?.instanceId ?? null);
-    if (model === DEFAULT_MODEL) return { instanceId, model, options: [{ id: "effort", value: CHAT_EFFORT }] };
-    if (current && current.instanceId !== instanceId) return { ...current, instanceId };
-    return null;
+    const instanceId = this.instanceFor(agentId, model, current?.instanceId ?? null);
+    return { instanceId, model, options: [{ id: "effort", value: this.turnEffort(agentId, model) }] };
   }
 
   ranOn(threadId: string): string | null {
@@ -1169,7 +1177,9 @@ export class Agents {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const instance = this.instanceFor(agentId, model, null);
         const message = this.bootstrapText(agentId, unit, null, instance);
-        started = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance });
+        const begun = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance, effort: this.turnEffort(agentId, model) });
+        if (begun.selectionError) store.addEvent("agent-effort-failed", agentId, { threadId: begun.threadId, error: begun.selectionError });
+        started = begun;
       }
       const fresh = started;
       store.tx(() => {

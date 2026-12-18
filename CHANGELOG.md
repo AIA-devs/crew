@@ -14,6 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Agents think harder in the chat (effort high, Fable xhigh) and stay quick in calls (medium); a new context starts at the right level too, and `crew model fable` switches the agent at once.
+- Background jobs (`crew bg`) think at high instead of low, still on Sonnet.
+
 ## 0.1.0 (60) - 2026-12-18
 
 ### Web and iPhone
