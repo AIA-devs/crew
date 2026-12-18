@@ -231,7 +231,9 @@ export class T3Reader {
 
   ranOn(threadId: string): string | null {
     const row = this.query((sql) =>
-      sql("SELECT provider_instance_id AS instance FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status NOT IN ('queued', 'cancelled', 'rolled_back') AND provider_instance_id IS NOT NULL ORDER BY ordinal DESC LIMIT 1").get(threadId),
+      sql(
+        "SELECT provider_instance_id AS instance FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status <> 'queued' AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL) AND provider_instance_id IS NOT NULL ORDER BY ordinal DESC LIMIT 1",
+      ).get(threadId),
     );
     return row ? str(row.instance) : null;
   }

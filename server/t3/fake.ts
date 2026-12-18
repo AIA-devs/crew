@@ -109,7 +109,7 @@ export class FakeT3 implements T3 {
 
   ranOn(threadId: string): string | null {
     this.readCheck();
-    const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && run.status !== "cancelled" && run.status !== "rolled_back" && run.instance);
+    const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
     return runs[runs.length - 1]?.instance ?? null;
   }
 

@@ -268,13 +268,14 @@ export class Subagents {
     const to = fallback.pick("sub", model);
     if (to === null || to === from || chain.indexOf(to) >= chain.indexOf(from)) return false;
     if (fallback.account(to).key === fallback.account(from).key) return false;
-    if (this.deps.limits?.get(threadId) || this.deps.store.queuedFor(threadId) > 0 || this.isRunning(sub)) return false;
-    if (this.switchedByHand(threadId)) return false;
+    const ready = () => !this.deps.limits?.get(threadId) && this.deps.store.queuedFor(threadId) === 0 && !this.isRunning(sub) && this.deps.t3.backgroundTasks(threadId) === 0 && !this.switchedByHand(threadId);
+    if (!ready()) return false;
     let moved: boolean;
     try {
       moved = await this.deps.agents.withThread(threadId, async () => {
-        if (this.isRunning(sub)) return false;
-        await this.deps.t3.setSelection!(threadId, this.selectionTo(sub, current, to));
+        const fresh = this.threadSelection(threadId);
+        if (!ready() || (fresh?.instanceId ?? null) !== (current?.instanceId ?? null)) return false;
+        await this.deps.t3.setSelection!(threadId, this.selectionTo(sub, fresh, to));
         return true;
       });
     } catch (error) {
@@ -308,7 +309,7 @@ export class Subagents {
     return movedNote({ from: fallback.account(ran), to: fallback.account(now), toLabel: this.instanceLabel(this.instance(now)), until: null, back: true, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
   }
 
-  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string; note: string } | null> {
+  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string; note: string | null } | null> {
     const fallback = this.deps.fallback;
     if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return null;
     const threadId = sub.thread_id;
@@ -328,7 +329,7 @@ export class Subagents {
     this.deps.store.updateSub(threadId, { provider: to });
     this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: room.why });
     const stamp = (iso: string) => this.deps.agents.stamp(new Date(iso));
-    const note = movedNote({ from: fallback.account(from), to: fallback.account(to), toLabel: this.instanceLabel(this.instance(to)), until: room.until, back: false, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
+    const note = this.deps.agents.ranOn(threadId) === to ? null : movedNote({ from: fallback.account(from), to: fallback.account(to), toLabel: this.instanceLabel(this.instance(to)), until: room.until, back: false, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
     return { from, to, note };
   }
 
@@ -784,7 +785,8 @@ export class Subagents {
         const moved = plan.running ? null : await this.moveIdle(sub);
         if (moved) movedTo = moved.to;
         const back = moved || plan.running ? null : this.backNote(sub);
-        const text = [...texts, ...(moved ? [moved.note] : back ? [back] : [])].join("\n\n");
+        const note = moved ? moved.note : back;
+        const text = [...texts, ...(note ? [note] : [])].join("\n\n");
         const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
         this.deps.store.dequeueSub(rows.map((row) => row.id));
         merged = rows.length;

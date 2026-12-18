@@ -434,7 +434,7 @@ export class WsServer {
       if (voices) socket.send(JSON.stringify({ t: "voices", voices }));
       const web = this.deps.webVersion?.() ?? null;
       if (web) socket.send(JSON.stringify({ t: "version", web }));
-      if (hub.hasBanner()) socket.send(JSON.stringify(hub.bannerFrame()));
+      socket.send(JSON.stringify(hub.bannerFrame()));
       for (const frame of this.deps.actions.staleCallFrames?.() ?? []) socket.send(JSON.stringify(frame));
     } catch (error) {
       this.deps.log("ws-error", null, { error: errorText(error) });

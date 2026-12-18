@@ -1392,6 +1392,32 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.equal(ok(), true);
   });
 
+  test("a voice chat bound to a T3 Code copy keeps the instance Andrei picks there: Crew neither moves it nor says it moved", async () => {
+    const { restart } = chainApp();
+    const opus = (instanceId: string) => ({ instanceId, model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] });
+    app.fake.createThread({ title: "Design", model: "claude-opus-5-5", threadId: "source-1" });
+    app.fake.createThread({ title: "Voice", model: "claude-opus-5-5", threadId: "fork-1" });
+    const folder = join(app.cfg.home, "agents", "voice");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "agent.json"), JSON.stringify({ id: "voice", name: "Voice", projectRoot: app.fx.dir, worktrees: false, sourceThreadId: "source-1", forkThreadId: "fork-1" }));
+    writeFileSync(join(folder, "area.md"), "## Your area: Voice\n");
+    await restart();
+    assert.equal(app.agents.config("voice").sourceThreadId, "source-1");
+    await app.fake.setSelection("fork-1", opus("claudeAgent"));
+    await app.actions.andreiText("voice", "Привет");
+    assert.equal(sentTo(app, "fork-1").at(-1), "[Andrei · text]\nПривет");
+    app.fake.reply("fork-1", "Привет!");
+    await app.supervisor.poll();
+    await app.fake.setSelection("fork-1", opus("claudeMicro1"));
+    assert.equal(app.agents.wouldMove("voice"), false);
+    await app.actions.andreiText("voice", "Ещё");
+    assert.equal(sentTo(app, "fork-1").at(-1), "[Andrei · text]\nЕщё");
+    app.fake.reply("fork-1", "Да.");
+    await app.supervisor.poll();
+    assert.equal(app.fake.thread("fork-1")!.selection!.instanceId, "claudeMicro1");
+    assert.deepEqual(app.store.events("agent-moved"), []);
+  });
+
   test("in a call, his words the limit stopped are sent again on the next subscription and the answer is spoken", async () => {
     chainApp();
     const { alpha } = await boot(app);

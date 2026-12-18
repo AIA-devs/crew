@@ -945,7 +945,7 @@ export class Agents {
 
   private moveNote(agentId: string, threadId: string, current: ModelSelection | null, next: ModelSelection | null): string | null {
     const fallback = this.deps.fallback;
-    if (!fallback || !current) return null;
+    if (!fallback || !current || this.config(agentId).sourceThreadId) return null;
     const target = next ?? current;
     const ran = this.ranOn(threadId) ?? current.instanceId;
     if (ran === target.instanceId) return null;
@@ -961,7 +961,7 @@ export class Agents {
   wouldMove(agentId: string): boolean {
     const threadId = this.row(agentId).current_thread_id;
     const current = this.currentSelection(agentId);
-    if (!threadId || current === null) return false;
+    if (!threadId || current === null || this.config(agentId).sourceThreadId) return false;
     const target = this.selectionFor(agentId, current)?.instanceId ?? current.instanceId;
     return (this.ranOn(threadId) ?? current.instanceId) !== target;
   }
@@ -975,7 +975,7 @@ export class Agents {
     const next = this.selectionFor(agentId, current);
     if (!current || !next || !this.isBack(current.instanceId, next.instanceId)) return null;
     if (fallback.account(current.instanceId).key === fallback.account(next.instanceId).key || !fallback.room(next.instanceId, next.model).ok) return null;
-    if (this.deps.callActive(agentId) || this.deps.limits?.paused(threadId) || this.threadBusy(threadId)) return null;
+    if (this.deps.callActive(agentId) || this.deps.limits?.paused(threadId) || this.threadBusy(threadId) || this.deps.t3.backgroundTasks(threadId) > 0) return null;
     return { threadId, current, next };
   }
 
