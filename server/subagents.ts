@@ -8,7 +8,7 @@ import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
 import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved } from "./protocol.ts";
-import { activityLine } from "./supervisor.ts";
+import { activityLine, type Park, readPark } from "./supervisor.ts";
 import type { LimitAccount, Limits } from "./limits.ts";
 import type { ModelSelection, StartResult as T3StartResult, T3, T3Instance, T3Thread } from "./t3/types.ts";
 import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
@@ -514,7 +514,39 @@ export class Subagents {
     }
     if (sub.linked) return "idle";
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
+    const park = this.parkOf(sub);
+    if (park) return `idle, parked${park.reason ? `: ${park.reason}` : ""}`;
     return "idle, waits for a message";
+  }
+
+  parkOf(sub: SubRow): Park | null {
+    const park = readPark(sub);
+    if (!park) return null;
+    try {
+      return park.run === (this.deps.t3.latestRun(sub.thread_id)?.runId ?? null) ? park : null;
+    } catch {
+      return park;
+    }
+  }
+
+  park(agentId: string, id: string, reason: string | null): SubRow {
+    const sub = this.resolve(agentId, id);
+    const threadId = sub.thread_id;
+    if (sub.linked) throw new UserError(`${threadId} is a linked thread: the watchdog never reports it idle, so there is nothing to park.`, 409);
+    if (sub.state === "queued") throw new UserError(`${threadId} «${sub.title}» is still starting: park it once it has started (crew sub list).`, 409);
+    if (sub.state !== "active") throw new UserError(`${threadId} «${sub.title}» is ${sub.state}: the watchdog no longer watches it.`, 409);
+    let run: string | null;
+    try {
+      run = this.deps.t3.latestRun(threadId)?.runId ?? null;
+    } catch (error) {
+      throw new UserError(`T3 could not be read: ${errorText(error)}`, 502);
+    }
+    const text = (reason ?? "").replace(/\s+/g, " ").trim();
+    const park: Park = { at: new Date(this.now()).toISOString(), run, reason: text ? cut(text, 200) : null };
+    this.deps.store.updateSub(threadId, { parked_json: JSON.stringify(park) });
+    this.deps.store.addEvent("subagent-parked", agentId, { threadId, runId: run, reason: park.reason });
+    this.deps.onChange(agentId);
+    return this.deps.store.sub(threadId)!;
   }
 
   subLine(sub: SubRow): string {

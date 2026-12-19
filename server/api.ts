@@ -393,6 +393,10 @@ export class Api {
         const switched = await deps.subs.switchInstance(agentId, str(body.id), str(body.instance));
         return { ...switched, id: switched.threadId };
       },
+      "sub/park": (agentId, body) => {
+        const row = deps.subs.park(agentId, str(body.id), body.reason ? str(body.reason) : null);
+        return { text: `${row.thread_id} «${row.title}» parked: the watchdog does not report it idle until it starts a new turn; a stuck or failed run is still reported`, id: row.thread_id };
+      },
       "sub/done": async (agentId, body) => {
         const row = deps.subs.mark(agentId, str(body.id), "done");
         const worktree = await deps.subs.closeWorktree(row);

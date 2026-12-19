@@ -34,6 +34,9 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
   crew sub show <id> [--messages N]       a sub-agent's latest messages (default 6)
   crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped; Crew removes its worktree when
                                           that is clean and merged, else says what it kept and why
+  crew sub park <id> [--reason <text>]    a sub-agent that idles by design until events reach it (a lead
+                                          waiting for its pipeline): the watchdog stops reporting it idle
+                                          until it starts a new turn; stuck or failed runs are still reported
   crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]
                                           follow a thread started outside Crew: listed as linked, its turn
                                           ends come back as [Linked thread …] events; Crew never writes to it
@@ -481,6 +484,15 @@ async function sub(args: string[]): Promise<string> {
       if (!thread) throw new CliError("usage: crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]");
       return call("sub/link", { thread, task: flag(parsed, "task") ?? null, title: flag(parsed, "title") ?? null });
     }
+    case "park": {
+      const parsed = parse(rest, ["reason"]);
+      const usage = "usage: crew sub park <id> [--reason <text>]";
+      const id = parsed.positional[0];
+      if (!id || parsed.positional.length > 1 || [...parsed.flags.keys()].some((name) => name !== "reason")) throw new CliError(usage);
+      const reason = flag(parsed, "reason");
+      if (reason !== undefined && !reason.trim()) throw new CliError(usage);
+      return call("sub/park", { id, ...(reason ? { reason } : {}) });
+    }
     case "done":
     case "stop": {
       const id = rest[0];
@@ -488,7 +500,7 @@ async function sub(args: string[]): Promise<string> {
       return call(`sub/${action}`, { id });
     }
     default:
-      throw new CliError("usage: crew sub start|send|list|show|link|done|stop|instance|switch (crew --help)");
+      throw new CliError("usage: crew sub start|send|list|show|link|park|done|stop|instance|switch (crew --help)");
   }
 }
 

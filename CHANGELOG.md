@@ -19,6 +19,7 @@ How to keep it:
 - Agents think harder in the chat (effort high, Fable xhigh) and stay quick in calls (medium); a new context starts at the right level too, and `crew model fable` switches the agent at once.
 - Background jobs (`crew bg`) think at high instead of low, still on Sonnet.
 - Agents write shorter and plainer: the answer first, no bold headings, lists, recaps or offers at the end, no retold sub-agent reports and no list of sources.
+- A sub-agent that waits for events by design, such as a pipeline lead, can be parked (`crew sub park <id>`): the watchdog stops reporting it idle until its next turn; stuck or failed runs are still reported.
 
 ## 0.1.0 (60) - 2026-12-18
 
