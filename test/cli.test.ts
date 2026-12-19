@@ -45,7 +45,7 @@ describe("crew CLI", () => {
   test("--help lists every command with one line each", async () => {
     const run = await crew(["--help"]);
     assert.equal(run.code, 0);
-    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew todo add <title>|-", "crew todo done <id> [<id>…]", "crew todo undone <id> [<id>…]", "crew todo rename <id> <title>|-", "crew todo remove <id> [<id>…]", "crew todo list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]", "crew app-log [N]"]) {
+    for (const command of ["crew say", "crew ask", "crew call --reason", "crew sub start --title", "crew sub send", "crew sub list", "crew sub show", "crew sub link", "crew sub park <id> [--reason <text>]", "crew sub done", "crew bg [--model sonnet|haiku|opus|fable]", "crew tell <agent> [--task <slug>]", "crew reply <t-id> [--task <slug>]", "crew agenda add", "crew agenda done", "crew agenda list", "crew todo add <title>|-", "crew todo done <id> [<id>…]", "crew todo undone <id> [<id>…]", "crew todo rename <id> <title>|-", "crew todo remove <id> [<id>…]", "crew todo list", "crew later --at", "crew later --every", "crew later list", "crew later cancel", "crew watch --check", "crew watch list", "crew sleep on|off", "crew model opus|fable", "crew reset --reason", "crew status", "crew devices", "crew push-test [text]", "crew push-test --card [question]", "crew push-log [N]", "crew diag [N]", "crew app-log [N]"]) {
       assert.ok(run.stdout.includes(command), command);
     }
   });
@@ -565,6 +565,33 @@ describe("crew CLI", () => {
     assert.notEqual(app.store.agent("alpha")!.current_thread_id, alpha);
     const run = await crew(["say", "из старого треда"], { env });
     assert.equal(run.code, 0);
+  });
+
+  test("sub park: listed as parked until it starts a new turn; a linked or done one is refused, and mistakes give the usage line", async () => {
+    const start = await crew(["sub", "start", "--title", "Лид конвейера", "--task", "pipeline"], { env, input: "Жди задач от конвейера." });
+    const placeholder = start.stdout.split(" ")[0]!;
+    await app.subs.idle("alpha");
+    const id = app.subs.resolve("alpha", placeholder).thread_id;
+    app.fake.reply(id, "Жду задач.");
+    await app.supervisor.poll();
+    const parked = await crew(["sub", "park", id.slice(0, 8), "--reason", "ждёт задач от конвейера"], { env });
+    assert.equal(parked.code, 0, parked.stderr);
+    assert.equal(parked.stdout, `${id} «Лид конвейера» parked: the watchdog does not report it idle until it starts a new turn; a stuck or failed run is still reported\n`);
+    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, parked: ждёт задач от конвейера · task pipeline · `, "m"));
+    assert.match((await crew(["status"], { env })).stdout, new RegExp(`\n  ${id} · active · idle, parked: ждёт задач от конвейера · task pipeline · `));
+    assert.equal((await crew(["sub", "send", id, "Новая задача"], { env })).stdout, `delivered to ${id}\n`);
+    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · running · `, "m"));
+    app.fake.reply(id, "Сделал.");
+    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, waits for a message · `, "m"), "a new turn ends the park");
+
+    for (const args of [["sub", "park"], ["sub", "park", id, "extra"], ["sub", "park", id, "--reason", " "], ["sub", "park", id, "--why", "x"]]) assert.equal((await crew(args, { env })).stderr, "crew: usage: crew sub park <id> [--reason <text>]\n", args.join(" "));
+    const lead = app.fake.createThread({ title: "vw-312 · Ждёт", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
+    await crew(["sub", "link", lead], { env });
+    assert.equal((await crew(["sub", "park", lead], { env })).stderr, `crew: ${lead} is a linked thread: the watchdog never reports it idle, so there is nothing to park.\n`);
+    await crew(["sub", "done", lead], { env });
+    await crew(["sub", "done", id], { env });
+    assert.equal((await crew(["sub", "park", id], { env })).stderr, `crew: ${id} «Лид конвейера» is done: the watchdog no longer watches it.\n`);
+    assert.equal(app.store.events("subagent-parked").length, 1);
   });
 });
 

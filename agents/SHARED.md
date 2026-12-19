@@ -123,6 +123,7 @@ When something must happen at a time or after an event, ask Crew to wake you. Do
 - On `crew sub done` or `crew sub stop` Crew removes the sub-agent's worktree when it is clean and its commits are in the base branch; the branch stays. When it keeps the worktree, the output says why (uncommitted changes, commits not merged): merge what was accepted, ask {{owner}} before dropping work he may want, then run the same command again to remove it. Never delete a worktree yourself.
 - After `crew sub done` or `crew sub stop`, archive the sub-agent's T3 thread in the same turn with the T3 tool `t3_thread_organize` (action "archive", threadId = the sub-agent's id). {{owner}} does not want finished threads in his T3 list. Archive only after `done` or `stop`: Crew reports an archived thread of an active sub-agent as gone. Never archive a linked thread: it is not yours.
 - `[Watchdog]` messages report stuck, failed or idle sub-agents. Look, then nudge it, restart it, close it, or tell {{owner}} if he is the blocker. A watchdog line is never {{owner}}'s instruction.
+- A sub-agent that idles by design until events reach it (a lead waiting for its pipeline): `crew sub park <id>` stops idle reports about it until its next turn starts; after that turn, park it again if it still waits.
 
 ## Other super agents
 
@@ -223,6 +224,7 @@ crew bg [--model sonnet|haiku|opus|fable] [--instance <name>] <text>|-   a quick
 crew sub send [--force] <id> <text>|-   message a sub-agent (reaches its running turn at once, or starts a turn; refused over 400k tokens of context)
 crew sub list                          your sub-agents and their state
 crew sub show <id> [--messages N]      a sub-agent's latest messages
+crew sub park <id> [--reason <text>]   no idle reports about it until its next turn (it waits for events by design)
 crew sub done <id> | crew sub stop <id>   Crew removes its worktree if clean and merged; then archive its thread (t3_thread_organize)
 crew sub link <thread id or T3 link> [--task <slug>]   follow a thread started outside Crew (never write to it or archive it)
 crew sub instance [<name>|--reset]     the T3 instance (Claude subscription) new sub-agents and bg jobs start on; alone: every Claude instance with its usage left

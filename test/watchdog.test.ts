@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import { RESUME_TEXT } from "../server/supervisor.ts";
+import { parkEndedText, RESUME_TEXT } from "../server/supervisor.ts";
 import { boot, makeApp, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -90,6 +90,47 @@ describe("watchdog", () => {
     assert.doesNotMatch(sentTo(app, alpha).join("\n"), /«Ждёт помощников»: idle/);
     app.fake.background.set(helpers, 0);
     assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["idle", helpers]], "once its background work is gone without a new turn, it is idle");
+  });
+
+  test("a parked sub-agent is not reported idle until it starts a new turn; a stuck or failed run of it still is, and forgotten ones are reported as before", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const lead = await sub(app, "Лид конвейера");
+    const forgotten = await sub(app, "Забытая");
+    app.fake.reply(lead, "Жду задачу от конвейера");
+    app.fake.reply(forgotten, "Жду");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "(silent)");
+    app.subs.park("alpha", lead, "ждёт задач от конвейера");
+    assert.equal(app.subs.statusOf(app.store.sub(lead)!), "idle, parked: ждёт задач от конвейера");
+    const idleFor = async (thread: string) => (await app.watchdog.pass()).filter((f) => f.threadId === thread).map((f) => f.kind);
+    app.clock.advance(61 * MIN);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["idle", forgotten]]);
+    app.clock.advance(30 * 60 * MIN);
+    assert.deepEqual(await idleFor(lead), [], "still quiet a day later");
+
+    await app.fake.send(lead, "Задача от конвейера: упал шаг сборки");
+    assert.equal(app.subs.statusOf(app.store.sub(lead)!), "running");
+    app.fake.narrate(lead, "Смотрю");
+    app.clock.advance(41 * MIN);
+    assert.deepEqual(await idleFor(lead), ["stuck"], "a stuck run of a parked sub-agent is reported");
+    app.fake.reply(lead, "Починил, жду дальше");
+    await app.supervisor.poll();
+    while (app.fake.activeRun(alpha)) {
+      app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+    }
+    assert.ok(sentTo(app, alpha).some((m) => m.includes(`[Sub-agent ${lead} «Лид конвейера» · turn ended · completed]\nПочинил, жду дальше\n${parkEndedText(lead)}`)), sentTo(app, alpha).join("\n---\n"));
+    assert.equal(app.store.sub(lead)!.parked_json, null);
+    assert.equal(app.subs.statusOf(app.store.sub(lead)!), "idle, waits for a message");
+    app.clock.advance(61 * MIN);
+    assert.deepEqual(await idleFor(lead), ["idle"], "after its new turn it is reported idle again");
+
+    app.subs.park("alpha", lead, null);
+    assert.equal(app.subs.statusOf(app.store.sub(lead)!), "idle, parked");
+    await app.fake.send(lead, "Ещё задача");
+    app.fake.reply(lead, null, "failed");
+    assert.deepEqual(await idleFor(lead), ["failed"], "a failed run is reported, parked or not");
   });
 
   test("a linked thread is never resumed or reported idle; a failed or long-interrupted run of it is reported", async () => {

@@ -41,6 +41,7 @@ function sub(agentId: string, threadId: string, extra: Partial<SubRow> = {}): Su
     worktree_removed_at: null,
     provider: null,
     pinned: 0,
+    parked_json: null,
     ...extra,
   };
 }

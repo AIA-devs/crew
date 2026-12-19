@@ -153,6 +153,20 @@ export function readWatch(sub: SubRow): Watch {
   }
 }
 
+export type Park = { at: string; run: string | null; reason: string | null };
+
+export function readPark(sub: SubRow): Park | null {
+  try {
+    return sub.parked_json ? (JSON.parse(sub.parked_json) as Park) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parkEndedText(threadId: string): string {
+  return `(Its park ended with this turn: crew sub park ${threadId} again if it now waits for events.)`;
+}
+
 export function activityLine(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   const plain = line.replace(/[*_`#>]+/g, "").trim();
@@ -1053,14 +1067,18 @@ export class Supervisor {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
       const text = sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final);
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
+      const park = readPark(sub);
+      const unparked = park !== null && park.run !== (this.deps.t3.latestRun(threadId)?.runId ?? null);
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,
         last_run_status: run.status,
         ...(final ? { activity_text: activityLine(final), activity_at: run.completedAt } : {}),
         watchdog_json: JSON.stringify({ ...watch, resumes: 0 }),
+        ...(unparked ? { parked_json: null } : {}),
       });
+      if (unparked) store.addEvent("subagent-unparked", sub.agent_id, { threadId, runId: run.runId });
       const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
-      const note = finish ? "\n(Background job: Crew marked it done and archived its thread.)" : "";
+      const note = finish ? "\n(Background job: Crew marked it done and archived its thread.)" : unparked ? `\n${parkEndedText(threadId)}` : "";
       store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status });
       await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(final || "(no text)")}` });
       if (finish) await this.deps.subs!.finishBackground!(threadId);
