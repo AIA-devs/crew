@@ -46,7 +46,7 @@ describe("config", () => {
     assert.equal(cfg.agentsFile, join(homedir(), ".config/crew/agents.json"));
     assert.equal(cfg.rulesDir, join(repoRoot, "agents"));
     assert.equal(cfg.voicesFile, join(repoRoot, "config/voices.json"));
-    assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-5", "high"]);
+    assert.deepEqual([cfg.bgModel, cfg.bgEffort], ["claude-sonnet-5-6", "high"]);
     assert.deepEqual([cfg.provider, cfg.subProvider], ["", ""]);
     assert.deepEqual([cfg.providerFallback, cfg.subProviderFallback, cfg.fallbackLeftPercent], [[], [], 3]);
     assert.equal(cfg.subSendMaxTokens, 400000);
