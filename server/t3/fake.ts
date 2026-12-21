@@ -550,7 +550,7 @@ export class FakeT3 implements T3 {
       threadId,
       projectId: this.projects.get(projectRoot) ?? `fake-project:${projectRoot}`,
       title: opts.title,
-      model: opts.model ?? "claude-opus-5-5",
+      model: opts.model ?? "claude-opus-5-6",
       worktreePath: opts.worktreePath ?? null,
       branch: opts.branch ?? null,
       link: this.link(threadId),

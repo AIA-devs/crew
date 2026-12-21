@@ -82,7 +82,7 @@ export function usageText(meter: UsageMeter | null, stamp: (date: Date) => strin
   return `${meter.leftPercent}% left${top ? ` (${top.label})` : ""}${reset}${failed}`;
 }
 
-export const BG_MODELS: Record<string, string> = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", opus: "claude-opus-5-5", fable: "claude-fable-5-2" };
+export const BG_MODELS: Record<string, string> = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", opus: MODEL_SLUGS.opus, fable: MODEL_SLUGS.fable };
 export const BG_STRONG_EFFORT = "high";
 
 export function backgroundModel(choice: string | null | undefined, defaults: { model: string; effort: string }): { model: string; effort: string } {

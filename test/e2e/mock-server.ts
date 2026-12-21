@@ -327,7 +327,7 @@ function reset(): void {
       openQuestions: 2,
       attention: 2,
       contextTokens: 84210,
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       voiceId: "v-river",
       link: `${T3}/rvn-main`,
       ...profile("rvn", "RVN"),
@@ -346,7 +346,7 @@ function reset(): void {
       openQuestions: 0,
       attention: 0,
       contextTokens: 31800,
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       voiceId: "v-artem",
       link: `${T3}/hb-main`,
       ...profile("heartbit", "HeartBit"),
@@ -357,7 +357,7 @@ function reset(): void {
       ]
     },
     { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", voiceId: "v-kari", link: `${T3}/recapp-main`, ...profile("recapp", "RECAPP"), subagents: [] },
-    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-5", voiceId: "v-marina", link: null, ...profile("life", "Жизнь"), subagents: [] }
+    { id: "life", name: "Жизнь", status: "refreshing", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-6", voiceId: "v-marina", link: null, ...profile("life", "Жизнь"), subagents: [] }
   ];
 
   msg("rvn", "system", "notice", { text: "Context refreshed from memory" }, 26 * 60);
@@ -861,7 +861,7 @@ function createAgent(frame: Frame, ws: WebSocket): void {
       openQuestions: 0,
       attention: 0,
       contextTokens: null,
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       voiceId: "v-kari",
       link: `${T3}/${id}-main`,
       subagents: [],

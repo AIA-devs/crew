@@ -10,7 +10,7 @@ import type { Peers } from "./peers.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import { type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
-import { agendaLine, attachedSuffix, renderChatLine } from "./agents.ts";
+import { agendaLine, attachedSuffix, DEFAULT_MODEL, renderChatLine } from "./agents.ts";
 import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { todoLabel, type Todos } from "./todos.ts";
@@ -900,7 +900,7 @@ export class Api {
             project_root: agent.projectRoot,
             branch: body.branch ? str(body.branch) : `crew/${agent.id}/test`,
             link: fake.link(threadId),
-            model: "claude-opus-5-5",
+            model: DEFAULT_MODEL,
             state: (["active", "done", "stopped"].includes(str(body.state)) ? str(body.state) : "active") as "active",
             last_run_status: status,
             activity_text: body.activity ? str(body.activity) : null,

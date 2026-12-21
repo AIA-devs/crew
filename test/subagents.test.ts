@@ -31,8 +31,8 @@ describe("sub-agent naming", () => {
   });
 
   test("model names map to slugs", () => {
-    assert.equal(modelSlug(undefined), "claude-opus-5-5");
-    assert.equal(modelSlug("opus"), "claude-opus-5-5");
+    assert.equal(modelSlug(undefined), "claude-opus-5-6");
+    assert.equal(modelSlug("opus"), "claude-opus-5-6");
     assert.equal(modelSlug("fable"), "claude-fable-5-2");
     assert.throws(() => modelSlug("gpt"), /unknown model/);
   });
@@ -42,7 +42,7 @@ describe("sub-agent naming", () => {
     assert.deepEqual(backgroundModel(null, defaults), { model: "claude-sonnet-5-5", effort: "low" });
     assert.deepEqual(backgroundModel("haiku", defaults), { model: "claude-haiku-5-5", effort: "low" });
     assert.deepEqual(backgroundModel("sonnet", { model: "claude-haiku-5-5", effort: "high" }), { model: "claude-sonnet-5-5", effort: "high" });
-    assert.deepEqual(backgroundModel("opus", defaults), { model: "claude-opus-5-5", effort: "high" });
+    assert.deepEqual(backgroundModel("opus", defaults), { model: "claude-opus-5-6", effort: "high" });
     assert.deepEqual(backgroundModel("fable", defaults), { model: "claude-fable-5-2", effort: "high" });
     assert.deepEqual(backgroundModel(null, { model: "haiku", effort: "low" }), { model: "claude-haiku-5-5", effort: "low" });
     assert.throws(() => backgroundModel("gpt", defaults), /unknown model gpt \(use sonnet, haiku, opus or fable\)/);
@@ -139,7 +139,7 @@ describe("Subagents", () => {
     assert.ok(call && call.kind === "start");
     assert.equal(call.input.worktreeBase, "feature/x");
     assert.equal(call.input.branch, "crew/alpha/novyy-ekran-q1w2");
-    assert.equal(call.input.model, "claude-opus-5-5");
+    assert.equal(call.input.model, "claude-opus-5-6");
     assert.equal(call.input.effort, "xhigh");
     assert.equal(call.input.message, "# Sub-agent of Alpha\n\nReport to Alpha only.\n\n## Your brief\n\nСделай экран входа.\n");
     app.agents.setProfile("alpha", "Кеша", "Строгий");
@@ -148,7 +148,7 @@ describe("Subagents", () => {
     const second = app.fake.calls.find((c) => c.kind === "start" && c.input.title === "Второй экран");
     assert.ok(second && second.kind === "start");
     assert.equal(second.input.message, "# Sub-agent of Кеша\n\nReport to Кеша only.\n\n## Your brief\n\nСделай экран выхода.\n");
-    assert.deepEqual([second.input.model, second.input.effort], ["claude-opus-5-5", "xhigh"]);
+    assert.deepEqual([second.input.model, second.input.effort], ["claude-opus-5-6", "xhigh"]);
     const row = app.store.sub(threadId)!;
     assert.equal(row.state, "active");
     assert.equal(row.agent_id, "alpha");
