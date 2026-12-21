@@ -608,7 +608,6 @@ struct ChatTextBubble: View {
         .contentShape(Rectangle())
         .modifier(DoubleTapToReply(enabled: replyable) {
             model.setReply(message)
-            CrewTextView.dropSelection()
         })
         .modifier(SwipeToReply(enabled: replyable) {
             model.setReply(message)
@@ -975,18 +974,16 @@ struct DoubleTapToReply: ViewModifier {
 
 final class DoubleTapReplyRecognizer: UITapGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let text = touch.view as? CrewTextView else { return true }
-        return !text.hasLink(at: touch.location(in: text))
+        var view: UIView? = touch.view
+        while let current = view, current !== gestureRecognizer.view {
+            if current is CrewTextView || current is CrewTextHost { return false }
+            view = current.superview
+        }
+        return true
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if otherGestureRecognizer.view is UIScrollView { return true }
-        var view: UIView? = otherGestureRecognizer.view
-        while let current = view {
-            if current is UITextView || current is CrewTextHost { return true }
-            view = current.superview
-        }
-        return false
+        otherGestureRecognizer.view is UIScrollView
     }
 }
 

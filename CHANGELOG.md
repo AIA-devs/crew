@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- Fix: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply.
+
 ### Server and agents
 
 - Agents think harder in the chat (effort high, Fable xhigh) and stay quick in calls (medium); a new context starts at the right level too, and `crew model fable` switches the agent at once.

@@ -415,8 +415,8 @@ case "wheel":
     print(String(format: "scrolled %d at %d,%d in %d steps from %.4f to %.4f", total, Int(x), Int(y), steps, started, ended))
 
 case "frame":
-    guard arguments.count >= 3 else { fail("usage: frame <pid> <label prefix>") }
-    guard let target = find(application(pid(arguments[1])), arguments[2]), let rect = frame(target) else {
+    guard arguments.count >= 3 else { fail("usage: frame <pid> <label prefix, or =label> [role prefix]") }
+    guard let target = find(application(pid(arguments[1])), arguments[2], role: arguments.count >= 4 ? arguments[3] : nil), let rect = frame(target) else {
         print("not found: \(arguments[2])")
         exit(2)
     }

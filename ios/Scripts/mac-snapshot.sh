@@ -660,7 +660,7 @@ video_failed=""
 verdict() {
   note "check $1: $2"
   case "$1" in
-    double-click-*|single-click-no-reply-*|reply-*|escape-drops-reply-*)
+    double-click-*|triple-click-*|single-click-no-reply-*|reply-*|escape-drops-reply-*)
       [[ "$2" == FAIL* ]] && reply_failed+=" $1"
       ;;
     fits-screen-*)
@@ -1087,11 +1087,44 @@ select_text() {
       note "$(run_tool key escape)"
       sleep 0.8
     fi
+    printf '' | pbcopy
     note "$(run_tool clicks "$((x0 + 30))" "$y0" 2)"
     sleep 1
     shot "$tag-select-double-click-$mode"
-    if reply_shown; then verdict double-click-replies pass; else verdict double-click-replies FAIL; fi
-    note "$(run_tool key escape)"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-double-click.txt"
+    note "menus after the double click: $(grep -c 'AXMenu' "$out/ui-tree-$tag-select-double-click.txt")"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    copied="$(pbpaste)"
+    note "copied after the double click: [$(printf '%s' "$copied" | head -c 400 | tr '\n' '|')]"
+    if reply_shown; then
+      verdict double-click-text-selects-word "FAIL (it started a reply)"
+      press "=Cancel reply" || true
+      sleep 0.8
+    elif [ -n "$copied" ] && [[ "$copied" != *[[:space:]]* ]]; then
+      verdict double-click-text-selects-word pass
+    else
+      verdict double-click-text-selects-word FAIL
+    fi
+    printf '' | pbcopy
+    note "$(run_tool clicks "$((x0 + 30))" "$y0" 3)"
+    sleep 1
+    shot "$tag-select-triple-click-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-triple-click.txt"
+    note "menus after the triple click: $(grep -c 'AXMenu' "$out/ui-tree-$tag-select-triple-click.txt")"
+    note "$(run_tool key c command)"
+    sleep 0.6
+    copied="$(pbpaste)"
+    note "copied after the triple click: [$(printf '%s' "$copied" | head -c 400 | tr '\n' '|')]"
+    if reply_shown; then
+      verdict triple-click-text-selects-paragraph "FAIL (it started a reply)"
+      press "=Cancel reply" || true
+      sleep 0.8
+    elif [[ "$copied" == Собрал* && "$copied" == *раза* && "$copied" != *TestFlight* ]]; then
+      verdict triple-click-text-selects-paragraph pass
+    else
+      verdict triple-click-text-selects-paragraph FAIL
+    fi
     note "$(run_tool wheel "$((x0 + 60))" "$((y0 + 20))" -80)"
     sleep 1
     shot "$tag-select-scrolled-$mode"
@@ -1557,11 +1590,11 @@ replies() {
   wh="${ww#*x}"
   ww="${ww%x*}"
   if ! [ "$wh" -eq "$wh" ] 2>/dev/null; then
-    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no window $info)"
+    verdict "double-click-text-no-reply-$mode" "FAIL (not checkable: no window $info)"
     quit_app
     return 0
   fi
-  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message" AXTextArea)"
   sx="$(chat_x "$wx" "$ww")"
   note "$(run_tool wheel "$sx" "$((wy + wh / 2))" 3000)"
   sleep 1
@@ -1582,7 +1615,7 @@ replies() {
   read -r rx _ rw _ <<< "$row"
   read -r x y width height <<< "$at"
   if ! [ "$width" -eq "$width" ] 2>/dev/null || ! [ "$rw" -eq "$rw" ] 2>/dev/null; then
-    verdict "double-click-text-replies-$mode" "FAIL (not checkable: no report text, $at)"
+    verdict "double-click-text-no-reply-$mode" "FAIL (not checkable: no report text, $at)"
     quit_app
     return 0
   fi
@@ -1590,8 +1623,7 @@ replies() {
   y0=$((y + 14))
   edge=$((rx + rw))
   if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null && [ $((cx + cw)) -lt "$edge" ]; then edge=$((cx + cw)); fi
-  bx=$((rx + rw * 4 / 5))
-  [ "$bx" -lt $((edge - 10)) ] || bx=$((edge - 10))
+  if [ "$edge" -lt $((rx + rw)) ]; then bx=$((edge - 20)); else bx=$((rx + rw * 4 / 5)); fi
   note "$(run_tool clicks "$x0" "$y0" 1)"
   sleep 1.2
   if reply_shown; then verdict "single-click-no-reply-$mode" FAIL; note "$(run_tool key escape)"; sleep 0.6; else verdict "single-click-no-reply-$mode" pass; fi
@@ -1600,14 +1632,25 @@ replies() {
   sleep 1.2
   shot "$tag-reply-text-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-reply-text.txt"
-  if reply_shown; then verdict "double-click-text-replies-$mode" pass; else verdict "double-click-text-replies-$mode" FAIL; fi
-  focused="$(run_tool focused "$(app_pid)")"
-  note "focused after the double click: $focused"
-  if [[ "$focused" == AXText*Message* ]]; then verdict "reply-focuses-composer-$mode" pass; else verdict "reply-focuses-composer-$mode" "FAIL ($focused)"; fi
+  if reply_shown; then
+    verdict "double-click-text-no-reply-$mode" FAIL
+    press "=Cancel reply" || true
+    sleep 0.8
+  else
+    verdict "double-click-text-no-reply-$mode" pass
+  fi
   note "$(run_tool key c command)"
   sleep 0.6
   copied="$(pbpaste)"
-  if [ -z "$copied" ]; then verdict "double-click-leaves-no-selection-$mode" pass; else verdict "double-click-leaves-no-selection-$mode" "FAIL (copied [$(printf '%s' "$copied" | head -c 200 | tr '\n' '|')])"; fi
+  if [ -n "$copied" ] && [[ "$copied" != *[[:space:]]* ]]; then verdict "double-click-text-selects-word-$mode" pass; else verdict "double-click-text-selects-word-$mode" "FAIL (copied [$(printf '%s' "$copied" | head -c 200 | tr '\n' '|')])"; fi
+  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), chat up to $edge, window $wx..$((wx + ww)))"
+  note "$(run_tool clicks "$bx" "$y0" 2)"
+  sleep 1.2
+  shot "$tag-reply-beside-$mode"
+  if reply_shown; then verdict "double-click-beside-replies-$mode" pass; else verdict "double-click-beside-replies-$mode" FAIL; fi
+  focused="$(run_tool focused "$(app_pid)")"
+  note "focused after the double click: $focused"
+  if [[ "$focused" == AXText*Message* ]]; then verdict "reply-focuses-composer-$mode" pass; else verdict "reply-focuses-composer-$mode" "FAIL ($focused)"; fi
   note "$(run_tool key escape)"
   sleep 0.8
   if reply_shown; then
@@ -1617,11 +1660,9 @@ replies() {
   else
     verdict "escape-drops-reply-$mode" pass
   fi
-  note "beside the bubble: $bx,$y0 (row $rx..$((rx + rw)), text $x..$((x + width)), chat up to $edge, window $wx..$((wx + ww)))"
   note "$(run_tool clicks "$bx" "$y0" 2)"
   sleep 1.2
-  shot "$tag-reply-beside-$mode"
-  if reply_shown; then verdict "double-click-beside-replies-$mode" pass; else verdict "double-click-beside-replies-$mode" FAIL; fi
+  reply_shown || note "no reply bar after the second double click beside the bubble"
   original="$(db "SELECT id FROM messages WHERE agent_id = ? AND role = 'agent' AND body_json LIKE ? ORDER BY id LIMIT 1" "$agent" "%Собрал Mac-версию%")"
   typed="Reply by double click $mode"
   focused="$(run_tool focused "$(app_pid)")"
@@ -1638,8 +1679,7 @@ replies() {
   note "own message row: $at"
   read -r x y width height <<< "$at"
   if [ "$width" -eq "$width" ] 2>/dev/null; then
-    ox=$((x + width - 120))
-    [ "$ox" -lt $((edge - 40)) ] || ox=$((edge - 40))
+    ox=$((x + 24))
     note "$(run_tool clicks "$ox" "$((y + height - 16))" 2)"
     sleep 1.2
     shot "$tag-reply-own-$mode"
