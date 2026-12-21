@@ -1091,6 +1091,8 @@ select_text() {
     note "$(run_tool clicks "$((x0 + 30))" "$y0" 2)"
     sleep 1
     shot "$tag-select-double-click-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-double-click.txt"
+    note "menus after the double click: $(grep -c 'AXMenu' "$out/ui-tree-$tag-select-double-click.txt")"
     note "$(run_tool key c command)"
     sleep 0.6
     copied="$(pbpaste)"
@@ -1108,6 +1110,8 @@ select_text() {
     note "$(run_tool clicks "$((x0 + 30))" "$y0" 3)"
     sleep 1
     shot "$tag-select-triple-click-$mode"
+    run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-select-triple-click.txt"
+    note "menus after the triple click: $(grep -c 'AXMenu' "$out/ui-tree-$tag-select-triple-click.txt")"
     note "$(run_tool key c command)"
     sleep 0.6
     copied="$(pbpaste)"
