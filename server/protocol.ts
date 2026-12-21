@@ -52,6 +52,11 @@ export const CREW_MESSAGES = {
   handle: "Now handle this message in this same turn:",
   archivePrevious: (threadId: string) =>
     `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
+  stoppedHead: "## Your turn that the usage limit stopped",
+  keepPrevious: (threadId: string) => `Your previous thread ${threadId} stays open: leave it as it is, Crew may bring you back to it.`,
+  returned: (line: string, until: string, there: string, record: string) =>
+    [`${line} You are back in the context you had here until ${until}. Since then your work went on in another context on ${there}, a turn that stopped here included. Of that time you have only what follows. It replaces what you remember: read a memory or project file again before you rely on it. Your rules have not changed.`, record].filter(Boolean).join(" "),
+  moved: (line: string, record: string) => [`${line} A move is always a new context: of the previous one you have only what follows.`, record].filter(Boolean).join(" "),
   ownProfile: (instance: string) => `This context runs on ${instance}, another Claude subscription with a profile of its own, because the usage limit of the usual one is reached. That profile does not load ~/.claude/CLAUDE.md: read it before anything else; it stays binding.`,
   indexOver: (lines: number, chars: number, maxLines: number, maxChars: number) =>
     `(index.md is ${lines} lines and ${chars} characters, over the budget of ${maxLines} lines and ${maxChars} characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)`,

@@ -29,6 +29,10 @@ export type T3Limit = { resetAt: string | null; message: string };
 
 export type T3TurnItem = { type: string; status: string; at: string; toolName: string | null; command: string | null; path: string | null };
 
+export type T3Step = { type: string; status: string; at: string; text: string };
+
+export type T3Session = { instance: string; nativeId: string; lastRunOrdinal: number };
+
 export type T3Helper = { id: string; threadId: string; runId: string | null; childThreadId: string | null; title: string; origin: string; status: string; progress: string | null; result: string | null; startedAt: string | null; completedAt: string | null };
 
 export type T3BackgroundTask = { taskId: string; kind: string; command: string | null; description: string | null };
@@ -139,6 +143,10 @@ export interface T3 {
   runs(threadId: string, afterOrdinal?: number): T3Run[];
   latestRun(threadId: string): T3Run | null;
   ranOn?(threadId: string): string | null;
+  ranInstances?(threadId: string): string[];
+  sessions?(threadId: string): T3Session[];
+  userInputs?(threadId: string, runId?: string): T3Message[];
+  runSteps?(runId: string): T3Step[];
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   contextTokens(threadId: string): { used: number; max: number } | null;
@@ -184,6 +192,10 @@ export interface T3 {
 export class T3ReadError extends Error {}
 
 export const COMPACT_TEXT = "/compact";
+
+export const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
+
+export const STEP_TYPES: ReadonlySet<string> = new Set(["assistant_message", "command_execution", "file_change", "dynamic_tool", "subagent", "web_search"]);
 
 export function threadGone(thread: T3Thread | null): "thread missing" | "thread archived" | "thread deleted" | null {
   if (!thread) return "thread missing";

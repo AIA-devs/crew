@@ -79,6 +79,15 @@ describe("decideContext", () => {
     assert.deepEqual(decideContext({ ...base, contextUsed: 179_999 }), { action: "none" });
   });
 
+  test("the way back to a subscription with room again: a checkpoint while the cache lives, else a plain drop, behind the same guards; a move that waits for the next message leaves the context alone", () => {
+    const back = { ...base, moveBack: "moved back from b to a" };
+    assert.deepEqual(decideContext(back), { action: "checkpoint", reason: "moved back from b to a" });
+    assert.deepEqual(decideContext({ ...back, now: T0 + 61 * MIN }), { action: "stale", reason: "moved back from b to a, cache already expired" });
+    assert.deepEqual(decideContext({ ...back, cacheExpiresAt: null }), { action: "stale", reason: "moved back from b to a, cache already expired" });
+    for (const guard of [{ runActive: true }, { unprocessed: true }, { queued: true }, { callActive: true }, { limitPaused: true }, { lastAndreiAt: T0 - 119_000 }]) assert.deepEqual(decideContext({ ...back, ...guard }), { action: "none" }, JSON.stringify(guard));
+    for (const state of [{ contextUsed: 900_000 }, { now: T0 + 50 * MIN }, { now: T0 + 500 * MIN, contextUsed: 150_000 }]) assert.deepEqual(decideContext({ ...base, ...state, moveWaits: true }), { action: "none" }, "nothing is spent on a subscription without room");
+  });
+
   test("keep-alive every 50 minutes for 3 hours after the last real turn, never in quiet hours or on a dead cache", () => {
     assert.deepEqual(decideContext({ ...base, now: T0 + 49 * MIN }), { action: "none" });
     assert.deepEqual(decideContext({ ...base, now: T0 + 50 * MIN }), { action: "keepalive" });
