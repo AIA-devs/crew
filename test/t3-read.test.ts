@@ -119,6 +119,23 @@ function build(): void {
   prompt.run("s5", "t5", "t5-r1", 1000005, "link_request", "2026-12-01T10:04:55.000Z", JSON.stringify({ ...hidden("s5", "t5", "t5-r1", "link_request", "2026-12-01T10:04:55.000Z"), status: "waiting", label: "MacBook", reason: "Run the iOS build", linkStatus: "pending" }), "waiting");
   prompt.run("s6", "t1", "rp", 4000002, "secret_request", "2026-12-01T10:04:56.000Z", JSON.stringify({ ...hidden("s6", "t1", "rp", "secret_request", "2026-12-01T10:04:56.000Z"), status: "waiting", label: "Stale", reason: "", secretStatus: "cancelled" }), "waiting");
   prompt.run("s7", "t5", "t5-r1", 1000006, "link_request", "2026-12-01T10:04:57.000Z", JSON.stringify({ ...hidden("s7", "t5", "t5-r1", "link_request", "2026-12-01T10:04:57.000Z"), status: "waiting", label: "Linked already", reason: "", linkStatus: "linked" }), "waiting");
+  thread.run("mv", "p2", "Moved", "2026-12-02T10:00:00.000Z", null, null, "{}");
+  run.run("mv-r1", "mv", 1, "failed", "2026-12-02T10:00:00.000Z", "2026-12-02T10:01:00.000Z", "claudeSub");
+  run.run("mv-r2", "mv", 2, "completed", "2026-12-02T10:02:00.000Z", "2026-12-02T10:03:00.000Z", "claudeMicro1");
+  pthread.run("pth-mv2", "mv", JSON.stringify({ providerInstanceId: "claudeMicro1", nativeThreadRef: { nativeId: "native-2" }, lastRunOrdinal: 2 }));
+  pthread.run("pth-mv1", "mv", JSON.stringify({ providerInstanceId: "claudeSub", nativeThreadRef: { nativeId: "native-1" }, lastRunOrdinal: 1 }));
+  msg.run("mv-m1", "mv", "mv-r1", "user", 0, "2026-12-02T10:00:00.000Z", JSON.stringify({ text: "Brief" }));
+  msg.run("mv-m2", "mv", "mv-r1", "user", 0, "2026-12-02T10:00:30.000Z", JSON.stringify({ text: "Steered in" }));
+  msg.run("mv-a1", "mv", "mv-r1", "assistant", 0, "2026-12-02T10:00:40.000Z", JSON.stringify({ text: "Reading the letters" }));
+  msg.run("mv-m3", "mv", "mv-r2", "user", 0, "2026-12-02T10:02:00.000Z", JSON.stringify({ text: "Later" }));
+  const step = (ordinal: number, type: string, status: string, payload: Record<string, unknown>) => prompt.run(`mv-s${ordinal}`, "mv", "mv-r1", ordinal, type, "2026-12-02T10:00:50.000Z", JSON.stringify(payload), status);
+  step(1000002, "reasoning", "completed", { text: "Let me look" });
+  step(1000003, "assistant_message", "completed", { text: "Reading the letters" });
+  step(1000004, "command_execution", "completed", { input: "ls letters", output: "a.md" });
+  step(1000005, "file_change", "completed", { changes: [{ path: "letters/a.md" }, { path: "letters/b.md" }] });
+  step(1000006, "file_change", "completed", { fileName: "letters/c.md" });
+  step(1000007, "dynamic_tool", "failed", { toolName: "Read", input: { file_path: "x" } });
+  step(1000008, "subagent", "running", { title: "Check the draft", prompt: "Read it" });
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p3", "Helpers", "/projects/helpers", "2026-11-01", null);
   thread.run("h1", "p3", "Has helpers", "2026-12-03T08:00:00.000Z", null, null, JSON.stringify({ activeProviderThreadId: "pth-h1" }));
   run.run("h1-r1", "h1", 1, "completed", "2026-12-03T09:00:00.000Z", "2026-12-03T09:30:00.000Z");
@@ -195,6 +212,28 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.ranOn("t1"), "claudeCrew");
     assert.equal(reader.ranOn("q"), "claudeCrew");
     assert.equal(reader.ranOn("none"), null);
+  });
+
+  test("every instance a thread ran on, the latest last, and its native sessions there", () => {
+    assert.deepEqual(reader.ranInstances("t1"), ["claudeCrewMicro1", "claudeCrew"]);
+    assert.deepEqual(reader.ranInstances("q"), ["claudeCrewMicro1", "claudeCrew"], "a queued or cancelled run never ran there");
+    assert.deepEqual(reader.ranInstances("none"), []);
+    assert.deepEqual(reader.sessions("mv"), [{ instance: "claudeSub", nativeId: "native-1", lastRunOrdinal: 1 }, { instance: "claudeMicro1", nativeId: "native-2", lastRunOrdinal: 2 }]);
+    assert.deepEqual(reader.sessions("t1"), [], "a session without a native id is left out");
+  });
+
+  test("what was sent to a thread, all of it or into one run, and the steps of a run without its thinking", () => {
+    assert.deepEqual(reader.userInputs("mv").map((m) => [m.id, m.text]), [["mv-m1", "Brief"], ["mv-m2", "Steered in"], ["mv-m3", "Later"]]);
+    assert.deepEqual(reader.userInputs("mv", "mv-r2").map((m) => m.id), ["mv-m3"]);
+    assert.deepEqual(reader.runSteps("mv-r1").map((step) => [step.type, step.status, step.text]), [
+      ["assistant_message", "completed", "Reading the letters"],
+      ["command_execution", "completed", "ls letters"],
+      ["file_change", "completed", "letters/a.md, letters/b.md"],
+      ["file_change", "completed", "letters/c.md"],
+      ["dynamic_tool", "failed", 'Read {"file_path":"x"}'],
+      ["subagent", "running", "Check the draft"],
+    ]);
+    assert.deepEqual(reader.runSteps("none"), []);
   });
 
   test("final assistant text ignores narration earlier in the run and the thinking T3 keeps as assistant messages", () => {
@@ -382,7 +421,7 @@ describe("T3Reader on a fixture database", () => {
   test("the database is opened read-only", () => {
     reader.runs("t1");
     const before = new DatabaseSync(dbPath, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs").get();
-    assert.equal(Number(before?.n), 12);
+    assert.equal(Number(before?.n), 14);
     assert.throws(() => (reader as unknown as { db: DatabaseSync }).db.exec("DELETE FROM orchestration_v2_projection_runs"), /readonly|read-only|attempt to write/i);
   });
 });

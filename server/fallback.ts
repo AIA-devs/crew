@@ -47,17 +47,17 @@ export function limitSwitchText(from: string, to: string, ownProfile = false): s
 
 export type LimitMove = { from: string; to: string; outcome: "resumed" | "held" };
 
-export function movedNote(input: { from: Account; to: Account; toLabel: string; until: string | null; back: boolean; stamp: (iso: string) => string }): string {
-  const head = input.back
-    ? `[Crew · moved] ${accountTitle(input.to)} has room again, so this thread runs on ${input.toLabel} again, with its context.`
-    : `[Crew · moved] The usage limit of ${accountTitle(input.from)} is reached${input.until ? ` until ${input.stamp(input.until)}` : ""}, so this thread now runs on ${input.toLabel}, with its context.`;
-  return input.to.own ? `${head} ${ownProfileNote()}` : head;
+export type MoveWhy = "limit" | "back" | "chosen";
+
+export function moveLine(input: { why: MoveWhy; what: string; from: Account; to: Account; toLabel: string; until: string | null; stamp: (iso: string) => string }): string {
+  if (input.from.key === input.to.key || input.why === "chosen") return `${input.what} now runs on ${input.toLabel}.`;
+  if (input.why === "back") return `${accountTitle(input.to)} has room again, so ${input.what} runs on ${input.toLabel} again.`;
+  return `The usage limit of ${accountTitle(input.from)} is reached${input.until ? ` until ${input.stamp(input.until)}` : ""}, so ${input.what} now runs on ${input.toLabel}.`;
 }
 
-export function movedResumeText(input: { from: Account; to: Account; toLabel: string; until: string | null; stamp: (iso: string) => string }): string {
+export function movedResumeText(input: { from: Account; toLabel: string; until: string | null; stamp: (iso: string) => string }): string {
   const reset = input.until ? `, which resets ${input.stamp(input.until)}` : "";
-  const text = `Your previous turn stopped on the usage limit of ${accountTitle(input.from)}${reset}. Crew moved this thread to ${input.toLabel} with its context: continue where you left off.`;
-  return input.to.own ? `${text} ${ownProfileNote()}` : text;
+  return `Your previous turn stopped on the usage limit of ${accountTitle(input.from)}${reset}. Crew moved you to ${input.toLabel}: continue that turn, it is described above.`;
 }
 
 export type FallbackDeps = {

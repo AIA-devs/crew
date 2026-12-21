@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
-import { groupSenders, helperOrder, selectionOf, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
+import { groupSenders, helperOrder, selectionOf, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -77,6 +77,15 @@ function helperFields(key: string, payload: Record<string, any>): HelperFields {
     startedAt: textOrNull(payload.startedAt),
     completedAt: textOrNull(payload.completedAt),
   };
+}
+
+function stepText(type: string, payload: Record<string, any>): string {
+  if (type === "assistant_message") return String(payload.text ?? "");
+  if (type === "command_execution") return typeof payload.input === "string" ? payload.input : JSON.stringify(payload.input ?? "");
+  if (type === "file_change") return Array.isArray(payload.changes) && payload.changes.length > 0 ? payload.changes.map((change: any) => String(change?.path ?? "")).join(", ") : String(payload.fileName ?? "");
+  if (type === "subagent") return String(payload.title ?? payload.prompt ?? "");
+  if (type === "web_search") return Array.isArray(payload.patterns) ? payload.patterns.join(", ") : "";
+  return `${String(payload.toolName ?? "tool")} ${JSON.stringify(payload.input ?? {})}`;
 }
 
 const PROMPT_TYPES = new Set<string>(["secret_request", "approval_request", "user_input_request", "link_request"]);
@@ -236,6 +245,40 @@ export class T3Reader {
       ).get(threadId),
     );
     return row ? str(row.instance) : null;
+  }
+
+  ranInstances(threadId: string): string[] {
+    const rows = this.query((sql) =>
+      sql(
+        "SELECT provider_instance_id AS instance, MAX(ordinal) AS last FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status <> 'queued' AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL) AND provider_instance_id IS NOT NULL GROUP BY provider_instance_id ORDER BY last",
+      ).all(threadId),
+    );
+    return rows.map((row) => String(row.instance));
+  }
+
+  sessions(threadId: string): T3Session[] {
+    const rows = this.query((sql) =>
+      sql(
+        "SELECT json_extract(payload_json, '$.providerInstanceId') AS instance, json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native, json_extract(payload_json, '$.lastRunOrdinal') AS last FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? ORDER BY last",
+      ).all(threadId),
+    );
+    return rows.filter((row) => typeof row.instance === "string" && typeof row.native === "string" && row.native !== "").map((row) => ({ instance: String(row.instance), nativeId: String(row.native), lastRunOrdinal: Number(row.last ?? 0) }));
+  }
+
+  userInputs(threadId: string, runId?: string): T3Message[] {
+    const rows = this.query((sql) => {
+      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user'";
+      return runId ? sql(`${base} AND run_id = ? ORDER BY created_at, message_id`).all(threadId, runId) : sql(`${base} ORDER BY created_at, message_id`).all(threadId);
+    });
+    return rows.map((row) => this.toMessage(row));
+  }
+
+  runSteps(runId: string): T3Step[] {
+    const rows = this.query((sql) => sql("SELECT type, status, updated_at, payload_json FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal").all(runId));
+    return rows.filter((row) => STEP_TYPES.has(String(row.type))).map((row) => {
+      const payload = json(row.payload_json) ?? {};
+      return { type: String(row.type), status: String(row.status), at: String(payload.startedAt ?? row.updated_at), text: stepText(String(row.type), payload) };
+    });
   }
 
   private toMessage(row: Row): T3Message {

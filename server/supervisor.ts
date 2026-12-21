@@ -14,14 +14,13 @@ import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { ModelSelection, T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
 import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
-import { COMPACT_TEXT, currentRun, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import { COMPACT_TEXT, currentRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
 import { type Look, lookFromKey } from "../web/src/brand/bird.ts";
 
 const CREW_HEADER = /^\[[^\]\n]+ · [^\]\n]*\]/;
-const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
 
 function runStarted(status: string): boolean {
   return status === "running" || status === "waiting" || isTerminal(status);
@@ -93,7 +92,7 @@ export type SupervisorDeps = {
   broadcast(msg: object): void;
   banner(key: string, level: "info" | "error", text: string | null): void;
   wake?(how: string, at: string): void;
-  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean; moveOnLimit?(sub: SubRow): Promise<LimitMove | null>; settleInstance?(sub: SubRow): Promise<boolean> };
+  subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean; moveOnLimit?(sub: SubRow): Promise<LimitMove | null>; settleInstance?(sub: SubRow): Promise<boolean>; withHandover?(sub: SubRow, message: string): string };
   settler?: { kick(): Promise<void> };
   prompts?: Prompts;
   pullRequests?: { list(): OwnedPullRequest[] };
@@ -482,13 +481,6 @@ export class Supervisor {
         note(error, null, null);
       }
       if (this.deps.fallback) {
-        for (const agent of this.deps.agents.list) {
-          try {
-            await this.deps.agents.settleInstance(agent.id);
-          } catch (error) {
-            note(error, agent.id, null);
-          }
-        }
         for (const sub of this.ownSubs()) {
           try {
             await this.deps.subs?.settleInstance?.(sub);
@@ -620,8 +612,7 @@ export class Supervisor {
   private recordStart(agentId: string, threadId: string): void {
     if (this.startRecorded.get(agentId) === threadId) return;
     const store = this.deps.store;
-    const last = store.lastEvent(agentId, "context-start");
-    if ((last?.detail as { threadId?: string } | null)?.threadId === threadId) {
+    if (store.lastThreadEvent("context-start", threadId)) {
       this.startRecorded.set(agentId, threadId);
       return;
     }
@@ -858,6 +849,11 @@ export class Supervisor {
     const moved = next && current && fallback!.account(next.instanceId).key !== fallback!.account(current.instanceId).key ? next.instanceId : null;
     if (moved && source !== "keepalive") {
       const send = store.send(run.runId);
+      if (source === "checkpoint" || source === "prepare") {
+        store.addEvent("limit-moved", agentId, { threadId, runId: run.runId, from: current!.instanceId, to: moved, dropped: true });
+        if (this.deps.agents.row(agentId).current_thread_id === threadId) this.deps.agents.dropContext(agentId, String(send?.payload.reason ?? "size cap"));
+        return;
+      }
       const text = typeof send?.payload.text === "string" ? send.payload.text : null;
       if (source === "andrei-call" && callId && text !== null && !send?.payload.resent) {
         store.addEvent("limit-moved", agentId, { threadId, runId: run.runId, from: current!.instanceId, to: moved, resent: true });
@@ -954,7 +950,7 @@ export class Supervisor {
     const until = fallback.until(move.from, sub.model);
     const reset = until ? ` (it resets ${this.deps.agents.stamp(new Date(until))})` : "";
     const after = move.outcome === "held" ? "; the message to continue did not go through yet, and Crew sends it again shortly" : ", and it continues there now";
-    const text = [`[${subHeader(sub)} · moved to ${fallback.label(move.to)}]`, `Its turn stopped on the usage limit of ${accountTitle(fallback.account(move.from))}${reset}, so Crew moved it to ${fallback.label(move.to)} with its context${after}; nothing to do.`].join("\n");
+    const text = [`[${subHeader(sub)} · moved to ${fallback.label(move.to)}]`, `Its turn stopped on the usage limit of ${accountTitle(fallback.account(move.from))}${reset}, so Crew moved it to ${fallback.label(move.to)}${after}; nothing to do. Its rules, brief, your messages and its last reports went along; the rest of its context did not.`].join("\n");
     await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: sub.thread_id, runId, limit: true, movedTo: move.to }, summary: `${kindOf(sub)} ${sub.thread_id} «${sub.title}» moved to ${move.to} by the usage limit of ${move.from}` });
   }
 
@@ -980,13 +976,13 @@ export class Supervisor {
       let newRunId: string | null;
       if (pause.kind === "agent") {
         const moved = this.movedAgentText(pause);
-        const result = await this.deps.agents.resumeAfterLimit(pause.agentId, pause.threadId, moved ?? LIMIT_RESUME_AGENT_TEXT, moved ? { moveNoted: true } : {});
+        const result = moved ? await this.deps.agents.continueMoved(pause.agentId, pause.threadId, moved, LIMIT_RESUME_AGENT_TEXT) : await this.deps.agents.resumeAfterLimit(pause.agentId, pause.threadId, LIMIT_RESUME_AGENT_TEXT);
         if (!result.ok) throw new Error(result.error);
         newRunId = result.runId;
       } else {
         const fallback = this.deps.fallback;
         const text = pause.moved && pause.provider && fallback ? limitSwitchText(fallback.label(pause.provider), fallback.label(pause.moved), fallback.account(pause.moved).own) : LIMIT_RESUME_TEXT;
-        const sent = await this.deps.agents.withThread(pause.threadId, () => t3.send(pause.threadId, text));
+        const sent = await this.deps.agents.withThread(pause.threadId, () => t3.send(pause.threadId, this.subText(pause.threadId, text)));
         store.updateSub(pause.threadId, { last_run_id: sent.runId, last_run_status: "running" });
         newRunId = sent.runId;
       }
@@ -1001,6 +997,11 @@ export class Supervisor {
     }
   }
 
+  private subText(threadId: string, text: string): string {
+    const sub = this.deps.store.sub(threadId);
+    return sub ? (this.deps.subs?.withHandover?.(sub, text) ?? text) : text;
+  }
+
   private movedAgentText(pause: LimitPause): string | null {
     const fallback = this.deps.fallback;
     if (!pause.moved || !pause.provider || !fallback) return null;
@@ -1009,7 +1010,7 @@ export class Supervisor {
     const to = fallback.account(next);
     if (from.key === to.key) return null;
     const until = fallback.until(pause.provider, null) ?? pause.resetAt;
-    return ["[Crew · usage limit · moved]", movedResumeText({ from, to, toLabel: fallback.label(next), until, stamp: (iso) => this.deps.agents.stamp(new Date(iso)) })].join("\n");
+    return ["[Crew · usage limit · moved]", movedResumeText({ from, toLabel: fallback.label(next), until, stamp: (iso) => this.deps.agents.stamp(new Date(iso)) })].join("\n");
   }
 
   private says(callId: string, text: string, key: string | null = null): void {
@@ -1147,12 +1148,12 @@ export class Supervisor {
     store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumes: resumes + 1, resumedRun: run.runId }) });
     try {
       const since = run.completedAt ?? run.requestedAt;
-      const reached = t3.messages(sub.thread_id, { afterCreatedAt: since }).find((m) => m.role === "user" && m.text.trim() === RESUME_TEXT);
+      const reached = t3.messages(sub.thread_id, { afterCreatedAt: since }).find((m) => m.role === "user" && m.text.trimStart().startsWith(RESUME_TEXT));
       if (reached) {
         store.addEvent("resume-adopted", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, newRunId: reached.runId });
         return true;
       }
-      const sent = await this.deps.agents.withThread(sub.thread_id, () => t3.send(sub.thread_id, RESUME_TEXT));
+      const sent = await this.deps.agents.withThread(sub.thread_id, () => t3.send(sub.thread_id, this.subText(sub.thread_id, RESUME_TEXT)));
       store.updateSub(sub.thread_id, { last_run_id: sent.runId, last_run_status: "running" });
       store.addEvent("resume", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, newRunId: sent.runId });
       this.deps.banner("t3cli", "info", null);

@@ -136,7 +136,7 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
   CREW_SUB_PROVIDER_FALLBACK=claudeWork
   ```
 
-  When your subscription's limit is reached, or has 3% or less left (`CREW_FALLBACK_LEFT`), Crew moves each super agent's thread with its context at its next message, moves sub-agents the limit stops and continues them at once, and starts new sub-agents and `crew bg` jobs on the fallback; the apps show a banner while it lasts. Once your limit has reset, super agents and new work go back to your own subscription; a sub-agent already moved stays until it is done. A sub-agent on an instance an agent chose on purpose (`subProvider`, `crew sub instance`, `--instance`) is never moved. More subscriptions: add their instances to both lists, in order.
+  When your subscription's limit is reached, or has 3% or less left (`CREW_FALLBACK_LEFT`), Crew starts a new context for each super agent there with its next message (its rules, its memory, the recent chat and the turn the limit stopped), moves sub-agents the limit stops with their brief, instructions and last reports and continues them at once, and starts new sub-agents and `crew bg` jobs on the fallback; the apps show a banner while it lasts. Once your limit has reset, everything Crew moved goes back to your own subscription the same way. A sub-agent on an instance an agent chose on purpose (`subProvider`, `crew sub instance`, `--instance`) is never moved. More subscriptions: add their instances to both lists, in order.
 
 ## 5. The `crew` command
 
