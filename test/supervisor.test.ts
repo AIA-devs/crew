@@ -392,7 +392,7 @@ describe("supervisor", () => {
     assert.equal(view.status, "waiting-for-you");
     assert.equal(view.unread, 2);
     assert.equal(view.link, app.fake.link(alpha));
-    assert.equal(view.model, "claude-opus-5-5");
+    assert.equal(view.model, "claude-opus-5-6");
     await app.actions.andreiText("alpha", "а пока глянь логи");
     const busy = app.supervisor.agentView("alpha");
     assert.equal(busy.status, "working");
@@ -1115,7 +1115,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     const sent = sentTo(app, alpha).length;
     app.fake.reply(alpha, "Почти готово.");
     await app.supervisor.poll();
-    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === alpha).map((s) => s.selection), [{ instanceId: "claudeCrew", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] }], "moved back with its model and effort, without a message");
+    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === alpha).map((s) => s.selection), [{ instanceId: "claudeCrew", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] }], "moved back with its model and effort, without a message");
     assert.equal(sentTo(app, alpha).length, sent);
     const moved = () => app.store.events("agent-moved").filter((e) => e.agentId === "alpha").map((e) => e.detail);
     assert.deepEqual(moved(), [{ from: "claudeCrewMicro1", to: "claudeCrew", back: true, until: null, idle: true }]);
@@ -1180,7 +1180,7 @@ describe("a fallback chain of Claude subscriptions", () => {
       return ((await response.json()) as { text: string }).text;
     };
     assert.equal(await cli("sub/send", { id: early, text: "Ещё одно." }), `delivered to ${early}; Crew first moved it to claudeMicro1 (Claude · micro1) with its context, as the usage limit of its subscription is reached`);
-    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: early, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: early, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] } });
     assert.equal(sentTo(app, early).at(-1), `Ещё одно.\n\n[Crew] The usage limit of Andrei's Claude subscription is reached until Tue 2026-12-01 13:00, so this thread now runs on claudeMicro1 (Claude · micro1), with its context. ${OWN}`);
     assert.equal(app.store.sub(early)!.provider, "claudeMicro1");
     app.fake.reply(early, "Сделал.");
@@ -1194,7 +1194,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.usage.check();
     await app.supervisor.poll();
     assert.equal(app.hub.bannerFrame().text, "");
-    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === early).at(-1)!.selection, { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] }, "an idle sub-agent Crew moved goes back at once");
+    assert.deepEqual(app.fake.selectionSets.filter((s) => s.threadId === early).at(-1)!.selection, { instanceId: "claudeSub", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] }, "an idle sub-agent Crew moved goes back at once");
     assert.equal(app.store.sub(early)!.provider, "claudeSub");
     assert.equal(app.store.sub(hand)!.provider, "claudeMicro1", "one moved with crew sub switch stays");
     assert.deepEqual(betaSubs.map((id) => app.store.sub(id)!.provider), ["claudeMicro1", "claudeMicro1", "claudeMicro1"], "an agent's own choice of instance keeps all its sub-agents and bg jobs there");
@@ -1224,7 +1224,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     const thread = await sub(app);
     app.fake.hitLimit(thread, RESET);
     await app.supervisor.poll();
-    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] } });
     assert.equal(sentTo(app, thread).at(-1), limitSwitchText("claudeSub (Claude · Sub-agents)", "claudeMicro1 (Claude · micro1)", true));
     assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
     assert.deepEqual(app.limits.list(), []);
@@ -1290,7 +1290,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     used.micro = 10;
     await app.usage.check();
     await app.supervisor.poll();
-    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: thread, selection: { instanceId: "claudeMicro1", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] } });
     assert.equal(sentTo(app, thread).at(-1), limitSwitchText("claudeSub (Claude · Sub-agents)", "claudeMicro1 (Claude · micro1)", true));
     assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
     assert.equal(lastSelection(alpha), "claudeCrewMicro1");
@@ -1387,7 +1387,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.usage.check();
     signIn(app.clock.ms - 1);
     await restart();
-    const ok = () => app.fallback.room("claudeCrew", "claude-opus-5-5").ok;
+    const ok = () => app.fallback.room("claudeCrew", "claude-opus-5-6").ok;
     app.clock.set("2026-12-08T09:59:00.000Z");
     assert.equal(ok(), false);
     app.clock.set("2026-12-08T10:00:00.000Z");
@@ -1396,9 +1396,9 @@ describe("a fallback chain of Claude subscriptions", () => {
 
   test("a voice chat bound to a T3 Code copy keeps the instance Andrei picks there: Crew neither moves it nor says it moved", async () => {
     const { restart } = chainApp();
-    const opus = (instanceId: string) => ({ instanceId, model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] });
-    app.fake.createThread({ title: "Design", model: "claude-opus-5-5", threadId: "source-1" });
-    app.fake.createThread({ title: "Voice", model: "claude-opus-5-5", threadId: "fork-1" });
+    const opus = (instanceId: string) => ({ instanceId, model: "claude-opus-5-6", options: [{ id: "effort", value: "medium" }] });
+    app.fake.createThread({ title: "Design", model: "claude-opus-5-6", threadId: "source-1" });
+    app.fake.createThread({ title: "Voice", model: "claude-opus-5-6", threadId: "fork-1" });
     const folder = join(app.cfg.home, "agents", "voice");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "agent.json"), JSON.stringify({ id: "voice", name: "Voice", projectRoot: app.fx.dir, worktrees: false, sourceThreadId: "source-1", forkThreadId: "fork-1" }));

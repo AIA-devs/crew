@@ -20,6 +20,7 @@ How to keep it:
 
 ### Server and agents
 
+- Agents and sub-agents run on Claude Opus 5.6 instead of 5.5, at the same effort; `crew bg` jobs stay on Sonnet and Fable stays the smarter option.
 - Agents think harder in the chat (effort high, Fable xhigh) and stay quick in calls (medium); a new context starts at the right level too, and `crew model fable` switches the agent at once.
 - Background jobs (`crew bg`) think at high instead of low, still on Sonnet.
 - Agents write shorter and plainer: the answer first, no bold headings, lists, recaps or offers at the end, no retold sub-agent reports and no list of sources.

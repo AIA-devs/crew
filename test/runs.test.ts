@@ -404,12 +404,12 @@ describe("run handling", () => {
     const { alpha } = await boot(app);
     const selection = (words: string) => app.fake.selections.find((entry) => entry.threadId === alpha && entry.message.includes(words))?.modelSelection;
     await app.actions.andreiText("alpha", "что нового?");
-    assert.deepEqual(selection("что нового?"), { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] });
+    assert.deepEqual(selection("что нового?"), { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] });
     app.fake.reply(alpha, "ничего");
     await app.supervisor.poll();
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nкак дела?"), "audio/wav");
-    assert.deepEqual(selection("как дела?"), { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] });
+    assert.deepEqual(selection("как дела?"), { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "medium" }] });
     app.fake.reply(alpha, "ок");
     app.stub.end(call.id);
     await app.agents.kick("alpha");

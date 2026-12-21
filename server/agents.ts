@@ -22,8 +22,8 @@ import { pickVoice, type Voice } from "./voice/voices.ts";
 
 export { ANDREI_QUIET_MS } from "./context.ts";
 
-export const DEFAULT_MODEL = "claude-opus-5-5";
-export const MODEL_SLUGS: Record<string, string> = { opus: "claude-opus-5-5", fable: "claude-fable-5-2" };
+export const MODEL_SLUGS: Record<string, string> = { opus: "claude-opus-5-6", fable: "claude-fable-5-2" };
+export const DEFAULT_MODEL = MODEL_SLUGS.opus;
 export const REFRESH_RETRY_MS = 60_000;
 export const OUTBOX_RETRY_MS = 30_000;
 export const MOVE_RETRY_MS = 60_000;

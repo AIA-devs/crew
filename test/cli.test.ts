@@ -414,7 +414,7 @@ describe("crew CLI", () => {
       return call && call.kind === "start" ? [call.input.model, call.input.effort] : null;
     };
     assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-5", "high"]);
-    assert.deepEqual(started("Разбери лог"), ["claude-opus-5-5", "high"]);
+    assert.deepEqual(started("Разбери лог"), ["claude-opus-5-6", "high"]);
     assert.deepEqual(started("Сколько места на диске"), ["claude-haiku-5-5", "high"]);
     const bad = await crew(["bg", "--model", "gpt", "x"], { env });
     assert.equal(bad.code, 1);
@@ -663,10 +663,10 @@ describe("crew sub instance and crew sub switch", () => {
     assert.match(refused.stderr, /^crew: codexMicro1 is a codex instance/);
     await app.subs.idle("alpha");
     assert.deepEqual(["Разметка", "Проверь лимиты", "Сверь отчёт", "Личное"].map((title) => [title, startInput(title).provider, startInput(title).model]), [
-      ["Разметка", "claudeMicro1", "claude-opus-5-5"],
+      ["Разметка", "claudeMicro1", "claude-opus-5-6"],
       ["Проверь лимиты", "claudeMicro1", "claude-sonnet-5-5"],
-      ["Сверь отчёт", "claudeSub", "claude-opus-5-5"],
-      ["Личное", "claudeSub", "claude-opus-5-5"],
+      ["Сверь отчёт", "claudeSub", "claude-opus-5-6"],
+      ["Личное", "claudeSub", "claude-opus-5-6"],
     ]);
     assert.ok(startInput("Разметка").message.includes(`Rules apply. ${OWN_LINE}\n`), "a sub-agent on its own Claude profile is told to read the global rules");
     assert.ok(startInput("Личное").message.includes("Rules apply.\n"), "one on the default profile is not");
@@ -696,7 +696,7 @@ describe("crew sub instance and crew sub switch", () => {
     const moved = await crew(["sub", "switch", id.slice(0, 8), "claudeSub"], { env });
     assert.equal(moved.code, 0, moved.stderr);
     assert.equal(moved.stdout, `${id} «Конвейер» moved from claudeMicro1 (Claude · micro1) to claudeSub (Claude · Sub-agents); its next message runs there\n`);
-    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: id, selection: { instanceId: "claudeSub", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } });
+    assert.deepEqual(app.fake.selectionSets.at(-1), { threadId: id, selection: { instanceId: "claudeSub", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] } });
     assert.equal(app.store.sub(id)!.provider, "claudeSub");
     assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`${id} · active · idle, waits for a message · task conveyor · on claudeSub · `));
     assert.equal((await crew(["sub", "switch", id, "claudeSub"], { env })).stdout, `${id} «Конвейер» already runs on claudeSub (Claude · Sub-agents)\n`);
