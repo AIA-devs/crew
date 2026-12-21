@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -60,6 +60,22 @@ export class RealT3 implements T3 {
 
   ranOn(threadId: string): string | null {
     return this.reader.ranOn(threadId);
+  }
+
+  ranInstances(threadId: string): string[] {
+    return this.reader.ranInstances(threadId);
+  }
+
+  sessions(threadId: string): T3Session[] {
+    return this.reader.sessions(threadId);
+  }
+
+  userInputs(threadId: string, runId?: string): T3Message[] {
+    return this.reader.userInputs(threadId, runId);
+  }
+
+  runSteps(runId: string): T3Step[] {
+    return this.reader.runSteps(runId);
   }
 
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[] {

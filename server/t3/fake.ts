@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Thread, T3TurnItem } from "./types.ts";
-import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, T3ReadError, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Thread, T3TurnItem } from "./types.ts";
+import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string; instance?: string | null };
@@ -111,6 +111,31 @@ export class FakeT3 implements T3 {
     this.readCheck();
     const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
     return runs[runs.length - 1]?.instance ?? null;
+  }
+
+  ranInstances(threadId: string): string[] {
+    this.readCheck();
+    const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
+    return [...new Set(runs.map((run) => run.instance!).reverse())].reverse();
+  }
+
+  readonly sessionList = new Map<string, T3Session[]>();
+
+  sessions(threadId: string): T3Session[] {
+    this.readCheck();
+    return (this.sessionList.get(threadId) ?? []).map((session) => ({ ...session }));
+  }
+
+  userInputs(threadId: string, runId?: string): T3Message[] {
+    return this.messages(threadId).filter((m) => m.role === "user" && (!runId || m.runId === runId));
+  }
+
+  runSteps(runId: string): T3Step[] {
+    this.readCheck();
+    return this.items
+      .filter((item) => item.runId === runId)
+      .map((item) => ({ type: item.kind === "assistant" ? "assistant_message" : item.kind, status: item.status ?? "completed", at: item.at, text: item.text || item.command || item.path || item.toolName || "" }))
+      .filter((step) => STEP_TYPES.has(step.type));
   }
 
   latestRun(threadId: string): T3Run | null {

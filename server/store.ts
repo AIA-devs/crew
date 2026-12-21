@@ -352,6 +352,10 @@ export class Store {
       .run(threadId, agentId, this.now(), reason, rules);
   }
 
+  reopenAgentThread(threadId: string, reason: string): void {
+    this.db.prepare("UPDATE agent_threads SET ended_at = NULL, reason = COALESCE(reason, '') || ' → ' || ? WHERE thread_id = ?").run(reason, threadId);
+  }
+
   agentThreadRules(threadId: string): string | null {
     const row = this.db.prepare("SELECT rules FROM agent_threads WHERE thread_id = ?").get(threadId);
     return row?.rules ? String(row.rules) : null;

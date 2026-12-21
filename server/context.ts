@@ -22,6 +22,8 @@ export type ContextInput = {
   resetReason: string | null;
   lastTwoFailed: boolean;
   limitPaused?: boolean;
+  moveWaits?: boolean;
+  moveBack?: string | null;
   contextUsed: number | null;
   rulesChanged: boolean;
   cacheExpiresAt: number | null;
@@ -56,11 +58,13 @@ export function decideContext(input: ContextInput): ContextDecision {
   if (input.lastAndreiAt !== null && input.now - input.lastAndreiAt < ANDREI_QUIET_MS) return NONE;
   if (input.lastTwoFailed) return { action: "stale", reason: "two failed runs in a row" };
   if (input.resetRequested) return { action: "stale", reason: input.resetReason ?? "reset requested" };
+  if (input.moveWaits) return NONE;
+  const cacheDead = input.cacheExpiresAt === null || input.now >= input.cacheExpiresAt;
+  if (input.moveBack) return cacheDead ? { action: "stale", reason: `${input.moveBack}, cache already expired` } : { action: "checkpoint", reason: input.moveBack };
   const used = input.contextUsed;
   if (used !== null && used >= input.capTokens) return { action: "prepare" };
   const lastReal = input.lastRealTurnAt ?? input.lastRunCompletedAt;
   if (lastReal === null) return NONE;
-  const cacheDead = input.cacheExpiresAt === null || input.now >= input.cacheExpiresAt;
   if (input.now < lastReal + input.keepWarmMs) {
     if (input.quiet || cacheDead || input.lastRunCompletedAt === null) return NONE;
     return input.now >= input.lastRunCompletedAt + input.keepAliveEveryMs ? { action: "keepalive" } : NONE;

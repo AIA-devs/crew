@@ -15,7 +15,8 @@ import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threa
 import { TEXT } from "./texts.ts";
 import type { UsageMeter } from "./usage.ts";
 import type { CloseWorktree } from "./worktrees.ts";
-import { type Fallback, limitSwitchText, type LimitMove, movedNote } from "./fallback.ts";
+import { type Fallback, limitSwitchText, type LimitMove, moveLine, type MoveWhy } from "./fallback.ts";
+import { BRIEF_HEAD, briefOf, reports, sentLines, stoppedTurn, subHandover } from "./handover.ts";
 
 const CYRILLIC: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
@@ -177,7 +178,7 @@ export class Subagents {
   }
 
   briefText(agentId: string, brief: string, ownProfile = false): string {
-    return `${renderSections(this.deps.agents.subagentPreamble(agentId), { ownProfile })}\n\n## Your brief\n\n${brief.trim()}\n`;
+    return `${renderSections(this.deps.agents.subagentPreamble(agentId), { ownProfile })}\n\n${BRIEF_HEAD}\n\n${brief.trim()}\n`;
   }
 
   globalProvider(): string {
@@ -296,20 +297,49 @@ export class Subagents {
     return last !== null && !(last.detail as { auto?: string } | null)?.auto;
   }
 
-  private backNote(sub: SubRow): string | null {
-    const fallback = this.deps.fallback;
-    if (!fallback?.enabled("sub")) return null;
-    const ran = this.deps.agents.ranOn(sub.thread_id);
-    const now = this.threadSelection(sub.thread_id)?.instanceId ?? null;
-    if (!ran || !now || ran === now || fallback.account(ran).key === fallback.account(now).key) return null;
-    const last = this.deps.store.lastThreadEvent("subagent-switched", sub.thread_id);
-    const detail = last?.detail as { auto?: string; to?: string } | null;
-    if (detail?.auto !== "back" || detail.to !== now) return null;
-    const stamp = (iso: string) => this.deps.agents.stamp(new Date(iso));
-    return movedNote({ from: fallback.account(ran), to: fallback.account(now), toLabel: this.instanceLabel(this.instance(now)), until: null, back: true, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
+  withHandover(sub: SubRow, message: string): string {
+    const text = this.handover(sub);
+    return text === null ? message : `${message}\n\n${text}`;
   }
 
-  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string; note: string | null } | null> {
+  private handover(sub: SubRow): string | null {
+    const { t3, agents } = this.deps;
+    const threadId = sub.thread_id;
+    const ran = t3.ranOn?.(threadId) ?? null;
+    const thread = t3.thread(threadId);
+    const now = thread?.selection?.instanceId ?? null;
+    if (!ran || !now || ran === now) return null;
+    const stamp = (iso: string) => agents.stamp(new Date(iso));
+    const messages = t3.userInputs?.(threadId) ?? [];
+    const first = messages[0] ?? null;
+    const to = this.instance(now);
+    const after = (t3.sessions?.(threadId) ?? []).findLast((session) => session.instance === now)?.lastRunOrdinal ?? 0;
+    const known = new Set(t3.runs(threadId, 0).filter((run) => run.ordinal <= after).map((run) => run.runId));
+    return subHandover({
+      line: this.movedLine(sub, ran, now),
+      returned: after > 0,
+      sender: agents.displayName(sub.agent_id),
+      brief: this.briefText(sub.agent_id, first ? briefOf(first.text) : "(the first message of this thread could not be read)", to.own),
+      sent: sentLines(messages.slice(1).filter((message) => message.runId === null || !known.has(message.runId)), stamp),
+      reports: reports(t3, threadId, after, stamp),
+      stopped: stoppedTurn(t3, threadId, (runId) => ({ given: first?.runId === runId ? "Your brief, above." : null, before: null, repeated: false }))?.text ?? null,
+      worktree: thread?.worktreePath ?? null,
+      record: agents.recordPath(threadId, ran),
+    });
+  }
+
+  private movedLine(sub: SubRow, from: string, to: string): string {
+    const fallback = this.deps.fallback;
+    const toLabel = this.instanceLabel(this.instance(to));
+    if (!fallback) return `This thread now runs on ${toLabel}.`;
+    const last = this.deps.store.lastThreadEvent("subagent-switched", sub.thread_id);
+    const detail = last?.detail as { auto?: string; to?: string } | null;
+    const why: MoveWhy = detail?.to !== to || !detail.auto ? "chosen" : detail.auto === "back" ? "back" : "limit";
+    const line = moveLine({ why, what: "this thread", from: fallback.account(from), to: fallback.account(to), toLabel, until: fallback.until(from, sub.model), stamp: (iso) => this.deps.agents.stamp(new Date(iso)) });
+    return `${line[0]!.toUpperCase()}${line.slice(1)}`;
+  }
+
+  private async moveIdle(sub: SubRow): Promise<{ from: string; to: string } | null> {
     const fallback = this.deps.fallback;
     if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return null;
     const threadId = sub.thread_id;
@@ -328,9 +358,7 @@ export class Subagents {
     }
     this.deps.store.updateSub(threadId, { provider: to });
     this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: room.why });
-    const stamp = (iso: string) => this.deps.agents.stamp(new Date(iso));
-    const note = this.deps.agents.ranOn(threadId) === to ? null : movedNote({ from: fallback.account(from), to: fallback.account(to), toLabel: this.instanceLabel(this.instance(to)), until: room.until, back: false, stamp }).replace(/^\[Crew · moved\]/, "[Crew]");
-    return { from, to, note };
+    return { from, to };
   }
 
   instanceList(): T3Instance[] | null {
@@ -391,7 +419,7 @@ export class Subagents {
     const stamp = (date: Date) => this.deps.agents.stamp(date);
     const fallback = this.deps.fallback;
     const chain = fallback?.enabled("sub") ? fallback.chain("sub") : null;
-    const auto = chain === null ? "" : pinned ? " Crew never moves them to another subscription by itself." : ` Crew picks the first of ${chain.join(" → ")} whose usage limit is not reached, and moves a sub-agent along that chain with its context when its subscription's limit runs out.`;
+    const auto = chain === null ? "" : pinned ? " Crew never moves them to another subscription by itself." : ` Crew picks the first of ${chain.join(" → ")} whose usage limit is not reached, and moves a sub-agent along that chain when its subscription's limit runs out.`;
     const head = chosen
       ? `New sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider, list))}, chosen with crew sub instance (without it: ${configured}; crew sub instance --reset goes back).${auto}`
       : `New sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider, list))} (the default; crew sub instance <name> changes it).${auto}`;
@@ -475,7 +503,7 @@ export class Subagents {
     this.deps.store.addEvent("subagent-switched", agentId, { threadId, from, to: to.id });
     this.deps.onChange(agentId);
     if (pause()) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}`, limitSwitchText(fromLabel, toLabel, to.own));
-    return { text: `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}; its next message runs there`, threadId, from, to: to.id, outcome: "idle" };
+    return { text: `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}; its next message runs there and carries its rules, its brief, your messages and its last reports again, since the rest of its context stays behind`, threadId, from, to: to.id, outcome: "idle" };
   }
 
   private async continueSwitched(agentId: string, sub: SubRow, from: string, to: string, head: string, message: string): Promise<SwitchResult> {
@@ -816,9 +844,7 @@ export class Subagents {
         }
         const moved = plan.running ? null : await this.moveIdle(sub);
         if (moved) movedTo = moved.to;
-        const back = moved || plan.running ? null : this.backNote(sub);
-        const note = moved ? moved.note : back;
-        const text = [...texts, ...(note ? [note] : [])].join("\n\n");
+        const text = plan.running ? texts.join("\n\n") : this.withHandover(sub, texts.join("\n\n"));
         const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
         this.deps.store.dequeueSub(rows.map((row) => row.id));
         merged = rows.length;
