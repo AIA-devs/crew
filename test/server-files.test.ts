@@ -122,6 +122,15 @@ describe("server files", () => {
     put(join(home, "project/.claude/CLAUDE.md"), "# Rules\n");
     put(join(home, "project/.claude/settings.json"), "{}\n");
     put(join(home, "project/.claude/.credentials.json"), "{}\n");
+    put(join(home, "project/.claude/work/shot.png"), png(640, 480));
+    put(join(home, "project/.claude/work/page.html"), "<!doctype html><p>Sample</p>\n");
+    put(join(home, "project/.claude/work/data.json"), '{"a":1}\n');
+    put(join(home, "project/.claude/work/doc.pdf"), Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from([0, 1, 2, 0xff])]));
+    put(join(home, "project/.claude/work/clip.mp4"), readFileSync(resolve(import.meta.dirname, "fixtures/video/clip.mp4")));
+    put(join(home, "project/.claude/work/pem.txt"), `${PEM_HEADER}\nAAAA\n`);
+    put(join(home, ".claude/skills/x/data.json"), "{}\n");
+    symlinkSync(join(home, ".claude/skills/x/data.json"), join(home, "project/.claude/work/home-link.json"));
+    symlinkSync(join(home, ".claude"), join(home, "project/claude-home"));
     put(join(home, ".t3/userdata/statev2.sqlite"), Buffer.from([0x53, 0x51, 0, 0]));
     put(join(home, ".t3/worktrees/w/README.md"), "# Worktree\n");
     symlinkSync(join(home, ".ssh/id_rsa"), join(home, "notes/to-ssh"));
@@ -138,6 +147,8 @@ describe("server files", () => {
       openFolders: [join(home, "project"), join(home, ".hidden/open"), join(home, ".t3/worktrees"), join(home, ".t3/userdata/attachments"), join(home, ".t3/projects/talkable"), join(home, "state/shared")],
       closedFolders: [join(home, ".t3"), join(home, "state")],
       secretFiles: [join(home, "work/voice.txt")],
+      projectFolders: [join(home, "project"), join(home, "code"), join(home, ".t3/worktrees")],
+      agentHomes: [join(home, "code/account/.claude")],
     });
     ({ server, port } = await serve(policy, log));
   });
@@ -281,7 +292,7 @@ describe("server files", () => {
     assert.equal((await raw("~/notes/to-ssh")).status, 403);
   });
 
-  test("hidden parts: denied unless a known safe name, .github, Markdown in .claude/.codex, or below an open folder", () => {
+  test("hidden parts: denied unless a known safe name, .github, Markdown in .claude/.codex, an ordinary file in a subfolder of a project's .claude/.codex, or below an open folder", () => {
     const check = (path: string) => checkPath(policy, join(home, path));
     const table: [string, string | null][] = [
       ["project/README.md", null],
@@ -307,6 +318,12 @@ describe("server files", () => {
       [".claude/CLAUDE.md", null],
       [".claude/projects/-home-x/memory/MEMORY.md", null],
       [".claude/settings.json", "denied"],
+      [".claude/work/shot.png", "denied"],
+      [".claude/plugins/x/data.json", "denied"],
+      [".codex/log/tui.log", "denied"],
+      ["notes/.claude/work/shot.png", "denied"],
+      ["code/account/.claude/work/shot.png", "denied"],
+      ["code/account/.claude/CLAUDE.md", null],
       [".ssh/config", "denied"],
       [".npmrc", "denied"],
       [".netrc", "denied"],
@@ -327,6 +344,101 @@ describe("server files", () => {
       table.map(([path]) => [path, check(path)]),
       table,
     );
+  });
+
+  test("in a project's .claude and .codex ordinary files of the subfolders open; keys, settings with secrets, the tool's own state and what lies beside the settings stay closed", () => {
+    const check = (path: string) => checkPath(policy, join(home, path));
+    const open = [
+      "work/qa/case-1/samples/1-first-desktop.png",
+      "work/qa/case-1/samples/1-first.html",
+      "work/qa/case-1/samples/samples.json",
+      "work/report.pdf",
+      "work/run.log",
+      "work/clip.mp4",
+      "work/song.mp3",
+      "work/archive.zip",
+      "work/Dockerfile",
+      "work/design-tokens.json",
+      "work/tokens.css",
+      "work/secret-cards.png",
+      "work/reset-password/before.png",
+      "work/reset-password.html",
+      "work/settings-page.html",
+      "work/projects/list.json",
+      "specs/bw-1/flow.svg",
+      "skills/x/SKILL.md.bak-2026-12-01",
+      "skills/x/run.sh",
+      "worktrees/w/src/app.ts",
+      "tokens/README.md",
+      "projects/p/memory/MEMORY.md",
+    ];
+    const closed = [
+      "shot.png",
+      "history.jsonl",
+      "config.toml",
+      "settings.json.bak",
+      "work/.env",
+      "work/.env.local",
+      "work/.hub",
+      "work/.git/config",
+      "work/.cache/x.png",
+      "work/prod.env",
+      "work/prod.env.local",
+      "work/prod.env.bak",
+      "work/server.pem",
+      "work/server.pem.old",
+      "work/id_ed25519",
+      "work/auth.json",
+      "work/auth.json.bak-2026-12-01",
+      "work/credentials.json~",
+      "work/bot-token",
+      "work/bot-token.bak",
+      "work/bot-token.json",
+      "work/access_tokens.yaml",
+      "work/client-secret.txt",
+      "work/passwords.txt",
+      "work/api-key.txt",
+      "work/apiKeys.json",
+      "backup/settings.json",
+      "backup/settings.local.json",
+      "backup/settings.local.json.bak",
+      "backup/claude-settings.json",
+      "backup/mcp.json",
+      "backup/claude.json",
+      "backup/config.toml",
+      "secrets/shot.png",
+      "secrets/README.md",
+      "Keys/shot.png",
+      "secret/x.txt",
+      "work/tokens/x.txt",
+      "work/password/x.txt",
+      "projects/p/abc.jsonl",
+      "sessions/1.json",
+      "archived_sessions/a.jsonl",
+      "file-history/a/b.ts",
+      "shell-snapshots/snapshot.sh",
+      "shell_snapshots/snapshot.sh",
+      "ide/1234.lock",
+      "worktrees/w/.env",
+      "worktrees/w/.claude/settings.json",
+      "worktrees/w/.claude/shot.png",
+    ];
+    for (const folder of ["project/.claude", "project/.codex", "code/app/.claude", ".t3/worktrees/w/b/.claude", "project/.claude/worktrees/w/.claude"]) {
+      assert.deepEqual(open.filter((path) => check(`${folder}/${path}`) !== null), [], folder);
+      assert.deepEqual(closed.filter((path) => check(`${folder}/${path}`) !== "denied"), [], folder);
+    }
+    const homeProject = filePolicy({ home, roots: [home], projectFolders: [home] });
+    assert.deepEqual([".claude/work/a.png", ".codex/work/a.png", "app/.claude/work/a.png"].map((path) => checkPath(homeProject, join(home, path))), ["denied", "denied", null]);
+  });
+
+  test("a picture, HTML, JSON, PDF and video in a project's .claude open as anywhere; a private key in a text and a link into the home folder's .claude do not", async () => {
+    const at = "~/project/.claude/work";
+    const kinds = await Promise.all(["shot.png", "page.html", "data.json", "doc.pdf", "clip.mp4"].map(async (name) => (await info(`${at}/${name}`)).json));
+    assert.deepEqual(kinds.map((json) => [json.kind, json.mime]), [["image", "image/png"], ["text", "text/plain; charset=utf-8"], ["text", "text/plain; charset=utf-8"], ["file", "application/pdf"], ["video", "video/mp4"]]);
+    assert.equal((await raw(`${at}/shot.png`)).status, 200);
+    for (const path of [`${at}/pem.txt`, `${at}/home-link.json`, "~/project/claude-home/skills/x/data.json", "~/project/.claude/settings.json", "~/.claude/skills/x/data.json"]) {
+      assert.deepEqual([(await info(path)).json.reason, (await raw(path)).status], ["denied", 403], path);
+    }
   });
 
   test("a closed folder like T3's home is denied, hidden or not, except its open subfolders: worktrees, attachments, projects", () => {
@@ -705,6 +817,11 @@ describe("server folders", () => {
     put(join(crew, ".claude/CLAUDE.md"), "# Rules\n");
     put(join(crew, ".claude/settings.json"), "{}\n");
     put(join(crew, ".claude/skills/x/SKILL.md"), "# Skill\n");
+    for (const name of ["1-desktop.png", "2-mobile.png", "1.html", "samples.json", "notes.md", "bot-token.txt", ".env"]) put(join(crew, ".claude/work/samples", name), "x\n");
+    put(join(crew, ".claude/work/secrets/x.png"), "x\n");
+    put(join(home, ".claude/skills/x/SKILL.md"), "# Skill\n");
+    put(join(home, ".claude/skills/x/shot.png"), "x\n");
+    symlinkSync(join(home, ".claude"), join(crew, ".claude/work/home"));
     put(join(home, ".ssh/config"), "Host x\n");
     put(join(home, "elsewhere/x.txt"), "x\n");
     put(join(root, "outside/y.txt"), "y\n");
@@ -720,6 +837,7 @@ describe("server folders", () => {
       home,
       roots: [home, temp],
       openFolders: [crew],
+      projectFolders: [crew],
       places: [
         { name: "Crew", path: crew, place: "project", agentId: "crew" },
         { name: "Projects", path: `${projects}/`, place: "projects" },
@@ -812,9 +930,13 @@ describe("server folders", () => {
     assert.deepEqual([through.json.path, through.json.parent, through.json.crumbs.at(-1), through.json.entries[0].path], [join(crew, "latest"), crew, { name: "latest", path: join(crew, "latest") }, join(crew, "latest/alpha")]);
   });
 
-  test(".claude lists only Markdown files and its folders; a folder whose name only looks like a secret lists", async () => {
+  test("a project's .claude lists its folders and Markdown files, and in a folder of it every file but the secrets; a folder whose name only looks like a secret lists", async () => {
     const claude = await folder("~/projects/crew/.claude");
-    assert.deepEqual([names(claude.json), claude.json.hidden], [["skills", "CLAUDE.md"], 1]);
+    assert.deepEqual([names(claude.json), claude.json.hidden], [["skills", "work", "CLAUDE.md"], 1]);
+    const work = await folder("~/projects/crew/.claude/work");
+    assert.deepEqual([names(work.json), work.json.hidden], [["samples"], 2]);
+    const samples = await folder("~/projects/crew/.claude/work/samples");
+    assert.deepEqual([names(samples.json), samples.json.hidden], [["1-desktop.png", "1.html", "2-mobile.png", "notes.md", "samples.json"], 2]);
     const tokenizer = await folder("~/projects/crew/tokenizer");
     assert.deepEqual([tokenizer.status, names(tokenizer.json)], [200, ["vocab.ts"]]);
   });
@@ -948,11 +1070,12 @@ describe("server files configuration", () => {
         T3_HOME: join(dir, "t3"),
         CREW_ELEVENLABS_KEY_FILE: join(dir, "voice/eleven.txt"),
         CREW_APNS_KEY_FILE: join(dir, "push/apns.txt"),
-        CLAUDE_CONFIG_DIR: join(dir, "claude"),
+        CLAUDE_CONFIG_DIR: join(dir, "code/account/.claude"),
+        CREW_PROJECTS_DIR: join(dir, "code"),
       });
       const agents: AgentConfig[] = [{ id: "talk", name: "Talk", projectRoot: join(dir, "t3/projects/talk"), identity: "talk.md", worktrees: true }];
       const policy = policyFromConfig(cfg, agents)!;
-      assert.ok(policy.secretFiles.includes(join(dir, "claude/.credentials.json")), "Claude's sign-in file is a secret file");
+      assert.ok(policy.secretFiles.includes(join(dir, "code/account/.claude/.credentials.json")), "Claude's sign-in file is a secret file");
       for (const folder of [homedir(), tmpdir(), join(dir, "crew"), join(dir, "t3/projects/talk")]) assert.ok(policy.roots.includes(folder), folder);
       const check = (path: string) => checkPath(policy, join(dir, path));
       assert.deepEqual(
@@ -970,8 +1093,13 @@ describe("server files configuration", () => {
           "push/apns.txt",
           "crew/cli-token",
           "crew/agents/talk/memory/index.md",
+          "t3/projects/talk/.claude/work/a.png",
+          "t3/worktrees/w/b/.claude/work/a.png",
+          "code/app/.claude/work/a.png",
+          "code/account/.claude/work/a.png",
+          "crew/agents/talk/.claude/work/a.png",
         ].map(check),
-        [null, "denied", "denied", null, "denied", null, null, "denied", "denied", "denied", "denied", "denied", null],
+        [null, "denied", "denied", null, "denied", null, null, "denied", "denied", "denied", "denied", "denied", null, null, null, null, "denied", "denied"],
       );
       assert.equal(policyFromConfig(loadConfig({ CREW_FILE_ROOTS: "off" }), agents), null);
       const only = policyFromConfig(loadConfig({ CREW_FILE_ROOTS: join(dir, "crew") }), agents)!;
