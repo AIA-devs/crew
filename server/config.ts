@@ -304,7 +304,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     subProviderFallback: instanceList(env.CREW_SUB_PROVIDER_FALLBACK, env.CREW_SUB_PROVIDER),
     fallbackLeftPercent: leftPercent(env.CREW_FALLBACK_LEFT),
     subSendMaxTokens: int(env.CREW_SUB_SEND_MAX_TOKENS, 400000),
-    bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-5",
+    bgModel: env.CREW_BG_MODEL?.trim() || "claude-sonnet-5-6",
     bgEffort: env.CREW_BG_EFFORT?.trim() || "high",
     prQuery: prQuery(env.CREW_PR_QUERY, env.CREW_T3 === "fake"),
     prPollMs: Math.max(60_000, int(env.CREW_PR_POLL_MS, 300000)),

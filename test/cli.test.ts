@@ -413,7 +413,7 @@ describe("crew CLI", () => {
       const call = app.fake.calls.find((c) => c.kind === "start" && c.input.title === title);
       return call && call.kind === "start" ? [call.input.model, call.input.effort] : null;
     };
-    assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-5", "high"]);
+    assert.deepEqual(started("Найди ссылку"), ["claude-sonnet-5-6", "high"]);
     assert.deepEqual(started("Разбери лог"), ["claude-opus-5-6", "high"]);
     assert.deepEqual(started("Сколько места на диске"), ["claude-haiku-5-5", "high"]);
     const bad = await crew(["bg", "--model", "gpt", "x"], { env });
@@ -664,7 +664,7 @@ describe("crew sub instance and crew sub switch", () => {
     await app.subs.idle("alpha");
     assert.deepEqual(["Разметка", "Проверь лимиты", "Сверь отчёт", "Личное"].map((title) => [title, startInput(title).provider, startInput(title).model]), [
       ["Разметка", "claudeMicro1", "claude-opus-5-6"],
-      ["Проверь лимиты", "claudeMicro1", "claude-sonnet-5-5"],
+      ["Проверь лимиты", "claudeMicro1", "claude-sonnet-5-6"],
       ["Сверь отчёт", "claudeSub", "claude-opus-5-6"],
       ["Личное", "claudeSub", "claude-opus-5-6"],
     ]);
@@ -706,7 +706,7 @@ describe("crew sub instance and crew sub switch", () => {
     assert.equal(running.code, 1);
     assert.equal(running.stderr, `crew: ${bg} «Посмотри очередь» is running a turn on claudeMicro1 (Claude · micro1), and T3 moves a thread to another instance only between turns: switch it when this turn ends.\n`);
     assert.equal(app.store.sub(bg)!.provider, "claudeMicro1");
-    await assert.rejects(app.fake.setSelection(bg, { instanceId: "claudeSub", model: "claude-sonnet-5-5", options: [] }), /has an active turn/);
+    await assert.rejects(app.fake.setSelection(bg, { instanceId: "claudeSub", model: "claude-sonnet-5-6", options: [] }), /has an active turn/);
 
     assert.equal((await crew(["sub", "switch", id, "codexMicro1"], { env })).code, 1);
     app.fake.failNextSelection = "thread busy";

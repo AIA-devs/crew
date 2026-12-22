@@ -83,7 +83,7 @@ export function usageText(meter: UsageMeter | null, stamp: (date: Date) => strin
   return `${meter.leftPercent}% left${top ? ` (${top.label})` : ""}${reset}${failed}`;
 }
 
-export const BG_MODELS: Record<string, string> = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", opus: MODEL_SLUGS.opus, fable: MODEL_SLUGS.fable };
+export const BG_MODELS: Record<string, string> = { sonnet: "claude-sonnet-5-6", haiku: "claude-haiku-5-5", opus: MODEL_SLUGS.opus, fable: MODEL_SLUGS.fable };
 export const BG_STRONG_EFFORT = "high";
 
 export function backgroundModel(choice: string | null | undefined, defaults: { model: string; effort: string }): { model: string; effort: string } {
@@ -151,7 +151,7 @@ function cut(text: string, max: number): string {
 
 export const START_ADOPT_MS = 10 * 60 * 1000;
 export const SUBAGENT_EFFORT = "xhigh";
-export const BG_DEFAULTS = { model: "claude-sonnet-5-5", effort: "high" };
+export const BG_DEFAULTS = { model: BG_MODELS.sonnet!, effort: "high" };
 
 type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean; provider?: string; pinned?: boolean };
 
