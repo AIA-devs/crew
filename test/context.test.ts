@@ -477,7 +477,9 @@ describe("new contexts", () => {
     const alpha = app.agents.renderRules(app.agents.config("alpha"));
     assert.ok(!alpha.includes(heading) && !alpha.includes("crew tell alpha"));
     assert.doesNotMatch(alpha, /\{\{|\n\n\n/);
-    assert.ok(alpha.includes("Write to him only when he has to act.\n\n## Checkpoints\n"));
+    assert.ok(alpha.includes("by \"What Andrei sees\".\n\n## Checkpoints\n"));
+    assert.ok(beta.includes("If it makes the text of your rules wrong, propose the fix (\"When Crew itself gets in your way\")."));
+    assert.ok(alpha.includes("If it makes the text of your rules wrong, have them fixed."));
     assert.match(app.agents.subagentPreamble("beta"), /Crew itself counts too \(these rules, the thread and worktree Crew gave you\): when it gets in your way, put one example and the fix you propose in your report\./);
     const withMaintainer = app.agents.rulesVersion(app.agents.config("beta"));
     await app.cleanup();
@@ -794,6 +796,7 @@ describe("events during calls and while busy", () => {
     assert.ok(app.store.events("send-dropped").some((e) => (e.detail as { kept: number }).kept === 1));
     app.clock.advance(MIN);
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nалё"), "audio/wav");
+    assert.match(CREW_MESSAGES.duringCall, /Answer his words first; then/);
     assert.equal(unstamp(sentTo(app, alpha).at(-1)!), `[Andrei · call]\nалё\n\n${CREW_MESSAGES.duringCall}\n\n[Sub-agent s1 «Тесты» · turn ended · completed]\nготово`);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.payload.text, app.fake.sentTo(alpha).at(-1));
   });

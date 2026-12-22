@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Agents follow clearer rules: they say when something you wait for is finished, also right after a call, set a reminder for every promise, answer you first in a call and then tell the news, and check a sub-agent's result against what you decided before they pass it on.
+
 ## 0.1.0 (62) - 2026-12-22
 
 ### iPhone

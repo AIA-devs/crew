@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
-import { setOwnerName } from "../server/protocol.ts";
+import { CREW_MESSAGES, setOwnerName } from "../server/protocol.ts";
 import { CallManager, estimateMs, type CallView, joinPieces, unfinished } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 import { pcmToWav } from "../server/voice/wav.ts";
@@ -488,7 +488,8 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), ["Пока!"]);
     assert.equal(h.manager.get(call.id)!.status, "active", "not before the goodbye has played");
     await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
-    assert.match(h.agent().at(-1)!.text, /^\[Andrei · call ended\]\nYou ended the call after your goodbye\./);
+    assert.equal(h.agent().at(-1)!.text, `[Andrei · call ended]\nYou ended the call after your goodbye. The call is over. ${CREW_MESSAGES.afterCall}`);
+    assert.match(CREW_MESSAGES.afterCall, /\(silent\), or with one line about something he waits for that is now finished/);
     const second = await h.begin("recapp");
     await h.manager.utterance(second.id, speech("Пока"), "audio/wav");
     await h.manager.agentReply(second.id, "До связи. [[hangup]]");

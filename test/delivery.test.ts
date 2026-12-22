@@ -377,7 +377,7 @@ describe("crew close and stale calls", () => {
     assert.match(missedReason!.body.text, /Нужен логин/);
     const told = sentTo(app, alpha);
     assert.match(told[0]!, /^\[Andrei · missed the call\]\nCall reason: Нужен логин/);
-    assert.match(told[1]!, /^\[Andrei · call ended\]/);
+    assert.equal(told[1]!.replace(/^\[Andrei · call ended[^\]]*\]/, ""), `\nThe call is over (Crew restarted during it). ${CREW_MESSAGES.afterCall}`);
     assert.equal(app.store.send(app.fake.runs(alpha).at(-1)!.runId)?.source, "call-control");
   });
 });

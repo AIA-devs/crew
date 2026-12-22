@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { loadavg } from "node:os";
 import { cachedSpeech } from "./cache.ts";
 import { normalizeLanguage } from "./language.ts";
-import { isSilent, ownerHeader, stripControl } from "../protocol.ts";
+import { CREW_MESSAGES, isSilent, ownerHeader, stripControl } from "../protocol.ts";
 import { TEXT } from "../texts.ts";
 import { fillerPhrase, MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
@@ -325,7 +325,7 @@ export class CallManager {
     this.finish(live, "ended");
     this.deps.broadcast({ t: "call.stopAudio", callId });
     this.save(live);
-    this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. Record the decisions from this call in memory, then reply (silent).`);
+    this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. ${CREW_MESSAGES.afterCall}`);
     this.prune();
   }
 

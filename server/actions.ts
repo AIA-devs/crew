@@ -4,7 +4,7 @@ import { type Ack, ClientFrames } from "./delivery.ts";
 import { errorText, UserError } from "./errors.ts";
 import { type AttachedFile, attachmentLabel, attachmentLines, type Files, isAttachmentList, publicAttachment, videoLine } from "./files.ts";
 import { FIX_TEXT_MAX, fixMessage, type Memory, type MemoryLine } from "./memory.ts";
-import { isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
+import { CREW_MESSAGES, isOwnerHeader, ownerHeader, stripControl } from "./protocol.ts";
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import { transcriptLine, type Transcripts } from "./transcripts.ts";
@@ -436,7 +436,7 @@ export class Actions {
           this.deps.agents.queue(agentId, `${ownerHeader("missed the call")}\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`, "call-control", { callId });
         } else {
           this.deps.chat.update(message.id, { ...body, status: "ended", endedAt: body.endedAt ?? now });
-          this.deps.agents.queue(agentId, `${ownerHeader("call ended")}\nThe call is over (Crew restarted during it). Record the decisions from this call in memory, then reply (silent).`, "call-control", { callId });
+          this.deps.agents.queue(agentId, `${ownerHeader("call ended")}\nThe call is over (Crew restarted during it). ${CREW_MESSAGES.afterCall}`, "call-control", { callId });
         }
         this.deps.store.addEvent("stale-call-closed", agentId, { callId, status: body.status });
         this.staleCalls.push({ at: this.deps.clock().getTime(), messageId: message.id });
