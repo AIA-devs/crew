@@ -722,6 +722,18 @@ final class DocumentController: NSObject, MouseSelecting {
         }
     }
 
+    func center(part index: Int, y: CGFloat) {
+        guard let scroll, !scroll.isTracking, !scroll.isDecelerating, let part = parts.allObjects.first(where: { (part: DocumentPartView) -> Bool in part.index == index && part.window != nil && part.bounds.height > 0 }) else { return }
+        let inset: UIEdgeInsets = scroll.adjustedContentInset
+        let seen: CGFloat = scroll.bounds.height - inset.top - inset.bottom
+        let top: CGFloat = part.convert(CGPoint(x: 0, y: y), to: scroll).y - inset.top - seen / 2
+        let most: CGFloat = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+        let next: CGPoint = CGPoint(x: scroll.contentOffset.x, y: min(most, max(-inset.top, top)))
+        if abs(next.y - scroll.contentOffset.y) > 1 {
+            scroll.setContentOffset(next, animated: false)
+        }
+    }
+
     func attach(_ next: DocumentAnchor) {
         var above: UIView? = next.superview
         while let current = above, !(current is UIScrollView) {
@@ -735,11 +747,7 @@ final class DocumentController: NSObject, MouseSelecting {
         #if targetEnvironment(macCatalyst)
         MouseTrace.watch(found.window)
         MouseTrace.note("attached to \(MouseTrace.chain(found))")
-        if MouseTrace.onWindow, let window = found.window {
-            add(MouseSelectRecognizer(selecting: self), to: window)
-        } else {
-            add(MouseSelectRecognizer(selecting: self), to: found)
-        }
+        add(MouseSelectRecognizer(selecting: self), to: found)
         add(UIContextMenuInteraction(delegate: self), to: found)
         add(UIPointerInteraction(delegate: self), to: found)
         #else

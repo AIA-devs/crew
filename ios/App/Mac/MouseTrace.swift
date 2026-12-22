@@ -6,7 +6,6 @@ import UIKit.UIGestureRecognizerSubclass
 @MainActor
 enum MouseTrace {
     static let on: Bool = UserDefaults.standard.bool(forKey: "crewMouseTrace")
-    static let onWindow: Bool = UserDefaults.standard.bool(forKey: "crewMouseOnWindow")
 
     static func note(_ text: @autoclosure () -> String) {
         guard on else { return }
@@ -87,10 +86,6 @@ final class MouseTraceRecognizer: UIGestureRecognizer {
         }
         if let document = pdf.documentView {
             MouseTrace.note("pdf document view \(type(of: document)) at \(document.convert(document.bounds, to: nil)) point \(touch.location(in: document))")
-        }
-        if let page = pdf.page(for: point, nearest: true) {
-            let at: CGPoint = pdf.convert(point, to: page)
-            MouseTrace.note("pdf page point \(at) word \(page.selectionForWord(at: at)?.string ?? "none") line \(page.selectionForLine(at: at)?.string ?? "none") page rect \(pdf.convert(page.bounds(for: pdf.displayBox), from: page))")
         }
     }
 }

@@ -1260,6 +1260,10 @@ pdf_text() {
   drag_text "$x0" "$y0" "$x1" "$y1" 0.3 "$tag-document-pdf-$kind-dragging-$mode"
   got="$(copied)"
   expect_text "document-pdf-$kind-drag-$mode" "$got" "^Both builds passed" "profile was renewed." "Unit test" "!431"
+  sleep 0.6
+  drag_text "$x1" "$y1" "$x0" "$y0" 0.3
+  expect_text "document-pdf-$kind-drag-up-$mode" "$(copied)" "^Both builds passed" "profile was renewed." "Unit test" "!431"
+  sleep 0.6
   run_tool clicks "$((x0 + 8))" "$y0" 2 > /dev/null
   sleep 0.6
   shot "$tag-document-pdf-$kind-double-click-$mode"
@@ -1282,13 +1286,13 @@ document_link() {
 
 edit_copy() {
   printf '' | pbcopy
-  note "Edit > Copy: $(limit 20 osascript -e "tell application \"System Events\" to tell process \"$process\" to click menu item \"Copy\" of menu \"Edit\" of menu bar 1" 2>&1)"
+  note "Edit > Copy: $(limit 20 osascript -e "tell application \"System Events\" to tell process \"$process\" to click menu item \"Copy\" of menu \"Edit\" of menu bar 1" 2>&1)" > /dev/null
   sleep 0.6
   pbpaste
 }
 
 documents() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh onwindow=NO kind
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh kind
   [ -n "$agent" ] || return 0
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
   look "$mode"
@@ -1307,8 +1311,7 @@ documents() {
     defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
   fi
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  [ "$mode" = light ] && onwindow=YES
-  start "$mode-$tag" "$w" "$h" -crewMouseTrace YES -crewMouseOnWindow "$onwindow" || return 1
+  start "$mode-$tag" "$w" "$h" -crewMouseTrace YES || return 1
   open_chat "$agent" chat 3
   if ! file_link "~/crew-snapshot/release-plan.md"; then
     verdict "document-opens-$mode" "FAIL (no link to release-plan.md)"
@@ -1318,7 +1321,7 @@ documents() {
   sleep 2
   shot "$tag-document-md-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-document-md.txt"
-  if place "План релиза"; then
+  if place "План релиза 0.1.0"; then
     x="$px"; y="$py"; height="$ph"
     drag_text "$((x + 2))" "$((y + height * 165 / 1000))" "$((x + 150))" "$((y + height * 484 / 1000))" 0.3 "$tag-document-md-dragging-$mode"
     expect_text "document-md-drag-$mode" "$(copied)" "^Что входит в сборку и как проверяем перед TestFlight." "Что сделано" "Файлы открываются сбоку от чата на Mac" "Markdown" "!План релиза" "!PDF и текст"
@@ -1345,7 +1348,7 @@ documents() {
     run_tool key escape > /dev/null
     sleep 0.4
     if place "let pane"; then
-      drag_text "$((x + 40))" "$((y + height * 964 / 1000))" "$((px + 40))" "$((py + ph / 4))" 0.3 "$tag-document-md-across-$mode"
+      drag_text "$((x + 21))" "$((y + height * 964 / 1000))" "$((px + 40))" "$((py + ph / 4))" 0.3 "$tag-document-md-across-$mode"
       expect_text "document-md-across-table-and-code-$mode" "$(copied)" "Отправить в TestFlight" "$(printf 'Платформа\tСборка\tСтатус')" "$(printf 'iPhone\t0.1.0 (22)\tготово')" "let p" "!split.show"
       run_tool clicks "$((px + 30))" "$((py + ph / 4))" 3 > /dev/null
       sleep 0.6

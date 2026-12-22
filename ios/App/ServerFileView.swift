@@ -853,6 +853,10 @@ struct ServerTextBody: View {
                     guard let line, let chunk = chunks.firstIndex(where: { (chunk: Range<Int>) -> Bool in chunk.contains(line - 1) }) else { return }
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     proxy.scrollTo(chunk, anchor: UnitPoint(x: 0, y: 0.5))
+                    for _ in 0..<2 {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        controller.center(part: chunk, y: (CGFloat(line - 1 - chunks[chunk].lowerBound) + 0.5) * look.rowHeight)
+                    }
                 }
             }
         }

@@ -1,10 +1,12 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
 import PDFKit
+import CrewKit
 
 final class MacPDFView: PDFView, MouseSelecting, UIContextMenuInteractionDelegate {
     private var start: (page: PDFPage, point: CGPoint)?
     private var picked: PDFSelection?
+    private var column: (document: PDFDocument, area: CGSize, pages: PageColumn)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -41,9 +43,23 @@ final class MacPDFView: PDFView, MouseSelecting, UIContextMenuInteractionDelegat
     }
 
     private func spot(_ window: CGPoint) -> (page: PDFPage, point: CGPoint)? {
-        let point: CGPoint = convert(window, from: nil)
-        guard let page = page(for: point, nearest: true) else { return nil }
-        return (page: page, point: convert(point, to: page))
+        guard let document, let area = documentView, let spot = pages(document, area.bounds.size).spot(at: area.convert(window, from: nil)), let page = document.page(at: spot.page) else {
+            MouseTrace.note("pdf no page under \(window)")
+            return nil
+        }
+        MouseTrace.note("pdf page \(spot.page) point \(spot.point) area \(area.bounds.size) word \(page.selectionForWord(at: spot.point)?.string ?? "none")")
+        return (page: page, point: spot.point)
+    }
+
+    private func pages(_ document: PDFDocument, _ area: CGSize) -> PageColumn {
+        if let column, column.document === document, column.area == area { return column.pages }
+        let margins: UIEdgeInsets = displaysPageBreaks ? pageBreakMargins : .zero
+        let pages: PageColumn = PageColumn(pages: (0..<document.pageCount).map { (index: Int) -> PageColumn.Page in
+            guard let page = document.page(at: index) else { return PageColumn.Page(box: .zero) }
+            return PageColumn.Page(box: page.bounds(for: displayBox), rotation: page.rotation)
+        }, above: margins.top, below: margins.bottom, area: area)
+        column = (document: document, area: area, pages: pages)
+        return pages
     }
 
     private func text(from one: (page: PDFPage, point: CGPoint), to other: (page: PDFPage, point: CGPoint)) -> PDFSelection? {

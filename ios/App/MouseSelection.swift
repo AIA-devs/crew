@@ -96,10 +96,6 @@ final class MouseSelectRecognizer: UIGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         #if targetEnvironment(macCatalyst)
         MouseTrace.note("select began state \(state.rawValue) selecting \(selecting != nil) scroll bar \(MouseSelectRecognizer.isScrollBar(touches.first?.view))")
-        if MouseTrace.onWindow, let touch = touches.first, let scroll = selecting?.selectionScroll, !scroll.bounds.contains(touch.location(in: scroll)) {
-            state = .failed
-            return
-        }
         #endif
         guard state == .possible, let touch = touches.first, let selecting, !event.buttonMask.contains(.secondary), !event.modifierFlags.contains(.control), !MouseSelectRecognizer.isScrollBar(touch.view) else {
             state = .failed
