@@ -127,11 +127,12 @@ func pointer(_ type: CGEventType, _ point: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: type == .rightMouseDown || type == .rightMouseUp ? .right : .left)?.post(tap: .cghidEventTap)
 }
 
-func clicks(_ point: CGPoint, count: Int) {
+func clicks(_ point: CGPoint, count: Int, flags: CGEventFlags = []) {
     for n in 1...count {
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            event?.flags = flags
             event?.post(tap: .cghidEventTap)
             usleep(30_000)
         }
@@ -516,8 +517,8 @@ case "jiggle":
     print("moved the pointer \(moves) times around \(Int(x)),\(Int(y))")
 
 case "clicks":
-    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count>") }
-    clicks(CGPoint(x: x, y: y), count: count)
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count> [shift]") }
+    clicks(CGPoint(x: x, y: y), count: count, flags: arguments.count > 4 && arguments[4] == "shift" ? .maskShift : [])
     print("clicked \(count) times at \(Int(x)),\(Int(y))")
 
 case "wheel":

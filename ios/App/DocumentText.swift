@@ -672,6 +672,9 @@ final class DocumentController: NSObject, MouseSelecting {
             clear()
             return
         }
+        if extend, selection == nil, let pressed {
+            selection = DocumentSelection(at: pressed, unit: .character, read: text)
+        }
         pressed = hit
         if extend, selection != nil {
             selection?.move(to: hit, read: text)

@@ -1375,6 +1375,12 @@ documents() {
     row=$((height * 100 / 40))
     drag_text "$((x + 43))" "$((y + row * 150 / 10000))" "$((x + 43 + 70))" "$((y + row * 350 / 10000))" 0.3 "$tag-document-text-dragging-$mode"
     expect_text "document-text-drag-$mode" "$(copied)" "^2026-12-04 14:00:01  INFO  t3: turn started for claude-workers" "14:00:02  DEBUG files: GET /api/fs ~/crew-snapshot/release-plan.md 200 1.8 KB" "2026-12-0" "!14:00:04" "!INFO  push"
+    run_tool clicks "$((x + 43))" "$((y + row * 150 / 10000))" 1 > /dev/null
+    sleep 0.8
+    run_tool clicks "$((x + 43 + 70))" "$((y + row * 350 / 10000))" 1 shift > /dev/null
+    sleep 0.6
+    expect_text "document-text-shift-click-$mode" "$(copied)" "^2026-12-04 14:00:01  INFO  t3: turn started for claude-workers" "14:00:02  DEBUG files: GET /api/fs ~/crew-snapshot/release-plan.md 200 1.8 KB" "2026-12-0" "!14:00:04" "!INFO  push"
+    sleep 0.6
     run_tool clicks "$((x + 196))" "$((y + row * 50 / 10000))" 2 > /dev/null
     sleep 0.6
     shot "$tag-document-text-double-click-$mode"
