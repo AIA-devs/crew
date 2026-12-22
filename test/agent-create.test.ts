@@ -83,11 +83,12 @@ describe("crew agent create", () => {
 
   test("--help lists the command; a missing name or project, an unknown flag and a bad model stop in the CLI", async () => {
     assert.ok((await crew(["--help"], env)).stdout.includes("crew agent create --name <id> --project <path>"));
-    for (const args of [["agent"], ["agent", "create"], ["agent", "create", "--name", "x"], ["agent", "create", "--project", root], ["agent", "create", "--name", "x", "--project", root, "--colour", "red"], ["agent", "create", "--name", "x", "--project", root, "extra"]]) {
+    for (const args of [["agent"], ["agent", "create"], ["agent", "create", "--name", "x"], ["agent", "create", "--project", root], ["agent", "create", "--name", "x", "--project", root, "extra"]]) {
       const run = await crew(args, env);
       assert.equal(run.code, 1, args.join(" "));
       assert.match(run.stderr, /usage: crew agent create/);
     }
+    assert.match((await crew(["agent", "create", "--name", "x", "--project", root, "--colour", "red"], env)).stderr, /unknown option --colour/);
     assert.match((await crew(["agent", "create", "--name", "x", "--project", root, "--model", "sonnet"], env)).stderr, /--model must be opus or fable/);
     assert.match((await crew(["agent", "create", "--name", "x", "--project", root, "--brief"], env, "  ")).stderr, /brief on stdin is empty/);
     assert.equal(app.store.agent("x"), null);
