@@ -473,6 +473,7 @@ struct TodoListSection: View {
                     }
                 }
                 .disabled(!canAdd)
+                .accessibilityLabel(TodoText.placeholder)
         }
     }
 
