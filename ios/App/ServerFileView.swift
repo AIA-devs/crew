@@ -679,6 +679,11 @@ struct ServerPDFView: UIViewRepresentable {
         view.displayDirection = .vertical
         view.backgroundColor = UIColor(Palette.canvas)
         view.document = document
+        #if targetEnvironment(macCatalyst)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in
+            MouseTrace.watch(view?.window)
+        }
+        #endif
         return view
     }
 

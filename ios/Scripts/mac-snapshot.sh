@@ -1212,7 +1212,7 @@ expect_text() {
       '!'*) [[ "$got" == *"${want#!}"* ]] && failed+=" has «${want#!}»" ;;
       '^'*) [[ "$got" == "${want#^}"* ]] || failed+=" does not start with «${want#^}»" ;;
       '='*) [ "$got" = "${want#=}" ] || failed+=" is not «${want#=}»" ;;
-      *) [[ "$got" == *"$want"* ]] || failed+=" lacks «$want»" ;;
+      *) [[ "$got" == *"$want"* ]] || failed+=" lacks «${want}»" ;;
     esac
   done
   note "$name copied [$(excerpt "$got")]"
@@ -1233,7 +1233,7 @@ whole_file() {
 
 pdf_place() {
   local name="$1" text="$2" fall="$3" found x0 wx wy ww wh
-  found="$(run_tool textat "$process" "$out/$name.png" "$text")"
+  found="$(run_tool textat "$process" "$out/$name.png" "$text" | tail -1)"
   read -r px py pw ph <<< "$found"
   if [ "${ph:-x}" -eq "${ph:-x}" ] 2>/dev/null; then
     note "$text in the PDF: $found"
@@ -1259,26 +1259,18 @@ pdf_text() {
   y1=$((py + ph / 2))
   drag_text "$x0" "$y0" "$x1" "$y1" 0.3 "$tag-document-pdf-$kind-dragging-$mode"
   got="$(copied)"
-  if [ "$kind" = native ]; then
-    note "PDFKit's own selection: a drag copied [$(excerpt "$got")]"
-    run_tool clicks "$((x0 + 8))" "$y0" 2 > /dev/null
-    sleep 0.6
-    shot "$tag-document-pdf-native-double-click-$mode"
-    note "PDFKit's own selection: a double click copied [$(excerpt "$(copied)")]"
-    return 0
-  fi
-  expect_text "document-pdf-drag-$mode" "$got" "^Both builds passed" "profile was renewed." "Unit test" "!431"
+  expect_text "document-pdf-$kind-drag-$mode" "$got" "^Both builds passed" "profile was renewed." "Unit test" "!431"
   run_tool clicks "$((x0 + 8))" "$y0" 2 > /dev/null
   sleep 0.6
-  shot "$tag-document-pdf-double-click-$mode"
-  expect_text "document-pdf-double-click-$mode" "$(copied)" "^Both" "!builds"
+  shot "$tag-document-pdf-$kind-double-click-$mode"
+  expect_text "document-pdf-$kind-double-click-$mode" "$(copied)" "^Both" "!builds"
   sleep 0.6
   run_tool clicks "$((x0 + 8))" "$y0" 3 > /dev/null
   sleep 0.6
-  expect_text "document-pdf-triple-click-$mode" "$(copied)" "^Both builds passed on the first try" "was renewed." "!Unit tests"
+  expect_text "document-pdf-$kind-triple-click-$mode" "$(copied)" "^Both builds passed on the first try" "was renewed." "!Unit tests"
   run_tool key a command > /dev/null
   sleep 0.6
-  expect_text "document-pdf-select-all-$mode" "$(copied)" "Crew build report" "Unit tests: 431 passed" "24. Change 24"
+  expect_text "document-pdf-$kind-select-all-$mode" "$(copied)" "Crew build report" "Unit tests: 431 passed" "24. Change 24"
 }
 
 document_link() {
@@ -1296,18 +1288,19 @@ edit_copy() {
 }
 
 documents() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh onwindow=NO
   [ -n "$agent" ] || return 0
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
   look "$mode"
   if [ "$mode" = dark ]; then
-    start "$mode-$tag-native" "$w" "$h" -crewNativePDF YES || return 1
+    start "$mode-$tag-native" "$w" "$h" -crewNativePDF YES -crewMouseTrace YES || return 1
     open_chat "$agent" chat 3
     pdf_text "$mode" "$tag" native || note "the PDF did not open with PDFKit's own selection"
     quit_app
   fi
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  start "$mode-$tag" "$w" "$h" || return 1
+  [ "$mode" = light ] && onwindow=YES
+  start "$mode-$tag" "$w" "$h" -crewMouseTrace YES -crewMouseOnWindow "$onwindow" || return 1
   open_chat "$agent" chat 3
   if ! file_link "~/crew-snapshot/release-plan.md"; then
     verdict "document-opens-$mode" "FAIL (no link to release-plan.md)"
@@ -1431,7 +1424,7 @@ documents() {
   fi
 
   open_chat "$agent" chat 1
-  pdf_text "$mode" "$tag" crew || verdict "document-pdf-drag-$mode" "FAIL (the PDF did not open)"
+  pdf_text "$mode" "$tag" crew || verdict "document-pdf-crew-drag-$mode" "FAIL (the PDF did not open)"
   app_log "$since" > "$out/app-log-document-$mode.txt"
   note "hangs in the app's log: $(grep -ciE 'hang|stall' "$out/app-log-document-$mode.txt")"
   quit_app
