@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, beforeEach, describe, test } from "node:test";
-import { BACKGROUND_CAP_MS, CALL_HOLD_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
+import { BACKGROUND_CAP_MS } from "../server/context.ts";
+import { CALL_HOLD_MS, INTERRUPTED_GRACE_MS, SETTLE_RETRY_MS, Settler } from "../server/settler.ts";
 
 const TURN_HOLD_MS = 10 * 60_000;
 import { Store } from "../server/store.ts";

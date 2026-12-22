@@ -13,7 +13,7 @@ import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { ModelSelection, T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
-import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup } from "./protocol.ts";
+import { clipLinked, EVENT_SOURCES, isSilent, parseTopic, quoteReserved, silence, splitHangup, stripControl } from "./protocol.ts";
 import { COMPACT_TEXT, currentRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -550,6 +550,7 @@ export class Supervisor {
     const threadId = row?.current_thread_id ?? null;
     if (threadId) {
       this.noticeDirect(agentId, threadId);
+      for (const run of this.deps.t3.runs(threadId, this.lastOrdinal.get(threadId) ?? 0)) if (run.status !== "queued" && !this.deps.store.isProcessed(run.runId)) this.postSent(agentId, threadId, run.runId);
       await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true, (runs) => this.noteRead(agentId, runs));
       this.speakEarly(agentId, threadId);
       const latest = this.deps.t3.latestRun(threadId);
@@ -566,6 +567,20 @@ export class Supervisor {
     await this.deps.agents.checkTriggers(agentId);
     this.deps.agents.syncWarm(agentId);
     if (this.deps.subs) void this.deps.subs.pump(agentId).catch(() => {});
+  }
+
+  private postSent(agentId: string, threadId: string, runId: string): void {
+    const { store, t3, chat, agents } = this.deps;
+    for (const item of t3.sentToUser?.(runId) ?? []) {
+      const key = `sent:${item.id}`;
+      if (store.isProcessed(key)) continue;
+      store.markProcessed(key, threadId);
+      const { text } = stripControl(item.text);
+      if (!text) continue;
+      const message = chat.post(agentId, "agent", "text", { text, via: "text" });
+      agents.noteCliMessage(agentId, message.id);
+      store.addEvent("sent-to-user", agentId, { runId, itemId: item.id, messageId: message.id });
+    }
   }
 
   private noticeDirect(agentId: string, threadId: string): void {
@@ -748,6 +763,7 @@ export class Supervisor {
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
     const steered = this.deps.agents.takeSteered(run.runId);
+    this.postSent(agentId, threadId, run.runId);
     const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
     if (hit) {
       if (source !== "keepalive" && source !== "checkpoint" && source !== "prepare") this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
@@ -780,7 +796,7 @@ export class Supervisor {
       this.fileTopic(agentId, threadId, parsed.topic, send, ids);
       if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : early ? early.rest.trim() || SILENT : parsed.text, run, early?.key);
       else if (inCall && !silent && (!early || early.rest.trim())) this.says(callId!, early ? early.rest : parsed.text, early?.key);
-      store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic });
+      store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;
     }
     this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
@@ -802,6 +818,7 @@ export class Supervisor {
     const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
     const lost = run.status === "cancelled" || (reason === null && !newer);
     const resend = fromAndrei && lost;
+    if (lost && send) this.deps.agents.rulesLost(threadId, send.payload);
     const again = lost ? steered.filter((item) => !item.payload.resent) : [];
     if (!resend && again.length === 0) {
       if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
@@ -811,7 +828,7 @@ export class Supervisor {
     this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
     store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status, ...(again.length > 0 ? { steered: again.map((item) => item.id) } : {}) });
     if (resend) {
-      const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
+      const { bootstrap: _bootstrap, reason: _reason, rules: _rules, ...payload } = send!.payload;
       await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
     } else if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
     for (const item of again) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: true, resentFrom: run.runId } });
@@ -857,7 +874,7 @@ export class Supervisor {
       const text = typeof send?.payload.text === "string" ? send.payload.text : null;
       if (source === "andrei-call" && callId && text !== null && !send?.payload.resent) {
         store.addEvent("limit-moved", agentId, { threadId, runId: run.runId, from: current!.instanceId, to: moved, resent: true });
-        const { bootstrap: _bootstrap, reason: _reason, ...payload } = send!.payload;
+        const { bootstrap: _bootstrap, reason: _reason, rules: _rules, ...payload } = send!.payload;
         await this.deps.agents.sendToAgent(agentId, text, "andrei-call", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
         return;
       }

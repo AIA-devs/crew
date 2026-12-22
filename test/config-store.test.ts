@@ -39,7 +39,8 @@ describe("config", () => {
     assert.equal(cfg.keepWarmMs, 10800000);
     assert.equal(cfg.turnHoldMs, 600000);
     assert.equal(cfg.keepAliveEveryMs, 3000000);
-    assert.equal(cfg.tailMessages, 6);
+    assert.equal(cfg.tailMessages, 40);
+    assert.deepEqual([cfg.longContext, cfg.hardCapTokens, cfg.capPauseMs], [[], 500_000, 3_600_000]);
     assert.equal(cfg.timezone, "UTC");
     assert.equal(cfg.quietHours, "");
     assert.equal(cfg.watchdogMs, 1800000);

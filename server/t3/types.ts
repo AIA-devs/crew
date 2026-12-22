@@ -33,6 +33,8 @@ export type T3TurnItem = { type: string; status: string; at: string; toolName: s
 
 export type T3Step = { type: string; status: string; at: string; text: string };
 
+export type T3SentText = { id: string; text: string; at: string };
+
 export type T3Session = { instance: string; nativeId: string; lastRunOrdinal: number };
 
 export type T3Helper = { id: string; threadId: string; runId: string | null; childThreadId: string | null; title: string; origin: string; status: string; progress: string | null; result: string | null; startedAt: string | null; completedAt: string | null };
@@ -149,6 +151,7 @@ export interface T3 {
   sessions?(threadId: string): T3Session[];
   userInputs?(threadId: string, runId?: string): T3Message[];
   runSteps?(runId: string): T3Step[];
+  sentToUser?(runId: string): T3SentText[];
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   contextTokens(threadId: string): { used: number; max: number } | null;
@@ -195,6 +198,8 @@ export interface T3 {
 export class T3ReadError extends Error {}
 
 export const COMPACT_TEXT = "/compact";
+
+export const SEND_TO_USER = /(?:^|_)send_to_user$/;
 
 export const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
 

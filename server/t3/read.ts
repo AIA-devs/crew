@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
-import { groupSenders, helperOrder, selectionOf, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import { groupSenders, helperOrder, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -56,6 +56,9 @@ export const SENDER_ITEMS_SQL =
 
 export const SENDER_SQL =
   "SELECT json_extract(payload_json, '$.senderThreadId') AS sender, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ?";
+
+export const SENT_TO_USER_SQL =
+  "SELECT turn_item_id, json_extract(payload_json, '$.toolName') AS tool, json_extract(payload_json, '$.input.message') AS text, COALESCE(json_extract(payload_json, '$.completedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'dynamic_tool' AND status = 'completed' ORDER BY ordinal";
 
 const RESULT_KEPT = 2000;
 const CACHED_MAX = 5000;
@@ -290,6 +293,13 @@ export class T3Reader {
       const payload = json(row.payload_json) ?? {};
       return { type: String(row.type), status: String(row.status), at: String(payload.startedAt ?? row.updated_at), text: stepText(String(row.type), payload) };
     });
+  }
+
+  sentToUser(runId: string): T3SentText[] {
+    const rows = this.query((sql) => sql(SENT_TO_USER_SQL).all(runId));
+    return rows
+      .filter((row) => SEND_TO_USER.test(String(row.tool ?? "")) && textOrNull(row.text) !== null)
+      .map((row) => ({ id: String(row.turn_item_id), text: String(row.text), at: String(row.at ?? "") }));
   }
 
   private toMessage(row: Row): T3Message {

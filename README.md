@@ -56,6 +56,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_SUB_PROVIDER` | The T3 provider instance sub-agents and `crew bg` jobs run on (step 4), unless the agent names its own (`subProvider`, or `crew sub instance`). Empty = T3's default Claude. | empty |
 | `CREW_PROVIDER_FALLBACK`, `CREW_SUB_PROVIDER_FALLBACK` | Where work goes when your Claude subscription's usage limit runs out (step 4): comma-separated T3 instances on other subscriptions, in the order to try, after `CREW_PROVIDER` and `CREW_SUB_PROVIDER`. Crew moves super agents, sub-agents and `crew bg` jobs to the first one with room instead of pausing them, and back once your limit has reset. Empty = no fallback: work pauses until the reset. | empty |
 | `CREW_FALLBACK_LEFT` | With a fallback, Crew moves work ahead when a session or weekly limit of the subscription has this many percent or fewer left, so turns do not stop mid-way. | `3` |
+| `CREW_LONG_CONTEXT` | Ids of the super agents, separated by commas, whose context may grow past 300,000 tokens while you are in the conversation, up to 500,000; it is refreshed once you have been silent for an hour. | none |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
