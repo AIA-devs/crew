@@ -20,6 +20,11 @@ How to keep it:
 - On the iPhone and the Mac a new task shows at once, with a clock until the server has it, also without a connection; it is kept when you quit and is never added twice.
 - On the iPhone and the Mac pinning a chat and sleep mode show at once, and what you did on a slow connection no longer jumps back or reads "not delivered" while the app is still catching up.
 - On the iPhone and the Mac a voice sample that does not start is tried once more before the app says it couldn't play it, and the app logs why.
+- Text in an opened text or Markdown file can be selected with a long press and copied.
+
+### Mac
+
+- Fixed: text in a file opened beside the chat could not be selected. In text files, Markdown and PDFs you now select with the mouse, also across paragraphs, and copy with ⌘C, Edit > Copy or a right click; a double click takes a word, a triple click the paragraph or line.
 
 ### Server and agents
 
