@@ -88,7 +88,7 @@ export class Hub {
     for (const client of targets) {
       if (client.readyState !== WebSocket.OPEN) continue;
       client.send(json);
-      client.send(bytes, { binary: true });
+      client.send(bytes, { binary: true, compress: false });
       buffered = Math.max(buffered, client.bufferedAmount);
     }
     return buffered;
@@ -172,6 +172,8 @@ export type WsDeps = {
 };
 
 type Frame = Record<string, unknown> & { t?: unknown };
+
+export const COMPRESS_FROM = 1024;
 
 const BINARY_FRAMES = new Set(["voice.message", "call.utterance", "call.stream"]);
 
@@ -290,7 +292,7 @@ export class WsServer {
 
   constructor(deps: WsDeps) {
     this.deps = deps;
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024, perMessageDeflate: { threshold: COMPRESS_FROM } });
     this.wss.on("connection", (socket: WebSocket) => this.connect(socket));
     this.liveness = new Liveness<WebSocket>({ clock: deps.now, pingMs: deps.pingMs, deadMs: deps.deadMs });
     this.pinger = setInterval(() => this.sweep(), this.liveness.pingMs);

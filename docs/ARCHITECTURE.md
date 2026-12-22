@@ -815,6 +815,8 @@ Measured on Andrei's calls of 2026-12-02 (89 turns): the model's first text is t
 
 JSON text frames; audio travels as one binary frame immediately after the JSON frame that announces it.
 
+The server accepts `permessage-deflate` from a client that offers it and then compresses every frame of 1 KB or more it sends, except call audio (since 2026-12-22: the snapshot went from 1.1 MB to 0.26 MB); a client that does not offer it gets the same frames plain.
+
 Server → browser:
 
 - `{ t: "snapshot", agents: AgentView[], messages: Record<agentId, Message[]>, speechRate: number, sleep: { since, by } | null }` on connect (last 200 messages per agent, agents in list order (17.1); `speechRate` is the stored setting, or `CREW_SPEECH_RATE` when none is stored; `sleep`, section 17.2).
