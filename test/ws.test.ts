@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { WebSocket as RawSocket } from "ws";
 import { LOOKING_PING_MS } from "../server/delivery.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
@@ -666,6 +667,44 @@ describe("WebSocket delivery guarantees", () => {
   }
 
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  test("a client that offers compression gets the snapshot and later frames compressed and whole, call audio as it is; one that does not gets them plain", async () => {
+    const { port } = await start();
+    for (let i = 0; i < 150; i += 1) app.store.addMessage("alpha", "agent", "text", { text: `Готово ${i}: проверил сборку и ветку, тесты прошли, можно смотреть. `.repeat(6), via: "text" });
+    const join = async (perMessageDeflate: boolean) => {
+      const socket = new RawSocket(`ws://127.0.0.1:${port}/ws`, { perMessageDeflate });
+      const frames: Frame[] = [];
+      const binary: Buffer[] = [];
+      socket.on("message", (data: Buffer, isBinary: boolean) => void (isBinary ? binary.push(data) : frames.push(JSON.parse(data.toString()) as Frame)));
+      await waitFor(() => frames.find((frame) => frame.t === "banner"));
+      const read = () => (socket as unknown as { _socket: { bytesRead: number } })._socket.bytesRead;
+      return { socket, frames, binary, read, snapshot: frames.find((frame) => frame.t === "snapshot")! };
+    };
+    const packed = await join(true);
+    const plain = await join(false);
+    try {
+      assert.equal(packed.socket.extensions, "permessage-deflate");
+      assert.equal(plain.socket.extensions, "");
+      assert.equal(packed.snapshot.messages.alpha.length, app.store.recentMessages("alpha", 200).length);
+      assert.deepEqual(packed.snapshot, plain.snapshot);
+      assert.ok(packed.read() * 5 < plain.read(), `${packed.read()} bytes against ${plain.read()}`);
+      const message = app.store.addMessage("alpha", "agent", "text", { text: "ещё одно. ".repeat(400), via: "text" });
+      const before = packed.read();
+      app.hub.broadcast({ t: "message", message });
+      const got = await waitFor(() => packed.frames.find((frame) => frame.t === "message"));
+      assert.deepEqual(got.message, message);
+      assert.ok(packed.read() - before < 1000);
+      const audio = Buffer.alloc(20_000, 7);
+      const quiet = packed.read();
+      app.hub.sendAudio("c1", { t: "call.audio", callId: "c1", seq: 1, mime: "audio/wav" }, audio);
+      await waitFor(() => packed.binary.length === 1);
+      assert.ok(packed.binary[0]!.equals(audio));
+      assert.ok(packed.read() - quiet >= audio.length);
+    } finally {
+      packed.socket.terminate();
+      plain.socket.terminate();
+    }
+  });
 
   test("send is acked, and the same frame re-sent after a reconnect is acked again and ignored", async () => {
     const { alpha, port } = await start();
