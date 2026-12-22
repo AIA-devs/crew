@@ -51,6 +51,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+const RENEWAL_MS = 5 * 60_000;
 export const USAGE_TIMEOUT_MS = 15_000;
 export const USAGE_REFRESH_MIN_MS = 60_000;
 export const USAGE_WAIT_MS = 15 * MINUTE;
@@ -594,7 +595,7 @@ export class Usage {
     const token = str(oauth.accessToken);
     if (token === null) return "missing";
     const expiresAt = num(oauth.expiresAt);
-    if (expiresAt !== null && expiresAt <= this.now()) return oauth.refreshToken === "" ? "missing" : "expired";
+    if (expiresAt !== null && expiresAt <= this.now() + RENEWAL_MS) return oauth.refreshToken === "" ? "missing" : "expired";
     const wait = key === this.ownerHome() ? this.claudeWait : this.accountState(key);
     if (!this.enabled || this.now() < wait.waitUntil) return "unsure";
     const response = await this.askClaude(token);

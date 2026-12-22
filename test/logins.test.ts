@@ -265,6 +265,26 @@ describe("a lost Claude login", () => {
     assert.deepEqual(app.logins.lost(), []);
   });
 
+  test("a sign-in due for renewal is renewed by one turn, not by all paused threads at once", async () => {
+    open();
+    const { alpha, beta } = await boot(app);
+    login.own = signedIn("old", app.clock.ms + 2 * MINUTE);
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    await app.actions.andreiText("beta", "Что с релизом?");
+    const thread = await sub("alpha", "Сделать рассылку");
+    const threads = [alpha, beta, thread];
+    for (const threadId of threads) app.fake.loseLogin(threadId);
+    await settle(3);
+    app.clock.advance(30_000);
+    await settle(3);
+    const running = () => threads.filter((threadId) => app.fake.latestRun(threadId)!.status === "running");
+    assert.equal(running().length, 1);
+    app.clock.advance(1000);
+    app.fake.narrate(running()[0]!, "Продолжаю.");
+    await settle(3);
+    assert.deepEqual([running().length, alarms()], [3, []]);
+  });
+
   test("a sign-in that is refused twice is lost, one that expired and was not renewed is tried by a turn, and a logout without a failed turn alarms nobody", async () => {
     open();
     const { alpha } = await boot(app);

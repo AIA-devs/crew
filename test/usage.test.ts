@@ -449,6 +449,8 @@ describe("usage: checks", () => {
     assert.equal(await h.usage.signIn(home), "missing");
     h.state.credentials = JSON.stringify({ claudeAiOauth: { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: h.state.now - MINUTE } });
     assert.equal(await h.usage.signIn(home), "expired");
+    h.state.credentials = credentials(TOKEN, h.state.now + 4 * MINUTE);
+    assert.equal(await h.usage.signIn(home), "expired", "due for renewal: one turn renews it, not all of them at once");
     h.state.credentials = "{ half a file";
     assert.equal(await h.usage.signIn(home), "unsure");
     h.state.credentials = null;
