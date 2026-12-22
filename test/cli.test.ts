@@ -1,30 +1,91 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { commandTable, readCommand } from "../cli/commands.ts";
 import { repoRoot } from "../server/config.ts";
 import { steeredSubText } from "../server/subagents.ts";
-import { boot, Clock, makeApp, type TestApp, sentTo, unstamp, userMessages } from "./helpers.ts";
+import { boot, Clock, makeApp, type TestApp, sentTo, tempDir, unstamp, userMessages } from "./helpers.ts";
 
 const CLI = join(repoRoot, "cli", "crew.ts");
 
 type Run = { code: number | null; stdout: string; stderr: string };
 
-function crew(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}): Promise<Run> {
+function crew(args: string[], opts: { env?: Record<string, string | undefined>; input?: string; openStdin?: boolean } = {}): Promise<Run> {
   return new Promise((resolve) => {
     const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CREW_CONFIG_DIR: join(tmpdir(), `crew-cli-no-install-${process.pid}`) };
     for (const [key, value] of Object.entries(opts.env ?? {})) if (value !== undefined) env[key] = value;
-    const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { env, stdio: ["pipe", "pipe", "pipe"], timeout: 60_000 });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
     child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(opts.input ?? "");
+    if (!opts.openStdin) child.stdin.end(opts.input ?? "");
   });
 }
+
+describe("crew <command> --help", () => {
+  const table = commandTable("Owner");
+  const names = table.flatMap((command) => command.names);
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url ?? "");
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ ok: true, text: "sent" }));
+  });
+  let env: Record<string, string> = {};
+
+  before(async () => {
+    const home = tempDir();
+    writeFileSync(join(home, "cli-token"), "token\n");
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    env = { CREW_HOME: home, CREW_PORT: String((server.address() as AddressInfo).port), T3CODE_THREAD_ID: "thread" };
+  });
+
+  after(() => {
+    server.close();
+  });
+
+  test("every command prints its own help, waits for no stdin and asks the server for nothing", async () => {
+    const left = [...names];
+    const worker = async () => {
+      for (let name = left.shift(); name; name = left.shift()) {
+        const run = await crew([...name.split(" "), "--help"], { env, openStdin: true });
+        assert.deepEqual([run.code, run.stderr], [0, ""], name);
+        assert.ok(run.stdout.startsWith("  crew ") && run.stdout.includes(`crew ${name}`), `${name}: ${run.stdout}`);
+        assert.ok(name === "say" || !run.stdout.includes("crew say"), name);
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    assert.deepEqual(requests, []);
+  });
+
+  test("--help and -h count after other arguments and in the place of an option's value too, and an unknown option is refused by its name", () => {
+    for (const command of table) {
+      for (const name of command.names) {
+        const words = name.split(" ");
+        const help = readCommand(table, [...words, "--help"]);
+        assert.ok("help" in help, name);
+        for (const rest of [["-h"], ["x1", "some text", "--help"], ...(command.values ?? []).map((option) => [`--${option}`, "-h"])]) assert.deepEqual(readCommand(table, [...words, ...rest]), help, [name, ...rest].join(" "));
+        assert.throws(() => readCommand(table, [...words, "x1", "some text", "--nonsense"]), { message: `unknown option --nonsense (crew ${name} --help)${command.text ? "; a text that begins with -- goes in on stdin (-)" : ""}` }, name);
+      }
+    }
+  });
+
+  test("a group prints the help of all its commands, crew help <command> is the same as --help, and an unknown command stays an error", async () => {
+    const sub = await crew(["sub", "--help"], { env });
+    for (const name of names) assert.equal(sub.stdout.includes(`crew ${name} `), name.startsWith("sub "), name);
+    assert.deepEqual(await crew(["help", "sub", "park"], { env }), await crew(["sub", "park", "--help"], { env }));
+    const unknown = await crew(["sya", "--help"], { env });
+    assert.deepEqual([unknown.code, unknown.stderr], [1, "crew: unknown command sya (crew --help)\n"]);
+    assert.deepEqual(requests, []);
+  });
+});
 
 describe("crew CLI", () => {
   let app: TestApp;
@@ -166,7 +227,7 @@ describe("crew CLI", () => {
       assert.equal(agent.stdout, "Wed 2026-12-02 03:54:05 · call-diag · beta · call c2 · interrupted: Another call or app took the audio\n");
       const none = await crew(["diag", "--call", "c9"], { env: ownEnv });
       assert.deepEqual([none.code, none.stdout], [0, "no diagnostic events for call c9\n"]);
-      for (const args of [["diag", "zero"], ["diag", "1", "2"], ["diag", "--since", "1h"]]) {
+      for (const args of [["diag", "zero"], ["diag", "1", "2"]]) {
         const bad = await crew(args, { env: ownEnv });
         assert.deepEqual([bad.code, bad.stderr], [1, "crew: usage: crew diag [N] [--call <callId>|--agent <id>]\n"], args.join(" "));
       }
@@ -233,9 +294,10 @@ describe("crew CLI", () => {
         [["app-log", "--since", "yesterday"], `crew: --since: cannot read "yesterday": ${help}\n`],
         [["app-log", "--until", "25:00"], `crew: --until: cannot read "25:00": ${help}\n`],
         [["app-log", "--since", "10m", "--until", "1h"], "crew: --since is after --until\n"],
+        [["app-log", "--mac=yes"], "crew: --mac takes no value\n"],
         [["app-log", "5001"], "crew: N must be a whole number from 1 to 5000\n"],
       ];
-      for (const args of [["app-log", "zero"], ["app-log", "1", "2"], ["app-log", "--mac", "--iphone"], ["app-log", "--mac=yes"], ["app-log", "--call", "c1"]]) {
+      for (const args of [["app-log", "zero"], ["app-log", "1", "2"], ["app-log", "--mac", "--iphone"]]) {
         errors.push([args, "crew: usage: crew app-log [N] [--since <when>] [--until <when>] [--mac|--iphone] [--launch <id>]\n"]);
       }
       for (const [args, expected] of errors) {
@@ -266,6 +328,35 @@ describe("crew CLI", () => {
     assert.equal((await crew(["say", "-"], { env, input: "Из stdin\nвторая строка" })).code, 0);
     const shown = app.store.recentMessages("alpha", 50).filter((m) => m.role === "agent" && m.kind === "text").map((m) => m.body.text);
     assert.deepEqual(shown.slice(-2), ["Начинаю работу", "Из stdin\nвторая строка"]);
+  });
+
+  test("text that only mentions --help goes through whole; text that begins with -- is refused as an option and goes in on stdin", async () => {
+    const texts = () => app.store.recentMessages("alpha", 500).filter((m) => m.role === "agent" && m.kind === "text").map((m) => m.body.text);
+    const before = texts();
+    assert.equal((await crew(["say", "Смотри crew say --help и -h"], { env })).code, 0);
+    assert.equal((await crew(["say", "-"], { env, input: "--help" })).code, 0);
+    assert.deepEqual(texts().slice(before.length), ["Смотри crew say --help и -h", "--help"]);
+    const refused = await crew(["say", "--help печатает справку"], { env });
+    assert.deepEqual([refused.code, refused.stderr], [1, "crew: unknown option --help (crew say --help); a text that begins with -- goes in on stdin (-)\n"]);
+    const late = await crew(["bg", "запусти", "claude", "--model", "opus"], { env });
+    assert.deepEqual([late.code, late.stderr], [1, "crew: --model goes before the text; if it is part of the text, quote the text or send it on stdin (-)\n"]);
+    const swallowed = await crew(["call", "--reason", "--task"], { env });
+    assert.deepEqual([swallowed.code, swallowed.stderr], [1, "crew: --reason needs a value; one that begins with -- is written --reason=<value>\n"]);
+    assert.equal(texts().length, before.length + 2);
+  });
+
+  test("a command that waits for stdin gives up after 10 s when its stdin is the silent socket of an agent's shell, but waits for a slow pipe", async () => {
+    const silent = [["ask"], ["bg"], ["tell", "beta"], ["say", "-"], ["sub", "start", "--title", "x"]];
+    const slow = new Promise<number | null>((done) => {
+      const child = spawn("bash", ["-c", `(sleep 12; echo "Медленный текст") | "$0" --no-warnings "$1" say -`, process.execPath, CLI], { env: { PATH: process.env.PATH ?? "", CREW_CONFIG_DIR: join(tmpdir(), "crew-cli-no-install"), ...env }, stdio: "ignore" });
+      child.on("close", done);
+    });
+    for (const run of await Promise.all(silent.map((args) => crew(args, { env, openStdin: true })))) {
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /^crew: [a-zJSON ]+ expected on stdin, and nothing came in 10 s\n$/);
+    }
+    assert.equal(await slow, 0);
+    assert.equal(app.store.recentMessages("alpha", 5).filter((m) => m.kind === "text").at(-1)!.body.text, "Медленный текст");
   });
 
   test("ask creates a question card and prints its id; bad input is a clear error", async () => {
@@ -489,7 +580,7 @@ describe("crew CLI", () => {
     assert.equal((await crew(["todo", "remove", milk], { env })).code, 1);
     assert.equal(app.store.todo(Number(milk.slice(1))), null);
     assert.equal((await crew(["todo", "list", "all"], { env })).stderr, "crew: usage: crew todo list\n");
-    assert.equal((await crew(["todo", "tick", call], { env })).stderr, "crew: usage: crew todo add|done|undone|rename|remove|list (crew --help)\n");
+    assert.equal((await crew(["todo", "tick", call], { env })).stderr, "crew: usage: crew todo add|done|undone|rename|remove|list (crew todo --help)\n");
     assert.equal((await crew(["todo", "remove", call], { env })).stdout, `${call} removed\n`);
     assert.equal((await crew(["todo", "list"], { env })).stdout, "(empty)\n");
   });
@@ -584,7 +675,7 @@ describe("crew CLI", () => {
     app.fake.reply(id, "Сделал.");
     assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, waits for a message · `, "m"), "a new turn ends the park");
 
-    for (const args of [["sub", "park"], ["sub", "park", id, "extra"], ["sub", "park", id, "--reason", " "], ["sub", "park", id, "--why", "x"]]) assert.equal((await crew(args, { env })).stderr, "crew: usage: crew sub park <id> [--reason <text>]\n", args.join(" "));
+    for (const args of [["sub", "park"], ["sub", "park", id, "extra"], ["sub", "park", id, "--reason", " "]]) assert.equal((await crew(args, { env })).stderr, "crew: usage: crew sub park <id> [--reason <text>]\n", args.join(" "));
     const lead = app.fake.createThread({ title: "vw-312 · Ждёт", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
     await crew(["sub", "link", lead], { env });
     assert.equal((await crew(["sub", "park", lead], { env })).stderr, `crew: ${lead} is a linked thread: the watchdog never reports it idle, so there is nothing to park.\n`);

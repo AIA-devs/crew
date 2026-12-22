@@ -23,6 +23,7 @@ How to keep it:
 - `crew remember`, `crew note`, `crew forget` and `crew task` let agents write to their memory without editing files by hand.
 - Fixed: when an agent rewrote the state of a task with `crew note --state`, the old state was gone. It is kept now, line by line with the date, and so is what Crew takes out of an agent's notes on what is recent; only what you tell an agent to forget is deleted, and lines that merely resemble it stay.
 - Agents follow clearer rules: they say when something you wait for is finished, also right after a call, set a reminder for a promise with a time, answer you first in a call and then tell the news, and check a sub-agent's result against what you decided before they pass it on.
+- Fixed: `crew say --help` sent you the message "--help" and `crew bg --help` started a job. `--help` now only prints the help, for every `crew` command, and an option a command does not have is an error.
 - On a weak connection the apps load about four times faster: the server compresses what it sends.
 
 ## 0.1.0 (62) - 2026-12-22
