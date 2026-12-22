@@ -457,7 +457,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 **One reading per rule** (2026-12-22). The shared rules were cleared of pairs that disagree and of thresholds without a condition. What they hold to since then; a change to them must not bring the pairs back:
 
 - A turn Andrei's words did not start ends with `(silent)`, a call that ended included, unless something he asked for or was promised is ready for him, or something needs him, and nothing has told him yet. The texts Crew sends (`CREW_MESSAGES.afterCall`, `duringCall`) say the same as `SHARED.md`: the newest instruction wins, so a text that says otherwise cancels the rule.
-- Every promise with a time or an event gets a reminder or a watcher.
+- Every promise with a time or an event gets a reminder or a watcher. One that waits for a sub-agent's work stands in the task's State instead: the sub-agent's turn end and the watchdog wake the agent, and Andrei sees every reminder next to the chat.
 - A sub-agent's result is compared with what Andrei decided and wants, and opened, before he hears of it; his wishes on the topic go into every brief in his words.
 - A threshold is a number or a condition that can be checked.
 
