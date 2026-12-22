@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { limitHit } from "./limits.ts";
+import { isLoginText, LOGIN_RESUME_HEAD, loginLost } from "./logins.ts";
 import { CREW_MESSAGES } from "./protocol.ts";
 import type { T3, T3Message, T3Run, T3Step } from "./t3/types.ts";
 import { COMPACT_TEXT, HARNESS_TAG, isTerminal } from "./t3/types.ts";
@@ -61,36 +62,76 @@ export function lastRan(t3: T3, threadId: string): T3Run | null {
   return t3.runs(threadId, 0).findLast((run) => run.status !== "queued" && run.status !== "cancelled") ?? null;
 }
 
-export type Stopped = { runId: string; text: string };
+export type Stopped = { runId: string; text: string; login: boolean };
 
-export function stoppedTurn(t3: T3, threadId: string, about: (runId: string) => { given: string | null; before: string | null; repeated: boolean } | null): Stopped | null {
-  const run = lastRan(t3, threadId);
-  if (!run || limitHit(t3, run) === null) return null;
-  const known = about(run.runId);
-  if (!known) return null;
-  const messages = (t3.userInputs?.(threadId, run.runId) ?? []).map((message) => message.text);
+type About = (runId: string) => { given: string | null; before: string | null; repeated: boolean } | null;
+
+function failedLogins(t3: T3, threadId: string): T3Run[] {
+  const ran = t3.runs(threadId, 0).filter((run) => run.status !== "queued" && run.status !== "cancelled");
+  const last = ran.findLastIndex((run) => !loginLost(t3, run));
+  return ran.slice(last + 1);
+}
+
+export function stoppedHeading(stopped: Stopped): string {
+  return stopped.login ? CREW_MESSAGES.stoppedLoginHead : CREW_MESSAGES.stoppedHead;
+}
+
+export function stoppedTurn(t3: T3, threadId: string, about: About): Stopped | null {
+  const last = lastRan(t3, threadId);
+  if (!last) return null;
+  const login = loginLost(t3, last);
+  if (!login && limitHit(t3, last) === null) return null;
+  const [main, ...later] = (login ? failedLogins(t3, threadId) : [last]).map((run) => ({ run, known: about(run.runId) })).filter(({ known }) => known !== null);
+  if (!main?.known) return null;
+  const { run, known } = main;
+  const inputs = (runId: string) => (t3.userInputs?.(threadId, runId) ?? []).map((message) => message.text);
+  const messages = inputs(run.runId);
   const first = known.given ?? ownWords(messages[0] ?? "");
   const added = messages.slice(1).map(ownWords).filter(Boolean);
-  const waiting = t3
-    .runs(threadId, run.ordinal)
-    .filter((later) => later.status === "queued")
-    .map((later) => ownWords(t3.runUserMessage(later.runId)?.text ?? ""))
-    .filter(Boolean);
-  const steps = stepLines((t3.runSteps?.(run.runId) ?? []).filter((step) => step.type !== "assistant_message" || !isLimitStep(step.text)));
+  const failed = later.flatMap((item) => {
+    const texts = inputs(item.run.runId);
+    return [item.known?.repeated ? "" : ownWords(item.known?.given ?? texts[0] ?? ""), ...texts.slice(1).map(ownWords)];
+  });
+  const queued = t3
+    .runs(threadId, last.ordinal)
+    .filter((behind) => behind.status === "queued")
+    .map((behind) => ownWords(t3.runUserMessage(behind.runId)?.text ?? ""));
+  const waiting = [...failed, ...queued].filter(Boolean);
+  const steps = stepLines((t3.runSteps?.(run.runId) ?? []).filter((step) => step.type !== "assistant_message" || !(isLimitStep(step.text) || isLoginText(step.text))));
   const text = [
     "It did not finish. Continue it from where it stopped; do not repeat what is done, and check how the last step ended.",
-    ...(known.before ? ["", "It was itself continuing an earlier turn the limit had stopped:", clip(known.before, BEFORE_CHARS)] : []),
+    ...(known.before ? ["", login ? "It was itself continuing an earlier turn that had been stopped:" : "It was itself continuing an earlier turn the limit had stopped:", clip(known.before, BEFORE_CHARS)] : []),
     ...(first && !known.repeated ? ["", "It was working on:", clip(first, INPUT_CHARS)] : []),
     ...(added.length > 0 ? ["", "Sent to you while it ran:", ...added.map((words) => clip(words, SENT_CHARS))] : []),
     "",
     ...(steps.length > 0 ? ["What it had done, oldest first:", ...steps] : ["It had done nothing yet."]),
     ...(waiting.length > 0 ? ["", "Waiting behind it, not handled yet:", ...waiting.map((words) => clip(words, SENT_CHARS))] : []),
   ].join("\n");
-  return { runId: run.runId, text };
+  return { runId: last.runId, text, login };
 }
 
 function isLimitStep(text: string): boolean {
   return /\b(?:hit|reached) your (?:[\w-]+ )*limit\b/i.test(text) && text.trim().length <= 600;
+}
+
+export function unanswered(t3: T3, threadId: string, from: number, given: (runId: string) => string | null): string[] {
+  const texts = t3
+    .runs(threadId, from - 1)
+    .filter((run) => loginLost(t3, run))
+    .flatMap((run) => {
+      const inputs = (t3.userInputs?.(threadId, run.runId) ?? []).map((message) => message.text);
+      return [given(run.runId) ?? inputs[0] ?? "", ...inputs.slice(1)].map(ownWords);
+    })
+    .filter(Boolean)
+    .map((words) => clip(words, INPUT_CHARS));
+  const kept: string[] = [];
+  let chars = 0;
+  for (const words of texts) {
+    if (chars + words.length > SENT_TOTAL_CHARS) break;
+    kept.push(words);
+    chars += words.length;
+  }
+  return texts.length > kept.length ? [...kept, `(${texts.length - kept.length} more stand above)`] : kept;
 }
 
 export function ownWords(text: string): string {
@@ -98,7 +139,7 @@ export function ownWords(text: string): string {
   const block = words.startsWith(HANDOVER_HEAD) ? 0 : words.indexOf(`\n${HANDOVER_HEAD}`);
   if (block >= 0) words = words.slice(0, block).trim();
   if (words.startsWith(CREW_MESSAGES.steeredSub)) words = words.slice(CREW_MESSAGES.steeredSub.length).trim();
-  if (words === COMPACT_TEXT || HARNESS_TAG.test(words) || words.startsWith("[Crew]")) return "";
+  if (words === COMPACT_TEXT || HARNESS_TAG.test(words) || words.startsWith("[Crew]") || words.startsWith(LOGIN_RESUME_HEAD)) return "";
   return words;
 }
 
@@ -123,14 +164,14 @@ export function reports(t3: T3, threadId: string, after: number, stamp: (iso: st
   const out: string[] = [];
   for (const run of t3.runs(threadId, after).reverse()) {
     if (out.length >= REPORTS) break;
-    if (!isTerminal(run.status) || limitHit(t3, run) !== null) continue;
+    if (!isTerminal(run.status) || limitHit(t3, run) !== null || loginLost(t3, run)) continue;
     const text = (t3.finalAssistantText(run.runId) ?? "").trim();
     if (text) out.unshift(`[${stamp(run.completedAt ?? run.requestedAt)}]\n${clip(text, REPORT_CHARS)}`);
   }
   return out;
 }
 
-export function subHandover(input: { line: string; returned: boolean; sender: string; brief: string; sent: string[]; reports: string[]; stopped: string | null; worktree: string | null; record: string | null }): string {
+export function subHandover(input: { line: string; returned: boolean; sender: string; brief: string; sent: string[]; reports: string[]; stopped: Stopped | null; worktree: string | null; record: string | null }): string {
   return [
     HANDOVER_HEAD,
     "",
@@ -141,7 +182,7 @@ export function subHandover(input: { line: string; returned: boolean; sender: st
     input.brief.trim(),
     ...(input.sent.length > 0 ? ["", `## What ${input.sender} sent you ${input.returned ? "since" : "after the brief"}, oldest first`, "", input.sent.join("\n\n")] : []),
     ...(input.reports.length > 0 ? ["", input.returned ? "## How your turns ended since, oldest first" : "## How your last finished turns ended, oldest first", "", input.reports.join("\n\n")] : []),
-    ...(input.stopped ? ["", CREW_MESSAGES.stoppedHead, "", input.stopped] : []),
+    ...(input.stopped ? ["", stoppedHeading(input.stopped), "", input.stopped.text] : []),
     "",
     "## Before you go on",
     "",

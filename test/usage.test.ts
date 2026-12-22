@@ -430,6 +430,42 @@ describe("usage: checks", () => {
     assert.equal(h.usage.accountMeter("/srv/claude-micro1")!.leftPercent, 81.4);
   });
 
+  test("whether a sign-in works is asked without a turn: accepted, refused, emptied, expired or not known, each account with its own file", async () => {
+    const h = harness(true, ["/srv/claude-micro1"]);
+    await h.usage.check();
+    const home = dirname(h.reads[0]!);
+    assert.equal(await h.usage.signIn(home), "ok");
+    const mark = h.usage.signInMark(home)!;
+    assert.match(mark, /^[0-9a-f]{64}$/);
+    h.state.credentials = credentials("sk-ant-oat01-renewed");
+    assert.notEqual(h.usage.signInMark(home), mark);
+    for (const [status, expected] of [[401, "refused"], [403, "unsure"], [500, "unsure"]] as const) {
+      h.state.claude = () => json({}, status);
+      assert.equal(await h.usage.signIn(home), expected);
+    }
+    h.state.claude = () => json(CLAUDE_ANSWER);
+    const asked = h.claudeCalls();
+    h.state.credentials = JSON.stringify({ claudeAiOauth: { accessToken: "", refreshToken: "", expiresAt: 0 } });
+    assert.equal(await h.usage.signIn(home), "missing");
+    h.state.credentials = JSON.stringify({ claudeAiOauth: { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: h.state.now - MINUTE } });
+    assert.equal(await h.usage.signIn(home), "expired");
+    h.state.credentials = "{ half a file";
+    assert.equal(await h.usage.signIn(home), "unsure");
+    h.state.credentials = null;
+    assert.equal(await h.usage.signIn(home), "missing", "the file was there before");
+    assert.equal(await h.usage.signIn("/srv/claude-other"), "unsure", "no file was ever read here: the sign-in may live elsewhere");
+    assert.equal(h.usage.signInMark(home), null);
+    assert.equal(h.claudeCalls(), asked, "none of these needs a request");
+    h.state.accounts["/srv/claude-micro1/.credentials.json"] = credentials("sk-ant-oat01-micro1");
+    assert.equal(await h.usage.signIn("/srv/claude-micro1"), "ok");
+    assert.equal(h.calls.at(-1)!.headers.authorization, "Bearer sk-ant-oat01-micro1");
+    h.state.claude = () => new Response("{}", { status: 429, headers: { "retry-after": "600" } });
+    assert.equal(await h.usage.signIn("/srv/claude-micro1"), "unsure");
+    const waits = h.claudeCalls();
+    assert.equal(await h.usage.signIn("/srv/claude-micro1"), "unsure");
+    assert.equal(h.claudeCalls(), waits, "a rate limit is respected");
+  });
+
   test("a restart keeps the last reading of every Claude account until a check works again, with every limit and its reset; damaged ones are ignored, and off restores nothing", async () => {
     const h = harness(true, ["/srv/claude-micro1"]);
     h.state.claude = () => json({ ...CLAUDE_ANSWER, limits: [...CLAUDE_ANSWER.limits, { kind: "session", group: "session", percent: 98, severity: "critical", resets_at: "2026-12-05T02:00:00.000Z", scope: null, is_active: true }] });

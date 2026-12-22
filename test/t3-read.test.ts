@@ -73,6 +73,7 @@ function build(): void {
   item.run("ti6", "t1", "r1", 1000001, "reasoning", "2026-12-01T10:00:10.000Z", JSON.stringify({ text: "Old thought" }));
   item.run("ti7", "t1", "r2", 2000003, "error", "2026-12-01T10:03:00.000Z", JSON.stringify({ type: "error", title: "Usage limit reached", failure: { class: "usage_limit", message: "Claude API rate limit reached. Try again later.", code: "api_error_429", retryable: true, resetAt: "2026-12-01T13:00:00.000Z" } }));
   item.run("ti8", "t1", "r1", 1000002, "error", "2026-12-01T10:01:00.000Z", JSON.stringify({ type: "error", failure: { class: "provider_error", message: "overloaded" } }));
+  item.run("ti9", "q", "q2", 1, "error", "2026-12-01T10:03:00.000Z", JSON.stringify({ type: "error", failure: { class: "provider_error", message: "Claude could not authenticate. Run `claude auth login`, then try again." } }));
   const work = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 't1', ?, ?, ?, ?, ?, ?)");
   work.run("w1", "rw", 1000001, "reasoning", "2026-12-01T10:06:00.000Z", JSON.stringify({ type: "reasoning", text: "x" }), "completed");
   work.run("w2", "rw", 1000002, "command_execution", "2026-12-01T10:06:30.000Z", JSON.stringify({ type: "command_execution", status: "running", startedAt: "2026-12-01T10:06:05.000Z", input: 'crew sub send s1 "hi"' }), "running");
@@ -290,6 +291,7 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.usageLimit("r2"), { resetAt: "2026-12-01T13:00:00.000Z", message: "Claude API rate limit reached. Try again later." });
     assert.equal(reader.usageLimit("r1"), null, "another failure class is not the usage limit");
     assert.equal(reader.usageLimit("r3"), null);
+    assert.deepEqual(["q2", "r1", "r2", "r3"].map((runId) => reader.loginFailure(runId)), [true, false, false, false], "only Claude's own sign-in error is a lost login");
   });
 
   test("background work after a turn, as T3 counts it: the active provider thread's background shells plus sub-agents, commands and tools still running, each once", () => {

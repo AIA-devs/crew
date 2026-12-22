@@ -38,9 +38,11 @@ import { claudeTempRoot, TempFolders } from "./tempFolders.ts";
 import { Todos } from "./todos.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
-import { CLAUDE_DRIVER, type T3 } from "./t3/types.ts";
+import { CLAUDE_DRIVER, isTerminal, type T3 } from "./t3/types.ts";
 import { FAKE_CLAUDE_CREDENTIALS, fakeUsageFetch, type Fetcher, Usage } from "./usage.ts";
 import { Limits } from "./limits.ts";
+import { LoginAlarm } from "./loginAlarm.ts";
+import { isLoginText, type LoginAccount, Logins } from "./logins.ts";
 import { Fallback } from "./fallback.ts";
 import { CallManager } from "./voice/call.ts";
 import { readElevenLabsKey } from "./voice/key.ts";
@@ -69,6 +71,7 @@ export type AppOverrides = {
   push?: { badgeDelayMs?: number; testCardMs?: number; sender?: PushSender };
   prRunner?: Runner;
   usageFetch?: Fetcher;
+  readCredentials?: (path: string) => string | null;
   runCheck?: CheckRunner;
   checkTimeoutMs?: number;
   git?: GitRun;
@@ -94,6 +97,8 @@ export type App = {
   usage: Usage;
   limits: Limits;
   fallback: Fallback;
+  logins: Logins;
+  loginAlarm: LoginAlarm;
   watchdog: Watchdog;
   tempFolders: TempFolders;
   api: Api;
@@ -272,6 +277,31 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     banner: (text) => banner("fallback", "info", text),
     label: (iso) => limits.label(iso),
   });
+  const claudeAccounts = (): LoginAccount[] | null => {
+    const list = t3.instances?.() ?? null;
+    if (list === null) return null;
+    const accounts = list.filter((item) => item.driver === CLAUDE_DRIVER).map((item) => fallback.account(item.id));
+    return [...new Map(accounts.map(({ home, name, own }) => [home, { home, name, own }])).values()];
+  };
+  const logins = new Logins({
+    store,
+    clock,
+    account: (instanceId) => {
+      const { home, name, own } = fallback.account(instanceId);
+      return { home, name, own };
+    },
+    used: (home) => claudeAccounts()?.some((account) => account.home === home) ?? true,
+    signIn: (home) => usage.signIn(home),
+    mark: (home) => usage.signInMark(home),
+    paused: (home) => limits.loginPaused(home).filter((pause) => !pause.quiet).map((pause) => pause.threadId),
+    ready: (home, threadId) => limits.loginReady(home, threadId),
+    working: (threadId, since) => {
+      const run = t3.latestRun(threadId);
+      const activity = run && run.requestedAt >= since && !isTerminal(run.status) ? t3.runActivity(run.runId) : null;
+      return activity !== null && !isLoginText(activity.text);
+    },
+    changed: () => void supervisor?.poll().catch(() => {}),
+  });
   const fileAgents = overrides.agents ?? loadAgents(cfg);
   const fileIds = new Set(fileAgents.map((agent) => agent.id));
   const made = loadAppAgents(cfg.home, fileIds);
@@ -300,9 +330,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     random: overrides.random,
     limits,
     fallback,
+    logins,
+    loginWait: (agentId, instanceId) => loginAlarm.wait(agentId, instanceId),
     keeper: () => keeper,
   });
-  const keeper: MemoryKeeper = new MemoryKeeper({ store, t3, agents, clock, timeZone: cfg.timezone, model: cfg.memoryModel, effort: cfg.memoryEffort, fallback, provider: cfg.provider || "claudeAgent", enabled: cfg.memoryPass, notice: (agentId, text) => void chat.notice(agentId, text) });
+  const keeper: MemoryKeeper = new MemoryKeeper({ store, t3, agents, clock, timeZone: cfg.timezone, model: cfg.memoryModel, effort: cfg.memoryEffort, fallback, logins, provider: cfg.provider || "claudeAgent", enabled: cfg.memoryPass, notice: (agentId, text) => void chat.notice(agentId, text) });
   agents.init();
   agents.assignVoices();
   peers = new Peers({ store, agents, chat, clock });
@@ -324,6 +356,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     meter: (home) => (home === null ? (usage.meters().find((meter) => meter.id === "claude") ?? null) : usage.accountMeter(home)),
     limits,
     fallback,
+    logins,
     sendMaxTokens: cfg.subSendMaxTokens,
     closeWorktree: overrides.closeWorktree ?? (fake ? undefined : closeWorktree),
   });
@@ -372,9 +405,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     voiceFor: (agentId) => agents.voiceId(agentId),
     prepareCall: (agentId, callId) => agents.prepareCall(agentId, callId),
+    noticeFor: (agentId) => loginAlarm.noticeFor(agentId),
     speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   };
+  const loginAlarm = new LoginAlarm({ logins, store, chat, agents, clock, calls: () => calls!, voice: () => voice, home: cfg.home, accounts: () => claudeAccounts() ?? [fallback.account(CLAUDE_DRIVER)], banner: (text) => banner("login", "error", text) });
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
@@ -406,10 +441,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     onChange: () => broadcast({ t: "usage", meters: usage.meters() }),
     log: (kind, detail) => store.addEvent(kind, null, detail),
     fetch: overrides.usageFetch ?? (cfg.usageFake ? fakeUsageFetch(() => clock().getTime()) : undefined),
-    readCredentials: cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined,
+    readCredentials: overrides.readCredentials ?? (cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined),
     now: () => clock().getTime(),
   });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback, logins, loginAlarm });
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
@@ -574,6 +609,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     usage,
     limits,
     fallback,
+    logins,
+    loginAlarm,
     watchdog,
     tempFolders,
     api,
@@ -615,11 +652,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       prune();
       void tempFolders.kick();
       transcripts.resume();
+      void loginAlarm.prepare();
       keeping = setInterval(() => void keeper.tick().catch((error) => log("memory-pass-error", null, { error: errorText(error) })), KEEPER_POLL_MS);
       keeping.unref?.();
       pruner = setInterval(() => {
         prune();
         void tempFolders.kick();
+        void loginAlarm.prepare();
       }, 60 * 60 * 1000);
       pruner.unref?.();
     },
@@ -634,6 +673,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       await transcripts.stop();
       await tempFolders.stop();
       await supervisor!.idle();
+      await logins.settled();
       await schedules!.idle();
       push!.stop();
       wsServer.close();

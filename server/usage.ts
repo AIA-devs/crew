@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { SignIn } from "./logins.ts";
 import type { Store } from "./store.ts";
 
 export type UsageSeverity = "normal" | "warning" | "critical";
@@ -565,6 +567,49 @@ export class Usage {
     if (state.meter) state.meter = { ...state.meter, error: outcome.error };
   }
 
+  private credentialsOf(home: string): string {
+    return home === this.ownerHome() ? this.deps.claudeCredentials : join(home, ".credentials.json");
+  }
+
+  private readSignIn(home: string): string | null {
+    return (this.deps.readCredentials ?? readText)(this.credentialsOf(home));
+  }
+
+  signInMark(home: string): string | null {
+    const text = this.readSignIn(resolve(home));
+    return text === null ? null : createHash("sha256").update(text).digest("hex");
+  }
+
+  async signIn(home: string): Promise<SignIn> {
+    const key = resolve(home);
+    const text = this.readSignIn(key);
+    if (text === null) return this.savedReadings()[key] ? "missing" : "unsure";
+    let oauth: Json | null;
+    try {
+      oauth = obj(obj(JSON.parse(text))?.claudeAiOauth);
+    } catch {
+      return "unsure";
+    }
+    if (oauth === null) return this.savedReadings()[key] ? "missing" : "unsure";
+    const token = str(oauth.accessToken);
+    if (token === null) return "missing";
+    const expiresAt = num(oauth.expiresAt);
+    if (expiresAt !== null && expiresAt <= this.now()) return oauth.refreshToken === "" ? "missing" : "expired";
+    const wait = key === this.ownerHome() ? this.claudeWait : this.accountState(key);
+    if (!this.enabled || this.now() < wait.waitUntil) return "unsure";
+    const response = await this.askClaude(token);
+    await discard(response);
+    if (response.status === 429) wait.waitUntil = this.now() + retryAfterMs(response.headers.get("retry-after"), this.now());
+    return response.ok ? "ok" : response.status === 401 ? "refused" : "unsure";
+  }
+
+  private askClaude(token: string): Promise<Response> {
+    return this.fetcher()(CLAUDE_USAGE_URL, {
+      headers: { authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", "user-agent": "crew" },
+      signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
+    });
+  }
+
   checkMeter(id: UsageMeterId): Promise<void> {
     const state = this.states[id];
     if (!this.enabled) return Promise.resolve();
@@ -630,10 +675,7 @@ export class Usage {
     if (signIn.expiresAt !== null && signIn.expiresAt <= started) return { ok: false, error: USAGE_ERRORS.claudeExpired };
     let response: Response;
     try {
-      response = await this.fetcher()(CLAUDE_USAGE_URL, {
-        headers: { authorization: `Bearer ${signIn.token}`, "anthropic-beta": "oauth-2025-04-20", "user-agent": "crew" },
-        signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
-      });
+      response = await this.askClaude(signIn.token);
     } catch {
       return { ok: false, error: USAGE_ERRORS.claudeNoAnswer };
     }

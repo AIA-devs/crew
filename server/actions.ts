@@ -10,7 +10,7 @@ import { CREW_MESSAGES, isOwnerHeader, ownerHeader, stripControl } from "./proto
 import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import { transcriptLine, type Transcripts } from "./transcripts.ts";
-import type { CallView } from "./voice/call.ts";
+import { type Announcement, type CallView, noticeCallText } from "./voice/call.ts";
 import type { VoiceProvider } from "./voice/provider.ts";
 
 export type QuestionInput = {
@@ -29,6 +29,8 @@ export type CallControl = {
   start?(agentId: string): CallView;
   get?(callId: string): CallView | null;
   typed?(callId: string, text: string): Promise<void>;
+  announce?(agentId: string, notice: Announcement): CallView | null;
+  withdraw?(callId: string): void;
 };
 
 export type IntakeFrame = { t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown };
@@ -385,6 +387,7 @@ export class Actions {
       startedAt: call.startedAt,
       endedAt: call.endedAt,
       transcript: call.transcript,
+      ...(call.notice ? { notice: true } : {}),
     };
     const known = this.callMessages.get(call.id) ?? this.deps.store.findCall(call.id)?.id;
     if (known) {
@@ -434,7 +437,11 @@ export class Actions {
       for (const message of stale) {
         const body = message.body;
         const callId = String(body.callId ?? `c${message.id}`);
-        if (body.status === "ringing") {
+        if (body.notice) {
+          this.deps.chat.update(message.id, { ...body, status: body.status === "ringing" ? "missed" : "ended", endedAt: body.endedAt ?? now });
+          const heard = (Array.isArray(body.transcript) ? body.transcript : []).filter((line: { who?: string }) => line.who === "andrei").map((line: { text?: string }) => String(line.text ?? ""));
+          if (heard.length > 0) this.deps.agents.queue(agentId, noticeCallText(heard, body.direction === "out"), "call-control", { callId });
+        } else if (body.status === "ringing") {
           const reason = String(body.reason ?? "");
           this.deps.chat.update(message.id, { ...body, status: "missed", endedAt: body.endedAt ?? now });
           this.postMissedReason(agentId, reason);

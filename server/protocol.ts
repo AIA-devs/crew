@@ -64,6 +64,7 @@ export const CREW_MESSAGES = {
   archivePrevious: (threadId: string) =>
     `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
   stoppedHead: "## Your turn that the usage limit stopped",
+  stoppedLoginHead: "## Your turn that a lost Claude login stopped",
   keepPrevious: (threadId: string) => `Your previous thread ${threadId} stays open: leave it as it is, Crew may bring you back to it.`,
   returned: (line: string, until: string, there: string, record: string, rulesChanged: boolean) =>
     [`${line} You are back in the context you had here until ${until}. Since then your work went on in another context on ${there}, a turn that stopped here included. Of that time you have only what follows. It replaces what you remember: read a memory or project file again before you rely on it. ${rulesChanged ? CREW_MESSAGES.rulesBelow : CREW_MESSAGES.rulesSame}`, record].filter(Boolean).join(" "),
