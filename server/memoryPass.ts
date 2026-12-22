@@ -21,6 +21,7 @@ const TASK_SECTIONS = ["State", "Decisions", "Facts"];
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAME_LINE = 0.85;
 const FORGOTTEN_LINE = 0.6;
+const REPEATED_LINE = 0.5;
 
 export type Said = { id: string; at: string; who: "owner" | "agent" | "report"; topic: string | null; text: string };
 export type TaskText = { slug: string; file: string; text: string };
@@ -35,7 +36,7 @@ export type Left = { line: string; why: string };
 export type PassResult = { recent: RecentLine[]; left: Left[]; changes: Change[] };
 export type Refused = { what: string; why: string };
 export type Applied = { file: string; section: string; old: string | null; now: string | null; why: string; from: string[]; words: string | null };
-export type PassOutcome = { files: PassFiles; facts: { topic: string; line: string }[]; forgotten: string[]; applied: Applied[]; refused: Refused[]; left: Left[]; missing: string[]; recentOver: number };
+export type PassOutcome = { files: PassFiles; facts: { topic: string; line: string }[]; forgotten: string[]; applied: Applied[]; refused: Refused[]; left: Left[]; missing: string[]; earlier: string[]; recentOver: number };
 
 const OWN_WORDS = /«[^\s»]+(?:\s+[^\s»]+){2,}»/;
 const QUOTED = /\(«[^»]+»(?:, \d{4}-\d{2}-\d{2})?\)$/;
@@ -228,6 +229,13 @@ function sameLine(a: string, b: string): boolean {
   return likeness(a, b) >= SAME_LINE && Math.min(left.size, right.size) / Math.max(1, left.size, right.size) >= SAME_LINE;
 }
 
+function repeats(a: string, b: string): boolean {
+  const left = tokens(a);
+  const right = tokens(b);
+  const common = [...left].filter((word) => right.has(word)).length;
+  return common >= (left.size + right.size - common) * REPEATED_LINE;
+}
+
 export function withoutStamp(text: string): string {
   return lineKey(text)
     .replace(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?\s*[:·]\s*/, "")
@@ -246,9 +254,17 @@ export function recall(text: string, forgotten: Forgotten[], latest: string | nu
   );
 }
 
+export function isForgotten(text: string, forgotten: Pick<Forgotten, "text">[]): boolean {
+  const line = plain(withoutStamp(text));
+  return forgotten.some((item) => plain(withoutStamp(item.text)) === line);
+}
+
 export function purge(text: string, forgotten: Forgotten[]): string {
   const doc = new MemoryDoc(text);
-  const gone = doc.items().filter((item) => recall(archived(item.text), forgotten, null));
+  const gone = doc.items().filter((item) => {
+    const line = archived(item.text);
+    return recall(line, forgotten.filter((old) => repeats(withoutStamp(line), withoutStamp(old.text))), null);
+  });
   for (const item of gone) doc.remove(item.text);
   return gone.length > 0 ? doc.toString() : text;
 }
@@ -440,7 +456,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     if (now === null) doc.remove(ref.text);
     else doc.replace(ref.text, now);
     if (forget) forgotten.push(ref.text);
-    else if (!recall(ref.text, input.forgotten, null)) store(ref, now, change.why ?? "out of date", proof.words ? ` («${proof.words.replace(/[«»]/g, "")}», ${day(proof.at!)}, ${change.from!.join(", ")})` : "");
+    else if (!isForgotten(ref.text, input.forgotten)) store(ref, now, change.why ?? "out of date", proof.words ? ` («${proof.words.replace(/[«»]/g, "")}», ${day(proof.at!)}, ${change.from!.join(", ")})` : "");
     applied.push({ file: ref.file, section: ref.section, old: ref.text, now, why: change.why ?? "", from: change.from ?? [], words: proof.words });
   }
 
@@ -470,8 +486,13 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
   const missing = recentRefs.filter(([id]) => !carried.has(id)).map(([id]) => id);
   const recentText = (lines: string[]) => `# Recent\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
   const shown = new Set(recentRefs.map(([, ref]) => ref.text));
-  const meanwhile = new MemoryDoc(input.files.recent).items().map((item) => item.text).filter((text) => !shown.has(text));
+  const standing = new MemoryDoc(input.files.recent).items().map((item) => item.text);
+  const meanwhile = standing.filter((text) => !shown.has(text));
   const all = [...recent, ...missing.map((id) => refs.get(id)!.text).filter((text) => !recall(text, input.forgotten, null)), ...meanwhile].filter((line, index, list) => list.indexOf(line) === index);
+  const reasons = new Map(result.left.filter((item) => item.why && refs.get(item.line)?.file === RECENT_FILE).map((item) => [refs.get(item.line)!.text, oneLine(item.why)]));
+  const earlier = standing
+    .filter((text) => !all.includes(text) && !isForgotten(text, input.forgotten))
+    .map((text) => `${today} ${RECENT_FILE}, -: ${text}${reasons.has(text) ? ` → removed: ${reasons.get(text)}` : ""}`);
   return {
     files: {
       memory: memory.toString(),
@@ -485,6 +506,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     refused,
     left: result.left.filter((item) => refs.get(item.line)?.file === RECENT_FILE),
     missing,
+    earlier,
     recentOver: Math.max(0, recentText(all).length - RECENT_BUDGET),
   };
 }

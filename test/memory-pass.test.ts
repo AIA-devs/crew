@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { MemoryDoc } from "../server/memoryDoc.ts";
+import { readPassFiles } from "../server/memoryFiles.ts";
 import { moveMemory, planMove, undoMove } from "../server/memoryMove.ts";
 import { applyPass, correctionPrompt, isRule, LINE_MAX, parsePass, type PassInput, passPrompt, PROMPT_MAX, recall, refsOf, type Said, takePart, tombstone } from "../server/memoryPass.ts";
 import { conversation } from "../server/memorySaid.ts";
@@ -135,6 +136,10 @@ describe("the memory pass: what it may write", () => {
     assert.deepEqual(out.missing, ["n2"]);
     assert.equal(out.files.recent, "# Recent\n\n- 2026-12-01 · New matter.\n- 2026-11-30 · Promised to compare two printers.\n");
     assert.match(correctionPrompt(out)!, /neither in "recent" nor in "left": n2/);
+    assert.deepEqual(out.earlier, ["2026-12-02 recent.md, -: 2026-11-30 · shop · Waits for the letter from the bank. → removed: the letter came"]);
+    const reworded = run(input(), { recent: [{ text: "The bank and the printers are both open.", from: ["n1", "n2"] }] });
+    assert.deepEqual(reworded.earlier, RECENT.split("\n").filter((line) => line.startsWith("- ")).map((line) => `2026-12-02 recent.md, -: ${line.slice(2)}`));
+    assert.deepEqual(run(input(), KEEP).earlier, []);
   });
 
   test("invented files, closed tasks, long lines and unknown sources are refused; a line that is there already is not added twice", () => {
@@ -174,6 +179,8 @@ describe("the memory pass: what it may write", () => {
     const gone = run(input(), { ...KEEP, changes: [{ do: "remove", line: "m1", from: ["#3"], words: "можешь отвечать подробно", forget: true }] });
     assert.equal(gone.forgotten.length, 1);
     assert.equal(gone.files.archive, "# Decisions\n");
+    const near = run(input({ forgotten: [{ text: "The shop has the testers.", at: "2026-12-01T10:02:30.000Z" }] }), { ...KEEP, changes: [{ do: "replace", line: "m3", text: "Five people try every build.", from: ["@1"] }] });
+    assert.match(near.files.archive, /The shop has three testers\. →/, "only the forgotten line itself is kept out of the archive");
     assert.match(passPrompt(from), /=== what Andrei told the agent to forget\nNever write any of this down again[^\n]*\n- \(2026-12-01T10:02\) Answer in one sentence\./);
   });
 
@@ -480,6 +487,28 @@ describe("the memory pass: when Crew runs it", () => {
     assert.doesNotMatch(read("memory.md"), /Never ask him/);
   });
 
+  test("what the reader takes out of recent.md is kept, and a note made while the correction failed to go out is not overwritten", async () => {
+    const { id } = await talk();
+    writeFileSync(join(app.agents.memoryDir("alpha"), "recent.md"), RECENT);
+    app.commands.note("alpha", { slug: "shop", kind: "state", text: "Being built.", words: null, replace: null });
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    const { threadId } = memoryThreads()[0]!;
+    const value = JSON.parse(rule(id));
+    value.left = [{ line: "n1", why: "the letter came" }, { line: "n2", why: "compared" }];
+    value.changes.push({ do: "add", file: "tasks/shop.md", section: "Facts", text: "The buttons are green.", from: [`#${id}`] }, { do: "add", file: "RULES.md", section: "Facts", text: "x", from: [`#${id}`] });
+    app.fake.reply(threadId, JSON.stringify(value));
+    app.fake.send = async () => {
+      app.commands.note("alpha", { slug: "shop", kind: "fact", text: "Written while it was sent.", words: null, replace: null });
+      throw new Error("t3 thread send failed");
+    };
+    await app.keeper.tick();
+    assert.match(read("tasks/shop.md"), /The buttons are green\./);
+    assert.match(read("tasks/shop.md"), /Written while it was sent\./);
+    assert.equal(read("recent.md"), "# Recent\n\n- 2026-12-01 · shop · He set the colour of the buttons.\n");
+    assert.match(read("closed/earlier/recent.md"), /^# Earlier lines of recent\.md\n- 2026-12-01 recent\.md, -: 2026-11-30 · shop · Waits for the letter from the bank\. → removed: the letter came\n- [^\n]*two printers\. → removed: compared\n$/);
+  });
+
   test("a line he forgets in What I remember leaves the archive at once and does not come back from a pass", async () => {
     const { id } = await talk();
     writeFileSync(join(app.agents.memoryDir("alpha"), "memory.md"), "# Memory\n\n## Standing rules\n- Buttons are always green. («кнопки всегда зелёные», 2026-12-01)\n\n## Facts\n");
@@ -551,6 +580,42 @@ describe("crew remember, note, forget and task", () => {
     assert.doesNotMatch(read("tasks/shop.md"), /Second/);
     assert.equal(app.store.forgotten("alpha").length, 1);
     assert.throws(() => commands.note("alpha", { slug: "../x", kind: "fact", text: "x", words: null, replace: null }), /not a task slug/);
+  });
+
+  test("a new State keeps every line of the one before it, out of the archive, the app and the reader's input", () => {
+    app = makeApp();
+    const { commands } = app;
+    const dir = app.agents.memoryDir("alpha");
+    const log = Array.from({ length: 17 }, (_, i) => `2026-11-${String(30 - i).padStart(2, "0")} step ${17 - i} of the shop`);
+    writeFileSync(join(dir, "tasks", "shop.md"), `# shop\n\n## State\n${log.map((line) => `- ${line}\n`).join("")}\n## Decisions\n- 2026-11-01: Blue.\n`);
+    const state = (text: string) => commands.note("alpha", { slug: "shop", kind: "state", text, words: null, replace: null });
+    assert.match(state("Built."), /\nthe State before it \(17 lines\) is in closed\/earlier\/tasks\/shop\.md/);
+    assert.equal(read("tasks/shop.md"), "# shop\n\n## State\n- Built. (2026-12-01)\n\n## Decisions\n- 2026-11-01: Blue.\n");
+    assert.equal(read("closed/earlier/tasks/shop.md"), `# Earlier lines of tasks/shop.md\n${log.map((line) => `- 2026-12-01 tasks/shop.md, State: ${line}\n`).join("")}`);
+    for (let n = 1; n <= 10; n += 1) state(`Release ${n} is out.`);
+    assert.doesNotMatch(state("Release 10 is out."), /State before it/, "the same State again replaces nothing");
+    const kept = new MemoryDoc(read("closed/earlier/tasks/shop.md")).items().map((item) => item.text);
+    assert.equal(kept.length, 17 + 10);
+    assert.equal(kept.at(-1), "2026-12-01 tasks/shop.md, State: Release 9 is out. (2026-12-01)");
+    assert.equal(read("decisions.md"), "# Decisions\n");
+    assert.doesNotMatch(JSON.stringify([app.memory.view("alpha"), readPassFiles(dir, new Set(["shop"]))]), /step \d|Release 9/);
+  });
+
+  test("forgetting takes a line out of the earlier States too, and only that: a line with some of the same words is archived and stays there", () => {
+    app = makeApp();
+    const { commands } = app;
+    const state = (text: string) => commands.note("alpha", { slug: "shop", kind: "state", text, words: null, replace: null });
+    state("The shop waits for the letter from the bank.");
+    state("The shop waits for the letter from the bank, he said.");
+    commands.forget("alpha", "from the bank, he said", null);
+    assert.equal(read("closed/earlier/tasks/shop.md"), "# Earlier lines of tasks/shop.md\n");
+    const other = "The shop waits for the letter from the lawyer, five testers are in and the price list for the spring comes next.";
+    commands.remember("alpha", { rule: false, text: other, words: null, replace: null });
+    commands.remember("alpha", { rule: false, text: "The shop is open.", words: null, replace: other });
+    assert.match(read("decisions.md"), /from the lawyer, five testers/);
+    commands.remember("alpha", { rule: false, text: "The printer is sold.", words: null, replace: null });
+    commands.forget("alpha", "The printer is sold.", null);
+    assert.match(read("decisions.md"), /from the lawyer, five testers/, "forgetting something else later leaves it alone");
   });
 
   test("closing never overwrites an older closed file, and trimming moves the oldest lines out", () => {

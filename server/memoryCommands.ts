@@ -2,8 +2,8 @@ import { appendFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { UserError } from "./errors.ts";
 import { MemoryDoc, sameSection } from "./memoryDoc.ts";
-import { closedSlugs, openSlugs, purgeArchive, readMemory, TASK_BUDGET, writeMemory } from "./memoryFiles.ts";
-import { ARCHIVE_FILE, FACTS_SECTION, isRule, likeness, LINE_MAX, MEMORY_FILE, recall, RECENT_FILE, RULES_SECTION, withoutStamp, WORDS_MAX } from "./memoryPass.ts";
+import { closedSlugs, EARLIER_DIR, keepEarlier, openSlugs, purgeArchive, readMemory, TASK_BUDGET, writeMemory } from "./memoryFiles.ts";
+import { ARCHIVE_FILE, FACTS_SECTION, isForgotten, isRule, likeness, LINE_MAX, MEMORY_FILE, recall, RECENT_FILE, RULES_SECTION, withoutStamp, WORDS_MAX } from "./memoryPass.ts";
 import { ownerName } from "./protocol.ts";
 import type { Store } from "./store.ts";
 import { newestFirst } from "./taskState.ts";
@@ -71,7 +71,7 @@ export class MemoryCommands {
   }
 
   private archive(agentId: string, line: Found, now: string): void {
-    if (recall(line.text, this.deps.store.forgotten(agentId), null)) return;
+    if (isForgotten(line.text, this.deps.store.forgotten(agentId))) return;
     const dir = this.deps.dir(agentId);
     const doc = new MemoryDoc(readMemory(dir, ARCHIVE_FILE) || "# Decisions\n");
     doc.add("", `${this.deps.day()} ${line.file}, ${line.section || "-"}: ${line.text} → ${now}`);
@@ -86,8 +86,8 @@ export class MemoryCommands {
       if (replace && replace.file === file) doc.remove(replace.text);
       doc.add(section, line, at);
     }
-    writeMemory(dir, file, doc.toString());
     if (replace) this.archive(agentId, replace, line);
+    writeMemory(dir, file, doc.toString());
   }
 
   remember(agentId: string, input: Remember): string {
@@ -126,9 +126,15 @@ export class MemoryCommands {
     const quote = words === null ? "" : `«${words}»`;
     const line = input.kind === "decision" ? `${day}: ${text}${quote ? ` (${quote})` : ""}` : `${text} (${quote ? `${quote}, ` : ""}${day})`;
     const doc = new MemoryDoc(readMemory(dir, file) || taskTemplate(slug));
+    const moved: string[] = [];
     if (input.kind === "state" && input.replace === null) {
-      for (const item of doc.items("State")) doc.remove(item.text, "State");
+      const forgotten = this.deps.store.forgotten(agentId);
+      for (const item of doc.items("State")) {
+        doc.remove(item.text, "State");
+        if (item.text !== line && !isForgotten(item.text, forgotten)) moved.push(`${day} ${file}, State: ${item.text}`);
+      }
       doc.add("State", line, "top");
+      keepEarlier(dir, file, moved);
       writeMemory(dir, file, doc.toString());
     } else {
       const old = input.replace === null ? null : this.pick(this.lines(agentId).filter((item) => item.file === file), input.replace);
@@ -139,7 +145,7 @@ export class MemoryCommands {
     this.deps.store.addEvent("memory-note", agentId, { file, section, replaced: input.replace !== null });
     this.deps.changed(agentId);
     const size = readMemory(dir, file).length;
-    return [`${file}, ${section}: ${line}`, ...(size > TASK_BUDGET ? [`${file} is ${size} characters, over its budget of ${TASK_BUDGET}: crew task trim ${slug}`] : []), ...this.similar(agentId, text, [line])].join("\n");
+    return [`${file}, ${section}: ${line}`, ...(moved.length > 0 ? [`the State before it (${moved.length === 1 ? "1 line" : `${moved.length} lines`}) is in ${EARLIER_DIR}/${file}`] : []), ...(size > TASK_BUDGET ? [`${file} is ${size} characters, over its budget of ${TASK_BUDGET}: crew task trim ${slug}`] : []), ...this.similar(agentId, text, [line])].join("\n");
   }
 
   forget(agentId: string, wanted: string, words: string | null): string {
@@ -151,7 +157,7 @@ export class MemoryCommands {
     doc.remove(line.text);
     writeMemory(dir, line.file, doc.toString());
     store.addForgotten(agentId, line.text);
-    purgeArchive(dir, store.forgotten(agentId));
+    purgeArchive(dir, store.forgotten(agentId).slice(-1));
     store.addEvent("memory-forget", agentId, { file: line.file, section: line.section });
     this.deps.changed(agentId);
     return [`forgotten, for good: ${line.file}: ${line.text}`, ...this.similar(agentId, line.text, [])].join("\n");

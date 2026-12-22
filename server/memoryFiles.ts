@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MemoryDoc } from "./memoryDoc.ts";
 import { ARCHIVE_FILE, type Forgotten, MEMORY_FILE, type PassFiles, purge, RECENT_FILE } from "./memoryPass.ts";
 
 export const TASK_BUDGET = 12_000;
 export const ARCHIVE_TEMPLATE = "# Decisions\n";
+export const EARLIER_DIR = "closed/earlier";
 const STATE_CHARS = 220;
 
 export type OpenTask = { slug: string; file: string; title: string; state: string };
@@ -22,6 +23,13 @@ export function writeMemory(dir: string, file: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.new`, text);
   renameSync(`${path}.new`, path);
+}
+
+export function keepEarlier(dir: string, file: string, lines: string[]): void {
+  if (lines.length === 0) return;
+  const path = join(dir, EARLIER_DIR, file);
+  mkdirSync(dirname(path), { recursive: true });
+  appendFileSync(path, `${existsSync(path) ? "" : `# Earlier lines of ${file}\n`}${lines.map((line) => `- ${line}\n`).join("")}`);
 }
 
 function slugs(dir: string, folder: string): string[] {
@@ -61,8 +69,9 @@ export function readPassFiles(dir: string, topics: ReadonlySet<string>): PassFil
   };
 }
 
-export function writePassFiles(dir: string, before: PassFiles, after: PassFiles, facts: { topic: string; line: string }[]): string[] {
+export function writePassFiles(dir: string, before: PassFiles, after: PassFiles, facts: { topic: string; line: string }[], earlier: string[]): string[] {
   const written: string[] = [];
+  keepEarlier(dir, RECENT_FILE, earlier);
   const save = (file: string, old: string | null, text: string) => {
     if (old === text) return;
     writeMemory(dir, file, text);
@@ -84,8 +93,11 @@ export function writePassFiles(dir: string, before: PassFiles, after: PassFiles,
 }
 
 export function purgeArchive(dir: string, forgotten: Forgotten[]): void {
-  if (!existsSync(join(dir, ARCHIVE_FILE))) return;
-  const old = readMemory(dir, ARCHIVE_FILE);
-  const text = purge(old, forgotten);
-  if (text !== old) writeMemory(dir, ARCHIVE_FILE, text || ARCHIVE_TEMPLATE);
+  const earlier = [RECENT_FILE, ...slugs(dir, `${EARLIER_DIR}/tasks`).map((slug) => `tasks/${slug}.md`)].map((file) => `${EARLIER_DIR}/${file}`);
+  for (const file of [ARCHIVE_FILE, ...earlier]) {
+    if (!existsSync(join(dir, file))) continue;
+    const old = readMemory(dir, file);
+    const text = purge(old, forgotten);
+    if (text !== old) writeMemory(dir, file, text || ARCHIVE_TEMPLATE);
+  }
 }

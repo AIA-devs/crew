@@ -163,7 +163,7 @@ export class Actions {
     const fix = store.addMemoryFix({ agentId, itemId: line.id, section: line.section, file: line.file, action, oldText: line.raw, newText: text });
     const gone = tombstone(line.raw, action === "correct" ? correctedLine(line, text ?? "") : null);
     store.addForgotten(agentId, gone.text, gone.now);
-    purgeArchive(this.deps.agents.memoryDir(agentId), store.forgotten(agentId));
+    purgeArchive(this.deps.agents.memoryDir(agentId), store.forgotten(agentId).slice(-1));
     store.addEvent("memory-fix", agentId, { fixId: fix.id, itemId: line.id, section: line.section, file: line.file, action });
     const name = this.deps.agents.displayName(agentId);
     const shown = clip(line.raw, 120);
