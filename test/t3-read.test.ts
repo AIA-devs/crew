@@ -139,6 +139,12 @@ function build(): void {
   step(1000006, "file_change", "completed", { fileName: "letters/c.md" });
   step(1000007, "dynamic_tool", "failed", { toolName: "Read", input: { file_path: "x" } });
   step(1000008, "subagent", "running", { title: "Check the draft", prompt: "Read it" });
+  const sent = (ordinal: number, status: string, payload: Record<string, unknown>) => prompt.run(`mv-s${ordinal}`, "mv", "mv-r2", ordinal, "dynamic_tool", "2026-12-02T10:02:50.000Z", JSON.stringify(payload), status);
+  sent(2000002, "completed", { toolName: "mcp__t3-code__send_to_user", input: { message: "First, the plan" }, completedAt: "2026-12-02T10:02:20.000Z" });
+  sent(2000003, "completed", { toolName: "send_to_user", input: { message: "Second" } });
+  sent(2000004, "running", { toolName: "mcp__t3-code__send_to_user", input: { message: "Not sent yet" } });
+  sent(2000005, "failed", { toolName: "mcp__t3-code__send_to_user", input: { message: "Refused" } });
+  sent(2000006, "completed", { toolName: "mcp__t3-code__html_render", input: { message: "Not a message" } });
   db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)").run("p3", "Helpers", "/projects/helpers", "2026-11-01", null);
   thread.run("h1", "p3", "Has helpers", "2026-12-03T08:00:00.000Z", null, null, JSON.stringify({ activeProviderThreadId: "pth-h1" }));
   run.run("h1-r1", "h1", 1, "completed", "2026-12-03T09:00:00.000Z", "2026-12-03T09:30:00.000Z");
@@ -237,6 +243,14 @@ describe("T3Reader on a fixture database", () => {
       ["subagent", "running", "Check the draft"],
     ]);
     assert.deepEqual(reader.runSteps("none"), []);
+  });
+
+  test("what a run sent to the user with send_to_user, in order, only what went out", () => {
+    assert.deepEqual(reader.sentToUser("mv-r2"), [
+      { id: "mv-s2000002", text: "First, the plan", at: "2026-12-02T10:02:20.000Z" },
+      { id: "mv-s2000003", text: "Second", at: "2026-12-02T10:02:50.000Z" },
+    ]);
+    assert.deepEqual(reader.sentToUser("mv-r1"), []);
   });
 
   test("final assistant text ignores narration earlier in the run and the thinking T3 keeps as assistant messages", () => {

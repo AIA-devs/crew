@@ -19,6 +19,15 @@ How to keep it:
 - Agents follow clearer rules: they say when something you wait for is finished, also right after a call, set a reminder for a promise with a time, answer you first in a call and then tell the news, and check a sub-agent's result against what you decided before they pass it on.
 
 ## 0.1.0 (62) - 2026-12-22
+- Agents no longer start over when Crew's rules or their own area change: they keep the conversation, and the next message tells them what changed.
+- A new context of an agent carries the last 40 messages of the chat instead of 6, and the state and decisions of the task under discussion.
+- `CREW_LONG_CONTEXT` names agents whose context may grow past the usual size while you are in the conversation, up to 500,000 tokens; it is then refreshed in a pause of an hour.
+- An agent's context is no longer dropped while its background work still runs; if such work is lost after all, the agent knows and tells you.
+- Fixed: a message an agent sent while still working, instead of at the end, stayed in T3 Code and never reached the chat.
+- Fixed: agents called a finished sub-agent unfinished because their list said only "idle"; it now says when its last turn ended.
+- `scripts/context-stats.ts` counts how often agents' contexts are dropped, and why.
+
+## 0.1.0 (63) - 2026-12-22
 
 ### iPhone
 
@@ -29,7 +38,7 @@ How to keep it:
 
 - Fixed: switching to a chat shows the newest message, or the "Unread messages" line, also when the chat was left scrolled up, and never far up in the history; the history no longer goes empty after a send or when a message arrives.
 - Fixed: the "Unread messages" line no longer comes back after a restart over messages already read on another device.
-- Fixed: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply. TestFlight shows this Mac build as 0.1.0 (63).
+- Fixed: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply. TestFlight shows this Mac build as 0.1.0 (62).
 
 ### Server and agents
 

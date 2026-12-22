@@ -531,7 +531,7 @@ describe("crew CLI", () => {
     assert.match((await crew(["status"], { env })).stdout, /\ncontext: [^\n]+\nstart: not measured yet\n/);
     app.fake.setTokens(alpha, 64_000);
     await app.supervisor.poll();
-    assert.match((await crew(["status"], { env })).stdout, /\nstart: 64000 tokens \(within the 70000 budget\)\n/);
+    assert.match((await crew(["status"], { env })).stdout, /\nstart: 64000 tokens \(within the 80000 budget\)\n/);
   });
 
   test("model and reset", async () => {
@@ -551,7 +551,7 @@ describe("crew CLI", () => {
     const lines = run.stdout.trim().split("\n");
     assert.match(lines[0]!, /^Alpha \(alpha\) · \S+ · model claude-fable-5-2$/);
     assert.equal(lines[1], "context: 123456 tokens (cap 300000)");
-    assert.equal(lines[2], "start: 64000 tokens (within the 70000 budget)");
+    assert.equal(lines[2], "start: 64000 tokens (within the 80000 budget)");
     assert.equal(lines[3], `Thread: ${alpha} · on claudeAgent`, "the T3 instance (Claude subscription) the thread runs on");
     assert.match(run.stdout, /Open questions: 1\n  q\d+ «Рассылка»: Отправляем\?/);
     assert.match(run.stdout, /Sub-agents: 1 open \(1 running\), 7 finished/);

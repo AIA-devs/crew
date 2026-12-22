@@ -63,6 +63,9 @@ export type Config = {
   pollMs: number;
   callPollMs: number;
   capTokens: number;
+  longContext: string[];
+  hardCapTokens: number;
+  capPauseMs: number;
   idleDropTokens: number;
   startWarnTokens: number;
   provider: string;
@@ -296,8 +299,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollMs: int(env.CREW_POLL_MS, 1500),
     callPollMs: int(env.CREW_CALL_POLL_MS, 250),
     capTokens: int(env.CREW_CAP_TOKENS, 300000),
+    longContext: list(env.CREW_LONG_CONTEXT),
+    hardCapTokens: int(env.CREW_HARD_CAP_TOKENS, 500000),
+    capPauseMs: int(env.CREW_CAP_PAUSE_MS, 3600000),
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
-    startWarnTokens: int(env.CREW_START_WARN_TOKENS, 70000),
+    startWarnTokens: int(env.CREW_START_WARN_TOKENS, 80000),
     provider: (env.CREW_PROVIDER ?? "").trim(),
     subProvider: (env.CREW_SUB_PROVIDER ?? "").trim(),
     providerFallback: instanceList(env.CREW_PROVIDER_FALLBACK, env.CREW_PROVIDER),
@@ -315,7 +321,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     keepWarmMs: int(env.CREW_KEEP_WARM_MS, 10800000),
     turnHoldMs: int(env.CREW_TURN_HOLD_MS, 600000),
     keepAliveEveryMs: int(env.CREW_KEEPALIVE_MS, 3000000),
-    tailMessages: int(env.CREW_TAIL, 6),
+    tailMessages: int(env.CREW_TAIL, 40),
     timezone: validTimeZone(env.CREW_TZ) ?? "UTC",
     quietHours: (env.CREW_QUIET_HOURS ?? "").trim(),
     watchdogMs: int(env.CREW_WATCHDOG_MS, 1800000),

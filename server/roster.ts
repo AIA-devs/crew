@@ -520,7 +520,8 @@ export class Roster {
             store.markProcessed(run.runId, bound.threadId);
             store.markProcessed(`direct:${run.runId}`, bound.threadId);
           }
-          store.addAgentThread(bound.threadId, id, `bound by ${creatorId}`, agents.rulesVersion(definition));
+          store.addAgentThread(bound.threadId, id, `bound by ${creatorId}`);
+          agents.noteRules(id, bound.threadId);
           store.updateAgent(id, { current_thread_id: bound.threadId, stale: 0 });
           if (bound.ownSub) {
             store.updateSub(bound.threadId, { state: "done" });

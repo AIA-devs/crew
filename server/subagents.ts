@@ -577,8 +577,19 @@ export class Subagents {
     return this.deps.store.sub(threadId)!;
   }
 
+  private idleSince(sub: SubRow): string | null {
+    try {
+      const run = this.deps.t3.latestRun(sub.thread_id);
+      return run && isTerminal(run.status) ? (run.completedAt ?? run.requestedAt) : null;
+    } catch {
+      return null;
+    }
+  }
+
   subLine(sub: SubRow): string {
-    return `${sub.thread_id} · ${sub.title} · ${sub.state}${sub.linked ? " · linked" : ""} · ${this.statusOf(sub)} · task ${sub.task ?? "-"}${sub.provider ? ` · on ${sub.provider}` : ""} · ${sub.link || "(not started yet)"}`;
+    const status = this.statusOf(sub);
+    const since = status.startsWith("idle") ? this.idleSince(sub) : null;
+    return `${sub.thread_id} · ${sub.title} · ${sub.state}${sub.linked ? " · linked" : ""} · ${status}${since ? ` · last turn ended ${this.deps.agents.stamp(new Date(since))}` : ""} · task ${sub.task ?? "-"}${sub.provider ? ` · on ${sub.provider}` : ""} · ${sub.link || "(not started yet)"}`;
   }
 
   bootstrapLines(agentId: string): string[] {

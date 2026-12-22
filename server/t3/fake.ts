@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
-import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string; instance?: string | null };
@@ -141,6 +141,15 @@ export class FakeT3 implements T3 {
       .filter((item) => item.runId === runId)
       .map((item) => ({ type: item.kind === "assistant" ? "assistant_message" : item.kind, status: item.status ?? "completed", at: item.at, text: item.text || item.command || item.path || item.toolName || "" }))
       .filter((step) => STEP_TYPES.has(step.type));
+  }
+
+  sentToUser(runId: string): T3SentText[] {
+    this.readCheck();
+    return this.items.filter((item) => item.runId === runId && item.status !== "running" && SEND_TO_USER.test(item.toolName ?? "")).map((item) => ({ id: item.promptId!, text: item.text, at: item.at }));
+  }
+
+  sendToUser(threadId: string, text: string): void {
+    this.items.push({ threadId, runId: this.activeRun(threadId)?.runId ?? null, kind: "dynamic_tool", text, at: this.iso(), status: "completed", toolName: "mcp__t3-code__send_to_user", promptId: `turn-item:fake:tool:${randomUUID()}` });
   }
 
   latestRun(threadId: string): T3Run | null {

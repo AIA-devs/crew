@@ -33,12 +33,14 @@ const base: ContextInput = {
   resetReason: null,
   lastTwoFailed: false,
   contextUsed: 60_000,
-  rulesChanged: false,
+  background: false,
   cacheExpiresAt: T0 + HOUR,
   lastRealTurnAt: T0,
   lastRunCompletedAt: T0,
   quiet: false,
   capTokens: 180_000,
+  hardCapTokens: 500_000,
+  capPauseMs: 0,
   idleDropTokens: 100_000,
   keepWarmMs: 3 * HOUR,
   keepAliveEveryMs: 50 * MIN,
@@ -108,17 +110,25 @@ describe("decideContext", () => {
     assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000, lastRealTurnAt: null }), { action: "keepalive" }, "a recent last run keeps it warm");
   });
 
-  test("a context started on older rules is refreshed like a large one once it is cold, whatever its size; never while warm", () => {
-    const cold = { ...base, now: T0 + 200 * MIN, lastRunCompletedAt: T0 + 150 * MIN, cacheExpiresAt: T0 + 210 * MIN, rulesChanged: true };
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000 }), { action: "checkpoint", reason: "rules changed" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: null }), { action: "checkpoint", reason: "rules changed" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000, now: T0 + 199 * MIN }), { action: "none" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 30_000, now: T0 + 211 * MIN }), { action: "stale", reason: "rules changed, cache already expired" });
-    assert.deepEqual(decideContext({ ...cold, contextUsed: 150_000 }), { action: "checkpoint", reason: "cold and large" });
-    assert.deepEqual(decideContext({ ...base, rulesChanged: true, now: T0 + 50 * MIN }), { action: "keepalive" }, "a warm context keeps its rules until it is cold");
-    for (const guard of [{ runActive: true }, { queued: true }, { callActive: true }, { lastAndreiAt: T0 + 199 * MIN }]) {
-      assert.deepEqual(decideContext({ ...cold, ...guard }), { action: "none" }, JSON.stringify(guard));
-    }
+  test("a long-context agent past the cap is cut only after a long pause of his, or at the hard cap; every other agent at the cap", () => {
+    const over = { ...base, contextUsed: 320_000, capTokens: 300_000, idleDropTokens: 200_000, capPauseMs: HOUR };
+    assert.deepEqual(decideContext({ ...over, lastAndreiAt: T0 - 30 * MIN }), { action: "none" }, "he is still around");
+    assert.deepEqual(decideContext({ ...over, lastAndreiAt: T0 - 59 * MIN, now: T0 + 50 * MIN, lastRunCompletedAt: T0 }), { action: "prepare" });
+    assert.deepEqual(decideContext({ ...over, lastAndreiAt: T0 - HOUR }), { action: "prepare" });
+    assert.deepEqual(decideContext({ ...over, lastAndreiAt: T0 - 3 * MIN, contextUsed: 500_000 }), { action: "prepare" }, "the hard cap does not wait");
+    assert.deepEqual(decideContext({ ...over, lastAndreiAt: T0 - MIN, contextUsed: 500_000 }), { action: "none" }, "but never within two minutes of his message");
+    assert.deepEqual(decideContext({ ...over, capPauseMs: 0, lastAndreiAt: T0 - 3 * MIN }), { action: "prepare" }, "an agent that is not on the list");
+  });
+
+  test("a context whose background work still runs is not cut for size or age, for at most 4 hours after its last turn and never past the hard cap", () => {
+    const working = { ...base, background: true, contextUsed: 320_000, capTokens: 300_000, idleDropTokens: 200_000 };
+    assert.deepEqual(decideContext(working), { action: "none" });
+    assert.deepEqual(decideContext({ ...working, contextUsed: 510_000 }), { action: "prepare" });
+    const cold = { ...working, contextUsed: 250_000, now: T0 + 210 * MIN, cacheExpiresAt: T0 + 60 * MIN };
+    assert.deepEqual(decideContext(cold), { action: "none" });
+    assert.deepEqual(decideContext({ ...cold, background: false }), { action: "stale", reason: "cold and large, cache already expired" });
+    assert.deepEqual(decideContext({ ...cold, now: T0 + 4 * HOUR }), { action: "stale", reason: "cold and large, cache already expired" }, "a task that never ends does not hold it for ever");
+    assert.deepEqual(decideContext({ ...working, resetRequested: true, resetReason: "confused" }), { action: "stale", reason: "confused" }, "crew reset does not wait");
   });
 });
 
@@ -291,21 +301,21 @@ describe("new contexts", () => {
     const thread = app.store.agent("alpha")!.current_thread_id!;
     await app.supervisor.poll();
     assert.equal(app.store.events("context-start").length, 0, "nothing before the first turn ends");
-    app.fake.setTokens(thread, 74_000);
+    app.fake.setTokens(thread, 84_000);
     app.fake.reply(thread, "[[topic: general]]\nпривет");
     await app.supervisor.poll();
     app.fake.setTokens(thread, 90_000);
     await app.supervisor.poll();
-    assert.deepEqual(app.store.events("context-start").map((e) => e.detail), [{ threadId: thread, tokens: 74_000, budget: 70_000 }]);
+    assert.deepEqual(app.store.events("context-start").map((e) => e.detail), [{ threadId: thread, tokens: 84_000, budget: 80_000 }]);
     const notices = app.store.recentMessages("alpha", 20).filter((m) => m.kind === "notice").map((m) => m.body.text);
-    assert.ok(notices.includes("Alpha started a new context at 74k tokens, above the 70k budget."), JSON.stringify(notices));
+    assert.ok(notices.includes("Alpha started a new context at 84k tokens, above the 80k budget."), JSON.stringify(notices));
     app.agents.dropContext("alpha", "test");
     await app.actions.andreiText("alpha", "снова");
     const next = app.store.agent("alpha")!.current_thread_id!;
     app.fake.setTokens(next, 55_000);
     app.fake.reply(next, "[[topic: general]]\nок");
     await app.supervisor.poll();
-    assert.deepEqual(app.store.events("context-start").map((e) => (e.detail as { tokens: number }).tokens), [55_000, 74_000]);
+    assert.deepEqual(app.store.events("context-start").map((e) => (e.detail as { tokens: number }).tokens), [55_000, 84_000]);
     assert.equal(app.store.recentMessages("alpha", 40).filter((m) => m.kind === "notice" && String(m.body.text).includes("above the")).length, 1);
   });
 
@@ -346,6 +356,11 @@ describe("new contexts", () => {
     app.fake.reply(alpha, "[[topic: t1]]\nответ два");
     await app.supervisor.poll();
     await startSub(app, "alpha", { title: "Рассылка", brief: "b", task: "mailing" });
+    const quiet = await startSub(app, "alpha", { title: "Обзор", brief: "b", task: "review" });
+    app.fake.reply(quiet, "Готово.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "[[topic: t1]]\n(silent)");
+    await app.supervisor.poll();
     app.clock.advance(5 * MIN);
     for (let i = 0; i < 9; i += 1) app.agents.queue("alpha", `[Sub-agent s${i} «S${i}» · turn ended · completed]\nотчёт ${i}`, "subagent-event", { summary: `sub-agent s${i} «S${i}» ended a turn: отчёт ${i}` });
     await app.agents.kick("alpha");
@@ -360,7 +375,11 @@ describe("new contexts", () => {
     assert.equal(since[0], "(nothing)");
     const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
     assert.deepEqual(tail, ["Tue 2026-12-01 10:00 · Andrei: второе", "Tue 2026-12-01 10:00 · you: ответ два"]);
-    assert.match(first, /## Sub-agents now\n\S+ · Рассылка · active · running · task mailing · on claudeAgent · https:\/\/app\.t3\.codes\//);
+    const subs = first.split("## Sub-agents now\n")[1]!.split("\n## ")[0]!.split("\n");
+    assert.match(subs.find((line) => line.includes("Обзор"))!, / · active · idle[^·]* · last turn ended Tue 2026-12-01 10:00 · task review · /);
+    assert.equal(subs.at(-1), CREW_MESSAGES.idleSubs);
+    assert.doesNotMatch(subs.find((line) => line.includes("Рассылка"))!, /last turn ended/);
+    assert.match(first, /\n\S+ · Рассылка · active · running · task mailing · on claudeAgent · https:\/\/app\.t3\.codes\//);
     assert.match(first, /\n## Open questions to Andrei\n\(none\)\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## Other super agents \(crew tell <id>\)\nbeta · Beta · [^\n]*\/projects\/beta\n## Your conversations with other super agents, last 3 days \(crew reply <id>\)\n\(none\)\n## What reached you/);
     assert.doesNotMatch(first, /asleep/);
   });
@@ -538,7 +557,7 @@ describe("new contexts", () => {
     assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n- 2026-11-30 keep\n");
     await app.actions.andreiText("alpha", "привет");
     const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n## Your repository now\n`));
+    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n${CREW_MESSAGES.tasksHead}\n${CREW_MESSAGES.tasksNone}\n## Your repository now\n`));
     assert.ok(existsSync(join(memory, "handoff.md")));
   });
 });
@@ -643,47 +662,146 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 2, "no new context until an input arrives");
   });
 
-  test("a small context started on older rules gets a checkpoint once it is cold; the next one is started on the new rules and stays; a new name or character is not a rules change", async () => {
-    const alpha = await conversation(40_000);
-    const version = app.store.agentThreadRules(alpha);
-    assert.equal(version, app.agents.rulesVersion(app.agents.config("alpha")));
-    app.agents.setProfile("alpha", "Кеша", "Говорит коротко.");
-    assert.equal(app.agents.rulesVersion(app.agents.config("alpha")), version, "the profile event tells the agent its new name and character");
-    await app.agents.kick("alpha");
-    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
-    await app.supervisor.poll();
-    const shared = join(app.fx.rulesDir, "SHARED.md");
-    writeFileSync(shared, `${readFileSync(shared, "utf8")}\n- Put what waits for him on your list: crew agenda add.\n`);
-    await keepAlives(alpha);
-    assert.equal(sentTo(app, alpha).at(-1), CREW_MESSAGES.checkpoint);
-    assert.equal(app.store.agent("alpha")!.reset_reason, "rules changed");
-    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
-    await app.supervisor.poll();
-    assert.equal(app.store.agent("alpha")!.stale, 1);
-    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "rules changed"));
-    await app.actions.andreiText("alpha", "привет");
-    await app.supervisor.poll();
-    const fresh = app.store.agent("alpha")!.current_thread_id!;
-    assert.notEqual(fresh, alpha);
-    assert.match(userMessages(app, fresh)[0]!, /Put what waits for him on your list: crew agenda add\./);
-    assert.notEqual(app.store.agentThreadRules(fresh), version);
-    app.fake.reply(fresh, "[[topic: t]]\nпривет");
-    await app.supervisor.poll();
-    app.fake.setTokens(fresh, 40_000);
-    await keepAlives(fresh);
-    assert.equal(sentTo(app, fresh).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0, "a context on the current rules is kept");
-    assert.equal(app.store.agent("alpha")!.stale, 0);
-  });
+  function rules(text: string): void {
+    writeFileSync(join(app.fx.rulesDir, "SHARED.md"), text);
+  }
 
-  test("a context from before Crew recorded the rules counts as started on older rules: cold with a dead cache, it is dropped without a checkpoint", async () => {
-    const alpha = await conversation(40_000);
-    app.store.db.prepare("UPDATE agent_threads SET rules = NULL WHERE thread_id = ?").run(alpha);
+  async function answered(thread: string, words: string): Promise<string> {
+    await app.actions.andreiText("alpha", words);
+    const got = sentTo(app, thread).at(-1)!;
+    app.fake.reply(thread, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    return got;
+  }
+
+  const RULES = ["# You are {{name}} ({{id}})", "", "## Writing", "", "- Write short. Two sentences at most. No headings.", "- Never use tables.", "- Say what it means for him.", "", "## Calls", "", "- Answer in one spoken sentence.", "", "## Memory", "", ...Array.from({ length: 12 }, (_, i) => `- Rule ${i} about the memory files stays as it is, word for word, in every version of these rules.`), ""];
+
+  test("a change of the rules or the area never drops a context: the next message carries all changes since it last got them, once, with what they replace", async () => {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z") });
+    rules(RULES.join("\n"));
+    const { alpha } = await boot(app);
+    app.fake.setTokens(alpha, 40_000);
+    rules(RULES.join("\n").replace("Two sentences at most.", "Three sentences at most."));
     app.clock.advance(5 * HOUR);
     await app.supervisor.poll();
-    assert.equal(app.store.agent("alpha")!.stale, 1);
-    assert.equal(sentTo(app, alpha).filter((m) => m.startsWith("[Crew · checkpoint]")).length, 0);
-    assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "rules changed, cache already expired"));
-    assert.equal(app.fake.calls.filter((c) => c.kind === "start").length, 2, "no new context until an input arrives");
+    assert.equal(app.store.agent("alpha")!.stale, 0, "cold, on older rules, and kept");
+    rules(RULES.join("\n").replace("Two sentences at most.", "One sentence at most.").replace("- Never use tables.\n", "").replace("- Answer in one spoken sentence.", "- Answer in one spoken sentence.\n- Greet him by name."));
+    const area = join(app.fx.rulesDir, "alpha.md");
+    writeFileSync(area, `${readFileSync(area, "utf8")}\nAlpha also owns the bakery.\n`);
+    assert.equal(
+      await answered(alpha, "привет"),
+      [
+        CREW_MESSAGES.rulesHead,
+        CREW_MESSAGES.rulesDiff,
+        "",
+        "## Writing",
+        "Removed, no longer valid:",
+        "- Never use tables.",
+        "Changed:",
+        "No longer valid: «Two sentences at most.»",
+        "The whole rule now: - Write short. One sentence at most. No headings.",
+        "",
+        "## Calls",
+        "New:",
+        "- Greet him by name.",
+        "",
+        "## Your area: Alpha",
+        "New:",
+        "Alpha also owns the bakery.",
+        "",
+        CREW_MESSAGES.handle,
+        "",
+        "[Andrei · text]",
+        "привет",
+      ].join("\n"),
+    );
+    assert.equal(app.store.agent("alpha")!.current_thread_id, alpha);
+    assert.equal(await answered(alpha, "ещё"), "[Andrei · text]\nещё", "told once");
+    assert.equal(app.store.agentThreadRules(alpha), app.agents.rulesVersion(app.agents.config("alpha")));
+    rules(RULES.join("\n").replace("Two sentences at most.", "Four sentences at most."));
+    rules(RULES.join("\n").replace("Two sentences at most.", "One sentence at most.").replace("- Never use tables.\n", "").replace("- Answer in one spoken sentence.", "- Answer in one spoken sentence.\n- Greet him by name."));
+    assert.equal(await answered(alpha, "и ещё"), "[Andrei · text]\nи ещё", "a change taken back before he wrote is no change");
+    rules(readFileSync(join(app.fx.rulesDir, "SHARED.md"), "utf8").replace("One sentence at most.", "Two sentences at most."));
+    const again = await answered(alpha, "снова");
+    assert.ok(again.includes("No longer valid: «One sentence at most.»") && !again.includes("Never use tables") && !again.includes("Greet him"), "against what it last got, not against its first rules");
+    writeFileSync(join(app.fx.rulesDir, "SHARED.md"), "");
+    assert.equal(await answered(alpha, "пусто"), "[Andrei · text]\nпусто", "a rules file that cannot be read is not a change");
+    assert.equal(app.store.events("context-dropped").length, 0);
+  });
+
+  test("the first start after contexts were opened without a kept copy of their rules takes the old text from their first message; with none to be found, or a change of most of the text, the rules go in full", async () => {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z") });
+    rules(RULES.join("\n"));
+    const { alpha } = await boot(app);
+    const forget = () => app.store.db.exec("DELETE FROM rule_texts");
+    forget();
+    rules(RULES.join("\n").replace("- Never use tables.\n", ""));
+    const got = await answered(alpha, "раз");
+    assert.ok(got.includes("Removed, no longer valid:\n- Never use tables.\n") && !got.includes("Write short"), got);
+    forget();
+    app.fake.messageList.get(alpha)!.length = 0;
+    rules(RULES.join("\n"));
+    const full = await answered(alpha, "два");
+    assert.ok(full.startsWith(`${CREW_MESSAGES.rulesHead}\n${CREW_MESSAGES.rulesFull}\n\n# You are Alpha (alpha)\n`) && full.includes("- Never use tables.") && full.includes("## Your area: Alpha") && full.endsWith("[Andrei · text]\nдва"));
+    rules("# You are {{name}} ({{id}})\n\nEverything is different now.\n");
+    assert.ok((await answered(alpha, "три")).includes(`${CREW_MESSAGES.rulesFull}\n\n# You are Alpha (alpha)\n\nEverything is different now.`));
+    app.store.db.prepare("UPDATE agent_threads SET rules = NULL WHERE thread_id = ?").run(alpha);
+    assert.ok((await answered(alpha, "четыре")).startsWith(CREW_MESSAGES.rulesHead), "a context from before Crew recorded the rules is told too");
+    assert.equal(app.store.agent("alpha")!.current_thread_id, alpha);
+  });
+
+  test("changed rules wait out a call, survive a send that failed and a turn that never ran, and are not lost with either", async () => {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z") });
+    rules(RULES.join("\n"));
+    const { alpha } = await boot(app);
+    rules(RULES.join("\n").replace("- Never use tables.\n", ""));
+    const call = app.stub.start("alpha");
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nалло", "andrei-call", { callId: call.id });
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · call]\nалло", "his words in a call are not delayed by rules");
+    app.fake.reply(alpha, "[[topic: general]]\nда");
+    await app.supervisor.poll();
+    app.stub.end(call.id);
+    await app.agents.kick("alpha");
+    assert.ok(sentTo(app, alpha).at(-1)!.startsWith(CREW_MESSAGES.rulesHead) && sentTo(app, alpha).at(-1)!.endsWith("[Andrei · call ended]"));
+    app.fake.reply(alpha, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    rules(RULES.join("\n"));
+    app.fake.failAfterSend = "timed out";
+    await app.actions.andreiText("alpha", "дошло ли");
+    const count = sentTo(app, alpha).length;
+    app.clock.advance(MIN);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, count, "the message T3 did take is found, rules and all, and not sent twice");
+    app.fake.reply(alpha, "[[topic: t]]\nда");
+    await app.supervisor.poll();
+    assert.equal(await answered(alpha, "дальше"), "[Andrei · text]\nдальше");
+    rules(RULES.join("\n").replace("- Never use tables.\n", ""));
+    await app.actions.andreiText("alpha", "отменено");
+    app.fake.reply(alpha, null, "cancelled");
+    await app.supervisor.poll();
+    const resent = sentTo(app, alpha).at(-1)!;
+    assert.ok(resent.startsWith(CREW_MESSAGES.rulesHead) && resent.endsWith("[Andrei · text]\nотменено"), "the rules go again with the message");
+  });
+
+  test("a context an older Crew dropped only because the rules changed is taken back at the start and gets the change with the next message; any other drop, and a thread that is gone, stays dropped", async () => {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z") });
+    rules(RULES.join("\n"));
+    const { alpha, beta } = await boot(app);
+    const restart = async () => {
+      await app.stop();
+      app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
+    };
+    app.store.updateAgent("alpha", { stale: 1, reset_reason: "rules changed, cache already expired" });
+    app.store.updateAgent("beta", { stale: 1, reset_reason: "cold and large, cache already expired" });
+    rules(RULES.join("\n").replace("- Never use tables.\n", ""));
+    await restart();
+    assert.equal(app.store.agent("alpha")!.stale, 0);
+    assert.equal(app.store.agent("beta")!.stale, 1);
+    assert.ok((await answered(alpha, "привет")).startsWith(CREW_MESSAGES.rulesHead));
+    app.store.updateAgent("beta", { stale: 1, reset_reason: "rules changed" });
+    await app.fake.archive(beta);
+    await restart();
+    assert.equal(app.store.agent("beta")!.stale, 1, "it archived itself in the checkpoint");
   });
 
   test("the size cap prepares even while warm, and drops the context after that run", async () => {
@@ -696,6 +814,64 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     await app.supervisor.poll();
     assert.equal(app.store.agent("alpha")!.stale, 1);
     assert.ok(app.store.events("context-dropped").some((e) => (e.detail as { reason: string }).reason === "size cap"));
+  });
+
+  test("CREW_LONG_CONTEXT lets the listed agents grow past the cap while he writes; crew status says so; the others are cut as before", async () => {
+    app = makeApp({ clock: new Clock("2026-12-01T10:00:00.000Z"), env: { CREW_LONG_CONTEXT: "alpha" } });
+    const { alpha, beta } = await boot(app);
+    for (const [id, thread] of [["alpha", alpha], ["beta", beta]] as const) {
+      await app.actions.andreiText(id, "работаем");
+      app.fake.reply(thread, "[[topic: t]]\nда");
+      app.fake.setTokens(thread, 305_000);
+    }
+    await app.supervisor.poll();
+    app.clock.advance(3 * MIN);
+    await app.supervisor.poll();
+    assert.deepEqual([sentTo(app, alpha).at(-1), sentTo(app, beta).at(-1)], ["[Andrei · text]\nработаем", CREW_MESSAGES.prepare]);
+    app.clock.advance(58 * MIN);
+    await app.supervisor.poll();
+    assert.ok(sentTo(app, alpha).includes(CREW_MESSAGES.prepare), "an hour after his last message");
+  });
+
+  test("background work of the dropped context that ended with it is named in the new one, finished work is not", async () => {
+    const alpha = await conversation(60_000);
+    app.fake.addHelper(alpha, { title: "Готовый разбор", status: "completed", result: "ok" });
+    app.clock.advance(MIN);
+    await app.actions.andreiText("alpha", "запусти автообновление");
+    app.fake.addHelper(alpha, { title: "Автообновление ботов" });
+    app.fake.addBackgroundTask(alpha, { command: "tail -f log", description: "Следит за логом" });
+    app.fake.reply(alpha, "[[topic: t]]\nзапустил");
+    await app.supervisor.poll();
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "ну что там");
+    const first = userMessages(app, app.store.agent("alpha")!.current_thread_id!)[0]!;
+    const lost = first.split(`${CREW_MESSAGES.lostHead}\n${CREW_MESSAGES.lostWhy}\n`)[1]!.split("\n## ")[0]!;
+    assert.equal(lost, "- sub-agent «Автообновление ботов», started Tue 2026-12-01 10:01\n- command: Следит за логом");
+  });
+
+  test("a new context carries the last 40 messages, each up to 2000 characters, and State and Decisions of the task it is about", async () => {
+    const alpha = await conversation(60_000);
+    const memory = join(app.fx.home, "agents", "alpha", "memory");
+    writeFileSync(join(memory, "tasks", "t.md"), "# t\n## State\nЖдём ключ.\n## Decisions\n- 2026-12-01: пекарня закрыта.\n");
+    writeFileSync(join(memory, "tasks", "mailing.md"), "# mailing\n## State\nРассылка готова.\n");
+    for (let i = 0; i < 25; i += 1) await answered(alpha, i === 20 ? `длинное ${"слово ".repeat(200)}конец` : `вопрос ${i}`);
+    app.agents.dropContext("alpha", "test");
+    await app.actions.andreiText("alpha", "дальше");
+    const first = userMessages(app, app.store.agent("alpha")!.current_thread_id!)[0]!;
+    const tail = first.split("## The last messages of your chat with Andrei\n")[1]!.split("\n\nNow handle")[0]!.split("\n");
+    assert.equal(tail.length, 40);
+    assert.ok(tail[0]!.endsWith("Andrei: вопрос 5") && tail.some((line) => line.endsWith("слово конец")), "the long one is whole");
+    const task = first.split(`${CREW_MESSAGES.tasksHead}\n${CREW_MESSAGES.tasksWhy}\n`)[1]!.split("\n## ")[0]!;
+    assert.equal(task, "### tasks/t.md (the whole file)\n#### t\n#### State\nЖдём ключ.\n#### Decisions\n- 2026-12-01: пекарня закрыта.");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    app.fake.reply(thread, "[[topic: t]]\nок");
+    await app.supervisor.poll();
+    const sub = await startSub(app, "alpha", { title: "Рассылка", brief: "b", task: "mailing" });
+    app.agents.dropContext("alpha", "test");
+    app.fake.reply(sub, "готово");
+    await app.supervisor.poll();
+    const next = userMessages(app, app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.ok(next.indexOf("### tasks/mailing.md") > 0 && next.indexOf("### tasks/mailing.md") < next.indexOf("### tasks/t.md"), "the task of the report first, then the last topic");
   });
 
   test("crew reset and two failed runs drop the context after the run, never during a call", async () => {
