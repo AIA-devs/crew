@@ -41,6 +41,7 @@ How to keep it:
 - Fixed: agents called a finished sub-agent unfinished because their list said only "idle"; it now says when its last turn ended.
 - `scripts/context-stats.ts` counts how often agents' contexts are dropped, and why.
 - Fixed: a folder inside a project's `.claude`, such as `.claude/work`, looked empty and only its Markdown files opened. Pictures, HTML, JSON, PDFs, videos and other ordinary files there now list and open; settings, keys and tokens stay closed, and so does everything but Markdown in `~/.claude`.
+- Fixed: when a message reached an agent in the middle of its work, the agent could take the steps that message had cut off for forbidden, and stop to ask. It now knows nobody refused them, checks what was already done and goes on.
 
 ## 0.1.0 (63) - 2026-12-22
 

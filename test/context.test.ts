@@ -983,7 +983,7 @@ describe("events during calls and while busy", () => {
     await app.agents.sendToAgent("alpha", "[Sub-agent s1 «A» · turn ended · completed]\nодин", "subagent-event");
     await app.agents.sendToAgent("alpha", "[Sub-agent s2 «B» · turn ended · completed]\nдва", "subagent-event");
     await app.actions.andreiText("alpha", "ещё");
-    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем", "[Andrei · text]\n(he sent this while your turn was running: answer it in this turn's final text)\nещё"]);
+    assert.deepEqual(sentTo(app, alpha), ["[Andrei · text]\nработаем", "[Andrei · text]\n(he sent this while your turn was running: answer it in this turn's final text. Tool calls just above that read \"The user doesn't want to take this action\" or \"interrupted\" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed)\nещё"]);
     assert.deepEqual(app.fake.steered.map((s) => s.into), [app.fake.latestRun(alpha)!.runId], "his words go into the running turn, ahead of the held events");
     app.fake.reply(alpha, "[[topic: t]]\nок");
     await app.supervisor.poll();

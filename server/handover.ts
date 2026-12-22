@@ -17,6 +17,8 @@ export const REPORT_CHARS = 4000;
 export const REPORTS = 3;
 export const BEFORE_CHARS = 12_000;
 
+const STEERED_LINE = /^(\[[^\n]*\]\n)?\((?:he sent this|sent) while your turn was running: [^\n]*\)(?:\n|$)/;
+
 const STEP_NAMES: Record<string, string> = { assistant_message: "you wrote", command_execution: "command", file_change: "changed", dynamic_tool: "tool", subagent: "sub-agent", web_search: "search" };
 
 export function clip(text: string, max: number): string {
@@ -97,7 +99,7 @@ export function ownWords(text: string): string {
   let words = text.trim();
   const block = words.startsWith(HANDOVER_HEAD) ? 0 : words.indexOf(`\n${HANDOVER_HEAD}`);
   if (block >= 0) words = words.slice(0, block).trim();
-  if (words.startsWith(CREW_MESSAGES.steeredSub)) words = words.slice(CREW_MESSAGES.steeredSub.length).trim();
+  words = words.replace(STEERED_LINE, "$1").trim();
   if (words === COMPACT_TEXT || HARNESS_TAG.test(words) || words.startsWith("[Crew]")) return "";
   return words;
 }
