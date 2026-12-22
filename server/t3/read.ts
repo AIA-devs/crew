@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { groupSenders, helperOrder, selectionOf, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -209,6 +209,17 @@ export class T3Reader {
       ).all(query.projectRoot, query.since),
     );
     return rows.filter((row) => typeof row.launcher === "string" && row.launcher !== "").map((row) => ({ ...this.toThread(row), launcherThreadId: String(row.launcher) }));
+  }
+
+  workFolders(): WorkFolder[] {
+    const rows = this.query((sql) =>
+      sql(
+        "SELECT t.thread_id, COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS path, json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relation, json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent, json_extract(t.payload_json, '$.lineage.rootThreadId') AS root FROM orchestration_v2_projection_threads t LEFT JOIN projection_projects p ON p.project_id = t.project_id",
+      ).all(),
+    );
+    return rows
+      .filter((row) => typeof row.path === "string" && row.path !== "")
+      .map((row) => ({ threadId: String(row.thread_id), path: String(row.path), parents: row.relation === "subagent" ? [row.parent, row.root].filter((id): id is string => typeof id === "string") : [] }));
   }
 
   private toRun(row: Row): T3Run {

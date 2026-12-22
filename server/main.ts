@@ -32,6 +32,7 @@ import { Settler } from "./settler.ts";
 import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
+import { claudeTempRoot, TempFolders } from "./tempFolders.ts";
 import { Todos } from "./todos.ts";
 import { FakeT3 } from "./t3/fake.ts";
 import { RealT3 } from "./t3/real.ts";
@@ -55,6 +56,7 @@ export type AppOverrides = {
   calls?: (deps: ConstructorParameters<typeof CallManager>[0]) => CallLike;
   gitHead?: (root: string) => Promise<string>;
   closeWorktree?: CloseWorktree;
+  tempRoot?: string;
   randomSuffix?: () => string;
   clock?: () => Date;
   agents?: AgentConfig[];
@@ -89,6 +91,7 @@ export type App = {
   limits: Limits;
   fallback: Fallback;
   watchdog: Watchdog;
+  tempFolders: TempFolders;
   api: Api;
   ws: WsServer;
   server: Server;
@@ -401,6 +404,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
+  const tempFolders = new TempFolders({ store, t3, clock, root: overrides.tempRoot ?? (fake ? null : claudeTempRoot()), projectRoots: () => agents.list.map((agent) => agent.projectRoot) });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
     try {
       store.addEvent(kind, agentId, detail);
@@ -560,6 +564,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     limits,
     fallback,
     watchdog,
+    tempFolders,
     api,
     ws: wsServer,
     server,
@@ -594,8 +599,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       schedules!.start();
       push!.start();
       prune();
+      void tempFolders.kick();
       transcripts.resume();
-      pruner = setInterval(prune, 60 * 60 * 1000);
+      pruner = setInterval(() => {
+        prune();
+        void tempFolders.kick();
+      }, 60 * 60 * 1000);
       pruner.unref?.();
     },
     stop: async () => {
@@ -606,6 +615,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       watchdog.stop();
       schedules!.stop();
       await transcripts.stop();
+      await tempFolders.stop();
       await supervisor!.idle();
       await schedules!.idle();
       push!.stop();

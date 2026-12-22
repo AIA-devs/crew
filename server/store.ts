@@ -723,6 +723,16 @@ export class Store {
     return this.db.prepare("SELECT * FROM subagents WHERE state IN ('active', 'queued') OR updated_at >= ? ORDER BY created_at, thread_id").all(since) as unknown as SubRow[];
   }
 
+  removedWorktrees(before: string): { threadId: string; agentId: string; path: string }[] {
+    return this.db
+      .prepare(
+        "SELECT s.thread_id, s.agent_id, json_extract(e.detail_json, '$.path') AS path FROM events e JOIN subagents s ON s.thread_id = json_extract(e.detail_json, '$.threadId') WHERE e.kind = 'worktree-removed' AND s.worktree_removed_at <= ? AND s.state IN ('done', 'stopped') AND s.branch IS NOT NULL AND s.linked = 0 AND s.bg = 0 ORDER BY e.id",
+      )
+      .all(before)
+      .filter((row) => typeof row.path === "string")
+      .map((row) => ({ threadId: String(row.thread_id), agentId: String(row.agent_id), path: String(row.path) }));
+  }
+
   activeSubs(agentId?: string): SubRow[] {
     const rows = agentId
       ? this.db.prepare("SELECT * FROM subagents WHERE state = 'active' AND agent_id = ? ORDER BY created_at, thread_id").all(agentId)
