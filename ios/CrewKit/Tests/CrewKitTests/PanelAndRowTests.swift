@@ -200,6 +200,20 @@ final class PanelAndRowTests: XCTestCase {
         XCTAssertEqual(VoiceSamples.genderLabel("robot"), "Neutral")
     }
 
+    func testTheVoiceSampleEventSaysWhatFailedAndWhetherTheSecondTryHelped() {
+        var watch = VoiceSampleWatch(now: 100)
+        XCTAssertFalse(watch.stuck(at: 0, now: 102.9))
+        XCTAssertFalse(watch.stuck(at: 0.2, now: 103.1))
+        XCTAssertFalse(watch.stuck(at: 0.2, now: 106))
+        XCTAssertTrue(watch.stuck(at: 0.2, now: 106.1))
+        XCTAssertEqual(VoiceSampleTrouble.stuck(at: 0.2).text, "the player says it plays but has stood still for 3 s at 0.20 s")
+        XCTAssertEqual(VoiceSampleTrouble.refused(prepared: false).text, "the player refused to prepare")
+        XCTAssertEqual(VoiceSampleTrouble.refused(prepared: true).text, "the player refused to play")
+        XCTAssertEqual(VoiceSampleRetry.inUse("call").text, "not tried again: the session is in use (call)")
+        XCTAssertEqual(VoiceSampleRetry.helped(reset: "off").text, "a second try after a session reset (off) started")
+        XCTAssertEqual(VoiceSampleRetry.failed(.unreadable("err=x:1"), reset: "off").text, "a second try after a session reset (off) failed too: the sample cannot be read: err=x:1")
+    }
+
     func testTheAppBundlesASampleForEveryCatalogueVoiceUnderTheNameItLooksFor() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let catalogue = try JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent("config/voices.json"))) as? [[String: Any]]

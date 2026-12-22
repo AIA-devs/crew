@@ -126,6 +126,16 @@ enum AudioSession {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    static func reset() -> String {
+        use = nil
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            return "off"
+        } catch {
+            return AudioDiag.error(error)
+        }
+    }
+
     static var routeDescription: String {
         let route = AVAudioSession.sharedInstance().currentRoute
         let inputs = route.inputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")

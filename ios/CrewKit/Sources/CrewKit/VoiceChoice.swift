@@ -59,6 +59,60 @@ public enum VoiceSamples {
     }
 }
 
+public enum VoiceSampleTrouble: Error, Equatable, Sendable {
+    case noFile
+    case server(String)
+    case unreadable(String)
+    case refused(prepared: Bool)
+    case stuck(at: TimeInterval)
+    case call(String)
+
+    public var text: String {
+        switch self {
+        case .noFile: return "no file in the app and no server address"
+        case .server(let answer): return "the server did not send the sample: \(answer)"
+        case .unreadable(let error): return "the sample cannot be read: \(error)"
+        case .refused(let prepared): return prepared ? "the player refused to play" : "the player refused to prepare"
+        case .stuck(let seconds): return "the player says it plays but has stood still for \(Int(VoiceSampleWatch.patience)) s at \(String(format: "%.2f", seconds)) s"
+        case .call(let call): return "play is off during a call: \(call)"
+        }
+    }
+}
+
+public enum VoiceSampleRetry: Equatable, Sendable {
+    case inUse(String)
+    case helped(reset: String)
+    case failed(VoiceSampleTrouble, reset: String)
+
+    public var text: String {
+        switch self {
+        case .inUse(let use): return "not tried again: the session is in use (\(use))"
+        case .helped(let reset): return "a second try after a session reset (\(reset)) started"
+        case .failed(let trouble, let reset): return "a second try after a session reset (\(reset)) failed too: \(trouble.text)"
+        }
+    }
+}
+
+public struct VoiceSampleWatch: Equatable, Sendable {
+    public static let patience: TimeInterval = 3
+
+    private var position: TimeInterval = 0
+    private var movedAt: TimeInterval
+
+    public init(now: TimeInterval) {
+        movedAt = now
+    }
+
+    public mutating func stuck(at position: TimeInterval, now: TimeInterval) -> Bool {
+        if position > self.position {
+            self.position = position
+            movedAt = now
+            return false
+        }
+        return now - movedAt >= VoiceSampleWatch.patience
+    }
+}
+
 public struct VoiceChoice: Equatable, Sendable {
     public static let confirmWindow: TimeInterval = 6
     public static let failed: String = "The voice didn’t change. Try again."
