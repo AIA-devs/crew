@@ -38,10 +38,10 @@ describe("sub-agent naming", () => {
   });
 
   test("background jobs: the configured model and effort by default; sonnet and haiku at that effort, opus and fable at high", () => {
-    const defaults = { model: "claude-sonnet-5-5", effort: "low" };
-    assert.deepEqual(backgroundModel(null, defaults), { model: "claude-sonnet-5-5", effort: "low" });
+    const defaults = { model: "claude-sonnet-5-6", effort: "low" };
+    assert.deepEqual(backgroundModel(null, defaults), { model: "claude-sonnet-5-6", effort: "low" });
     assert.deepEqual(backgroundModel("haiku", defaults), { model: "claude-haiku-5-5", effort: "low" });
-    assert.deepEqual(backgroundModel("sonnet", { model: "claude-haiku-5-5", effort: "high" }), { model: "claude-sonnet-5-5", effort: "high" });
+    assert.deepEqual(backgroundModel("sonnet", { model: "claude-haiku-5-5", effort: "high" }), { model: "claude-sonnet-5-6", effort: "high" });
     assert.deepEqual(backgroundModel("opus", defaults), { model: "claude-opus-5-6", effort: "high" });
     assert.deepEqual(backgroundModel("fable", defaults), { model: "claude-fable-5-2", effort: "high" });
     assert.deepEqual(backgroundModel(null, { model: "haiku", effort: "low" }), { model: "claude-haiku-5-5", effort: "low" });
