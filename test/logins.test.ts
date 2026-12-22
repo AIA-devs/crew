@@ -60,6 +60,7 @@ describe("a lost Claude login", () => {
     const thread = await sub("alpha", "Сделать рассылку");
     const job = (await (await app.subs.background("beta", "Прогони e2e и скажи итог.")).started)!;
     await app.actions.andreiText("alpha", "Сделай отчёт");
+    await app.actions.andreiText("alpha", "И добавь цифры за ноябрь");
     await app.fake.send(alpha, "[Agent beta · message]\nпосмотри логи");
     app.clock.advance(1000);
     await app.actions.andreiText("beta", "Что с релизом?");
@@ -103,7 +104,7 @@ describe("a lost Claude login", () => {
     await settle(3);
     const resumed = sentTo(app, alpha).filter((text) => text.startsWith(LOGIN_RESUME_HEAD));
     assert.equal(resumed.length, 1);
-    assert.match(resumed[0]!, /\[Andrei · text\]\nСделай отчёт[\s\S]*\[Agent beta · message\]\nпосмотри логи/);
+    assert.match(resumed[0]!, /\[Andrei · text\]\nСделай отчёт\n\n\[Andrei · text\]\nИ добавь цифры за ноябрь\n\n\[Agent beta · message\]\nпосмотри логи/);
     assert.match(sentTo(app, beta).find((text) => text.startsWith(LOGIN_RESUME_HEAD))!, /Что с релизом\?/);
     assert.ok(sentTo(app, thread)[0]!.startsWith(`[Crew] ${LOGIN_RESUME_LINE}`));
     assert.ok(sentTo(app, job)[0]!.startsWith(`[Crew] ${LOGIN_RESUME_LINE}`));

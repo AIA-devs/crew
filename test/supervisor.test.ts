@@ -1124,6 +1124,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.equal(lastSelection(alpha), "claudeCrew");
     app.fake.narrate(alpha, "Собираю цифры.");
     app.fake.work(alpha, { type: "command_execution", command: "python3 collect.py --month 11" });
+    await app.actions.andreiText("alpha", "И график");
     app.fake.sessionList.set(alpha, [{ instance: "claudeCrew", nativeId: "native-1", lastRunOrdinal: 2 }]);
     const record = join(app.cfg.claudeHome, "projects", "-alpha", "native-1.jsonl");
     mkdirSync(join(record, ".."), { recursive: true });
@@ -1147,13 +1148,14 @@ describe("a fallback chain of Claude subscriptions", () => {
       "Andrei: Сделай отчёт",
       "## Your turn that the usage limit stopped",
       "It was working on:\n[Andrei · text]\nСделай отчёт",
+      "Sent to you while it ran:\n[Andrei · text]\nИ график",
       "- you wrote: Собираю цифры.\n- command: python3 collect.py --month 11",
       "[Crew · usage limit · moved]\nYour previous turn stopped on the usage limit of Andrei's Claude subscription, which resets Tue 2026-12-01 13:00. Crew moved you to claudeCrewMicro1 (Claude · Crew · micro1): continue that turn, it is described above.",
     ];
     assert.deepEqual(order.filter((part) => !first.includes(part)), []);
     assert.deepEqual([...order].sort((a, b) => first.indexOf(a) - first.indexOf(b)), order);
     assert.equal(first.includes("hit your limit"), false);
-    assert.equal(sentTo(app, alpha).length, 1, "nothing more goes into the old thread");
+    assert.equal(sentTo(app, alpha).length, 2, "nothing more goes into the old thread");
     assert.equal(app.store.send(app.fake.latestRun(micro)!.runId)?.source, "resume");
     assert.deepEqual(limitNotices("alpha"), [], "no pause, so no pause notice");
     assert.equal(app.hub.bannerFrame().text, "Claude’s usage limit is reached until 13:00: agents work on Claude · micro1 meanwhile.");
@@ -1464,6 +1466,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.supervisor.poll();
     await app.subs.send("alpha", thread, "Только на русском, и без картинок.");
     await app.subs.send("alpha", thread, "Подпись: команда Crew.");
+    await app.fake.send(thread, "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)\nШрифт крупнее.", { steer: true });
     app.fake.work(thread, { type: "file_change", path: "letters/ru.md" });
     app.fake.hitLimit(thread, RESET);
     await app.supervisor.poll();
@@ -1484,6 +1487,8 @@ describe("a fallback chain of Claude subscriptions", () => {
       "act on the message at the top",
     ];
     assert.deepEqual(parts.filter((part) => !handed.includes(part)), []);
+    assert.match(handed, /\nПодпись: команда Crew\.\n[^]*\nШрифт крупнее\.\n/);
+    assert.equal(handed.includes("while your turn was running"), false, "the line above a steered message, also as it was worded before, is about calls the new context does not have");
     assert.deepEqual([...parts].sort((a, b) => handed.indexOf(a) - handed.indexOf(b)), parts);
     assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
     assert.deepEqual(app.limits.list(), []);
