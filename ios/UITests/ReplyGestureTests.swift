@@ -18,7 +18,7 @@ final class ReplyGestureTests: CrewUITestCase {
         clear(cancel)
 
         let short: XCUIElement = message("План релиза")
-        reveal(short)
+        reveal(short, below: true)
         short.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).doubleTap()
         XCTAssertTrue(cancel.waitForExistence(timeout: 4), "a double tap beside the bubble did not start a reply")
         attach("double-tap-beside")
@@ -38,14 +38,14 @@ final class ReplyGestureTests: CrewUITestCase {
         clear(cancel)
     }
 
-    private func reveal(_ element: XCUIElement) {
+    private func reveal(_ element: XCUIElement, below: Bool = false) {
         let height: CGFloat = app.windows.firstMatch.frame.height
-        for _ in 0..<12 {
+        for attempt in 0..<30 {
             if element.exists && element.isHittable {
                 let mid: CGFloat = element.frame.midY
                 if mid > 150 && mid < height - 220 { return }
             }
-            let down: Bool = !element.exists || element.frame.midY <= height / 2
+            let down: Bool = element.exists ? element.frame.midY <= height / 2 : (attempt < 12) != below
             let from: CGVector = CGVector(dx: 0.5, dy: down ? 0.35 : 0.65)
             let to: CGVector = CGVector(dx: 0.5, dy: down ? 0.6 : 0.4)
             app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))

@@ -73,6 +73,10 @@ for (const label of labels) {
         trials.push({ platform: "Mac", pass: "auto, sampled", label, first, delivery: null, ...probe });
         continue;
       }
+      if (tag === "full") {
+        trials.push({ platform: "Mac", pass: "auto, 600 messages", label, first, delivery: null, ...probe });
+        continue;
+      }
       const near = clicks.filter((click) => Math.abs(click.up - probe.origin) < 0.6).sort((a, b) => Math.abs(a.up - probe.origin) - Math.abs(b.up - probe.origin))[0];
       const pass = passNames[near?.pass] ?? `clicks (${tag})`;
       trials.push({ platform: "Mac", pass, label, first, delivery: near ? Math.round((probe.origin - near.up) * 10000) / 10 : null, ...probe });
@@ -81,6 +85,7 @@ for (const label of labels) {
   const passes = [
     ["iPhone sim", "auto", `sim-${label}-clean.out.log`],
     ["iPhone sim", "auto, sampled", `sim-${label}-sampled.out.log`],
+    ["iPhone sim", "auto, 600 messages", `sim-${label}-full.out.log`],
   ];
   for (const [platform, pass, file] of passes) {
     const local = new Set();

@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       snapshot_steps:
-        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, secrets, question, select, jump, reply, attach, sends, composer, page, drafts, switches, call, keys, files, picture, gif, hits, video, folders, voice, sheets, agents, flock); empty runs all
+        description: Only these mac_snapshot steps, comma-separated (screen, health, zoom, overview, chats, secrets, question, select, jump, reply, attach, sends, composer, page, drafts, switches, call, keys, files, picture, gif, hits, video, folders, voice, sheets, agents, flock, history); empty runs all but history, which films sends and checks where long chats open (16 minutes; needs snapshot_history=150)
         type: string
         default: ""
       snapshot_runner:
@@ -54,6 +54,10 @@ on:
         default: ""
       perf_scroll_only:
         description: In the perf job, measure only chat scrolling on the Mac (this commit, selectable text against SwiftUI Text)
+        type: boolean
+        default: false
+      perf_full_only:
+        description: In the perf job, measure only the opening of chats with 600 messages and the scrolling of one, before and after
         type: boolean
         default: false
       perf_runner:
@@ -179,7 +183,7 @@ jobs:
   iphone-ui:
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.iphone_ui) }}
     runs-on: ${{ inputs.iphone_runner || 'macos-15' }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CREW_PORT: "4831"
       UI_DIR: iphone-ui
@@ -198,7 +202,7 @@ jobs:
             CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOST=127.0.0.1 CREW_AGENTS=ios/Scripts/snapshot-agents.json \
             nohup node --no-warnings server/main.ts > "$UI_DIR/server.log" 2>&1 &
           nohup node ios/Scripts/seed-snapshot.mjs --url "http://127.0.0.1:$CREW_PORT" --home "$RUNNER_TEMP/crew-home" \
-            --history 160 --history-agents claude-workers,recapp --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
+            --history 160 --history-agents claude-workers,recapp,rvn,heartbit --out "$UI_DIR/seed.json" > "$UI_DIR/seed.log" 2>&1 &
       - name: Select Xcode 26
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -356,7 +360,7 @@ jobs:
           defaults write com.apple.dock autohide -bool true && killall Dock 2>/dev/null || true
           for label in ${{ inputs.perf_before && 'before after' || 'after' }}; do
             app=$(find "$RUNNER_TEMP/dd-$label-mac/Build/Products" -maxdepth 2 -name Crew.app | head -1)
-            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_SCROLL_ONLY="${{ inputs.perf_scroll_only && '1' || '' }}" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
+            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_SCROLL_ONLY="${{ inputs.perf_scroll_only && '1' || '' }}" PERF_FULL_ONLY="${{ inputs.perf_full_only && '1' || '' }}" bash ios/Scripts/perf-switch.sh mac "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json"
           done
           node ios/Scripts/perf-report.mjs "$PERF_DIR" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v6
@@ -370,7 +374,7 @@ jobs:
         run: |
           for label in before after; do
             app=$(find "$RUNNER_TEMP/dd-$label-sim/Build/Products" -maxdepth 2 -name Crew.app | head -1)
-            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_TOOL="$RUNNER_TEMP/mac-snapshot-tool" bash ios/Scripts/perf-switch.sh sim "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json" "$SIM_UDID"
+            CREW_SOCKET="ws://127.0.0.1:$CREW_PORT/ws" PERF_FULL_ONLY="${{ inputs.perf_full_only && '1' || '' }}" PERF_TOOL="$RUNNER_TEMP/mac-snapshot-tool" bash ios/Scripts/perf-switch.sh sim "$label" "$app" "$PERF_DIR" "$PERF_DIR/seed.json" "$SIM_UDID"
           done
           node ios/Scripts/perf-report.mjs "$PERF_DIR" > /dev/null || true
           cat "$PERF_DIR/perf-report.md" >> "$GITHUB_STEP_SUMMARY" || true

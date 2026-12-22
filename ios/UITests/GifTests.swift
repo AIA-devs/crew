@@ -12,7 +12,8 @@ final class GifTests: CrewUITestCase {
     func testGIFPlaysInTheChatFullScreenAndInTheFileViewer() {
         openChat("Chats")
         let row: XCUIElement = labelled(containing: "Image loop.gif")
-        _ = row.waitForExistence(timeout: 30)
+        XCTAssertTrue(app.buttons["Attach"].waitForExistence(timeout: 30), "the Chats chat did not open")
+        _ = row.waitForExistence(timeout: 5)
         let found: Bool = bringIntoView(row)
         attach("gif-chat-opened")
         XCTAssertTrue(found, "no message with the seeded GIF in view in the Chats chat: \(row.exists ? "\(row.frame)" : "not loaded")")
@@ -158,7 +159,7 @@ final class GifTests: CrewUITestCase {
                     app.swipeUp()
                 }
             } else {
-                app.swipeUp()
+                app.swipeDown(velocity: .slow)
             }
             sleep(1)
         }

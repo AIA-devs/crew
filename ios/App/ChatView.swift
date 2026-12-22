@@ -2,14 +2,36 @@ import SwiftUI
 import UIKit
 import CrewKit
 
-enum ChatRow: Identifiable {
-    case unread
+enum ChatRow: Identifiable, Equatable {
+    static let introId: String = "intro"
+
+    case intro
+    case unread(Int)
     case item(TimelineItem, BubbleLayout, TickState?)
 
     var id: String {
         switch self {
-        case .unread: return UnreadDivider.itemId
+        case .intro: return ChatRow.introId
+        case .unread(let messageId): return UnreadDivider.itemId(messageId)
         case .item(let item, _, _): return item.id
+        }
+    }
+
+    var isUnreadLine: Bool {
+        if case .unread = self { return true }
+        return false
+    }
+
+    var item: TimelineItem? {
+        if case .item(let item, _, _) = self { return item }
+        return nil
+    }
+
+    func guess(width: Double) -> Double {
+        switch self {
+        case .intro: return ChatRowHeight.card
+        case .unread: return ChatRowHeight.small
+        case .item(let item, _, _): return ChatRowHeight.guess(item, width: width)
         }
     }
 
@@ -25,7 +47,7 @@ enum ChatRow: Identifiable {
             var mark: TickState? = nil
             if case .message(let message) = item {
                 if divider.isBefore(message) {
-                    rows.append(.unread)
+                    rows.append(.unread(message.id))
                 }
                 mark = tick(message)
             }
@@ -34,11 +56,6 @@ enum ChatRow: Identifiable {
         }
         return rows
     }
-}
-
-struct ChatRows {
-    var rows: [ChatRow]
-    var empty: Bool
 }
 
 final class ChatRowsCache {
@@ -53,9 +70,9 @@ final class ChatRowsCache {
     }
 
     private var key: Key?
-    private var value: ChatRows = ChatRows(rows: [], empty: true)
+    private var value: [ChatRow] = [.intro]
 
-    func rows(_ next: Key, now: Date, calendar: Calendar) -> ChatRows {
+    func rows(_ next: Key, now: Date, calendar: Calendar) -> [ChatRow] {
         if let key, key == next {
             return value
         }
@@ -65,30 +82,25 @@ final class ChatRowsCache {
             return Ticks.state(messageId: message.id, deliveredUpTo: next.deliveredUpTo, readUpTo: next.readUpTo)
         }
         key = next
-        value = ChatRows(rows: rows, empty: items.isEmpty)
+        value = items.isEmpty ? [.intro] : rows
         return value
     }
 }
 
 struct ChatView: View {
-    static let bottomId: String = "chat-bottom"
-
     let agentId: String
     var active: Bool = true
     @Environment(CrewModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var rowsCache: ChatRowsCache = ChatRowsCache()
-    @State private var dividerRequest: Int = 0
+    @State private var list: ChatListHandle = ChatListHandle()
+    @State private var opening: UnreadOpening? = nil
+    @State private var openings: Int = 0
     @State private var atBottom: Bool = true
     @State private var unseen: Int = 0
     @State private var flashId: Int? = nil
     @State private var toast: String? = nil
-    @State private var scrollRequest: Int = 0
-    @State private var divider: UnreadDivider? = nil
-    @State private var placed: Bool = false
     @State private var regainedAt: Date? = nil
-    @State private var leftAtBottom: Bool = false
-    @State private var pinRequest: Int = 0
     @State private var viewer: ImageViewerItem? = nil
     @State private var answerSheet: AnswerSheetItem? = nil
 
@@ -97,14 +109,11 @@ struct ChatView: View {
         let requested: Message? = model.questionRequest.flatMap { (link: CardLink) in
             link.agentId == agentId ? model.state.openQuestion(agentId: agentId, questionId: link.questionId) : nil
         }
-        let timeline: ChatRows = timelineRows()
-        ScrollViewReader { (proxy: ScrollViewProxy) in
-            messageList(rows: timeline.rows, empty: timeline.empty, agentName: agentName, proxy: proxy)
-        }
+        messageList(rows: timelineRows())
         .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposer(agentId: agentId, agentName: agentName, active: active, onSent: {
-                scrollRequest += 1
+                list.toBottom()
             }, onToast: { (text: String) in
                 show(toast: text)
             })
@@ -167,25 +176,17 @@ struct ChatView: View {
                 MacPaneDiag.shared.opened(agentId)
             }
             #endif
-            if divider == nil {
-                divider = currentDivider
+            if opening == nil {
+                opening = UnreadOpening(state: model.state, agentId: agentId)
             }
         }
-        .onChange(of: scenePhase) { old, phase in
-            if phase == .active {
-                regainedAt = Date()
-                regain()
-                if leftAtBottom {
-                    pinRequest += 1
-                }
-            } else if old == .active {
-                leftAtBottom = atBottom
-            }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            regainedAt = Date()
+            regain()
         }
         .onChange(of: model.state.snapshotCount) { _, _ in
-            guard leftAtBottom, let regainedAt, Date().timeIntervalSince(regainedAt) < 10 else { return }
-            leftAtBottom = false
-            pinRequest += 1
+            confirmOpening()
         }
         .onChange(of: model.state.agent(agentId)?.unread ?? 0) { _, unread in
             guard unread > 0, scenePhase == .active, active else { return }
@@ -206,15 +207,14 @@ struct ChatView: View {
             #if CREW_PERF
             SwitchProbe.shared.appeared(agentId)
             #endif
-            regainedAt = Date()
-            if regain() {
-                dividerRequest += 1
-            }
+            opening = UnreadOpening(state: model.state, agentId: agentId)
+            openings += 1
+            unseen = 0
             model.markRead(agentId)
         }
     }
 
-    private func timelineRows() -> ChatRows {
+    private func timelineRows() -> [ChatRow] {
         #if CREW_PERF
         let started: CFTimeInterval = CACurrentMediaTime()
         defer { SwitchProbe.shared.spend("rows", since: started) }
@@ -237,31 +237,17 @@ struct ChatView: View {
     }
 
     private var currentDivider: UnreadDivider {
-        if let divider { return divider }
-        return UnreadDivider(mark: UnreadMark(agent: model.state.agent(agentId)), messages: model.state.shownMessages(agentId: agentId))
+        (opening ?? UnreadOpening(state: model.state, agentId: agentId)).divider
     }
 
     private var actions: ChatActions {
         ChatActions(agentId: agentId, agentName: model.agentName(agentId), onJump: { (id: Int) in
-            requestJump(id)
+            jump(to: id)
         }, onOpenImages: { (images: [Attachment], index: Int) in
             viewer = ImageViewerItem(images: images, index: index)
         }, onToast: { (text: String) in
             show(toast: text)
         })
-    }
-
-    @State private var jumpRequest: JumpRequest? = nil
-    @State private var shownPages: ShownPages = ShownPages()
-    @State private var latch: BottomLatch = BottomLatch()
-
-    struct ChatPage: Identifiable {
-        let id: String
-        let rows: Range<Int>
-    }
-
-    private final class ShownPages {
-        var ids: Set<String> = []
     }
 
     private struct AnswerSheetItem: Identifiable {
@@ -271,116 +257,25 @@ struct ChatView: View {
         var id: Int { message.id }
     }
 
-    private struct JumpRequest: Equatable {
-        let id: Int
-        let serial: Int
-    }
-
-    private func requestJump(_ id: Int) {
-        jumpRequest = JumpRequest(id: id, serial: (jumpRequest?.serial ?? 0) + 1)
-    }
-
-    private func messageList(rows: [ChatRow], empty: Bool, agentName: String, proxy: ScrollViewProxy) -> some View {
-        let lastKey: String = ChatView.lastKey(rows)
-        let handlers: ChatActions = actions
-        let tail: Int = ChatView.tailStart(rows.count)
-        return ScrollView {
-            LazyVStack(spacing: 0) {
-                if empty {
-                    ChatIntro(agentId: agentId, agentName: agentName)
+    private func messageList(rows: [ChatRow]) -> some View {
+        ChatList(
+            input: ChatListInput(agentId: agentId, rows: rows, flashId: flashId, actions: actions, active: active, opening: openings),
+            handle: list,
+            onFollow: { (following: Bool) in
+                atBottom = following
+                if following {
+                    unseen = 0
                 }
-                if TracksBottom.byGeometry {
-                    ForEach(ChatView.pages(before: tail)) { (page: ChatPage) in
-                        VStack(spacing: 0) {
-                            ForEach(rows[page.rows]) { (row: ChatRow) in
-                                rowView(row, actions: handlers)
-                                    .id(row.id)
-                            }
-                        }
-                        .id(page.id)
-                        .onAppear {
-                            shownPages.ids.insert(page.id)
-                        }
-                        .onDisappear {
-                            shownPages.ids.remove(page.id)
-                        }
-                    }
-                } else {
-                    ForEach(rows[..<tail]) { (row: ChatRow) in
-                        rowView(row, actions: handlers)
-                            .id(row.id)
-                    }
-                }
-                VStack(spacing: 0) {
-                    ForEach(rows[tail...]) { (row: ChatRow) in
-                        rowView(row, actions: handlers)
-                            .id(row.id)
-                    }
-                    Color.clear
-                        .frame(height: 10)
-                        .onAppear {
-                            guard !TracksBottom.byGeometry else { return }
-                            atBottom = true
-                            unseen = 0
-                        }
-                        .onDisappear {
-                            guard !TracksBottom.byGeometry else { return }
-                            atBottom = false
-                        }
-                }
-                .onAppear {
-                    latch.tails += 1
-                }
-                .onDisappear {
-                    latch.tails -= 1
-                }
-                .id(ChatView.bottomId)
+            },
+            onUnseen: { (count: Int) in
+                unseen += count
             }
-            .padding(.top, 4)
-        }
-        .defaultScrollAnchor(.bottom)
+        )
         .macPaneProbe(agentId, .list)
-        .macPaneListWidth(agentId)
-        .macBubbleCapReader()
-        .macTrailIndicators(active)
-        .modifier(KeepsBottomOnResize())
-        .modifier(TracksBottom(atBottom: $atBottom, unseen: $unseen, latest: latch))
-        .scrollDismissesKeyboard(.interactively)
-        .onAppear {
-            placeInitially(proxy, rows: rows)
-        }
-        .onChange(of: lastKey) { _, _ in
-            arrived(rows, proxy: proxy)
-        }
-        .onChange(of: scrollRequest) { _, _ in
-            scrollToBottom(proxy, animation: .smooth(duration: 0.28), above: ChatView.lastPage(rows.count))
-        }
-        .onChange(of: pinRequest) { _, _ in
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            DispatchQueue.main.async {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            }
-        }
-        .onChange(of: dividerRequest) { _, _ in
-            scrollToRow(UnreadDivider.itemId, anchor: .top, rows: rows, proxy: proxy)
-        }
-        .onChange(of: jumpRequest) { _, request in
-            if let request {
-                jump(to: request.id, rows: rows, proxy: proxy)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            guard atBottom else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-                }
-            }
-        }
         .overlay(alignment: .bottomTrailing) {
-            JumpDownButton(count: unseen, visible: !atBottom) {
+            JumpDownButton(count: unseen, visible: !atBottom && active) {
                 unseen = 0
-                scrollToBottom(proxy, animation: .smooth(duration: 0.3), above: ChatView.lastPage(rows.count))
+                list.toBottom()
             }
             .padding(.trailing, Spacing.gutter)
             .padding(.bottom, 8)
@@ -388,144 +283,29 @@ struct ChatView: View {
         }
     }
 
-    @ViewBuilder
-    private func rowView(_ row: ChatRow, actions: ChatActions) -> some View {
-        switch row {
-        case .unread:
-            UnreadDividerRow()
-                .padding(.top, 14)
-                .padding(.bottom, 4)
-        case .item(let item, let layout, let tick):
-            TimelineRowView(item: item, layout: layout, tick: tick, flashed: isFlashed(item), actions: actions)
-                .equatable()
-                .padding(.horizontal, TimelineRowView.sideInset(item))
-                .padding(.top, TimelineRowView.gap(item, layout: layout))
+    private func regain() {
+        confirmOpening()
+        var next: UnreadOpening = opening ?? UnreadOpening(state: model.state, agentId: agentId)
+        if next.regained(state: model.state, agentId: agentId) {
+            opening = next
         }
     }
 
-    static func tailStart(_ count: Int) -> Int {
-        TracksBottom.byGeometry ? ChatTail.start(count: count) : count
-    }
-
-    static func lastPage(_ count: Int) -> String? {
-        pages(before: tailStart(count)).last?.id
-    }
-
-    static func pages(before tail: Int) -> [ChatPage] {
-        ChatTail.pages(before: tail).map { ChatPage(id: "chat-page-\($0.lowerBound)", rows: $0) }
-    }
-
-    static func container(of id: String, rows: [ChatRow]) -> String? {
-        guard TracksBottom.byGeometry, let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
-        return index >= tailStart(rows.count) ? bottomId : "chat-page-\(ChatTail.pageStart(index))"
-    }
-
-    static func lastKey(_ rows: [ChatRow]) -> String {
-        guard let last = rows.last else { return "" }
-        return last.id
-    }
-
-    private func isFlashed(_ item: TimelineItem) -> Bool {
-        guard let flashId else { return false }
-        return item.id == ChatDay.messageId(flashId)
-    }
-
-    private func placeInitially(_ proxy: ScrollViewProxy, rows: [ChatRow]) {
-        guard !placed else { return }
-        placed = true
-        guard currentDivider.messageId != nil else {
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            return
+    private func confirmOpening() {
+        guard var next = opening else { return }
+        let moved: Bool = next.confirm(state: model.state, agentId: agentId)
+        if next != opening {
+            opening = next
         }
-        if let page = ChatView.container(of: UnreadDivider.itemId, rows: rows), page != ChatView.bottomId {
-            proxy.scrollTo(page, anchor: .top)
-        }
-        proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
-        DispatchQueue.main.async {
-            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            proxy.scrollTo(UnreadDivider.itemId, anchor: .top)
+        if moved, list.untouched {
+            openings += 1
         }
     }
 
-    @discardableResult
-    private func regain() -> Bool {
-        var next: UnreadDivider = currentDivider
-        let agent: AgentView? = model.state.agent(agentId)
-        guard next.regained(agent: agent, messages: model.state.shownMessages(agentId: agentId)) else { return false }
-        divider = next
-        return true
-    }
-
-    private func arrived(_ rows: [ChatRow], proxy: ScrollViewProxy) {
-        guard let last = rows.last, case .item(let item, _, _) = last else { return }
-        let mine: Bool
-        switch item {
-        case .pending:
-            mine = true
-        case .message(let message):
-            mine = message.role == .andrei
-        case .day, .typing:
-            mine = false
-        }
-        if mine || atBottom {
-            scrollToBottom(proxy, animation: .smooth(duration: 0.26), above: ChatView.lastPage(rows.count))
-        } else if case .message(let message) = item, message.role == .agent {
-            unseen += 1
-        }
-    }
-
-    private func scrollToRow(_ id: String, anchor: UnitPoint, rows: [ChatRow], proxy: ScrollViewProxy) {
-        guard let container = ChatView.container(of: id, rows: rows) else {
-            proxy.scrollTo(id, anchor: anchor)
-            return
-        }
-        proxy.scrollTo(container, anchor: container == ChatView.bottomId ? .bottom : anchor)
-        DispatchQueue.main.async {
-            proxy.scrollTo(id, anchor: anchor)
-        }
-    }
-
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animation: Animation, above: String?) {
-        let far: Bool = latch.tails < 1
-        withAnimation(animation) {
-            proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-        }
-        settleAtBottom(proxy, above: far ? above : nil, after: 0.45, tries: 5)
-    }
-
-    private func settleAtBottom(_ proxy: ScrollViewProxy, above: String?, after delay: Double, tries: Int) {
-        guard tries > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            if atBottom && latch.tails < 1, let above {
-                proxy.scrollTo(above, anchor: .bottom)
-            } else if !atBottom || latch.gap > TracksBottom.exact {
-                proxy.scrollTo(ChatView.bottomId, anchor: .bottom)
-            } else {
-                return
-            }
-            settleAtBottom(proxy, above: above, after: 0.25, tries: tries - 1)
-        }
-    }
-
-    private func jump(to id: Int, rows: [ChatRow], proxy: ScrollViewProxy) {
-        let key: String = ChatDay.messageId(id)
-        guard rows.contains(where: { $0.id == key }) else {
+    private func jump(to id: Int) {
+        guard list.jump(to: ChatDay.messageId(id)) else {
             show(toast: "The original message is no longer in this chat")
             return
-        }
-        if let page = ChatView.container(of: key, rows: rows), page != ChatView.bottomId, !shownPages.ids.contains(page) {
-            proxy.scrollTo(page, anchor: .center)
-            DispatchQueue.main.async {
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo(key, anchor: .center)
-                }
-            }
-        } else {
-            withAnimation(.easeInOut(duration: 0.3)) {
-                proxy.scrollTo(key, anchor: .center)
-            }
         }
         flashId = id
         Task { @MainActor in
@@ -549,68 +329,6 @@ struct ChatView: View {
             }
         }
     }
-}
-
-struct KeepsBottomOnResize: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        } else {
-            content
-        }
-    }
-}
-
-struct TracksBottom: ViewModifier {
-    static let slack: CGFloat = 80
-    static let exact: CGFloat = 3
-
-    static var byGeometry: Bool {
-        if #available(iOS 18, *) { return true }
-        return false
-    }
-
-    @Binding var atBottom: Bool
-    @Binding var unseen: Int
-    let latest: BottomLatch
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) in
-                    let bottom: Bool = geometry.visibleRect.maxY >= geometry.contentSize.height - TracksBottom.slack
-                    latest.gap = geometry.contentSize.height - geometry.containerSize.height - geometry.contentInsets.top - geometry.contentOffset.y
-                    if latest.bottom != bottom {
-                        latest.bottom = bottom
-                        DispatchQueue.main.async {
-                            apply()
-                        }
-                    }
-                    return bottom
-                } action: { _, _ in
-                    apply()
-                }
-        } else {
-            content
-        }
-    }
-
-    private func apply() {
-        let bottom: Bool = latest.bottom
-        if atBottom != bottom {
-            atBottom = bottom
-        }
-        if bottom && unseen != 0 {
-            unseen = 0
-        }
-    }
-}
-
-final class BottomLatch {
-    var bottom: Bool = true
-    var tails: Int = 0
-    var gap: CGFloat = 0
 }
 
 struct ChatTopBar: View {

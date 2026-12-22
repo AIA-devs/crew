@@ -17,6 +17,7 @@ const missedCall = !args.includes("--no-missed-call");
 const history = Math.max(0, Number(option("--history", "0")) || 0);
 const historyAgents = option("--history-agents", "").split(",").map((id) => id.trim()).filter(Boolean);
 const busy = Math.max(0, Number(option("--busy", "0")) || 0);
+const flood = Math.max(0, Number(option("--flood", "0")) || 0);
 const newAgents = args.includes("--new-agents");
 const flockOnly = args.includes("--flock");
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
@@ -578,9 +579,37 @@ const historyAsks = [
   (n) => `Что там с почтой ${n}?`,
 ];
 
+const historyShort = [
+  (n) => `Да, ${n} готово.`,
+  (n) => `Смотрю ${n}, вернусь через десять минут.`,
+  (n) => `Ок, ${n} закрыл и отметил в плане.`,
+  (n) => `Проверил ${n}: всё сходится, ничего делать не нужно.`,
+];
+
+const historyReport = (n, parts) =>
+  [
+    `**Отчёт ${n}.** Разобрал всё по порядку, ниже то, что нашёл и что предлагаю.`,
+    ...Array.from({ length: parts }, (_, at) => historyReplies[(n + at) % historyReplies.length](`${n}.${at + 1}`)),
+  ].join("\n\n");
+
+const historyRuns = [
+  { rounds: 13, parts: 0 },
+  { rounds: 5, parts: 4 },
+  { rounds: 9, parts: 0 },
+  { rounds: 8, parts: 1 },
+  { rounds: 4, parts: 7 },
+  { rounds: 16, parts: 0 },
+  { rounds: 6, parts: 2 },
+];
+
 async function seedHistory(agentId, count, photoId) {
   let sent = 0;
-  for (let n = 1; sent < count; n++) {
+  for (let n = 1, run = 0, left = historyRuns[0].rounds; sent < count; n++, left--) {
+    while (left <= 0) {
+      run = (run + 1) % historyRuns.length;
+      left = historyRuns[run].rounds;
+    }
+    const { parts } = historyRuns[run];
     const pick = n % historyAsks.length;
     if (n % 9 === 0) {
       await andreiVoice(agentId, `Голосовое ${n}: проверь, пожалуйста, вечером отчёт и напиши, если что-то не сходится`);
@@ -591,15 +620,30 @@ async function seedHistory(agentId, count, photoId) {
     } else {
       await andreiText(agentId, historyAsks[pick](n));
     }
-    await agentSays(agentId, historyReplies[pick](n));
+    await agentSays(agentId, parts === 0 ? historyShort[n % historyShort.length](n) : historyReport(n, parts));
     sent += 2;
-    if (n % 4 === 0) {
-      await agentSays(agentId, historyReplies[(pick + 2) % historyReplies.length](`${n}b`));
-      sent += 1;
-    }
   }
   await agentReply(agentId, "Всё по списку закрыл, остальное завтра.");
   socket.send({ t: "read", agentId });
+}
+
+async function floodChats(agents, count) {
+  const started = Date.now();
+  await Promise.all(
+    agents.map(async (agent) => {
+      for (let n = 1, run = 0, left = historyRuns[0].rounds; n <= count; n++, left--) {
+        while (left <= 0) {
+          run = (run + 1) % historyRuns.length;
+          left = historyRuns[run].rounds;
+        }
+        const { parts } = historyRuns[run];
+        await dev("agent-message", { agentId: agent.id, text: parts === 0 ? historyShort[n % historyShort.length](n) : historyReport(n, parts) });
+      }
+    }),
+  );
+  for (const agent of agents) socket.send({ t: "read", agentId: agent.id });
+  await sleep(500);
+  log(`${count} live messages into each of ${agents.length} chats in ${Math.round((Date.now() - started) / 1000)} s`);
 }
 
 const scenarios = [
@@ -815,6 +859,11 @@ try {
   socket = new Socket(socketUrl);
   await socket.opened();
   const snapshot = await socket.waitFor((f) => f.t === "snapshot", "snapshot");
+  if (flood > 0) {
+    await floodChats(agents, flood);
+    socket.ws.close();
+    process.exit(0);
+  }
   if (busy > 0) {
     await keepBusy(agents, busy);
     socket.ws.close();

@@ -180,28 +180,6 @@ final class MacPaneProbeView: UIView {
         MacPaneDiag.shared.moved(agentId)
     }
 }
-
-struct MacPaneListWidth: ViewModifier {
-    let agentId: String
-
-    private struct Widths: Equatable {
-        var content: CGFloat
-        var width: CGFloat
-    }
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .onScrollGeometryChange(for: Widths.self) { (geometry: ScrollGeometry) in
-                    Widths(content: geometry.contentSize.width, width: geometry.containerSize.width)
-                } action: { _, widths in
-                    MacPaneDiag.shared.list(agentId, content: Double(widths.content), width: Double(widths.width))
-                }
-        } else {
-            content
-        }
-    }
-}
 #endif
 
 extension View {
@@ -212,15 +190,6 @@ extension View {
             MacPaneProbe(agentId: agentId, part: part)
                 .accessibilityHidden(true)
         }
-        #else
-        self
-        #endif
-    }
-
-    @ViewBuilder
-    func macPaneListWidth(_ agentId: String) -> some View {
-        #if targetEnvironment(macCatalyst)
-        modifier(MacPaneListWidth(agentId: agentId))
         #else
         self
         #endif

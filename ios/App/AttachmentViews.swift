@@ -241,6 +241,7 @@ struct RemoteImage: View {
         }
         if image != nil { return }
         let loaded: UIImage? = await RemoteImageCache.shared.load(url, maxPixel: maxPixel)
+        if loaded == nil, Task.isCancelled { return }
         image = loaded
         failed = loaded == nil
     }
@@ -284,6 +285,7 @@ struct FileAttachmentRow: View {
     let mine: Bool
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.chatRowHold) private var hold
     @State private var loading: Bool = false
     @State private var loadingTranscript: Bool = false
     @State private var previewURL: URL? = nil
@@ -366,7 +368,9 @@ struct FileAttachmentRow: View {
         loading = true
         let name: String = file.name
         let id: String = file.id
+        hold?.begin()
         Task { @MainActor in
+            defer { hold?.end() }
             let local: URL? = await FileAttachmentRow.download(remote, id: id, name: name)
             loading = false
             if let local {
@@ -381,7 +385,9 @@ struct FileAttachmentRow: View {
         guard let fileId = file.transcript?.fileId, let remote = model.fileURL(fileId) else { return }
         loadingTranscript = true
         let name: String = AttachmentText.transcriptName(for: file.name)
+        hold?.begin()
         Task { @MainActor in
+            defer { hold?.end() }
             let local: URL? = await FileAttachmentRow.download(remote, id: fileId, name: name)
             loadingTranscript = false
             if let local {

@@ -32,21 +32,23 @@ class CrewUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     }
 
-    func agentSays(_ agentId: String, _ text: String) {
-        guard var address = URLComponents(string: socket) else {
-            XCTFail("no server address in \(socket)")
-            return
-        }
+    private func agentMessage(_ agentId: String, _ text: String) -> URLRequest? {
+        guard var address = URLComponents(string: socket) else { return nil }
         address.scheme = address.scheme == "wss" ? "https" : "http"
         address.path = "/api/dev/agent-message"
-        guard let url = address.url else {
-            XCTFail("no server address in \(socket)")
-            return
-        }
+        guard let url = address.url else { return nil }
         var request: URLRequest = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["agentId": agentId, "text": text])
+        return request
+    }
+
+    func agentSays(_ agentId: String, _ text: String) {
+        guard let request = agentMessage(agentId, text) else {
+            XCTFail("no server address in \(socket)")
+            return
+        }
         let done: XCTestExpectation = expectation(description: "agent message")
         var failure: String? = nil
         URLSession.shared.dataTask(with: request) { (data: Data?, response: URLResponse?, error: Error?) in
@@ -59,6 +61,16 @@ class CrewUITestCase: XCTestCase {
         }.resume()
         wait(for: [done], timeout: 15)
         XCTAssertNil(failure, "the fake server did not take the agent message: \(failure ?? "")")
+    }
+
+    func agentSaysSoon(_ agentId: String, _ text: String, after seconds: Double) {
+        guard let request = agentMessage(agentId, text) else {
+            XCTFail("no server address in \(socket)")
+            return
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+            URLSession.shared.dataTask(with: request).resume()
+        }
     }
 
     func dismissAlerts() {

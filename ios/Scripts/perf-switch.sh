@@ -23,6 +23,7 @@ process="Crew"
 notes="$out/notes-$mode-$label.txt"
 tool="${PERF_TOOL:-$out/mac-snapshot-tool}"
 gap="${PERF_GAP:-1.6}"
+full_delay=90
 
 note() { echo "$(date +%H:%M:%S) $*" | tee -a "$notes"; }
 limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; }
@@ -296,6 +297,29 @@ inspector_launch() {
   loop_check inspector
 }
 
+flood() {
+  node "$here/seed-snapshot.mjs" --url "$server" --flood "$1" > "$out/$mode-$label-flood-$1.log" 2>&1 || note "the flood of $1 messages failed: $(tail -1 "$out/$mode-$label-flood-$1.log")"
+  note "$(tail -1 "$out/$mode-$label-flood-$1.log")"
+}
+
+flood_once() {
+  [ -e "$out/flooded" ] && return 0
+  flood 210
+  touch "$out/flooded"
+}
+
+full_launch() {
+  mac_launch full -crewPerfCycle "$cycle" -crewPerfCount 21 -crewPerfGap 2 -crewPerfDelay "$full_delay" || return 1
+  note "place: $(run_tool place "$(app_pid)" 40 40 1280 860)"
+  flood 420
+  grep -q '"probe":"cycle-start"' "$out/mac-$label-full.out.log" && note "the cycle started before the chats were full"
+  wait_line "$out/mac-$label-full.out.log" '"probe":"cycle-start"' "$full_delay" || note "no cycle start (full)"
+  wait_line "$out/mac-$label-full.out.log" '"probe":"cycle-done"' 90 || note "no cycle end (full)"
+  note "memory after the full chats: $(ps -o rss= -p "$(app_pid)" | tr -d ' ') KB"
+  screencapture -x "$out/mac-$label-full.png" || true
+  loop_check full
+}
+
 scroll_launch() {
   local tag="$1" n
   shift
@@ -345,6 +369,17 @@ mac() {
     [ "$dx" = missing ] && continue
     rows+=("$dx $dy")
   done < "$out/mac-$label-offsets.txt"
+  if [ "${PERF_FULL_ONLY:-}" = 1 ]; then
+    flood_once
+    full_launch
+    quit_app
+    if [ "${#rows[@]}" -ge 1 ]; then
+      scroll_launch scrolltext1
+      quit_app
+    fi
+    trim_logs
+    return 0
+  fi
   if [ "${#rows[@]}" -ge 1 ] && [ "$label" = after ]; then
     for n in 1 2; do
       scroll_launch "scrolltext$n"
@@ -384,11 +419,11 @@ mac() {
 }
 
 sim_launch() {
-  local tag="$1" count="$2"
+  local tag="$1" count="$2" delay="${3:-5}"
   : > "$out/sim-$label-$tag.out.log"
   local launched
   launched="$(limit 60 xcrun simctl launch --terminate-running-process --stdout="$out/sim-$label-$tag.out.log" --stderr="$out/sim-$label-$tag.err.log" "$udid" "$bundle_id" \
-    -crew.serverURL "$socket" -crewPerfCycle "$cycle" -crewPerfCount "$count" -crewPerfGap "$gap" -crewPerfDelay 5 2>&1)"
+    -crew.serverURL "$socket" -crewPerfCycle "$cycle" -crewPerfCount "$count" -crewPerfGap "$gap" -crewPerfDelay "$delay" 2>&1)"
   note "launch ($tag): $launched"
   sim_app="${launched##*: }"
   wait_line "$out/sim-$label-$tag.out.log" '"probe":"ready"' 90 || note "the simulator app did not get ready ($tag), clients $(clients)"
@@ -400,6 +435,17 @@ sim() {
   xcrun simctl terminate "$udid" "$bundle_id" > /dev/null 2>&1 || true
   xcrun simctl uninstall "$udid" "$bundle_id" > /dev/null 2>&1 || true
   limit 120 xcrun simctl install "$udid" "$app" || { note "install failed"; return 1; }
+  if [ "${PERF_FULL_ONLY:-}" = 1 ]; then
+    flood_once
+    sim_launch full 21 "$full_delay"
+    flood 420
+    grep -q '"probe":"cycle-start"' "$out/sim-$label-full.out.log" && note "the cycle started before the chats were full (sim)"
+    wait_line "$out/sim-$label-full.out.log" '"probe":"cycle-start"' "$full_delay" || note "no cycle start (sim, full)"
+    wait_line "$out/sim-$label-full.out.log" '"probe":"cycle-done"' 90 || note "no cycle end (sim, full)"
+    limit 30 xcrun simctl io "$udid" screenshot "$out/sim-$label-full.png" > /dev/null 2>&1 || true
+    xcrun simctl terminate "$udid" "$bundle_id" > /dev/null 2>&1 || true
+    return 0
+  fi
   sim_launch clean 10
   wait_line "$out/sim-$label-clean.out.log" '"probe":"cycle-done"' 60 || note "no cycle end (clean)"
   sim_launch sampled 6

@@ -1,6 +1,8 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -23,14 +25,19 @@ func boundsText(_ info: [String: Any]) -> String {
     return "\(Int(bounds["X"] ?? 0)),\(Int(bounds["Y"] ?? 0)) \(Int(bounds["Width"] ?? 0))x\(Int(bounds["Height"] ?? 0))"
 }
 
+func windowArea(_ info: [String: Any]) -> Double {
+    let bounds: [String: Double] = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let width: Double = bounds["Width"] ?? 0
+    let height: Double = bounds["Height"] ?? 0
+    return width * height
+}
+
 func mainWindow(owner: String) -> [String: Any]? {
-    onScreenWindows()
-        .filter { $0[kCGWindowOwnerName as String] as? String == owner && $0[kCGWindowLayer as String] as? Int == 0 }
-        .max { (a, b) in
-            let left = a[kCGWindowBounds as String] as? [String: Double] ?? [:]
-            let right = b[kCGWindowBounds as String] as? [String: Double] ?? [:]
-            return (left["Width"] ?? 0) * (left["Height"] ?? 0) < (right["Width"] ?? 0) * (right["Height"] ?? 0)
-        }
+    let own: [[String: Any]] = onScreenWindows().filter { (info: [String: Any]) -> Bool in
+        guard let name = info[kCGWindowOwnerName as String] as? String, let layer = info[kCGWindowLayer as String] as? Int else { return false }
+        return name == owner && layer == 0
+    }
+    return own.max { (a: [String: Any], b: [String: Any]) -> Bool in windowArea(a) < windowArea(b) }
 }
 
 func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -129,6 +136,104 @@ func clicks(_ point: CGPoint, count: Int) {
             usleep(30_000)
         }
         usleep(60_000)
+    }
+}
+
+struct Part {
+    let role: String
+    let rect: CGRect
+    let label: String
+}
+
+struct ChatScene {
+    var view: CGRect
+    var attach: CGRect
+    var rows: [Part]
+    var shown: [Part]
+    var down: Part?
+    var unread: Part?
+}
+
+func chatScene(_ pid: pid_t) -> ChatScene? {
+    var parts: [Part] = []
+    var budget = 6000
+    let app = application(pid)
+    for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+        _ = walk(window, budget: &budget) { element, _ in
+            let role = text(element, kAXRoleAttribute)
+            guard role != "AXGroup", let rect = frame(element) else { return false }
+            parts.append(Part(role: role, rect: rect, label: (labels(element).first ?? "").replacingOccurrences(of: "\n", with: " ")))
+            return false
+        }
+    }
+    guard let attach = parts.first(where: { $0.label == "Attach" }), let head = parts.first(where: { $0.label.hasSuffix(": details and sub-agents") }) else { return nil }
+    let edge = parts.filter { $0.label == "Message" }.map(\.rect.maxX).max() ?? attach.rect.maxX + 200
+    let view = CGRect(x: attach.rect.minX, y: head.rect.maxY + 4, width: edge - attach.rect.minX, height: attach.rect.minY - 6 - head.rect.maxY - 4)
+    let isDown: (Part) -> Bool = { $0.label == "Scroll to the latest message" || $0.label.hasSuffix("new messages, scroll down") }
+    let chrome = ["Attach", "Message", "Send", "Record a voice message", "Cancel reply", "Show the agent page", "Hide the agent page"]
+    let rows = parts.filter { part in
+        guard ["AXGenericElement", "AXHeading", "AXStaticText", "AXButton", "AXImage"].contains(part.role) else { return false }
+        if part.label == "Unread messages" { return true }
+        guard part.rect.minX >= view.minX - 6, part.rect.minX < view.maxX, part.rect.height > 0 else { return false }
+        return !isDown(part) && !chrome.contains(part.label) && !part.label.hasPrefix("Call ") && !part.label.hasSuffix(": details and sub-agents")
+    }
+    let shown = rows.filter { $0.rect.maxY > view.minY && $0.rect.minY < view.maxY }.sorted { $0.rect.minY < $1.rect.minY }
+    return ChatScene(view: view, attach: attach.rect, rows: rows, shown: shown, down: parts.first(where: isDown), unread: parts.first { $0.label == "Unread messages" })
+}
+
+final class Film: @unchecked Sendable {
+    let loaded = DispatchSemaphore(value: 0)
+    var track: AVAssetTrack?
+}
+
+struct Ink {
+    var share: Double
+    var gap: Double
+}
+
+func ink(_ picture: CGImage) -> Ink? {
+    let width = picture.width
+    let height = picture.height
+    guard width > 0, height > 0 else { return nil }
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+    }
+    guard drawn else { return nil }
+    let end = width * 94 / 100
+    var inked = 0
+    var checked = 0
+    var run = 0
+    var longest = 0
+    for y in 0..<height {
+        let start = y * width * 4
+        var plain = true
+        for x in stride(from: 0, to: end, by: 3) {
+            let at = start + x * 4
+            checked += 1
+            for channel in 0..<3 {
+                let here: Int = Int(pixels[at + channel])
+                let edge: Int = Int(pixels[start + channel])
+                guard abs(here - edge) > 9 else { continue }
+                inked += 1
+                plain = false
+                break
+            }
+        }
+        run = plain ? run + 1 : 0
+        longest = max(longest, run)
+    }
+    return Ink(share: Double(inked) / Double(max(checked, 1)), gap: Double(longest) / Double(height))
+}
+
+func wheel(_ point: CGPoint, total: Int32, steps: Int32, pause: UInt32) {
+    for _ in 0..<steps {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / steps, wheel2: 0, wheel3: 0)
+        event?.location = point
+        event?.post(tap: .cghidEventTap)
+        usleep(pause * 1000)
     }
 }
 
@@ -405,12 +510,7 @@ case "wheel":
     pointer(.mouseMoved, point)
     usleep(150_000)
     let started = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
-    for _ in 0..<steps {
-        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: total / steps, wheel2: 0, wheel3: 0)
-        event?.location = point
-        event?.post(tap: .cghidEventTap)
-        usleep(pause * 1000)
-    }
+    wheel(point, total: total, steps: steps, pause: pause)
     let ended = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
     print(String(format: "scrolled %d at %d,%d in %d steps from %.4f to %.4f", total, Int(x), Int(y), steps, started, ended))
 
@@ -698,6 +798,126 @@ case "vivid":
         print(String(format: "none %.3f", share))
     }
 
+case "chat":
+    guard arguments.count >= 2 else { fail("usage: chat <pid>: where the shown chat stands (bottom, away, short, empty), its scroll-down button, the rows in view, the share of the view they cover, the end of the newest row, the view and the newest row's label") }
+    guard let scene = chatScene(pid(arguments[1])) else {
+        print("unknown none rows 0 covered 0.00 end 0 view 0 0 0 0 no composer or header")
+        exit(2)
+    }
+    var covered: CGFloat = 0
+    var reached = scene.view.minY
+    for row in scene.shown {
+        let top = max(reached, row.rect.minY)
+        let end = min(scene.view.maxY, row.rect.maxY)
+        if end > top { covered += end - top }
+        reached = max(reached, end)
+    }
+    let share = scene.view.height > 0 ? Double(covered / scene.view.height) : 0
+    let newest = scene.rows.max { $0.rect.maxY < $1.rect.maxY }
+    let end = newest?.rect.maxY ?? 0
+    let place: String
+    if scene.shown.isEmpty || share < 0.2 {
+        place = "empty"
+    } else if end > scene.attach.minY + 4 {
+        place = "away"
+    } else if end < scene.attach.minY - 60 {
+        place = "short"
+    } else {
+        place = "bottom"
+    }
+    let button = scene.down.map { $0.label.hasPrefix("Scroll") ? "plain" : "counted" } ?? "none"
+    let unread = scene.unread.map { $0.rect.maxY > scene.view.minY && $0.rect.minY < scene.view.maxY ? "in-view" : "out-of-view" } ?? "none"
+    print(String(format: "%@ %@ rows %d covered %.2f end %d view %d %d %d %d unread %@ newest %@", place, button, scene.shown.count, share, Int(end), Int(scene.view.minX), Int(scene.view.minY), Int(scene.view.width), Int(scene.view.height), unread, String((newest?.label ?? "").prefix(60))))
+
+case "steady":
+    guard arguments.count >= 6, let x = Double(arguments[2]), let y = Double(arguments[3]), let pixels = Int32(arguments[4]), let times = Int(arguments[5]) else { fail("usage: steady <pid> <x> <y> <pixels> <times>: turns the wheel in equal turns and prints how far the rows seen before and after each turn moved: median, least, most, how many rows") }
+    let target = pid(arguments[1])
+    let point = CGPoint(x: x, y: y)
+    pointer(.mouseMoved, point)
+    usleep(200_000)
+    func places() -> [String: CGFloat] {
+        var found: [String: CGFloat] = [:]
+        var twice: Set<String> = []
+        for row in chatScene(target)?.shown ?? [] where !row.label.isEmpty {
+            let key = "\(row.role) \(row.label)"
+            if found[key] != nil { twice.insert(key) }
+            found[key] = row.rect.minY
+        }
+        return found.filter { !twice.contains($0.key) }
+    }
+    var before = places()
+    for turn in 1...times {
+        wheel(point, total: pixels, steps: 5, pause: 16)
+        usleep(450_000)
+        let after = places()
+        let moves = before.compactMap { (key, top) in after[key].map { $0 - top } }.sorted()
+        if let least = moves.first, let most = moves.last {
+            print("turn \(turn) moved \(Int(moves[moves.count / 2].rounded())) \(Int(least.rounded())) \(Int(most.rounded())) rows \(moves.count) shown \(after.count)")
+        } else {
+            print("turn \(turn) moved none rows 0 shown \(after.count)")
+        }
+        before = after
+    }
+
+case "ink":
+    guard arguments.count >= 2 else { fail("usage: ink <png>: the share of pixels that differ from the left edge of their line, and the tallest band without any, as a share of the height") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil), let found = ink(picture) else { fail("no image \(arguments[1])") }
+    print(String(format: "%.3f %.2f", found.share, found.gap))
+
+case "film":
+    guard arguments.count >= 6, let rx = Double(arguments[2]), let ry = Double(arguments[3]), let rw = Double(arguments[4]), let rh = Double(arguments[5]), rw > 0, rh > 0 else { fail("usage: film <mov> <x> <y> <w> <h> [png for the emptiest frame]: that part of the screen in every frame of a screen recording: the tallest band without anything drawn, when it was, and how long a band taller than a third of the part was on the screen") }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: arguments[1]))
+    let film = Film()
+    asset.loadTracks(withMediaType: .video) { tracks, _ in
+        film.track = tracks?.first
+        film.loaded.signal()
+    }
+    film.loaded.wait()
+    guard let track = film.track, let reader = try? AVAssetReader(asset: asset) else { fail("no video \(arguments[1])") }
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(output)
+    guard reader.startReading() else { fail("cannot read \(arguments[1])") }
+    let painter = CIContext()
+    let screen = CGDisplayBounds(CGMainDisplayID())
+    var frames = 0
+    var worst = -1.0
+    var worstAt = 0.0
+    var worstPicture: CGImage?
+    var blank = 0.0
+    var last = 0.0
+    var lastBlank = false
+    while let sample = output.copyNextSampleBuffer() {
+        guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+        let at = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+        let image = CIImage(cvPixelBuffer: buffer)
+        let scale = image.extent.width / screen.width
+        let part = CGRect(x: rx * scale, y: image.extent.height - (ry + rh) * scale, width: rw * scale, height: rh * scale).integral.intersection(image.extent)
+        guard let picture = painter.createCGImage(image, from: part), let found = ink(picture) else { continue }
+        if lastBlank { blank += at - last }
+        lastBlank = found.gap > 0.33
+        last = at
+        frames += 1
+        if found.gap > worst {
+            worst = found.gap
+            worstAt = at
+            worstPicture = picture
+        }
+    }
+    guard frames > 0 else { fail("no frames in \(arguments[1])") }
+    if arguments.count > 6, let worstPicture, let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: arguments[6]) as CFURL, UTType.png.identifier as CFString, 1, nil) {
+        CGImageDestinationAddImage(destination, worstPicture, nil)
+        CGImageDestinationFinalize(destination)
+    }
+    print(String(format: "%d frames, tallest empty band %.2f at %.2f s, over a third for %.2f s", frames, worst, worstAt, blank))
+
+case "rows":
+    guard arguments.count >= 2 else { fail("usage: rows <pid> [whole]: the rows of the shown chat in view, or only those whole in view, from the top: top, bottom, label") }
+    guard let scene = chatScene(pid(arguments[1])) else { fail("no chat") }
+    let whole = arguments.count > 2
+    for row in scene.shown where !row.label.isEmpty && (!whole || (row.rect.minY >= scene.view.minY - 1 && row.rect.maxY <= scene.view.maxY + 1)) {
+        print("\(Int(row.rect.minY)) \(Int(row.rect.maxY)) \(row.label.prefix(70))")
+    }
+
 case "diff":
     guard arguments.count >= 3 else { fail("usage: diff <png> <png>: the share of pixels that differ between two pictures of the same size") }
     func rgba(_ path: String) -> (Int, Int, [UInt8])? {
@@ -879,5 +1099,5 @@ case "fit":
     print(problems.isEmpty ? "fits" : "overflow: " + problems.joined(separator: "; "))
 
 default:
-    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color|vivid|diff")
+    fail("usage: mac-snapshot-tool window|windows|front|display|screen|fit|hidpi|trusted|arrange|place|tree|press|click|clickat|clicks|center|frame|frames|pointer|scroll|wheel|menu|offsets|clickin|type|key|ping|sendwatch|axinsert|insert|caret|ocr|copyfile|copyimage|copygif|color|vivid|chat|rows|steady|ink|film|diff")
 }
