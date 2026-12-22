@@ -1288,7 +1288,7 @@ edit_copy() {
 }
 
 documents() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh onwindow=NO
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh onwindow=NO kind
   [ -n "$agent" ] || return 0
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
   look "$mode"
@@ -1297,6 +1297,14 @@ documents() {
     open_chat "$agent" chat 3
     pdf_text "$mode" "$tag" native || note "the PDF did not open with PDFKit's own selection"
     quit_app
+    defaults write "$prefs" crew.mac.zoom -float 1
+    for kind in native crew; do
+      start "$mode-$tag-$kind-zoom-1" "$w" "$h" -crewNativePDF "$([ "$kind" = native ] && echo YES || echo NO)" -crewMouseTrace YES || return 1
+      open_chat "$agent" chat 3
+      pdf_text "$mode" "$tag" "$kind-zoom-1" || note "the PDF did not open at zoom 1"
+      quit_app
+    done
+    defaults delete "$prefs" crew.mac.zoom > /dev/null 2>&1 || true
   fi
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$mode" = light ] && onwindow=YES
