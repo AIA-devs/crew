@@ -40,7 +40,7 @@ const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, acti
 export const CREW_MESSAGES = {
   checkpoint: [
     "[Crew · checkpoint]",
-    "The conversation has paused and this context is about to be dropped. Bring the task files and index.md up to date with anything that is not in them yet, then reply (silent).",
+    "The conversation has paused and this context is about to be dropped. Crew goes over the whole conversation afterwards and writes down what was said and found, so do not retell it. Put into your memory files only what is not in the conversation: what you know from your own work in this context and have not said, and the exact State of a task in the middle of work. Then reply (silent).",
     ARCHIVE_LINE,
   ].join("\n"),
   prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
@@ -69,8 +69,18 @@ export const CREW_MESSAGES = {
     [`${line} You are back in the context you had here until ${until}. Since then your work went on in another context on ${there}, a turn that stopped here included. Of that time you have only what follows. It replaces what you remember: read a memory or project file again before you rely on it. ${rulesChanged ? CREW_MESSAGES.rulesBelow : CREW_MESSAGES.rulesSame}`, record].filter(Boolean).join(" "),
   moved: (line: string, record: string) => [`${line} A move is always a new context: of the previous one you have only what follows.`, record].filter(Boolean).join(" "),
   ownProfile: (instance: string) => `This context runs on ${instance}, another Claude subscription with a profile of its own, because the usage limit of the usual one is reached. That profile does not load ~/.claude/CLAUDE.md: read it before anything else; it stays binding.`,
-  indexOver: (lines: number, chars: number, maxLines: number, maxChars: number) =>
-    `(index.md is ${lines} lines and ${chars} characters, over the budget of ${maxLines} lines and ${maxChars} characters, so the rest is cut here. Read the whole file and shorten it to the budget in this turn.)`,
+  memoryOver: (file: string, chars: number, budget: number, cut: boolean) =>
+    `(${file} is ${chars} characters, over its budget of ${budget}. ${cut ? "The rest is cut here: read the file for it. " : ""}Crew shortens it when it goes over a conversation; do not do it yourself.)`,
+  recentHead: "## recent.md, as it is now (what was being discussed, agreed and waited for)",
+  memoryLeftover: "## index.md (the old memory file; Crew could not move all of it into memory.md and recent.md)",
+  memoryPending: "(Crew is still going over the conversation of your previous context: what it held may be missing from these files. What it adds comes to you in front of a later message.)",
+  openTasksHead: "## Your open tasks (tasks/<slug>.md, with the first line of each State)",
+  memoryNewsHead: "[Crew · your memory was brought up to date]",
+  memoryNews: "Crew has gone over the conversation from before this context and written into your memory files what was missing there. This is not an event: take it in without reporting it. It replaces what you have above from those files; what was said or done in this context since is newer than it.",
+  memoryNewsMore: (count: number) => `(${count} more changes did not fit here: they are in the files)`,
+  memoryFailing: (stamp: string, name: string, tries: number, why: string) =>
+    `[Crew · memory · ${stamp}]\nCrew has tried ${tries} times to go over the last conversation of ${name} and write what matters into its memory files, and it failed each time: ${why}. Nothing is lost: the conversation stays marked as unread, Crew keeps trying, and the next pass covers it too. Find out why (the events memory-pass-failed hold the thread of each try) and repair it.`,
+  memoryNotJson: "That was not one JSON object of the form asked for. Answer again with the whole JSON object and nothing else.",
   moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
   idleSubs: "(Idle says nothing about whether the work is unfinished: such a sub-agent may have been done since its last turn. Before you say where it stands, look into its task file, log.md or crew sub show; close a finished one with crew sub done.)",
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
@@ -121,7 +131,7 @@ export const CREW_MESSAGES = {
     [
       `Your area: ${area}`,
       ...(brief ? [`${creator} left you a brief: it is the open task "start" in your memory (tasks/start.md). Read it first.`] : []),
-      `Write what matters from this thread into your memory now (index.md, a task file per open task): a later context starts from the memory, not from this thread.`,
+      `Write what matters from this thread into your memory now (crew remember for lasting rules and facts, a file in tasks/ per open task): a later context starts from the memory, not from this thread.`,
       `Then greet ${owner} in your chat: one short message in his language: who you are now, what you hold from this thread, and what comes next. Start no new work yet.`,
     ].join("\n"),
 } as const;

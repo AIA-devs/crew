@@ -1079,7 +1079,7 @@ describe("a fallback chain of Claude subscriptions", () => {
   const on = (threadId: string) => app.fake.thread(threadId)!.selection!.instanceId;
   const opening = (agentId: string) => userMessages(app, live(agentId))[0]!;
   const said = (text: string) => text.split(`\n\n${HANDOVER_HEAD}\n`)[0]!;
-  const remember = (agentId: string, line: string) => writeFileSync(join(app.agents.memoryDir(agentId), "index.md"), `# Index\n\n## Standing rules\n\n- ${line}\n`);
+  const remember = (agentId: string, line: string) => writeFileSync(join(app.agents.memoryDir(agentId), "memory.md"), `# Memory\n\n## Standing rules\n\n- ${line}\n`);
   const lastSelection = (threadId: string) => app.fake.selections.filter((s) => s.threadId === threadId).at(-1)?.modelSelection?.instanceId ?? null;
 
   function chainApp(used: { owner: number; micro: number; ownerReset?: string | null } | null = null, env: Record<string, string> = {}): { signIn: (expiresAt: number | null) => void; restart: () => Promise<void> } {
@@ -1296,7 +1296,7 @@ describe("a fallback chain of Claude subscriptions", () => {
       "[Crew · back in your context]",
       `Your previous thread ${second} is closed.`,
       "Andrei's Claude subscription has room again, so your work runs on claudeCrew (Claude · Crew) again. You are back in the context you had here until",
-      "## index.md, as it is now",
+      "## memory.md, as it is now",
       "- Красные коробки на третьей полке.",
       "you: Запомнил полку.",
       "Andrei: А красные на третью",

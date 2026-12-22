@@ -58,8 +58,8 @@ type UsageMeter = { id: "claude" | "elevenlabs"; name: string; leftPercent: numb
 type MemoryKey = "rules" | "tasks" | "now" | "other" | "decisions";
 type MemoryFix = { action: "forget" | "correct"; text: string | null; at: string };
 type MemoryItem = { id: string; text: string; task?: string; title?: string; state?: string; date?: string; pending?: MemoryFix };
-type MemoryLines = { key: MemoryKey; title: string; file: "index.md" | "decisions.md"; lines: string[] };
-type MemoryView = { agentId: string; sections: { key: MemoryKey; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] }[]; updatedAt: string | null };
+type MemoryLines = { key: MemoryKey; title: string; file: string; lines: string[] };
+type MemoryView = { agentId: string; sections: { key: MemoryKey; title: string; file: string; items: MemoryItem[] }[]; updatedAt: string | null };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "..", "..", "web", "dist");
@@ -458,11 +458,11 @@ function reset(): void {
 
 function seedMemory(): Map<string, { sections: MemoryLines[]; updatedAt: string | null }> {
   const sections = (rules: string[], tasks: string[], other: [string, string[]][], now: string[], decisions: string[]): MemoryLines[] => [
-    { key: "rules", title: "Standing rules", file: "index.md", lines: rules },
-    { key: "tasks", title: "Open tasks", file: "index.md", lines: tasks },
-    ...other.map(([title, lines]) => ({ key: "other" as const, title, file: "index.md" as const, lines })),
-    { key: "now", title: "Now", file: "index.md", lines: now },
-    { key: "decisions", title: "Recent decisions", file: "decisions.md", lines: decisions }
+    { key: "rules", title: "Standing rules", file: "memory.md", lines: rules },
+    { key: "tasks", title: "Open tasks", file: "tasks", lines: tasks },
+    ...other.map(([title, lines]) => ({ key: "other" as const, title, file: "memory.md", lines })),
+    { key: "now", title: "Recent", file: "recent.md", lines: now },
+    { key: "decisions", title: "Recently replaced", file: "decisions.md", lines: decisions }
   ];
   return new Map([
     [

@@ -1,0 +1,576 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { repoRoot } from "../server/config.ts";
+import { MemoryDoc } from "../server/memoryDoc.ts";
+import { moveMemory, planMove, undoMove } from "../server/memoryMove.ts";
+import { applyPass, correctionPrompt, isRule, LINE_MAX, parsePass, type PassInput, passPrompt, PROMPT_MAX, recall, refsOf, type Said, takePart, tombstone } from "../server/memoryPass.ts";
+import { conversation } from "../server/memorySaid.ts";
+import { setOwnerName } from "../server/protocol.ts";
+import { type AgentsArg, boot, makeApp, sentTo, tempDir, type TestApp, waitFor } from "./helpers.ts";
+
+const MIN = 60_000;
+const day = (at: string) => at.slice(0, 10);
+const stamp = (at: string) => at.slice(0, 16);
+
+const MEMORY = `# Memory
+
+## Standing rules
+- Answer in one sentence. («отвечай одним предложением», 2026-11-20)
+- No meetings before noon.
+
+## Facts
+- The shop has three testers.
+- The site runs on the old server.
+`;
+
+const RECENT = `# Recent
+
+- 2026-11-30 · shop · Waits for the letter from the bank.
+- 2026-11-30 · Promised to compare two printers.
+`;
+
+const TASK = "# shop\n\n## State\n- Being built by a sub-agent. (2026-11-30)\n\n## Decisions\n- 2026-11-29: Blue buttons. («кнопки пусть будут синие»)\n\n## Goal\n\n## Facts\n\n## Sub-agent\n";
+
+const said = (id: string, who: Said["who"], text: string, minute: number, topic: string | null = "shop"): Said => ({ id, who, text, topic, at: new Date(Date.parse("2026-12-01T10:00:00.000Z") + minute * MIN).toISOString() });
+
+function input(over: Partial<PassInput> = {}): PassInput {
+  return {
+    name: "Alpha",
+    files: { memory: MEMORY, recent: RECENT, archive: "# Decisions\n", tasks: [{ slug: "shop", file: "tasks/shop.md", text: TASK }] },
+    otherTasks: [],
+    said: [
+      said("#1", "owner", "Кнопки сделай зелёные, синие мне разонравились", 0),
+      said("#2", "agent", "Сделаю зелёные.", 1),
+      said("@1", "report", "[Sub-agent x · done]\nThe shop is built and deployed. Five testers are in.", 2),
+      said("#3", "owner", "И можешь отвечать подробно, не одним предложением", 3, null),
+    ],
+    forgotten: [],
+    decisions: false,
+    more: false,
+    stamp,
+    ...over,
+  };
+}
+
+const run = (from: PassInput, answer: object) => applyPass(from, refsOf(from.files), parsePass(JSON.stringify({ changes: [], recent: [], left: [], ...answer }))!, day, "2026-12-02");
+const KEEP = { recent: [{ text: "Waits for the letter from the bank.", task: "shop", from: ["n1"] }, { text: "Promised to compare two printers.", from: ["n2"] }] };
+
+describe("the memory pass: what it may write", () => {
+  beforeEach(() => setOwnerName("Andrei"));
+
+  test("a change names its message; the date and his words are added; the old line goes to the archive with its date", () => {
+    const out = run(input(), {
+      ...KEEP,
+      changes: [
+        { do: "replace", line: "t1.1", text: "Built and deployed.", from: ["@1"], why: "done" },
+        { do: "replace", line: "t1.2", text: "Green buttons.", from: ["#1"], words: "Кнопки сделай зелёные" },
+        { do: "replace", line: "m3", text: "The shop has five testers.", from: ["@1"] },
+        { do: "add", file: "tasks/shop.md", section: "Facts", text: "Deployed by a sub-agent.", from: ["@1"] },
+      ],
+    });
+    assert.deepEqual(out.refused, []);
+    const [task] = out.files.tasks;
+    assert.match(task!.text, /## State\n- Built and deployed\. \(2026-12-01\)\n/);
+    assert.match(task!.text, /- 2026-12-01: Green buttons\. \(«Кнопки сделай зелёные»\)\n/);
+    assert.doesNotMatch(task!.text, /Blue/);
+    assert.match(out.files.memory, /- The shop has five testers\. \(2026-12-01\)\n- The site runs on the old server\.\n/);
+    assert.match(out.files.archive, /- 2026-12-02 tasks\/shop\.md, Decisions: 2026-11-29: Blue buttons\. \(«кнопки пусть будут синие»\) → 2026-12-01: Green buttons\./);
+    assert.match(out.files.archive, /- 2026-12-02 memory\.md, Facts: The shop has three testers\. → The shop has five testers\./);
+    assert.equal(out.files.recent, RECENT, "a line carried on as it is keeps its own date");
+  });
+
+  test("a rule of his changes only on his own words, letter for letter; the agent's or a report's word is not enough", () => {
+    const rule = (over: object) => run(input(), { ...KEEP, changes: [{ do: "replace", line: "m1", text: "Answer at length.", ...over }] });
+    const good = rule({ from: ["#3"], words: "можешь отвечать подробно" });
+    assert.deepEqual(good.refused, []);
+    assert.match(good.files.memory, /- Answer at length\. \(«можешь отвечать подробно», 2026-12-01\)/);
+    for (const over of [{ from: ["#3"] }, { from: ["#3"], words: "отвечай как хочешь" }, { from: ["#2"], words: "Сделаю зелёные." }, { from: ["@1"], words: "Five testers are in" }, { from: ["#99"], words: "x" }, { from: [] }]) {
+      const out = rule(over);
+      assert.equal(out.refused.length, 1, JSON.stringify(over));
+      assert.equal(out.files.memory, MEMORY);
+      assert.ok(correctionPrompt(out));
+    }
+    const removed = run(input(), { ...KEEP, changes: [{ do: "remove", line: "m2", from: ["@1"], why: "never used" }, { do: "remove", line: "t1.2", from: ["#2"], why: "old" }] });
+    assert.equal(removed.refused.length, 2, "neither a line under Standing rules nor a decision that quotes him");
+    const added = run(input(), { ...KEEP, changes: [{ do: "add", file: "memory.md", section: "Standing rules", text: "Always use green.", from: ["#2"] }] });
+    assert.match(added.refused[0]!.why, /needs Andrei's own words/);
+  });
+
+  test("a removed rule keeps his words and the message in the archive; a bare yes counts only with the message it answers", () => {
+    const gone = run(input(), { ...KEEP, changes: [{ do: "remove", line: "m1", from: ["#3"], words: "можешь отвечать подробно", why: "he took it back" }] });
+    assert.match(gone.files.archive, /- 2026-12-02 memory\.md, Standing rules: Answer in one sentence\. .* → removed: he took it back \(«можешь отвечать подробно», 2026-12-01, #3\)\n/);
+    assert.deepEqual([gone.applied[0]!.from, gone.applied[0]!.words], [["#3"], "можешь отвечать подробно"]);
+    const base = input();
+    const asked = { ...base, said: [...base.said, said("#8", "agent", "Отвечать теперь подробно?", 8), said("#9", "owner", "Да", 9)] };
+    const yes = (from: string[]) => run(asked, { ...KEEP, changes: [{ do: "replace", line: "m1", text: "Answer at length.", from, words: "Да" }] });
+    assert.match(yes(["#9"]).refused[0]!.why, /«Да» alone does not say what Andrei meant/);
+    const good = yes(["#8", "#9"]);
+    assert.deepEqual(good.refused, []);
+    assert.match(good.files.memory, /- Answer at length\. \(«Да», 2026-12-01\)/);
+  });
+
+  test("on the first pass the old decisions.md may add a rule, but never changes or removes one", () => {
+    const first = input({ decisions: true });
+    const add = run(first, { ...KEEP, changes: [{ do: "add", file: "memory.md", section: "Standing rules", text: "No calls at night (2026-11-01).", from: ["decisions.md"] }] });
+    assert.deepEqual(add.refused, []);
+    assert.match(add.files.memory, /- No calls at night \(2026-11-01\)\.\n/);
+    const change = run(first, { ...KEEP, changes: [{ do: "replace", line: "m1", text: "Answer at length.", from: ["decisions.md"] }, { do: "remove", line: "m2", from: ["decisions.md"], why: "an older decision says so" }] });
+    assert.deepEqual(change.refused.map((item) => item.why), Array(2).fill("a rule of Andrei changes only on his own later words"));
+    assert.equal(change.files.memory, MEMORY);
+  });
+
+  test("a fact that only names a thing in quotes is not a rule of his", () => {
+    assert.equal(isRule({ file: "memory.md", section: "Facts", text: "The app is called «Blue Door»." }), false);
+    assert.equal(isRule({ file: "memory.md", section: "Facts", text: "The bot stays as it is («бота пока не трогай», 2026-11-20)" }), true);
+    assert.equal(isRule({ file: "tasks/x.md", section: "Decisions", text: "2026-12-01: The speech comes from the second vendor. («Да, давай»)" }), true);
+    assert.equal(isRule({ file: "memory.md", section: "Facts", text: "The bot answers at night too («да», 2026-11-20)" }), true);
+    assert.equal(isRule({ file: "tasks/x.md", section: "State", text: "He said «бота пока не трогай»." }), false);
+  });
+
+  test("no line of the old recent.md gets lost: one that is neither kept nor left stays, and the reader is asked again", () => {
+    const out = run(input(), { recent: [{ text: "New matter.", from: ["#1"] }], left: [{ line: "n1", why: "the letter came" }] });
+    assert.deepEqual(out.missing, ["n2"]);
+    assert.equal(out.files.recent, "# Recent\n\n- 2026-12-01 · New matter.\n- 2026-11-30 · Promised to compare two printers.\n");
+    assert.match(correctionPrompt(out)!, /neither in "recent" nor in "left": n2/);
+  });
+
+  test("invented files, closed tasks, long lines and unknown sources are refused; a line that is there already is not added twice", () => {
+    const out = applyPass({ ...input(), closed: ["old"], said: [...input().said, said("#4", "owner", "Старое закрыли", 4, "old")] }, refsOf(input().files), parsePass(JSON.stringify({
+      ...KEEP,
+      changes: [
+        { do: "add", file: "tasks/nowhere.md", section: "Facts", text: "x y z", from: ["#1"] },
+        { do: "add", file: "tasks/old.md", section: "Facts", text: "x y z", from: ["#4"] },
+        { do: "add", file: "RULES.md", section: "Facts", text: "x y z", from: ["#1"] },
+        { do: "add", file: "memory.md", section: "Facts", text: "x".repeat(LINE_MAX + 1), from: ["#1"] },
+        { do: "add", file: "memory.md", section: "Facts", text: "Something nobody said.", from: [] },
+        { do: "add", file: "memory.md", section: "Facts", text: "The site runs on the old server.", from: ["@1"] },
+      ],
+    }))!, day, "2026-12-02");
+    assert.deepEqual(out.refused.map((item) => item.why.split(":")[0]!.slice(0, 40)), ["tasks/nowhere.md is not one of the files", "the task is closed", "RULES.md is not one of the files shown, ", `a line has at most ${LINE_MAX} characters`, "it names no message as its source"]);
+    assert.equal(out.files.memory, MEMORY);
+  });
+
+  test("the files may have changed while it read: a changed line is left alone, a new one is kept", () => {
+    const before = input();
+    const refs = refsOf(before.files);
+    const now = { ...before, files: { ...before.files, memory: MEMORY.replace("three testers", "four testers"), recent: `${RECENT}- 2026-12-01 · Written meanwhile.\n` } };
+    const out = applyPass(now, refs, parsePass(JSON.stringify({ ...KEEP, changes: [{ do: "replace", line: "m3", text: "The shop has five testers.", from: ["@1"] }] }))!, day, "2026-12-02");
+    assert.equal(out.refused[0]!.why, "the line has changed meanwhile");
+    assert.match(out.files.memory, /four testers/);
+    assert.match(out.files.recent, /Written meanwhile\./);
+  });
+
+  test("what he told the agent to forget is not written again and not archived, unless he says it anew later", () => {
+    const forgotten = [{ text: "Answer in one sentence. («отвечай одним предложением», 2026-11-20)", at: "2026-12-01T10:02:30.000Z" }];
+    const again = { do: "add", file: "memory.md", section: "Standing rules", text: "Answer in one sentence.", from: ["#1"], words: "Кнопки сделай зелёные" };
+    const memory = MEMORY.replace(/- Answer in one[^\n]*\n/, "");
+    const from = input({ forgotten, files: { ...input().files, memory } });
+    assert.match(run(from, { ...KEEP, changes: [again] }).refused[0]!.why, /told the agent to forget this/);
+    const later = run(from, { ...KEEP, changes: [{ ...again, from: ["#3"], words: "отвечать подробно, не одним предложением" }] });
+    assert.deepEqual(later.refused, []);
+    const gone = run(input(), { ...KEEP, changes: [{ do: "remove", line: "m1", from: ["#3"], words: "можешь отвечать подробно", forget: true }] });
+    assert.equal(gone.forgotten.length, 1);
+    assert.equal(gone.files.archive, "# Decisions\n");
+    assert.match(passPrompt(from), /=== what Andrei told the agent to forget\nNever write any of this down again[^\n]*\n- \(2026-12-01T10:02\) Answer in one sentence\./);
+  });
+
+  test("a corrected line does not block the corrected wording, and an archive entry stands for the line it replaced", () => {
+    const fix = [{ text: "The shop has three testers.", now: "The shop has thirty testers.", at: "2026-12-01T10:00:00.000Z" }];
+    assert.ok(recall("The shop has three testers", fix, null));
+    assert.equal(recall("The shop has thirty testers", fix, null), null);
+    assert.deepEqual(tombstone("2026-12-02 memory.md, Facts: Three testers. → Five testers.", null), { text: "Three testers.", now: "Five testers." });
+    assert.deepEqual(tombstone("2026-12-02 memory.md, Facts: Three testers. → removed: gone", null), { text: "Three testers.", now: null });
+  });
+
+  test("a long conversation is cut into parts that fit one message, before a message of his where one is near", () => {
+    const long = Array.from({ length: 300 }, (_, i) => said(`#${i + 1}`, i % 3 === 0 ? "owner" : "agent", `${i} ${"слово ".repeat(150)}`, i));
+    let rest = long;
+    const seen: string[] = [];
+    let parts = 0;
+    while (rest.length > 0) {
+      const cut = takePart(input({ said: rest }));
+      assert.ok(passPrompt(cut.part).length <= PROMPT_MAX);
+      assert.equal(cut.part.more, cut.rest.length > 0);
+      if (cut.rest.length > 0) assert.equal(cut.rest[0]!.who, "owner");
+      seen.push(...cut.part.said.map((item) => item.id));
+      rest = cut.rest;
+      parts += 1;
+    }
+    assert.ok(parts > 1);
+    assert.deepEqual(seen, long.map((item) => item.id));
+    assert.equal(takePart(input()).rest.length, 0);
+  });
+});
+
+describe("the memory pass: the conversation it reads", () => {
+  test("texts, call lines, cards with their answers and reports, in time order and only from the range", () => {
+    const at = (minute: number) => new Date(Date.parse("2026-12-01T10:00:00.000Z") + minute * MIN).toISOString();
+    const message = (id: number, role: string, kind: string, body: object, minute: number, topic: string | null = null) => ({ id, agentId: "alpha", role, kind, body, createdAt: at(minute), topic }) as never;
+    const send = (source: string, text: string, minute: number, payload: object = {}) => ({ run_id: `r${minute}`, agent_id: "alpha", thread_id: "t", source, call_id: null, payload: { text, ...payload }, created_at: at(minute) }) as never;
+    const list = conversation(
+      [
+        message(1, "andrei", "text", { text: "Привет" }, 1, "shop"),
+        message(2, "agent", "question", { questionId: "q2", task: "Shop", question: "Green?", options: ["yes", "no"], status: "answered", answer: "no", answeredAt: at(6) }, 2, "shop"),
+        message(3, "andrei", "text", { text: "вслух", via: "call" }, 4),
+        message(4, "system", "call", { transcript: [{ who: "andrei", text: "вслух", at: at(4) }, { who: "agent", text: "слышу", at: at(5) }, { who: "andrei", text: "потом", at: at(50) }] }, 4),
+        message(5, "system", "notice", { text: "nothing" }, 5),
+      ],
+      [send("subagent-event", "[Sub-agent x · done]\nReady.", 3), send("keepalive", "[Crew · keepalive]", 3), send("answer", "[Andrei · answer q0]\nlate answer", 7, { questionId: "q0" }), send("answer", "[Andrei · answer q2]\nno", 6, { questionId: "q2" }), send("andrei-memory", "[Andrei · memory]\nforget «x»", 8)],
+      { after: at(0), upTo: at(10) },
+      () => "shop",
+    );
+    assert.deepEqual(list.map((item) => [item.id, item.who]), [["#1", "owner"], ["#2", "agent"], ["@1", "report"], ["#4.0", "owner"], ["#4.1", "agent"], ["#2.answer", "owner"], ["@2", "owner"], ["@3", "owner"]]);
+    assert.match(list[1]!.text, /Green\?\nOptions: yes \/ no/);
+  });
+});
+
+const INDEX = `# Index
+
+## Standing rules
+- Answer in one sentence.
+
+## Facts
+- The shop has three testers.
+  They are in Riga.
+
+## Open tasks
+- shop · The shop · being built
+
+## Now
+2026-11-30: waits for the letter.
+
+## Where the rest is
+
+tasks/<slug>.md: one open task each. closed/<slug>.md: closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole area.
+A line of his own.
+`;
+
+describe("the move from index.md to memory.md and recent.md", () => {
+  const folder = (index: string) => {
+    const dir = join(tempDir(), "alpha", "memory");
+    mkdirSync(join(dir, "tasks"), { recursive: true });
+    writeFileSync(join(dir, "index.md"), index);
+    writeFileSync(join(dir, "decisions.md"), "# Decisions\n- 2026-11-01 Keep.\n");
+    return dir;
+  };
+
+  test("every line arrives, the old files are backed up, and the move can be undone", () => {
+    const dir = folder(INDEX);
+    const now = new Date("2026-12-02T09:00:00.000Z");
+    assert.deepEqual(planMove(dir).missing, []);
+    assert.ok(existsSync(join(dir, "index.md")), "the plan changes nothing");
+    const { plan, backup } = moveMemory(dir, now);
+    assert.deepEqual([plan.toMemory, plan.toRecent, plan.missing], [3, 2, []]);
+    assert.equal(existsSync(join(dir, "index.md")), false);
+    assert.equal(readFileSync(join(dir, "memory.md"), "utf8"), "# Memory\n\n## Standing rules\n- Answer in one sentence.\n\n## Facts\n- The shop has three testers. They are in Riga.\n- A line of his own.\n");
+    assert.match(readFileSync(join(dir, "recent.md"), "utf8"), /- shop · The shop · being built\n- 2026-11-30: waits for the letter\.\n/);
+    assert.equal(readFileSync(join(backup!, "index.md"), "utf8"), INDEX);
+    const undone = undoMove(dir, now)!;
+    assert.equal(readFileSync(join(dir, "index.md"), "utf8"), INDEX);
+    assert.equal(existsSync(join(dir, "memory.md")), false);
+    assert.ok(existsSync(join(undone.kept, "memory.md")));
+    assert.equal(undoMove(dir, now), null, "nothing left to undo");
+  });
+
+  test("an index.md written again after the move is taken in once more, without doubling what is there", () => {
+    const dir = folder(INDEX);
+    moveMemory(dir, new Date("2026-12-02T09:00:00.000Z"));
+    const before = readFileSync(join(dir, "memory.md"), "utf8");
+    writeFileSync(join(dir, "index.md"), INDEX.replace("## Facts\n", "## Facts\n- A late fact.\n"));
+    const { plan } = moveMemory(dir, new Date("2026-12-02T09:05:00.000Z"));
+    assert.equal(plan.toMemory + plan.toRecent, 1);
+    assert.equal(readFileSync(join(dir, "memory.md"), "utf8"), before.replace("- A line of his own.\n", "- A line of his own.\n- A late fact.\n"));
+    assert.equal(readdirSync(join(dir, "..", "memory-backups")).length, 2);
+  });
+
+  test("the script says what would move, changes nothing while a line of any agent has no new place, moves all of them and takes the move back", () => {
+    const home = tempDir();
+    const file = (id: string, name: string) => join(home, "agents", id, "memory", name);
+    const script = (...flags: string[]) => {
+      const done = spawnSync(process.execPath, ["--no-warnings", join(repoRoot, "scripts/move-memory.ts"), ...flags, "--home", home], { encoding: "utf8", env: { ...process.env, CREW_CONFIG_DIR: home } });
+      return { code: done.status, out: `${done.stdout}${done.stderr}` };
+    };
+    for (const id of ["alpha", "beta"]) {
+      mkdirSync(join(home, "agents", id, "memory"), { recursive: true });
+      writeFileSync(file(id, "index.md"), id === "beta" ? `${INDEX}\n### A heading inside a section\n` : INDEX);
+    }
+    for (const flags of [["--dry-run"], []]) {
+      const stopped = script(...flags);
+      assert.equal(stopped.code, 1);
+      assert.match(stopped.out, /beta: .* 1 without a new place\n  MISSING ### A heading inside a section/);
+      assert.match(stopped.out, /Nothing was changed/);
+      assert.ok(existsSync(file("alpha", "index.md")) && !existsSync(file("alpha", "memory.md")), "the other agent is not moved either");
+    }
+    writeFileSync(file("beta", "index.md"), INDEX);
+    const dry = script("--dry-run");
+    assert.deepEqual([dry.code, existsSync(file("beta", "memory.md"))], [0, false]);
+    const moved = script();
+    assert.equal(moved.code, 0, moved.out);
+    assert.match(moved.out, /2 moved\./);
+    assert.ok(!existsSync(file("alpha", "index.md")) && existsSync(file("alpha", "memory.md")));
+    const undone = script("--undo");
+    assert.match(undone.out, /2 of 2 moved back/);
+    assert.equal(readFileSync(file("alpha", "index.md"), "utf8"), INDEX);
+  });
+
+  test("Crew moves an old folder by itself at its start", async () => {
+    const app = makeApp();
+    try {
+      const dir = app.agents.memoryDir("alpha");
+      writeFileSync(join(dir, "index.md"), INDEX);
+      app.agents.renderFolder(app.agents.config("alpha"));
+      assert.equal(existsSync(join(dir, "index.md")), false);
+      assert.match(readFileSync(join(dir, "memory.md"), "utf8"), /three testers/);
+      assert.equal(app.store.events("memory-moved").length, 1);
+    } finally {
+      await app.cleanup();
+    }
+  });
+});
+
+describe("the memory pass: when Crew runs it", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+
+  const memoryThreads = () => [...app.fake.threads.values()].filter((thread) => thread.title.startsWith("Memory · "));
+  const read = (file: string) => readFileSync(join(app.agents.memoryDir("alpha"), file), "utf8");
+  const answer = (value: object) => JSON.stringify({ changes: [], recent: [], left: [], ...value });
+
+  async function talk(env: Record<string, string> = {}, agents?: AgentsArg): Promise<{ thread: string; id: number }> {
+    app = makeApp({ env, agents });
+    const { alpha } = await boot(app);
+    app.clock.advance(MIN);
+    await app.actions.andreiText("alpha", "Запомни: кнопки всегда зелёные");
+    app.fake.reply(alpha, "[[topic: shop]]\nЗапомнила.");
+    await app.supervisor.poll();
+    app.clock.advance(MIN);
+    const id = app.store.recentMessages("alpha", 20).find((message) => message.body.text === "Запомни: кнопки всегда зелёные")!.id;
+    return { thread: alpha, id };
+  }
+
+  const rule = (id: number) => answer({ changes: [{ do: "add", file: "memory.md", section: "Standing rules", text: "Buttons are always green.", from: [`#${id}`], words: "кнопки всегда зелёные" }], recent: [{ text: "He set the colour of the buttons.", task: "shop", from: [`#${id}`] }] });
+
+  test("a dropped context is gone over at once, in a thread of its own; the next context starts from the result", async () => {
+    const { id } = await talk();
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    const [thread] = memoryThreads();
+    assert.ok(thread);
+    const start = app.fake.calls.filter((call) => call.kind === "start").at(-1) as { input: { model: string; effort: string; message: string } };
+    assert.deepEqual([start.input.model, start.input.effort], ["claude-opus-5-6", "high"]);
+    assert.match(start.input.message, new RegExp(`\\[#${id}\\] Tue 2026-12-01 \\d\\d:01 · ANDREI · topic shop\\nЗапомни: кнопки всегда зелёные`));
+    app.fake.reply(thread.threadId, rule(id));
+    await app.keeper.tick();
+    assert.match(read("memory.md"), /## Standing rules\n- Buttons are always green\. \(«кнопки всегда зелёные», 2026-12-01\)\n/);
+    assert.match(read("recent.md"), /- 2026-12-01 · shop · He set the colour of the buttons\.\n/);
+    assert.ok(app.fake.threads.get(thread.threadId)!.archivedAt);
+    await app.actions.andreiText("alpha", "Дальше");
+    const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
+    assert.match(first, /Buttons are always green/);
+    assert.doesNotMatch(first, /still going over|brought up to date/);
+    await app.keeper.tick();
+    assert.equal(memoryThreads().length, 1, "nothing new to read");
+  });
+
+  test("he does not wait for it: the new context starts with a note, and the result comes in front of a later message, once", async () => {
+    const { id } = await talk();
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    await app.actions.andreiText("alpha", "Что дальше?");
+    const alpha = app.store.agent("alpha")!.current_thread_id!;
+    assert.match(app.fake.userMessages(alpha)[0]!, /Crew is still going over the conversation of your previous context/);
+    assert.doesNotMatch(app.fake.userMessages(memoryThreads()[0]!.threadId)[0]!, /Что дальше/);
+    app.fake.reply(alpha, "[[topic: shop]]\nСмотрю.");
+    await app.supervisor.poll();
+    app.fake.reply(memoryThreads()[0]!.threadId, rule(id));
+    await app.keeper.tick();
+    await app.actions.andreiText("alpha", "Ну что?");
+    const next = sentTo(app, alpha).at(-1)!;
+    assert.match(next, /^\[Crew · your memory was brought up to date\]\n[\s\S]*## recent\.md as it is now\n- 2026-12-01 · shop · He set the colour of the buttons\.\n\n## What changed in memory\.md\n- Standing rules, new: Buttons are always green\.[\s\S]*\n\nNow handle this message in this same turn:\n\n\[Andrei · text\]\nНу что\?$/);
+    app.fake.reply(alpha, "[[topic: shop]]\nГотово.");
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "Ок");
+    assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nОк");
+  });
+
+  test("with an agent that maintains Crew the failure goes to it, with the reason, and not into the other agent's chat", async () => {
+    await talk({}, (defaults) => [defaults[0]!, { ...defaults[1]!, maintainsCrew: true }]);
+    const beta = app.store.agent("beta")!.current_thread_id!;
+    app.agents.dropContext("alpha", "size cap");
+    for (let i = 0; i < 3; i += 1) {
+      await app.keeper.tick();
+      app.fake.reply(memoryThreads().find((thread) => !thread.archivedAt)!.threadId, null, "failed");
+      await app.keeper.tick();
+      await app.keeper.tick();
+      app.clock.advance(2 * 60 * MIN);
+    }
+    await waitFor(() => /^\[Crew · memory\]\nCrew has tried 3 times to go over the last conversation of Alpha/.test(sentTo(app, beta).at(-1) ?? ""));
+    assert.doesNotMatch(app.store.recentMessages("alpha", 5).at(-1)!.body.text ?? "", /memory/);
+  });
+
+  test("a pass that fails keeps the conversation unread, tries again later and takes the next one along; after three failures there is a notice", async () => {
+    const { id } = await talk();
+    app.agents.dropContext("alpha", "size cap");
+    for (let i = 0; i < 3; i += 1) {
+      await app.keeper.tick();
+      const open = memoryThreads().filter((thread) => !thread.archivedAt);
+      assert.equal(open.length, 1);
+      app.fake.reply(open[0]!.threadId, null, "failed");
+      await app.keeper.tick();
+      await app.keeper.tick();
+      assert.equal(memoryThreads().filter((thread) => !thread.archivedAt).length, 0, "it waits before the next try");
+      app.clock.advance(2 * 60 * MIN);
+    }
+    assert.match(app.store.recentMessages("alpha", 5).at(-1)!.body.text, /^Crew couldn’t update Alpha’s memory\./);
+    const [row] = app.store.openMemoryPasses("alpha");
+    assert.deepEqual([row!.state, row!.tries], ["queued", 3]);
+    await app.actions.andreiText("alpha", "Ещё одно");
+    const alpha = app.store.agent("alpha")!.current_thread_id!;
+    app.fake.reply(alpha, "[[topic: shop]]\nДа.");
+    await app.supervisor.poll();
+    app.clock.advance(MIN);
+    app.agents.dropContext("alpha", "size cap");
+    assert.equal(app.store.openMemoryPasses("alpha").length, 1);
+    await app.keeper.tick();
+    const thread = memoryThreads().find((item) => !item.archivedAt)!;
+    const text = app.fake.userMessages(thread.threadId)[0]!;
+    assert.match(text, /кнопки всегда зелёные[\s\S]*Ещё одно/);
+    app.fake.reply(thread.threadId, rule(id));
+    await app.keeper.tick();
+    assert.match(read("memory.md"), /Buttons are always green/);
+  });
+
+  test("a usage limit only delays it: it goes on when a subscription has room, and that is no failure", async () => {
+    const { id } = await talk();
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    const reset = new Date(app.clock.ms + 60 * MIN).toISOString();
+    app.fake.hitLimit(memoryThreads()[0]!.threadId, reset);
+    await app.keeper.tick();
+    await app.keeper.tick();
+    assert.equal(memoryThreads().length, 1);
+    assert.equal(app.store.openMemoryPasses("alpha")[0]!.tries, 0);
+    app.clock.advance(62 * MIN);
+    await app.keeper.tick();
+    const thread = memoryThreads().find((item) => !item.archivedAt)!;
+    app.fake.reply(thread.threadId, rule(id));
+    await app.keeper.tick();
+    assert.match(read("memory.md"), /Buttons are always green/);
+  });
+
+  test("what Crew refused goes back once; the second answer counts, and without one the first does", async () => {
+    const { id } = await talk();
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    const { threadId } = memoryThreads()[0]!;
+    const bad = JSON.parse(rule(id));
+    bad.changes.push({ do: "add", file: "memory.md", section: "Standing rules", text: "Never ask him.", from: [`#${id}`], words: "никогда не спрашивай" });
+    app.fake.reply(threadId, JSON.stringify(bad));
+    await app.keeper.tick();
+    assert.match(sentTo(app, threadId).at(-1)!, /Crew did not take these:\n- add memory\.md «Standing rules»: Never ask him\.\n {2}«никогда не спрашивай» is not in #\d+, letter for letter/);
+    assert.doesNotMatch(read("memory.md"), /green/);
+    app.fake.reply(threadId, "I will leave it.");
+    await app.keeper.tick();
+    assert.match(read("memory.md"), /Buttons are always green/);
+    assert.doesNotMatch(read("memory.md"), /Never ask him/);
+  });
+
+  test("a line he forgets in What I remember leaves the archive at once and does not come back from a pass", async () => {
+    const { id } = await talk();
+    writeFileSync(join(app.agents.memoryDir("alpha"), "memory.md"), "# Memory\n\n## Standing rules\n- Buttons are always green. («кнопки всегда зелёные», 2026-12-01)\n\n## Facts\n");
+    writeFileSync(join(app.agents.memoryDir("alpha"), "decisions.md"), "# Decisions\n- 2026-11-30 memory.md, Standing rules: Buttons are always green, he said. → Buttons are always green.\n- 2026-11-30 memory.md, Facts: Another line about printers. → removed: sold\n");
+    app.clock.advance(MIN);
+    const line = [...app.memory.parsed("alpha").lines.values()].find((item) => item.section === "Standing rules")!;
+    await app.actions.memoryFix("alpha", "forget", line, null);
+    assert.equal(read("decisions.md"), "# Decisions\n- 2026-11-30 memory.md, Facts: Another line about printers. → removed: sold\n");
+    assert.match(sentTo(app, app.store.agent("alpha")!.current_thread_id!).at(-1)!, /^\[Andrei · memory\]\n[\s\S]*crew forget/);
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    app.fake.reply(thread, "[[topic: general]]\n(silent)");
+    await app.supervisor.poll();
+    app.commands.forget("alpha", "Buttons are always green.", null);
+    assert.doesNotMatch(read("memory.md"), /green/);
+    app.clock.advance(MIN);
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    const pass = memoryThreads()[0]!.threadId;
+    app.fake.reply(pass, rule(id));
+    await app.keeper.tick();
+    app.fake.reply(pass, rule(id));
+    await app.keeper.tick();
+    assert.doesNotMatch(read("memory.md"), /green/, "said before he wanted it forgotten");
+    assert.doesNotMatch(read("decisions.md"), /green/);
+  });
+
+  test("switched off, nothing is queued and nothing starts", async () => {
+    await talk({ CREW_MEMORY_PASS: "0" });
+    app.agents.dropContext("alpha", "size cap");
+    await app.keeper.tick();
+    assert.equal(memoryThreads().length, 0);
+    assert.deepEqual(app.store.openMemoryPasses("alpha"), []);
+  });
+});
+
+describe("crew remember, note, forget and task", () => {
+  let app: TestApp;
+  afterEach(async () => {
+    await app?.cleanup();
+  });
+  const read = (file: string) => readFileSync(join(app.agents.memoryDir("alpha"), file), "utf8");
+
+  test("a rule needs his words; a newer one takes the place of the old, which goes to the archive; similar lines are shown", () => {
+    app = makeApp();
+    const { commands } = app;
+    assert.throws(() => commands.remember("alpha", { rule: true, text: "Green buttons.", words: null, replace: null }), /needs his own words/);
+    commands.remember("alpha", { rule: true, text: "All buttons are blue in every app.", words: "кнопки синие", replace: null });
+    assert.match(read("memory.md"), /## Standing rules\n- All buttons are blue in every app\. \(«кнопки синие», 2026-12-01\)\n\n## Facts/);
+    assert.match(commands.remember("alpha", { rule: true, text: "All buttons are blue in every app.", words: "кнопки синие", replace: null }), /has it already/);
+    commands.note("alpha", { slug: "shop", kind: "decision", text: "All buttons are blue in the app of the shop.", words: null, replace: null });
+    assert.throws(() => commands.remember("alpha", { rule: true, text: "x", words: null, replace: "All buttons are blue" }), /needs his own words/);
+    const out = commands.remember("alpha", { rule: true, text: "All buttons are green in every app.", words: "зелёные", replace: "All buttons are blue in every app." });
+    assert.match(out, /Lines with similar wording[^\n]*\n- tasks\/shop\.md, Decisions: 2026-12-01: All buttons are blue/);
+    assert.doesNotMatch(read("memory.md"), /blue/);
+    assert.match(read("decisions.md"), /memory\.md, Standing rules: All buttons are blue in every app\.[^\n]* → All buttons are green/);
+  });
+
+  test("a note lands in its section: the State replaced, the newest decision first; a rule of his is forgotten only with his words", () => {
+    app = makeApp();
+    const { commands } = app;
+    commands.note("alpha", { slug: "shop", kind: "state", text: "Started.", words: null, replace: null });
+    commands.note("alpha", { slug: "shop", kind: "decision", text: "First.", words: null, replace: null });
+    app.clock.advance(24 * 60 * MIN);
+    commands.note("alpha", { slug: "shop", kind: "decision", text: "Second matter.", words: "второе надо так", replace: null });
+    commands.note("alpha", { slug: "shop", kind: "state", text: "Built.", words: null, replace: null });
+    assert.match(read("tasks/shop.md"), /^# shop\n\n## State\n- Built\. \(2026-12-02\)\n\n## Decisions\n- 2026-12-02: Second matter\. \(«второе надо так»\)\n- 2026-12-01: First\.\n/);
+    assert.throws(() => commands.forget("alpha", "Second matter", null), /give the words/);
+    commands.forget("alpha", "Second matter", "забудь про второе");
+    assert.doesNotMatch(read("tasks/shop.md"), /Second/);
+    assert.equal(app.store.forgotten("alpha").length, 1);
+    assert.throws(() => commands.note("alpha", { slug: "../x", kind: "fact", text: "x", words: null, replace: null }), /not a task slug/);
+  });
+
+  test("closing never overwrites an older closed file, and trimming moves the oldest lines out", () => {
+    app = makeApp();
+    const { commands } = app;
+    const dir = app.agents.memoryDir("alpha");
+    commands.note("alpha", { slug: "shop", kind: "state", text: "Done.", words: null, replace: null });
+    writeFileSync(join(dir, "closed", "shop.md"), "# the first shop\n");
+    commands.close("alpha", "shop", "The second shop is open.");
+    assert.equal(read("closed/shop.md"), "# the first shop\n");
+    assert.match(read("closed/shop-1.md"), /Done\./);
+    assert.match(read("log.md"), /- 2026-12-01 · shop-1 · The second shop is open\.\n$/);
+    assert.throws(() => commands.note("alpha", { slug: "shop", kind: "fact", text: "x", words: null, replace: null }), /is closed/);
+    const facts = Array.from({ length: 60 }, (_, i) => `- Fact ${60 - i} ${"x".repeat(290)} (2026-11-${String(30 - Math.floor(i / 2)).padStart(2, "0")})`).join("\n");
+    writeFileSync(join(dir, "tasks", "big.md"), `# big\n\n## State\n- Runs.\n\n## Facts\n${facts}\n`);
+    assert.match(commands.trim("alpha", "big"), /moved \d+ older lines of tasks\/big\.md to closed\/big-1\.md/);
+    assert.ok(read("tasks/big.md").length <= 12_100);
+    assert.match(read("tasks/big.md"), /Fact 60 [\s\S]*Older lines are in closed\/big-1\.md/);
+    assert.match(read("closed/big-1.md"), /Fact 1 /);
+    const lines = (text: string) => new MemoryDoc(text).items().filter((item) => item.text.startsWith("Fact ")).length;
+    assert.equal(lines(read("tasks/big.md")) + lines(read("closed/big-1.md")), 60);
+  });
+});

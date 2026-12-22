@@ -13,7 +13,11 @@ import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, 
 import { limitHit } from "./limits.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
-import { INDEX_HEAD, rulesChange, type RulesChange, rulesInBootstrap, withRules } from "./rules.ts";
+import type { MemoryKeeper, MemoryNews } from "./memoryKeeper.ts";
+import { ARCHIVE_TEMPLATE, openTaskLines, readMemory } from "./memoryFiles.ts";
+import { INDEX_FILE, MEMORY_TEMPLATE, moveMemory, needsMove, RECENT_TEMPLATE } from "./memoryMove.ts";
+import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } from "./memoryPass.ts";
+import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
@@ -47,34 +51,17 @@ export const AREA_CHARS = 240;
 export const TAIL_CHARS = 2000;
 export const TAIL_TOTAL_CHARS = 30_000;
 export const TAIL_SCAN = 600;
-export const INDEX_MAX_LINES = 60;
-export const INDEX_MAX_CHARS = 5000;
+export const MEMORY_CUT = 40_000;
 export const LIST_MAX_LINES = 10;
 export const REFRESH_NOTICE = TEXT.refreshed;
 export const ALIAS_MAX = 32;
 export const PERSONA_MAX = 1500;
 export const AGENDA_MAX = 160;
 
-export const INDEX_TEMPLATE = [
-  "# Index",
-  "",
-  "## Standing rules",
-  "",
-  "## Facts",
-  "",
-  "## Open tasks",
-  "",
-  "## Now",
-  "",
-  "## Where the rest is",
-  "",
-  "tasks/<slug>.md: one open task each. closed/<slug>.md: closed tasks. log.md: one line per closed task. decisions.md: decisions about the whole area.",
-  "",
-].join("\n");
-
 export const MEMORY_FILES: Record<string, string> = {
-  "index.md": INDEX_TEMPLATE,
-  "decisions.md": "# Decisions\n",
+  [MEMORY_FILE]: MEMORY_TEMPLATE,
+  [RECENT_FILE]: RECENT_TEMPLATE,
+  [ARCHIVE_FILE]: ARCHIVE_TEMPLATE,
   "log.md": "# Log\n",
 };
 
@@ -116,6 +103,7 @@ type ItemOutcome = "delivered" | "retry";
 export type AgentMove = { from: string; to: string; now: boolean; back: boolean; reason: string };
 type Left = { threadId: string; at: string };
 type BootExtra = { stopped?: Stopped | null; leaving?: boolean; again?: Left | null; rules?: RulesChange | null };
+type Notes = { rules: RulesUpdate | null; news: MemoryNews | null };
 type RulesUpdate = { from: string | null; to: string; text: string; change: RulesChange | null };
 type Reached = { runId: string; text: string };
 type Carried = { source: string; payload: Record<string, unknown> };
@@ -141,17 +129,12 @@ export function deliverable(items: OutboxRow[]): OutboxRow[] {
   return items.filter((item, index) => index < held || (heldIds(item).length === 0 && !ANDREI_INPUT.has(item.source)));
 }
 
-export function budgetIndex(text: string): string {
-  const lines = text.split("\n");
-  if (lines.length <= INDEX_MAX_LINES && text.length <= INDEX_MAX_CHARS) return text;
-  const kept: string[] = [];
-  let chars = 0;
-  for (const line of lines.slice(0, INDEX_MAX_LINES)) {
-    if (chars + line.length + 1 > INDEX_MAX_CHARS) break;
-    kept.push(line);
-    chars += line.length + 1;
-  }
-  return [...kept, CREW_MESSAGES.indexOver(lines.length, text.length, INDEX_MAX_LINES, INDEX_MAX_CHARS)].join("\n");
+export function memoryText(file: string, text: string, budget: number): string {
+  const clean = text.trim();
+  if (!clean) return `(${file} is empty)`;
+  if (clean.length <= budget) return clean;
+  const shown = clean.length <= MEMORY_CUT ? clean : clean.slice(0, clean.lastIndexOf("\n", MEMORY_CUT) > 0 ? clean.lastIndexOf("\n", MEMORY_CUT) : MEMORY_CUT);
+  return `${shown}\n${CREW_MESSAGES.memoryOver(file, clean.length, budget, shown.length < clean.length)}`;
 }
 
 export type Profile = { alias: string | null; persona: string | null };
@@ -285,6 +268,7 @@ export type AgentsDeps = {
   random?: () => number;
   limits?: { held(threadId: string): boolean; paused(threadId: string): boolean };
   fallback?: Fallback;
+  keeper?(): MemoryKeeper | null;
 };
 
 const DROPPED_FOR_RULES = /^rules changed(?:, cache already expired)?$/;
@@ -526,14 +510,27 @@ export class Agents {
     return { from, to, text, change: rulesChange(this.oldRules(agentId, threadId, from), text) };
   }
 
-  private rulesFor(agentId: string, threadId: string, unit: Unit): RulesUpdate | null {
+  private notesFor(agentId: string, threadId: string, unit: Unit): Notes {
+    const notes: Notes = { rules: null, news: null };
+    if (this.deps.callActive(agentId) || (unit.callId !== null && !isCallEnded(unit.text))) return notes;
     try {
-      if (this.deps.callActive(agentId) || (unit.callId !== null && !isCallEnded(unit.text))) return null;
-      return this.rulesUpdate(agentId, threadId);
+      notes.rules = this.rulesUpdate(agentId, threadId);
     } catch (error) {
       this.deps.store.addEvent("rules-change-failed", agentId, { threadId, error: errorText(error) });
-      return null;
     }
+    try {
+      notes.news = this.deps.keeper?.()?.news(agentId) ?? null;
+    } catch (error) {
+      this.deps.store.addEvent("memory-news-failed", agentId, { threadId, error: errorText(error) });
+    }
+    return notes;
+  }
+
+  private notesReached(agentId: string, threadId: string, notes: Notes): void {
+    if (notes.rules) this.rulesReached(agentId, threadId, notes.rules);
+    if (!notes.news) return;
+    this.deps.store.setMemoryTold(notes.news.ids, true);
+    this.deps.store.addEvent("memory-told", agentId, { threadId, passes: notes.news.ids, chars: notes.news.text.length });
   }
 
   private rulesReached(agentId: string, threadId: string, update: RulesUpdate): void {
@@ -545,7 +542,8 @@ export class Agents {
     store.addEvent("rules-changed", agentId, { threadId, from: update.from, to: update.to, chars: update.change?.text.length ?? 0, full: update.change?.full ?? false });
   }
 
-  rulesLost(threadId: string, payload: Record<string, unknown>): void {
+  notesLost(threadId: string, payload: Record<string, unknown>): void {
+    if (Array.isArray(payload.memory)) this.deps.store.setMemoryTold(payload.memory.map(Number), false);
     const sent = payload.rules as { from?: string | null; to?: string } | undefined;
     if (sent?.to && this.deps.store.agentThreadRules(threadId) === sent.to) this.deps.store.setAgentThreadRules(threadId, sent.from ?? null);
   }
@@ -579,11 +577,28 @@ export class Agents {
     return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n")).trim();
   }
 
+  moveOldMemory(agentId: string): void {
+    const dir = this.memoryDir(agentId);
+    if (!needsMove(dir)) return;
+    const { store, clock } = this.deps;
+    try {
+      const { plan, backup } = moveMemory(dir, clock());
+      store.addEvent(plan.missing.length > 0 ? "memory-move-refused" : "memory-moved", agentId, { lines: plan.lines, toMemory: plan.toMemory, toRecent: plan.toRecent, missing: plan.missing, backup });
+    } catch (error) {
+      store.addEvent("memory-move-refused", agentId, { error: errorText(error) });
+    }
+  }
+
+  isRefreshing(agentId: string): boolean {
+    return this.refreshing.has(agentId);
+  }
+
   renderFolder(agent: AgentConfig): void {
     const memory = this.memoryDir(agent.id);
     mkdirSync(join(memory, "tasks"), { recursive: true });
     mkdirSync(join(memory, "closed"), { recursive: true });
     this.writeRules(agent);
+    this.moveOldMemory(agent.id);
     for (const [file, content] of Object.entries(MEMORY_FILES)) {
       const path = join(memory, file);
       if (!existsSync(path)) writeFileSync(path, content);
@@ -920,8 +935,10 @@ export class Agents {
   private async deliverUnit(agentId: string, threadId: string, unit: Unit): Promise<ItemOutcome> {
     const store = this.deps.store;
     let reached: Reached | null;
-    const rules = this.rulesFor(agentId, threadId, unit);
-    const text = rules?.change ? withRules(rules.change, unit.text) : unit.text;
+    const notes = this.notesFor(agentId, threadId, unit);
+    const { rules } = notes;
+    const blocks = [rules?.change?.text, notes.news?.text].filter((block): block is string => Boolean(block));
+    const text = blocks.length > 0 ? [...blocks, CREW_MESSAGES.handle, unit.text].join("\n\n") : unit.text;
     try {
       reached = this.alreadyReached(threadId, unit);
     } catch (error) {
@@ -930,7 +947,7 @@ export class Agents {
     }
     if (reached) {
       const { runId } = reached;
-      if (rules && reached.text === text.trim()) this.rulesReached(agentId, threadId, rules);
+      if (reached.text === text.trim()) this.notesReached(agentId, threadId, notes);
       store.tx(() => {
         store.addSend({ run_id: runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: unit.payload });
         for (const item of unit.items) store.dequeue(item.id);
@@ -945,9 +962,9 @@ export class Agents {
     const chat = this.steersChat(unit);
     const target = this.steerInto(agentId, threadId, unit);
     const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text) } : unit) : null;
-    const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, rules?.change ? { ...unit.payload, rules: { from: rules.from, to: rules.to } } : unit.payload));
+    const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, { ...unit.payload, ...(rules?.change ? { rules: { from: rules.from, to: rules.to } } : {}), ...(notes.news ? { memory: notes.news.ids } : {}) }));
     if (result.ok) {
-      if (rules && steered === null) this.rulesReached(agentId, threadId, rules);
+      if (steered === null) this.notesReached(agentId, threadId, notes);
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
       });
@@ -1281,12 +1298,10 @@ export class Agents {
     const queuedIds = new Set(queued.map((item) => item.id));
     const queuedMessages = new Set(queued.map((item) => Number(item.payload.messageId)).filter((id) => Number.isFinite(id) && id > 0));
     const pendingAnswers = new Set(queued.filter((item) => item.source === "answer").map((item) => String(item.payload.questionId)));
-    let index = "";
-    try {
-      index = budgetIndex(readFileSync(join(this.memoryDir(agentId), "index.md"), "utf8").trim());
-    } catch {
-      index = "(index.md is missing)";
-    }
+    const memory = this.memoryDir(agentId);
+    this.moveOldMemory(agentId);
+    const leftover = readMemory(memory, INDEX_FILE).trim();
+    const open = openTaskLines(memory);
     const subs = this.deps.subLines?.(agentId) ?? [];
     const questions = store.openQuestions(agentId).map((q) => `${q.body.questionId} · ${cut(String(q.body.task ?? ""), 80)} · ${cut(String(q.body.question ?? ""), 300)}`);
     const since = this.sinceAndrei(agentId, queuedIds);
@@ -1305,7 +1320,7 @@ export class Agents {
       .filter((line): line is string => line !== null)
       .filter((_line, index, all) => index >= all.length - this.deps.cfg.tailMessages);
     const chat = fitTail(lines, TAIL_TOTAL_CHARS);
-    const tasks = taskSection(this.memoryDir(agentId), this.tasksOf(agentId, unit, queuedMessages));
+    const tasks = taskSection(memory, this.tasksOf(agentId, unit, queuedMessages));
     const lost = previous === null ? [] : this.lostWork(previous);
     const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];
     const archive: string[] = [];
@@ -1326,9 +1341,15 @@ export class Agents {
       ...(header ?? [again ? `[Crew · back in your context · ${this.stamp()}]` : `[Crew · new context · ${this.stamp()}]`, ...archive, ...profile]),
       ...(again ? (extra.rules ? ["", extra.rules.text] : []) : [this.renderRules(agent).trim()]),
       "",
-      INDEX_HEAD,
-      index,
+      MEMORY_HEAD,
+      memoryText(MEMORY_FILE, readMemory(memory, MEMORY_FILE), MEMORY_BUDGET),
+      ...(leftover ? [CREW_MESSAGES.memoryLeftover, leftover] : []),
+      CREW_MESSAGES.recentHead,
+      memoryText(RECENT_FILE, readMemory(memory, RECENT_FILE), RECENT_BUDGET),
+      ...(this.deps.keeper?.()?.pending(agentId) ? [CREW_MESSAGES.memoryPending] : []),
       ...migration,
+      CREW_MESSAGES.openTasksHead,
+      open.length > 0 ? open.join("\n") : "(none)",
       CREW_MESSAGES.tasksHead,
       ...(tasks.length > 0 ? [CREW_MESSAGES.tasksWhy, ...tasks] : [CREW_MESSAGES.tasksNone]),
       "## Your repository now",
@@ -1415,6 +1436,7 @@ export class Agents {
     const reason = !old ? "first input" : move ? move.reason : (this.gone.get(agentId) ?? before.reset_reason ?? "stale");
     try {
       const now = this.deps.clock();
+      if (old) this.deps.keeper?.()?.dropped(agentId, old, this.droppedUpTo(agentId, unit));
       const { title, retry } = this.startTitle(agent, now);
       const model = before.model || DEFAULT_MODEL;
       let started = this.returnReached(agentId) ?? (retry ? this.adoptable(agent, title, retry.at) : null);
@@ -1446,6 +1468,7 @@ export class Agents {
         if (fresh.runId) store.addSend({ run_id: fresh.runId, agent_id: agentId, thread_id: fresh.threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, bootstrap: true, reason, ...(stopped ? { stopped: stopped.text } : {}) } });
         for (const item of unit.items) store.dequeue(item.id);
       });
+      this.deps.keeper?.()?.toldBefore(agentId, now.toISOString());
       this.pendingStart.delete(agentId);
       this.returnTried.delete(agentId);
       store.dropOutbox(agentId, "profile");
@@ -1508,8 +1531,17 @@ export class Agents {
     }
   }
 
+  private droppedUpTo(agentId: string, unit: Unit | null = null): string {
+    const { store, clock } = this.deps;
+    const waiting = [...store.outbox(agentId), ...(unit?.items ?? [])];
+    const times = waiting.flatMap((item) => [item.created_at, store.message(Number(item.payload.messageId) || 0)?.createdAt ?? item.created_at]);
+    if (times.length === 0) return clock().toISOString();
+    return new Date(Math.min(...times.map((time) => Date.parse(time))) - 1).toISOString();
+  }
+
   dropContext(agentId: string, reason: string): void {
     const row = this.row(agentId);
+    if (row.current_thread_id) this.deps.keeper?.()?.dropped(agentId, row.current_thread_id, this.droppedUpTo(agentId));
     this.deps.store.updateAgent(agentId, { stale: 1, prepare_run_id: null, reset_requested_at: null, reset_reason: reason });
     this.deps.store.addEvent("context-dropped", agentId, { reason, threadId: row.current_thread_id });
     this.holdRun.delete(agentId);

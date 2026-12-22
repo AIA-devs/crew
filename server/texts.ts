@@ -2,6 +2,7 @@ export const TEXT = {
   refreshed: "Context refreshed from memory",
   refreshFailed: "Couldn’t refresh the agent’s context. Crew will try again.",
   refreshFailedBanner: (name: string) => `${name}: can’t refresh the context, Crew keeps trying.`,
+  memoryPassFailing: (name: string) => `Crew couldn’t update ${name}’s memory. Nothing is lost, it keeps trying.`,
   notDeliveredYet: "The message hasn’t reached the agent yet. Crew will send it again.",
   notDelivered: "The message never reached the agent. Send it again.",
   t3Unreadable: "Crew can’t read T3 data, agent statuses may lag behind.",

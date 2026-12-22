@@ -172,6 +172,33 @@ export type FileRow = {
 
 export type MemoryFixRow = { id: number; agentId: string; itemId: string; section: string; file: string; action: "forget" | "correct"; oldText: string; newText: string | null; createdAt: string; doneAt: string | null };
 
+export type MemoryPassState = "queued" | "running" | "done";
+
+export type MemoryPassRow = {
+  id: number;
+  agentId: string;
+  afterAt: string;
+  upTo: string;
+  state: MemoryPassState;
+  decisions: boolean;
+  threadId: string | null;
+  runId: string | null;
+  firstRunId: string | null;
+  instance: string | null;
+  tries: number;
+  nextAt: string | null;
+  startedAt: string | null;
+  doneAt: string | null;
+  told: boolean;
+  refs: unknown;
+  result: unknown;
+  error: string | null;
+};
+
+export type MemoryPassUpdate = Partial<Omit<MemoryPassRow, "id" | "agentId">>;
+
+export type ForgottenRow = { text: string; now: string | null; at: string };
+
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
 export type UsageSampleRow = { at: string; used: number; resetsAt: string | null };
@@ -211,6 +238,13 @@ CREATE TABLE IF NOT EXISTS todos(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEX
 CREATE INDEX IF NOT EXISTS todos_done_idx ON todos(done_at, id);
 CREATE TABLE IF NOT EXISTS memory_fixes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, item_id TEXT, section TEXT, file TEXT, action TEXT, old_text TEXT, new_text TEXT, created_at TEXT, done_at TEXT);
 CREATE INDEX IF NOT EXISTS memory_fixes_agent_idx ON memory_fixes(agent_id, done_at, id);
+CREATE TABLE IF NOT EXISTS memory_passes(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, after_at TEXT, up_to TEXT, state TEXT, decisions INTEGER NOT NULL DEFAULT 0, thread_id TEXT, run_id TEXT, first_run_id TEXT, instance TEXT, tries INTEGER NOT NULL DEFAULT 0, next_at TEXT, started_at TEXT, done_at TEXT, told INTEGER NOT NULL DEFAULT 1, refs_json TEXT, result_json TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS memory_passes_agent_idx ON memory_passes(agent_id, up_to);
+CREATE INDEX IF NOT EXISTS memory_passes_state_idx ON memory_passes(state, after_at);
+CREATE TABLE IF NOT EXISTS memory_forgotten(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, now_text TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS memory_forgotten_agent_idx ON memory_forgotten(agent_id, id);
+CREATE INDEX IF NOT EXISTS sends_agent_idx ON sends(agent_id, created_at);
+CREATE INDEX IF NOT EXISTS messages_agent_time_idx ON messages(agent_id, created_at);
 CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
 CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(done_at, next_at);
@@ -386,6 +420,12 @@ export class Store {
       .run(this.now(), reason, threadId);
   }
 
+  firstMessageOf(threadId: string): number | null {
+    const row = this.db.prepare("SELECT payload_json FROM sends WHERE thread_id = ? ORDER BY created_at, rowid LIMIT 1").get(threadId);
+    const id = Number(parse(row?.payload_json)?.messageId);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
   agentThreadStartedAt(threadId: string): string | null {
     const row = this.db.prepare("SELECT started_at FROM agent_threads WHERE thread_id = ?").get(threadId);
     return row?.started_at ? String(row.started_at) : null;
@@ -445,6 +485,18 @@ export class Store {
       .prepare("SELECT * FROM (SELECT * FROM messages WHERE agent_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC")
       .all(agentId, limit)
       .map((row) => this.toMessage(row));
+  }
+
+  messagesBetween(agentId: string, after: string, upTo: string): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND created_at > ? AND created_at <= ? ORDER BY id")
+      .all(agentId, after, upTo)
+      .map((row) => this.toMessage(row));
+  }
+
+  lastCallBefore(agentId: string, at: string): Message | null {
+    const row = this.db.prepare("SELECT * FROM messages WHERE agent_id = ? AND kind = 'call' AND created_at <= ? ORDER BY id DESC LIMIT 1").get(agentId, at);
+    return row ? this.toMessage(row) : null;
   }
 
   findQuestion(agentId: string, questionId: string): Message | null {
@@ -534,7 +586,17 @@ export class Store {
 
   send(runId: string): SendRow | null {
     const row = this.db.prepare("SELECT * FROM sends WHERE run_id = ?").get(runId);
-    if (!row) return null;
+    return row ? this.toSend(row) : null;
+  }
+
+  sendsBetween(agentId: string, after: string, upTo: string): SendRow[] {
+    return this.db
+      .prepare("SELECT * FROM sends WHERE agent_id = ? AND created_at > ? AND created_at <= ? ORDER BY created_at, rowid")
+      .all(agentId, after, upTo)
+      .map((row) => this.toSend(row));
+  }
+
+  private toSend(row: Record<string, unknown>): SendRow {
     return {
       run_id: String(row.run_id),
       agent_id: String(row.agent_id),
@@ -1183,6 +1245,86 @@ export class Store {
         .run(fix.agentId, fix.itemId, fix.section, fix.file, fix.action, fix.oldText, fix.newText, now);
       return this.toMemoryFix(this.db.prepare("SELECT * FROM memory_fixes WHERE id = ?").get(Number(result.lastInsertRowid))!);
     });
+  }
+
+  private toMemoryPass(row: Record<string, unknown>): MemoryPassRow {
+    const text = (value: unknown) => (typeof value === "string" ? value : null);
+    return {
+      id: Number(row.id),
+      agentId: String(row.agent_id),
+      afterAt: String(row.after_at),
+      upTo: String(row.up_to),
+      state: String(row.state) as MemoryPassState,
+      decisions: Number(row.decisions) === 1,
+      threadId: text(row.thread_id),
+      runId: text(row.run_id),
+      firstRunId: text(row.first_run_id),
+      instance: text(row.instance),
+      tries: Number(row.tries),
+      nextAt: text(row.next_at),
+      startedAt: text(row.started_at),
+      doneAt: text(row.done_at),
+      told: Number(row.told) === 1,
+      refs: parse(row.refs_json),
+      result: parse(row.result_json),
+      error: text(row.error),
+    };
+  }
+
+  addMemoryPass(agentId: string, afterAt: string, upTo: string, decisions = false): MemoryPassRow {
+    const result = this.db.prepare("INSERT INTO memory_passes(agent_id, after_at, up_to, state, decisions) VALUES (?, ?, ?, 'queued', ?)").run(agentId, afterAt, upTo, decisions ? 1 : 0);
+    return this.memoryPass(Number(result.lastInsertRowid))!;
+  }
+
+  memoryPass(id: number): MemoryPassRow | null {
+    const row = this.db.prepare("SELECT * FROM memory_passes WHERE id = ?").get(id);
+    return row ? this.toMemoryPass(row) : null;
+  }
+
+  lastMemoryPass(agentId: string): MemoryPassRow | null {
+    const row = this.db.prepare("SELECT * FROM memory_passes WHERE agent_id = ? ORDER BY up_to DESC, id DESC LIMIT 1").get(agentId);
+    return row ? this.toMemoryPass(row) : null;
+  }
+
+  openMemoryPasses(agentId: string | null = null): MemoryPassRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_passes WHERE state IN ('queued', 'running') AND (? IS NULL OR agent_id = ?) ORDER BY after_at, id")
+      .all(agentId, agentId)
+      .map((row) => this.toMemoryPass(row));
+  }
+
+  untoldMemoryPasses(agentId: string): MemoryPassRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_passes WHERE agent_id = ? AND state = 'done' AND told = 0 ORDER BY after_at, id")
+      .all(agentId)
+      .map((row) => this.toMemoryPass(row));
+  }
+
+  updateMemoryPass(id: number, change: MemoryPassUpdate): void {
+    const columns: Record<string, string | number | null> = {};
+    const names: Record<string, string> = { afterAt: "after_at", upTo: "up_to", state: "state", threadId: "thread_id", runId: "run_id", firstRunId: "first_run_id", instance: "instance", tries: "tries", nextAt: "next_at", startedAt: "started_at", doneAt: "done_at", error: "error" };
+    for (const [key, value] of Object.entries(change)) {
+      if (key === "refs" || key === "result") columns[`${key}_json`] = value === null || value === undefined ? null : JSON.stringify(value);
+      else if (key === "told" || key === "decisions") columns[key] = value ? 1 : 0;
+      else columns[names[key]!] = (value ?? null) as string | number | null;
+    }
+    const keys = Object.keys(columns);
+    if (keys.length > 0) this.db.prepare(`UPDATE memory_passes SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((key) => columns[key]!), id);
+  }
+
+  setMemoryTold(ids: number[], told: boolean): void {
+    for (const id of ids) this.updateMemoryPass(id, { told });
+  }
+
+  addForgotten(agentId: string, text: string, now: string | null = null): void {
+    this.db.prepare("INSERT INTO memory_forgotten(agent_id, text, now_text, at) VALUES (?, ?, ?, ?)").run(agentId, text, now, this.now());
+  }
+
+  forgotten(agentId: string): ForgottenRow[] {
+    return this.db
+      .prepare("SELECT text, now_text, at FROM memory_forgotten WHERE agent_id = ? ORDER BY id")
+      .all(agentId)
+      .map((row) => ({ text: String(row.text), now: typeof row.now_text === "string" ? row.now_text : null, at: String(row.at) }));
   }
 
   closeMemoryFix(id: number): void {

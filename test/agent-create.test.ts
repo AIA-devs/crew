@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
-import { freeLook, indexWithBrief, insideFolder, threadIdOf } from "../server/roster.ts";
-import { INDEX_TEMPLATE } from "../server/agents.ts";
+import { briefTask, freeLook, insideFolder, threadIdOf } from "../server/roster.ts";
 import { lookKey } from "../web/src/brand/bird.ts";
 import { boot, makeApp, sentTo, startSub, type TestApp, waitFor } from "./helpers.ts";
 
@@ -53,11 +52,10 @@ describe("the pieces of crew agent create", () => {
     assert.notEqual(lookKey(freeLook("docs", new Set([lookKey(first)]))), lookKey(first));
   });
 
-  test("a brief adds the open task start and a Now line to index.md", () => {
-    const index = indexWithBrief(INDEX_TEMPLATE, "Alpha", "Tue 2026-12-01 14:00");
-    assert.match(index, /## Open tasks\n\n- start · Brief from Alpha · open\n/);
-    assert.match(index, /## Now\n\n- Tue 2026-12-01 14:00: created by Alpha; the brief is in tasks\/start\.md\.\n/);
-    assert.ok(index.includes("## Where the rest is"));
+  test("a brief becomes the open task start, with a State line for the list of open tasks", () => {
+    const text = briefTask("Alpha", "alpha", "Tue 2026-12-01 14:00", "Sort the docs.");
+    assert.match(text, /^# start: brief from Alpha\n\n## State\n- Brief from Alpha \(`alpha`\), who created this agent on Tue 2026-12-01 14:00: [^\n]+\n/);
+    assert.match(text, /\n## Goal\n\nSort the docs\.\n$/);
   });
 });
 
@@ -110,7 +108,7 @@ describe("crew agent create", () => {
     assert.ok(app.store.agent("docs")!.look);
     const memory = app.agents.memoryDir("docs");
     assert.match(readFileSync(join(memory, "tasks", "start.md"), "utf8"), /Write the install guide\.\nAndrei wants it short\./);
-    assert.match(readFileSync(join(memory, "index.md"), "utf8"), /- start · Brief from Alpha · open/);
+    assert.match(readFileSync(join(memory, "tasks", "start.md"), "utf8"), /## State\n- Brief from Alpha/);
     assert.match(readFileSync(join(app.fx.home, "agents", "docs", "area.md"), "utf8"), /Keeps the documentation\./);
     const thread = await waitFor(() => app.store.agent("docs")!.current_thread_id);
     assert.notEqual(thread, alpha);
@@ -121,7 +119,7 @@ describe("crew agent create", () => {
     assert.ok(first.includes("You are Docs Writer (docs)"));
     assert.ok(first.includes("Alpha, another of Andrei's super agents, just created you in Crew at Andrei's request."));
     assert.ok(first.includes('it is the open task "start" in your memory'));
-    assert.ok(first.includes("- start · Brief from Alpha · open"));
+    assert.match(first, /\n## Your open tasks [^\n]*\n- start · Brief from Alpha \(`alpha`\)/);
     assert.deepEqual(notices(app, "docs").filter((text) => text.startsWith("Created")), ["Created by Alpha."]);
     assert.ok(notices(app, "alpha").includes("Created the agent Docs Writer."));
     assert.ok(app.agents.list.some((agent) => agent.id === "docs"));

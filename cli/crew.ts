@@ -53,6 +53,19 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           your project folder or a folder inside it; --thread makes an existing
                                           thread of yours its conversation (else it starts a fresh one);
                                           --brief reads a first brief from stdin into its memory
+  crew remember --rule --words "<his words>" [--replace "<line>"] <text>|-
+                                          how ${owner} wants things done, for good: into memory.md with his own
+                                          words and the date; --replace takes the place of an older line
+  crew remember --fact [--words "<his words>"] [--replace "<line>"] <text>|-
+                                          a lasting fact of your area, into memory.md
+  crew note <slug> --state|--decision|--fact [--words "<his words>"] [--replace "<line>"] <text>|-
+                                          into tasks/<slug>.md, in the right place with the date; --state takes
+                                          the place of the whole State; the file is made when it is missing.
+                                          remember and note answer with lines of similar wording
+  crew forget [--words "<his words>"] "<line>"
+                                          he wants it forgotten: takes the line out of your memory for good
+  crew task close <slug> <text>|-         the task is finished: its file goes to closed/, <text> into log.md
+  crew task trim <slug>                   moves the oldest lines of a task file over its budget to closed/
   crew agenda add [--task <slug>] <text>|-
                                           put something ready on your list to discuss with ${owner}; prints its id
   crew agenda done <id> [<id>…]           take items off the list once discussed or no longer needed
@@ -328,6 +341,29 @@ async function main(argv: string[]): Promise<string> {
       }
       const project = flag(parsed, "project")!.trim();
       return call("agent/create", { name: flag(parsed, "name"), title: flag(parsed, "title") ?? null, project: project.startsWith("~") || isAbsolute(project) ? project : resolve(project), thread: flag(parsed, "thread") ?? null, description: flag(parsed, "description") ?? null, model: model ?? null, brief });
+    }
+    case "remember": {
+      const parsed = parse(rest, ["words", "replace"]);
+      if (parsed.flags.has("rule") === parsed.flags.has("fact") || parsed.positional.length === 0) throw new CliError('usage: crew remember --rule|--fact [--words "<his words>"] [--replace "<line>"] <text>|-');
+      return call("memory/remember", { rule: parsed.flags.has("rule"), text: await textArg(parsed.positional, "text"), words: flag(parsed, "words") ?? null, replace: flag(parsed, "replace") ?? null });
+    }
+    case "note": {
+      const parsed = parse(rest, ["words", "replace"]);
+      const kinds = ["state", "decision", "fact"].filter((name) => parsed.flags.has(name));
+      const [slug, ...words] = parsed.positional;
+      if (kinds.length !== 1 || !slug || words.length === 0) throw new CliError('usage: crew note <slug> --state|--decision|--fact [--words "<his words>"] [--replace "<line>"] <text>|-');
+      return call("memory/note", { slug, kind: kinds[0], text: await textArg(words, "text"), words: flag(parsed, "words") ?? null, replace: flag(parsed, "replace") ?? null });
+    }
+    case "forget": {
+      const parsed = parse(rest, ["words"]);
+      if (parsed.positional.length === 0) throw new CliError('usage: crew forget [--words "<his words>"] "<line>"');
+      return call("memory/forget", { line: await textArg(parsed.positional, "line"), words: flag(parsed, "words") ?? null });
+    }
+    case "task": {
+      const [action, slug, ...words] = rest;
+      if (action === "close" && slug && words.length > 0) return call("task/close", { slug, text: await textArg(words, "text") });
+      if (action === "trim" && slug && words.length === 0) return call("task/trim", { slug });
+      throw new CliError("usage: crew task close <slug> <line for the log>|- or crew task trim <slug>");
     }
     case "agenda":
       return agenda(rest);

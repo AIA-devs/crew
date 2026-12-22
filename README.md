@@ -57,6 +57,8 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_PROVIDER_FALLBACK`, `CREW_SUB_PROVIDER_FALLBACK` | Where work goes when your Claude subscription's usage limit runs out (step 4): comma-separated T3 instances on other subscriptions, in the order to try, after `CREW_PROVIDER` and `CREW_SUB_PROVIDER`. Crew moves super agents, sub-agents and `crew bg` jobs to the first one with room instead of pausing them, and back once your limit has reset. Empty = no fallback: work pauses until the reset. | empty |
 | `CREW_FALLBACK_LEFT` | With a fallback, Crew moves work ahead when a session or weekly limit of the subscription has this many percent or fewer left, so turns do not stop mid-way. | `3` |
 | `CREW_LONG_CONTEXT` | Ids of the super agents, separated by commas, whose context may grow past 300,000 tokens while you are in the conversation, up to 500,000; it is refreshed once you have been silent for an hour. | none |
+| `CREW_MEMORY_PASS` | After an agent starts a new context, Crew has Claude go over the conversation before it and write into the agent's memory what matters. It runs on your Claude subscription; `0` turns it off. | on |
+| `CREW_MEMORY_MODEL`, `CREW_MEMORY_EFFORT` | The model and effort for that. | `claude-opus-5-6`, `high` |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
@@ -227,6 +229,17 @@ npm ci
 npm run build
 systemctl --user restart crew
 ```
+
+Coming from a version before 2026-12-22, Crew moves each agent's memory from `index.md` to `memory.md` and `recent.md` at that restart by itself, with a copy of the old folder in `CREW_HOME/agents/<id>/memory-backups/`. To see first what would move, or to do it by hand, stop Crew after `npm run build` and run the script before you start it again:
+
+```sh
+systemctl --user stop crew
+node --no-warnings scripts/move-memory.ts --dry-run
+node --no-warnings scripts/move-memory.ts
+systemctl --user start crew
+```
+
+`--undo` puts the old files back (then start the version you came from: this one moves them again). With another `CREW_HOME` than `~/crew`, add `--home <path>`.
 
 A restart ends a call in progress; agents keep their memory and their chats. `CHANGELOG.md` lists what changed, per TestFlight build of the iPhone app; `Unreleased` is what `main` has beyond the last build.
 

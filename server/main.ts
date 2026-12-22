@@ -15,10 +15,12 @@ import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
 import { createHttpServer, webBundle } from "./http.ts";
 import { Memory } from "./memory.ts";
+import { MemoryCommands } from "./memoryCommands.ts";
+import { MemoryKeeper } from "./memoryKeeper.ts";
 import { SpeakFirst } from "./speakfirst.ts";
 import { Prompts } from "./prompts.ts";
 import { PullRequests, type Runner } from "./prs.ts";
-import { CREW_MESSAGES, isOwnerHeader, setOwnerName } from "./protocol.ts";
+import { CREW_MESSAGES, formatStamp, isOwnerHeader, setOwnerName } from "./protocol.ts";
 import { Push, type PushSender } from "./push/push.ts";
 import { type GitRun, Roster } from "./roster.ts";
 import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
@@ -47,6 +49,8 @@ import { loadVoices, previewLanguage, type Voice, voicePreview, voiceViews } fro
 import { FfmpegTools, type VideoTools } from "./video.ts";
 import { Watchdog } from "./watchdog.ts";
 import { type CallActions, Hub, WsServer } from "./ws.ts";
+
+const KEEPER_POLL_MS = 5000;
 
 export type CallLike = CallHooks & CallControl & CallActions;
 
@@ -102,6 +106,9 @@ export type App = {
   serverFiles: FilePolicy | null;
   schedules: Scheduler;
   roster: Roster;
+  keeper: MemoryKeeper;
+  memory: Memory;
+  commands: MemoryCommands;
   peers: Peers;
   tree: TreeSource;
   token: string;
@@ -293,7 +300,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     random: overrides.random,
     limits,
     fallback,
+    keeper: () => keeper,
   });
+  const keeper: MemoryKeeper = new MemoryKeeper({ store, t3, agents, clock, timeZone: cfg.timezone, model: cfg.memoryModel, effort: cfg.memoryEffort, fallback, provider: cfg.provider || "claudeAgent", enabled: cfg.memoryPass, notice: (agentId, text) => void chat.notice(agentId, text) });
   agents.init();
   agents.assignVoices();
   peers = new Peers({ store, agents, chat, clock });
@@ -457,7 +466,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     log,
   });
-  const api = new Api({ token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
+  const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), changed: (agentId) => ws?.memoryChanged(agentId) });
+  const api = new Api({ memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
   const wsServer = new WsServer({
     hub,
     store,
@@ -537,6 +547,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   if (fake) fake.autoReply = (threadId, text) => (agents.agentForThread(threadId) ? fakeReply(text) : null);
   let started = false;
   let pruner: ReturnType<typeof setInterval> | null = null;
+  let keeping: ReturnType<typeof setInterval> | null = null;
   const prune = () => {
     try {
       const removed = files.prune();
@@ -577,6 +588,9 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     schedules: schedules!,
     roster,
+    keeper,
+    memory,
+    commands: memoryCommands,
     peers: peers!,
     tree,
     token,
@@ -601,6 +615,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       prune();
       void tempFolders.kick();
       transcripts.resume();
+      keeping = setInterval(() => void keeper.tick().catch((error) => log("memory-pass-error", null, { error: errorText(error) })), KEEPER_POLL_MS);
+      keeping.unref?.();
       pruner = setInterval(() => {
         prune();
         void tempFolders.kick();
@@ -609,6 +625,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     stop: async () => {
       if (pruner) clearInterval(pruner);
+      if (keeping) clearInterval(keeping);
       supervisor!.stop();
       pullRequests.stop();
       usage.stop();

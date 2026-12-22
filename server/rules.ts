@@ -1,6 +1,7 @@
 import { CREW_MESSAGES } from "./protocol.ts";
 
-export const INDEX_HEAD = "## index.md, as it is now";
+export const MEMORY_HEAD = "## memory.md, as it is now";
+const OLD_MEMORY_HEAD = "## index.md, as it is now";
 export const FULL_RULES_SHARE = 0.6;
 const SAME_LINE_SHARE = 0.4;
 
@@ -133,14 +134,11 @@ export function rulesChange(before: string | null, after: string): RulesChange |
 }
 
 export function rulesInBootstrap(message: string): string | null {
-  const end = message.indexOf(`\n${INDEX_HEAD}\n`);
-  if (end < 0) return null;
+  const ends = [MEMORY_HEAD, OLD_MEMORY_HEAD].map((head) => message.indexOf(`\n${head}\n`)).filter((at) => at >= 0);
+  if (ends.length === 0) return null;
+  const end = Math.min(...ends);
   const head = message.slice(0, end);
   const start = head.startsWith("# ") ? 0 : head.indexOf("\n# ") + 1;
   if (start === 0 && !head.startsWith("# ")) return null;
   return head.slice(start).trim() || null;
-}
-
-export function withRules(change: RulesChange, message: string): string {
-  return `${change.text}\n\n${CREW_MESSAGES.handle}\n\n${message}`;
 }

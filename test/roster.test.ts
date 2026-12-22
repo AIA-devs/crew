@@ -299,7 +299,7 @@ describe("new agents from the apps", () => {
     assert.match(rules, /## Your area: Маркетинг\n\nВедёт маркетинг лодочной выставки\./);
     assert.ok(rules.includes(`Your project folder \`${root}\` is a git repository`));
     assert.match(rules, /## Your character \(set by Andrei\)[\s\S]*Коротко и по делу\./);
-    for (const file of ["index.md", "decisions.md", "log.md"]) assert.ok(existsSync(join(folder, "memory", file)), file);
+    for (const file of ["memory.md", "recent.md", "decisions.md", "log.md"]) assert.ok(existsSync(join(folder, "memory", file)), file);
     const row = app.store.agent("marketing")!;
     assert.deepEqual([row.name, row.look, row.persona, row.archived_at], ["Маркетинг", "tri-teal-antenna", "Коротко и по делу.", null]);
     assert.ok(row.voice_id);
@@ -489,7 +489,7 @@ describe("new agents from the apps", () => {
     await app.supervisor.poll();
     app.schedules.addReminder("alpha", { at: "in 10m", text: "Check the survey" });
     app.agents.addAgenda("alpha", "Talk about the survey", null);
-    writeFileSync(join(app.agents.memoryDir("alpha"), "index.md"), "# Index\n\n## Facts\n\nalpha knows things\n");
+    writeFileSync(join(app.agents.memoryDir("alpha"), "memory.md"), "# Memory\n\n## Facts\n\nalpha knows things\n");
     mkdirSync(join(app.fx.dir, "projects", "alpha"), { recursive: true });
     writeFileSync(join(app.fx.dir, "projects", "alpha", "notes.md"), "project notes\n");
     const secret = app.fake.requestSecret(sub, { label: "Survey token" });
@@ -540,7 +540,7 @@ describe("new agents from the apps", () => {
     await app.supervisor.poll();
     const sub = await startSub(app, "alpha", { title: "Survey", brief: "Look around" });
     await app.supervisor.poll();
-    writeFileSync(join(app.agents.memoryDir("alpha"), "index.md"), "# Index\n\n## Facts\n\nalpha knows things\n");
+    writeFileSync(join(app.agents.memoryDir("alpha"), "memory.md"), "# Memory\n\n## Facts\n\nalpha knows things\n");
     const voice = app.store.agent("alpha")!.voice_id;
     const early = await connect();
     assert.deepEqual(await app.roster.run({ t: "agent.archive", nonce: "a", agentId: "alpha" }), { ok: true, agentId: "alpha" });
@@ -563,7 +563,7 @@ describe("new agents from the apps", () => {
     assert.equal(app.agents.has("alpha"), true);
     assert.equal(app.store.agent("alpha")!.archived_at, null);
     assert.equal(app.store.agent("alpha")!.voice_id, voice);
-    assert.equal(readFileSync(join(app.agents.memoryDir("alpha"), "index.md"), "utf8"), "# Index\n\n## Facts\n\nalpha knows things\n");
+    assert.equal(readFileSync(join(app.agents.memoryDir("alpha"), "memory.md"), "utf8"), "# Memory\n\n## Facts\n\nalpha knows things\n");
     assert.ok(app.store.lastEvent("alpha", "agent-restored"));
     await app.supervisor.poll();
     assert.ok(sentTo(app, alpha).some((text) => text.includes("Survey done")), "the turn the sub-agent finished while archived is forwarded after the restore");

@@ -99,11 +99,8 @@ export function freeLook(id: string, taken: ReadonlySet<string>): Look {
   return all[start]!;
 }
 
-export function indexWithBrief(index: string, creator: string, at: string): string {
-  const task = `- start · Brief from ${creator} · open`;
-  const now = `- ${at}: created by ${creator}; the brief is in tasks/start.md.`;
-  const withTask = index.includes("## Open tasks\n") ? index.replace("## Open tasks\n", `## Open tasks\n\n${task}\n`) : `${index.trimEnd()}\n\n## Open tasks\n\n${task}\n`;
-  return withTask.includes("## Now\n") ? withTask.replace("## Now\n", `## Now\n\n${now}\n`) : `${withTask.trimEnd()}\n\n## Now\n\n${now}\n`;
+export function briefTask(creator: string, creatorId: string, at: string, brief: string): string {
+  return `# start: brief from ${creator}\n\n## State\n- Brief from ${creator} (\`${creatorId}\`), who created this agent on ${at}: read it below, nothing is started yet.\n\n## Decisions\n\n## Goal\n\n${brief}\n`;
 }
 
 export function parseAgentCommand(frame: Record<string, unknown>): AgentCommand | null {
@@ -509,8 +506,7 @@ export class Roster {
         if (input.model) agents.setModel(id, input.model);
         if (input.brief) {
           const memory = agents.memoryDir(id);
-          writeFileSync(join(memory, "tasks", "start.md"), `# start: brief from ${creatorName}\n\nWritten by ${creatorName} (${creatorId}) when it created this agent, ${agents.stamp()}.\n\n${input.brief}\n`);
-          writeFileSync(join(memory, "index.md"), indexWithBrief(readFileSync(join(memory, "index.md"), "utf8"), creatorName, agents.stamp()));
+          writeFileSync(join(memory, "tasks", "start.md"), briefTask(creatorName, creatorId, agents.stamp(), input.brief));
         }
         const text = bound
           ? agents.adoptionText(id, CREW_MESSAGES.boundHeader(agents.stamp(), input.name, creatorName), CREW_MESSAGES.boundStart(creatorName, area, input.brief))

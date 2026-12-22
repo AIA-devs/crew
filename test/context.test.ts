@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { budgetIndex, INDEX_TEMPLATE, renderSections } from "../server/agents.ts";
+import { memoryText, renderSections } from "../server/agents.ts";
 import { repoRoot } from "../server/config.ts";
 import { type ContextInput, decideContext } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader, stripControl } from "../server/protocol.ts";
@@ -204,8 +204,9 @@ describe("new contexts", () => {
   test("first start creates the memory layout and no thread; nothing starts a context without an input", async () => {
     app = makeApp();
     const memory = join(app.fx.home, "agents", "alpha", "memory");
-    assert.equal(readFileSync(join(memory, "index.md"), "utf8"), INDEX_TEMPLATE);
-    assert.match(INDEX_TEMPLATE, /# Index\n\n## Standing rules\n\n## Facts\n\n## Open tasks\n\n## Now\n\n## Where the rest is\n\ntasks\/<slug>\.md: one open task each\./);
+    assert.equal(readFileSync(join(memory, "memory.md"), "utf8"), "# Memory\n\n## Standing rules\n\n## Facts\n");
+    assert.equal(readFileSync(join(memory, "recent.md"), "utf8"), "# Recent\n");
+    assert.equal(existsSync(join(memory, "index.md")), false);
     assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n");
     assert.equal(readFileSync(join(memory, "log.md"), "utf8"), "# Log\n");
     assert.ok(existsSync(join(memory, "tasks")) && existsSync(join(memory, "closed")));
@@ -233,7 +234,7 @@ describe("new contexts", () => {
     assert.deepEqual(app.fake.sentTo(thread), [], "no separate send");
     const first = app.fake.userMessages(thread)[0]!;
     assert.match(first, /^\[Crew · new context · Tue 2026-12-01 13:00\]\n# You are Alpha/);
-    assert.match(first, /\n## index\.md, as it is now\n# Index\n\n## Standing rules/);
+    assert.match(first, /\n## memory\.md, as it is now\n# Memory\n\n## Standing rules\n\n## Facts\n## recent\.md, as it is now [^\n]*\n# Recent\n## Your open tasks [^\n]*\n\(none\)\n/);
     assert.match(first, /\n## Your repository now\nbranch main · origin https:\/\/github\.com\/acme\/alpha\.git\n## Sub-agents now\n/, "the remote is read from git, not from rules or memory");
     assert.doesNotMatch(first, /s3cret/);
     assert.match(first, /\n## Sub-agents now\n\(none\)\n## Open questions to Andrei\nq\d+ · Рассылка · Шлём в пятницу\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## Other super agents \(crew tell <id>\)\nbeta · Beta · [^\n]*\/projects\/beta\n## Your conversations with other super agents, last 3 days \(crew reply <id>\)\n\(none\)\n## What reached you since Andrei's last message\n\(nothing\)\n## The last messages of your chat with Andrei\n/);
@@ -255,29 +256,29 @@ describe("new contexts", () => {
     assert.equal(app.store.agent("alpha")!.last_real_turn_at, run.completedAt ?? app.fake.runs(thread)[0]!.completedAt);
   });
 
-  test("the bootstrap keeps index.md, open questions and sub-agents to their budget", async () => {
+  test("the bootstrap keeps open questions and sub-agents to their budget, and lists the open tasks from their files", async () => {
     app = makeApp();
     const memory = join(app.fx.home, "agents", "alpha", "memory");
-    writeFileSync(join(memory, "index.md"), Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n"));
+    writeFileSync(join(memory, "tasks", "mailing.md"), "# Mailing\n\n## State\n- Waits for his yes. (2026-12-01)\n- Older.\n");
+    writeFileSync(join(memory, "tasks", "bare.md"), "# Bare\n");
     for (let i = 1; i <= 12; i += 1) app.actions.ask("alpha", { task: `Задача ${i}`, context: "", question: `Вопрос ${i}?`, recommendation: "Да", ifNoAnswer: "" });
     await app.actions.andreiText("alpha", "привет");
     const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.match(first, /\nline 60\n\(index\.md is 80 lines and \d+ characters, over the budget of 60 lines and 5000 characters, so the rest is cut here\. Read the whole file and shorten it to the budget in this turn\.\)\n/);
-    assert.doesNotMatch(first, /line 61/);
+    assert.match(first, /\n## Your open tasks \(tasks\/<slug>\.md, with the first line of each State\)\n- bare\n- mailing · Waits for his yes\. \(2026-12-01\)\n/);
     assert.match(first, /\n## Open questions to Andrei\n\(2 older open questions are not shown here; crew status lists them all\)\nq\d+ · Задача 3 · /);
     assert.doesNotMatch(first, /Задача 2 ·/);
     assert.match(first, /Задача 12 · Вопрос 12\?\n## To discuss with Andrei \(your list in Crew\)\n\(empty\)\n## Your reminders and watchers in Crew \(crew later, crew watch\)\n\(none\)\n## Other super agents \(crew tell <id>\)\nbeta · Beta · [^\n]*\/projects\/beta\n## Your conversations with other super agents, last 3 days \(crew reply <id>\)\n\(none\)\n## What reached you/);
   });
 
-  test("a long index.md is cut by characters, and a short one is pasted whole", async () => {
-    app = makeApp();
-    const memory = join(app.fx.home, "agents", "alpha", "memory");
-    writeFileSync(join(memory, "index.md"), Array.from({ length: 10 }, (_, i) => `${i + 1}:${"x".repeat(900)}`).join("\n"));
-    await app.actions.andreiText("alpha", "привет");
-    const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.match(first, /\n5:x+\n\(index\.md is 10 lines and \d+ characters, over the budget/);
-    assert.doesNotMatch(first, /\n6:x/);
-    assert.equal(budgetIndex("# Index\n\n## Now\nshort"), "# Index\n\n## Now\nshort");
+  test("memory.md over its budget is still pasted whole with a note; only far beyond it the rest is cut", () => {
+    assert.equal(memoryText("memory.md", "# Memory\n- short\n", 100), "# Memory\n- short");
+    assert.equal(memoryText("recent.md", " \n", 100), "(recent.md is empty)");
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `- ${i + 1}:${"x".repeat(94)}`).join("\n");
+    const over = memoryText("memory.md", lines(250), 20_000);
+    assert.match(over, /\n- 250:x+\n\(memory\.md is \d+ characters, over its budget of 20000\. Crew shortens it[^\n]*\)$/);
+    const far = memoryText("memory.md", lines(1000), 20_000);
+    assert.ok(far.length < 41_000);
+    assert.match(far, /The rest is cut here: read the file for it\./);
   });
 
   test("the repository line covers a folder outside git, a repository without a remote and a detached head", () => {
@@ -557,7 +558,7 @@ describe("new contexts", () => {
     assert.equal(readFileSync(join(memory, "decisions.md"), "utf8"), "# Decisions\n- 2026-11-30 keep\n");
     await app.actions.andreiText("alpha", "привет");
     const first = app.fake.userMessages(app.store.agent("alpha")!.current_thread_id!)[0]!;
-    assert.ok(first.includes(`\n\n${CREW_MESSAGES.migration}\n${CREW_MESSAGES.tasksHead}\n${CREW_MESSAGES.tasksNone}\n## Your repository now\n`));
+    assert.ok(first.includes(`\n${CREW_MESSAGES.migration}\n${CREW_MESSAGES.openTasksHead}\n(none)\n${CREW_MESSAGES.tasksHead}\n${CREW_MESSAGES.tasksNone}\n## Your repository now\n`));
     assert.ok(existsSync(join(memory, "handoff.md")));
   });
 });

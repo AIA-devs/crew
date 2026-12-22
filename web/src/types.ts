@@ -236,7 +236,7 @@ export type MemoryItem = {
 
 export type MemorySectionKey = "rules" | "tasks" | "now" | "other" | "decisions";
 
-export type MemorySection = { key: MemorySectionKey; title: string; file: "index.md" | "decisions.md"; items: MemoryItem[] };
+export type MemorySection = { key: MemorySectionKey; title: string; file: string; items: MemoryItem[] };
 
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 

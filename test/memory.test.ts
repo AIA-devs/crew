@@ -5,7 +5,7 @@ import { afterEach, describe, test } from "node:test";
 import { correctedLine, fixMessage, parseMemory } from "../server/memory.ts";
 import { boot, makeApp, sentTo, type TestApp, waitFor } from "./helpers.ts";
 
-const INDEX = `# Index
+const MEMORY = `# Memory
 
 ## Standing rules
 - Every feature on web and phone.
@@ -15,24 +15,28 @@ const INDEX = `# Index
 
 ## Facts
 - The repository is on GitHub, private.
-
-## Open tasks
-- call-latency · Live calls · sub crew:6d63 fixing · waits report
-- ideas · Feature ideas
-- loose line without a slug
-(none)
-
-## Now
-2026-12-01 20:22 call: the portal is ready and waits for a yes.
-  It also waits for the board.
-2026-12-01 21:00: the board is updated.
-
-Lesson: keep tool calls short in calls.
-
-## Where the rest is
-
-tasks/<slug>.md: one open task each.
 `;
+
+const RECENT = `# Recent
+
+- 2026-12-01 · portal · It is ready and waits for a yes.
+  It also waits for the board.
+- 2026-12-01 · The board is updated.
+(none)
+`;
+
+const TASK = "# Live calls\n\n## State\n- A sub-agent is fixing the delay; its report is due.\n- Older line.\n\n## Decisions\n";
+
+const texts = (over: Partial<Parameters<typeof parseMemory>[0]> = {}) => ({
+  memory: MEMORY,
+  recent: RECENT,
+  decisions: "",
+  tasks: [
+    { slug: "call-latency", file: "tasks/call-latency.md", title: "Live calls", state: "A sub-agent is fixing the delay; its report is due." },
+    { slug: "ideas", file: "tasks/ideas.md", title: "Feature ideas", state: "" },
+  ],
+  ...over,
+});
 
 function decisions(count: number): string {
   const lines = ["# Decisions", "Decisions about the whole area, dated."];
@@ -42,50 +46,51 @@ function decisions(count: number): string {
 }
 
 describe("memory view: parsing", () => {
-  test("index.md sections, task parts, paragraphs, skipped lines, duplicates and the newest decisions with their dates", () => {
-    const { sections } = parseMemory(INDEX, decisions(12));
+  test("rules, open tasks, facts, recent lines and the last replaced lines, each with its file; duplicates keep their own ids", () => {
+    const { sections, lines } = parseMemory(texts({ decisions: decisions(12) }));
     assert.deepEqual(
       sections.map((s) => [s.key, s.title, s.file, s.items.length]),
       [
-        ["rules", "Standing rules", "index.md", 3],
-        ["tasks", "Open tasks", "index.md", 3],
-        ["other", "Facts", "index.md", 1],
-        ["now", "Now", "index.md", 3],
-        ["decisions", "Recent decisions", "decisions.md", 10],
+        ["rules", "Standing rules", "memory.md", 3],
+        ["tasks", "Open tasks", "tasks", 2],
+        ["other", "Facts", "memory.md", 1],
+        ["now", "Recent", "recent.md", 2],
+        ["decisions", "Recently replaced", "decisions.md", 10],
       ],
     );
-    const [rules, tasks, facts, now, recent] = sections;
+    const [rules, tasks, facts, recent, replaced] = sections;
     assert.deepEqual(
       rules!.items.map((i) => i.text),
       ["Every feature on web and phone.", 'Never present guesses as facts; say "I don\'t know, checking" instead.', "Every feature on web and phone."],
     );
     assert.equal(rules!.items[2]!.id, `${rules!.items[0]!.id}-2`);
     assert.match(rules!.items[0]!.id, /^m[0-9a-f]{12}$/);
-    assert.deepEqual(tasks!.items[0], { id: tasks!.items[0]!.id, text: "call-latency · Live calls · sub crew:6d63 fixing · waits report", task: "call-latency", title: "Live calls", state: "sub crew:6d63 fixing · waits report" });
+    const state = "A sub-agent is fixing the delay; its report is due.";
+    assert.deepEqual(tasks!.items[0], { id: tasks!.items[0]!.id, text: state, task: "call-latency", title: "Live calls", state });
+    assert.deepEqual([lines.get(tasks!.items[0]!.id)!.file, lines.get(tasks!.items[0]!.id)!.section], ["tasks/call-latency.md", "State"]);
     assert.deepEqual([tasks!.items[1]!.task, tasks!.items[1]!.title, tasks!.items[1]!.state], ["ideas", "Feature ideas", undefined]);
-    assert.deepEqual([tasks!.items[2]!.text, tasks!.items[2]!.task], ["loose line without a slug", undefined]);
     assert.deepEqual(facts!.items.map((i) => i.text), ["The repository is on GitHub, private."]);
-    assert.deepEqual(now!.items.map((i) => i.text), ["2026-12-01 20:22 call: the portal is ready and waits for a yes. It also waits for the board.", "2026-12-01 21:00: the board is updated.", "Lesson: keep tool calls short in calls."]);
-    assert.deepEqual(recent!.items.slice(0, 3).map((i) => [i.date, i.text]), [
+    assert.deepEqual(recent!.items.map((i) => i.text), ["2026-12-01 · portal · It is ready and waits for a yes. It also waits for the board.", "2026-12-01 · The board is updated."]);
+    assert.deepEqual(replaced!.items.slice(0, 3).map((i) => [i.date, i.text]), [
       ["2026-12-02 14:18", "Andrei approved the cleanup."],
       ["2026-11-12", "Decision number 12."],
       ["2026-11-11", "Decision number 11."],
     ]);
-    assert.equal(recent!.items.at(-1)!.text, "Decision number 4.");
+    assert.equal(replaced!.items.at(-1)!.text, "Decision number 4.");
   });
 
   test("ids stay the same when other lines change, and missing files give empty sections", () => {
-    const before = parseMemory(INDEX, "");
-    const after = parseMemory(INDEX.replace("- ideas · Feature ideas\n", "").replace("## Standing rules\n", "## Standing rules\n- A new rule.\n"), "");
+    const before = parseMemory(texts());
+    const after = parseMemory(texts({ tasks: texts().tasks.slice(0, 1), memory: MEMORY.replace("## Standing rules\n", "## Standing rules\n- A new rule.\n") }));
     const ids = (parsed: ReturnType<typeof parseMemory>) => new Set(parsed.sections.flatMap((s) => s.items.map((i) => i.id)));
     const kept = [...ids(before)].filter((id) => ids(after).has(id));
     assert.equal(kept.length, ids(before).size - 1);
-    const empty = parseMemory("", "");
+    const empty = parseMemory({ memory: "", recent: "", decisions: "", tasks: [] });
     assert.deepEqual(empty.sections.map((s) => [s.key, s.items.length]), [["rules", 0], ["tasks", 0], ["now", 0], ["decisions", 0]]);
   });
 
   test("the message to the agent quotes the whole line, and a corrected decision keeps its date", () => {
-    const parsed = parseMemory(INDEX, decisions(1));
+    const parsed = parseMemory(texts({ decisions: decisions(1) }));
     const decision = parsed.lines.get(parsed.sections.at(-1)!.items[0]!.id)!;
     assert.equal(correctedLine(decision, "Andrei approved it for next week."), "2026-12-02 14:18 Andrei approved it for next week.");
     assert.equal(correctedLine(decision, "2026-12-03 Moved."), "2026-12-03 Moved.");
@@ -93,7 +98,7 @@ describe("memory view: parsing", () => {
       fixMessage({ action: "correct", line: decision, text: "Andrei approved it for next week." }, "[Andrei · memory]"),
       [
         "[Andrei · memory]",
-        'He looked at what you remember (Crew\'s "What I remember") and corrected this line of decisions.md, «Recent decisions»:',
+        'He looked at what you remember (Crew\'s "What I remember") and corrected this line of decisions.md, «Recently replaced»:',
         "«2026-12-02 14:18 Andrei approved the cleanup.»",
         "It should say:",
         "«2026-12-02 14:18 Andrei approved it for next week.»",
@@ -106,9 +111,9 @@ describe("memory view: parsing", () => {
       fixMessage({ action: "forget", line: rule, text: null }, "[Andrei · memory]"),
       [
         "[Andrei · memory]",
-        'He looked at what you remember (Crew\'s "What I remember") and asks you to forget this line of index.md, «Standing rules»:',
+        'He looked at what you remember (Crew\'s "What I remember") and asks you to forget this line of memory.md, «Standing rules»:',
         "«Every feature on web and phone.»",
-        "Take it out of your memory files, and out of anything that repeats it, and stop following it from now on. Then reply (silent).",
+        "Take it out of your memory files with crew forget, and out of anything that repeats it, and stop following it from now on. Then reply (silent).",
         "Only if this would break something he must know about, say so in one sentence instead.",
       ].join("\n"),
     );
@@ -159,7 +164,9 @@ describe("memory view: frames", () => {
   async function connect(): Promise<{ alpha: string; port: number }> {
     app = makeApp({ env: { CREW_POLL_MS: "40" } });
     const { alpha } = await boot(app);
-    writeFileSync(join(app.fx.home, "agents/alpha/memory/index.md"), INDEX);
+    writeFileSync(join(app.fx.home, "agents/alpha/memory/memory.md"), MEMORY);
+    writeFileSync(join(app.fx.home, "agents/alpha/memory/recent.md"), RECENT);
+    writeFileSync(join(app.fx.home, "agents/alpha/memory/tasks/call-latency.md"), TASK);
     writeFileSync(join(app.fx.home, "agents/alpha/memory/decisions.md"), decisions(2));
     const port = await app.listen();
     return { alpha, port };
@@ -190,7 +197,7 @@ describe("memory view: frames", () => {
     assert.deepEqual(await page.find((f) => f.t === "ack" && f.clientId === "fix-1"), { t: "ack", clientId: "fix-1" });
     await waitFor(() => sentTo(app, alpha).some((text) => text.startsWith("[Andrei · memory]")));
     const sent = sentTo(app, alpha).find((text) => text.startsWith("[Andrei · memory]"))!;
-    assert.match(sent, /forget this line of index\.md, «Standing rules»:\n«Never present guesses as facts; say "I don't know, checking" instead\.»/);
+    assert.match(sent, /forget this line of memory\.md, «Standing rules»:\n«Never present guesses as facts; say "I don't know, checking" instead\.»/);
     const pending = await other.find((f) => f.t === "memory" && f.memory.sections[0].items[1].pending);
     assert.deepEqual(pending.memory.sections[0].items[1].pending, { action: "forget", text: null, at: app.clock.now().toISOString() });
     const notice = app.store.recentMessages("alpha", 10).filter((m) => m.kind === "notice").at(-1)!;
@@ -202,7 +209,7 @@ describe("memory view: frames", () => {
     await waitFor(() => page.count((f) => f.t === "ack" && f.clientId === "fix-1") === 2);
     assert.equal(app.store.events("memory-fix").length, 1);
 
-    writeFileSync(join(app.fx.home, "agents/alpha/memory/index.md"), INDEX.replace(/- Never present[^\n]*\n[^\n]*\n/, ""));
+    writeFileSync(join(app.fx.home, "agents/alpha/memory/memory.md"), MEMORY.replace(/- Never present[^\n]*\n[^\n]*\n/, ""));
     const done = await other.find((f) => f.t === "memory" && f.memory.sections[0].items.length === 2);
     assert.ok(done.memory.sections[0].items.every((item: { pending?: unknown }) => !item.pending));
     assert.equal(app.store.events("memory-fix-done").length, 1);
@@ -215,6 +222,7 @@ describe("memory view: frames", () => {
     page.send({ t: "memory.get", agentId: "alpha" });
     const view = (await page.find((f) => f.t === "memory")).memory;
     const task = view.sections[1].items[0];
+    const fact = view.sections[2].items[0];
     const decision = view.sections.at(-1).items[0];
 
     page.send({ t: "memory.fix", clientId: "bad-1", agentId: "alpha", itemId: "m000000000000", action: "forget" });
@@ -233,13 +241,18 @@ describe("memory view: frames", () => {
     }
     assert.equal(app.store.events("memory-fix").length, 0);
 
-    page.send({ t: "memory.fix", clientId: "ok-1", agentId: "alpha", itemId: decision.id, action: "correct", text: "Andrei approved it  for next week." });
+    page.send({ t: "memory.fix", clientId: "ok-1", agentId: "alpha", itemId: task.id, action: "correct", text: "The delay is fixed,  the report is in." });
     await page.find((f) => f.t === "ack" && f.clientId === "ok-1");
-    await waitFor(() => sentTo(app, alpha).some((text) => text.includes("«2026-12-02 14:18 Andrei approved it for next week.»")));
-    page.send({ t: "memory.fix", clientId: "ok-2", agentId: "alpha", itemId: decision.id, action: "forget" });
-    const latest = await page.find((f) => f.t === "memory" && f.memory.sections.at(-1).items[0].pending?.action === "forget");
-    assert.equal(latest.memory.sections.at(-1).items[0].date, "2026-12-02 14:18");
-    assert.equal(app.store.openMemoryFixes("alpha").length, 1);
+    const sent = await waitFor(() => sentTo(app, alpha).find((text) => text.includes("«The delay is fixed, the report is in.»")));
+    assert.match(sent, /corrected this line of tasks\/call-latency\.md, «State»:/);
+    page.send({ t: "memory.fix", clientId: "ok-2", agentId: "alpha", itemId: fact.id, action: "correct", text: "The repository is on GitHub, public." });
+    page.send({ t: "memory.fix", clientId: "ok-3", agentId: "alpha", itemId: fact.id, action: "forget" });
+    await page.find((f) => f.t === "memory" && f.memory.sections[2].items[0].pending?.action === "forget");
+    assert.equal(app.store.openMemoryFixes("alpha").length, 2);
+
+    page.send({ t: "memory.fix", clientId: "ok-4", agentId: "alpha", itemId: decision.id, action: "forget" });
+    const gone = await page.find((f) => f.t === "memory" && f.memory.sections.at(-1).items.length === 2);
+    assert.ok(gone.memory.sections.at(-1).items.every((item: { text: string }) => item.text !== decision.text), "a line of the archive is gone at once");
   });
 
   test("a fix the agent leaves alone for a day is dropped; memory.get null stops the updates; an unknown agent gets null", async () => {
@@ -260,7 +273,7 @@ describe("memory view: frames", () => {
     page.send({ t: "memory.get", agentId: null });
     await waitFor(() => app.ws.memoryWatch.size === 0);
     const before = page.count((f) => f.t === "memory");
-    writeFileSync(join(app.fx.home, "agents/alpha/memory/index.md"), `${INDEX}\n## Extra\n- More.\n`);
+    writeFileSync(join(app.fx.home, "agents/alpha/memory/memory.md"), `${MEMORY}\n## Extra\n- More.\n`);
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(page.count((f) => f.t === "memory"), before);
   });

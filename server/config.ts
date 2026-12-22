@@ -66,6 +66,9 @@ export type Config = {
   longContext: string[];
   hardCapTokens: number;
   capPauseMs: number;
+  memoryPass: boolean;
+  memoryModel: string;
+  memoryEffort: string;
   idleDropTokens: number;
   startWarnTokens: number;
   provider: string;
@@ -302,6 +305,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     longContext: list(env.CREW_LONG_CONTEXT),
     hardCapTokens: int(env.CREW_HARD_CAP_TOKENS, 500000),
     capPauseMs: int(env.CREW_CAP_PAUSE_MS, 3600000),
+    memoryPass: env.CREW_MEMORY_PASS !== "0",
+    memoryModel: env.CREW_MEMORY_MODEL || "claude-opus-5-6",
+    memoryEffort: env.CREW_MEMORY_EFFORT || "high",
     idleDropTokens: int(env.CREW_IDLE_DROP_TOKENS, 200000),
     startWarnTokens: int(env.CREW_START_WARN_TOKENS, 80000),
     provider: (env.CREW_PROVIDER ?? "").trim(),

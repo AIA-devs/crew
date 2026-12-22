@@ -818,7 +818,7 @@ export class Supervisor {
     const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
     const lost = run.status === "cancelled" || (reason === null && !newer);
     const resend = fromAndrei && lost;
-    if (lost && send) this.deps.agents.rulesLost(threadId, send.payload);
+    if (lost && send) this.deps.agents.notesLost(threadId, send.payload);
     const again = lost ? steered.filter((item) => !item.payload.resent) : [];
     if (!resend && again.length === 0) {
       if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);

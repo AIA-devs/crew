@@ -16,6 +16,11 @@ How to keep it:
 
 ### Server and agents
 
+- After every start of a new context Crew goes over the whole conversation before it and writes into the agent's memory what was decided, said and found there; you do not wait for it.
+- An agent's memory is two files now, lasting rules and facts, and what is going on; both go whole into every new context. Crew moves the old file by itself at its start; `scripts/move-memory.ts` does it by hand, with a dry run and an undo.
+- A rule of yours changes only on your own later words, and a line you told an agent to forget does not come back.
+- "What I remember" also shows an agent's facts, what is recent and the lines replaced last.
+- `crew remember`, `crew note`, `crew forget` and `crew task` let agents write to their memory without editing files by hand.
 - Agents follow clearer rules: they say when something you wait for is finished, also right after a call, set a reminder for a promise with a time, answer you first in a call and then tell the news, and check a sub-agent's result against what you decided before they pass it on.
 
 ## 0.1.0 (62) - 2026-12-22

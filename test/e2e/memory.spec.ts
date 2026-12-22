@@ -29,7 +29,7 @@ test.describe("desktop", () => {
     await expectFrame(request, { t: "memory.get", agentId: "heartbit" });
     await expect(dialog(page).getByRole("radio", { name: "HeartBit" })).toHaveAttribute("aria-checked", "true");
     await expect(dialog(page).getByRole("radio", { name: "HeartBit" })).toBeFocused();
-    await expect(dialog(page).locator(".memory-section-head")).toHaveText(["Standing rules2", "Open tasks2", "Facts1", "Now1", "Recent decisions2"]);
+    await expect(dialog(page).locator(".memory-section-head")).toHaveText(["Standing rules2", "Open tasks2", "Facts1", "Recent1", "Recently replaced2"]);
     const task = row(page, "tasks", "Goal picker onboarding screen");
     await expect(task.locator(".memory-task-title")).toHaveText("Goal picker onboarding screen");
     await expect(task.locator(".memory-task-title")).toHaveCSS("font-weight", "600");

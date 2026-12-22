@@ -6,6 +6,7 @@ import { errorText, UserError } from "./errors.ts";
 import { type Bystander, type ClientState, fresh, type Looker } from "./push/policy.ts";
 import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardResult, type TestPushResult } from "./push/push.ts";
 import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
+import type { MemoryCommands } from "./memoryCommands.ts";
 import type { Peers } from "./peers.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
@@ -38,6 +39,7 @@ export type ApiDeps = {
   todos?: Todos;
   schedules?: Scheduler;
   peers?: Peers;
+  memory?: MemoryCommands;
   tree?: () => CrewTree;
   roster?: { createByAgent(creatorId: string, raw: Record<string, unknown> & { name: unknown; project: unknown }): Promise<{ agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean }> };
 };
@@ -267,6 +269,15 @@ export class Api {
         return this.startReply(started);
       },
       bg: async (agentId, body) => this.startReply(await deps.subs.background(agentId, str(body.text), body.model ? str(body.model) : null, body.instance ? str(body.instance) : null)),
+      "memory/remember": (agentId, body) => ({ text: this.memory().remember(agentId, { rule: body.rule === true, text: str(body.text), words: body.words ? str(body.words) : null, replace: body.replace ? str(body.replace) : null }) }),
+      "memory/note": (agentId, body) => {
+        const kind = str(body.kind);
+        if (kind !== "state" && kind !== "decision" && kind !== "fact") throw new UserError("say what it is: --state, --decision or --fact");
+        return { text: this.memory().note(agentId, { slug: str(body.slug), kind, text: str(body.text), words: body.words ? str(body.words) : null, replace: body.replace ? str(body.replace) : null }) };
+      },
+      "memory/forget": (agentId, body) => ({ text: this.memory().forget(agentId, str(body.line), body.words ? str(body.words) : null) }),
+      "task/close": (agentId, body) => ({ text: this.memory().close(agentId, str(body.slug), str(body.text)) }),
+      "task/trim": (agentId, body) => ({ text: this.memory().trim(agentId, str(body.slug)) }),
       "agenda/add": (agentId, body) => {
         const { item, updated } = deps.agents.addAgenda(agentId, str(body.text), body.task ? str(body.task) : null);
         return { text: `a${item.id} ${updated ? "updated" : "added"}`, id: `a${item.id}`, updated };
@@ -432,6 +443,11 @@ export class Api {
   private peers(): Peers {
     if (!this.deps.peers) throw new UserError("messages between super agents are not available", 503);
     return this.deps.peers;
+  }
+
+  private memory(): MemoryCommands {
+    if (!this.deps.memory) throw new UserError("memory commands are not available", 503);
+    return this.deps.memory;
   }
 
   private todos(): Todos {
