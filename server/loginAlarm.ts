@@ -118,8 +118,8 @@ export class LoginAlarm {
   }
 
   private showBanner(lost: LoginEntry[]): void {
-    const own = lost.filter((entry) => entry.own).map((entry) => subscription(entry));
-    const text = lost.length === 0 ? null : TEXT.loginBanner(lost.length > own.length ? ["Claude", ...own] : own);
+    const names = lost.map((entry) => (entry.own ? subscription(entry) : "Claude"));
+    const text = names.length === 0 ? null : names.length > 1 ? TEXT.loginBannerMany(names.join(" and ")) : lost[0]!.own ? TEXT.loginBannerOn(names[0]!) : TEXT.loginBanner;
     if (text === this.shown) return;
     this.shown = text;
     this.deps.banner(text);
