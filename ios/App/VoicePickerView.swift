@@ -22,6 +22,11 @@ struct VoicePickerSheet: View {
         model.calls.session != nil || model.calls.incoming != nil
     }
 
+    private var callText: String {
+        if let session = model.calls.session { return "with \(session.agentId), \(session.callId ?? "not connected")" }
+        return "\(model.calls.incoming?.agentId ?? "-") rings"
+    }
+
     var body: some View {
         NavigationStack {
             list
@@ -52,8 +57,10 @@ struct VoicePickerSheet: View {
                 CrewHaptics.success()
             }
         }
-        .onChange(of: inCall) { _, busy in
-            if busy { player.stop() }
+        .onChange(of: inCall, initial: true) { _, busy in
+            guard busy else { return }
+            player.stop()
+            player.report(.call(callText))
         }
         .onChange(of: model.calls.coversScreen) { _, covers in
             if covers { dismiss() }

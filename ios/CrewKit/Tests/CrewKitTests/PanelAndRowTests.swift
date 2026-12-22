@@ -200,6 +200,17 @@ final class PanelAndRowTests: XCTestCase {
         XCTAssertEqual(VoiceSamples.genderLabel("robot"), "Neutral")
     }
 
+    func testAVoiceSampleThatStandsStillIsNoticedAndOneThatMovesIsNot() {
+        var watch = VoiceSampleWatch(now: 100)
+        XCTAssertFalse(watch.stuck(at: 0, now: 101.4))
+        XCTAssertFalse(watch.stuck(at: 0.2, now: 101.6))
+        XCTAssertFalse(watch.stuck(at: 0.2, now: 103))
+        XCTAssertTrue(watch.stuck(at: 0.2, now: 103.1))
+        var silent = VoiceSampleWatch(now: 100)
+        XCTAssertTrue(silent.stuck(at: 0, now: 101.5))
+        XCTAssertEqual(VoiceSampleTrouble.stuck(at: 0.2).text, "the player says it plays but stands still at 0.20 s")
+    }
+
     func testTheAppBundlesASampleForEveryCatalogueVoiceUnderTheNameItLooksFor() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let catalogue = try JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent("config/voices.json"))) as? [[String: Any]]
