@@ -39,6 +39,7 @@ How to keep it:
 - Fixed: a message an agent sent while still working, instead of at the end, stayed in T3 Code and never reached the chat.
 - Fixed: agents called a finished sub-agent unfinished because their list said only "idle"; it now says when its last turn ended.
 - `scripts/context-stats.ts` counts how often agents' contexts are dropped, and why.
+- Fixed: a folder inside a project's `.claude`, such as `.claude/work`, looked empty and only its Markdown files opened. Pictures, HTML, JSON, PDFs, videos and other ordinary files there now list and open; settings, keys and tokens stay closed, and so does everything but Markdown in `~/.claude`.
 
 ## 0.1.0 (63) - 2026-12-22
 

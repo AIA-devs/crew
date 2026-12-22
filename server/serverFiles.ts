@@ -22,6 +22,8 @@ export type FilePolicy = {
   openFolders: string[];
   closedFolders: string[];
   secretFiles: string[];
+  projectFolders: string[];
+  agentHomes: string[];
   rootsText: string;
   places: FilePlace[];
   placeRoots: { path: string; name: string }[];
@@ -51,6 +53,17 @@ const DENIED_NAMES = [
   /^[^.]*(credential|secret|token)[^.]*$/i,
 ];
 const SAFE_DOTFILES = /^\.(gitignore|gitattributes|gitmodules|editorconfig|dockerignore|npmignore|prettierrc.*|eslintrc.*|nvmrc|node-version|tool-versions|env\.(example|sample|template))$/;
+const AGENT_FOLDERS: ReadonlySet<string> = new Set([".claude", ".codex"]);
+const AGENT_STATE: ReadonlySet<string> = new Set(["projects", "sessions", "archived_sessions", "file-history", "shell-snapshots", "shell_snapshots", "session-env", "paste-cache", "ide", "debug", "telemetry"]);
+const AGENT_DENIED_FOLDERS: ReadonlySet<string> = new Set(["key", "secret", "credential", "token", "tokens", "password", "passwords"]);
+const AGENT_DENIED_NAMES = [
+  /^(.+[._-])?(settings|mcp)([._-].*)?\.json$/i,
+  /^claude\.json$/i,
+  /^(.+[._-])?config\.toml$/i,
+  /\.env\./i,
+  /(^|[._-])(token|secrets?|credentials?|passwords?|passwd|(api|access|private)[._-]?keys?|(api|access|auth|bot|refresh|session)[._-]?tokens)\.(jsonl?|ya?ml|toml|ini|txt|conf|cfg|csv|log)$/i,
+];
+const BACKUP_SUFFIX = /(~|[._-](bak|backup|old|orig|save|copy)([._-].*)?)$/i;
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[rn])*(?:[A-Za-z0-9+/]|$)/;
 const MARKDOWN: ReadonlySet<string> = new Set([".md", ".markdown", ".mdx"]);
 const AUDIO_TYPES: Record<string, string> = {
@@ -130,7 +143,7 @@ function withPlaces(policy: FilePolicy, inputs: PlaceInput[]): FilePolicy {
   return { ...policy, places, placeRoots, workspaceText: listText(shown.map((path) => tilde(policy.homes, path))) };
 }
 
-export function filePolicy(opts: { home: string; roots: string[]; openFolders?: string[]; closedFolders?: string[]; secretFiles?: string[]; places?: PlaceInput[] }): FilePolicy {
+export function filePolicy(opts: { home: string; roots: string[]; openFolders?: string[]; closedFolders?: string[]; secretFiles?: string[]; projectFolders?: string[]; agentHomes?: string[]; places?: PlaceInput[] }): FilePolicy {
   const home = resolve(opts.home);
   const homes = withReal([home]);
   const asked = [...new Set(opts.roots.map((root) => resolve(root)))];
@@ -141,6 +154,8 @@ export function filePolicy(opts: { home: string; roots: string[]; openFolders?: 
     openFolders: withReal(opts.openFolders ?? []),
     closedFolders: withReal(opts.closedFolders ?? []),
     secretFiles: withReal(opts.secretFiles ?? []),
+    projectFolders: withReal(opts.projectFolders ?? []),
+    agentHomes: withReal([...homes.flatMap((path) => [...AGENT_FOLDERS].map((folder) => join(path, folder))), ...(opts.agentHomes ?? [])]),
     rootsText: listText(outermost(asked).map((root) => tilde(homes, root))),
     places: [],
     placeRoots: [],
@@ -163,14 +178,17 @@ function workspacePlaces(cfg: Config, agents: AgentConfig[]): PlaceInput[] {
 
 export function policyFromConfig(cfg: Config, agents: AgentConfig[]): FilePolicy | null {
   const projects = agents.map((agent) => agent.projectRoot);
+  const worktrees = join(cfg.t3Home, "worktrees");
   const roots = cfg.fileRoots ?? [homedir(), tmpdir(), cfg.home, ...projects];
   if (roots.length === 0) return null;
   return filePolicy({
     home: homedir(),
     roots,
-    openFolders: [cfg.configDir, ...projects, join(cfg.t3Home, "worktrees"), join(cfg.t3Home, "userdata", "attachments")],
+    openFolders: [cfg.configDir, ...projects, worktrees, join(cfg.t3Home, "userdata", "attachments")],
     closedFolders: [cfg.t3Home],
     secretFiles: [cfg.elevenLabsKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token"), cfg.claudeCredentials],
+    projectFolders: [...projects, cfg.projectsDir, worktrees],
+    agentHomes: [cfg.claudeHome],
     places: workspacePlaces(cfg, agents),
   });
 }
@@ -191,10 +209,21 @@ export function homeDisplay(path: string): string {
   return tilde(withReal([homedir()]), path);
 }
 
-function hiddenAllowed(part: string, last: boolean, name: string, folder: boolean): boolean {
+function agentFolderFile(policy: FilePolicy, parts: string[], index: number): boolean {
+  const parent = `/${parts.slice(0, index).join("/")}`;
+  if (!policy.projectFolders.some((folder) => within(parent, folder)) || policy.agentHomes.includes(join(parent, parts[index]!))) return false;
+  const folders = parts.slice(index + 1, -1).map((part) => part.toLowerCase());
+  if (folders.length === 0 || AGENT_STATE.has(folders[0]!) || folders.some((part) => AGENT_DENIED_FOLDERS.has(part))) return false;
+  const name = parts.at(-1)!;
+  const original = name.replace(BACKUP_SUFFIX, "");
+  return ![...DENIED_NAMES, ...AGENT_DENIED_NAMES].some((pattern) => pattern.test(name) || pattern.test(original));
+}
+
+function hiddenAllowed(policy: FilePolicy, parts: string[], index: number, folder: boolean): boolean {
+  const part = parts[index]!;
   if (part === ".github") return true;
-  if ((part === ".claude" || part === ".codex") && (folder || /\.(md|markdown)$/i.test(name))) return true;
-  return last && SAFE_DOTFILES.test(part);
+  if (AGENT_FOLDERS.has(part) && (folder || /\.(md|markdown)$/i.test(parts.at(-1)!) || agentFolderFile(policy, parts, index))) return true;
+  return index === parts.length - 1 && SAFE_DOTFILES.test(part);
 }
 
 export function checkPath(policy: FilePolicy, path: string, opts: { folder?: boolean } = {}): FileRefusal | null {
@@ -209,8 +238,7 @@ export function checkPath(policy: FilePolicy, path: string, opts: { folder?: boo
   if (parts.some((part) => DENIED_FOLDERS.has(part.toLowerCase())) || (!isFolder && DENIED_NAMES.some((pattern) => pattern.test(name)))) return "denied";
   const from = open.length > 0 ? Math.min(...open.map(depth)) : 0;
   for (let index = from; index < parts.length; index += 1) {
-    const part = parts[index]!;
-    if (part.startsWith(".") && !hiddenAllowed(part, index === parts.length - 1, name, isFolder)) return "denied";
+    if (parts[index]!.startsWith(".") && !hiddenAllowed(policy, parts, index, isFolder)) return "denied";
   }
   return null;
 }
