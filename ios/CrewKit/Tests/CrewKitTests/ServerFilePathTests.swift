@@ -251,12 +251,25 @@ final class ServerFilePathTests: XCTestCase {
     }
 
     func testTextLines() {
-        XCTAssertEqual(ServerFileText.lines("a\nb\n"), ["a", "b"])
-        XCTAssertEqual(ServerFileText.lines("a\r\nb"), ["a", "b"])
-        XCTAssertEqual(ServerFileText.lines(""), [""])
-        XCTAssertEqual(ServerFileText.lines("\n\nx"), ["", "", "x"])
-        XCTAssertEqual(ServerFileText.lines("\tx"), ["    x"])
-        XCTAssertEqual(ServerFileText.lines(String(repeating: "a", count: 12), limit: 10), [String(repeating: "a", count: 10) + " …"])
+        func shown(_ text: String, limit: Int = ServerFileText.lineLimit) -> [String] {
+            ServerFileText.lines(text, limit: limit).map(\.shown)
+        }
+        XCTAssertEqual(shown("a\nb\n"), ["a", "b"])
+        XCTAssertEqual(shown("a\r\nb\rc"), ["a", "b", "c"])
+        XCTAssertEqual(shown(""), [""])
+        XCTAssertEqual(shown("\n\nx"), ["", "", "x"])
+        XCTAssertEqual(shown("\tx"), ["\tx"])
+        XCTAssertEqual(shown("a\u{0C}b\u{2028}c"), ["a b c"])
+        XCTAssertEqual(shown(String(repeating: "a", count: 12), limit: 10), [String(repeating: "a", count: 10) + " …"])
+        XCTAssertEqual(ServerFileText.lines("abcdef", limit: 4), [ServerTextLine("abcd", rest: "ef")])
+    }
+
+    func testTextColumns() {
+        XCTAssertEqual(ServerFileText.columns("abc"), 3)
+        XCTAssertEqual(ServerFileText.columns("\tx"), 5)
+        XCTAssertEqual(ServerFileText.columns("ab\tx"), 5)
+        XCTAssertEqual(ServerFileText.columns("файл"), 4)
+        XCTAssertEqual(ServerFileText.columns("漢字"), 4)
     }
 
     func testClock() {

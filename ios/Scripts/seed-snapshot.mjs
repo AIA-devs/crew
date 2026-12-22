@@ -433,6 +433,10 @@ const releasePlan = [
   "",
   "Лог сервера: [server.log](server.log)",
   "",
+  "Полный лог: [server-full.log](server-full.log)",
+  "",
+  "Строка лога: [6000](server-full.log:6000)",
+  "",
 ].join("\n");
 
 const serverLog = Array.from({ length: 90 }, (_, n) => {
@@ -449,6 +453,13 @@ const serverLog = Array.from({ length: 90 }, (_, n) => {
   return `2026-12-04 14:${minute}:${second}  ${lines[n % lines.length]}`;
 }).join("\n") + "\n";
 
+const fullLog = Array.from({ length: 12000 }, (_, n) => {
+  const line = `line ${String(n + 1).padStart(5, "0")}`;
+  if (n === 2) return `${line}\tcolumn\tafter tabs`;
+  if (n === 4) return `${line}  ${"long line, ".repeat(300)}end`;
+  return `${line}  INFO  t3: turn ${n % 97} went on for ${(n * 37) % 900} ms, no warnings`;
+}).join("\n") + "\n";
+
 function writeSnapshotFiles() {
   const folder = join(homedir(), "crew-snapshot");
   mkdirSync(folder, { recursive: true });
@@ -456,6 +467,7 @@ function writeSnapshotFiles() {
   writeFileSync(join(folder, "build-report.pdf"), buildReport());
   writeFileSync(join(folder, "screen.png"), desktopShot());
   writeFileSync(join(folder, "server.log"), serverLog);
+  writeFileSync(join(folder, "server-full.log"), fullLog);
   return "~/crew-snapshot";
 }
 

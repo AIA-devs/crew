@@ -39,7 +39,10 @@ enum PaletteUI {
     static let separator: UIColor = UIColor.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
     static let text: UIColor = UIColor.crew(light: 0x18181B, dark: 0xEDEDEF)
     static let text2: UIColor = UIColor.crew(light: 0x6C6C74, dark: 0xA1A1AA)
+    static let text3: UIColor = UIColor.crew(light: 0x9E9EA6, dark: 0x6E6E77)
     static let accentText: UIColor = UIColor.crew(light: 0x4747C2, dark: 0xA9A9FF)
+    static let accentSoft: UIColor = UIColor.crew(light: 0xECECFC, dark: 0x26264D)
+    static let selection: UIColor = UIColor.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.25, darkAlpha: 0.4)
 }
 
 enum Palette {
@@ -53,10 +56,10 @@ enum Palette {
 
     static let text: Color = Color(uiColor: PaletteUI.text)
     static let text2: Color = Color(uiColor: PaletteUI.text2)
-    static let text3: Color = Color.crew(light: 0x9E9EA6, dark: 0x6E6E77)
+    static let text3: Color = Color(uiColor: PaletteUI.text3)
 
     static let accent: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF)
-    static let accentSoft: Color = Color.crew(light: 0xECECFC, dark: 0x26264D)
+    static let accentSoft: Color = Color(uiColor: PaletteUI.accentSoft)
     static let accentText: Color = Color(uiColor: PaletteUI.accentText)
     static let onAccent: Color = Color.white
 

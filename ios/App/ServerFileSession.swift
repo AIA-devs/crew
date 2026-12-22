@@ -277,12 +277,12 @@ final class ServerFileSession: Identifiable {
         let text: String = draft
         parseTask?.cancel()
         parseTask = Task { @MainActor in
-            let blocks: [MarkdownBlock] = await Task.detached(priority: .userInitiated) {
-                MarkdownParser.blocks(text)
+            let document: MarkdownDocument = await Task.detached(priority: .userInitiated) {
+                MarkdownDocument(text)
             }.value
             guard !Task.isCancelled, case .loaded(let current, _) = self.phase else { return }
             self.previewed = text
-            self.phase = .loaded(current, .markdown(blocks))
+            self.phase = .loaded(current, .markdown(document))
         }
     }
 
