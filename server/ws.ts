@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Actions } from "./actions.ts";
 import type { Chat } from "./chat.ts";
-import { ACKED_FRAMES, CallSockets, Liveness, LOOKING_PING_MS, movedFrame, PING_FRAME, RecentKeys } from "./delivery.ts";
+import { ACKED_FRAMES, CallSockets, CATCH_UP_OVERLAP_MS, catchUpFrom, HISTORY_LIMIT, historySum, type HistorySum, Liveness, LOOKING_PING_MS, movedFrame, RecentKeys } from "./delivery.ts";
 import { errorText } from "./errors.ts";
 import type { InboxItem } from "./inbox.ts";
 import type { Memory } from "./memory.ts";
@@ -11,7 +11,7 @@ import { type ClientState, parseDeviceFrame, parsePresence, type Presence } from
 import type { SecretAnswerInput, SecretResult } from "./prompts.ts";
 import { AGENT_FRAMES, type AgentCommand, type AgentResult, type ArchivedAgent, type NewAgentInfo, NONCE_MAX, parseAgentCommand } from "./roster.ts";
 import type { SleepState } from "./sleep.ts";
-import { AGENT_ERRORS, humanError, TEXT } from "./texts.ts";
+import { AGENT_ERRORS, humanError, INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
 import { type TodoChange, type TodoItem, validTitle } from "./todos.ts";
@@ -255,8 +255,11 @@ export function parseAppDiag(frame: Record<string, unknown>, now: number): AppDi
   return { app, build: str(frame.build).slice(0, 40), launch: str(frame.launch).slice(0, 16), seq, clientAt: new Date(at).toISOString(), event, detail: str(frame.detail).slice(0, 8000) };
 }
 
-export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "todos" | "usage" | "archived" | "newAgent">): {
+type SnapshotDeps = Pick<WsDeps, "store" | "views" | "agentIds" | "speechRate" | "sleep" | "inbox" | "todos" | "usage" | "archived" | "newAgent">;
+
+export type Snapshot = {
   t: "snapshot";
+  at: string;
   agents: AgentView[];
   messages: Record<string, Message[]>;
   speechRate?: number;
@@ -266,12 +269,27 @@ export function snapshot(deps: Pick<WsDeps, "store" | "views" | "agentIds" | "sp
   usage: UsageMeter[];
   archived: ArchivedAgent[];
   newAgent?: NewAgentInfo;
-} {
+};
+
+export type CatchUp = Omit<Snapshot, "t"> & { t: "resume"; since: string; sums: Record<string, HistorySum> };
+
+export function snapshot(deps: SnapshotDeps, list = (agentId: string): Message[] => deps.store.recentMessages(agentId, HISTORY_LIMIT)): Snapshot {
   const messages: Record<string, Message[]> = {};
-  for (const agentId of deps.agentIds()) messages[agentId] = deps.store.recentMessages(agentId, 200);
+  for (const agentId of deps.agentIds()) messages[agentId] = list(agentId);
   const rate = deps.speechRate?.();
   const newAgent = deps.newAgent?.();
-  return { t: "snapshot", agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], todos: deps.todos?.() ?? [], usage: deps.usage?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
+  return { t: "snapshot", at: deps.store.now(), agents: deps.views(), messages, ...(rate === undefined ? {} : { speechRate: rate }), sleep: deps.sleep?.() ?? null, inbox: deps.inbox?.() ?? [], todos: deps.todos?.() ?? [], usage: deps.usage?.() ?? [], archived: deps.archived?.() ?? [], ...(newAgent ? { newAgent } : {}) };
+}
+
+export function catchUp(deps: SnapshotDeps, since: string): CatchUp {
+  const from = new Date(Date.parse(since) - CATCH_UP_OVERLAP_MS).toISOString();
+  const sums: Record<string, HistorySum> = {};
+  const changed = snapshot(deps, (agentId) => {
+    const stamps = deps.store.recentStamps(agentId, HISTORY_LIMIT);
+    sums[agentId] = historySum(stamps);
+    return stamps.filter((stamp) => stamp.at >= from).map((stamp) => deps.store.message(stamp.id)!);
+  });
+  return { ...changed, t: "resume", since, sums };
 }
 
 type MemoryWatch = { agentId: string; sig: string; json: string };
@@ -293,7 +311,7 @@ export class WsServer {
   constructor(deps: WsDeps) {
     this.deps = deps;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024, perMessageDeflate: { threshold: COMPRESS_FROM } });
-    this.wss.on("connection", (socket: WebSocket) => this.connect(socket));
+    this.wss.on("connection", (socket: WebSocket, req?: IncomingMessage) => this.connect(socket, catchUpFrom(req?.url, deps.store.now())));
     this.liveness = new Liveness<WebSocket>({ clock: deps.now, pingMs: deps.pingMs, deadMs: deps.deadMs });
     this.pinger = setInterval(() => this.sweep(), this.liveness.pingMs);
     this.pinger.unref?.();
@@ -307,7 +325,7 @@ export class WsServer {
 
   pingLooking(): number {
     const sockets = this.deps.hub.looking();
-    for (const socket of sockets) this.sendJson(socket, PING_FRAME);
+    for (const socket of sockets) this.ping(socket);
     return sockets.length;
   }
 
@@ -427,8 +445,12 @@ export class WsServer {
       this.deps.log("ws-dropped", null, { reason: "no answer to ping" });
       socket.terminate();
     }
-    for (const socket of ping) this.sendJson(socket, PING_FRAME);
+    for (const socket of ping) this.ping(socket);
     return { pinged: ping.length, dropped: drop.length };
+  }
+
+  private ping(socket: WebSocket): void {
+    this.sendJson(socket, { t: "ping", at: this.deps.store.now() });
   }
 
   private now(): number {
@@ -452,13 +474,13 @@ export class WsServer {
     this.wss.close();
   }
 
-  private connect(socket: WebSocket): void {
+  private connect(socket: WebSocket, since: string | null): void {
     const hub = this.deps.hub;
     hub.clients.add(socket);
     hub.heard(socket, this.now());
     this.liveness.track(socket);
     try {
-      socket.send(JSON.stringify(snapshot(this.deps)));
+      socket.send(JSON.stringify(since === null ? snapshot(this.deps) : catchUp(this.deps, since)));
       const voices = this.deps.voices?.();
       if (voices) socket.send(JSON.stringify({ t: "voices", voices }));
       const web = this.deps.webVersion?.() ?? null;
@@ -471,8 +493,8 @@ export class WsServer {
     let pending: Frame | null = null;
     socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
       this.liveness.touch(socket);
-      hub.heard(socket, this.now());
       if (isBinary) {
+        hub.heard(socket, this.now());
         const frame = pending;
         pending = null;
         if (!frame) return;
@@ -486,6 +508,8 @@ export class WsServer {
       } catch {
         return;
       }
+      if (frame?.t === "alive") return;
+      hub.heard(socket, this.now());
       if (!frame || typeof frame !== "object" || frame.t === "pong") return;
       if (BINARY_FRAMES.has(str(frame.t))) {
         pending = frame;
@@ -544,6 +568,21 @@ export class WsServer {
       if (agentId && this.deps.agentIds().includes(agentId)) this.deps.chat.notice(agentId, humanError(message));
       else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "banner", level: "error", text: humanError(message) }));
     }
+  }
+
+  private todoAdd(socket: WebSocket, frame: Frame): void {
+    const frames = this.deps.actions.frames;
+    const clientId = str(frame.clientId) || null;
+    const known = frames.seen(clientId);
+    if (known) {
+      this.sendJson(socket, known);
+      return;
+    }
+    const input = parseTodoAdd(frame);
+    if (!input) this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad todo frame" });
+    const ack = frames.accept(clientId, "todo.add", null, input ? {} : { error: INTAKE_ERRORS.todoTitle });
+    if (ack) this.sendJson(socket, ack);
+    if (input) this.deps.todoAdd?.(input.title);
   }
 
   private async secretAnswer(socket: WebSocket, frame: Frame, agentId: string): Promise<void> {
@@ -629,6 +668,10 @@ export class WsServer {
     switch (frame.t) {
       case "read":
         actions.markRead(agentId);
+        return;
+      case "snapshot.get":
+        this.deps.log("ws-full", null, { why: str(frame.why).slice(0, 200) });
+        this.sendJson(socket, snapshot(this.deps));
         return;
       case "device.register": {
         if (this.deps.hub.clients.has(socket)) this.deps.hub.ios.add(socket);
@@ -718,15 +761,9 @@ export class WsServer {
         }
         this.deps.setSleep?.(frame.on);
         return;
-      case "todo.add": {
-        const input = parseTodoAdd(frame);
-        if (!input) {
-          this.deps.log("ws-rejected", null, { frame: frame.t, error: "bad todo frame" });
-          return;
-        }
-        this.deps.todoAdd?.(input.title);
+      case "todo.add":
+        this.todoAdd(socket, frame);
         return;
-      }
       case "todo.set": {
         const input = parseTodoSet(frame);
         if (!input) {

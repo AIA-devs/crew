@@ -45,6 +45,7 @@ public enum TodoText {
     public static let sectionTitle = "To-do"
     public static let placeholder = "New task"
     public static let failed = "Couldn’t update the task"
+    public static let notAdded = "Not added"
     public static let limit = 200
 
     public static func clean(_ text: String) -> String {
@@ -138,6 +139,14 @@ public struct TodoEdits: Hashable, Sendable {
         return true
     }
 
+    public mutating func restart(at now: Date) {
+        changes = changes.mapValues { (change: TodoChange) -> TodoChange in
+            var change = change
+            change.sentAt = now
+            return change
+        }
+    }
+
     public mutating func confirm(_ todos: [TodoItem]) {
         guard !changes.isEmpty else { return }
         var byId: [String: TodoItem] = [:]
@@ -159,7 +168,7 @@ public struct TodoEdits: Hashable, Sendable {
         return late
     }
 
-    public func rows(_ todos: [TodoItem]) -> [TodoRow] {
+    public func rows(_ todos: [TodoItem], outbox: [OutboxItem] = []) -> [TodoRow] {
         var open: [TodoRow] = []
         var done: [TodoRow] = []
         var reopened: [TodoRow] = []
@@ -190,17 +199,28 @@ public struct TodoEdits: Hashable, Sendable {
         let latest = finished.enumerated().sorted { a, b in
             a.element.at == b.element.at ? a.offset < b.offset : a.element.at > b.element.at
         }.map(\.element.row)
-        return open + latest + done
+        return open + outbox.filter { $0.kind == .todo }.map(TodoRow.init(waiting:)) + latest + done
     }
 }
 
 public struct TodoRow: Hashable, Sendable, Identifiable {
     public var item: TodoItem
     public var pending: Bool
+    public var waiting: OutboxItem?
 
     public init(item: TodoItem, pending: Bool = false) {
         self.item = item
         self.pending = pending
+    }
+
+    public init(waiting: OutboxItem) {
+        self.init(item: TodoItem(id: "new-\(waiting.clientId)", title: waiting.text), pending: true)
+        self.waiting = waiting
+    }
+
+    public func tick(live: Bool) -> TickState? {
+        if let waiting { return waiting.tick }
+        return pending && !live ? .pending : nil
     }
 
     public var id: String { item.id }

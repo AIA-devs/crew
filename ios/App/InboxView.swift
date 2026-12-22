@@ -12,7 +12,7 @@ struct InboxView: View {
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            content(model.state.inboxPage(now: context.date, calendar: Calendar.current, todoEdits: todoEdits))
+            content(model.state.inboxPage(now: context.date, calendar: Calendar.current, todoEdits: todoEdits, outbox: model.outbox))
         }
         .background(Palette.canvas.ignoresSafeArea())
         .navigationTitle(InboxText.title)
@@ -27,30 +27,13 @@ struct InboxView: View {
         .onChange(of: model.state.todos) { _, items in
             todoEdits.confirm(items)
         }
-        .task(id: removals.deadline) {
-            guard let deadline = removals.deadline else { return }
-            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
-            do {
-                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            } catch {
-                return
-            }
-            removals.expire(now: max(Date(), deadline))
-        }
-        .task(id: todoEdits.deadline) {
-            guard let deadline = todoEdits.deadline else { return }
-            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
-            do {
-                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            } catch {
-                return
-            }
-            let late: [String] = todoEdits.expire(now: max(Date(), deadline), current: model.state.todos)
-            if !late.isEmpty {
+        .modifier(ConfirmWindow(deadline: removals.deadline, restart: { removals.restart(at: $0) }, expire: { removals.expire(now: $0) }))
+        .modifier(ConfirmWindow(deadline: todoEdits.deadline, restart: { todoEdits.restart(at: $0) }, expire: { (now: Date) in
+            if !todoEdits.expire(now: now, current: model.state.todos).isEmpty {
                 CrewHaptics.warning()
                 show(toast: TodoText.failed)
             }
-        }
+        }))
         .overlay(alignment: .bottom) {
             if let toast {
                 ToastLabel(text: toast)
@@ -320,14 +303,18 @@ struct TodoListSection: View {
     @State private var editText: String = ""
     @FocusState private var focus: TodoFocus?
 
-    private var online: Bool {
-        model.state.connection == .open
+    private var canAdd: Bool {
+        model.serverURL != nil
     }
 
     var body: some View {
         Section {
             ForEach(section.rows) { (row: TodoRow) in
-                todoRow(row)
+                if let waiting = row.waiting {
+                    waitingRow(row, waiting)
+                } else {
+                    todoRow(row)
+                }
             }
             addRow
         } header: {
@@ -370,6 +357,9 @@ struct TodoListSection: View {
                 .accessibilityValue(state)
                 .accessibilityHint("Edits the task")
             }
+            if let tick = row.tick(live: model.state.isLive) {
+                TickView(state: tick)
+            }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
@@ -387,6 +377,48 @@ struct TodoListSection: View {
                 }
             }
         }
+    }
+
+    private func waitingRow(_ row: TodoRow, _ waiting: OutboxItem) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "circle")
+                .font(.title3)
+                .foregroundStyle(Palette.text3)
+                .opacity(0.5)
+                .frame(minWidth: 32, minHeight: 32)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: row.title)
+                    .font(.crew(.body))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if waiting.failed {
+                    notAddedLine(waiting)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            TickView(state: waiting.tick)
+        }
+    }
+
+    private func notAddedLine(_ waiting: OutboxItem) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: (waiting.error ?? TodoText.notAdded) + " · ")
+                .foregroundStyle(Palette.urgent)
+            Button("Retry") {
+                model.retry(waiting.clientId)
+            }
+            .font(.crew(.caption).weight(.semibold))
+            .foregroundStyle(Palette.accentText)
+            Text(verbatim: " · ")
+                .foregroundStyle(Palette.urgent)
+            Button("Delete") {
+                model.discard(waiting.clientId)
+            }
+            .foregroundStyle(Palette.text2)
+        }
+        .font(.crew(.caption))
+        .buttonStyle(.borderless)
     }
 
     private func editField(_ row: TodoRow) -> some View {
@@ -422,7 +454,7 @@ struct TodoListSection: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "plus")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(online ? Palette.accentText : Palette.text3)
+                .foregroundStyle(canAdd ? Palette.accentText : Palette.text3)
                 .frame(width: 32, height: 32)
                 .accessibilityHidden(true)
             TextField(TodoText.placeholder, text: $draft, prompt: Text(TodoText.placeholder).foregroundStyle(Palette.text3))
@@ -440,13 +472,14 @@ struct TodoListSection: View {
                         draft = limited
                     }
                 }
-                .disabled(!online)
+                .disabled(!canAdd)
+                .accessibilityLabel(TodoText.placeholder)
         }
     }
 
     private func submit() {
         let text: String = draft
-        guard online, TodoText.fits(text) else { return }
+        guard canAdd, TodoText.fits(text) else { return }
         draft = ""
         focus = .add
         Task { @MainActor in

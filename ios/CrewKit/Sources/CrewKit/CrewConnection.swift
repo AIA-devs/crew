@@ -92,6 +92,9 @@ public struct ConnectionSettings: Hashable, Sendable {
     public var retryCap: TimeInterval = 10
     public var tickInterval: TimeInterval = 1
     public var silenceLimit: TimeInterval = 60
+    public var firstDataLimit: TimeInterval = 180
+    public var aliveInterval: TimeInterval = 15
+    public var stalledAfter: TimeInterval = 35
     public var ackTimeout: TimeInterval = 45
     public var connectTimeout: TimeInterval = 15
     public var secretTimeout: TimeInterval = 20
@@ -143,6 +146,10 @@ public actor CrewConnection {
     private var agentWaiters: [String: AgentWaiter] = [:]
     private var landings: [String: AgentLandingWait] = [:]
     private var snapshotOnSocket = false
+    private var openedAt: Date?
+    private var aliveAt: Date?
+    private var heldTodos: [String] = []
+    private var edits = OwnEdits()
     private var heldDiags: [ClientFrame] = []
     public static let heldDiagLimit = 20
     private var appDiags: AppDiagOutbox?
@@ -169,7 +176,7 @@ public actor CrewConnection {
     }
 
     public var snapshot: CrewSnapshot {
-        CrewSnapshot(state: state, outbox: outbox.items)
+        CrewSnapshot(state: edits.applied(to: state), outbox: outbox.items)
     }
 
     public func start() {
@@ -270,6 +277,7 @@ public actor CrewConnection {
         let wasRunning = running
         stop()
         state = CrewState()
+        edits = OwnEdits()
         if wasRunning { start() }
     }
 
@@ -403,19 +411,30 @@ public actor CrewConnection {
 
     @discardableResult
     public func setPinned(agentId: String, pinned: Bool) -> Bool {
-        rawSend(.agentPin(agentId: agentId, pinned: pinned))
+        guard rawSend(.agentPin(agentId: agentId, pinned: pinned)) else { return false }
+        edits.pin(agentId, pinned, at: now())
+        edits.confirm(state)
+        publish()
+        return true
     }
 
     @discardableResult
     public func setSleep(_ on: Bool) -> Bool {
-        rawSend(.sleepSet(on: on))
+        guard rawSend(.sleepSet(on: on)) else { return false }
+        edits.sleep(on, at: now())
+        edits.confirm(state)
+        publish()
+        return true
     }
 
     @discardableResult
     public func addTodo(title: String) -> Bool {
         let clean = TodoText.clean(title)
         guard TodoText.fits(clean) else { return false }
-        return rawSend(.todoAdd(title: clean))
+        let item = outbox.addTodo(title: clean, now: now())
+        transmit([item.clientId])
+        publish()
+        return true
     }
 
     @discardableResult
@@ -654,8 +673,8 @@ public actor CrewConnection {
         liveness.received(now: now())
         switch message {
         case .text(let text):
-            guard let frame = ServerFrame.decode(text) else { return }
-            handle(frame)
+            guard let (frame, at) = ServerFrame.timed(Data(text.utf8)) else { return }
+            handle(frame, at: at)
         case .data(let data):
             let header = expectBinary
             expectBinary = nil
@@ -668,7 +687,7 @@ public actor CrewConnection {
             if !isOpen {
                 setConnection(backoff.attempt >= 2 ? .offline : .connecting)
             }
-            let transport = factory(url)
+            let transport = factory(address)
             self.transport = transport
             do {
                 try await transport.connect()
@@ -699,6 +718,12 @@ public actor CrewConnection {
             guard gen == generation, running else { return }
             await waitBeforeRetry()
         }
+    }
+
+    private var address: URL {
+        guard state.ready, let at = state.syncedAt, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "since", value: at)]
+        return parts.url ?? url
     }
 
     private func waitBeforeRetry() async {
@@ -736,6 +761,9 @@ public actor CrewConnection {
         expectBinary = nil
         snapshotOnSocket = false
         backoff.reset()
+        openedAt = now()
+        aliveAt = nil
+        liveness.silenceLimit = settings.firstDataLimit
         liveness.opened(now: now())
         state.connection = .open
         if let registration { _ = rawSend(.deviceRegister(registration)) }
@@ -747,7 +775,8 @@ public actor CrewConnection {
         for frame in diags { _ = rawSend(frame) }
         flushAppDiags()
         let resend = outbox.prepareResend(now: now())
-        transmit(resend.map(\.clientId))
+        heldTodos = resend.filter { $0.kind == .todo && $0.sentAt != nil }.map(\.clientId)
+        transmit(resend.map(\.clientId).filter { !heldTodos.contains($0) })
         publish()
     }
 
@@ -796,14 +825,59 @@ public actor CrewConnection {
         if isOpen && liveness.isDead(now: current) {
             forceReconnect()
         }
-        let before = outbox
-        outbox.tick(now: current)
-        if outbox != before { publish() }
+        sayAlive(current)
+        let before = (outbox, edits, state.stalled)
+        noteStall(current)
+        outbox.tick(now: current, live: state.isLive)
+        if state.isLive { edits.expire(now: current) }
+        if (outbox, edits, state.stalled) != before { publish() }
     }
 
-    private func handle(_ frame: ServerFrame) {
+    private func sayAlive(_ current: Date) {
+        guard isOpen, !state.isLive, let openedAt else { return }
+        let last = [openedAt, aliveAt, liveness.lastReceived].compactMap { $0 }.max() ?? openedAt
+        guard current.timeIntervalSince(last) >= settings.aliveInterval else { return }
+        aliveAt = current
+        _ = rawSend(.alive)
+    }
+
+    private func noteStall(_ current: Date) {
+        let stalled: Bool = isOpen && state.fresh && liveness.isSilent(for: settings.stalledAfter, now: current)
+        guard stalled != state.stalled else { return }
+        state.stalled = stalled
+        if !stalled { restartTimers(current) }
+    }
+
+    private func restartTimers(_ current: Date) {
+        outbox.restartTimers(now: current)
+        edits.restart(at: current)
+    }
+
+    private func dataArrived(_ frame: ServerFrame, at: String?) {
+        guard case .snapshot(_, let lists, _, _, _, _, _, _, let todos) = frame else { return }
+        let refresh: Bool = snapshotOnSocket
+        let wasLive: Bool = state.isLive
+        snapshotOnSocket = true
+        liveness.silenceLimit = settings.silenceLimit
+        state.apply(frame, refresh: refresh)
+        state.syncedAt = at
+        outbox.settle(with: lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question })
+        outbox.settleTodos(todos ?? [])
+        let held = heldTodos
+        heldTodos = []
+        transmit(held)
+        if !wasLive { restartTimers(now()) }
+    }
+
+    private func handle(_ received: ServerFrame, at: String?) {
+        var frame = received
+        var wrong: [String] = []
+        if case .resume(let changes, let sums) = received {
+            (frame, wrong) = state.caughtUp(changes, sums: sums)
+        }
         switch frame {
         case .ping:
+            if state.fresh, let at { state.syncedAt = at }
             _ = rawSend(.pong)
             return
         case .callAudio(let header):
@@ -837,23 +911,27 @@ public actor CrewConnection {
         default:
             break
         }
-        var refresh = false
-        if case .snapshot = frame {
-            refresh = snapshotOnSocket
-            snapshotOnSocket = true
-        }
-        state.apply(frame, refresh: refresh)
         switch frame {
-        case .snapshot(_, let lists, _, _, _, _, _, _, _):
-            let all = lists.values.flatMap { $0 }.filter { $0.clientId != nil || $0.kind == .question }
-            outbox.settle(with: all)
+        case .snapshot:
+            dataArrived(frame, at: at)
+            if !wrong.isEmpty {
+                state.awaitFullHistory()
+                liveness.silenceLimit = settings.firstDataLimit
+                _ = rawSend(.snapshotGet(why: "history differs: " + wrong.joined(separator: ", ")))
+            }
         case .memory(_, let view):
+            state.apply(frame)
             if let view { outbox.settleMemory(view) }
         case .message(let message):
+            state.apply(frame)
             outbox.settle(with: [message])
+        case .todos(let todos):
+            state.apply(frame)
+            outbox.settleTodos(todos)
         default:
-            break
+            state.apply(frame)
         }
+        edits.confirm(state)
         continuation.yield(.frame(frame))
         publish()
         checkLandings()

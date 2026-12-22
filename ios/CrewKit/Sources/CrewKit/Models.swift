@@ -492,20 +492,24 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var kind: MessageKind
     public var body: JSONValue
     public var createdAt: String
+    public var updatedAt: String?
     public var topic: String?
 
-    public init(id: Int, agentId: String, role: MessageRole, kind: MessageKind, body: JSONValue, createdAt: String, topic: String? = nil) {
+    public var changedAt: String { updatedAt ?? createdAt }
+
+    public init(id: Int, agentId: String, role: MessageRole, kind: MessageKind, body: JSONValue, createdAt: String, updatedAt: String? = nil, topic: String? = nil) {
         self.id = id
         self.agentId = agentId
         self.role = role
         self.kind = kind
         self.body = body
         self.createdAt = createdAt
+        self.updatedAt = updatedAt
         self.topic = topic
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, agentId, role, kind, body, createdAt, topic
+        case id, agentId, role, kind, body, createdAt, updatedAt, topic
     }
 
     public init(from decoder: Decoder) throws {
@@ -516,6 +520,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         kind = c.lenient(MessageKind.self, .kind) ?? .notice
         body = c.lenient(JSONValue.self, .body) ?? .null
         createdAt = c.lenient(String.self, .createdAt) ?? ""
+        updatedAt = c.lenient(String.self, .updatedAt)
         topic = c.lenient(String.self, .topic)
     }
 }

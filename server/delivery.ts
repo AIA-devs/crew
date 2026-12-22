@@ -5,12 +5,30 @@ export const LOOKING_PING_MS = 10_000;
 export const DEAD_MS = 60_000;
 export const CLIENT_FRAME_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const ACKED_FRAMES: ReadonlySet<string> = new Set(["send", "answer", "voice.message", "call.start", "call.text", "memory.fix"]);
-export const PING_FRAME = { t: "ping" } as const;
+export const HISTORY_LIMIT = 200;
+export const CATCH_UP_OVERLAP_MS = 2 * 60_000;
 
 export type Ack = { t: "ack"; clientId: string; callId?: string; error?: string };
 
 export function movedFrame(callId: string): { t: "call.moved"; callId: string } {
   return { t: "call.moved", callId };
+}
+
+export type HistorySum = { count: number; sum: string };
+
+export function historySum(stamps: readonly { id: number; at: string }[]): HistorySum {
+  let hash = 0x811c9dc5;
+  for (const { id, at } of stamps) {
+    for (const byte of Buffer.from(`${id}:${at};`)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  }
+  return { count: stamps.length, sum: hash.toString(16).padStart(8, "0") };
+}
+
+export function catchUpFrom(url: string | undefined, now: string): string | null {
+  const raw = new URL(url ?? "/", "http://crew.local").searchParams.get("since");
+  const at = raw === null ? NaN : Date.parse(raw);
+  if (!Number.isFinite(at) || at > Date.parse(now)) return null;
+  return new Date(at).toISOString();
 }
 
 export class ClientFrames {

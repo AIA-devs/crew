@@ -10,8 +10,11 @@ export type Message = {
   kind: Kind;
   body: any;
   createdAt: string;
+  updatedAt?: string;
   topic?: string | null;
 };
+
+export type MessageStamp = { id: number; at: string };
 
 export type AgentRow = {
   id: string;
@@ -458,6 +461,7 @@ export class Store {
       kind: String(row.kind) as Kind,
       body: parse(row.body_json) ?? {},
       createdAt: String(row.created_at),
+      ...(row.updated_at == null || row.updated_at === row.created_at ? {} : { updatedAt: String(row.updated_at) }),
       topic: row.topic == null ? null : String(row.topic),
     };
   }
@@ -485,6 +489,14 @@ export class Store {
       .prepare("SELECT * FROM (SELECT * FROM messages WHERE agent_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC")
       .all(agentId, limit)
       .map((row) => this.toMessage(row));
+  }
+
+  recentStamps(agentId: string, limit: number): MessageStamp[] {
+    return this.db
+      .prepare("SELECT id, COALESCE(updated_at, created_at) AS at FROM messages WHERE agent_id = ? ORDER BY id DESC LIMIT ?")
+      .all(agentId, limit)
+      .map((row) => ({ id: Number(row.id), at: String(row.at) }))
+      .reverse();
   }
 
   messagesBetween(agentId: string, after: string, upTo: string): Message[] {

@@ -14,6 +14,7 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
         case voice
         case call
         case memory
+        case todo
     }
 
     public enum Status: Hashable, Sendable {
@@ -54,7 +55,10 @@ public struct Outbox: Hashable, Sendable {
     public var ackedAnswerTTL: TimeInterval = 15
     public var callStartTTL: TimeInterval = 12
 
+    public static let todoClockSkew: TimeInterval = 120
+
     public private(set) var items: [OutboxItem] = []
+    private var settledTodos: Set<String> = []
 
     public init() {}
 
@@ -119,6 +123,24 @@ public struct Outbox: Hashable, Sendable {
         return add(kind: .memory, agentId: agentId, text: correction ?? "", questionId: nil, frame: .memoryFix(agentId: agentId, itemId: itemId, action: action, text: correction, clientId: clientId), clientId: clientId, now: now)
     }
 
+    @discardableResult
+    public mutating func addTodo(title: String, now: Date) -> OutboxItem {
+        let clientId = ClientID.make()
+        return add(kind: .todo, agentId: "", text: title, questionId: nil, frame: .todoAdd(title: title, clientId: clientId), clientId: clientId, now: now)
+    }
+
+    public mutating func settleTodos(_ todos: [TodoItem]) {
+        items.removeAll { (item: OutboxItem) -> Bool in
+            guard item.kind == .todo else { return false }
+            let earliest = item.createdAt.addingTimeInterval(-Outbox.todoClockSkew)
+            let hit = todos.first { (todo: TodoItem) -> Bool in
+                todo.title == item.text && !settledTodos.contains(todo.id) && (CrewDate.parse(todo.createdAt).map { $0 >= earliest } ?? false)
+            }
+            if let hit { settledTodos.insert(hit.id) }
+            return hit != nil || item.ackedAt != nil
+        }
+    }
+
     public mutating func settleMemory(_ view: MemoryView) {
         items.removeAll { item in
             guard item.kind == .memory, item.agentId == view.agentId, item.ackedAt != nil, let fix = item.memoryFix else { return false }
@@ -160,15 +182,22 @@ public struct Outbox: Hashable, Sendable {
         items[index].failed = false
     }
 
-    public mutating func tick(now: Date) {
+    public mutating func restartTimers(now: Date) {
+        for index in items.indices where items[index].sentAt != nil && items[index].ackedAt == nil {
+            items[index].sentAt = now
+        }
+    }
+
+    public mutating func tick(now: Date, live: Bool = true) {
         items.removeAll { item in
             if item.kind == .call {
                 return now.timeIntervalSince(item.createdAt) > callStartTTL + 3
             }
             guard let ackedAt = item.ackedAt else { return false }
-            let ttl = (item.kind == .answer || item.kind == .memory || item.questionId != nil) ? ackedAnswerTTL : ackedMessageTTL
+            let ttl = (item.kind == .answer || item.kind == .memory || item.kind == .todo || item.questionId != nil) ? ackedAnswerTTL : ackedMessageTTL
             return now.timeIntervalSince(ackedAt) > ttl
         }
+        guard live else { return }
         for index in items.indices {
             let item = items[index]
             guard item.kind != .call, item.ackedAt == nil, !item.failed, let sentAt = item.sentAt else { continue }
@@ -197,6 +226,13 @@ public struct Outbox: Hashable, Sendable {
 
     public mutating func restore(_ pending: [PendingSend]) {
         for send in pending where item(send.clientId) == nil {
+            if send.todo == true {
+                add(kind: .todo, agentId: "", text: send.text, questionId: nil, frame: .todoAdd(title: send.text, clientId: send.clientId), clientId: send.clientId, now: send.createdAt)
+                items[items.count - 1].sentAt = send.createdAt
+                items[items.count - 1].failed = send.failed
+                items[items.count - 1].error = send.error
+                continue
+            }
             add(kind: .text, agentId: send.agentId, text: send.text, questionId: nil, frame: .send(agentId: send.agentId, text: send.text, clientId: send.clientId, replyTo: send.replyToId, attachments: send.attachments.map(\.id)), replyTo: send.reply, attachments: send.attachments, clientId: send.clientId, now: send.createdAt)
             items[items.count - 1].failed = send.failed
             items[items.count - 1].error = send.error
@@ -204,7 +240,7 @@ public struct Outbox: Hashable, Sendable {
     }
 
     public mutating func dropPendingTexts() {
-        items.removeAll { $0.kind == .text && $0.ackedAt == nil }
+        items.removeAll { ($0.kind == .text || $0.kind == .todo) && $0.ackedAt == nil }
     }
 
     public mutating func dropFailedAnswers(questionId: String) {
@@ -214,7 +250,7 @@ public struct Outbox: Hashable, Sendable {
     public mutating func settle(with messages: [Message]) {
         var used = Set<Int>()
         var settled = Set<String>()
-        for item in items where item.kind != .call && item.kind != .memory {
+        for item in items where item.kind != .call && item.kind != .memory && item.kind != .todo {
             guard let hit = messages.first(where: { !used.contains($0.id) && (Outbox.settles(item, $0) || Outbox.questionSettles(item, $0)) }) else { continue }
             settled.insert(item.clientId)
             if hit.kind != .question { used.insert(hit.id) }
@@ -267,8 +303,12 @@ public struct Liveness: Hashable, Sendable {
     }
 
     public func isDead(now: Date) -> Bool {
+        isSilent(for: silenceLimit, now: now)
+    }
+
+    public func isSilent(for limit: TimeInterval, now: Date) -> Bool {
         guard let lastReceived else { return false }
-        return now.timeIntervalSince(lastReceived) > silenceLimit
+        return now.timeIntervalSince(lastReceived) > limit
     }
 }
 

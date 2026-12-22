@@ -178,8 +178,8 @@ final class ProfileAgendaSleepTests: XCTestCase {
         let snapshot = try Fixture.text("snapshot-v17.json")
         let pool = TransportPool { $0.deliver(text: snapshot) }
         let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: settings, factory: { pool.make($0) })
-        let offline = await connection.addTodo(title: "Call the bank")
-        XCTAssertFalse(offline)
+        let offline = await connection.addTodo(title: "Written offline")
+        XCTAssertTrue(offline)
         await connection.start()
         _ = await eventually { await connection.state.connection == .open }
         let refused = await [
@@ -199,9 +199,12 @@ final class ProfileAgendaSleepTests: XCTestCase {
         let transport = try XCTUnwrap(pool.transports.first)
         let written = await eventually { transport.sentTypes.contains("todo.remove") }
         XCTAssertTrue(written)
+        let ids = await connection.outbox.items.map(\.clientId)
+        XCTAssertEqual(ids.count, 2)
         let todoTexts = transport.sentTexts.filter { $0.contains("\"todo.") }
         XCTAssertEqual(todoTexts, [
-            #"{"t":"todo.add","title":"Call the bank"}"#,
+            #"{"clientId":"\#(ids[0])","t":"todo.add","title":"Written offline"}"#,
+            #"{"clientId":"\#(ids[1])","t":"todo.add","title":"Call the bank"}"#,
             #"{"done":true,"id":"t1","t":"todo.set"}"#,
             #"{"id":"t2","t":"todo.set","title":"Renew the domain"}"#,
             #"{"id":"t3","t":"todo.remove"}"#,

@@ -39,8 +39,9 @@ public struct PendingSend: Codable, Hashable, Sendable {
     public var createdAt: Date
     public var failed: Bool
     public var error: String?
+    public var todo: Bool?
 
-    public init(clientId: String, agentId: String, text: String, replyToId: Int? = nil, reply: ReplyRef? = nil, attachments: [Attachment] = [], createdAt: Date, failed: Bool = false, error: String? = nil) {
+    public init(clientId: String, agentId: String, text: String, replyToId: Int? = nil, reply: ReplyRef? = nil, attachments: [Attachment] = [], createdAt: Date, failed: Bool = false, error: String? = nil, todo: Bool? = nil) {
         self.clientId = clientId
         self.agentId = agentId
         self.text = text
@@ -50,9 +51,14 @@ public struct PendingSend: Codable, Hashable, Sendable {
         self.createdAt = createdAt
         self.failed = failed
         self.error = error
+        self.todo = todo
     }
 
     public init?(_ item: OutboxItem) {
+        if item.kind == .todo, item.ackedAt == nil {
+            self.init(clientId: item.clientId, agentId: "", text: item.text, createdAt: item.createdAt, failed: item.failed, error: item.error, todo: true)
+            return
+        }
         guard item.kind == .text, item.ackedAt == nil, case .send(let agentId, let text, let clientId, let replyTo, _) = item.frame else { return nil }
         self.init(clientId: clientId, agentId: agentId, text: text, replyToId: replyTo, reply: item.replyTo, attachments: item.attachments, createdAt: item.createdAt, failed: item.failed, error: item.error)
     }

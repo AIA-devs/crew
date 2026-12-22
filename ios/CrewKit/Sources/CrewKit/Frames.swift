@@ -25,6 +25,7 @@ public struct BannerLevel: RawRepresentable, Codable, Hashable, Sendable {
 
 public enum ServerFrame: Hashable, Sendable {
     case snapshot(agents: [AgentView], messages: [String: [Message]], speechRate: Double? = nil, sleep: SleepState? = nil, inbox: [InboxItem]? = nil, archived: [ArchivedAgent]? = nil, newAgent: NewAgentInfo? = nil, usage: [UsageMeter]? = nil, todos: [TodoItem]? = nil)
+    indirect case resume(changes: ServerFrame, sums: [String: HistorySum])
     case sleep(SleepState?)
     case inbox([InboxItem])
     case todos([TodoItem])
@@ -53,6 +54,7 @@ public enum ServerFrame: Hashable, Sendable {
     public var type: String {
         switch self {
         case .snapshot: return "snapshot"
+        case .resume: return "resume"
         case .sleep: return "sleep"
         case .inbox: return "inbox"
         case .todos: return "todos"
@@ -85,22 +87,28 @@ public enum ServerFrame: Hashable, Sendable {
     }
 
     public static func decode(_ data: Data) -> ServerFrame? {
+        timed(data)?.frame
+    }
+
+    static func timed(_ data: Data) -> (frame: ServerFrame, at: String?)? {
         guard let raw = try? JSONDecoder().decode(RawFrame.self, from: data) else { return nil }
-        return raw.frame
+        return (raw.frame, raw.at)
     }
 }
 
 private struct RawFrame: Decodable {
     let frame: ServerFrame
+    let at: String?
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree, todos
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree, todos, at, sums
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         let type = c.lenient(String.self, .t) ?? ""
         frame = RawFrame.parse(type, c) ?? .unknown(type: type)
+        at = c.lenient(String.self, .at)
     }
 
     static func parse(_ type: String, _ c: KeyedDecodingContainer<Keys>) -> ServerFrame? {
@@ -117,6 +125,9 @@ private struct RawFrame: Decodable {
             let usage = c.lenient([Lossy<UsageMeter>].self, .usage).map { $0.compactMap(\.value) }
             let todos = c.lenient([Lossy<TodoItem>].self, .todos).map { $0.compactMap(\.value) }
             return .snapshot(agents: agents, messages: messages, speechRate: SpeechRate.clamp(c.lenient(Double.self, .speechRate)), sleep: c.lenient(SleepState.self, .sleep), inbox: inbox, archived: archived, newAgent: c.lenient(NewAgentInfo.self, .newAgent), usage: usage, todos: todos)
+        case "resume":
+            guard let changes = parse("snapshot", c), let sums = c.lenient([String: HistorySum].self, .sums) else { return nil }
+            return .resume(changes: changes, sums: sums)
         case "sleep":
             return .sleep(c.lenient(SleepState.self, .sleep))
         case "inbox":
@@ -254,6 +265,8 @@ public enum ClientFrame: Hashable, Sendable {
     case callDiag(agentId: String, callId: String, event: String, detail: String)
     case read(agentId: String)
     case pong
+    case alive
+    case snapshotGet(why: String)
     case agentVoice(agentId: String, voiceId: String)
     case deviceRegister(DeviceRegistration)
     case presence(visible: Bool, agentId: String?, why: String? = nil)
@@ -270,7 +283,7 @@ public enum ClientFrame: Hashable, Sendable {
     case treeWatch(on: Bool)
     case inboxRefresh
     case usageRefresh
-    case todoAdd(title: String)
+    case todoAdd(title: String, clientId: String? = nil)
     case todoSet(id: String, done: Bool?, title: String?)
     case todoRemove(id: String)
     case memoryFix(agentId: String, itemId: String, action: MemoryFixAction, text: String?, clientId: String)
@@ -286,6 +299,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .voiceMessage(_, _, let clientId, _, _, _): return clientId
         case .callStart(_, let clientId): return clientId
         case .memoryFix(_, _, _, _, let clientId): return clientId
+        case .todoAdd(_, let clientId): return clientId
         default: return nil
         }
     }
@@ -313,6 +327,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo, let attachments): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo, attachments: attachments)
         case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
         case .memoryFix(let agentId, let itemId, let action, let text, _): return .memoryFix(agentId: agentId, itemId: itemId, action: action, text: text, clientId: clientId)
+        case .todoAdd(let title, _): return .todoAdd(title: title, clientId: clientId)
         default: return self
         }
     }
@@ -358,6 +373,10 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "read", "agentId": .string(agentId)]
         case .pong:
             return ["t": "pong"]
+        case .alive:
+            return ["t": "alive"]
+        case .snapshotGet(let why):
+            return ["t": "snapshot.get", "why": .string(why)]
         case .agentVoice(let agentId, let voiceId):
             return ["t": "agent.voice", "agentId": .string(agentId), "voiceId": .string(voiceId)]
         case .deviceRegister(let device):
@@ -406,8 +425,10 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "inbox.refresh"]
         case .usageRefresh:
             return ["t": "usage.refresh"]
-        case .todoAdd(let title):
-            return ["t": "todo.add", "title": .string(title)]
+        case .todoAdd(let title, let clientId):
+            var object: [String: JSONValue] = ["t": "todo.add", "title": .string(title)]
+            if let clientId { object["clientId"] = .string(clientId) }
+            return .object(object)
         case .todoSet(let id, let done, let title):
             var object: [String: JSONValue] = ["t": "todo.set", "id": .string(id)]
             if let done { object["done"] = .bool(done) }

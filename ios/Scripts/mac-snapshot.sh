@@ -669,6 +669,7 @@ picture_failed=""
 hit_failed=""
 gif_failed=""
 drafts_failed=""
+behind_failed=""
 video_failed=""
 
 verdict() {
@@ -700,6 +701,9 @@ verdict() {
       ;;
     picture-*)
       [[ "$2" == FAIL* ]] && picture_failed+=" $1"
+      ;;
+    behind-*)
+      [[ "$2" == FAIL* ]] && behind_failed+=" $1"
       ;;
     draft-*)
       [[ "$2" == FAIL* ]] && drafts_failed+=" $1"
@@ -2941,6 +2945,65 @@ drafts() {
   quit_app
 }
 
+behind_todos() { db "SELECT count(*) FROM todos WHERE title = ?" "$1"; }
+
+behind_field() {
+  local clicked x y above
+  clicked="$(run_tool click "$(app_pid)" "=New task" AXText)"
+  note "new task: $clicked"
+  [[ "$clicked" == clicked* ]] && return 0
+  read -r _ above _ <<< "$(run_tool frame "$(app_pid)" "Send the Atlas invoice")"
+  read -r x y _ <<< "$(run_tool frame "$(app_pid)" "Renew the passport")"
+  [[ "$above" =~ ^[0-9]+$ && "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ ]] || return 1
+  note "new task by its place: $(run_tool clicks "$((x + 30))" "$((y + y - above + 10))" 1)"
+}
+
+behind() {
+  local mode="$1" tag="$2" w="$3" h="$4" slow=4899 hold="$out/behind.hold" log="$out/$2-proxy-$1.log" port proxy title sockets
+  port="$(echo "$socket" | sed -E 's#^wss?://[^/:]+:([0-9]+).*#\1#')"
+  title="Typed while behind $mode"
+  rm -f "$hold"
+  node "$here/held-proxy.mjs" "$slow" "$port" "$hold" > "$log" 2>&1 &
+  proxy=$!
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" -crew.serverURL "ws://127.0.0.1:$slow/ws" || { kill "$proxy"; return 1; }
+  sleep 5
+  shot "$tag-before-$mode"
+  quit_app
+  touch "$hold"
+  start "$mode-$tag-held" "$w" "$h" -crew.serverURL "ws://127.0.0.1:$slow/ws" || { kill "$proxy"; return 1; }
+  press "Tasks, " || true
+  sleep 2
+  if has_label "Updating…"; then verdict "behind-says-updating-$mode" pass; else verdict "behind-says-updating-$mode" "FAIL (no Updating… in the window)"; fi
+  if behind_field; then
+    sleep 0.8
+    run_tool type "$title" > /dev/null
+    sleep 0.5
+    run_tool key return > /dev/null
+  fi
+  sleep 1.5
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-waiting-$mode.txt"
+  shot "$tag-todo-waiting-$mode"
+  if has_label "$title" && has_label "Sending"; then verdict "behind-todo-waits-in-sight-$mode" "pass (on the server: $(behind_todos "$title"))"; else verdict "behind-todo-waits-in-sight-$mode" "FAIL (the task or its clock is not in the window; on the server: $(behind_todos "$title"))"; fi
+  sleep 65
+  sockets="$(grep -c "opened while held" "$log")"
+  shot "$tag-todo-waiting-over-a-minute-$mode"
+  if [ "$sockets" = 1 ] && has_label "Updating…"; then verdict "behind-waits-for-a-slow-load-$mode" pass; else verdict "behind-waits-for-a-slow-load-$mode" "FAIL (sockets opened: $sockets, 1 expected; or Updating… is gone)"; fi
+  if has_label "$title" && has_label "Sending"; then verdict "behind-todo-still-waits-after-a-minute-$mode" pass; else verdict "behind-todo-still-waits-after-a-minute-$mode" "FAIL (the task or its clock is gone)"; fi
+  rm -f "$hold"
+  for _ in $(seq 1 20); do
+    has_label "Mark as done: $title" && break
+    sleep 0.5
+  done
+  sleep 1
+  shot "$tag-todo-arrived-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-arrived-$mode.txt"
+  if has_label "Mark as done: $title" && ! has_label "Updating…" && [ "$(behind_todos "$title")" = 1 ]; then verdict "behind-todo-lands-once-$mode" pass; else verdict "behind-todo-lands-once-$mode" "FAIL (the task is not on the list, or still Updating…; on the server: $(behind_todos "$title"), 1 expected)"; fi
+  note "proxy: $(grep -E "^(opened|closed)" "$log" | tr '\n' ';')"
+  quit_app
+  kill "$proxy"
+}
+
 page_default() {
   local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
   [ -n "$first" ] && [ -n "$second" ] || return 0
@@ -3936,6 +3999,9 @@ if want flock; then
   flock_view light 48-default "$width" "$height" keys
   flock_view light 49-narrow 900 600
 fi
+if [[ ",$steps," == *",behind,"* ]]; then
+  behind light 62-default "$width" "$height"
+fi
 if [[ ",$steps," == *",history,"* ]]; then
   steady dark 59-wide 1470 920
   send_scene dark 60-wide 1470 920 8
@@ -3977,6 +4043,9 @@ fi
 if [ -n "$drafts_failed" ]; then
   note "draft checks failed:$drafts_failed"
 fi
+if [ -n "$behind_failed" ]; then
+  note "slow link checks failed:$behind_failed"
+fi
 if [ -n "$gif_failed" ]; then
   note "gif checks failed:$gif_failed"
 fi
@@ -3986,6 +4055,6 @@ fi
 if [ -n "$video_failed" ]; then
   note "video checks failed:$video_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ]; then
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ] || [ -n "$behind_failed" ]; then
   exit 1
 fi
