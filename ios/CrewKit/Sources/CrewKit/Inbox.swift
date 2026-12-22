@@ -323,7 +323,7 @@ extension CrewState {
         return messages(for: message.agentId).last { $0.id == message.id } ?? message
     }
 
-    public func inboxPage(now: Date, calendar: Calendar, todoEdits: TodoEdits = TodoEdits()) -> InboxPage {
+    public func inboxPage(now: Date, calendar: Calendar, todoEdits: TodoEdits = TodoEdits(), outbox: [OutboxItem] = []) -> InboxPage {
         let shown = inbox.filter(\.isShowable)
         var grouped: [InboxSectionKind: [InboxEntry]] = [:]
         for item in shown {
@@ -346,7 +346,7 @@ extension CrewState {
             guard let entries = grouped[kind], !entries.isEmpty else { return nil }
             return InboxSection(kind: kind, entries: entries)
         }
-        let todo = TodoSection(rows: todoEdits.rows(todos))
+        let todo = TodoSection(rows: todoEdits.rows(todos, outbox: outbox))
         let open = todo.openCount
         return InboxPage(sections: sections, summary: InboxText.summary(shown, todos: open), count: shown.count + open, tone: InboxText.tone(shown), todo: todo)
     }

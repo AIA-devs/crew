@@ -68,6 +68,7 @@ export const INTAKE_ERRORS = {
   audioTooLarge: "The recording is larger than 500 MB.",
   videoTooLarge: "The video is larger than 2 GB.",
   fileEmpty: "The file is empty.",
+  todoTitle: "The task is empty or longer than 200 characters.",
   memoryLineChanged: "This line has changed. Look again.",
   memoryCorrection: "Write the corrected line, up to 1000 characters.",
 } as const;

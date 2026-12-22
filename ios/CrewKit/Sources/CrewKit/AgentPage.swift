@@ -119,6 +119,10 @@ public struct PendingRemovals: Hashable, Sendable {
         return true
     }
 
+    public mutating func restart(at now: Date) {
+        sentAt = sentAt.mapValues { _ in now }
+    }
+
     public mutating func confirm(_ agenda: [AgendaItem]) {
         confirm(open: agenda.map(\.id))
     }

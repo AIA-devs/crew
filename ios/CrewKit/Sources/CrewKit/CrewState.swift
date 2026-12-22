@@ -21,10 +21,15 @@ public struct CrewState: Hashable, Sendable {
 
     public var connection: ConnectionStatus = .connecting {
         didSet {
-            if connection != .open { fresh = false }
+            if connection != .open {
+                fresh = false
+                stalled = false
+            }
         }
     }
     public private(set) var fresh: Bool = false
+    public var stalled: Bool = false
+    public var syncedAt: String?
     public var ready: Bool = false
     public var agents: [AgentView] = []
     public var voices: [VoiceView] = []
@@ -141,7 +146,7 @@ public struct CrewState: Hashable, Sendable {
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .unknown:
+        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .resume, .unknown:
             break
         }
     }
@@ -154,6 +159,11 @@ public struct CrewState: Hashable, Sendable {
         let held: [String: CallPhase] = phases
         apply(frame)
         phases = held.filter { (entry: (key: String, value: CallPhase)) -> Bool in calls[entry.key]?.isLive ?? false }
+    }
+
+    public mutating func awaitFullHistory() {
+        fresh = false
+        syncedAt = nil
     }
 
     public mutating func remove(agentId: String) {

@@ -88,6 +88,10 @@ public struct VoiceChoice: Equatable, Sendable {
         clear()
     }
 
+    public mutating func restart(at now: Date) {
+        if pending != nil { deadline = now.addingTimeInterval(VoiceChoice.confirmWindow) }
+    }
+
     public mutating func confirm(current: String?) {
         if let pending, pending == current { clear() }
     }

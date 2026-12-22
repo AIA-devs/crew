@@ -61,18 +61,12 @@ struct VoicePickerSheet: View {
         .onChange(of: player.failures) {
             show(toast: "Couldn’t play the voice sample")
         }
-        .task(id: choice.deadline) {
-            guard let deadline = choice.deadline else { return }
-            do {
-                try await Task.sleep(nanoseconds: UInt64(max(0, deadline.timeIntervalSinceNow) * 1_000_000_000))
-            } catch {
-                return
-            }
-            if choice.expire(now: max(Date(), deadline)) {
+        .modifier(ConfirmWindow(deadline: choice.deadline, restart: { choice.restart(at: $0) }, expire: { (now: Date) in
+            if choice.expire(now: now) {
                 CrewHaptics.warning()
                 show(toast: VoiceChoice.failed)
             }
-        }
+        }))
         .onDisappear {
             player.stop()
         }

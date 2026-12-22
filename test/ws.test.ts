@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { WebSocket as RawSocket } from "ws";
-import { LOOKING_PING_MS } from "../server/delivery.ts";
+import { historySum, LOOKING_PING_MS } from "../server/delivery.ts";
+import type { Message } from "../server/store.ts";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
@@ -19,8 +20,8 @@ class Client {
   readonly socket: WebSocket;
   closed = false;
 
-  constructor(port: number) {
-    this.socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  constructor(port: number, query = "") {
+    this.socket = new WebSocket(`ws://127.0.0.1:${port}/ws${query}`);
     this.socket.binaryType = "arraybuffer";
     this.socket.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
@@ -353,6 +354,15 @@ describe("WebSocket protocol", () => {
       const at = app.clock.now().toISOString();
       assert.deepEqual(added.items, [{ id: "t1", title: "Купить молоко", done: false, createdAt: at, updatedAt: at, doneAt: null }]);
       await client.find((f) => f.t === "todos");
+      client.send({ t: "todo.add", title: "Позвонить", clientId: "todo-1" });
+      assert.deepEqual(await client.find((f) => f.t === "ack"), { t: "ack", clientId: "todo-1" });
+      client.send({ t: "todo.add", title: "Позвонить", clientId: "todo-1" });
+      await waitFor(() => client.frames.filter((f) => f.t === "ack").length === 2);
+      client.send({ t: "todo.add", title: " ", clientId: "todo-2" });
+      assert.deepEqual(await client.find((f) => f.t === "ack" && f.clientId === "todo-2"), { t: "ack", clientId: "todo-2", error: "The task is empty or longer than 200 characters." });
+      assert.deepEqual(app.todos.items().map((item) => item.title), ["Купить молоко", "Позвонить"]);
+      client.send({ t: "todo.remove", id: "t2" });
+      await other.find((f) => f.t === "todos" && f.items.length === 1 && other.frames.filter((g) => g.t === "todos").length === 3);
       const rejected = app.store.events("ws-rejected").length;
       client.send({ t: "todo.add", title: "   " });
       client.send({ t: "todo.add", title: "x".repeat(201) });
@@ -369,7 +379,7 @@ describe("WebSocket protocol", () => {
       client.send({ t: "todo.set", id: "t1", done: true, title: "Купить кефир" });
       const done = await other.find((f) => f.t === "todos" && f.items[0]?.done === true);
       assert.deepEqual(done.items.map((item: { id: string; title: string; done: boolean; doneAt: string }) => [item.id, item.title, item.done, item.doneAt]), [["t1", "Купить кефир", true, app.clock.now().toISOString()]]);
-      assert.equal(other.frames.filter((f) => f.t === "todos").length, 2);
+      assert.equal(other.frames.filter((f) => f.t === "todos").length, 4);
       assert.equal(app.store.events("ws-rejected").length, rejected + 8);
       assert.deepEqual(app.store.events("ws-rejected", 8).map((e) => (e.detail as { error: string }).error), Array(8).fill("bad todo frame"));
       assert.deepEqual(app.store.events("todo-done").map((e) => [e.agentId, e.detail]), [[null, { itemId: "t1", title: "Купить кефир", by: "andrei" }]]);
@@ -706,6 +716,57 @@ describe("WebSocket delivery guarantees", () => {
     }
   });
 
+  async function join(port: number, query: string): Promise<{ client: Client; first: Frame }> {
+    const client = new Client(port, query);
+    clients.push(client);
+    await client.open();
+    return { client, first: await client.find((f) => f.t === "snapshot" || f.t === "resume") };
+  }
+
+  test("a client that says when it was last up to date gets only the messages changed since, with sums of the whole history; a time from the future, a broken one or none gets the full snapshot, and so does snapshot.get", async () => {
+    const { port } = await start();
+    const { store, clock } = app;
+    const old = store.addMessage("alpha", "agent", "text", { text: "old", via: "text" });
+    const card = store.addMessage("alpha", "agent", "question", { questionId: "q1", question: "Go?", status: "open" });
+    store.addMessage("beta", "agent", "text", { text: "quiet", via: "text" });
+    clock.advance(60 * 60_000);
+    const { first: full } = await join(port, "");
+    assert.equal(full.t, "snapshot");
+    assert.equal(full.at, clock.now().toISOString());
+    clock.advance(10 * 60_000);
+    store.updateMessage(card.id, { questionId: "q1", question: "Go?", status: "answered" });
+    const news = store.addMessage("alpha", "agent", "text", { text: "new", via: "text" });
+    const { client, first } = await join(port, `?since=${encodeURIComponent(full.at)}`);
+    assert.equal(first.t, "resume");
+    assert.equal(first.since, full.at);
+    assert.equal(first.at, clock.now().toISOString());
+    assert.deepEqual(first.messages, { alpha: [store.message(card.id), news], beta: [] });
+    assert.deepEqual(first.agents, JSON.parse(JSON.stringify(app.supervisor.views())));
+    assert.deepEqual([first.todos, first.usage, first.speechRate, first.newAgent], [full.todos, full.usage, full.speechRate, full.newAgent]);
+
+    const held = new Map<number, Message>((full.messages.alpha as Message[]).map((m) => [m.id, m]));
+    for (const message of first.messages.alpha as Message[]) held.set(message.id, message);
+    const stamps = [...held.values()].sort((a, b) => a.id - b.id).map((m) => ({ id: m.id, at: m.updatedAt ?? m.createdAt }));
+    assert.ok(held.has(old.id));
+    assert.deepEqual(first.sums.alpha, historySum(stamps));
+
+    client.send({ t: "snapshot.get", why: "alpha" });
+    const again = await client.find((f) => f.t === "snapshot");
+    assert.deepEqual(again.messages.alpha, store.recentMessages("alpha", 200));
+    assert.deepEqual(app.store.events("ws-full", 5).map((e) => e.detail), [{ why: "alpha" }]);
+    for (const since of ["", "yesterday", new Date(clock.ms + 60_000).toISOString()]) assert.equal((await join(port, `?since=${encodeURIComponent(since)}`)).first.t, "snapshot", since);
+  });
+
+  test("a message changed up to two minutes before the last known time is sent again", async () => {
+    const { port } = await start();
+    const early = app.store.addMessage("alpha", "agent", "text", { text: "early", via: "text" });
+    app.clock.advance(30_000);
+    const late = app.store.addMessage("alpha", "agent", "text", { text: "late", via: "text" });
+    app.clock.advance(100_000);
+    const { first } = await join(port, `?since=${app.clock.now().toISOString()}`);
+    assert.deepEqual(first.messages.alpha.map((m: Message) => m.id).filter((id: number) => id >= early.id), [late.id]);
+  });
+
   test("send is acked, and the same frame re-sent after a reconnect is acked again and ignored", async () => {
     const { alpha, port } = await start();
     const first = await connect(port);
@@ -818,21 +879,23 @@ describe("WebSocket delivery guarantees", () => {
     assert.equal(fresh.frames.some((f) => f.t === "ping"), false);
   });
 
-  test("the server pings live sockets and terminates those silent for 60 s", async () => {
+  test("the server pings live sockets with its time and terminates those silent for 60 s; one still loading its first frame says alive", async () => {
     const { port } = await start();
     const quiet = await connect(port);
     const lively = await connect(port);
-    assert.deepEqual(app.ws.sweep(), { pinged: 2, dropped: 0 });
+    const loading = await connect(port);
+    assert.deepEqual(app.ws.sweep(), { pinged: 3, dropped: 0 });
     await quiet.find((f) => f.t === "ping");
-    await lively.find((f) => f.t === "ping");
+    assert.deepEqual(await lively.find((f) => f.t === "ping"), { t: "ping", at: app.clock.now().toISOString() });
     app.clock.advance(40_000);
     lively.send({ t: "pong" });
+    loading.send({ t: "alive" });
     await pause(100);
     app.clock.advance(21_000);
-    assert.deepEqual(app.ws.sweep(), { pinged: 1, dropped: 1 });
+    assert.deepEqual(app.ws.sweep(), { pinged: 2, dropped: 1 });
     await waitFor(() => quiet.closed);
     assert.equal(lively.closed, false);
-    assert.equal(app.hub.clients.size, 1);
+    assert.equal(app.hub.clients.size, 2);
   });
 
   test("taking a call over from another tab sends call.moved to the old tab, and its close does not orphan the call", async () => {
@@ -1012,6 +1075,7 @@ describe("WebSocket frames of the iPhone app", () => {
     web.send({ t: "pong" });
     await waitFor(() => app.hub.clientStates()[0]!.heardAt === start + 10_000);
     app.clock.advance(5_000);
+    web.send({ t: "alive" });
     phone.send({ t: "read", agentId: "alpha" });
     await waitFor(() => app.hub.clientStates()[1]!.heardAt === start + 15_000);
     assert.equal(app.hub.clientStates()[0]!.heardAt, start + 10_000);

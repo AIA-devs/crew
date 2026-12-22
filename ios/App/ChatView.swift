@@ -475,8 +475,8 @@ struct HeaderTitle: View {
 
     @ViewBuilder
     private var status: some View {
-        if model.state.connection != .open {
-            ConnIndicator(status: model.state.connection)
+        if !model.state.isLive {
+            ConnIndicator(status: model.state.link)
         } else if let line = model.state.statusLine(agentId: agentId) {
             StatusLabel(line: HeaderTitle.withEllipsis(line), style: .tinted, role: .caption)
         }

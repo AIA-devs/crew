@@ -194,7 +194,7 @@ struct ChatListScreen: View {
 
     var body: some View {
         let page: ChatListPage = model.state.chatList(query: query)
-        let inbox: InboxPage = model.state.inboxPage(now: Date(), calendar: Calendar.current)
+        let inbox: InboxPage = model.state.inboxPage(now: Date(), calendar: Calendar.current, outbox: model.outbox)
         #if targetEnvironment(macCatalyst)
         styled(list(page, inbox: inbox), page: page, inbox: inbox)
             .navigationTitle("Crew")
@@ -427,12 +427,12 @@ struct ChatListScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if model.serverURL != nil && model.state.connection != .open {
+        if model.serverURL != nil && !model.state.isLive {
             ToolbarItem(placement: .topBarLeading) {
-                ConnIndicator(status: model.state.connection, hint: true)
+                ConnIndicator(status: model.state.link, hint: true)
             }
         }
-        if model.state.connection == .open && !model.state.usage.isEmpty {
+        if model.state.isLive && !model.state.usage.isEmpty {
             ToolbarItem(placement: .topBarLeading) {
                 UsageIndicators()
             }

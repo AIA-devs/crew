@@ -14,6 +14,12 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: on a slow connection the iPhone and Mac apps said "Connected" and showed nothing new for hours. After a break they now load only what changed, wait for a slow first load instead of starting again, and say "Updating…" until everything is there.
+- On the iPhone and the Mac a new task shows at once, with a clock until the server has it, also without a connection; it is kept when you quit and is never added twice.
+- On the iPhone and the Mac pinning a chat and sleep mode show at once, and what you did on a slow connection no longer jumps back or reads "not delivered" while the app is still catching up.
+
 ### Server and agents
 
 - After every start of a new context Crew goes over the whole conversation before it and writes into the agent's memory what was decided, said and found there; you do not wait for it.

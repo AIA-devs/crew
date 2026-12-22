@@ -116,30 +116,13 @@ struct AgentPageList: View {
         .onChange(of: agent.schedules) { _, items in
             scheduleRemovals.confirm(items)
         }
-        .task(id: removals.deadline) {
-            guard let deadline = removals.deadline else { return }
-            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
-            do {
-                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            } catch {
-                return
-            }
-            removals.expire(now: max(Date(), deadline))
-        }
-        .task(id: scheduleRemovals.deadline) {
-            guard let deadline = scheduleRemovals.deadline else { return }
-            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
-            do {
-                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            } catch {
-                return
-            }
-            let late: [String] = scheduleRemovals.expire(now: max(Date(), deadline))
-            if !late.isEmpty {
+        .modifier(ConfirmWindow(deadline: removals.deadline, restart: { removals.restart(at: $0) }, expire: { removals.expire(now: $0) }))
+        .modifier(ConfirmWindow(deadline: scheduleRemovals.deadline, restart: { scheduleRemovals.restart(at: $0) }, expire: { (now: Date) in
+            if !scheduleRemovals.expire(now: now).isEmpty {
                 CrewHaptics.warning()
                 show(toast: ScheduleText.removeFailed)
             }
-        }
+        }))
         .overlay(alignment: .bottom) {
             if let toast {
                 ToastLabel(text: toast)

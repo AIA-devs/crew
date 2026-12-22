@@ -102,8 +102,8 @@ struct MacHeaderTitle: View {
 
     @ViewBuilder
     private var status: some View {
-        if model.state.connection != .open {
-            ConnIndicator(status: model.state.connection)
+        if !model.state.isLive {
+            ConnIndicator(status: model.state.link)
         } else if let line = model.state.statusLine(agentId: agentId) {
             StatusLabel(line: HeaderTitle.withEllipsis(line), style: .tinted, role: .subheadline)
         }
@@ -231,9 +231,9 @@ struct MacSidebarHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
-                ChatListHeader(summary: summary, sleep: sleep, usage: model.state.connection == .open && !model.state.usage.isEmpty, wake: wake)
-                if model.serverURL != nil && model.state.connection != .open {
-                    ConnIndicator(status: model.state.connection, hint: true)
+                ChatListHeader(summary: summary, sleep: sleep, usage: model.state.isLive && !model.state.usage.isEmpty, wake: wake)
+                if model.serverURL != nil && !model.state.isLive {
+                    ConnIndicator(status: model.state.link, hint: true)
                         .padding(.top, 10)
                 }
             }

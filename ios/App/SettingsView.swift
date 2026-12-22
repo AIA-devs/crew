@@ -272,8 +272,9 @@ struct SettingsView: View {
 
     private var statusText: String {
         guard model.serverURL != nil else { return "No server" }
-        switch model.state.connection {
-        case .open: return "Connected"
+        switch model.state.link {
+        case .live: return "Connected"
+        case .updating: return "Updating…"
         case .connecting: return "Connecting…"
         case .offline: return "No connection"
         }
@@ -281,9 +282,9 @@ struct SettingsView: View {
 
     private var statusColor: Color {
         guard model.serverURL != nil else { return Palette.quiet }
-        switch model.state.connection {
-        case .open: return Palette.work
-        case .connecting: return Palette.wait
+        switch model.state.link {
+        case .live: return Palette.work
+        case .updating, .connecting: return Palette.wait
         case .offline: return Palette.urgent
         }
     }

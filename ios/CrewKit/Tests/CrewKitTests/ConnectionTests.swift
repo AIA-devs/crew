@@ -100,7 +100,7 @@ final class ConnectionTests: XCTestCase {
         let pool = try snapshotPool()
         let connection = CrewConnection(url: URL(string: "ws://test/ws")!, settings: fastSettings(), now: { clock.now }, factory: { pool.make($0) })
         await connection.start()
-        _ = await eventually { await connection.state.connection == .open }
+        _ = await eventually { await connection.state.isLive }
         let clientId = await connection.sendText(agentId: "rvn", text: "lost")
         clock.advance(30)
         pool.transports.last?.deliver(text: #"{"t":"ping"}"#)

@@ -53,7 +53,7 @@ async function setup(orphanTimeoutMs: number) {
   });
   const deps = {
     hub,
-    store: { recentMessages: () => [] },
+    store: { recentMessages: () => [], now: () => new Date().toISOString() },
     chat: {},
     actions: {
       intake: (frame: { t?: unknown; agentId?: unknown }) => ({

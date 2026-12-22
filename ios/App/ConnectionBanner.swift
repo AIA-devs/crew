@@ -3,13 +3,14 @@ import UIKit
 import CrewKit
 
 struct ConnIndicator: View {
-    let status: ConnectionStatus
+    let status: LinkStatus
     var hint: Bool = false
     @State private var blink: Bool = false
 
     private var label: String {
         switch status {
-        case .open: return "Connected"
+        case .live: return "Connected"
+        case .updating: return "Updating…"
         case .connecting: return "Connecting…"
         case .offline: return hint ? "Offline — is Tailscale on?" : "Offline"
         }
@@ -17,8 +18,8 @@ struct ConnIndicator: View {
 
     private var dotColor: Color {
         switch status {
-        case .open: return Palette.work
-        case .connecting: return Palette.wait
+        case .live: return Palette.work
+        case .updating, .connecting: return Palette.wait
         case .offline: return Palette.urgent
         }
     }
@@ -28,7 +29,7 @@ struct ConnIndicator: View {
             Circle()
                 .fill(dotColor)
                 .frame(width: 7, height: 7)
-                .opacity(status == .connecting && blink ? 0.3 : 1)
+                .opacity((status == .connecting || status == .updating) && blink ? 0.3 : 1)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(status == .offline ? Palette.urgent : Palette.text2)
@@ -40,6 +41,42 @@ struct ConnIndicator: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct ConfirmWindow: ViewModifier {
+    private struct Key: Equatable {
+        let deadline: Date?
+        let live: Bool
+    }
+
+    let deadline: Date?
+    let restart: (Date) -> Void
+    let expire: (Date) -> Void
+    @Environment(CrewModel.self) private var model
+    @State private var held: Bool = false
+
+    func body(content: Content) -> some View {
+        let live: Bool = model.state.isLive
+        content.task(id: Key(deadline: deadline, live: live)) {
+            guard let deadline else { return }
+            guard live else {
+                held = true
+                return
+            }
+            if held {
+                held = false
+                restart(Date())
+                return
+            }
+            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow)
+            do {
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            } catch {
+                return
+            }
+            expire(max(Date(), deadline))
+        }
     }
 }
 
