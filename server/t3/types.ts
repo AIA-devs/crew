@@ -23,6 +23,8 @@ export type T3Thread = {
 
 export type LaunchedThread = T3Thread & { launcherThreadId: string };
 
+export type WorkFolder = { threadId: string; path: string; parents: string[] };
+
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
 export type T3Limit = { resetAt: string | null; message: string };
@@ -174,6 +176,7 @@ export interface T3 {
   instances?(): T3Instance[] | null;
   setSelection?(threadId: string, selection: ModelSelection): Promise<void>;
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
+  workFolders?(): WorkFolder[];
   link(threadId: string): string;
   startThread(input: StartInput): Promise<StartResult>;
   forkThread?(sourceThreadId: string, title: string): Promise<string>;

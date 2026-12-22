@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Thread, T3TurnItem } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
@@ -95,6 +95,11 @@ export class FakeT3 implements T3 {
       .filter((t) => t.projectRoot === query.projectRoot && t.createdAt >= query.since && !t.archivedAt && !t.deletedAt && !t.parentThreadId && t.launchedBy)
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.threadId < b.threadId ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
       .map((t) => ({ ...this.threadView(t), launcherThreadId: t.launchedBy! }));
+  }
+
+  workFolders(): WorkFolder[] {
+    this.readCheck();
+    return [...this.threads.values()].map((t) => ({ threadId: t.threadId, path: t.worktreePath ?? t.projectRoot, parents: t.rootThreadId ? [t.rootThreadId, ...(t.parentThreadId ? [t.parentThreadId] : [])] : [] }));
   }
 
   runs(threadId: string, afterOrdinal = 0): T3Run[] {

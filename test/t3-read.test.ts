@@ -119,6 +119,9 @@ function build(): void {
   prompt.run("s5", "t5", "t5-r1", 1000005, "link_request", "2026-12-01T10:04:55.000Z", JSON.stringify({ ...hidden("s5", "t5", "t5-r1", "link_request", "2026-12-01T10:04:55.000Z"), status: "waiting", label: "MacBook", reason: "Run the iOS build", linkStatus: "pending" }), "waiting");
   prompt.run("s6", "t1", "rp", 4000002, "secret_request", "2026-12-01T10:04:56.000Z", JSON.stringify({ ...hidden("s6", "t1", "rp", "secret_request", "2026-12-01T10:04:56.000Z"), status: "waiting", label: "Stale", reason: "", secretStatus: "cancelled" }), "waiting");
   prompt.run("s7", "t5", "t5-r1", 1000006, "link_request", "2026-12-01T10:04:57.000Z", JSON.stringify({ ...hidden("s7", "t5", "t5-r1", "link_request", "2026-12-01T10:04:57.000Z"), status: "waiting", label: "Linked already", reason: "", linkStatus: "linked" }), "waiting");
+  thread.run("w1", "p2", "In a worktree", "2026-11-20T10:00:00.000Z", null, null, JSON.stringify({ worktreePath: "/worktrees/w" }));
+  thread.run("w2", "p2", "Its sub-agent", "2026-11-20T10:01:00.000Z", null, null, JSON.stringify({ worktreePath: "/worktrees/w", lineage: { parentThreadId: "w1", relationshipToParent: "subagent", rootThreadId: "w1" } }));
+  thread.run("w3", "p2", "A fork of it", "2026-11-20T10:02:00.000Z", null, null, JSON.stringify({ worktreePath: "/worktrees/w", lineage: { parentThreadId: "w1", relationshipToParent: "fork", rootThreadId: "w1" } }));
   thread.run("mv", "p2", "Moved", "2026-12-02T10:00:00.000Z", null, null, "{}");
   run.run("mv-r1", "mv", 1, "failed", "2026-12-02T10:00:00.000Z", "2026-12-02T10:01:00.000Z", "claudeSub");
   run.run("mv-r2", "mv", 2, "completed", "2026-12-02T10:02:00.000Z", "2026-12-02T10:03:00.000Z", "claudeMicro1");
@@ -304,6 +307,14 @@ describe("T3Reader on a fixture database", () => {
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l6", "l1"]);
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/heartbit", since: "2026-12-01T11:00:01.000Z" }), []);
     assert.deepEqual(reader.launchedThreads({ projectRoot: "/projects/other", since: "2026-11-01T00:00:00.000Z" }).map((t) => t.threadId), ["l5"]);
+  });
+
+  test("the folder every thread works in: its worktree, else its project; a sub-agent names the threads above it, a fork does not", () => {
+    const folders = new Map(reader.workFolders().map((item) => [item.threadId, item]));
+    assert.deepEqual(folders.get("w1"), { threadId: "w1", path: "/worktrees/w", parents: [] });
+    assert.deepEqual(folders.get("w2"), { threadId: "w2", path: "/worktrees/w", parents: ["w1", "w1"] });
+    assert.deepEqual(folders.get("w3"), { threadId: "w3", path: "/worktrees/w", parents: [] });
+    assert.deepEqual(folders.get("mv"), { threadId: "mv", path: "/projects/other", parents: [] });
   });
 
   test("a thread's sub-agents and delegated tasks, oldest first, an item of a rolled-back run counted as stopped", () => {
