@@ -19,7 +19,12 @@ public struct Banner: Hashable, Sendable {
 public struct CrewState: Hashable, Sendable {
     public static let maxMessages = 600
 
-    public var connection: ConnectionStatus = .connecting
+    public var connection: ConnectionStatus = .connecting {
+        didSet {
+            if connection != .open { fresh = false }
+        }
+    }
+    public private(set) var fresh: Bool = false
     public var ready: Bool = false
     public var agents: [AgentView] = []
     public var voices: [VoiceView] = []
@@ -85,6 +90,7 @@ public struct CrewState: Hashable, Sendable {
             self.phases = [:]
             self.ready = true
             snapshotCount += 1
+            fresh = true
             if let rate { speechRate = SpeechRate.clamp(rate) }
             self.sleep = sleep
             self.inbox = inbox ?? []

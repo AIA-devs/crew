@@ -26,9 +26,11 @@ public struct UnreadMark: Hashable, Sendable {
 }
 
 public struct UnreadDivider: Hashable, Sendable {
-    public static let itemId: String = "unread"
-
     public private(set) var messageId: Int?
+
+    public static func itemId(_ messageId: Int) -> String {
+        "unread-\(messageId)"
+    }
 
     public init() {
         messageId = nil
@@ -237,22 +239,6 @@ public enum PhotoLayout {
 
     public static func height(count: Int, ratio: Double?, width: Double) -> Double {
         frames(count: count, ratio: ratio, width: width).map { $0.y + $0.height }.max() ?? 0
-    }
-}
-
-public enum ChatTail {
-    public static let rows: Int = 24
-
-    public static func start(count: Int) -> Int {
-        max(0, (count - rows) / rows * rows)
-    }
-
-    public static func pages(before tail: Int) -> [Range<Int>] {
-        stride(from: 0, to: tail, by: rows).map { $0..<min($0 + rows, tail) }
-    }
-
-    public static func pageStart(_ index: Int) -> Int {
-        index / rows * rows
     }
 }
 

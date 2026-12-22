@@ -216,6 +216,7 @@ struct VideoTranscriptLine: View {
     let transcript: AttachmentTranscript
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.chatRowHold) private var hold
     @State private var loading: Bool = false
     @State private var previewURL: URL? = nil
 
@@ -229,7 +230,9 @@ struct VideoTranscriptLine: View {
         guard let fileId = transcript.fileId, let remote = model.fileURL(fileId) else { return }
         loading = true
         let name: String = AttachmentText.transcriptName(for: file.name)
+        hold?.begin()
         Task { @MainActor in
+            defer { hold?.end() }
             let local: URL? = await FileAttachmentRow.download(remote, id: fileId, name: name)
             loading = false
             if let local {

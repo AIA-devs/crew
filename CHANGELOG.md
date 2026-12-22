@@ -14,8 +14,15 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: a chat opens at the newest message, or at the "Unread messages" line, and never far up in the history; the history no longer goes empty after a send, when a message arrives or when the keyboard opens.
+- Fixed: the "Unread messages" line no longer comes back after a restart over messages already read on another device.
+
 ### Mac
 
+- Fixed: switching to a chat shows the newest message, or the "Unread messages" line, also when the chat was left scrolled up, and never far up in the history; the history no longer goes empty after a send or when a message arrives.
+- Fixed: the "Unread messages" line no longer comes back after a restart over messages already read on another device.
 - Fix: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply.
 
 ### Server and agents

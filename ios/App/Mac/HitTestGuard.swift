@@ -108,6 +108,12 @@ enum HitTestGuard {
         report()
     }
 
+    static func cover(host view: UIView) {
+        guard enabled, !seen.contains(ObjectIdentifier(type(of: view))) else { return }
+        patch(type(of: view))
+        report()
+    }
+
     private static func report() {
         guard !covered.isEmpty, covered.count + shared != reported, reports < maxLogs else { return }
         reported = covered.count + shared

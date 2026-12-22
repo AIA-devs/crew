@@ -413,31 +413,45 @@ chat_x() {
   if [ "${cw:-x}" -eq "${cw:-x}" ] 2>/dev/null; then echo $((cx + cw / 2)); else echo $((wx + ww * 2 / 3)); fi
 }
 
-reveal_link() {
-  local label="$1" info wx wy ww wh center y sx _
-  for _ in 1 2 3 4 5 6 7 8; do
-    info="$(run_tool window "$process" | head -1)"
-    read -r _ wx ww <<< "$info"
-    wy="${wx#*,}"
-    wx="${wx%,*}"
-    wh="${ww#*x}"
-    ww="${ww%x*}"
-    [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null || break
-    center="$(run_tool center "$(app_pid)" "$label")" || break
-    y="${center#* }"
-    [ "$y" -eq "$y" ] 2>/dev/null || break
+bring() {
+  local label="$1" wx wy ww wh sx by y h last="" down=0 top stuck=""
+  for _ in $(seq 1 70); do
+    read -r wx wy ww wh <<< "$(gif_window)"
+    [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null || return 1
     sx="$(chat_x "$wx" "$ww")"
-    if [ "$y" -lt $((wy + 100)) ]; then
-      run_tool wheel "$sx" "$((wy + wh / 2))" 250 > /dev/null
-    elif [ "$y" -gt $((wy + wh - 120)) ]; then
-      run_tool wheel "$sx" "$((wy + wh / 2))" -250 > /dev/null
+    by=$((wy + wh / 2))
+    read -r _ y _ h _ <<< "$(run_tool frame "$(app_pid)" "$label")"
+    if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+      last=""
+      if [ "$down" -lt 6 ] && seen "$jump_label"; then
+        down=$((down + 1))
+        run_tool wheel "$sx" "$by" -20000 60 > /dev/null
+      else
+        down=6
+        top="$(run_tool rows "$(app_pid)" | head -1)"
+        [ -n "$top" ] && [ "$top" = "$stuck" ] && break
+        stuck="$top"
+        run_tool wheel "$sx" "$by" "$((wh * 2 / 5))" > /dev/null
+      fi
+    elif [ "$y" -ge $((wy + 120)) ] && { [ "$y" -le $((by - 40)) ] || [ $((y + h)) -le $((wy + wh - 120)) ]; }; then
+      return 0
+    elif [ "$y" = "$last" ]; then
+      note "$label stays at $y"
+      return 0
     else
-      break
+      last="$y"
+      run_tool wheel "$sx" "$by" "$((wy + 180 - y))" 20 > /dev/null
     fi
-    sleep 0.8
+    sleep 0.6
   done
+  note "$label did not come into view: ${y:-not found}"
+  return 1
+}
+
+reveal_link() {
+  bring "$1" || true
   [ "${2:-}" = peek ] && return 0
-  file_link "$label"
+  file_link "$1"
 }
 
 drag_divider() {
@@ -1035,7 +1049,7 @@ select_text() {
   wh="${ww#*x}"
   ww="${ww%x*}"
   if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
-    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    bring "Собрал Mac-версию"
     sleep 1
   fi
   shot "$tag-select-chat-$mode"
@@ -1497,6 +1511,446 @@ arrivals() {
   quit_app
 }
 
+chat_misses=""
+chat_shots=0
+chat_blind=0
+film_way=video
+
+chat_region() { sed -nE 's/.* view (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+) .*/\1 \2 \3 \4/p' <<< "$1"; }
+
+chat_seen() {
+  local tag="$1" label="$2" want="$3" line place button unread region ink="no picture" state
+  line="$(run_tool chat "$(app_pid)")"
+  read -r place button _ <<< "$line"
+  unread="$(sed -nE 's/.* unread ([a-z-]+) newest .*/\1/p' <<< "$line")"
+  region="$(chat_region "$line")"
+  rm -f "$out/chat-look.png"
+  if [ -n "$region" ] && screencapture -x -t png -R "${region// /,}" "$out/chat-look.png" 2>/dev/null; then
+    ink="$(run_tool ink "$out/chat-look.png")"
+    if [[ "$ink" =~ ^[0-9.]+\ [0-9.]+$ ]]; then
+      awk -v ink="$ink" 'BEGIN { split(ink, part, " "); exit part[1] < 0.004 || part[2] > 0.33 ? 0 : 1 }' && place="empty"
+    else
+      ink="not checkable: $ink"
+      chat_blind=$((chat_blind + 1))
+    fi
+  else
+    chat_blind=$((chat_blind + 1))
+  fi
+  state="$place $button"
+  [ "$want" = unread ] && state="$unread"
+  note "$tag $label: $line, ink $ink"
+  if [ "$place" != empty ]; then
+    case "$want" in
+      newest) [ "$state" = "bottom none" ] && return 0 ;;
+      unread) [ "$state" = in-view ] && return 0 ;;
+      drawn) [ "$place" != unknown ] && return 0 ;;
+    esac
+  else
+    state="empty $button"
+  fi
+  chat_misses+=" $label (${state/ /, button })"
+  chat_shots=$((chat_shots + 1))
+  if [ "$chat_shots" -le 24 ]; then
+    shot "$tag-${label// /-}"
+    [ -s "$out/chat-look.png" ] && cp "$out/chat-look.png" "$out/$tag-${label// /-}-look.png"
+  fi
+  return 1
+}
+
+chat_verdict() {
+  if [ -n "$chat_misses" ]; then
+    verdict "$1" "FAIL (of $2:$chat_misses)"
+  elif [ "$chat_blind" -gt 0 ]; then
+    verdict "$1" "FAIL (not checkable: $chat_blind of $2 without a picture)"
+  else
+    verdict "$1" "pass ($2)"
+  fi
+  chat_misses=""
+  chat_blind=0
+}
+
+chat_send() {
+  run_tool click "$(app_pid)" "=Message" > /dev/null
+  sleep 0.2
+  run_tool type "$1" > /dev/null
+  run_tool key return > /dev/null
+}
+
+long_text() {
+  local n line text="**Отчёт $1.** Разобрал всё по порядку."
+  for n in $(seq 1 "$2"); do
+    line="Пункт $n: проверил выгрузку, сверил ноябрь и записал, что осталось сделать до пятницы, чтобы ничего не потерять."
+    text+=$'\n\n'"$line"
+  done
+  echo "$text"
+}
+
+stays() {
+  local mode="$1" tag="$2" w="$3" h="$4" round agent n checks=0 long="${agents[1]:-}" full="${agents[3]:-}" reading now line
+  [ "${#agents[@]}" -ge 5 ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+
+  for round in 1 2 3; do
+    for agent in "${agents[@]:0:5}"; do
+      open_chat "$agent" chat 1.2
+      checks=$((checks + 1))
+      chat_seen "$tag" "open $round $agent" newest
+    done
+  done
+  chat_verdict "jump-chats-open-at-newest-$mode" "$checks chats opened"
+
+  checks=0
+  for round in 1 2; do
+    for agent in "${agents[@]:0:5}"; do
+      agent_says "$agent" "$(long_text "$round для $agent" $((round * 9)))"
+      agent_says "$agent" "Коротко о $round"
+      sleep 0.4
+      open_chat "$agent" chat 1.2
+      checks=$((checks + 1))
+      chat_seen "$tag" "unread $round $agent" unread
+    done
+  done
+  chat_verdict "jump-chats-open-at-unread-$mode" "$checks chats opened"
+
+  checks=0
+  for agent in "$long" "$full"; do
+    agent_says "$agent" "$(long_text "непрочитанное для $agent" 24)"
+    for n in 1 2 3; do agent_says "$agent" "Непрочитанное $n для $agent"; done
+    open_chat "$agent" chat 1.5
+    line="$(run_tool chat "$(app_pid)")"
+    [[ "$line" == away* ]] || chat_misses+=" $agent (not checkable: the unread messages fit the chat: ${line%% covered*})"
+    reading="$(run_tool rows "$(app_pid)" | grep -v ' Unread messages$' | head -1)"
+    agent_says "$agent" "$(long_text "пока он читает $agent" 12)"
+    sleep 2
+    now="$(run_tool rows "$(app_pid)" | grep -F -- "${reading#* * }" | head -1)"
+    note "$tag arrival at the unread line in $agent: read ${reading:-none}, now ${now:-out of view}"
+    chat_seen "$tag" "line $agent" drawn
+    checks=$((checks + 1))
+    if [ -z "$reading" ] || [ -z "$now" ] || [ $((${reading%% *} - ${now%% *})) -gt 3 ] || [ $((${now%% *} - ${reading%% *})) -gt 3 ]; then
+      chat_misses+=" $agent (read at ${reading%% *}, now ${now%% *})"
+      shot "$tag-line-moved-$agent"
+    fi
+  done
+  chat_verdict "jump-arrival-at-the-unread-line-$mode" "$checks chats"
+
+  checks=0
+  for round in 1 2 3 4; do
+    for agent in "${agents[@]:0:5}"; do
+      open_chat "$agent" chat 0.9
+      chat_seen "$tag" "switched $round $agent" newest
+      chat_send "Send $round after a switch"
+      sleep 0.7
+      chat_seen "$tag" "sent $round $agent" newest
+      sleep 1.4
+      chat_seen "$tag" "answered $round $agent" newest
+      checks=$((checks + 3))
+    done
+  done
+  chat_verdict "jump-switch-and-send-$mode" "$checks looks"
+
+  checks=0
+  for round in 1 2 3 4 5; do
+    for agent in "$long" "${agents[2]}"; do
+      open_chat "$agent" chat 1
+      chat_send "Send $round before a switch"
+      sleep 0.4
+      if [ "$agent" = "$long" ]; then open_chat "${agents[2]}" chat 1.2; else open_chat "$long" chat 1.2; fi
+      agent_says "$agent" "$(long_text "$round, пока открыт другой чат" $((round * 4)))"
+      sleep 0.6
+      open_chat "$agent" chat 1
+      chat_seen "$tag" "kept $round $agent" unread
+      checks=$((checks + 1))
+    done
+  done
+  chat_verdict "jump-answers-in-a-kept-chat-$mode" "$checks looks"
+
+  checks=0
+  open_chat "$long" chat 1.2
+  for n in $(seq 1 24); do
+    chat_send "Send $n in a row"
+    sleep 0.7
+    chat_seen "$tag" "row sent $n" newest
+    sleep 1.2
+    chat_seen "$tag" "row answered $n" newest
+    checks=$((checks + 2))
+  done
+  chat_verdict "jump-sends-in-a-row-$mode" "$checks looks"
+
+  checks=0
+  open_chat "$full" chat 1.2
+  for n in $(seq 1 430); do
+    if [ $((n % 17)) -eq 0 ]; then
+      agent_says "$full" "$(long_text "$n" 14)"
+    else
+      agent_says "$full" "Сообщение $n из длинного дня"
+    fi
+  done
+  sleep 3
+  chat_seen "$tag" "full arrived" newest
+  for n in $(seq 1 8); do
+    chat_send "Send $n in a full chat"
+    sleep 0.7
+    chat_seen "$tag" "full sent $n" newest
+    sleep 1.2
+    chat_seen "$tag" "full answered $n" newest
+    checks=$((checks + 2))
+  done
+  chat_verdict "jump-sends-in-a-full-chat-$mode" "$((checks + 1)) looks"
+
+  checks=0
+  for n in 1 2 3; do
+    for agent in "$long" "${agents[2]}" "${agents[0]}" "${agents[4]}"; do open_chat "$agent" chat 0.8; done
+    open_chat "$full" chat 1.2
+    chat_seen "$tag" "full opened $n" newest
+    checks=$((checks + 1))
+  done
+  chat_verdict "jump-full-chat-opens-at-newest-$mode" "$checks looks"
+  quit_app
+}
+
+film_start() {
+  local file="$1" seconds="$2" region="$3" until n=0
+  rm -rf "$file" "$file.stills"
+  if [ "$film_way" = stills ]; then
+    mkdir -p "$file.stills"
+    until=$(($(date +%s) + seconds))
+    while [ "$(date +%s)" -lt "$until" ]; do
+      n=$((n + 1))
+      screencapture -x -t png -R "${region// /,}" "$file.stills/$(printf %04d "$n").png" 2>/dev/null
+    done &
+    filming=$!
+    return 0
+  fi
+  limit $((seconds + 15)) screencapture -v -V "$seconds" -x "$file" > "$file.log" 2>&1 &
+  filming=$!
+  sleep 1.2
+}
+
+stills_seen() {
+  local folder="$1" still ink worst=0 at="" n=0
+  for still in "$folder"/*.png; do
+    ink="$(run_tool ink "$still")"
+    [[ "$ink" =~ ^[0-9.]+\ [0-9.]+$ ]] || continue
+    n=$((n + 1))
+    if awk -v gap="${ink#* }" -v worst="$worst" 'BEGIN { exit gap > worst ? 0 : 1 }'; then
+      worst="${ink#* }"
+      at="$still"
+    fi
+  done
+  [ "$n" -gt 0 ] || return 1
+  cp "$at" "$2" 2>/dev/null
+  echo "$n stills, tallest empty band $worst in $(basename "${at:-none}"), over a third for $(awk -v worst="$worst" 'BEGIN { print worst > 0.33 ? "1.00" : "0.00" }') s"
+}
+
+film_seen() {
+  local tag="$1" label="$2" file="$3" region="$4" result over emptiest="$out/$1-${2// /-}-emptiest.png"
+  wait "$filming"
+  if [ "$film_way" = stills ]; then
+    result="$(stills_seen "$file.stills" "$emptiest")"
+  else
+    result="$(run_tool film "$file" $region "$emptiest")"
+  fi
+  note "$tag $label film: $result"
+  over="$(sed -nE 's/.* over a third for ([0-9.]+) s$/\1/p' <<< "$result")"
+  if [ -z "$over" ]; then
+    chat_blind=$((chat_blind + 1))
+    [ -f "$file" ] && note "the recording is $(wc -c < "$file") bytes: $(tail -1 "$file.log" 2>/dev/null)"
+    film_way=stills
+  elif awk -v over="$over" 'BEGIN { exit over > 0.04 ? 0 : 1 }'; then
+    chat_misses+=" $label (${result#*, })"
+    films=$((films + 1))
+    [ "$films" -le 6 ] && [ -f "$file" ] && cp "$file" "$out/$tag-${label// /-}.mov"
+  else
+    rm -f "$emptiest"
+  fi
+  rm -rf "$file" "$file.log" "$file.stills"
+}
+
+send_scene() {
+  local mode="$1" tag="$2" w="$3" h="$4" rounds="$5" round agent other line region checks=0 text film="${RUNNER_TEMP:-/tmp}/chat-send.mov" n films=0
+  [ "${#agents[@]}" -ge 5 ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+  curl -s --max-time 5 -X POST "$server/api/dev/auto-reply-delay" -H 'content-type: application/json' -d '{"ms": 250}' > /dev/null
+  other="${agents[4]}"
+  for round in $(seq 1 "$rounds"); do
+    for agent in "${agents[1]}" "${agents[3]}"; do
+      text="Send $round in the $mode scene"
+      if [ $((round % 2)) -eq 0 ]; then
+        text+=$'\n'"$(for n in 2 3 4 5 6 7 8 9; do echo "Line $n of a long message that fills the field before it is sent"; done)"
+      fi
+      open_chat "$agent" chat 1
+      printf '%s' "$text" | pbcopy
+      run_tool click "$(app_pid)" "=Message" > /dev/null
+      sleep 0.2
+      run_tool key v command > /dev/null
+      sleep 0.6
+      line="$(run_tool chat "$(app_pid)")"
+      region="$(chat_region "$line")"
+      if [ $((round % 3)) -eq 0 ]; then
+        open_chat "$other" chat 1
+        film_start "$film" 5 "${region:-0 0 0 0}"
+        open_chat "$agent" chat 0.35
+      else
+        film_start "$film" 4 "${region:-0 0 0 0}"
+      fi
+      (sleep 0.12; agent_says "$agent" "$(long_text "$round во время отправки" $((round % 4 * 5)))") &
+      note "$tag scene $round $agent: $(run_tool press "$(app_pid)" "=Send")"
+      film_seen "$tag" "scene $round $agent" "$film" "${region:-0 0 0 0}"
+      chat_seen "$tag" "scene end $round $agent" newest
+      checks=$((checks + 1))
+    done
+  done
+  chat_verdict "jump-send-scene-never-empty-$mode" "$checks sends filmed"
+  curl -s --max-time 5 -X POST "$server/api/dev/auto-reply-delay" -H 'content-type: application/json' -d '{"ms": 1000}' > /dev/null
+  quit_app
+}
+
+steady_verdict() {
+  local name="$1" file="$2" result
+  result="$(awk '
+    $1 == "turn" {
+      if ($4 == "none") { wrong = wrong " " $2 " (nothing to compare)"; next }
+      turns++
+      number[turns] = $2; moved[turns] = $4; least[turns] = $5; most[turns] = $6
+      times[$4]++
+      if (times[$4] > times[want]) want = $4
+    }
+    END {
+      for (n = 1; n <= turns; n++) {
+        if (most[n] - least[n] > 3) wrong = wrong " " number[n] " (rows moved " least[n] " to " most[n] ")"
+        else if (moved[n] - want > 3 || want - moved[n] > 3) wrong = wrong " " number[n] " (moved " moved[n] ")"
+      }
+      if (want < 40 && want > -40) wrong = wrong " none scrolled"
+      print turns + 0 "|" want + 0 "|" wrong
+    }' "$file")"
+  local turns want wrong
+  IFS='|' read -r turns want wrong <<< "$result"
+  if [ "$turns" -lt 10 ]; then
+    verdict "$name" "FAIL (not checkable: $turns turns$wrong)"
+  elif [ -n "$wrong" ]; then
+    verdict "$name" "FAIL (each turn should move $want:$wrong)"
+  else
+    verdict "$name" "pass ($turns turns of $want)"
+  fi
+}
+
+steady() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" other="${agents[0]:-}" line x y rw rh region way first now
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$other" chat 1
+  open_chat "$agent" chat 1.5
+  line="$(run_tool chat "$(app_pid)")"
+  region="$(chat_region "$line")"
+  read -r x y rw rh <<< "$region"
+  if ! [ "${rh:-x}" -eq "${rh:-x}" ] 2>/dev/null; then
+    verdict "jump-steady-scroll-$mode" "FAIL (not checkable: $line)"
+    quit_app
+    return 0
+  fi
+  x=$((x + rw / 2))
+  y=$((y + rh / 2))
+  run_tool wheel "$x" "$y" 300 > /dev/null
+  sleep 1
+  run_tool steady "$(app_pid)" "$x" "$y" 200 24 > "$out/$tag-steady-up-1.txt"
+  run_tool steady "$(app_pid)" "$x" "$y" 200 24 > "$out/$tag-steady-up-2.txt"
+  cat "$out/$tag-steady-up-1.txt" "$out/$tag-steady-up-2.txt" > "$out/$tag-steady-up.txt"
+  chat_seen "$tag" "after wheeling up" drawn
+  run_tool steady "$(app_pid)" "$x" "$y" -200 24 > "$out/$tag-steady-down.txt"
+  chat_seen "$tag" "after wheeling down" drawn
+  steady_verdict "jump-steady-scroll-up-$mode" "$out/$tag-steady-up.txt"
+  steady_verdict "jump-steady-scroll-down-$mode" "$out/$tag-steady-down.txt"
+
+  for way in narrower wider lower page page-off; do
+    first="$(run_tool rows "$(app_pid)" whole | head -1)"
+    [ -n "$first" ] || first="$(run_tool rows "$(app_pid)" | head -1)"
+    case "$way" in
+      narrower) run_tool arrange "$(app_pid)" 40 40 $((w - 300)) "$h" > /dev/null ;;
+      wider) run_tool arrange "$(app_pid)" 40 40 "$w" "$h" > /dev/null ;;
+      lower) run_tool arrange "$(app_pid)" 40 40 "$w" $((h - 220)) > /dev/null ;;
+      page*) run_tool key i command > /dev/null ;;
+    esac
+    sleep 1.2
+    now="$(run_tool rows "$(app_pid)")"
+    note "$tag $way: first row ${first:-none}, now $(head -1 <<< "$now")"
+    chat_seen "$tag" "$way while reading further up" drawn
+    if [ -z "$first" ]; then
+      chat_misses+=" $way (no row before)"
+    elif ! grep -qF -- "${first#* * }" <<< "$now"; then
+      chat_misses+=" $way (lost ${first#* * })"
+      shot "$tag-$way-lost"
+    fi
+  done
+  run_tool arrange "$(app_pid)" 40 40 "$w" "$h" > /dev/null
+  sleep 1
+  chat_verdict "jump-resize-keeps-the-place-$mode" "5 changes of the size"
+
+  for way in opens closes; do
+    limit 20 screencapture -v -V 3 -x "$out/$tag-page-$way.mov" > /dev/null 2>&1 &
+    filming=$!
+    sleep 1.2
+    run_tool key i command > /dev/null
+    wait "$filming"
+  done
+
+  run_tool wheel "$x" "$y" -20000 60 > /dev/null
+  sleep 1
+  run_tool wheel "$x" "$y" -20000 60 > /dev/null
+  sleep 1
+  chat_seen "$tag" "at the bottom" newest
+  for way in narrower lower wider page page-off; do
+    case "$way" in
+      narrower) run_tool arrange "$(app_pid)" 40 40 $((w - 300)) "$h" > /dev/null ;;
+      lower) run_tool arrange "$(app_pid)" 40 40 $((w - 300)) $((h - 220)) > /dev/null ;;
+      wider) run_tool arrange "$(app_pid)" 40 40 "$w" "$h" > /dev/null ;;
+      page*) run_tool key i command > /dev/null ;;
+    esac
+    sleep 1.2
+    chat_seen "$tag" "$way at the bottom" newest
+  done
+  chat_verdict "jump-resize-keeps-the-bottom-$mode" "6 looks"
+  quit_app
+}
+
+read_elsewhere() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[2]:-}" other="${agents[0]:-}" pid line
+  [ -n "$agent" ] || return 0
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 1.5
+  open_chat "$other" chat 1.5
+  agent_says "$agent" "$(long_text "прочитан на телефоне" 30)"
+  agent_says "$agent" "Последнее из прочитанного на телефоне"
+  sleep 5
+  quit_app
+  (cd "$here/../.." && node -e 'const WebSocket = require("ws"); const ws = new WebSocket(process.argv[1]); ws.on("open", () => { ws.send(JSON.stringify({ t: "read", agentId: process.argv[2] })); setTimeout(() => process.exit(0), 800); });' "$socket" "$agent") || note "the read mark was not sent"
+  pid="$(pgrep -f server/main.ts | head -1)"
+  kill -STOP "$pid"
+  launch "$mode-$tag-again"
+  sleep 4
+  note "arrange: $(run_tool arrange "$(app_pid)" 40 40 "$w" "$h")"
+  open_chat "$agent" chat 2
+  shot "$tag-read-elsewhere-offline-$mode"
+  kill -CONT "$pid"
+  wait_connected || note "no client after the server went on"
+  sleep 4
+  line="$(run_tool chat "$(app_pid)")"
+  shot "$tag-read-elsewhere-$mode"
+  note "read elsewhere: $line"
+  if [[ "$line" == "bottom none "* && "$line" == *" unread none "* ]]; then
+    verdict "jump-no-old-unread-line-$mode" pass
+  else
+    verdict "jump-no-old-unread-line-$mode" "FAIL ($line)"
+  fi
+  quit_app
+}
+
 unread_after_switch() {
   local mode="$1" tag="$2" agent="$3" wx="$4" wy="$5" ww="$6" wh="$7" other="${agents[0]:-}" n line attach ly ay
   if [ -z "$other" ] || [ "$other" = "$agent" ]; then
@@ -1577,7 +2031,7 @@ reply_sent() {
 }
 
 replies() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine top last sx
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" info wx wy ww wh row rx rw at x y width height x0 y0 bx edge cx cw ox focused copied original quoted typed mine
   [ -n "$agent" ] || return 0
   look "$mode"
   run_tool pointer move 10 "$((h + 80))" > /dev/null
@@ -1595,19 +2049,8 @@ replies() {
     return 0
   fi
   read -r cx _ cw _ <<< "$(run_tool frame "$(app_pid)" "=Message" AXTextArea)"
-  sx="$(chat_x "$wx" "$ww")"
-  note "$(run_tool wheel "$sx" "$((wy + wh / 2))" 3000)"
+  bring "Собрал Mac-версию"
   sleep 1
-  last=""
-  for _ in 1 2 3 4; do
-    read -r _ top _ <<< "$(labelled "Собрал Mac-версию" min)"
-    [ "$top" -eq "$top" ] 2>/dev/null || break
-    [ "$top" != "$last" ] || break
-    [ "$top" -lt $((wy + 120)) ] || [ "$top" -gt $((wy + wh / 2)) ] || break
-    last="$top"
-    note "report top at $top, bringing it under the header: $(run_tool wheel "$sx" "$((wy + wh / 2))" "$((wy + 180 - top))" 5)"
-    sleep 1
-  done
   shot "$tag-reply-chat-$mode"
   row="$(labelled "Собрал Mac-версию" max)"
   at="$(labelled "Собрал Mac-версию" min)"
@@ -1807,7 +2250,7 @@ sheets() {
   wh="${ww#*x}"
   ww="${ww%x*}"
   if [ -n "$wh" ] && [ "$wh" -eq "$wh" ] 2>/dev/null; then
-    note "$(run_tool wheel "$((wx + ww - 6))" "$((wy + wh / 2))" 3000)"
+    bring "Собрал Mac-версию"
     sleep 1
   fi
   at="$(run_tool frame "$(app_pid)" "Собрал Mac-версию")"
@@ -3140,7 +3583,7 @@ video_row() {
 
 video_reveal() {
   local label="$1" wx wy ww wh x y w h sx by last=""
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 80); do
     read -r wx wy ww wh <<< "$(gif_window)"
     [ "${wh:-x}" -eq "${wh:-x}" ] 2>/dev/null || return 1
     sx="$(chat_x "$wx" "$ww")"
@@ -3152,7 +3595,7 @@ video_reveal() {
     fi
     last="$y"
     if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
-      run_tool wheel "$sx" "$by" 500 > /dev/null
+      run_tool wheel "$sx" "$by" "$((wh * 4 / 5))" > /dev/null
     elif [ "$y" -lt $((wy + 90)) ]; then
       run_tool wheel "$sx" "$by" "$(( wy + 130 - y > 1200 ? 1200 : wy + 130 - y ))" > /dev/null
     elif [ $((y + h)) -gt $((wy + wh - 100)) ] && [ "$y" -gt $((wy + 130)) ]; then
@@ -3492,6 +3935,13 @@ if want flock; then
   flock_view dark 47-wide 1470 920
   flock_view light 48-default "$width" "$height" keys
   flock_view light 49-narrow 900 600
+fi
+if [[ ",$steps," == *",history,"* ]]; then
+  steady dark 59-wide 1470 920
+  send_scene dark 60-wide 1470 920 8
+  send_scene light 61-narrow 1000 620 4
+  stays dark 57-wide 1470 920
+  read_elsewhere light 58-default "$width" "$height"
 fi
 look light
 

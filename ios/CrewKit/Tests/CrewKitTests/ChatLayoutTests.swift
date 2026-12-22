@@ -62,7 +62,7 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(divider.messageId, 5)
         XCTAssertTrue(divider.isBefore(list[4]))
         XCTAssertFalse(divider.isBefore(list[5]))
-        XCTAssertEqual(UnreadDivider.itemId, "unread")
+        XCTAssertEqual(UnreadDivider.itemId(5), "unread-5")
 
         XCTAssertEqual(UnreadMark(agent: nil), UnreadMark(unread: 0, readMessageId: nil))
         let agent = AgentView(id: "rvn", name: "RVN", unread: 3, readMessageId: 1)
@@ -157,43 +157,6 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(broken["m1"], layout["m1"])
         XCTAssertEqual(BubbleGrouping.layout([]), [:])
         XCTAssertEqual(BubbleGrouping.layout([.typing]), ["typing": BubbleLayout(side: .theirs, groupStart: true, tail: true)])
-    }
-
-    func testChatTailHoldsTheLastRowsAndMovesOnlyEveryTwentyFourRows() {
-        XCTAssertEqual(ChatTail.start(count: 0), 0)
-        XCTAssertEqual(ChatTail.start(count: 5), 0)
-        XCTAssertEqual(ChatTail.start(count: 47), 0)
-        XCTAssertEqual(ChatTail.start(count: 48), 24)
-        XCTAssertEqual(ChatTail.start(count: 600), 576)
-        var moves: [Int] = []
-        for count in 1...200 {
-            let start: Int = ChatTail.start(count: count)
-            XCTAssertGreaterThanOrEqual(count - start, min(count, ChatTail.rows))
-            XCTAssertLessThan(count - start, 2 * ChatTail.rows)
-            XCTAssertEqual(start % ChatTail.rows, 0)
-            if count > 1, start != ChatTail.start(count: count - 1) {
-                moves.append(count)
-            }
-        }
-        XCTAssertEqual(moves, [48, 72, 96, 120, 144, 168, 192])
-    }
-
-    func testChatPagesSplitTheRowsBeforeTheTailIntoStacksOfTwentyFourThatStayPut() {
-        XCTAssertEqual(ChatTail.pages(before: 0), [])
-        XCTAssertEqual(ChatTail.pages(before: 24), [0..<24])
-        XCTAssertEqual(ChatTail.pages(before: 144), [0..<24, 24..<48, 48..<72, 72..<96, 96..<120, 120..<144])
-        XCTAssertEqual(ChatTail.pages(before: 10), [0..<10])
-        for count in 1...200 {
-            let tail: Int = ChatTail.start(count: count)
-            let pages: [Range<Int>] = ChatTail.pages(before: tail)
-            XCTAssertEqual(pages.reduce(0) { $0 + $1.count }, tail)
-            XCTAssertTrue(pages.allSatisfy { $0.count == ChatTail.rows })
-            XCTAssertEqual(pages.first?.lowerBound ?? 0, 0)
-            XCTAssertEqual(pages.last?.upperBound ?? 0, tail)
-            for index in 0..<tail {
-                XCTAssertTrue(pages.contains { $0.lowerBound == ChatTail.pageStart(index) && $0.contains(index) })
-            }
-        }
     }
 
     func testWideChatsCapBubblesAtHalfTheirWidth() {
