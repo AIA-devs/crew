@@ -60,7 +60,8 @@ const help = (owner: string) => `crew: talk to Crew from a super agent thread
                                           a lasting fact of your area, into memory.md
   crew note <slug> --state|--decision|--fact [--words "<his words>"] [--replace "<line>"] <text>|-
                                           into tasks/<slug>.md, in the right place with the date; --state takes
-                                          the place of the whole State; the file is made when it is missing.
+                                          the place of the whole State, and the one before it is kept in
+                                          closed/earlier/; the file is made when it is missing.
                                           remember and note answer with lines of similar wording
   crew forget [--words "<his words>"] "<line>"
                                           he wants it forgotten: takes the line out of your memory for good

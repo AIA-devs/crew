@@ -215,7 +215,8 @@ export class MemoryKeeper {
       store.addEvent("memory-pass-limit", row.agentId, { passId: row.id, instance: row.instance, resetAt: hit.resetAt });
       return false;
     }
-    const outcome = this.outcome(row, run.status === "completed" ? run.runId : null);
+    const answered = run.status === "completed" ? run.runId : null;
+    let outcome = this.outcome(row, answered);
     if (outcome && !row.firstRunId) {
       const again = outcome.again;
       if (again !== null) {
@@ -225,6 +226,7 @@ export class MemoryKeeper {
           return true;
         } catch (error) {
           store.addEvent("memory-pass-correction-failed", row.agentId, { passId: row.id, error: errorText(error) });
+          outcome = this.outcome(row, answered);
         }
       }
     }
@@ -254,9 +256,9 @@ export class MemoryKeeper {
   private async commit(row: MemoryPassRow, outcome: PassOutcome, before: PassInput["files"]): Promise<void> {
     const { store, agents, clock } = this.deps;
     const dir = agents.memoryDir(row.agentId);
-    const written = writePassFiles(dir, before, outcome.files, outcome.facts);
+    const written = writePassFiles(dir, before, outcome.files, outcome.facts, outcome.earlier);
     for (const line of outcome.forgotten) store.addForgotten(row.agentId, line);
-    if (outcome.forgotten.length > 0) purgeArchive(dir, store.forgotten(row.agentId));
+    if (outcome.forgotten.length > 0) purgeArchive(dir, store.forgotten(row.agentId).slice(-outcome.forgotten.length));
     const agent = agents.row(row.agentId);
     const live = agent.current_thread_id !== null && agent.stale === 0;
     store.updateMemoryPass(row.id, {
