@@ -16,6 +16,9 @@ How to keep it:
 
 ### Server and agents
 
+- Agents follow clearer rules: they say when something you wait for is finished, also right after a call, set a reminder for a promise with a time, answer you first in a call and then tell the news, and check a sub-agent's result against what you decided before they pass it on.
+
+## 0.1.0 (62) - 2026-12-22
 - Agents no longer start over when Crew's rules or their own area change: they keep the conversation, and the next message tells them what changed.
 - A new context of an agent carries the last 40 messages of the chat instead of 6, and the state and decisions of the task under discussion.
 - `CREW_LONG_CONTEXT` names agents whose context may grow past the usual size while you are in the conversation, up to 500,000 tokens; it is then refreshed in a pause of an hour.
