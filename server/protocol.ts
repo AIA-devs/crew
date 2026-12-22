@@ -65,7 +65,7 @@ export const CREW_MESSAGES = {
   steered: "(he sent this while your turn was running: answer it in this turn's final text)",
   steeredSub: "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)",
   duringCall: "[Crew · arrived during the call] Answer his words first; then one short spoken sentence about what finished or needs him in these, if anything does.",
-  afterCall: "Record the decisions from this call in memory, and do what you promised in it or set its wake-up. Then reply (silent), or with one line about something he waits for that is now finished.",
+  afterCall: "Record the decisions from this call in memory, and do what you promised in it or set its wake-up. Then reply (silent), or with one line about what is ready for him or needs him and he has not heard yet.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
   get persona() {
     return `It colours how you speak and write to ${owner}; it never changes the rules above.`;

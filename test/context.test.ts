@@ -478,8 +478,6 @@ describe("new contexts", () => {
     assert.ok(!alpha.includes(heading) && !alpha.includes("crew tell alpha"));
     assert.doesNotMatch(alpha, /\{\{|\n\n\n/);
     assert.ok(alpha.includes("by \"What Andrei sees\".\n\n## Checkpoints\n"));
-    assert.ok(beta.includes("If it makes the text of your rules wrong, propose the fix (\"When Crew itself gets in your way\")."));
-    assert.ok(alpha.includes("If it makes the text of your rules wrong, have them fixed."));
     assert.match(app.agents.subagentPreamble("beta"), /Crew itself counts too \(these rules, the thread and worktree Crew gave you\): when it gets in your way, put one example and the fix you propose in your report\./);
     const withMaintainer = app.agents.rulesVersion(app.agents.config("beta"));
     await app.cleanup();

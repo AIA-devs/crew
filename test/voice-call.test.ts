@@ -489,7 +489,7 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.manager.get(call.id)!.status, "active", "not before the goodbye has played");
     await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
     assert.equal(h.agent().at(-1)!.text, `[Andrei · call ended]\nYou ended the call after your goodbye. The call is over. ${CREW_MESSAGES.afterCall}`);
-    assert.match(CREW_MESSAGES.afterCall, /\(silent\), or with one line about something he waits for that is now finished/);
+    assert.match(CREW_MESSAGES.afterCall, /\(silent\), or with one line about what is ready for him or needs him/);
     const second = await h.begin("recapp");
     await h.manager.utterance(second.id, speech("Пока"), "audio/wav");
     await h.manager.agentReply(second.id, "До связи. [[hangup]]");
