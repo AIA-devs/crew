@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (62) - 2026-12-22
+## 0.1.0 (63) - 2026-12-22
 
 ### iPhone
 
@@ -25,7 +25,7 @@ How to keep it:
 
 - Fixed: switching to a chat shows the newest message, or the "Unread messages" line, also when the chat was left scrolled up, and never far up in the history; the history no longer goes empty after a send or when a message arrives.
 - Fixed: the "Unread messages" line no longer comes back after a restart over messages already read on another device.
-- Fixed: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply. TestFlight shows this Mac build as 0.1.0 (63).
+- Fixed: a double click on a message's text selects a word and a triple click its paragraph instead of starting a reply; to reply, double-click beside the text or the bubble, or right-click → Reply. TestFlight shows this Mac build as 0.1.0 (62).
 
 ### Server and agents
 
