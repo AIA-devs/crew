@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS peer_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, c
 CREATE INDEX IF NOT EXISTS peer_messages_conversation_idx ON peer_messages(conversation, id);
 CREATE INDEX IF NOT EXISTS peer_messages_from_idx ON peer_messages(from_agent, created_at);
 CREATE INDEX IF NOT EXISTS peer_messages_to_idx ON peer_messages(to_agent, created_at);
+CREATE TABLE IF NOT EXISTS rule_texts(agent_id TEXT, version TEXT, text TEXT, created_at TEXT, PRIMARY KEY(agent_id, version));
 CREATE TABLE IF NOT EXISTS usage_samples(meter TEXT, at TEXT, used REAL, resets_at TEXT);
 CREATE INDEX IF NOT EXISTS usage_samples_meter_idx ON usage_samples(meter, at);
 `;
@@ -262,6 +263,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["files", "media_json", "ALTER TABLE files ADD COLUMN media_json TEXT"],
   ["agent_threads", "rules", "ALTER TABLE agent_threads ADD COLUMN rules TEXT"],
 ];
+
+const RULE_TEXTS_KEPT = 10;
 
 function parse(json: unknown): any {
   if (typeof json !== "string") return null;
@@ -359,6 +362,22 @@ export class Store {
   agentThreadRules(threadId: string): string | null {
     const row = this.db.prepare("SELECT rules FROM agent_threads WHERE thread_id = ?").get(threadId);
     return row?.rules ? String(row.rules) : null;
+  }
+
+  setAgentThreadRules(threadId: string, rules: string | null): void {
+    this.db.prepare("UPDATE agent_threads SET rules = ? WHERE thread_id = ?").run(rules, threadId);
+  }
+
+  ruleText(agentId: string, version: string): string | null {
+    const row = this.db.prepare("SELECT text FROM rule_texts WHERE agent_id = ? AND version = ?").get(agentId, version);
+    return typeof row?.text === "string" ? row.text : null;
+  }
+
+  saveRuleText(agentId: string, version: string, text: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO rule_texts(agent_id, version, text, created_at) VALUES (?, ?, ?, ?)").run(agentId, version, text, this.now());
+    this.db
+      .prepare("DELETE FROM rule_texts WHERE agent_id = ? AND version <> ? AND version NOT IN (SELECT rules FROM agent_threads WHERE agent_id = ? AND rules IS NOT NULL ORDER BY started_at DESC LIMIT ?)")
+      .run(agentId, version, agentId, RULE_TEXTS_KEPT);
   }
 
   endAgentThread(threadId: string, reason: string): void {

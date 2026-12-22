@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { classifyActivity } from "../server/activity.ts";
@@ -110,15 +110,38 @@ describe("supervisor", () => {
     assert.deepEqual(app.store.events("t3-injected").map((e) => (e.detail as { createdBy: string }).createdBy).sort(), ["agent", "user"]);
   });
 
+  test("what the agent sends with send_to_user while it works reaches the chat once, before its final text and under the turn's topic, and not again after a restart", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    await app.actions.andreiText("alpha", "Что в планах?");
+    app.fake.sendToUser(alpha, "[[topic: plans]]\nПервый пункт: пекарня.");
+    await app.supervisor.poll();
+    assert.deepEqual(texts(app, "alpha"), ["Первый пункт: пекарня."], "at once, not when the turn ends");
+    app.fake.sendToUser(alpha, "Второй пункт: рассылка.");
+    app.fake.reply(alpha, "[[topic: plans]]\nЧто берём?");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const shown = () => app.store.recentMessages("alpha", 100).filter((m) => m.role === "agent" && m.kind === "text").map((m) => [m.body.text, m.topic]);
+    const expected = [["Первый пункт: пекарня.", "plans"], ["Второй пункт: рассылка.", "plans"], ["Что берём?", "plans"]];
+    assert.deepEqual(shown(), expected);
+    assert.equal(app.store.events("sent-to-user").length, 2);
+    await app.stop();
+    app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
+    await app.supervisor.poll();
+    assert.deepEqual(shown(), expected);
+  });
+
   test("each run is handled once even across repeated polls", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     await app.actions.andreiText("alpha", "Привет");
     app.fake.reply(alpha, "Привет!");
+    app.fake.setTokens(alpha, 48_000);
     await app.supervisor.poll();
     await app.supervisor.poll();
     await app.supervisor.poll();
     assert.deepEqual(texts(app, "alpha"), ["Привет!"]);
+    assert.deepEqual(app.store.lastEvent("alpha", "agent-turn")?.detail, { runId: app.fake.runs(alpha).at(-1)!.runId, source: "andrei-text", silent: false, topic: null, tokens: 48_000 });
   });
 
   test("a run started by a call utterance is handed to the CallManager and shown with via call", async () => {
@@ -1228,10 +1251,10 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.deepEqual([app.store.agent("alpha")!.stale, sentTo(app, cold).length], [1, 0], "a dead cache is not paid for once more");
   });
 
-  test("back on the first subscription the agent goes on in the context it had there, with its current memory and what happened since; one that is too large or older than the rules gives way to a new context", async () => {
+  test("back on the first subscription the agent goes on in the context it had there, with its current memory and what happened since; one that is too large gives way to a new context; rules changed meanwhile reach each of the two contexts as one change", async () => {
     chainApp();
     const { alpha, beta } = await boot(app);
-    const away = async (agentId: string, thread: string, tokens: number) => {
+    const away = async (agentId: string, thread: string, tokens: number, meanwhile: () => void = () => {}) => {
       app.fake.setTokens(thread, tokens);
       await app.actions.andreiText(agentId, "Полка для синих коробок: девятая");
       app.fake.hitLimit(thread, new Date(app.clock.ms + 60 * 60_000).toISOString());
@@ -1241,6 +1264,7 @@ describe("a fallback chain of Claude subscriptions", () => {
       app.clock.advance(60_000);
       app.fake.reply(there, "Запомнил полку.");
       await app.supervisor.poll();
+      meanwhile();
       await app.actions.andreiText(agentId, "А красные на третью");
       app.fake.reply(there, "Красные на третьей.");
       await app.supervisor.poll();
@@ -1281,12 +1305,16 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.deepEqual(order.filter((part) => !text.includes(part)), []);
     assert.deepEqual([...order].sort((a, b) => text.indexOf(a) - text.indexOf(b)), order);
     assert.equal(text.includes("# You are Alpha"), false, "its rules are in that context already");
+    assert.ok(text.includes("Your rules have not changed."));
     assert.equal(notices(app, "alpha").length, count, "no notice of a refreshed context");
     assert.equal(app.store.agent("alpha")!.stale, 0);
     app.fake.reply(first, "На третьей.");
     await app.supervisor.poll();
     assert.equal(texts(app, "alpha").at(-1), "На третьей.");
     assert.equal(app.store.events("context-start").filter((e) => (e.detail as { threadId: string }).threadId === first).length <= 1, true);
+    const shared = join(app.fx.rulesDir, "SHARED.md");
+    const before = `${readFileSync(shared, "utf8")}\n${Array.from({ length: 12 }, (_, i) => `- Rule ${i} stays as it is, word for word, in every version.`).join("\n")}`;
+    writeFileSync(shared, `${before}\n`);
     await away("beta", beta, 250_000);
     await app.actions.andreiText("beta", "Где красные?");
     const large = live("beta");
@@ -1294,11 +1322,20 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.ok(opening("beta").includes("# You are Beta (beta)"));
     app.fake.reply(large, "На третьей.");
     await app.supervisor.poll();
-    await away("beta", large, 60_000);
-    app.store.db.prepare("UPDATE agent_threads SET rules = 'older' WHERE thread_id = ?").run(large);
+    const there = await away("beta", large, 60_000, () => {
+      writeFileSync(shared, `${before}\n- First new rule.\n`);
+    });
+    const told = sentTo(app, there).filter((message) => message.startsWith("[Crew · your rules changed]"));
+    assert.equal(told.length, 1, "a context opened on the other subscription gets the change there");
+    assert.ok(told[0]!.includes("New:\n- First new rule.\n") && told[0]!.endsWith("[Andrei · text]\nА красные на третью"));
+    writeFileSync(shared, `${before}\n- First new rule.\n- Second new rule.\n`);
     await app.actions.andreiText("beta", "Где красные?");
-    assert.notEqual(live("beta"), large, "its rules are not the current ones");
-    assert.ok(opening("beta").includes("# You are Beta (beta)"));
+    assert.equal(live("beta"), large, "older rules do not cost it its context");
+    assert.equal((app.store.lastEvent("beta", "refresh")?.detail as { returned: boolean }).returned, true);
+    const back = sentTo(app, large).at(-1)!;
+    assert.match(back, /^\[Crew · back in your context\]\n/);
+    assert.ok(back.includes("Your rules have changed meanwhile") && back.includes("New:\n- First new rule.\n- Second new rule.\n") && !back.includes("Rule 5 stays"), "all it missed, as one change against what this context last got");
+    assert.equal(app.store.agentThreadRules(large), app.agents.rulesVersion(app.agents.config("beta")));
   });
 
   test("what waited behind a stopped turn moves with it, and a message that cannot join a running turn waits for its end instead of running without the context", async () => {

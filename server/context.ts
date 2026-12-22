@@ -3,6 +3,7 @@ import { isTerminal } from "./t3/types.ts";
 export const ANDREI_QUIET_MS = 2 * 60 * 1000;
 export const CHECKPOINT_LEAD_MS = 10 * 60 * 1000;
 export const CHECKPOINT_TIMEOUT_MS = 20 * 60 * 1000;
+export const BACKGROUND_CAP_MS = 4 * 60 * 60 * 1000;
 
 export type ContextInput = {
   now: number;
@@ -25,12 +26,14 @@ export type ContextInput = {
   moveWaits?: boolean;
   moveBack?: string | null;
   contextUsed: number | null;
-  rulesChanged: boolean;
+  background: boolean;
   cacheExpiresAt: number | null;
   lastRealTurnAt: number | null;
   lastRunCompletedAt: number | null;
   quiet: boolean;
   capTokens: number;
+  hardCapTokens: number;
+  capPauseMs: number;
   idleDropTokens: number;
   keepWarmMs: number;
   keepAliveEveryMs: number;
@@ -62,16 +65,19 @@ export function decideContext(input: ContextInput): ContextDecision {
   const cacheDead = input.cacheExpiresAt === null || input.now >= input.cacheExpiresAt;
   if (input.moveBack) return cacheDead ? { action: "stale", reason: `${input.moveBack}, cache already expired` } : { action: "checkpoint", reason: input.moveBack };
   const used = input.contextUsed;
-  if (used !== null && used >= input.capTokens) return { action: "prepare" };
+  const held = input.background && input.lastRunCompletedAt !== null && input.now - input.lastRunCompletedAt < BACKGROUND_CAP_MS;
+  if (used !== null && used >= input.capTokens) {
+    const paused = input.lastAndreiAt === null || input.now - input.lastAndreiAt >= input.capPauseMs;
+    if (used >= input.hardCapTokens || (paused && !held)) return { action: "prepare" };
+  }
   const lastReal = input.lastRealTurnAt ?? input.lastRunCompletedAt;
   if (lastReal === null) return NONE;
   if (input.now < lastReal + input.keepWarmMs) {
     if (input.quiet || cacheDead || input.lastRunCompletedAt === null) return NONE;
     return input.now >= input.lastRunCompletedAt + input.keepAliveEveryMs ? { action: "keepalive" } : NONE;
   }
-  const large = used !== null && used >= input.idleDropTokens;
-  if (!large && !input.rulesChanged) return NONE;
-  const why = large ? "cold and large" : "rules changed";
+  if (used === null || used < input.idleDropTokens || held) return NONE;
+  const why = "cold and large";
   if (cacheDead) return { action: "stale", reason: `${why}, cache already expired` };
   if (input.now >= input.cacheExpiresAt! - CHECKPOINT_LEAD_MS) return { action: "checkpoint", reason: why };
   return NONE;

@@ -13,10 +13,12 @@ import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, 
 import { limitHit } from "./limits.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
+import { INDEX_HEAD, rulesChange, type RulesChange, rulesInBootstrap, withRules } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
 import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
-import { isTerminal, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import { isTerminal, openItem, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import { taskSection } from "./taskState.ts";
 import { TEXT } from "./texts.ts";
 import { heldIds, transcriptPath } from "./transcripts.ts";
 import { pickVoice, type Voice } from "./voice/voices.ts";
@@ -28,8 +30,6 @@ export const DEFAULT_MODEL = MODEL_SLUGS.opus;
 export const REFRESH_RETRY_MS = 60_000;
 export const OUTBOX_RETRY_MS = 30_000;
 export const MOVE_RETRY_MS = 60_000;
-export const MOVED_TAIL = 20;
-export const MOVED_TAIL_CHARS = 2000;
 export const MOVED_CALL_LINES = 40;
 export const MAX_ATTEMPTS = 120;
 export const MISSING_GRACE_MS = 2 * 60 * 1000;
@@ -44,7 +44,9 @@ export const FABLE_CHAT_EFFORT = "xhigh";
 export const CALL_EFFORT = "medium";
 export const SINCE_CHARS = 260;
 export const AREA_CHARS = 240;
-export const TAIL_CHARS = 700;
+export const TAIL_CHARS = 2000;
+export const TAIL_TOTAL_CHARS = 30_000;
+export const TAIL_SCAN = 600;
 export const INDEX_MAX_LINES = 60;
 export const INDEX_MAX_CHARS = 5000;
 export const LIST_MAX_LINES = 10;
@@ -113,7 +115,9 @@ type Unit = { items: OutboxRow[]; text: string; source: string; callId: string |
 type ItemOutcome = "delivered" | "retry";
 export type AgentMove = { from: string; to: string; now: boolean; back: boolean; reason: string };
 type Left = { threadId: string; at: string };
-type BootExtra = { stopped?: Stopped | null; leaving?: boolean; again?: Left | null };
+type BootExtra = { stopped?: Stopped | null; leaving?: boolean; again?: Left | null; rules?: RulesChange | null };
+type RulesUpdate = { from: string | null; to: string; text: string; change: RulesChange | null };
+type Reached = { runId: string; text: string };
 type Carried = { source: string; payload: Record<string, unknown> };
 
 export function tickOf(items: Carried[], cardId: (questionId: string) => number | null): number | null {
@@ -199,6 +203,17 @@ function newest(lines: string[], none: string, more: (count: number) => string):
   return [more(lines.length - LIST_MAX_LINES), ...lines.slice(-LIST_MAX_LINES)].join("\n");
 }
 
+function fitTail(lines: string[], max: number): string[] {
+  const kept: string[] = [];
+  let chars = 0;
+  for (const line of lines.toReversed()) {
+    if (kept.length > 0 && chars + line.length > max) break;
+    kept.unshift(line);
+    chars += line.length;
+  }
+  return kept.length < lines.length ? [CREW_MESSAGES.olderChat(lines.length - kept.length), ...kept] : kept;
+}
+
 function cut(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -232,7 +247,7 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
     if (!who) return null;
     const via = body.via === "voice" ? " (voice)" : "";
     const re = typeof body.replyTo?.text === "string" ? ` (in reply to «${cut(body.replyTo.text, 120)}»)` : "";
-    const text = cut(String(body.text ?? ""), wide ? MOVED_TAIL_CHARS : TAIL_CHARS);
+    const text = cut(String(body.text ?? ""), TAIL_CHARS);
     return `${at} · ${who}${via}${re}:${text ? ` ${text}` : ""}${attachedSuffix(body, filesDir)}`;
   }
   if (message.kind === "question") {
@@ -272,6 +287,7 @@ export type AgentsDeps = {
   fallback?: Fallback;
 };
 
+const DROPPED_FOR_RULES = /^rules changed(?:, cache already expired)?$/;
 const LIMIT_PASS: ReadonlySet<string> = new Set([...ANDREI_SOURCES, "call-control"]);
 
 export class Agents {
@@ -353,8 +369,9 @@ export class Agents {
     return this.profile(agentId).alias ?? agent.name;
   }
 
-  get capTokens(): number {
-    return this.deps.cfg.capTokens;
+  capLine(agentId: string): string {
+    const { capTokens, longContext, hardCapTokens, capPauseMs } = this.deps.cfg;
+    return longContext.includes(agentId) ? `cap ${capTokens} after a pause of ${Math.round(capPauseMs / 60_000)} minutes, ${hardCapTokens} at once` : `cap ${capTokens}`;
   }
 
   stamp(date: Date = this.deps.clock(), seconds = false): string {
@@ -362,7 +379,24 @@ export class Agents {
   }
 
   init(): void {
-    for (const agent of this.list) this.setUp(agent);
+    for (const agent of this.list) {
+      this.setUp(agent);
+      this.takeBack(agent.id);
+    }
+  }
+
+  private takeBack(agentId: string): void {
+    const { store, t3 } = this.deps;
+    const row = this.row(agentId);
+    if (row.stale === 0 || !row.current_thread_id || row.prepare_run_id || !DROPPED_FOR_RULES.test(row.reset_reason ?? "")) return;
+    try {
+      if (threadGone(t3.thread(row.current_thread_id)) !== null) return;
+    } catch (error) {
+      store.addEvent("context-take-back-failed", agentId, { threadId: row.current_thread_id, error: errorText(error) });
+      return;
+    }
+    store.updateAgent(agentId, { stale: 0, reset_reason: null, reset_requested_at: null });
+    store.addEvent("context-taken-back", agentId, { threadId: row.current_thread_id, reason: row.reset_reason });
   }
 
   private setUp(agent: AgentConfig): void {
@@ -452,6 +486,68 @@ export class Agents {
       .map((part) => part.trim())
       .find((part) => part !== "" && !part.startsWith("#"));
     return paragraph ? cut(paragraph, AREA_CHARS) : "";
+  }
+
+  private rulesReadable(agent: AgentConfig): boolean {
+    return [join(this.deps.cfg.rulesDir, "SHARED.md"), agent.identity].every((path) => {
+      try {
+        return readFileSync(path, "utf8").trim() !== "";
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  noteRules(agentId: string, threadId: string): void {
+    const agent = this.config(agentId);
+    const version = this.rulesVersion(agent);
+    this.deps.store.setAgentThreadRules(threadId, version);
+    this.deps.store.saveRuleText(agentId, version, this.renderRules(agent).trim());
+  }
+
+  private oldRules(agentId: string, threadId: string, version: string | null): string | null {
+    const known = version === null ? null : this.deps.store.ruleText(agentId, version);
+    if (known !== null) return known;
+    const messages = this.deps.t3.userInputs?.(threadId) ?? this.deps.t3.messages(threadId).filter((message) => message.role === "user");
+    for (const message of messages.toReversed()) {
+      const rules = rulesInBootstrap(message.text);
+      if (rules !== null) return rules;
+    }
+    return null;
+  }
+
+  private rulesUpdate(agentId: string, threadId: string): RulesUpdate | null {
+    const agent = this.config(agentId);
+    if (agent.sourceThreadId) return null;
+    const from = this.deps.store.agentThreadRules(threadId);
+    const to = this.rulesVersion(agent);
+    if (from === to || !this.rulesReadable(agent)) return null;
+    const text = this.renderRules(agent).trim();
+    return { from, to, text, change: rulesChange(this.oldRules(agentId, threadId, from), text) };
+  }
+
+  private rulesFor(agentId: string, threadId: string, unit: Unit): RulesUpdate | null {
+    try {
+      if (this.deps.callActive(agentId) || (unit.callId !== null && !isCallEnded(unit.text))) return null;
+      return this.rulesUpdate(agentId, threadId);
+    } catch (error) {
+      this.deps.store.addEvent("rules-change-failed", agentId, { threadId, error: errorText(error) });
+      return null;
+    }
+  }
+
+  private rulesReached(agentId: string, threadId: string, update: RulesUpdate): void {
+    const { store } = this.deps;
+    store.tx(() => {
+      store.setAgentThreadRules(threadId, update.to);
+      store.saveRuleText(agentId, update.to, update.text);
+    });
+    store.addEvent("rules-changed", agentId, { threadId, from: update.from, to: update.to, chars: update.change?.text.length ?? 0, full: update.change?.full ?? false });
+  }
+
+  rulesLost(threadId: string, payload: Record<string, unknown>): void {
+    const sent = payload.rules as { from?: string | null; to?: string } | undefined;
+    if (sent?.to && this.deps.store.agentThreadRules(threadId) === sent.to) this.deps.store.setAgentThreadRules(threadId, sent.from ?? null);
   }
 
   private ruleSources(agent: AgentConfig): { shared: string; identity: string } {
@@ -803,15 +899,15 @@ export class Agents {
     this.warmed.set(agentId, want);
   }
 
-  private alreadyReached(threadId: string, unit: Unit): string | null {
+  private alreadyReached(threadId: string, unit: Unit): Reached | null {
     const first = unit.items[0]!;
     if (first.thread_id !== threadId || !first.first_attempt_at) return null;
     const since = new Date(Date.parse(first.first_attempt_at) - ADOPT_SKEW_MS).toISOString();
     const want = unit.text.trim();
     const found = this.deps.t3
       .messages(threadId, { afterCreatedAt: since })
-      .find((m) => m.role === "user" && m.runId !== null && m.text.trim() === want && this.deps.store.send(m.runId) === null);
-    return found?.runId ?? null;
+      .find((m) => m.role === "user" && m.runId !== null && (m.text.trim() === want || (m.text.startsWith(CREW_MESSAGES.rulesHead) && m.text.trim().endsWith(`\n${want}`))) && this.deps.store.send(m.runId) === null);
+    return found?.runId ? { runId: found.runId, text: found.text.trim() } : null;
   }
 
   private afterDelivery(agentId: string, threadId: string, unit: Unit, runId: string | null, merged = false, steered = false): void {
@@ -823,7 +919,9 @@ export class Agents {
 
   private async deliverUnit(agentId: string, threadId: string, unit: Unit): Promise<ItemOutcome> {
     const store = this.deps.store;
-    let reached: string | null;
+    let reached: Reached | null;
+    const rules = this.rulesFor(agentId, threadId, unit);
+    const text = rules?.change ? withRules(rules.change, unit.text) : unit.text;
     try {
       reached = this.alreadyReached(threadId, unit);
     } catch (error) {
@@ -831,7 +929,8 @@ export class Agents {
       return "retry";
     }
     if (reached) {
-      const runId = reached;
+      const { runId } = reached;
+      if (rules && reached.text === text.trim()) this.rulesReached(agentId, threadId, rules);
       store.tx(() => {
         store.addSend({ run_id: runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: unit.payload });
         for (const item of unit.items) store.dequeue(item.id);
@@ -846,8 +945,9 @@ export class Agents {
     const chat = this.steersChat(unit);
     const target = this.steerInto(agentId, threadId, unit);
     const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text) } : unit) : null;
-    const result = steered ?? (await this.rawSend(agentId, threadId, unit.text, unit.source, unit.callId, unit.payload));
+    const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, rules?.change ? { ...unit.payload, rules: { from: rules.from, to: rules.to } } : unit.payload));
     if (result.ok) {
+      if (rules && steered === null) this.rulesReached(agentId, threadId, rules);
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
       });
@@ -1033,7 +1133,7 @@ export class Agents {
     }
   }
 
-  private movedLine(previous: string, instance: string, model: string, again: Left | null): string | null {
+  private movedLine(previous: string, instance: string, model: string, again: Left | null, rulesChanged: boolean): string | null {
     const fallback = this.deps.fallback;
     const from = this.ranOn(previous);
     if (!fallback || !from || from === instance) return null;
@@ -1042,7 +1142,7 @@ export class Agents {
     const to = fallback.account(instance);
     const line = moveLine({ why, what: "your work", from: fallback.account(from), to, toLabel: fallback.label(instance), until: room.ok ? null : room.until, stamp: (iso) => this.stamp(new Date(iso)) });
     const record = recordLine(this.recordPath(previous, from));
-    if (again) return CREW_MESSAGES.returned(line, this.stamp(new Date(again.at)), fallback.label(from), record);
+    if (again) return CREW_MESSAGES.returned(line, this.stamp(new Date(again.at)), fallback.label(from), record, rulesChanged);
     return [CREW_MESSAGES.moved(line, record), ...(to.own ? [ownProfileNote()] : [])].join(" ");
   }
 
@@ -1057,10 +1157,10 @@ export class Agents {
     return (t3.ranInstances?.(threadId) ?? []).length === 1 && t3.backgroundTasks(threadId) === 0;
   }
 
-  private returnable(agentId: string, instance: string, rules: string): Left | null {
+  private returnable(agentId: string, instance: string): Left | null {
     const { t3, store, cfg } = this.deps;
     const threadId = this.leftThread(agentId, instance)?.threadId;
-    if (!threadId || this.returnTried.has(agentId) || threadGone(t3.thread(threadId)) !== null || store.agentThreadRules(threadId) !== rules) return null;
+    if (!threadId || this.returnTried.has(agentId) || threadGone(t3.thread(threadId)) !== null) return null;
     const ran = t3.ranInstances?.(threadId) ?? [];
     const used = t3.contextTokens(threadId)?.used ?? null;
     const last = lastRan(t3, threadId);
@@ -1197,13 +1297,16 @@ export class Agents {
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const previous = this.row(agentId).current_thread_id;
     const again = extra.again ?? null;
-    const moved = previous !== null && instance !== null ? this.movedLine(previous, instance, this.row(agentId).model || DEFAULT_MODEL, again) : null;
-    const chat = store
-      .recentMessages(agentId, 200)
+    const moved = previous !== null && instance !== null ? this.movedLine(previous, instance, this.row(agentId).model || DEFAULT_MODEL, again, Boolean(extra.rules)) : null;
+    const lines = store
+      .recentMessages(agentId, TAIL_SCAN)
       .filter((m) => !queuedMessages.has(m.id) && (again === null || m.createdAt > again.at))
       .map((m) => renderChatLine(m, stamp, pendingAnswers, this.filesDir(), moved !== null))
       .filter((line): line is string => line !== null)
-      .slice(-Math.max(0, moved === null ? this.deps.cfg.tailMessages : Math.max(MOVED_TAIL, this.deps.cfg.tailMessages)));
+      .filter((_line, index, all) => index >= all.length - this.deps.cfg.tailMessages);
+    const chat = fitTail(lines, TAIL_TOTAL_CHARS);
+    const tasks = taskSection(this.memoryDir(agentId), this.tasksOf(agentId, unit, queuedMessages));
+    const lost = previous === null ? [] : this.lostWork(previous);
     const migration = this.hasV0Memory(agentId) ? ["", CREW_MESSAGES.migration] : [];
     const archive: string[] = [];
     const left = again === null && instance !== null ? this.leftThread(agentId, instance) : null;
@@ -1221,15 +1324,19 @@ export class Agents {
     const profile = moved !== null ? [moved] : own?.own ? [CREW_MESSAGES.ownProfile(fallback!.label(instance!))] : [];
     return [
       ...(header ?? [again ? `[Crew · back in your context · ${this.stamp()}]` : `[Crew · new context · ${this.stamp()}]`, ...archive, ...profile]),
-      ...(again ? [] : [this.renderRules(agent).trim()]),
+      ...(again ? (extra.rules ? ["", extra.rules.text] : []) : [this.renderRules(agent).trim()]),
       "",
-      "## index.md, as it is now",
+      INDEX_HEAD,
       index,
       ...migration,
+      CREW_MESSAGES.tasksHead,
+      ...(tasks.length > 0 ? [CREW_MESSAGES.tasksWhy, ...tasks] : [CREW_MESSAGES.tasksNone]),
       "## Your repository now",
       repositoryNow(agent.projectRoot),
       "## Sub-agents now",
       newest(subs, "(none)", CREW_MESSAGES.moreSubs),
+      ...(subs.some((line) => line.includes(" · idle")) ? [CREW_MESSAGES.idleSubs] : []),
+      ...(lost.length > 0 ? [CREW_MESSAGES.lostHead, CREW_MESSAGES.lostWhy, ...lost] : []),
       `## Open questions to ${ownerName()}`,
       newest(questions, "(none)", CREW_MESSAGES.moreQuestions),
       `## To discuss with ${ownerName()} (your list in Crew)`,
@@ -1250,6 +1357,38 @@ export class Agents {
       "",
       unit.text,
     ].join("\n");
+  }
+
+  private tasksOf(agentId: string, unit: Unit, queued: ReadonlySet<number>): string[] {
+    const { store } = this.deps;
+    const slugs: (string | null | undefined)[] = [];
+    for (const { payload } of [unit, ...unit.items]) {
+      const sub = typeof payload.subThreadId === "string" ? store.sub(payload.subThreadId) : null;
+      if (sub?.agent_id === agentId) slugs.push(sub.task);
+      if (typeof payload.task === "string") slugs.push(payload.task);
+      if (payload.questionId) slugs.push(store.findQuestion(agentId, String(payload.questionId))?.topic);
+      const replyTo = Number(store.message(Number(payload.messageId) || 0)?.body?.replyTo?.id);
+      const answered = replyTo > 0 ? store.message(replyTo) : null;
+      if (answered?.agentId === agentId) slugs.push(answered.topic);
+      if (payload.conversation) slugs.push(store.peerConversation(Number(payload.conversation)).findLast((row) => row.from === agentId && row.task)?.task);
+    }
+    slugs.push(store.recentMessages(agentId, TAIL_SCAN).findLast((message) => message.topic && message.topic !== "general" && !queued.has(message.id))?.topic);
+    return slugs.filter((slug): slug is string => Boolean(slug));
+  }
+
+  private lostWork(threadId: string): string[] {
+    const { t3 } = this.deps;
+    try {
+      const last = t3.latestRun(threadId);
+      const ended = (at: string | null) => last !== null && at !== null && at >= last.requestedAt;
+      const commands = threadGone(t3.thread(threadId)) === null ? (t3.backgroundTaskList?.(threadId) ?? []) : [];
+      const helpers = (t3.helpers?.(threadId) ?? [])
+        .filter((helper) => openItem(helper.status) || (helper.status === "interrupted" && ended(helper.completedAt)))
+        .map((helper) => `- sub-agent «${cut(helper.title, 160)}»${helper.startedAt ? `, started ${this.stamp(new Date(helper.startedAt))}` : ""}${helper.childThreadId && helper.origin === "app_owned" ? `, its thread ${helper.childThreadId} may still run and reports to nobody` : ""}`);
+      return [...helpers, ...commands.map((task) => `- command: ${cut(task.description ?? task.command ?? task.taskId, 160)}`)];
+    } catch {
+      return [];
+    }
   }
 
   private startTitle(agent: AgentConfig, now: Date): { title: string; retry: { title: string; at: number } | null } {
@@ -1281,12 +1420,13 @@ export class Agents {
       let started = this.returnReached(agentId) ?? (retry ? this.adoptable(agent, title, retry.at) : null);
       const adopted = started !== null;
       const rules = this.rulesVersion(agent);
+      const rulesText = this.renderRules(agent).trim();
       const instance = this.instanceFor(agentId, model, null);
       const ranBefore = old ? this.ranOn(old) : null;
       const stopped = old && !this.gone.has(agentId) ? this.stoppedIn(old, unit) : null;
       const leaving = old !== null && this.leaves(old, move);
-      const again = !started && instance !== null && ranBefore !== null && ranBefore !== instance ? this.returnable(agentId, instance, rules) : null;
-      if (again) started = await this.sendBack(agentId, again, this.bootstrapText(agentId, unit, null, instance, { stopped, again }));
+      const again = !started && instance !== null && ranBefore !== null && ranBefore !== instance ? this.returnable(agentId, instance) : null;
+      if (again) started = await this.sendBack(agentId, again, this.bootstrapText(agentId, unit, null, instance, { stopped, again, rules: this.rulesUpdate(agentId, again.threadId)?.change ?? null }));
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
         const message = this.bootstrapText(agentId, unit, null, instance, { stopped, leaving });
@@ -1298,7 +1438,9 @@ export class Agents {
       const returned = store.agentThreadRules(fresh.threadId) !== null;
       store.tx(() => {
         if (returned) store.reopenAgentThread(fresh.threadId, reason);
-        else store.addAgentThread(fresh.threadId, agentId, reason, rules);
+        else store.addAgentThread(fresh.threadId, agentId, reason);
+        store.setAgentThreadRules(fresh.threadId, rules);
+        store.saveRuleText(agentId, rules, rulesText);
         if (old && old !== fresh.threadId) store.endAgentThread(old, reason);
         store.updateAgent(agentId, { current_thread_id: fresh.threadId, stale: 0, reset_requested_at: null, reset_reason: null, prepare_run_id: null });
         if (fresh.runId) store.addSend({ run_id: fresh.runId, agent_id: agentId, thread_id: fresh.threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, bootstrap: true, reason, ...(stopped ? { stopped: stopped.text } : {}) } });
@@ -1315,7 +1457,7 @@ export class Agents {
       this.sendFailures.delete(agentId);
       this.outboxRetryAt.delete(agentId);
       this.deps.banner(`refresh:${agentId}`, "error", null);
-      store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, source: unit.source });
+      store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, returned, source: unit.source });
       if (ranBefore && ranBefore !== instance) store.addEvent("agent-moved", agentId, { from: ranBefore, to: instance, back: this.isBack(ranBefore, instance), until: this.deps.fallback?.until(ranBefore, model) ?? null, left: leaving ? old : null, returned });
       if (!returned && (old || !unit.items.some((item) => item.source === "created"))) this.deps.chat.notice(agentId, REFRESH_NOTICE);
       if (fresh.runId) this.afterDelivery(agentId, fresh.threadId, unit, fresh.runId);
@@ -1522,11 +1664,11 @@ export class Agents {
     let lastRunCompletedAt: number | null = null;
     let prepareRunStatus: string | null = null;
     let prepareRunRequestedAt: number | null = null;
-    let rulesChanged = false;
+    let background = false;
     let move: AgentMove | null = null;
     if (threadId && row.stale === 0) {
       move = this.moveDue(agentId);
-      rulesChanged = store.agentThreadRules(threadId) !== this.rulesVersion(this.config(agentId));
+      background = t3.backgroundTasks(threadId) > 0;
       gone = this.checkThread(agentId);
       const latest = t3.latestRun(threadId);
       const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
@@ -1565,12 +1707,14 @@ export class Agents {
       moveWaits: move !== null && !move.back,
       moveBack: move?.back ? move.reason : null,
       contextUsed,
-      rulesChanged,
+      background,
       cacheExpiresAt,
       lastRealTurnAt: row.last_real_turn_at ? Date.parse(row.last_real_turn_at) : null,
       lastRunCompletedAt,
       quiet: inQuietHours(now, cfg.quietHours, cfg.timezone),
       capTokens: cfg.capTokens,
+      hardCapTokens: Math.max(cfg.capTokens, cfg.hardCapTokens),
+      capPauseMs: cfg.longContext.includes(agentId) ? cfg.capPauseMs : 0,
       idleDropTokens: cfg.idleDropTokens,
       keepWarmMs: cfg.keepWarmMs,
       keepAliveEveryMs: cfg.keepAliveEveryMs,

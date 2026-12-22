@@ -517,7 +517,7 @@ export class Api {
     }
     const lines = [
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
-      `context: ${tokens ? `${tokens.used} tokens (cap ${deps.agents.capTokens})` : "unknown"}`,
+      `context: ${tokens ? `${tokens.used} tokens (${deps.agents.capLine(agentId)})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
       `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}`,
       `Open questions: ${questions.length}`,
