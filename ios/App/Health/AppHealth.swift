@@ -12,6 +12,7 @@ final class AppHealth: @unchecked Sendable {
     private let lock: NSLock = NSLock()
     private let saveQueue: DispatchQueue = DispatchQueue(label: "crew.health.save", qos: .utility)
     private var record: RunRecord
+    private var wokeAt: Date?
     private var outbox: AppDiagOutbox?
     private var connection: CrewConnection?
     private var folder: URL?
@@ -230,11 +231,28 @@ final class AppHealth: @unchecked Sendable {
         }
     }
 
+    func woke() {
+        lock.lock()
+        wokeAt = Date()
+        lock.unlock()
+    }
+
+    var age: String {
+        lock.lock()
+        let started: Date = Date(timeIntervalSince1970: record.startedAt / 1000)
+        let woke: Date? = wokeAt
+        lock.unlock()
+        let now: Date = Date()
+        let wake: String = woke.map { "\(AppDiagText.duration(now.timeIntervalSince($0))) ago" } ?? "none this launch"
+        return "launched \(AppDiagText.duration(now.timeIntervalSince(started))) ago, last wake \(wake)"
+    }
+
     private func setPhase(_ phase: String) {
         lock.lock()
         record.phase = phase
         record.crumb(phase)
         lock.unlock()
+        if phase == "foreground", app != "mac" { woke() }
         watchdog?.setRelaxed(phase == "background" && app != "mac")
         persist()
     }

@@ -153,6 +153,7 @@ final class MacWindowDiag {
         }
         if gap > 60 {
             AppHealth.shared.crumb("woke after \(AppDiagText.duration(gap))")
+            AppHealth.shared.woke()
             note("after-sleep", force: true)
             return
         }

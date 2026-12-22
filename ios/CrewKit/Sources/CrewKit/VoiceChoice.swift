@@ -59,7 +59,7 @@ public enum VoiceSamples {
     }
 }
 
-public enum VoiceSampleTrouble: Equatable, Sendable {
+public enum VoiceSampleTrouble: Error, Equatable, Sendable {
     case noFile
     case server(String)
     case unreadable(String)
@@ -73,14 +73,28 @@ public enum VoiceSampleTrouble: Equatable, Sendable {
         case .server(let answer): return "the server did not send the sample: \(answer)"
         case .unreadable(let error): return "the sample cannot be read: \(error)"
         case .refused(let prepared): return prepared ? "the player refused to play" : "the player refused to prepare"
-        case .stuck(let seconds): return "the player says it plays but stands still at \(String(format: "%.2f", seconds)) s"
+        case .stuck(let seconds): return "the player says it plays but has stood still for \(Int(VoiceSampleWatch.patience)) s at \(String(format: "%.2f", seconds)) s"
         case .call(let call): return "play is off during a call: \(call)"
         }
     }
 }
 
+public enum VoiceSampleRetry: Equatable, Sendable {
+    case inUse(String)
+    case helped(reset: String)
+    case failed(VoiceSampleTrouble, reset: String)
+
+    public var text: String {
+        switch self {
+        case .inUse(let use): return "not tried again: the session is in use (\(use))"
+        case .helped(let reset): return "a second try after a session reset (\(reset)) started"
+        case .failed(let trouble, let reset): return "a second try after a session reset (\(reset)) failed too: \(trouble.text)"
+        }
+    }
+}
+
 public struct VoiceSampleWatch: Equatable, Sendable {
-    public static let patience: TimeInterval = 1.5
+    public static let patience: TimeInterval = 3
 
     private var position: TimeInterval = 0
     private var movedAt: TimeInterval

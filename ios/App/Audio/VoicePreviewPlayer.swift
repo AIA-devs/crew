@@ -79,36 +79,73 @@ final class VoicePreviewPlayer {
     }
 
     func report(_ trouble: VoiceSampleTrouble) {
+        log(trouble, retry: nil, state: state)
+    }
+
+    private var state: String {
+        "session \(sessionNote) · \(AppHealth.shared.age) · app \(AudioDiag.appState) \(AudioDiag.session) \(AudioSession.routeDescription)"
+    }
+
+    private func log(_ trouble: VoiceSampleTrouble, retry: VoiceSampleRetry?, state: String) {
         let sample: String = key.map { "\($0.voiceId) \($0.language.rawValue)" } ?? "-"
-        AppHealth.shared.log("voice-sample", "\(trouble.text) · sample \(sample) · session \(sessionNote) · app \(AudioDiag.appState) \(AudioDiag.session) \(AudioSession.routeDescription)")
+        let parts: [String?] = [trouble.text, retry?.text, "sample \(sample)", state]
+        AppHealth.shared.log("voice-sample", parts.compactMap { $0 }.joined(separator: " · "))
     }
 
     private func fail(_ trouble: VoiceSampleTrouble) {
         report(trouble)
+        giveUp()
+    }
+
+    private func giveUp() {
         stop()
         failures += 1
     }
 
     private func start(rate: Double, token mine: Int, open: () throws -> AVAudioPlayer) {
+        switch attempt(rate: rate, open: open) {
+        case .success(let player):
+            follow(player, token: mine)
+        case .failure(let trouble):
+            let before: String = state
+            if !holdsSession, let use = AudioSession.use {
+                log(trouble, retry: .inUse("\(use)"), state: before)
+                giveUp()
+                return
+            }
+            holdsSession = false
+            let reset: String = AudioSession.reset()
+            switch attempt(rate: rate, open: open) {
+            case .success(let player):
+                log(trouble, retry: .helped(reset: reset), state: before)
+                follow(player, token: mine)
+            case .failure(let again):
+                log(trouble, retry: .failed(again, reset: reset), state: before)
+                giveUp()
+            }
+        }
+    }
+
+    private func attempt(rate: Double, open: () throws -> AVAudioPlayer) -> Result<AVAudioPlayer, VoiceSampleTrouble> {
+        takeSession()
         let player: AVAudioPlayer
         do {
             player = try open()
         } catch {
-            fail(.unreadable(AudioDiag.error(error)))
-            return
+            return .failure(.unreadable(AudioDiag.error(error)))
         }
-        takeSession()
         player.enableRate = true
         player.rate = VoiceSamples.playbackRate(rate)
         let prepared: Bool = player.prepareToPlay()
-        guard prepared, player.play() else {
-            fail(.refused(prepared: prepared))
-            return
-        }
+        guard prepared, player.play() else { return .failure(.refused(prepared: prepared)) }
+        return .success(player)
+    }
+
+    private func follow(_ player: AVAudioPlayer, token mine: Int) {
         self.player = player
         phase = .playing
         task = Task { [weak self] in
-            var watch: VoiceSampleWatch = VoiceSampleWatch(now: ProcessInfo.processInfo.systemUptime)
+            var watch: VoiceSampleWatch? = VoiceSampleWatch(now: ProcessInfo.processInfo.systemUptime)
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard let self, self.token == mine else { return }
@@ -116,9 +153,9 @@ final class VoicePreviewPlayer {
                     self.stop()
                     return
                 }
-                if watch.stuck(at: player.currentTime, now: ProcessInfo.processInfo.systemUptime) {
-                    self.fail(.stuck(at: player.currentTime))
-                    return
+                if watch?.stuck(at: player.currentTime, now: ProcessInfo.processInfo.systemUptime) == true {
+                    watch = nil
+                    self.report(.stuck(at: player.currentTime))
                 }
             }
         }
