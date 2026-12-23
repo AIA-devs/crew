@@ -70,22 +70,21 @@ def flags_mono(c, s=490, g=44):
               sub(rect(k, k, s, s), rect(k+s*.2, k+s*.2, s*.6, s*.6)), rect(k+s*.38, k+s*.38, s*.24, s*.24))
     return [(p, c)]
 
-def glyphs(S=440, sl=44, rr=130):
-    m = S/2; a = m-sl/2; h = sl/2; q = (S-2*sl)/3
+def glyphs(S=440, sl=44):
+    m = S/2; h = sl/2; q = (S-2*sl)/3
     slot = lambda x, y, L: union(rect(x+h, y, L, sl), circle(x+h, y+h, h))
-    left = P(f'M{m} 0H{S}V{S}H{m}A{m} {m} 0 0 1 {m} 0Z')
-    c = sub(left, slot(178, a, S))
-    r = union(P(f'M0 0H{S-rr}A{rr} {rr} 0 0 1 {S} {rr}V{a}H{m+64}A64 64 0 0 0 {m} {a+64}V{S}H0Z'))
-    e = P(f'M{m} 0A{m} {m} 0 0 1 {S} {m}V{S}H{m}A{m} {m} 0 0 1 {m} 0Z')
-    e = sub(e, rect(170, 128, 116, sl, h), slot(170, 256, S))
-    vs = lambda x: union(rect(x, -5, sl, 262), circle(x+h, 257, h))
+    left = f'M{m} 0H{S}V{S}H{m}A{m} {m} 0 0 1 {m} 0Z'
+    c = sub(P(left), slot(164, m-h, S))
+    r = P(f'M0 0H{S-164}A164 164 0 0 1 {S} 164V202H314A70 70 0 0 0 244 272V{S}H0Z')
+    e = sub(P(f'M{m} 0A{m} {m} 0 0 1 {S} {m}V{S}H{m}A{m} {m} 0 0 1 {m} 0Z'), rect(154, 126, 148, sl, h), slot(154, 252, S))
+    vs = lambda x: union(rect(x, -5, sl, 267), circle(x+h, 262, h))
     w = sub(P(f'M0 0H{S}V{m}A{m} {m} 0 0 1 0 {m}Z'), vs(q), vs(2*q+sl))
     return c, r, e, w
 def block(k, S=440, sl=44):
     c, r, e, w = glyphs(S, sl); o = S+sl
     return [(union(c, move(r, o, 0), move(e, 0, o), move(w, o, o)), k)]
 def row(k, S=440, sl=44):
-    c, r, e, w = glyphs(S, sl, 0); return [(union(c, move(r, S+sl, 0), move(e, 2*S+sl+24, 0), move(w, 3*S+2*sl+24, 0)), k)]
+    c, r, e, w = glyphs(S, sl); return [(union(c, move(r, S+44, 0), move(e, 2*S+74, 0), move(w, 3*S+118, 0)), k)]
 def centered(layers, bgc, h, cx=512, cy=512):
     b = bounds(layers); s = h/(b[3]-b[1]); return [(FULL, bgc)] + tf(layers, s, cx-(b[0]+b[2])/2*s, cy-(b[1]+b[3])/2*s)
 

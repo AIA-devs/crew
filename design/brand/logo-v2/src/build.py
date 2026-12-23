@@ -46,7 +46,7 @@ sets = {
         light=flags(0, 0, 490, 44), dark=flags(0, 0, 490, 44),
         mono=flags_mono, ratio=.6, gap=.24),
     'letters': dict(
-        icon=centered(block(COAL), LIME, 830), small=centered(block(COAL, 440, 62), LIME, 900),
+        icon=centered(block(COAL), LIME, 806), small=centered(block(COAL, 440, 60), LIME, 880),
         light=block(COAL), dark=block(LIME), mono=block, ratio=0, gap=0),
 }
 for i, (name, s) in enumerate(sets.items(), 1):
