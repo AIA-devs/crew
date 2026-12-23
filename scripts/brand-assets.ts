@@ -8,6 +8,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "design", "brand", "logo-v2", "6-letters");
 const WEB = join(ROOT, "web", "src", "brand", "art");
 const ASSETS = join(ROOT, "ios", "App", "Assets.xcassets");
+const LAYERED = join(ROOT, "ios", "App", "AppIcon.icon");
 const COAL = "#17171C";
 const LIME = "#C9F24E";
 
@@ -83,6 +84,44 @@ function imageset(name: string, light: string, dark: string, width: number): voi
   writeFileSync(join(dir, "Contents.json"), `${JSON.stringify({ images, info: { author: "xcode", version: 1 } }, null, 2)}\n`);
 }
 
+function srgb(color: string): string {
+  const parts = [1, 3, 5].map((at) => (parseInt(color.slice(at, at + 2), 16) / 255).toFixed(5));
+  return `srgb:${parts.join(",")},1.00000`;
+}
+
+function layeredIcon(letters: string): void {
+  mkdirSync(join(LAYERED, "Assets"), { recursive: true });
+  writeFileSync(join(LAYERED, "Assets", "letters.svg"), `${page(1024, 1024, `<path fill="${COAL}" d="${letters}"/>`)}\n`);
+  const icon = {
+    "fill-specializations": [
+      { value: { solid: srgb(LIME) } },
+      { appearance: "dark", value: "system-dark" },
+    ],
+    groups: [
+      {
+        "blur-material": null,
+        layers: [
+          {
+            "fill-specializations": [
+              { value: { solid: srgb(COAL) } },
+              { appearance: "dark", value: { solid: srgb(LIME) } },
+              { appearance: "tinted", value: { solid: "gray:1.00000,1.00000" } },
+            ],
+            glass: false,
+            "image-name": "letters.svg",
+            name: "letters",
+          },
+        ],
+        shadow: { kind: "none", opacity: 0.5 },
+        specular: false,
+        translucency: { enabled: false, value: 0.5 },
+      },
+    ],
+    "supported-platforms": { squares: ["iOS"] },
+  };
+  writeFileSync(join(LAYERED, "icon.json"), `${JSON.stringify(icon, null, 2)}\n`);
+}
+
 function main(): void {
   const mark = art("mark");
   const logo = art("logo");
@@ -112,6 +151,10 @@ function main(): void {
     }
   }
   writeFileSync(join(icons, "Contents.json"), `${JSON.stringify({ images, info: { author: "xcode", version: 1 } }, null, 2)}\n`);
+
+  const letters = /<path fill="#17171C" d="([^"]*)"\/>/.exec(icon.body);
+  if (!letters) throw new Error("app-icon.svg has no letters");
+  layeredIcon(letters[1]!);
 
   imageset("crew-logo", whole(logo, COAL), whole(logo, LIME), 145);
   imageset("launch-mark", whole(mark, COAL), whole(mark, LIME), 148);

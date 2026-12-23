@@ -12,7 +12,7 @@ Every SVG is filled paths only: no strokes, masks, gradients or fonts.
 
 ## In the apps
 
-`node --no-warnings scripts/brand-assets.ts` writes everything the apps show from these files: `web/src/brand/art/` (logo, mark, favicon, home screen icon), and in `ios/App/Assets.xcassets` the app icon (iPhone light, dark and tinted; Mac 16 to 512 pt), `Brand/crew-logo` and `Brand/launch-mark`.
+`node --no-warnings scripts/brand-assets.ts` writes everything the apps show from these files: `web/src/brand/art/` (logo, mark, favicon, home screen icon), and in `ios/App/Assets.xcassets` the app icon (iPhone light, dark and tinted; Mac 16 to 512 pt), `Brand/crew-logo` and `Brand/launch-mark`. `ios/App/AppIcon.icon` is the same iPhone icon in Apple's layered format, with flat letters: iOS 26 uses it.
 
 ## Rebuild
 
