@@ -10,8 +10,11 @@ final class LookTests: CrewUITestCase {
         screens("dark")
     }
 
+    private var usage: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "% left"))
+    }
+
     func testTheListHeaderKeepsItsFourButtons() throws {
-        let usage: XCUIElementQuery = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "% left"))
         XCTAssertTrue(usage.firstMatch.waitForExistence(timeout: 30), "no usage indicators in the header")
         sleep(2)
         attach("look-header")
@@ -50,6 +53,8 @@ final class LookTests: CrewUITestCase {
         XCTAssertTrue(app.buttons["flock.open"].waitForExistence(timeout: 30), "no chats list")
         sleep(2)
         wakeTheScreen(mode)
+        XCTAssertTrue(usage.firstMatch.waitForExistence(timeout: 30), "no usage indicators in the header")
+        sleep(1)
         attach("look-\(mode)-list")
 
         openChat("RVN")
