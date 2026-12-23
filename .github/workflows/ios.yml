@@ -255,6 +255,11 @@ jobs:
             "${picked[@]}" \
             | tee "$UI_DIR/test.log" | grep -E "Test Case|error:|\*\* TEST" || true
           grep -qE "TEST EXECUTE SUCCEEDED|TEST SUCCEEDED" "$UI_DIR/test.log"
+      - name: Probe the list header on narrow phones and with wide values
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 35
+        run: bash ios/Scripts/header-probe.sh
       - name: Save the server events
         if: ${{ always() }}
         run: |
