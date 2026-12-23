@@ -1197,7 +1197,7 @@ place() {
   local rect
   rect="$(run_tool frame "$(app_pid)" "$1")"
   read -r px py pw ph _ <<< "$rect"
-  if [ "${ph:-x}" -eq "${ph:-x}" ] 2>/dev/null; then return 0; fi
+  if [ "${px:-x}" -eq "${px:-x}" ] 2>/dev/null && [ "${ph:-x}" -eq "${ph:-x}" ] 2>/dev/null; then return 0; fi
   note "$1: $rect"
   return 1
 }
@@ -1286,7 +1286,7 @@ document_link() {
 
 edit_copy() {
   printf '' | pbcopy
-  note "Edit > Copy: $(limit 20 osascript -e "tell application \"System Events\" to tell process \"$process\" to click menu item \"Copy\" of menu \"Edit\" of menu bar 1" 2>&1)" > /dev/null
+  note "Edit > Copy: $(limit 20 osascript -e "tell application \"System Events\" to tell process \"$process\" to click menu item \"Copy\" of menu 1 of menu bar item \"Edit\" of menu bar 1" 2>&1)" > /dev/null
   sleep 0.6
   pbpaste
 }
@@ -1419,6 +1419,8 @@ documents() {
       verdict "document-long-select-all-$mode" "FAIL (server-full.log did not open)"
     fi
     press "Back to the previous file" && sleep 1
+  else
+    verdict "document-long-select-all-$mode" "FAIL (no link to server-full.log)"
   fi
   if document_link 88 118; then
     sleep 2
@@ -1432,6 +1434,8 @@ documents() {
       verdict "document-line-in-view-$mode" "FAIL (line 6000 is not on screen)"
     fi
     press "Back to the previous file" && sleep 1
+  else
+    verdict "document-line-in-view-$mode" "FAIL (no link to line 6000)"
   fi
 
   open_chat "$agent" chat 1
@@ -4181,6 +4185,10 @@ if want question; then
   other_answer dark 22-wide 1470 920
   other_answer light 23-default "$width" "$height"
 fi
+if [[ ",$steps," == *",documents,"* ]]; then
+  documents dark 63-wide 1470 920
+  documents light 64-default "$width" "$height"
+fi
 if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
@@ -4232,10 +4240,6 @@ if want files; then
   files light 13-narrow 900 600 full
   files light 14-wide 1470 920
   files dark 15-narrow 900 600
-fi
-if want documents; then
-  documents dark 63-wide 1470 920
-  documents light 64-default "$width" "$height"
 fi
 if want picture; then
   picture dark 50-wide 1470 920 unguarded 4
