@@ -21,6 +21,7 @@ How to keep it:
 - On the iPhone and the Mac pinning a chat and sleep mode show at once, and what you did on a slow connection no longer jumps back or reads "not delivered" while the app is still catching up.
 - On the iPhone and the Mac a voice sample that does not start is tried once more before the app says it couldn't play it, and the app logs why.
 - Text in an opened text or Markdown file can be selected with a long press and copied.
+- Fixed: on the iPhone and the Mac a folder whose items are all closed no longer says that it is empty; it says how many items are closed.
 
 ### Mac
 
