@@ -9,8 +9,9 @@ import { type ContextDecision, type ContextInput, decideContext } from "./contex
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
 import { type Fallback, moveLine, ownProfileNote } from "./fallback.ts";
-import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, stoppedTurn } from "./handover.ts";
+import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, stoppedHeading, stoppedTurn, unanswered } from "./handover.ts";
 import { limitHit } from "./limits.ts";
+import { loginLost, type Logins, loginResumeText } from "./logins.ts";
 import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
 import type { MemoryKeeper, MemoryNews } from "./memoryKeeper.ts";
@@ -266,12 +267,16 @@ export type AgentsDeps = {
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
-  limits?: { held(threadId: string): boolean; paused(threadId: string): boolean };
+  limits?: { held(threadId: string): boolean; paused(threadId: string): boolean; get?(threadId: string): { login?: string | null; resumedAt: string | null } | null };
+  logins?: Pick<Logins, "holds" | "watching">;
+  loginWait?(agentId: string, instanceId: string): void;
   fallback?: Fallback;
   keeper?(): MemoryKeeper | null;
 };
 
 const DROPPED_FOR_RULES = /^rules changed(?:, cache already expired)?$/;
+const CONTROL_SOURCES: ReadonlySet<string> = new Set(["keepalive", "checkpoint", "prepare"]);
+const OWN_SOURCES: ReadonlySet<string> = new Set([...CONTROL_SOURCES, "resume"]);
 const LIMIT_PASS: ReadonlySet<string> = new Set([...ANDREI_SOURCES, "call-control"]);
 
 export class Agents {
@@ -825,6 +830,7 @@ export class Agents {
         this.outboxRetryAt.delete(agentId);
         return;
       }
+      if (this.waitsForLogin(agentId, items)) return;
       const threadId = row.current_thread_id;
       const usable = threadId !== null && row.stale === 0 && !this.gone.has(agentId);
       let holdEvents: boolean;
@@ -1211,15 +1217,51 @@ export class Agents {
   private stoppedIn(threadId: string, unit: Unit): Stopped | null {
     return stoppedTurn(this.deps.t3, threadId, (runId) => {
       const send = this.deps.store.send(runId);
-      if (send && (send.source === "keepalive" || send.source === "checkpoint" || send.source === "prepare")) return null;
-      let given = typeof send?.payload.text === "string" ? send.payload.text : null;
-      if (given === null && send?.payload.bootstrap) {
-        const whole = this.deps.t3.runUserMessage(runId)?.text ?? "";
-        const at = whole.lastIndexOf(`\n${HANDLE_LINE}\n`);
-        given = ownWords(at < 0 ? whole : whole.slice(at + HANDLE_LINE.length + 2));
-      }
-      return { given, before: typeof send?.payload.stopped === "string" ? send.payload.stopped : null, repeated: unit.payload.resentFrom === runId };
+      if (send && CONTROL_SOURCES.has(send.source)) return null;
+      return { given: this.givenTo(runId), before: typeof send?.payload.stopped === "string" ? send.payload.stopped : null, repeated: unit.payload.resentFrom === runId };
     });
+  }
+
+  private givenTo(runId: string): string | null {
+    const send = this.deps.store.send(runId);
+    if (typeof send?.payload.text === "string") return send.payload.text;
+    if (!send?.payload.bootstrap) return null;
+    const whole = this.deps.t3.runUserMessage(runId)?.text ?? "";
+    const at = whole.lastIndexOf(`\n${HANDLE_LINE}\n`);
+    return ownWords(at < 0 ? whole : whole.slice(at + HANDLE_LINE.length + 2));
+  }
+
+  loginResumeText(threadId: string, from: number): string {
+    const waiting = unanswered(this.deps.t3, threadId, from, (runId) => (OWN_SOURCES.has(this.deps.store.send(runId)?.source ?? "") ? "" : this.givenTo(runId)));
+    return loginResumeText("agent", waiting);
+  }
+
+  nextInstance(agentId: string): string {
+    const row = this.row(agentId);
+    const model = row.model || DEFAULT_MODEL;
+    const threadId = row.current_thread_id;
+    if (threadId === null || row.stale !== 0 || this.gone.has(agentId)) return this.instanceFor(agentId, model, null);
+    try {
+      const move = this.moveDue(agentId);
+      if (move?.now) return move.to;
+      return this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider();
+    } catch {
+      return this.provider();
+    }
+  }
+
+  loginHeld(agentId: string, threadId: string | null = null): boolean {
+    return this.deps.logins?.watching() === true && this.deps.logins.holds(this.nextInstance(agentId), threadId);
+  }
+
+  private waitsForLogin(agentId: string, items: OutboxRow[]): boolean {
+    if (this.loginHeld(agentId)) {
+      if (items.some((item) => ANDREI_INPUT.has(item.source))) this.deps.loginWait?.(agentId, this.nextInstance(agentId));
+      return true;
+    }
+    const threadId = this.row(agentId).current_thread_id;
+    const pause = threadId === null ? null : (this.deps.limits?.get?.(threadId) ?? null);
+    return Boolean(pause?.login) && pause!.resumedAt === null;
   }
 
   continueMoved(agentId: string, threadId: string, text: string, stay: string): Promise<SendResult> {
@@ -1372,7 +1414,7 @@ export class Agents {
       again ? `## The last messages of your chat with ${ownerName()} since you left this context` : `## The last messages of your chat with ${ownerName()}`,
       chat.length > 0 ? chat.join("\n") : again ? "(none)" : "(none yet)",
       ...(sleep ? ["", CREW_MESSAGES.asleep(this.stamp(new Date(sleep.since)))] : []),
-      ...(extra.stopped ? ["", CREW_MESSAGES.stoppedHead, extra.stopped.text] : []),
+      ...(extra.stopped ? ["", stoppedHeading(extra.stopped), extra.stopped.text] : []),
       "",
       CREW_MESSAGES.handle,
       "",
@@ -1504,6 +1546,7 @@ export class Agents {
   async prepareCall(agentId: string, callId: string, maxWaitMs = CALL_PREP_MAX_MS): Promise<"fresh" | "kept" | "busy"> {
     const row = this.row(agentId);
     const threadId = row.current_thread_id;
+    if (this.loginHeld(agentId)) return "kept";
     if (threadId !== null && row.stale === 0 && !this.gone.has(agentId)) {
       try {
         if (this.threadBusy(threadId)) return "busy";
@@ -1706,7 +1749,7 @@ export class Agents {
       const runs = latest ? t3.runs(threadId, Math.max(0, latest.ordinal - 20)) : [];
       runActive = runs.some((run) => !isTerminal(run.status)) || this.inflightFor(threadId) > 0;
       unprocessed = runs.some((run) => isTerminal(run.status) && !store.isProcessed(run.runId));
-      failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "") && limitHit(t3, run) === null));
+      failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "") && limitHit(t3, run) === null && !loginLost(t3, run)));
       contextUsed = t3.contextTokens(threadId)?.used ?? null;
       const expires = t3.cacheExpiresAt(threadId);
       cacheExpiresAt = expires ? Date.parse(expires) : null;
@@ -1735,7 +1778,7 @@ export class Agents {
       resetRequested: row.reset_requested_at !== null,
       resetReason: row.reset_reason,
       lastTwoFailed: failedTwice,
-      limitPaused: threadId !== null && row.stale === 0 && this.deps.limits?.paused(threadId) === true,
+      limitPaused: threadId !== null && row.stale === 0 && (this.deps.limits?.paused(threadId) === true || this.loginHeld(agentId)),
       moveWaits: move !== null && !move.back,
       moveBack: move?.back ? move.reason : null,
       contextUsed,
@@ -1772,7 +1815,7 @@ export class Agents {
     }
   }
 
-  resumeAfterLimit(agentId: string, threadId: string, text: string): Promise<SendResult> {
+  resumeStopped(agentId: string, threadId: string, text: string): Promise<SendResult> {
     return this.chain(`agent:${agentId}`, async () => {
       const row = this.row(agentId);
       if (row.current_thread_id !== threadId || row.stale !== 0 || this.gone.has(agentId)) return { ok: false, error: "context changed" };

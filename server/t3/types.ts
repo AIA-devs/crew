@@ -172,6 +172,7 @@ export interface T3 {
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
   usageLimit(runId: string): T3Limit | null;
+  loginFailure?(runId: string): boolean;
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
   runActivity(runId: string): { at: string; text: string } | null;
   latestTurnItem(runId: string): T3TurnItem | null;

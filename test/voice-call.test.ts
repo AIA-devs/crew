@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { cachePath } from "../server/voice/cache.ts";
 import { CREW_MESSAGES, setOwnerName } from "../server/protocol.ts";
-import { CallManager, estimateMs, type CallView, joinPieces, unfinished } from "../server/voice/call.ts";
+import { type Announcement, CallManager, estimateMs, type CallView, joinPieces, NOTICE_PLAYS, unfinished } from "../server/voice/call.ts";
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 import { pcmToWav } from "../server/voice/wav.ts";
 
@@ -35,6 +35,7 @@ type Options = {
   runId?: (text: string) => string | null;
   sendDelayMs?: number;
   failSendOf?: (text: string) => boolean;
+  noticeFor?: (agentId: string) => Announcement | null;
 };
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
@@ -169,6 +170,7 @@ function harness(options: Options = {}) {
     lastAgentText: () => options.lastAgentText ?? null,
     voiceFor: options.voiceFor,
     prepareCall: options.prepareCall,
+    noticeFor: options.noticeFor,
     speechRate: typeof options.speechRate === "number" ? () => options.speechRate as number : options.speechRate,
     log(event, agentId, detail) {
       log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
@@ -1388,6 +1390,119 @@ describe("CallManager: the agent calls", () => {
     await h.manager.utterance(call.id, speech("Привет"), "audio/wav");
     assert.deepEqual(firstSave.transcript, []);
     assert.deepEqual(call.transcript, []);
+  });
+});
+
+describe("CallManager: a prepared notice", () => {
+  const NOTICE: Announcement = { text: "Вход в Клод потерян.", language: "ru" };
+  const prepared = (h: ReturnType<typeof harness>) => {
+    const path = cachePath(h.home, h.voice, NOTICE.text, NOTICE.language);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `AUDIO:${NOTICE.text}`);
+  };
+  const silent = () => scriptedVoice({ failSpeak: () => true, failTranscribe: true });
+
+  test("it rings, plays the audio made in advance with the voice service down, hangs up by itself, and no agent gets a turn", async () => {
+    const h = harness({ voice: silent(), speechRate: 20 });
+    prepared(h);
+    const call = h.manager.announce("recapp", NOTICE)!;
+    assert.deepEqual([call.status, call.direction, call.reason, call.notice], ["ringing", "out", NOTICE.text, true]);
+    await h.manager.accept(call.id);
+    await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
+    assert.deepEqual(h.said(), [NOTICE.text]);
+    assert.deepEqual(h.transcript(call.id), [["agent", NOTICE.text]]);
+    assert.equal(h.lastSave()!.notice, true);
+    assert.deepEqual([h.agent(), h.missed(), h.banners()], [[], [], []]);
+  });
+
+  test("without the prepared audio it is made on the spot in the default voice, and tried again when that fails", async () => {
+    let fails = 1;
+    const h = harness({ voice: scriptedVoice({ failSpeak: () => fails-- > 0 }), voiceFor: () => "agent-voice", speechRate: 20 });
+    const call = h.manager.announce("recapp", NOTICE)!;
+    await h.manager.accept(call.id);
+    await waitFor(() => h.said().length === 1, 6000);
+    assert.deepEqual(h.voice.voiced, [{ text: NOTICE.text, voiceId: null }, { text: NOTICE.text, voiceId: null }]);
+  });
+
+  test("missed, declined or withdrawn, it tells no agent and posts nothing; while anything rings there is no second ring", async () => {
+    const h = harness({ ringTimeoutMs: 40 });
+    const missed = h.manager.announce("recapp", NOTICE)!;
+    assert.equal(h.manager.announce("heartbit", NOTICE), null);
+    await waitFor(() => h.manager.get(missed.id)!.status === "missed");
+    const declined = h.manager.announce("recapp", NOTICE)!;
+    h.manager.decline(declined.id);
+    const withdrawn = h.manager.announce("recapp", NOTICE)!;
+    h.manager.withdraw(withdrawn.id);
+    assert.deepEqual([missed, declined, withdrawn].map((call) => h.manager.get(call.id)!.status), ["missed", "declined", "ended"]);
+    h.manager.withdraw(missed.id);
+    assert.equal(h.manager.get(missed.id)!.status, "missed");
+    assert.deepEqual([h.agent(), h.missed(), h.audio()], [[], [], []]);
+  });
+
+  test("when he talks over it, it is said again, a few times at most, and his words reach the agent after the call", async () => {
+    const h = harness();
+    prepared(h);
+    const call = h.manager.announce("recapp", NOTICE)!;
+    await h.manager.accept(call.id);
+    for (let turn = 1; turn <= NOTICE_PLAYS; turn += 1) {
+      await waitFor(() => h.said().length === turn);
+      h.manager.bargeIn(call.id);
+      await h.manager.utterance(call.id, speech(`Что случилось, раз ${turn}?`), "audio/wav");
+    }
+    await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
+    assert.deepEqual(h.said(), Array(NOTICE_PLAYS).fill(NOTICE.text));
+    assert.deepEqual(h.calls(), [], "no turn during the call");
+    const told = h.agent();
+    assert.equal(told.length, 1);
+    assert.match(told[0]!.text, /^\[Andrei · call ended\]\nThe Claude login was lost, so you could not answer in this call, which Crew made in your name to tell him so/);
+    assert.match(told[0]!.text, /has no answer yet: «Что случилось, раз 1\?»/);
+  });
+
+  test("a call he makes to an agent whose login is lost gets the notice at once, without a greeting or a fresh context; an agent whose login works answers as ever", async () => {
+    const asked: string[] = [];
+    const h = harness({
+      speechRate: 20,
+      noticeFor: (agentId) => (agentId === "recapp" ? NOTICE : null),
+      prepareCall: async (agentId) => {
+        asked.push(agentId);
+      },
+    });
+    prepared(h);
+    const held = await h.begin("recapp");
+    assert.equal(held.notice, true);
+    await waitFor(() => h.manager.get(held.id)!.status === "ended", 4000);
+    assert.deepEqual([h.said(), asked, h.agent()], [[NOTICE.text], [], []]);
+    await h.begin("heartbit");
+    assert.deepEqual([h.said().at(-1), asked], ["Да, слушаю.", ["heartbit"]]);
+  });
+
+  test("in a call with an agent that can still answer, it is said into that call, which goes on; the agent reads of it with his next words", async () => {
+    const h = harness({ speechRate: 20 });
+    prepared(h);
+    const call = await h.begin("heartbit");
+    assert.equal(h.manager.announce("recapp", NOTICE)!.id, call.id);
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said(), ["Да, слушаю.", NOTICE.text]);
+    await pause(900);
+    assert.equal(h.manager.get(call.id)!.status, "active");
+    await h.manager.utterance(call.id, speech("Понял, что с релизом?"), "audio/wav");
+    assert.match(h.calls().at(-1)!.text, /another Claude login is lost and he has to log in again/);
+    await h.manager.agentReply(call.id, "Собираю.");
+    await h.manager.utterance(call.id, speech("Хорошо"), "audio/wav");
+    assert.doesNotMatch(h.calls().at(-1)!.text, /another Claude login/);
+  });
+
+  test("in a call with an agent that lost its login, the call ends after the notice, and what he said without an answer reaches the agent", async () => {
+    let lost = false;
+    const h = harness({ speechRate: 20, noticeFor: () => (lost ? NOTICE : null) });
+    prepared(h);
+    const call = await h.begin("recapp");
+    await h.manager.utterance(call.id, speech("Выкатывай релиз"), "audio/wav");
+    lost = true;
+    assert.equal(h.manager.announce("recapp", NOTICE)!.id, call.id);
+    await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
+    assert.deepEqual(h.said(), ["Да, слушаю.", NOTICE.text]);
+    assert.match(h.agent().at(-1)!.text, /you could not answer in this call: Crew played him that news\. The call is over\. What he said in it has no answer yet: «Выкатывай релиз»/);
   });
 });
 

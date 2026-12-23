@@ -23,6 +23,8 @@ How to keep it:
 
 ### Server and agents
 
+- When a Claude login is lost, Crew tells you at once with a message and a call, also at night and without needing Claude for it. Everything that ran on it pauses and goes on by itself once you have logged in again, with every message that was not answered.
+- Fixed: turns that failed because of a lost Claude login made agents start over and lose what they were doing.
 - Sub-agents run tests that start the real Claude few at a time and one after another, to keep the Claude login they share safe.
 - After every start of a new context Crew goes over the whole conversation before it and writes into the agent's memory what was decided, said and found there; you do not wait for it.
 - An agent's memory is two files now, lasting rules and facts, and what is going on; both go whole into every new context. Crew moves the old file by itself at its start; `scripts/move-memory.ts` does it by hand, with a dry run and an undo.
