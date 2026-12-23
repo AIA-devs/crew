@@ -122,8 +122,8 @@ test.describe("desktop", () => {
     await expect(usage(page)).toHaveCSS("font-size", "12px");
     const text2 = await cssColor(page, "var(--text2)");
     const text3 = await cssColor(page, "var(--text3)");
-    const amber = await cssColor(page, "var(--wait)");
-    const red = await cssColor(page, "var(--urgent)");
+    const amber = await cssColor(page, "var(--wait-text)");
+    const red = await cssColor(page, "var(--urgent-text)");
     await expect(meter(page, "claude").locator(".usage-left")).toHaveCSS("color", text2);
     await expect(meter(page, "claude").locator(".usage-delta")).toHaveCSS("color", text3);
     await expect(meter(page, "claude")).toHaveCSS("opacity", "1");
@@ -183,17 +183,17 @@ test.describe("desktop", () => {
     await expect(c.locator(".usage-limit-used")).toHaveText(["13% used", "19% used", "6% used"]);
     await expect(c.locator(".usage-limit-reset")).toHaveText(["resets 18:00", "resets tomorrow 11:00", "resets Sat 11:00"]);
     await expect(c.locator(".usage-line")).toHaveText(["Last 24 h: 19% used", "At this pace it runs out before the reset", "Checked 2 min ago"]);
-    await expect(c.locator(".usage-line.is-pace")).toHaveCSS("color", await cssColor(page, "var(--wait)"));
+    await expect(c.locator(".usage-line.is-pace")).toHaveCSS("color", await cssColor(page, "var(--wait-text)"));
 
     const e = pop.locator('.usage-card[data-meter="elevenlabs"]');
     await expect(e.locator(".usage-name")).toHaveText("ElevenLabs");
     await expect(e.locator(".usage-left-line")).toHaveText("53% left");
-    await expect(e.locator(".usage-left-line")).toHaveCSS("color", await cssColor(page, "var(--wait)"));
+    await expect(e.locator(".usage-left-line")).toHaveCSS("color", await cssColor(page, "var(--wait-text)"));
     await expect(e.locator(".usage-limit-label")).toHaveText(["Month"]);
     await expect(e.locator(".usage-limit-used")).toHaveText(["47% used"]);
     await expect(e.locator(".usage-limit-reset")).toHaveText(["resets 2 Jan"]);
     await expect(e.locator(".usage-line")).toHaveText(["Since 11:00: 6% used", "62,061 of 131,840 credits used", "ElevenLabs did not answer.", "Last checked 40 min ago"]);
-    await expect(e.locator(".usage-line.is-error")).toHaveCSS("color", await cssColor(page, "var(--urgent)"));
+    await expect(e.locator(".usage-line.is-error")).toHaveCSS("color", await cssColor(page, "var(--urgent-text)"));
     const popBox = await box(pop);
     const footBox = await box(page.locator(".sidebar-foot"));
     expect(popBox.y + popBox.height).toBeLessThanOrEqual(footBox.y + 20);

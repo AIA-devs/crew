@@ -34,7 +34,6 @@ extension View {
 struct ConfirmButton: View {
     let title: String
     let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, action: @escaping () -> Void) {
         self.title = title
@@ -42,13 +41,11 @@ struct ConfirmButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            if #available(iOS 26, *) {
-                Text(title)
-                    .foregroundStyle(isEnabled ? Palette.onAccent : Palette.text3)
-            } else {
-                Text(title)
-            }
+        if #available(iOS 26, *) {
+            Button(title, action: action)
+                .tint(Palette.swipe)
+        } else {
+            Button(title, action: action)
         }
     }
 }

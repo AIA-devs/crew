@@ -3545,8 +3545,8 @@ a.sub:hover {
   --act-tools-soft: #2c2c31;
 }
 .act-thinking {
-  --act-c: var(--work-text);
-  --act-bg: var(--work-soft);
+  --act-c: var(--accent-text);
+  --act-bg: var(--accent-soft);
   --act-stage: #f5b54a;
 }
 .act-agents {

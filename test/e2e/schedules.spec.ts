@@ -18,7 +18,7 @@ async function seed(request: APIRequestContext, agentId = "rvn"): Promise<void> 
 async function warnColor(page: Page): Promise<string> {
   return page.evaluate(() => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--wait)";
+    probe.style.color = "var(--wait-text)";
     document.body.append(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
