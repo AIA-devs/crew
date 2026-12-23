@@ -669,7 +669,11 @@ struct ServerPDFView: UIViewRepresentable {
     let document: PDFDocument
 
     func makeUIView(context: Context) -> PDFView {
+        #if targetEnvironment(macCatalyst)
+        let view: PDFView = MacPDFView()
+        #else
         let view: PDFView = PDFView()
+        #endif
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
