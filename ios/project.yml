@@ -53,6 +53,7 @@ targets:
         SUPPORTS_MACCATALYST: YES
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         "TARGETED_DEVICE_FAMILY[sdk=macosx*]": "2"
+        "EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]": AppIcon.icon
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Config/CrewMac.entitlements
         "CODE_SIGN_IDENTITY[sdk=macosx*]": Apple Development
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
