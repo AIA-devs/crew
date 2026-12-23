@@ -33,7 +33,7 @@ struct TimelineRowView: View, Equatable {
             ChatMessageRow(message: message, layout: layout, tick: tick, actions: actions)
                 .background {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Palette.accent.opacity(flashed ? 0.16 : 0))
+                        .fill(Palette.flash.opacity(flashed ? 1 : 0))
                         .padding(.horizontal, 6)
                         .padding(.vertical, -3)
                 }
@@ -109,7 +109,7 @@ struct DaySeparator: View {
             .foregroundStyle(Palette.text2)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(Palette.muted.opacity(0.7), in: Capsule())
+            .background(Palette.muted.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .macCentered()
             .accessibilityAddTraits(.isHeader)
     }
@@ -134,30 +134,12 @@ struct BubbleShape: Shape {
     var radius: CGFloat = Radius.bubble
 
     func path(in rect: CGRect) -> Path {
-        let width: CGFloat = rect.width
-        let height: CGFloat = rect.height
-        let r: CGFloat = max(0, min(radius, height / 2, width / 2))
+        let r: CGFloat = max(0, min(radius, rect.height / 2, rect.width / 2))
         guard tail else {
             return RoundedRectangle(cornerRadius: r, style: .continuous).path(in: rect)
         }
-        var path = Path()
-        path.move(to: CGPoint(x: r, y: 0))
-        path.addLine(to: CGPoint(x: width - r, y: 0))
-        path.addArc(tangent1End: CGPoint(x: width, y: 0), tangent2End: CGPoint(x: width, y: r), radius: r)
-        path.addLine(to: CGPoint(x: width, y: max(r, height - 10)))
-        path.addQuadCurve(to: CGPoint(x: width + 7, y: height), control: CGPoint(x: width + 0.8, y: height - 1.2))
-        path.addLine(to: CGPoint(x: r, y: height))
-        path.addArc(tangent1End: CGPoint(x: 0, y: height), tangent2End: CGPoint(x: 0, y: height - r), radius: r)
-        path.addLine(to: CGPoint(x: 0, y: r))
-        path.addArc(tangent1End: CGPoint(x: 0, y: 0), tangent2End: CGPoint(x: r, y: 0), radius: r)
-        path.closeSubpath()
-        let transform: CGAffineTransform
-        if mine {
-            transform = CGAffineTransform(translationX: rect.minX, y: rect.minY)
-        } else {
-            transform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.maxX, ty: rect.minY)
-        }
-        return path.applying(transform)
+        let corner: CGFloat = min(Radius.bubbleCorner, r)
+        return UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: mine ? r : corner, bottomTrailingRadius: mine ? corner : r, topTrailingRadius: r, style: .continuous).path(in: rect)
     }
 }
 
@@ -188,7 +170,7 @@ struct BubbleMeta: View {
     let tick: TickState?
     var color: Color = Palette.text3
     var tickTint: Color = Palette.tick
-    var readTint: Color = Palette.accent
+    var readTint: Color = Palette.read
 
     var body: some View {
         HStack(spacing: 3) {
@@ -756,14 +738,14 @@ struct PendingBubble: View {
     private var failedLine: some View {
         HStack(spacing: 0) {
             Text(verbatim: PendingBubble.failedText(item) + " · ")
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
             Button("Retry") {
                 model.retry(item.clientId)
             }
             .font(.crew(.caption).weight(.semibold))
             .foregroundStyle(Palette.accentText)
             Text(verbatim: " · ")
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
             Button("Delete") {
                 model.discard(item.clientId)
             }
@@ -1060,7 +1042,7 @@ struct QuoteBlock: View {
             .background(Palette.quote, in: RoundedRectangle(cornerRadius: Radius.quote, style: .continuous))
             .overlay(alignment: .leading) {
                 UnevenRoundedRectangle(topLeadingRadius: Radius.quote, bottomLeadingRadius: Radius.quote, bottomTrailingRadius: 0, topTrailingRadius: 0, style: .continuous)
-                    .fill(Palette.accent)
+                    .fill(Palette.accentText)
                     .frame(width: 3)
             }
             .clipShape(RoundedRectangle(cornerRadius: Radius.quote, style: .continuous))
@@ -1084,7 +1066,7 @@ struct VoiceHead: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.onAccent)
                 .frame(width: 36, height: 36)
-                .background(Palette.accent, in: Circle())
+                .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.voice, style: .continuous))
             HStack(alignment: .center, spacing: 2) {
                 ForEach(Array(heights.enumerated()), id: \.offset) { bar in
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -1152,12 +1134,12 @@ struct ChatNotice: View {
                         .foregroundStyle(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Palette.surface, in: Capsule())
+                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 }
                 .buttonStyle(PressScale())
             }
         }
-        .foregroundStyle(Palette.wait)
+        .foregroundStyle(Palette.waitText)
         .padding(.leading, 12)
         .padding(.trailing, link == nil ? 12 : 6)
         .padding(.vertical, 6)
@@ -1248,7 +1230,7 @@ struct CallRowContent: View {
         HStack(spacing: 11) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(row.bad ? Palette.urgent : Palette.work)
+                .foregroundStyle(row.bad ? Palette.urgentText : Palette.workText)
                 .frame(width: 36, height: 36)
                 .background(row.bad ? Palette.urgentSoft : Palette.workSoft, in: Circle())
             VStack(alignment: .leading, spacing: 1) {
@@ -1258,7 +1240,7 @@ struct CallRowContent: View {
                 Text(row.subtitle)
                     .font(.crew(.caption))
                     .monospacedDigit()
-                    .foregroundStyle(row.live ? Palette.work : Palette.text2)
+                    .foregroundStyle(row.live ? Palette.workText : Palette.text2)
                     .lineLimit(1)
                     .frame(maxWidth: 220, alignment: .leading)
             }
@@ -1354,7 +1336,7 @@ struct SelectTextSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
+                        ConfirmButton("Done") {
                             dismiss()
                         }
                     }

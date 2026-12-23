@@ -142,7 +142,7 @@ test.describe("desktop", () => {
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const bg = await page.locator(".chat").evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(bg).toBe("rgb(14, 14, 16)");
+    expect(bg).toBe("rgb(15, 15, 18)");
   });
 
   test("the speech speed is set in the settings with the keyboard, reaches every open page and plays a sample of the selected agent at that speed", async ({ page, request, context }) => {

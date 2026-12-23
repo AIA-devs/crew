@@ -5,8 +5,8 @@ extension Palette {
     static func usage(_ severity: UsageSeverity, normal: Color) -> Color {
         switch severity {
         case .normal: return normal
-        case .warning: return wait
-        case .critical: return urgent
+        case .warning: return waitText
+        case .critical: return urgentText
         }
     }
 }
@@ -72,7 +72,7 @@ struct UsageIndicator: View {
                 Text(delta)
                     .font(.crew(.caption))
                     .monospacedDigit()
-                    .foregroundStyle(meter.pace ? Palette.wait : Palette.text3)
+                    .foregroundStyle(meter.pace ? Palette.waitText : Palette.text3)
             }
         }
         .lineLimit(1)
@@ -171,7 +171,7 @@ struct UsageDetailsBlock: View {
             if let pace = details.pace {
                 Text(pace)
                     .font(.crew(.footnote))
-                    .foregroundStyle(Palette.wait)
+                    .foregroundStyle(Palette.waitText)
             }
             if let detail = details.detail {
                 Text(detail)
@@ -181,7 +181,7 @@ struct UsageDetailsBlock: View {
             if let error = details.error {
                 Text(error)
                     .font(.crew(.footnote))
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             }
             if let checked = details.checked {
                 Text(checked)

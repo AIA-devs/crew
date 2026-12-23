@@ -72,7 +72,7 @@ struct ActivityTag: View {
             .padding(.leading, 9)
             .padding(.trailing, 11)
             .padding(.vertical, 4)
-            .background(Palette.activitySoft(kind.tone), in: Capsule())
+            .background(Palette.activitySoft(kind.tone), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
     }
 }
 

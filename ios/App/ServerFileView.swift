@@ -256,7 +256,7 @@ struct ServerFilePage: View {
             }
         }
         ToolbarItem(placement: .confirmationAction) {
-            Button("Done") {
+            ConfirmButton("Done") {
                 onDone()
             }
         }
@@ -551,8 +551,8 @@ struct ServerFileSaveButton: View {
             .foregroundStyle(Palette.onAccent)
             .padding(.horizontal, 14)
             .frame(height: 30)
-            .background(Palette.accent, in: Capsule())
-            .contentShape(Capsule())
+            .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
         }
         .buttonStyle(PressScale(scale: 0.95))
         .disabled(session.saving)
@@ -592,7 +592,7 @@ struct ServerMarkdownEditor: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = UIColor(Palette.canvas)
         view.textColor = UIColor(Palette.text)
-        view.tintColor = UIColor(Palette.accent)
+        view.tintColor = PaletteUI.accentText
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
         view.spellCheckingType = .no
@@ -697,7 +697,7 @@ struct ServerFileNote: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.crew(.footnote))
-        .foregroundStyle(Palette.wait)
+        .foregroundStyle(Palette.waitText)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Spacing.gutter)
         .padding(.vertical, 8)
@@ -1092,7 +1092,7 @@ struct ServerAudioBody: View {
                     .fill(Palette.accentSoft)
                 Image(systemName: "waveform")
                     .font(.system(size: 40, weight: .medium))
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
             }
             .frame(width: 112, height: 112)
             .accessibilityHidden(true)
@@ -1188,7 +1188,7 @@ struct ServerFileCard: View {
                     .fill(Palette.accentSoft)
                 Image(systemName: FileAttachmentRow.icon(mime: ServerFileCard.mime(file)))
                     .font(.system(size: 38, weight: .medium))
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
             }
             .frame(width: 96, height: 96)
             .accessibilityHidden(true)
@@ -1247,7 +1247,7 @@ struct ServerDownloadButton: View {
             .foregroundStyle(Palette.onAccent)
             .frame(maxWidth: .infinity)
             .frame(height: Metrics.sheetButtonHeight)
-            .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+            .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
         }
         .buttonStyle(PressScale(scale: 0.98))
         .disabled(downloading)

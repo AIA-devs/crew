@@ -79,7 +79,7 @@ struct SecretCardView: View {
             if let error {
                 Text(verbatim: error)
                     .font(.crew(.caption))
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             } else if !online && busy == nil {
@@ -124,10 +124,10 @@ struct SecretCardView: View {
                 Text("Secret")
                     .textRole(.tag)
             }
-            .foregroundStyle(Palette.accentText)
+            .foregroundStyle(Palette.onTag)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.tag, style: .continuous))
+            .background(Palette.tag, in: RoundedRectangle(cornerRadius: Radius.tag, style: .continuous))
             Text(secret.fromLine ?? agentName)
                 .font(.crew(.footnote).weight(.medium))
                 .foregroundStyle(Palette.text2)
@@ -187,7 +187,7 @@ struct SecretCardView: View {
                 .foregroundStyle(Palette.onAccent)
                 .frame(maxWidth: .infinity)
                 .frame(height: Metrics.yesButtonHeight)
-                .background(Palette.accent, in: Capsule())
+                .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
             }
             .buttonStyle(PressScale())
             .disabled(!canSave)
@@ -207,7 +207,7 @@ struct SecretCardView: View {
                 .foregroundStyle(Palette.text)
                 .padding(.horizontal, 18)
                 .frame(height: Metrics.yesButtonHeight)
-                .background(Palette.muted, in: Capsule())
+                .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
             }
             .buttonStyle(PressScale())
             .disabled(!canDecline)
@@ -238,7 +238,7 @@ struct SecretCardView: View {
             .foregroundStyle(Palette.text)
             .frame(maxWidth: .infinity)
             .frame(height: 40)
-            .background(Palette.muted, in: Capsule())
+            .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
         }
         .buttonStyle(PressScale())
     }
@@ -249,7 +249,7 @@ struct SecretCardView: View {
         return HStack(alignment: .center, spacing: 10) {
             Image(systemName: saved ? "lock.fill" : "lock.slash")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(saved ? Palette.work : Palette.text3)
+                .foregroundStyle(saved ? Palette.workText : Palette.text3)
                 .frame(width: 26, height: 26)
                 .background(saved ? Palette.workSoft : Palette.muted, in: Circle())
             Text("\(Text(verbatim: secret.title).fontWeight(.semibold)) · \(Text(verbatim: secret.statusText))")

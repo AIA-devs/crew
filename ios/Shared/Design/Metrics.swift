@@ -19,10 +19,16 @@ enum Spacing {
 
 enum Radius {
     static let bubble: CGFloat = 19
-    static let card: CGFloat = 24
+    static let bubbleCorner: CGFloat = 5
+    static let card: CGFloat = 22
     static let section: CGFloat = 26
     static let tile: CGFloat = 18
-    static let recommendation: CGFloat = 18
+    static let recommendation: CGFloat = 16
+    static let button: CGFloat = 14
+    static let smallButton: CGFloat = 10
+    static let chip: CGFloat = 9
+    static let selection: CGFloat = 12
+    static let voice: CGFloat = 11
     static let sheet: CGFloat = 40
     static let menu: CGFloat = 26
     static let notification: CGFloat = 26

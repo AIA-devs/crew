@@ -463,7 +463,7 @@ public enum FlockText {
 }
 
 public enum FlockTint {
-    public static let fallback: [UInt32] = [0x5B5BD6, 0x1E9E57, 0xD98200, 0x0A78BD, 0xB13D78, 0x0F8C8C, 0xC2410C, 0x7C3AED]
+    public static let fallback: [UInt32] = [0x6F8F00, 0x12866B, 0xD98200, 0x0A78BD, 0xB13D78, 0x0F8C8C, 0xC2410C, 0x7C3AED]
 
     public static func rgb(agent: AgentView?, agentId: String, catalog: LookCatalog?) -> UInt32 {
         if let look = agent?.look ?? agent?.baseLook, let color = catalog?.color(look.color), let rgb = color.baseRGB {

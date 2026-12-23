@@ -236,7 +236,7 @@ struct MacDropHint: View {
             .fill(Palette.accentSoft.opacity(0.55))
             .overlay {
                 RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                    .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .strokeBorder(Palette.accentText, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
             }
             .overlay {
                 Label("Drop to attach", systemImage: "paperclip")

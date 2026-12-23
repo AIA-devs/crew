@@ -30,7 +30,7 @@ struct CallScreen: View {
 
     var body: some View {
         ZStack {
-            CallStageBackground(noMicrophone: phase == .noMicrophone)
+            CallStageBackground()
             VStack(spacing: 0) {
                 topBar
                 header
@@ -77,8 +77,7 @@ struct CallScreen: View {
     private var header: some View {
         VStack(spacing: 2) {
             Text(name)
-                .font(.largeTitle.weight(.semibold))
-                .tracking(-0.5)
+                .textRole(.largeTitle)
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -250,7 +249,7 @@ struct CallProblemCard: View {
         VStack(spacing: 6) {
             Image(systemName: problem == .interrupted ? "speaker.slash.fill" : "mic.slash.fill")
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
                 .frame(width: 44, height: 44)
                 .background(Palette.urgentSoft, in: Circle())
                 .padding(.bottom, 4)
@@ -316,7 +315,7 @@ struct CallOfflineNotice: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "wifi.slash")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Palette.wait)
+                .foregroundStyle(Palette.waitText)
                 .accessibilityHidden(true)
             Text(queued > 0 ? "Connection lost, reconnecting. What you say will be sent when it’s back (phrases: \(queued))." : "Connection lost, reconnecting.")
                 .font(.footnote)

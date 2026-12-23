@@ -1,5 +1,7 @@
 # Crew brand: characters and logo
 
+In use: the characters of direction A · Flock, and since 2026-12-23 the logo, the app icon and the colours of [`logo-v2/`](logo-v2/README.md). The logos and icons below are the first round.
+
 Three style directions for the Crew agent characters, the logo and the iPhone app icon. Each direction has the same three agents (HeartBit, RECAPP, RVN), two future ones made with the same recipe (Marketing, Life), the logo and the icon.
 
 | Direction | Idea | Trait per agent |

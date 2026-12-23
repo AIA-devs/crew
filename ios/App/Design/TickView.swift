@@ -30,7 +30,7 @@ struct TickShape: Shape {
 struct TickView: View {
     let state: TickState
     var tint: Color = Palette.tick
-    var readTint: Color = Palette.accent
+    var readTint: Color = Palette.read
     @ScaledMetric(relativeTo: .caption2) private var height: CGFloat = 12
 
     var body: some View {
@@ -51,7 +51,7 @@ struct TickView: View {
         case .notDelivered:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: height * 1.05, weight: .semibold))
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
         case .sent:
             check(double: false, color: tint)
         case .delivered:

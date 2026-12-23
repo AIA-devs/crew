@@ -7,7 +7,7 @@ import { useNow } from "../useNow.ts";
 import { runFigureMotion } from "../figureMotion.ts";
 import { cls, prefersReducedMotion } from "../util.ts";
 import { ACTIVITY_LABEL, ActivityIcon, useSwap } from "./Activity.tsx";
-import { Avatar, type AvatarState } from "./Avatar.tsx";
+import { Avatar, CrewLogo, useAgentTint, type AvatarState } from "./Avatar.tsx";
 import { CallText } from "./CallText.tsx";
 import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
 
@@ -167,13 +167,13 @@ function useLevels(root: RefObject<HTMLElement | null>, active: boolean, speakin
 
 function Rings({ agentId, agentName, phase, size }: { agentId: string; agentName: string; phase: StagePhase; size: "desk" | "phone" | "ring" }) {
   const state = ORB_STATE[phase];
+  const tint = useAgentTint(agentId);
   return (
-    <div className={cls("rings", `rings-${size}`, `ph-${phase}`)}>
+    <div className={cls("rings", `rings-${size}`, `ph-${phase}`)} style={tint ? { ["--ft" as string]: tint } : undefined}>
       <span className="ring r1" />
       <span className="ring r2" />
-      <svg className="arc" viewBox="0 0 140 140" aria-hidden="true">
-        <circle cx="70" cy="70" r="67" />
-        <path d="M70 3 A67 67 0 0 1 137 70" />
+      <svg className="arc" viewBox="0 0 100 100" aria-hidden="true">
+        <rect x="2.3" y="2.3" width="95.4" height="95.4" rx="29.6" pathLength={100} />
       </svg>
       <span className="rings-figure">
         <Avatar id={agentId} name={agentName} figure="full" size={size === "desk" ? 176 : 156} state={state} className="call-avatar" />
@@ -597,7 +597,10 @@ export function IncomingCall({
     return (
       <div className={cls("ring-card", "is-phone", shown && "is-shown", leaving && "is-leaving")} role="alertdialog" aria-modal="true" aria-label={`${agentName} is calling`}>
         <div className="stage-bg" aria-hidden="true" />
-        <p className="ring-caption">Crew call</p>
+        <p className="ring-caption">
+          <CrewLogo kind="lockup" height={13} dark />
+          call
+        </p>
         <h2 className="ring-name">{agentName}</h2>
         <p className="ring-reason call-reason">{reason}</p>
         <div className="ring-figure">

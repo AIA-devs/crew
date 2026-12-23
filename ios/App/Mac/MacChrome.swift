@@ -189,7 +189,7 @@ struct MacCallStripRow: View {
             CallPhaseDot(phase: phase)
             Text("Call with \(name)")
                 .font(.crew(.subheadline).weight(.semibold))
-                .foregroundStyle(Palette.work)
+                .foregroundStyle(Palette.workText)
                 .lineLimit(1)
             CallTimer(since: since)
                 .font(.crew(.subheadline))

@@ -1,5 +1,10 @@
 export type PreparedSvg = { key: string; body: string; ids: string[]; ratio: number; css: string[] };
 
+export function svgTint(svg: string): string | null {
+  const hex = /class="bg"[^>]*\sfill="#([0-9a-fA-F]{6})"/.exec(svg)?.[1];
+  return hex ? [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ") : null;
+}
+
 export function prepareSvg(key: string, raw: string): PreparedSvg {
   const css: string[] = [];
   let body = raw

@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from "react";
-import { agentArt, instantiate, logoArt, lookArt, type Art, type ArtState, type Figure } from "../brand/art.ts";
+import { agentArt, agentTint, instantiate, logoArt, lookArt, type Art, type ArtState, type Figure } from "../brand/art.ts";
 import { lookFromKey, lookKey, type Look } from "../brand/bird.ts";
 import { client } from "../client.ts";
 import { useResolvedTheme } from "../prefs.ts";
@@ -48,6 +48,11 @@ function useAgentLook(id: string, given: Look | null | undefined): Look | null {
   });
   if (given !== undefined) return given;
   return stored ? lookFromKey(stored) : null;
+}
+
+export function useAgentTint(id: string): string | null {
+  const look = useAgentLook(id, undefined);
+  return useMemo(() => agentTint(id, look), [id, look]);
 }
 
 export const LookFigure = memo(function LookFigure({
@@ -104,9 +109,9 @@ export const Avatar = memo(function Avatar({
   );
 });
 
-export const CrewLogo = memo(function CrewLogo({ kind, height, className }: { kind: "lockup" | "mark"; height: number; className?: string }) {
+export const CrewLogo = memo(function CrewLogo({ kind, height, dark, className }: { kind: "lockup" | "mark"; height: number; dark?: boolean; className?: string }) {
   const theme = useResolvedTheme();
-  const art = logoArt(kind, theme === "dark");
+  const art = logoArt(kind, dark ?? theme === "dark");
   if (art) {
     const style = art.kind === "svg" ? { height, width: Math.round(height * art.ratio) } : { height };
     return (

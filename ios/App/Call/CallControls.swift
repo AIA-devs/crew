@@ -7,6 +7,8 @@ enum CallStyle {
     static let onIcon: Color = Color.crew(light: 0xFFFFFF, dark: 0x111114)
     static let end: Color = Palette.callEnd
     static let answer: Color = Palette.callAnswer
+    static let onAnswer: Color = Palette.onCallAnswer
+    static let stage: Color = Color.hex(0x0D0E12)
     static let card: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C22, lightAlpha: 0.92, darkAlpha: 0.92)
 
     static func color(_ tone: CallStageTone) -> Color {
@@ -85,7 +87,7 @@ struct CallPhasePill: View {
             leading
             Text(phase.pillText(activity: activity))
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(phase == .noMicrophone ? Palette.urgent : Palette.text)
+                .foregroundStyle(phase == .noMicrophone ? Palette.urgentText : Palette.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if phase.glyph == .microphone {
@@ -95,7 +97,7 @@ struct CallPhasePill: View {
         .padding(.leading, 14)
         .padding(.trailing, 18)
         .frame(minHeight: 40)
-        .glassCapsule()
+        .glassSurface(RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
         .id(phase)
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
         .animation(.smooth(duration: 0.24), value: phase)
@@ -266,6 +268,7 @@ struct CallSolidButton: View {
     let systemImage: String
     let label: String
     let fill: Color
+    var ink: Color = Color.white
     var spoken: String? = nil
     let action: () -> Void
 
@@ -274,7 +277,7 @@ struct CallSolidButton: View {
             VStack(spacing: 7) {
                 Image(systemName: systemImage)
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(ink)
                     .frame(width: Metrics.callButton, height: Metrics.callButton)
                     .background(fill, in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
@@ -331,7 +334,7 @@ struct CallCardButtonStyle: ButtonStyle {
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
             .frame(maxWidth: .infinity)
-            .background(prominent ? Palette.accent : Palette.accentSoft, in: Capsule())
+            .background(prominent ? Palette.accent : Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }

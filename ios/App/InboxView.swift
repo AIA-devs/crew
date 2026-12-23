@@ -131,7 +131,7 @@ struct InboxView: View {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: "phone.arrow.down.left.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
                     .frame(width: 36, height: 36)
                     .background(Palette.urgentSoft, in: Circle())
                     .accessibilityHidden(true)
@@ -332,7 +332,8 @@ struct TodoListSection: View {
             } label: {
                 Image(systemName: row.done ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(row.done ? Palette.accent : Palette.text3)
+                    .symbolRenderingMode(row.done ? SymbolRenderingMode.palette : SymbolRenderingMode.monochrome)
+                    .foregroundStyle(row.done ? Palette.onAccent : Palette.text3, Palette.accent)
                     .frame(minWidth: 32, minHeight: 32)
                     .contentShape(Rectangle())
             }
@@ -404,14 +405,14 @@ struct TodoListSection: View {
     private func notAddedLine(_ waiting: OutboxItem) -> some View {
         HStack(spacing: 0) {
             Text(verbatim: (waiting.error ?? TodoText.notAdded) + " · ")
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
             Button("Retry") {
                 model.retry(waiting.clientId)
             }
             .font(.crew(.caption).weight(.semibold))
             .foregroundStyle(Palette.accentText)
             Text(verbatim: " · ")
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
             Button("Delete") {
                 model.discard(waiting.clientId)
             }
@@ -590,7 +591,7 @@ struct PullRequestBody: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "arrow.triangle.pull")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.work)
+                .foregroundStyle(Palette.workText)
                 .frame(width: 36, height: 36)
                 .background(Palette.workSoft, in: Circle())
                 .accessibilityHidden(true)
@@ -638,9 +639,9 @@ struct PullRequestChipView: View {
 
     static func color(_ tone: PullRequestChipTone) -> Color {
         switch tone {
-        case .green: return Palette.work
-        case .red: return Palette.urgent
-        case .amber: return Palette.wait
+        case .green: return Palette.workText
+        case .red: return Palette.urgentText
+        case .amber: return Palette.waitText
         case .grey: return Palette.text2
         }
     }
@@ -662,7 +663,7 @@ struct PullRequestChipView: View {
             .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(PullRequestChipView.soft(chip.tone), in: Capsule())
+            .background(PullRequestChipView.soft(chip.tone), in: RoundedRectangle(cornerRadius: Radius.tag, style: .continuous))
     }
 }
 
@@ -684,8 +685,8 @@ struct InboxButton: View {
             .foregroundStyle(prominent ? Palette.onAccent : Palette.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .background(prominent ? Palette.accent : Palette.muted, in: Capsule())
-            .contentShape(Capsule())
+            .background(prominent ? Palette.accent : Palette.muted, in: RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
         }
         .buttonStyle(PressScale())
     }
@@ -714,12 +715,12 @@ struct InboxPromptNotice: View {
                         .foregroundStyle(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Palette.surface, in: Capsule())
+                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 }
                 .buttonStyle(PressScale())
             }
         }
-        .foregroundStyle(Palette.wait)
+        .foregroundStyle(Palette.waitText)
         .padding(.leading, 14)
         .padding(.trailing, link == nil ? 14 : 8)
         .padding(.vertical, 10)

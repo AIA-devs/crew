@@ -326,7 +326,7 @@ struct FileAttachmentRow: View {
                 } else {
                     Image(systemName: FileAttachmentRow.icon(file))
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(Palette.accentText)
                 }
             }
             .frame(width: FileAttachmentRow.iconSide, height: FileAttachmentRow.iconSide)
@@ -476,7 +476,7 @@ struct TranscriptChip: View {
                 Text(AttachmentText.transcript(transcript))
                     .font(.crew(.caption).weight(.semibold))
             }
-            .foregroundStyle(Palette.urgent)
+            .foregroundStyle(Palette.urgentText)
             .padding(.vertical, 3)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(spoken))
@@ -962,7 +962,7 @@ struct AttachmentTile: View {
             VStack(spacing: 4) {
                 Image(systemName: draft.isImage ? "photo" : (draft.isAudio ? "waveform" : (draft.isVideo ? "film" : "doc")))
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
                 Text(AttachmentTile.ext(draft.name))
                     .font(.crew(.meta).weight(.semibold))
                     .foregroundStyle(Palette.text2)

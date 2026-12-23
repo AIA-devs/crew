@@ -140,10 +140,10 @@ struct ChatQuestionCard: View {
                         .opacity(done ? 1 : 0)
                         .scaleEffect(done ? 1 : 0.6)
                 }
-                .foregroundStyle(Palette.onAccent)
+                .foregroundStyle(done ? Palette.onWork : Palette.onAccent)
                 .frame(maxWidth: .infinity)
                 .frame(height: Metrics.yesButtonHeight)
-                .background(done ? Palette.work : Palette.accent, in: Capsule())
+                .background(done ? Palette.work : Palette.accent, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
                 .animation(.snappy, value: done)
             }
             .buttonStyle(PressScale())
@@ -169,7 +169,7 @@ struct ChatQuestionCard: View {
             })
             .padding(.horizontal, 6)
             .frame(height: 44)
-            .background(Palette.muted, in: Capsule())
+            .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
             .transition(.opacity)
         } else {
             HStack(spacing: 8) {
@@ -181,7 +181,7 @@ struct ChatQuestionCard: View {
                         .foregroundStyle(Palette.text)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
-                        .background(Palette.muted, in: Capsule())
+                        .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
                 }
                 .buttonStyle(PressScale())
                 .disabled(state.locked)
@@ -197,7 +197,7 @@ struct ChatQuestionCard: View {
                     .foregroundStyle(Palette.text)
                     .padding(.horizontal, 16)
                     .frame(height: 40)
-                    .background(Palette.muted, in: Capsule())
+                    .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
                 }
                 .buttonStyle(PressScale())
                 .disabled(state.locked || inCall || voice.starting)
@@ -223,7 +223,7 @@ struct ChatQuestionCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.work)
+                    .foregroundStyle(Palette.workText)
                 ChatQuestionCard.answeredText(state)
                     .font(.crew(.subheadline))
                     .foregroundStyle(Palette.text2)
@@ -274,10 +274,10 @@ struct QuestionCardHeader: View {
         HStack(alignment: .center, spacing: 8) {
             Text(state.tag)
                 .textRole(.tag)
-                .foregroundStyle(urgent ? Palette.urgent : Palette.accentText)
+                .foregroundStyle(urgent ? Palette.urgentText : Palette.onTag)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(urgent ? Palette.urgentSoft : Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.tag, style: .continuous))
+                .background(urgent ? Palette.urgentSoft : Palette.tag, in: RoundedRectangle(cornerRadius: Radius.tag, style: .continuous))
             Text(task)
                 .font(.crew(.footnote).weight(.medium))
                 .foregroundStyle(Palette.text2)
@@ -310,7 +310,7 @@ struct QuestionStatusLines: View {
         if let failedText = state.failedText {
             HStack(spacing: 0) {
                 Text(verbatim: failedText + " · ")
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
                 Button("Retry", action: onRetry)
                     .font(.crew(.caption).weight(.semibold))
                     .foregroundStyle(Palette.accentText)
@@ -458,7 +458,7 @@ struct AnswerSheet: View {
                     .padding(.horizontal, 18)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: Metrics.sheetButtonHeight)
-                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: Metrics.sheetButtonHeight / 2, style: .continuous))
+                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
             }
             .buttonStyle(PressScale())
             .disabled(locked || voice.active)
@@ -514,7 +514,7 @@ struct AnswerSheet: View {
             })
             .padding(.horizontal, 9)
             .frame(height: Metrics.sheetRowHeight)
-            .background(Palette.sheetCell, in: Capsule())
+            .background(Palette.sheetCell, in: RoundedRectangle(cornerRadius: Metrics.sheetRowHeight / 2, style: .continuous))
             .transition(.opacity)
         } else {
             HStack(alignment: .bottom, spacing: 8) {

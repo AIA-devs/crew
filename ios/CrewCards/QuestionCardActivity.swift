@@ -44,7 +44,7 @@ enum CardText {
     static func tagLine(_ question: CardQuestion) -> Text {
         let tag: Text = Text(verbatim: question.tag)
             .fontWeight(question.urgent ? Font.Weight.semibold : Font.Weight.regular)
-            .foregroundStyle(question.urgent ? Palette.wait : Palette.text2)
+            .foregroundStyle(question.urgent ? Palette.waitText : Palette.text2)
         if question.task.isEmpty {
             return tag
         }
@@ -110,7 +110,7 @@ struct CardWaiting: View {
         HStack(spacing: Spacing.s) {
             Image(systemName: deck.total > 0 ? "questionmark.bubble.fill" : "checkmark.circle.fill")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(deck.total > 0 ? Palette.wait : Palette.work)
+                .foregroundStyle(deck.total > 0 ? Palette.waitText : Palette.workText)
             Text(verbatim: deck.waitingText)
                 .font(.crew(.subheadline).weight(.semibold))
                 .foregroundStyle(Palette.text)
@@ -248,7 +248,7 @@ struct CardCellLabel: View {
     let height: CGFloat
 
     var body: some View {
-        let shape: RoundedRectangle = RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+        let shape: RoundedRectangle = RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous)
         Text(verbatim: text)
             .font(.crew(small ? .footnote : .subheadline).weight(look == .primary ? .semibold : .medium))
             .foregroundStyle(ink)
@@ -294,7 +294,7 @@ struct CardIslandAvatar: View {
             } else {
                 Image(systemName: "questionmark.bubble.fill")
                     .font(.system(size: size * 0.6, weight: .semibold))
-                    .foregroundStyle(Palette.wait)
+                    .foregroundStyle(Palette.waitText)
                     .frame(width: size, height: size)
             }
         }
@@ -309,7 +309,7 @@ struct CardIslandCount: View {
         Text(verbatim: "\(total)")
             .font(.crew(.footnote).weight(.bold))
             .monospacedDigit()
-            .foregroundStyle(Palette.wait)
+            .foregroundStyle(Palette.waitText)
             .environment(\.colorScheme, .dark)
     }
 }
@@ -338,7 +338,7 @@ struct CardIslandCounter: View {
         Text(verbatim: deck.counter ?? "")
             .font(.crew(.caption).weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(Palette.wait)
+            .foregroundStyle(Palette.waitText)
             .environment(\.colorScheme, .dark)
     }
 }

@@ -130,26 +130,13 @@ struct CallFigureView: UIViewRepresentable {
 }
 
 struct CallStageBackground: View {
-    var noMicrophone: Bool = false
-
     var body: some View {
-        GeometryReader { geometry in
-            let width: CGFloat = geometry.size.width
-            let height: CGFloat = geometry.size.height
-            ZStack {
-                Color.hex(0x0D0E12)
-                EllipticalGradient(colors: [Color.hex(0x5B5BD6, noMicrophone ? 0.28 : 0.34), Color.hex(0x5B5BD6, 0)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
-                    .frame(width: width * 1.8, height: height * 1.1)
-                    .position(x: width / 2, y: 0)
-            }
-            .frame(width: width, height: height)
-            .clipped()
-        }
-        #if targetEnvironment(macCatalyst)
-        .ignoresSafeArea(edges: .vertical)
-        #else
-        .ignoresSafeArea()
-        #endif
-        .accessibilityHidden(true)
+        CallStyle.stage
+            #if targetEnvironment(macCatalyst)
+            .ignoresSafeArea(edges: .vertical)
+            #else
+            .ignoresSafeArea()
+            #endif
+            .accessibilityHidden(true)
     }
 }

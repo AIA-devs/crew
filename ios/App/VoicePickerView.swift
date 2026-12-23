@@ -34,7 +34,7 @@ struct VoicePickerSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
+                        ConfirmButton("Done") {
                             dismiss()
                         }
                         .fontWeight(.semibold)
@@ -215,7 +215,7 @@ private struct VoiceRow: View {
                         } else if selected {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Palette.accent)
+                                .foregroundStyle(Palette.accentText)
                         }
                     }
                     .frame(width: 22)

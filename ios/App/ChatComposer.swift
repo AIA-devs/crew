@@ -553,7 +553,7 @@ struct ReplyBar: View {
         HStack(spacing: 10) {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.accentText)
             VStack(alignment: .leading, spacing: 0) {
                 Text(reply.composerTitle(agentName: agentName))
                     .font(.crew(.footnoteEmphasized))
@@ -573,7 +573,7 @@ struct ReplyBar: View {
             .padding(.leading, 10)
             .overlay(alignment: .leading) {
                 Capsule()
-                    .fill(Palette.accent)
+                    .fill(Palette.accentText)
                     .frame(width: 3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

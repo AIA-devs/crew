@@ -178,7 +178,7 @@ struct VoiceRecordingRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            RoundIconButton(systemImage: "arrow.up", size: 32, iconSize: 15, weight: .bold, foreground: Color.white, background: Palette.accent, label: "Send voice message", action: onSend)
+            RoundIconButton(systemImage: "arrow.up", size: 32, iconSize: 15, weight: .bold, foreground: Palette.onAccent, background: Palette.accent, label: "Send voice message", action: onSend)
                 .disabled(!draft.recording)
                 .macSendKey()
         }

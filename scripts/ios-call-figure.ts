@@ -9,7 +9,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const OUTPUT = join(ROOT, "ios", "App", "Call", "CallFigure.html");
 
 const ALLOWED = new Set(["avatar", "avatar-art", "avatar-placeholder", "call-avatar", "call-stage", "rings", "rings-phone", "rings-ring", "rings-figure", "ring", "r1", "r2", "arc", "ph-connecting", "ph-offline", "ph-listening", "ph-thinking", "ph-speaking", "ph-muted", "ph-nomic", "is-img"]);
-const KEYFRAMES = new Set(["ping", "breathe", "spin", "tilt"]);
+const KEYFRAMES = new Set(["ping", "breathe", "arc-run", "tilt"]);
 const PHONE_MEDIA = "@media (max-width: 760px)";
 const REDUCED_MEDIA = "@media (prefers-reduced-motion: reduce)";
 
@@ -83,7 +83,7 @@ export function motionScript(source: string): string {
 }
 
 export function birdScript(bird: string, svg: string): string {
-  return ["const BIRD = (() => {", motionScript(svg), motionScript(bird), "return { birdSvg, parseLook, lookKey, prepareSvg };", "})();"].join("\n");
+  return ["const BIRD = (() => {", motionScript(svg), motionScript(bird), "return { birdSvg, parseLook, lookKey, prepareSvg, svgTint };", "})();"].join("\n");
 }
 
 const PAGE_SCRIPT = String.raw`
@@ -99,6 +99,12 @@ function artFor(agentId, state) {
   const id = String(agentId || "").toLowerCase();
   for (const key of [id + "-" + state, id, id + "-avatar-" + state, id + "-avatar"]) if (FIGURES[key]) return key;
   return null;
+}
+
+function tintFor(agentId) {
+  if (lookShown) return BIRD.svgTint(BIRD.birdSvg(lookShown, { figure: "avatar" }));
+  const avatar = FIGURES[String(agentId || "").toLowerCase() + "-avatar"];
+  return avatar ? BIRD.svgTint(avatar.body) : null;
 }
 
 function escapeText(text) {
@@ -144,13 +150,18 @@ function set(options) {
     if (variant === "picker") {
       fit.innerHTML = '<div class="picker" style="width:' + sizes.figure + "px;height:" + sizes.figure + 'px">' + figureHtml(key, options.initials, sizes.figure, state) + "</div>";
     } else {
-      fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="67"></circle><path d="M70 3 A67 67 0 0 1 137 70"></path></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
+      fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.3" y="2.3" width="95.4" height="95.4" rx="29.6" pathLength="100"></rect></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
     }
     shown = { agentId: options.agentId, variant, key, phase };
     layout();
   }
   const rings = fit.firstElementChild;
-  if (rings && variant !== "picker") rings.className = "rings rings-" + variant + " ph-" + phase;
+  if (rings && variant !== "picker") {
+    rings.className = "rings rings-" + variant + " ph-" + phase;
+    const tint = tintFor(options.agentId);
+    if (tint) rings.style.setProperty("--ft", tint);
+    else rings.style.removeProperty("--ft");
+  }
   const avatar = fit.querySelector(".avatar");
   if (avatar) avatar.dataset.state = state;
   const svg = fit.querySelector(".call-avatar > svg");

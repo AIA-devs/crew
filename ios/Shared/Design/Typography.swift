@@ -1,4 +1,17 @@
 import SwiftUI
+import UIKit
+
+enum TitleFont {
+    static let name: String = "Unbounded-Title"
+    static let largeSize: CGFloat = 27
+    static let size: CGFloat = 22
+    static let tracking: CGFloat = -0.8
+
+    static var navigation: [NSAttributedString.Key: Any] {
+        let base: UIFont = UIFont(name: name, size: largeSize) ?? UIFont.systemFont(ofSize: 34, weight: .bold)
+        return [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: base), .kern: tracking]
+    }
+}
 
 enum TextRole: CaseIterable {
     case largeTitle
@@ -21,8 +34,8 @@ enum TextRole: CaseIterable {
 
     var font: Font {
         switch self {
-        case .largeTitle: return .largeTitle.weight(.bold)
-        case .title: return .title.weight(.bold)
+        case .largeTitle: return .custom(TitleFont.name, size: TitleFont.largeSize, relativeTo: .largeTitle)
+        case .title: return .custom(TitleFont.name, size: TitleFont.size, relativeTo: .title)
         case .sheetTitle: return .title2.weight(.bold)
         case .cardTitle: return .title3.weight(.semibold)
         case .headline: return .headline
@@ -47,6 +60,7 @@ enum TextRole: CaseIterable {
 
     var tracking: CGFloat {
         switch self {
+        case .largeTitle, .title: return TitleFont.tracking
         case .tag: return 0.5
         case .sectionHeader: return 0.3
         default: return 0

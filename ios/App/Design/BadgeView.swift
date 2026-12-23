@@ -15,6 +15,15 @@ enum BadgeKind: Hashable {
         case .muted: return Palette.quiet
         }
     }
+
+    var ink: Color {
+        switch self {
+        case .attention: return Palette.onWait
+        case .unread: return Palette.onAccent
+        case .urgent: return Palette.onUrgent
+        case .muted: return Color.white
+        }
+    }
 }
 
 struct BadgeView: View {
@@ -34,11 +43,11 @@ struct BadgeView: View {
         Text(BadgeView.text(count))
             .font(Font.footnote.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(Palette.onAccent)
+            .foregroundStyle(kind.ink)
             .lineLimit(1)
             .padding(.horizontal, height * 0.29)
             .frame(minWidth: height, minHeight: height)
-            .background(kind.color, in: Capsule())
+            .background(kind.color, in: RoundedRectangle(cornerRadius: height / 3, style: .continuous))
             .accessibilityLabel(BadgeView.accessibility(count, kind: kind))
     }
 

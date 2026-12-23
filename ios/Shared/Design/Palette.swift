@@ -35,49 +35,66 @@ extension Color {
 }
 
 enum PaletteUI {
-    static let muted: UIColor = UIColor.crew(light: 0xE9E9E5, dark: 0x2A2A2F)
-    static let separator: UIColor = UIColor.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
-    static let text: UIColor = UIColor.crew(light: 0x18181B, dark: 0xEDEDEF)
-    static let text2: UIColor = UIColor.crew(light: 0x6C6C74, dark: 0xA1A1AA)
-    static let text3: UIColor = UIColor.crew(light: 0x9E9EA6, dark: 0x6E6E77)
-    static let accentText: UIColor = UIColor.crew(light: 0x4747C2, dark: 0xA9A9FF)
-    static let accentSoft: UIColor = UIColor.crew(light: 0xECECFC, dark: 0x26264D)
-    static let selection: UIColor = UIColor.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.25, darkAlpha: 0.4)
+    static let muted: UIColor = UIColor.crew(light: 0xE9E9E3, dark: 0x2A2A30)
+    static let separator: UIColor = UIColor.crew(light: 0x17171C, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.10)
+    static let text: UIColor = UIColor.crew(light: 0x17171C, dark: 0xEEEEEA)
+    static let text2: UIColor = UIColor.crew(light: 0x66666C, dark: 0xA2A2A6)
+    static let text3: UIColor = UIColor.crew(light: 0x96969B, dark: 0x707076)
+    static let accentText: UIColor = UIColor.crew(light: 0x4D6500, dark: 0xC9F24E)
+    static let accentSoft: UIColor = UIColor.crew(light: 0xEEF6D6, dark: 0x262C17)
+    static let selection: UIColor = UIColor.crew(light: 0xC9F24E, dark: 0xC9F24E, lightAlpha: 0.5, darkAlpha: 0.3)
 }
 
 enum Palette {
-    static let canvas: Color = Color.crew(light: 0xF2F2EF, dark: 0x0E0E10)
-    static let surface: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
-    static let cell: Color = Color.crew(light: 0xFFFFFF, dark: 0x1C1C20)
+    static let canvas: Color = Color.crew(light: 0xF3F3EE, dark: 0x0F0F12)
+    static let surface: Color = Color.crew(light: 0xFFFFFF, dark: 0x1B1B20)
+    static let cell: Color = Color.crew(light: 0xFFFFFF, dark: 0x1B1B20)
     static let muted: Color = Color(uiColor: PaletteUI.muted)
     static let separator: Color = Color(uiColor: PaletteUI.separator)
-    static let pressed: Color = Color.crew(light: 0x18181B, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.06)
-    static let rowHover: Color = Color.crew(light: 0xE6E6E2, dark: 0x252529)
+    static let pressed: Color = Color.crew(light: 0x17171C, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.06)
+    static let rowHover: Color = Color.crew(light: 0xE9E9E2, dark: 0x232328)
+    static let selected: Color = Color.crew(light: 0xE8F0CC, dark: 0x272D18)
 
     static let text: Color = Color(uiColor: PaletteUI.text)
     static let text2: Color = Color(uiColor: PaletteUI.text2)
     static let text3: Color = Color(uiColor: PaletteUI.text3)
 
-    static let accent: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF)
+    static let lime: Color = Color.hex(0xC9F24E)
+    static let coal: Color = Color.hex(0x17171C)
+    static let tint: Color = text
+    static let accent: Color = Color.crew(light: 0x17171C, dark: 0xC9F24E)
     static let accentSoft: Color = Color(uiColor: PaletteUI.accentSoft)
     static let accentText: Color = Color(uiColor: PaletteUI.accentText)
-    static let onAccent: Color = Color.white
+    static let onAccent: Color = Color.crew(light: 0xD3F56B, dark: 0x17171C)
+    static let tag: Color = Color.crew(light: 0xC9F24E, dark: 0x38431A)
+    static let onTag: Color = Color.crew(light: 0x17171C, dark: 0xD3F56B)
+    static let switchOn: Color = Color.crew(light: 0x17171C, dark: 0x8DAE2C)
+    static let swipe: Color = Color.crew(light: 0x17171C, dark: 0x5E7715)
+    static let flash: Color = Color.crew(light: 0xC9F24E, dark: 0xC9F24E, lightAlpha: 0.38, darkAlpha: 0.16)
 
-    static let me: Color = Color.crew(light: 0xE4E4FA, dark: 0x30305E)
-    static let agent: Color = Color.crew(light: 0xFFFFFF, dark: 0x1F1F24)
-    static let metaMe: Color = Color.crew(light: 0x7A7A9A, dark: 0x9D9DCA)
-    static let tick: Color = Color.crew(light: 0x9A9AB0, dark: 0x8888A6)
-    static let wave: Color = Color.crew(light: 0xB4B4EA, dark: 0x5A5AA0)
-    static let quote: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.10, darkAlpha: 0.10)
-    static let unreadDivider: Color = Color.crew(light: 0x5B5BD6, dark: 0x7B7BEF, lightAlpha: 0.08, darkAlpha: 0.13)
+    static let me: Color = Color.crew(light: 0xE0F0AC, dark: 0x36411A)
+    static let agent: Color = Color.crew(light: 0xFFFFFF, dark: 0x1F1F25)
+    static let metaMe: Color = Color.crew(light: 0x586730, dark: 0xAEBD7C)
+    static let tick: Color = Color.crew(light: 0x75854A, dark: 0x8B9862)
+    static let read: Color = accentText
+    static let wave: Color = Color.crew(light: 0x93A957, dark: 0x7C8E48)
+    static let quote: Color = Color.crew(light: 0x4D6500, dark: 0xC9F24E, lightAlpha: 0.10, darkAlpha: 0.10)
+    static let unreadDivider: Color = Color.crew(light: 0xC9F24E, dark: 0xC9F24E, lightAlpha: 0.3, darkAlpha: 0.12)
 
     static let wait: Color = Color.crew(light: 0xD98200, dark: 0xF5A524)
+    static let waitText: Color = Color.crew(light: 0x955300, dark: 0xF5A524)
+    static let onWait: Color = coal
     static let waitSoft: Color = Color.crew(light: 0xFDF2DF, dark: 0x3A2A0E)
-    static let work: Color = Color.crew(light: 0x1E9E57, dark: 0x3DD68C)
-    static let workSoft: Color = Color.crew(light: 0xE2F4E9, dark: 0x113021)
+    static let work: Color = Color.crew(light: 0x12866B, dark: 0x38CFA4)
+    static let workText: Color = Color.crew(light: 0x0F7A61, dark: 0x38CFA4)
+    static let onWork: Color = Color.crew(light: 0xFFFFFF, dark: 0x17171C)
+    static let workSoft: Color = Color.crew(light: 0xDCF1EA, dark: 0x10302A)
     static let quiet: Color = Color.crew(light: 0xA3A3AB, dark: 0x63636B)
-    static let refresh: Color = Color.crew(light: 0x8B8BF0, dark: 0xA9A9FF)
+    static let refresh: Color = Color.crew(light: 0x5C8DB8, dark: 0x86B4DA)
+    static let refreshText: Color = Color.crew(light: 0x386A94, dark: 0x86B4DA)
     static let urgent: Color = Color.crew(light: 0xE5484D, dark: 0xFF6369)
+    static let urgentText: Color = Color.crew(light: 0xC4262C, dark: 0xFF6369)
+    static let onUrgent: Color = Color.crew(light: 0xFFFFFF, dark: 0x17171C)
     static let urgentSoft: Color = Color.crew(light: 0xFDECEC, dark: 0x3C1719)
 
     static let actWeb: Color = Color.crew(light: 0x0A78BD, dark: 0x63BDF6)
@@ -92,14 +109,15 @@ enum Palette {
     static let glassHighlight: Color = Color.crew(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.14)
     static let glassEdge: Color = Color.crew(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.08)
     static let glassShadow: Color = Color.crew(light: 0x000000, dark: 0x000000, lightAlpha: 0.08, darkAlpha: 0.45)
-    static let sheet: Color = Color.crew(light: 0xFAFAF8, dark: 0x1C1C20, lightAlpha: 0.9, darkAlpha: 0.9)
+    static let sheet: Color = Color.crew(light: 0xFAFAF8, dark: 0x1B1B20, lightAlpha: 0.9, darkAlpha: 0.9)
     static let sheetCell: Color = Color.crew(light: 0xFFFFFF, dark: 0x2C2C32)
     static let menu: Color = Color.crew(light: 0xFCFCFA, dark: 0x2C2C32, lightAlpha: 0.78, darkAlpha: 0.74)
     static let scrim: Color = Color.crew(light: 0x14141E, dark: 0x000000, lightAlpha: 0.14, darkAlpha: 0.4)
     static let cardShadow: Color = Color.crew(light: 0x000000, dark: 0x000000, lightAlpha: 0.04, darkAlpha: 0)
     static let switchOff: Color = Color.crew(light: 0xE2E2DE, dark: 0x3A3A40)
 
-    static let callAnswer: Color = Color.hex(0x34C759)
+    static let callAnswer: Color = lime
+    static let onCallAnswer: Color = coal
     static let callEnd: Color = Color.hex(0xFF3B30)
     static let placeholderTop: Color = Color.hex(0xA9AEB9)
     static let placeholderBottom: Color = Color.hex(0x858A95)
@@ -126,18 +144,17 @@ enum Palette {
 
     static func statusText(_ tone: AgentStatusLine.Tone) -> Color {
         switch tone {
-        case .wait: return wait
-        case .work: return work
+        case .wait: return waitText
+        case .work: return workText
         case .quiet: return text2
-        case .refresh: return accentText
-        case .error: return urgent
+        case .refresh: return refreshText
+        case .error: return urgentText
         }
     }
 
     static func activity(_ tone: ActivityTone) -> Color {
         switch tone {
-        case .accent: return accentText
-        case .green: return work
+        case .accent, .green: return workText
         case .blue: return actWeb
         case .pink: return actMemory
         case .grey: return actTools
@@ -146,8 +163,7 @@ enum Palette {
 
     static func activitySoft(_ tone: ActivityTone) -> Color {
         switch tone {
-        case .accent: return accentSoft
-        case .green: return workSoft
+        case .accent, .green: return workSoft
         case .blue: return actWebSoft
         case .pink: return actMemorySoft
         case .grey: return actToolsSoft

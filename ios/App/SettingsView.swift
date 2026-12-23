@@ -34,7 +34,7 @@ struct SettingsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
+                        ConfirmButton("Done") {
                             done()
                         }
                         .fontWeight(.semibold)
@@ -95,9 +95,9 @@ struct SettingsView: View {
     private var sleepSection: some View {
         Section {
             Toggle(isOn: sleepBinding) {
-                SettingsIconLabel(title: "Sleep mode", systemImage: "moon.fill", color: Palette.accent)
+                SettingsIconLabel(title: "Sleep mode", systemImage: "moon.fill", color: Palette.accent, ink: Palette.onAccent)
             }
-            .tint(Palette.accent)
+            .tint(Palette.switchOn)
             .disabled(!online)
         } footer: {
             Text(sleepFooter)
@@ -141,7 +141,7 @@ struct SettingsView: View {
                 openAppSettings()
             } label: {
                 HStack(spacing: 8) {
-                    SettingsIconLabel(title: "Notifications", systemImage: "bell.fill", color: Palette.urgent)
+                    SettingsIconLabel(title: "Notifications", systemImage: "bell.fill", color: Palette.urgent, ink: Palette.onUrgent)
                     Spacer(minLength: 8)
                     Text(notificationText)
                         .font(.crew(.body))
@@ -201,7 +201,7 @@ struct SettingsView: View {
             NavigationLink {
                 AgentMemoryListView()
             } label: {
-                SettingsIconLabel(title: "Agent memory", systemImage: "brain.head.profile", color: Palette.actMemory)
+                SettingsIconLabel(title: "Agent memory", systemImage: "brain.head.profile", color: Palette.actMemory, ink: Palette.onUrgent)
             }
             .disabled(model.serverURL == nil)
         } header: {
@@ -243,7 +243,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             if invalid {
                 Text("Enter a ws:// or wss:// address.")
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             }
             Text("The address of your own Crew server, reached over Tailscale: wss://<server>.<tailnet>.ts.net:8443/ws. Keep Tailscale on.")
                 .foregroundStyle(Palette.text2)
@@ -336,6 +336,7 @@ struct SettingsIconLabel: View {
     let title: String
     let systemImage: String
     let color: Color
+    var ink: Color = Color.white
     @ScaledMetric(relativeTo: .body) private var tile: CGFloat = Metrics.settingsIcon
 
     var body: some View {
@@ -346,7 +347,7 @@ struct SettingsIconLabel: View {
         } icon: {
             Image(systemName: systemImage)
                 .font(.system(size: tile * 0.52, weight: .semibold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(ink)
                 .frame(width: tile, height: tile)
                 .background(color, in: RoundedRectangle(cornerRadius: Radius.settingsIcon, style: .continuous))
         }
@@ -366,7 +367,7 @@ struct SpeechSpeedControl: View {
         let label: String = SpeechRate.label(rate)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                SettingsIconLabel(title: "Speech speed", systemImage: "waveform", color: Palette.work)
+                SettingsIconLabel(title: "Speech speed", systemImage: "waveform", color: Palette.work, ink: Palette.onWork)
                 Spacer()
                 Text(label)
                     .font(.crew(.body))
@@ -378,7 +379,7 @@ struct SpeechSpeedControl: View {
             if failed {
                 Text("No connection to the server")
                     .font(.crew(.footnote))
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             }
         }
         .padding(.vertical, 4)

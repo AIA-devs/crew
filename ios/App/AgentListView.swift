@@ -174,8 +174,11 @@ struct NoServerView: View {
         } description: {
             Text("Enter the address of your Crew server.")
         } actions: {
-            Button("Open Settings", action: openSettings)
-                .buttonStyle(.borderedProminent)
+            Button(action: openSettings) {
+                Text("Open Settings")
+                    .foregroundStyle(Palette.onAccent)
+            }
+            .buttonStyle(.borderedProminent)
         }
         .background(Palette.canvas.ignoresSafeArea())
     }
@@ -324,7 +327,7 @@ struct ChatListScreen: View {
             open(item.id)
         } label: {
             HoverRow(selected: selected) { (hovered: Bool) in
-                AgentRowView(item: item, ring: selected ? Palette.accentSoft : hovered ? Palette.rowHover : Palette.canvas)
+                AgentRowView(item: item, ring: selected ? Palette.selected : hovered ? Palette.rowHover : Palette.canvas)
             }
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -356,8 +359,8 @@ struct ChatListScreen: View {
         if isSelected(route) {
             Palette.canvas
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Palette.accentSoft)
+                    RoundedRectangle(cornerRadius: Radius.selection, style: .continuous)
+                        .fill(Palette.selected)
                         .padding(.horizontal, 8)
                 }
         } else {
@@ -373,7 +376,7 @@ struct ChatListScreen: View {
             } label: {
                 Label("Read", systemImage: "checkmark.message.fill")
             }
-            .tint(Palette.accent)
+            .tint(Palette.swipe)
         }
     }
 
@@ -438,7 +441,7 @@ struct ChatListScreen: View {
             }
         }
         ToolbarItem(placement: .principal) {
-            CrewLogoView(height: 20)
+            CrewLogoView(height: 15)
                 .opacity(headerVisible || !query.isEmpty ? 0 : 1)
                 .animation(.easeOut(duration: 0.2), value: headerVisible)
                 .accessibilityHidden(headerVisible)
@@ -530,7 +533,7 @@ struct ChatListHeader: View {
     let sleep: String?
     var usage: Bool = false
     let wake: () -> Void
-    @ScaledMetric(relativeTo: .largeTitle) private var logoHeight: CGFloat = 36
+    @ScaledMetric(relativeTo: .largeTitle) private var logoHeight: CGFloat = 27
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -578,8 +581,8 @@ struct SleepPill: View {
             .foregroundStyle(Palette.accentText)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Palette.accentSoft, in: Capsule())
-            .contentShape(Capsule())
+            .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
         }
         .buttonStyle(PressScale())
         .accessibilityLabel("Sleep mode is on")
@@ -596,7 +599,7 @@ struct RowPressStyle: ButtonStyle {
 }
 
 struct CrewLogoView: View {
-    var height: CGFloat = 34
+    var height: CGFloat = 27
 
     var body: some View {
         Image("crew-logo")
@@ -618,7 +621,7 @@ struct HoverRow<Content: View>: View {
         content(shown)
             .background {
                 if shown {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.selection, style: .continuous)
                         .fill(Palette.rowHover)
                         .padding(.horizontal, -8)
                 }
@@ -739,7 +742,7 @@ struct AgentRowPreview: View {
                     .font(.crew(.subheadline))
                     .monospacedDigit()
             }
-            .foregroundStyle(Palette.work)
+            .foregroundStyle(Palette.workText)
         }
     }
 }

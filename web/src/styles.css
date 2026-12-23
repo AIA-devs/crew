@@ -13,43 +13,68 @@
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 
+@font-face {
+  font-family: Unbounded;
+  src: url("./fonts/unbounded-title.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --canvas: #f2f2ef;
+  --canvas: #f3f3ee;
   --sidebar: #fafaf8;
   --surface: #ffffff;
   --elevated: #ffffff;
-  --muted: #ededea;
-  --hover: rgba(24, 24, 27, 0.045);
-  --selected: #e9e9fb;
-  --border: #e5e5e1;
-  --border-strong: #d4d4cf;
-  --text: #18181b;
-  --text2: #6c6c74;
-  --text3: #9e9ea6;
-  --accent: #5b5bd6;
-  --accent-soft: #ececfc;
-  --accent-text: #4747c2;
-  --me: #e4e4fa;
-  --tick: #9a9ab0;
+  --muted: #e9e9e3;
+  --hover: rgba(23, 23, 28, 0.045);
+  --selected: #e8f0cc;
+  --border: #e3e3dc;
+  --border-strong: #d2d2ca;
+  --text: #17171c;
+  --text2: #66666c;
+  --text3: #96969b;
+  --accent: #17171c;
+  --accent-soft: #eef6d6;
+  --accent-text: #4d6500;
+  --me: #e0f0ac;
+  --tick: #75854a;
   --agent: #ffffff;
   --wait: #d98200;
   --wait-soft: #fdf2df;
-  --work: #1e9e57;
-  --work-soft: #e2f4e9;
+  --work: #12866b;
+  --work-soft: #dcf1ea;
   --quiet: #a3a3ab;
   --urgent: #e5484d;
   --urgent-soft: #fdecec;
-  --green: #30a46c;
+  --green: #12866b;
   --red: #e5484d;
-  --refresh: #8b8bf0;
+  --refresh: #5c8db8;
+  --lime: #c9f24e;
+  --coal: #17171c;
+  --tint: var(--text);
+  --on-accent: #d3f56b;
+  --tag: #c9f24e;
+  --on-tag: #17171c;
+  --switch-on: #17171c;
+  --flash: rgba(201, 242, 78, 0.38);
+  --selection: rgba(201, 242, 78, 0.5);
+  --me-meta: #586730;
+  --wait-text: #955300;
+  --on-wait: #17171c;
+  --work-text: #0f7a61;
+  --on-work: #ffffff;
+  --urgent-text: #c4262c;
+  --on-urgent: #ffffff;
+  --on-quiet: #ffffff;
+  --title: Unbounded, var(--font);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
   --pop-shadow: 0 12px 40px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
   --bar: rgba(250, 250, 248, 0.8);
-  --me-wave: #bdbdee;
-  --code: #ededea;
+  --me-wave: #93a957;
+  --code: #e9e9e3;
 
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
@@ -65,37 +90,49 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #0e0e10;
-  --sidebar: #161618;
-  --surface: #1e1e22;
-  --elevated: #27272c;
-  --muted: #2a2a2f;
+  --canvas: #0f0f12;
+  --sidebar: #141418;
+  --surface: #1b1b20;
+  --elevated: #25252b;
+  --muted: #2a2a30;
   --hover: rgba(255, 255, 255, 0.045);
-  --selected: #25254a;
-  --border: #2b2b30;
-  --border-strong: #3a3a40;
-  --text: #ededef;
-  --text2: #a1a1aa;
-  --text3: #6e6e77;
-  --accent: #7b7bef;
-  --accent-soft: #26264d;
-  --accent-text: #a9a9ff;
-  --me: #30305e;
-  --tick: #8888a6;
-  --agent: #1f1f24;
+  --selected: #272d18;
+  --border: #29292f;
+  --border-strong: #3a3a41;
+  --text: #eeeeea;
+  --text2: #a2a2a6;
+  --text3: #707076;
+  --accent: #c9f24e;
+  --accent-soft: #262c17;
+  --accent-text: #c9f24e;
+  --me: #36411a;
+  --tick: #8b9862;
+  --agent: #1f1f25;
   --wait: #f5a524;
   --wait-soft: #3a2a0e;
-  --work: #3dd68c;
-  --work-soft: #113021;
+  --work: #38cfa4;
+  --work-soft: #10302a;
   --quiet: #63636b;
   --urgent: #ff6369;
   --urgent-soft: #3c1719;
-  --refresh: #a9a9ff;
+  --refresh: #86b4da;
+  --on-accent: #17171c;
+  --tag: #38431a;
+  --on-tag: #d3f56b;
+  --switch-on: #8dae2c;
+  --flash: rgba(201, 242, 78, 0.16);
+  --selection: rgba(201, 242, 78, 0.3);
+  --me-meta: #aebd7c;
+  --wait-text: #f5a524;
+  --work-text: #38cfa4;
+  --on-work: #17171c;
+  --urgent-text: #ff6369;
+  --on-urgent: #17171c;
   --shadow: none;
   --pop-shadow: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --bar: rgba(22, 22, 24, 0.8);
-  --me-wave: #5a5aa0;
-  --code: #2a2a2f;
+  --bar: rgba(20, 20, 24, 0.8);
+  --me-wave: #7c8e48;
+  --code: #2a2a30;
 }
 
 ::view-transition-old(root),
@@ -128,6 +165,10 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   overflow: hidden;
+}
+
+::selection {
+  background: var(--selection);
 }
 
 button,
@@ -226,7 +267,7 @@ a {
   transform: scale(0.94);
 }
 .icon-btn.accent {
-  color: var(--accent);
+  color: var(--tint);
 }
 .icon-btn:disabled {
   opacity: 0.4;
@@ -254,7 +295,7 @@ a {
 }
 .round-btn.send-btn {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .round-btn.cancel-btn {
   background: var(--muted);
@@ -418,8 +459,8 @@ a {
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 10px;
-  color: #fff;
+  border-radius: 7px;
+  color: var(--on-quiet);
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
@@ -429,6 +470,7 @@ a {
 }
 .badge-wait {
   background: var(--wait);
+  color: var(--on-wait);
 }
 .badge.is-in {
   animation: badge-in 300ms var(--ease-pop);
@@ -487,7 +529,7 @@ a {
   background: var(--urgent);
 }
 .conn-closed {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 
 .left {
@@ -730,11 +772,11 @@ a {
   flex: none;
 }
 .contact-preview.is-call {
-  color: var(--work);
+  color: var(--work-text);
   font-variant-numeric: tabular-nums;
 }
 .contact-preview.is-ring > svg {
-  color: var(--work);
+  color: var(--work-text);
 }
 .counter-slot {
   position: absolute;
@@ -1054,7 +1096,7 @@ a.env-item:focus-visible {
   transition: color var(--d-fade) var(--ease-standard);
 }
 .switch-row.is-on .switch-label > svg {
-  color: var(--accent);
+  color: var(--tint);
 }
 .switch-hint {
   font-size: 12px;
@@ -1082,7 +1124,7 @@ a.env-item:focus-visible {
   transition: transform 200ms var(--ease-standard);
 }
 .switch-row.is-on .switch {
-  background: var(--accent);
+  background: var(--switch-on);
 }
 .switch-row.is-on .switch-knob {
   transform: translateX(14px);
@@ -1109,7 +1151,7 @@ a.env-item:focus-visible {
   transition: background-color var(--d-fade) var(--ease-standard), transform var(--d-press) var(--ease-standard);
 }
 .sleep-pill:hover {
-  background: color-mix(in srgb, var(--accent-soft) 80%, var(--accent));
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--accent-text));
 }
 .sleep-pill:active {
   transform: scale(0.96);
@@ -1160,19 +1202,19 @@ a.env-item:focus-visible {
 .usage-meter[data-severity="warning"],
 .usage-left-line[data-severity="warning"],
 .usage-limit-used[data-severity="warning"] {
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .usage-meter[data-severity="critical"],
 .usage-left-line[data-severity="critical"],
 .usage-limit-used[data-severity="critical"] {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .usage-delta {
   margin-left: 2px;
   color: var(--text3);
 }
 .usage-meter.is-pace .usage-delta {
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .usage-meter.is-stale {
   opacity: 0.5;
@@ -1366,11 +1408,11 @@ a.env-item:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 .usage-line.is-pace {
-  color: var(--wait);
+  color: var(--wait-text);
   font-weight: 600;
 }
 .usage-line.is-error {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .usage-line.is-checked {
   color: var(--text3);
@@ -1490,7 +1532,7 @@ a.env-item:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--work);
+  color: var(--work-text);
   font-variant-numeric: tabular-nums;
 }
 .toggle-right {
@@ -1529,7 +1571,7 @@ a.env-item:focus-visible {
 }
 .bar-title {
   font-weight: 600;
-  color: var(--work);
+  color: var(--work-text);
   white-space: nowrap;
 }
 .bar-time,
@@ -1552,7 +1594,7 @@ a.env-item:focus-visible {
 .bar-btn {
   width: 32px;
   height: 32px;
-  border-radius: 16px;
+  border-radius: 10px;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1571,7 +1613,7 @@ a.env-item:focus-visible {
 }
 .bar-btn.red {
   background: var(--red);
-  border-color: var(--red);
+  border-color: var(--urgent-text);
   color: #fff;
 }
 .bar-btn.plain {
@@ -1614,7 +1656,7 @@ a.env-item:focus-visible {
 .pill-btn {
   height: 32px;
   padding: 0 14px;
-  border-radius: 16px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1633,7 +1675,7 @@ a.env-item:focus-visible {
   opacity: 0.45;
 }
 .pill-btn.danger {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 
 .messages-wrap {
@@ -1671,7 +1713,7 @@ a.env-item:focus-visible {
   transition: background-color 600ms var(--ease-standard);
 }
 .row.is-flash {
-  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  background-color: var(--flash);
   transition: none;
 }
 .swipe-hint {
@@ -1693,7 +1735,7 @@ a.env-item:focus-visible {
 }
 .swipe-hint.is-armed {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .quote {
   display: flex;
@@ -1703,16 +1745,16 @@ a.env-item:focus-visible {
   min-width: 0;
   margin: 1px 0 6px;
   padding: 3px 10px 4px;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--accent-text);
   border-radius: 4px 8px 8px 4px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent-text) 10%, transparent);
   text-align: left;
   font-size: 13px;
   line-height: 18px;
   cursor: pointer;
 }
 .quote:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent-text) 16%, transparent);
 }
 .bubble-voice .quote {
   margin: 0;
@@ -1795,12 +1837,12 @@ a.env-item:focus-visible {
 }
 .notice-t3 {
   background: var(--wait-soft);
-  color: var(--wait);
+  color: var(--wait-text);
   padding: 4px 6px 4px 10px;
   gap: 8px;
 }
 .notice-t3 > svg {
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .notice-btn {
   flex: none;
@@ -1820,7 +1862,7 @@ a.env-item:focus-visible {
   --bubble-max: min(480px, 86%);
   max-width: var(--bubble-max);
   padding: 9px 14px 10px;
-  border-radius: 18px 18px 18px 6px;
+  border-radius: 18px 18px 18px 5px;
   background: var(--agent);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -1828,7 +1870,7 @@ a.env-item:focus-visible {
   min-width: 0;
 }
 .bubble-me {
-  border-radius: 18px 18px 6px 18px;
+  border-radius: 18px 18px 5px 18px;
   background: var(--me);
   box-shadow: none;
 }
@@ -1842,6 +1884,9 @@ a.env-item:focus-visible {
   line-height: 16px;
   color: var(--text2);
 }
+.bubble-me .meta {
+  color: var(--me-meta);
+}
 .bubble .meta.sr-only {
   position: absolute;
 }
@@ -1852,7 +1897,7 @@ a.env-item:focus-visible {
   opacity: 0.92;
 }
 .meta-failed {
-  color: var(--urgent) !important;
+  color: var(--urgent-text) !important;
 }
 .tick {
   display: inline-flex;
@@ -1865,7 +1910,7 @@ a.env-item:focus-visible {
   transition: color 200ms var(--ease-standard);
 }
 .tick-read {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .has-tick,
 .bubble .meta.has-tick {
@@ -1920,13 +1965,13 @@ a.env-item:focus-visible {
 .voice-icon {
   width: 36px;
   height: 36px;
-  border-radius: 18px;
+  border-radius: 11px;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .voice-wave {
   display: flex;
@@ -1943,7 +1988,7 @@ a.env-item:focus-visible {
   background: var(--me-wave);
 }
 .voice-wave i:nth-child(-n + 11) {
-  background: var(--accent);
+  background: var(--accent-text);
 }
 .bubble-agent .voice-wave i {
   background: var(--text3);
@@ -1999,7 +2044,7 @@ a.env-item:focus-visible {
   display: flex;
   gap: 4px;
   padding: 14px 16px;
-  border-radius: 18px 18px 18px 6px;
+  border-radius: 18px 18px 18px 5px;
   background: var(--agent);
   box-shadow: var(--shadow);
 }
@@ -2063,11 +2108,11 @@ a.env-item:focus-visible {
   align-items: center;
   justify-content: center;
   background: var(--work-soft);
-  color: var(--work);
+  color: var(--work-text);
 }
 .callrow-icon.is-bad {
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .callrow-text {
   display: flex;
@@ -2093,7 +2138,7 @@ a.env-item:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 .callrow.is-live .callrow-meta {
-  color: var(--work);
+  color: var(--work-text);
 }
 .callrow-chev {
   flex: none;
@@ -2164,8 +2209,8 @@ a.env-item:focus-visible {
   flex: none;
   padding: 3px 7px;
   border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--tag);
+  color: var(--on-tag);
   font-size: 11px;
   line-height: 14px;
   font-weight: 600;
@@ -2175,7 +2220,7 @@ a.env-item:focus-visible {
 }
 .qcard-kind.is-urgent {
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .qcard.is-answered .qcard-kind {
   background: var(--muted);
@@ -2273,7 +2318,7 @@ a.env-item:focus-visible {
   padding: 0 24px;
   border-radius: 12px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -2304,7 +2349,7 @@ a.env-item:focus-visible {
   transition: opacity 120ms linear, transform 260ms var(--ease-pop);
 }
 .yes-check path {
-  stroke: #fff;
+  stroke: var(--on-work);
   stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -2313,7 +2358,7 @@ a.env-item:focus-visible {
   transition: stroke-dashoffset 240ms var(--ease-standard) 60ms;
 }
 .btn-yes.is-done {
-  background: var(--green);
+  background: var(--work);
 }
 .btn-yes.is-done .yes-label {
   opacity: 0;
@@ -2397,7 +2442,7 @@ a.env-item:focus-visible {
   height: 44px;
   margin: 10px 18px 0;
   padding: 0 6px;
-  border-radius: 22px;
+  border-radius: 14px;
   background: var(--surface);
   border: 1px solid var(--border);
   animation: msg-in 200ms var(--ease-enter);
@@ -2415,7 +2460,7 @@ a.env-item:focus-visible {
   gap: 6px;
 }
 .qcard-failed {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .qcard-ifno {
   display: flex;
@@ -2455,7 +2500,7 @@ a.env-item:focus-visible {
   align-items: center;
   justify-content: center;
   background: var(--work-soft);
-  color: var(--work);
+  color: var(--work-text);
   animation: badge-in 300ms var(--ease-pop) both;
 }
 .qans-text {
@@ -2635,11 +2680,11 @@ a.env-item:focus-visible {
 }
 .reply-bar-icon {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .reply-bar .quote-body {
   padding-left: 10px;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--accent-text);
 }
 .field.has-reply .lay-rec {
   top: 46px;
@@ -2771,8 +2816,8 @@ a.env-item:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--muted);
+  color: var(--tint);
   transition: opacity var(--d-fade) linear, transform var(--d-press) var(--ease-standard), filter var(--d-press);
 }
 .call-btn:hover:not(:disabled) {
@@ -3080,11 +3125,11 @@ a.sub:hover {
   transition: color 300ms var(--ease-standard);
 }
 .sub-wait .sub-meta {
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .sub-fail .sub-meta,
 .sub-warn .sub-meta {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .sub-go {
   flex: none;
@@ -3209,7 +3254,7 @@ a.sub:hover {
   display: grid;
   place-items: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   transition: background-color var(--d-fade) var(--ease-standard), color var(--d-fade), transform var(--d-press) var(--ease-standard), opacity var(--d-fade);
 }
 .play-btn.small {
@@ -3257,7 +3302,7 @@ a.sub:hover {
 }
 .play-btn.is-playing {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .play-btn.is-playing .play-ic {
   opacity: 0;
@@ -3370,7 +3415,7 @@ a.sub:hover {
   display: grid;
   place-items: center;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   opacity: 0;
   transform: scale(0.4);
   transition: opacity 160ms linear, transform 260ms var(--ease-pop);
@@ -3500,9 +3545,9 @@ a.sub:hover {
   --act-tools-soft: #2c2c31;
 }
 .act-thinking {
-  --act-c: var(--accent-text);
-  --act-bg: var(--accent-soft);
-  --act-stage: #f5c451;
+  --act-c: var(--work-text);
+  --act-bg: var(--work-soft);
+  --act-stage: #f5b54a;
 }
 .act-agents {
   --act-c: var(--work);
@@ -3613,7 +3658,7 @@ button.chat-sub-agenda:hover {
   padding: 12px 12px 4px 16px;
 }
 .agenda.panel-card.is-flash {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-text) 28%, transparent);
   transition: none;
 }
 .agenda-head {
@@ -3684,7 +3729,7 @@ button.chat-sub-agenda:hover {
 }
 .agenda-done:hover:not(:disabled) {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--tint);
 }
 .agenda-done:active:not(:disabled) {
   transform: scale(0.92);
@@ -3692,7 +3737,7 @@ button.chat-sub-agenda:hover {
 .agenda-item.is-pending .agenda-done {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .agenda-item.is-pending .agenda-done svg {
   animation: agenda-pop 260ms var(--ease-pop) both;
@@ -3749,7 +3794,7 @@ button.chat-sub-agenda:hover {
 }
 .sched-item.is-failing .sched-ind {
   background: var(--wait-soft);
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .sched-main {
   flex: 1 1 auto;
@@ -3784,7 +3829,7 @@ button.chat-sub-agenda:hover {
   white-space: nowrap;
 }
 .sched-fail {
-  color: var(--wait);
+  color: var(--wait-text);
   font-weight: 500;
 }
 .sched-cancel {
@@ -3801,7 +3846,7 @@ button.chat-sub-agenda:hover {
 }
 .sched-cancel:hover:not(:disabled) {
   border-color: var(--urgent);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .sched-cancel:active:not(:disabled) {
   transform: scale(0.92);
@@ -3952,7 +3997,7 @@ button.chat-sub-agenda:hover {
   font-variant-numeric: tabular-nums;
 }
 .pf-field-count.is-full {
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .profile-actions {
   display: flex;
@@ -3977,7 +4022,7 @@ button.chat-sub-agenda:hover {
 }
 .form-btn.primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .form-btn.primary:hover:not(:disabled) {
   filter: brightness(1.08);
@@ -4022,10 +4067,10 @@ button.chat-sub-agenda:hover {
     min-width: 19px;
     height: 19px;
     padding: 0 5px;
-    border-radius: 10px;
+    border-radius: 7px;
     border: 2px solid var(--sidebar);
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-size: 11px;
     line-height: 15px;
     font-weight: 600;
@@ -4146,10 +4191,10 @@ button.chat-sub-agenda:hover {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: radial-gradient(90% 55% at 50% 0%, rgba(91, 91, 214, 0.34) 0%, rgba(13, 14, 18, 0) 100%), #0d0e12;
+  background: #0d0e12;
 }
 .call-stage[data-phase="nomic"] .stage-bg {
-  background: radial-gradient(90% 55% at 50% 0%, rgba(91, 91, 214, 0.28) 0%, rgba(13, 14, 18, 0) 100%), #0d0e12;
+  background: #0d0e12;
 }
 .st-in {
   opacity: 0;
@@ -4188,7 +4233,7 @@ button.chat-sub-agenda:hover {
   transition: background-color 300ms var(--ease-standard);
 }
 .st-dot.is-live {
-  background: #3dd68c;
+  background: #38cfa4;
 }
 .st-agent {
   font-weight: 600;
@@ -4227,11 +4272,12 @@ button.chat-sub-agenda:hover {
   padding-top: 24px;
 }
 .call-name {
-  margin: 4px 0 0;
-  font-size: 32px;
-  line-height: 38px;
+  margin: 12px 0 0;
+  font-family: var(--title);
+  font-size: 27px;
+  line-height: 36px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.03em;
   color: #fff;
   text-align: center;
 }
@@ -4254,120 +4300,99 @@ button.chat-sub-agenda:hover {
   height: 248px;
   flex: none;
   --rc: 255, 255, 255;
+  --ft: 255, 255, 255;
 }
 .rings.ph-listening {
-  --rc: 61, 214, 140;
+  --rc: 56, 207, 164;
 }
 .rings.ph-thinking {
-  --rc: 245, 196, 81;
+  --rc: 245, 165, 36;
 }
 .rings.ph-speaking {
-  --rc: 169, 169, 255;
+  --rc: 201, 242, 78;
 }
 .rings.ph-nomic {
   --rc: 255, 99, 105;
 }
 .ring {
   position: absolute;
-  border-radius: 50%;
+  border-radius: 31%;
   transition: background-color 300ms var(--ease-standard), opacity 300ms var(--ease-standard);
 }
 .r1 {
   inset: 0;
-  background: rgba(var(--rc), 0.07);
+  background: rgba(var(--rc), 0.16);
 }
 .r2 {
-  inset: 34px;
-  background: rgba(var(--rc), 0.15);
+  inset: 10px;
+  background: color-mix(in srgb, rgb(var(--ft)) 22%, #0d0e12);
 }
 .ph-connecting .r1,
 .ph-offline .r1 {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--ft), 0.22);
   animation: ping 1.4s var(--ease-enter) infinite;
 }
-.ph-connecting .r2,
-.ph-offline .r2 {
-  background: rgba(255, 255, 255, 0.07);
-}
 .ph-listening .r1 {
-  background: rgba(61, 214, 140, 0.08);
-  transform: scale(calc(0.92 + var(--level) * 0.17));
-}
-.ph-listening .r2 {
-  background: rgba(61, 214, 140, 0.16);
-  transform: scale(calc(0.95 + var(--level) * 0.12));
-}
-.ph-thinking .r1 {
-  background: rgba(245, 196, 81, 0.05);
-}
-.ph-thinking .r2 {
-  background: rgba(245, 196, 81, 0.08);
+  background: rgb(var(--rc));
+  transform: scale(calc(0.955 + var(--level) * 0.12));
 }
 .ph-speaking .r1 {
-  background: rgba(169, 169, 255, 0.1);
-  transform: scale(calc(0.94 + var(--amp) * 0.14));
-}
-.ph-speaking .r2 {
-  background: rgba(169, 169, 255, 0.18);
-  transform: scale(calc(0.96 + var(--amp) * 0.1));
+  background: rgb(var(--rc));
+  transform: scale(calc(0.955 + var(--amp) * 0.12));
 }
 .call-stage:not([data-amp="live"]) .ph-speaking .r1 {
   animation: breathe 0.9s ease-in-out infinite alternate;
 }
-.call-stage:not([data-amp="live"]) .ph-speaking .r2 {
-  animation: breathe 0.9s ease-in-out 0.15s infinite alternate;
-}
 @keyframes breathe {
   from {
-    transform: scale(0.93);
+    transform: scale(0.955);
   }
   to {
-    transform: scale(1.06);
+    transform: scale(1.03);
   }
 }
-.ph-muted .r1,
 .ph-muted .r2 {
-  background: rgba(255, 255, 255, 0.06);
-  opacity: 0.35;
+  opacity: 0.6;
 }
 .ph-nomic .r1 {
-  background: rgba(255, 99, 105, 0.05);
-}
-.ph-nomic .r2 {
-  background: rgba(255, 99, 105, 0.08);
+  background: rgba(var(--rc), 0.7);
+  transform: scale(0.97);
 }
 @keyframes ping {
   0% {
-    transform: scale(0.72);
+    transform: scale(0.92);
     opacity: 1;
   }
   100% {
-    transform: scale(1.08);
+    transform: scale(1.12);
     opacity: 0;
   }
 }
 .arc {
   position: absolute;
-  left: 54px;
-  top: 54px;
-  width: 140px;
-  height: 140px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
   fill: none;
   transition: opacity 200ms linear;
 }
-.arc circle {
-  stroke: rgba(245, 196, 81, 0.18);
-  stroke-width: 3;
-}
-.arc path {
-  stroke: #f5c451;
-  stroke-width: 3;
+.arc rect {
+  stroke: rgb(var(--rc));
+  stroke-width: 2.6;
   stroke-linecap: round;
+  stroke-dasharray: 22 78;
 }
 .ph-thinking .arc {
   opacity: 1;
-  animation: spin 1s linear infinite;
+}
+.ph-thinking .arc rect {
+  animation: arc-run 1.4s linear infinite;
+}
+@keyframes arc-run {
+  to {
+    stroke-dashoffset: -100;
+  }
 }
 @keyframes spin {
   to {
@@ -4398,7 +4423,7 @@ button.chat-sub-agenda:hover {
   align-items: center;
   gap: 8px;
   padding: 7px 14px 7px 12px;
-  border-radius: 16px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.1);
   font-size: 15px;
   line-height: 20px;
@@ -4436,7 +4461,7 @@ button.chat-sub-agenda:hover {
   display: block;
   width: 2.5px;
   border-radius: 2px;
-  background: #a9a9ff;
+  background: var(--lime);
 }
 .glyph-dots {
   gap: 4px;
@@ -4455,7 +4480,7 @@ button.chat-sub-agenda:hover {
   animation-delay: 0.3s;
 }
 .phase-thinking .glyph-dots i {
-  background: #f5c451;
+  background: #f5b54a;
 }
 .glyph-bars i {
   height: 10px;
@@ -4481,7 +4506,7 @@ button.chat-sub-agenda:hover {
   animation-delay: -0.65s;
 }
 .glyph-bars.is-level i {
-  background: #3dd68c;
+  background: #38cfa4;
 }
 @keyframes bars {
   to {
@@ -4597,7 +4622,7 @@ button.chat-sub-agenda:hover {
   border-radius: 14px;
   background: rgba(245, 165, 36, 0.12);
   border: 1px solid rgba(245, 165, 36, 0.28);
-  color: #f5c451;
+  color: #f5b54a;
   font-size: 13px;
   line-height: 18px;
   animation: alert-in 280ms var(--ease-enter) both;
@@ -4660,7 +4685,7 @@ button.chat-sub-agenda:hover {
 .pill-btn.white {
   height: 36px;
   padding: 0 16px;
-  border-radius: 18px;
+  border-radius: 12px;
   background: #fff;
   border-color: #fff;
   color: #18181b;
@@ -4668,7 +4693,7 @@ button.chat-sub-agenda:hover {
 .pill-btn.glass {
   height: 36px;
   padding: 0 16px;
-  border-radius: 18px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.12);
   border-color: transparent;
   color: #fff;
@@ -4676,10 +4701,10 @@ button.chat-sub-agenda:hover {
 .pill-btn.green {
   height: 36px;
   padding: 0 16px;
-  border-radius: 18px;
-  background: var(--green);
-  border-color: var(--green);
-  color: #fff;
+  border-radius: 12px;
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--coal);
 }
 @keyframes alert-in {
   from {
@@ -4695,13 +4720,13 @@ button.chat-sub-agenda:hover {
   justify-content: center;
   max-width: 560px;
   padding: 10px 12px 10px 16px;
-  border-radius: 18px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   animation: alert-in 280ms var(--ease-enter) both;
 }
 .call-other > svg {
-  color: #3dd68c;
+  color: #38cfa4;
 }
 .call-other-text {
   font-weight: 600;
@@ -4760,8 +4785,8 @@ button.chat-sub-agenda:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  background: var(--accent);
+  color: var(--coal);
+  background: var(--lime);
   transition: opacity var(--d-fade) linear, transform var(--d-press) var(--ease-standard);
 }
 .call-text-send:disabled {
@@ -4850,7 +4875,8 @@ button.chat-sub-agenda:hover {
 }
 .cb.green,
 .ctl:hover .cb.green {
-  background: #30a46c;
+  background: var(--lime);
+  color: var(--coal);
 }
 .cb .ic-a,
 .cb .ic-b {
@@ -4892,7 +4918,7 @@ button.chat-sub-agenda:hover {
   gap: 14px;
   padding: 16px;
   border-radius: 22px;
-  background: #1c1c21;
+  background: #1b1b20;
   color: #fff;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
   opacity: 0;
@@ -4929,7 +4955,7 @@ button.chat-sub-agenda:hover {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: rgba(61, 214, 140, 0.18);
+  background: rgba(201, 242, 78, 0.18);
 }
 .ring-halo {
   position: absolute;
@@ -4938,7 +4964,7 @@ button.chat-sub-agenda:hover {
   width: 44px;
   height: 44px;
   border-radius: 22px;
-  background: rgba(61, 214, 140, 0.35);
+  background: rgba(201, 242, 78, 0.35);
   animation: halo 1.4s var(--ease-enter) infinite;
 }
 @keyframes halo {
@@ -4970,7 +4996,7 @@ button.chat-sub-agenda:hover {
   gap: 6px;
   font-size: 13px;
   line-height: 18px;
-  color: #3dd68c;
+  color: var(--lime);
 }
 .ring-reason {
   margin: 0;
@@ -4984,7 +5010,7 @@ button.chat-sub-agenda:hover {
 .pillbtn {
   flex: 1 1 0;
   height: 44px;
-  border-radius: 22px;
+  border-radius: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5003,7 +5029,8 @@ button.chat-sub-agenda:hover {
   background: #e5484d;
 }
 .pillbtn.green {
-  background: #30a46c;
+  background: var(--lime);
+  color: var(--coal);
 }
 .ring-reply {
   align-self: center;
@@ -5032,7 +5059,7 @@ button.chat-sub-agenda:hover {
   max-width: min(440px, calc(100vw - 32px));
   padding: 10px 16px;
   border-radius: 14px;
-  background: #1c1c21;
+  background: #1b1b20;
   color: #fff;
   font-size: 13px;
   line-height: 18px;
@@ -5060,7 +5087,7 @@ button.chat-sub-agenda:hover {
 }
 .banner-error {
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .banner-text {
   flex: 1 1 auto;
@@ -5266,7 +5293,7 @@ button.chat-sub-agenda:hover {
   opacity: 0.6;
 }
 .att-draft.is-failed .att-draft-size {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .att-remove {
   position: absolute;
@@ -5311,12 +5338,12 @@ button.chat-sub-agenda:hover {
   width: 30px;
   height: 30px;
   margin: -15px 0 0 -15px;
-  border-radius: 15px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--urgent);
-  color: #fff;
+  color: var(--on-urgent);
 }
 .att-draft.is-file .att-retry {
   left: auto;
@@ -5400,12 +5427,12 @@ button.chat-sub-agenda:hover {
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 18px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .att-file-text {
   display: flex;
@@ -5449,14 +5476,14 @@ button.chat-sub-agenda:hover {
   text-decoration: none;
 }
 .att-transcript.is-done {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .att-transcript.is-done:hover {
   text-decoration: underline;
 }
 .att-transcript.is-failed {
-  color: var(--red);
+  color: var(--urgent-text);
 }
 .att-spinner {
   width: 11px;
@@ -5479,9 +5506,9 @@ button.chat-sub-agenda:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px dashed var(--accent);
+  border: 2px dashed var(--accent-text);
   border-radius: 18px;
-  background: color-mix(in srgb, var(--accent) 10%, color-mix(in srgb, var(--canvas) 88%, transparent));
+  background: color-mix(in srgb, var(--accent-text) 10%, color-mix(in srgb, var(--canvas) 88%, transparent));
   color: var(--accent-text);
   font-size: 15px;
   font-weight: 600;
@@ -5563,7 +5590,7 @@ button.chat-sub-agenda:hover {
   transition: background-color var(--d-fade) var(--ease-standard);
 }
 .file-link.is-code:hover code {
-  background: color-mix(in srgb, var(--accent) 16%, var(--code));
+  background: color-mix(in srgb, var(--accent-text) 16%, var(--code));
 }
 
 .fv {
@@ -5628,12 +5655,12 @@ button.chat-sub-agenda:hover {
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .fv-title {
   flex: 1 1 auto;
@@ -5685,7 +5712,7 @@ button.chat-sub-agenda:hover {
   font-size: 12.5px;
   line-height: 17px;
   background: var(--wait-soft);
-  color: var(--wait);
+  color: var(--wait-text);
   border-bottom: 1px solid var(--border);
 }
 .fv-body {
@@ -5876,16 +5903,16 @@ button.chat-sub-agenda:hover {
   width: 64px;
   height: 64px;
   margin-bottom: 8px;
-  border-radius: 20px;
+  border-radius: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .fv-card-icon.is-warn {
   background: var(--wait-soft);
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .fv-card-title {
   margin: 0;
@@ -5930,7 +5957,7 @@ button.chat-sub-agenda:hover {
   align-items: center;
   gap: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   text-decoration: none;
   transition: filter var(--d-press) linear, transform var(--d-press) var(--ease-standard);
@@ -5973,7 +6000,7 @@ button.chat-sub-agenda:hover {
   }
   .fv-back {
     margin-right: 0;
-    color: var(--accent);
+    color: var(--tint);
   }
   .fv-kind {
     display: none;
@@ -5997,7 +6024,7 @@ button.chat-sub-agenda:hover {
   .fv-act svg {
     width: 20px;
     height: 20px;
-    color: var(--accent);
+    color: var(--tint);
   }
   .fv-act-label {
     display: none;
@@ -6047,11 +6074,11 @@ button.chat-sub-agenda:hover {
   content: "";
   flex: 1 1 0;
   height: 1px;
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-text) 35%, transparent);
 }
 .unread-sep span {
   padding: 4px 10px;
-  border-radius: 10px;
+  border-radius: 7px;
   background: var(--accent-soft);
 }
 
@@ -6111,7 +6138,7 @@ button.chat-sub-agenda:hover {
     padding: 0 8px 0 16px;
   }
   .phone-top .icon-btn {
-    color: var(--accent);
+    color: var(--tint);
   }
   .phone-top .settings {
     margin-left: auto;
@@ -6144,7 +6171,7 @@ button.chat-sub-agenda:hover {
     padding: 11px 14px;
     border-radius: 14px;
     background: var(--wait-soft);
-    color: var(--wait);
+    color: var(--wait-text);
     text-align: left;
     font-size: 15px;
     line-height: 20px;
@@ -6210,7 +6237,7 @@ button.chat-sub-agenda:hover {
   .sidebar-phone .badge {
     min-width: 22px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: 7px;
     padding: 0 7px;
   }
 
@@ -6234,7 +6261,7 @@ button.chat-sub-agenda:hover {
     gap: 0;
     min-width: 88px;
     height: 44px;
-    color: var(--accent);
+    color: var(--tint);
     font-size: 17px;
     line-height: 22px;
   }
@@ -6440,7 +6467,7 @@ button.chat-sub-agenda:hover {
   }
   .composer-phone .mic-btn.soft {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .composer-phone .lay-rec {
     padding: 0 3px;
@@ -6501,9 +6528,11 @@ button.chat-sub-agenda:hover {
   }
   .info-name {
     margin: 8px 0 0;
-    font-size: 22px;
+    font-family: var(--title);
+    font-size: 19px;
     line-height: 28px;
     font-weight: 600;
+    letter-spacing: -0.03em;
   }
   .info-status {
     margin: 0;
@@ -6524,7 +6553,7 @@ button.chat-sub-agenda:hover {
     height: 62px;
     border-radius: 14px;
     background: var(--surface);
-    color: var(--accent);
+    color: var(--tint);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -6597,7 +6626,7 @@ button.chat-sub-agenda:hover {
     padding-bottom: env(safe-area-inset-bottom);
   }
   .call-stage.is-phone .stage-bg {
-    background: radial-gradient(130% 60% at 50% 0%, rgba(91, 91, 214, 0.55) 0%, rgba(11, 11, 14, 0) 100%), radial-gradient(80% 40% at 50% 100%, rgba(123, 123, 239, 0.18) 0%, rgba(11, 11, 14, 0) 100%), #0b0b0e;
+    background: #0d0e12;
   }
   .call-stage.is-phone .st-top {
     height: 52px;
@@ -6616,8 +6645,8 @@ button.chat-sub-agenda:hover {
   }
   .call-stage.is-phone .call-name {
     margin: 0;
-    font-size: 34px;
-    line-height: 41px;
+    font-size: 27px;
+    line-height: 36px;
   }
   .call-stage.is-phone .st-time {
     margin: 2px 0 0;
@@ -6631,13 +6660,6 @@ button.chat-sub-agenda:hover {
   .rings-phone {
     width: 216px;
     height: 216px;
-  }
-  .rings-phone .r2 {
-    inset: 28px;
-  }
-  .rings-phone .arc {
-    left: 38px;
-    top: 38px;
   }
   .call-stage.is-phone .pill-slot {
     margin-top: 14px;
@@ -6689,7 +6711,7 @@ button.chat-sub-agenda:hover {
     padding: calc(56px + env(safe-area-inset-top)) 0 calc(40px + env(safe-area-inset-bottom));
     align-items: center;
     gap: 0;
-    background: #0b0b0e;
+    background: #0d0e12;
     box-shadow: none;
     transform: none;
     transition: opacity 260ms var(--ease-enter);
@@ -6702,9 +6724,12 @@ button.chat-sub-agenda:hover {
     opacity: 0;
   }
   .ring-card.is-phone .stage-bg {
-    background: radial-gradient(130% 60% at 50% 0%, rgba(91, 91, 214, 0.55) 0%, rgba(11, 11, 14, 0) 100%), radial-gradient(80% 40% at 50% 100%, rgba(123, 123, 239, 0.18) 0%, rgba(11, 11, 14, 0) 100%), #0b0b0e;
+    background: #0d0e12;
   }
   .ring-caption {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     margin: 0;
     font-size: 15px;
     line-height: 20px;
@@ -6712,9 +6737,10 @@ button.chat-sub-agenda:hover {
   }
   .ring-card.is-phone .ring-name {
     margin-top: 6px;
-    font-size: 38px;
-    line-height: 44px;
-    letter-spacing: -0.02em;
+    font-family: var(--title);
+    font-size: 29px;
+    line-height: 38px;
+    letter-spacing: -0.03em;
   }
   .ring-card.is-phone .ring-reason {
     margin-top: 8px;
@@ -6730,14 +6756,6 @@ button.chat-sub-agenda:hover {
   .rings-ring {
     width: 220px;
     height: 220px;
-  }
-  .rings-ring .r1 {
-    background: rgba(255, 255, 255, 0.06);
-    animation: ping 1.4s var(--ease-enter) infinite;
-  }
-  .rings-ring .r2 {
-    inset: 30px;
-    background: rgba(255, 255, 255, 0.1);
   }
   .ring-fill {
     flex: 1 1 auto;
@@ -7073,7 +7091,7 @@ button.chat-sub-agenda:hover {
   gap: 8px;
 }
 .inbox-call-btn > svg {
-  color: var(--work);
+  color: var(--work-text);
 }
 .inbox-call-btn:disabled > svg {
   color: inherit;
@@ -7094,7 +7112,7 @@ button.chat-sub-agenda:hover {
 }
 .inbox-done:hover:not(:disabled) .inbox-done-check {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--tint);
 }
 .inbox-agenda-text {
   margin: 0;
@@ -7112,7 +7130,7 @@ button.chat-sub-agenda:hover {
 .inbox-agenda.is-pending .inbox-done-check {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .inbox-agenda.is-pending .inbox-done-check svg {
   animation: agenda-pop 260ms var(--ease-pop) both;
@@ -7168,7 +7186,7 @@ button.chat-sub-agenda:hover {
 }
 .todo-check:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--tint);
 }
 .todo-check:active {
   transform: scale(0.92);
@@ -7176,7 +7194,7 @@ button.chat-sub-agenda:hover {
 .todo-item.is-done .todo-check {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .todo-title {
   flex: 1 1 auto;
@@ -7229,7 +7247,7 @@ button.chat-sub-agenda:hover {
   transition: color var(--d-fade);
 }
 .todo-add:focus-within .todo-plus {
-  color: var(--accent);
+  color: var(--tint);
 }
 .todo-remove {
   flex: none;
@@ -7467,11 +7485,11 @@ button.chat-sub-agenda:hover {
   transform: scale(0.96);
 }
 .memory-btn.is-danger {
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .memory-btn.is-danger:hover {
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .memory-confirm {
   animation: fade-in var(--d-fade) var(--ease-standard) both;
@@ -7513,7 +7531,7 @@ button.chat-sub-agenda:hover {
   margin: 6px 0 0;
   font-size: 12px;
   line-height: 16px;
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .memory-empty {
   margin: 0;
@@ -7764,7 +7782,7 @@ button.chat-sub-agenda:hover {
   align-items: center;
   justify-content: center;
   background: var(--work-soft);
-  color: var(--work);
+  color: var(--work-text);
 }
 .inbox-pr-text {
   display: flex;
@@ -7801,7 +7819,7 @@ a.inbox-pr-title:hover {
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 11px;
+  border-radius: 7px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
@@ -7809,11 +7827,11 @@ a.inbox-pr-title:hover {
 }
 .inbox-chip.tone-green {
   background: var(--work-soft);
-  color: var(--work);
+  color: var(--work-text);
 }
 .inbox-chip.tone-red {
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
 }
 .inbox-chip.tone-grey {
   background: var(--muted);
@@ -7821,7 +7839,7 @@ a.inbox-pr-title:hover {
 }
 .inbox-chip.tone-amber {
   background: var(--wait-soft);
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .inbox-github {
   color: var(--text);
@@ -7857,7 +7875,7 @@ a.inbox-pr-title:hover {
   .inbox-chip {
     height: 26px;
     padding: 0 10px;
-    border-radius: 13px;
+    border-radius: 9px;
     font-size: 13px;
   }
 }
@@ -7922,7 +7940,7 @@ a.inbox-pr-title:hover {
 }
 .na-folder.is-warn {
   font-family: var(--font);
-  color: var(--wait);
+  color: var(--wait-text);
 }
 .na-look {
   display: flex;
@@ -7971,7 +7989,7 @@ a.inbox-pr-title:hover {
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--urgent-soft);
-  color: var(--urgent);
+  color: var(--urgent-text);
   font-size: 13px;
   line-height: 18px;
   overflow-wrap: anywhere;
@@ -8071,7 +8089,7 @@ a.inbox-pr-title:hover {
   gap: 6px;
   height: 30px;
   padding: 0 12px 0 10px;
-  border-radius: 15px;
+  border-radius: 10px;
   background: var(--muted);
   color: var(--text);
   font-size: 13px;
@@ -8250,7 +8268,7 @@ a.inbox-pr-title:hover {
   height: 40px;
   margin: 4px 0 16px;
   border-radius: 12px;
-  color: var(--urgent);
+  color: var(--urgent-text);
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
@@ -8264,7 +8282,7 @@ a.inbox-pr-title:hover {
 }
 .form-btn.danger {
   background: var(--urgent);
-  color: #fff;
+  color: var(--on-urgent);
 }
 .form-btn.danger:hover:not(:disabled) {
   filter: brightness(1.06);

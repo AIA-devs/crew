@@ -260,7 +260,7 @@ struct FlockLooks {
     var focus: Set<String>?
 
     func tint(_ agentId: String) -> Color {
-        tints[agentId] ?? Palette.accent
+        tints[agentId] ?? Palette.quiet
     }
 
     func faded(_ id: String) -> Bool {
@@ -495,8 +495,16 @@ struct FlockPainter {
         kind == FlockLink.peer ? Palette.accent : Palette.actWeb
     }
 
+    func arrowInk(_ kind: String) -> Color {
+        kind == FlockLink.peer ? Palette.onAccent : Color.white
+    }
+
     func tone(_ node: FlockNode) -> Color {
         FlockTints.tone(FlockTone.of(node))
+    }
+
+    func toneText(_ node: FlockNode) -> Color {
+        FlockTints.toneText(FlockTone.of(node))
     }
 
     func paint(_ context: inout GraphicsContext) {
@@ -656,7 +664,7 @@ struct FlockPainter {
                 layer.stroke(Path(ellipseIn: rect.insetBy(dx: 0.7, dy: 0.7)), with: .color(Palette.text3), style: StrokeStyle(lineWidth: max(1, 1.4 * zoom), dash: [max(2, 3 * zoom), max(2, 3 * zoom)]))
             }
             var image: GraphicsContext.ResolvedImage = symbol(node.kind, symbols: &symbols, layer)
-            image.shading = .color(node.kind == .outside ? Palette.text2 : Color.white)
+            image.shading = .color(FlockTints.ink(node.kind))
             let box: CGFloat = rect.width * 0.46
             let natural: CGSize = image.size
             let scale: CGFloat = natural.width > 0 && natural.height > 0 ? min(box / natural.width, box / natural.height) : 1
@@ -710,7 +718,7 @@ struct FlockPainter {
             lines.append((Text(FlockText.wrap(name, width: 18, lines: 1).first ?? name).font(.system(size: nameSize, weight: .bold)).foregroundColor(Palette.text), nameSize * 1.22))
             if camera.zoom >= 0.4 || hovered {
                 let stateSize: CGFloat = max(9, 12 * scale)
-                let line: FlockLine = looks.lines[node.agentId] ?? FlockLine(text: FlockText.state(node, now: now), color: tone(node))
+                let line: FlockLine = looks.lines[node.agentId] ?? FlockLine(text: FlockText.state(node, now: now), color: toneText(node))
                 lines.append((Text(FlockText.wrap(line.text, width: 24, lines: 1).first ?? "").font(.system(size: stateSize, weight: .medium)).foregroundColor(line.color), stateSize * 1.3))
             }
         } else {
@@ -723,7 +731,7 @@ struct FlockPainter {
             }
             if camera.showsStates || hovered {
                 let stateSize: CGFloat = max(hovered ? 9.5 : 0, 11 * scale)
-                let color: Color = FlockTone.of(node) == .quiet ? Palette.text2 : tone(node)
+                let color: Color = toneText(node)
                 lines.append((Text(FlockText.state(node, now: now)).font(.system(size: stateSize, weight: .medium)).foregroundColor(color), stateSize * 1.32))
             }
             if camera.showsDetails, let activity = node.activity {
@@ -755,7 +763,7 @@ struct FlockPainter {
         guard !looks.faded(from: arrow.from, to: arrow.to) else { return }
         let color: Color = arrowColor(arrow.kind)
         let side: CGFloat = max(15, 18 * zoom)
-        let text = context.resolve(Text("\(arrow.count)").font(.system(size: side * 0.6, weight: .bold, design: .rounded)).foregroundColor(.white))
+        let text = context.resolve(Text("\(arrow.count)").font(.system(size: side * 0.6, weight: .bold, design: .rounded)).foregroundColor(arrowInk(arrow.kind)))
         let width: CGFloat = max(side, text.measure(in: CGSize(width: 200, height: 100)).width + side * 0.6)
         let center: CGPoint = point(arrow.badge)
         let rect = CGRect(x: center.x - width / 2, y: center.y - side / 2, width: width, height: side)
@@ -858,6 +866,16 @@ enum FlockTints {
         }
     }
 
+    static func toneText(_ tone: FlockTone) -> Color {
+        switch tone {
+        case .work: return Palette.workText
+        case .background: return Palette.refreshText
+        case .wait: return Palette.waitText
+        case .quiet: return Palette.text2
+        case .error: return Palette.urgentText
+        }
+    }
+
     static func symbol(_ kind: FlockKind) -> String {
         switch kind {
         case .sub: return "bird.fill"
@@ -878,6 +896,14 @@ enum FlockTints {
         case .task: return Palette.actTools
         case .outside: return Palette.muted
         default: return tint
+        }
+    }
+
+    static func ink(_ kind: FlockKind) -> Color {
+        switch kind {
+        case .outside: return Palette.text2
+        case .helper: return Palette.onAccent
+        default: return Color.white
         }
     }
 }
@@ -902,7 +928,7 @@ struct FlockIcon: View {
             }
             Image(systemName: FlockTints.symbol(node.kind))
                 .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundStyle(node.kind == .outside ? Palette.text2 : Color.white)
+                .foregroundStyle(FlockTints.ink(node.kind))
             if node.status == .running || node.status == .queued {
                 FlockSpinner(color: tone, size: size + 7, period: node.background || node.status == .queued ? 2.4 : 1.1, still: reduceMotion || !animated)
             } else if node.status == .waiting {

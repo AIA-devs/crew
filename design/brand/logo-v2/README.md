@@ -1,31 +1,20 @@
-# Crew logo, second round
+# Crew logo
 
-Six directions for a new logo, each built on its own idea. None is chosen or used in the apps yet.
+The logo is the name itself: four letters cut to fit into one block. It is direction 6 of the six drawn in this round (`overview.png` shows all of them) and is used in the web app, the iPhone app and the Mac app since 2026-12-23. The birds stay the agents' faces; only the logo, the app icon and the colours changed.
 
-| Direction | Idea | Weak side, resemblances |
-|---|---|---|
-| 1 · Voice (`1-voice/`) | One face, repeated like a sound wave: one speaks, the whole crew answers | At 16 px the face is a wavy edge; layered profiles are known from posters |
-| 2 · Crew neck (`2-crewneck/`) | A crew-neck shirt: the whole crew wears the same stripes, the bright one is calling | Does not say "messenger"; may read as a clothing brand |
-| 3 · Knot (`3-knot/`) | Two ropes that hold each other: you and the crew | The knot emoji is the logo of Langfuse, an AI developer tool; a reef knot is also in the Scout emblem |
-| 4 · Mobile (`4-mobile/`) | A hanging mobile: every piece moves on its own, all hang from one point | The thinnest at 16 px; close to Alexander Calder's work by intent |
-| 5 · Flags (`5-flags/`) | The word CREW in ship signal flags: C, R, E, W | A riddle until explained; four squares recall Windows |
-| 6 · Letters (`6-letters/`) | The name itself: four letters cut to fit into one block | No story beyond the name; a two-by-two word recalls Robert Indiana's LOVE |
+## Files (`6-letters/`)
 
-## Look at it
-
-- `overview.png`: all six, with small sizes, the one-colour mark and the wordmark on light and dark.
-- `home-screen.png`, `home-screen-light.png`: among ordinary app icons, with today's icon.
-- `in-use.png`: Mac Dock, browser tabs at 16 px, notifications at 32 px, and beside the birds.
-
-## Files per direction
-
-- `app-icon.svg` (1024 px square; iOS rounds the corners), `app-icon-small.svg` (redrawn for 32 px and less).
-- `mark.svg`, `mark-dark.svg`: the mark in colour for light and dark backgrounds.
-- `mark-mono.svg`, `mark-mono-dark.svg`: the mark in one colour.
-- `logo.svg`, `logo-dark.svg`: the mark with the wordmark. In direction 6 the wordmark is the logo.
+- `logo.svg`, `logo-dark.svg`: the name in one line, coal `#17171C` for light and lime `#C9F24E` for dark backgrounds.
+- `mark.svg`, `mark-dark.svg`: the two-by-two block, where the line is too wide: the web's narrow panel, the launch screen.
+- `app-icon.svg` (1024 px square; iOS rounds the corners) and `app-icon-small.svg`: wider cuts and a smaller margin for 32 px and less.
 
 Every SVG is filled paths only: no strokes, masks, gradients or fonts.
 
+## In the apps
+
+`node --no-warnings scripts/brand-assets.ts` writes everything the apps show from these files: `web/src/brand/art/` (logo, mark, favicon, home screen icon), and in `ios/App/Assets.xcassets` the app icon (iPhone light, dark and tinted; Mac 16 to 512 pt), `Brand/crew-logo` and `Brand/launch-mark`.
+
 ## Rebuild
 
-`src/build.py` writes the SVG files, `src/boards.py <folder>` the pages behind the pictures (`../render.cjs` renders them). They need Python with `fonttools` and `skia-pathops`, and `FONTS` pointing to a folder with `fraunces.ttf`, `outfit.ttf`, `jost.ttf`, `archivo.ttf` and `onest.ttf` from Google Fonts. All five are under the SIL Open Font License, which allows their outlines in a logo. The wordmarks of directions 3 and 6 are drawn from scratch.
+- `src/build.py` draws the letters and writes `6-letters/`. It needs Python with `fonttools` and `skia-pathops`.
+- `src/title_font.py <Unbounded[wght].ttf> <out.ttf> <out.woff2>` cuts the heading font of the apps out of Unbounded from Google Fonts: one weight, 650, Latin and Cyrillic. It also needs `brotli`. The results are `ios/App/Fonts/Unbounded-Title.ttf` and `web/src/fonts/unbounded-title.woff2`; the font is under the SIL Open Font License, and its text lies next to both files.

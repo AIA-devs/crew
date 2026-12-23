@@ -1,5 +1,5 @@
 import { BIRD_CSS, birdSvg, lookKey, type Look } from "./bird.ts";
-import { prepareSvg } from "./svg.ts";
+import { prepareSvg, svgTint } from "./svg.ts";
 
 const svgFiles = import.meta.glob("./art/*.svg", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const imageFiles = import.meta.glob("./art/*.{png,webp,jpg,jpeg,gif,avif}", { query: "?url", import: "default", eager: true }) as Record<string, string>;
@@ -92,6 +92,11 @@ export function lookArt(look: Look, figure: Figure): Svg {
     birds.set(key, art);
   }
   return art;
+}
+
+export function agentTint(agentId: string, look: Look | null): string | null {
+  const art = look ? lookArt(look, "avatar") : agentArt(agentId, "avatar", "idle");
+  return art?.kind === "svg" ? svgTint(art.body) : null;
 }
 
 export function logoArt(kind: "lockup" | "mark", dark: boolean): Art | null {

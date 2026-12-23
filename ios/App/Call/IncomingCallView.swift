@@ -6,6 +6,7 @@ struct IncomingCallView: View {
     let call: CallView
     @Environment(CrewModel.self) private var model
     @State private var replying: Bool = false
+    @ScaledMetric(relativeTo: .subheadline) private var markHeight: CGFloat = 11
 
     private var name: String { model.agentName(call.agentId) }
 
@@ -45,12 +46,14 @@ struct IncomingCallView: View {
 
     private var header: some View {
         VStack(spacing: 6) {
-            Text("Crew call")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Palette.text2)
+            HStack(spacing: 8) {
+                CrewLogoView(height: markHeight)
+                Text("call")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Palette.text2)
+            }
             Text(name)
-                .font(.largeTitle.weight(.semibold))
-                .tracking(-0.5)
+                .textRole(.largeTitle)
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -79,7 +82,7 @@ struct IncomingCallView: View {
                 replying = true
             }
             Spacer(minLength: 12)
-            CallSolidButton(systemImage: "phone.fill", label: "Accept", fill: CallStyle.answer, spoken: "Accept call") {
+            CallSolidButton(systemImage: "phone.fill", label: "Accept", fill: CallStyle.answer, ink: CallStyle.onAnswer, spoken: "Accept call") {
                 CallHaptics.accept()
                 model.calls.accept(call)
             }

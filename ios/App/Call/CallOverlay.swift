@@ -227,7 +227,7 @@ struct CallButton: View {
         } label: {
             Image(systemName: icon(session: session, live: live))
                 .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.tint)
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
         }

@@ -14,7 +14,7 @@ describe("iPhone call figure page", () => {
 
   test("it takes the web's call ring and figure rules and nothing of the rest of the page", () => {
     const css = figureCss(readFileSync(join(root, "web", "src", "styles.css"), "utf8"));
-    for (const rule of [".ph-listening .r1{", ".ph-speaking .r2{", '.call-stage:not([data-amp="live"]) .ph-speaking .r1{', ".ph-thinking .arc{", ".rings-phone{", ".rings-ring .r1{", "@keyframes ping{", "@keyframes breathe{", "@keyframes spin{", ".avatar-art > svg{", "--ease-enter:"]) assert.ok(css.includes(rule), rule);
+    for (const rule of [".ph-listening .r1{", ".ph-speaking .r1{", '.call-stage:not([data-amp="live"]) .ph-speaking .r1{', ".ph-thinking .arc rect{", ".rings-phone{", ".rings-ring{", "@keyframes ping{", "@keyframes breathe{", "@keyframes arc-run{", ".avatar-art > svg{", "--ease-enter:"]) assert.ok(css.includes(rule), rule);
     assert.ok(!/(^|\n)\.call-stage\{/.test(css), "not the stage layout");
     assert.ok(!css.includes(".ring-card"), "not the incoming card");
     assert.ok(!css.includes(".rings-desk"), "not the desktop size");
@@ -38,11 +38,13 @@ describe("iPhone call figure page", () => {
     assert.ok(page.includes(bird));
     assert.ok(page.includes(BIRD_CSS));
     assert.ok(!/\bexport\b|: Look\b|: LookColorEntry\b|readonly /.test(bird));
-    const api = new Function(`${bird}\nreturn BIRD;`)() as { birdSvg: (look: unknown, options: unknown) => string; parseLook: (value: unknown) => unknown; lookKey: (look: unknown) => string; prepareSvg: (key: string, raw: string) => { body: string } };
+    const api = new Function(`${bird}\nreturn BIRD;`)() as { birdSvg: (look: unknown, options: unknown) => string; svgTint: (svg: string) => string | null; parseLook: (value: unknown) => unknown; lookKey: (look: unknown) => string; prepareSvg: (key: string, raw: string) => { body: string } };
     const look = api.parseLook({ shape: "tri", color: "teal", crest: "antenna" });
     assert.deepEqual(look, { shape: "tri", color: "teal", crest: "antenna" });
     assert.equal(api.parseLook({ shape: "hex", color: "teal", crest: "antenna" }), null);
     assert.equal(api.lookKey(look), "tri-teal-antenna");
+    assert.equal(api.svgTint(api.birdSvg(look, { figure: "avatar" })), "20, 184, 166");
+    assert.equal(api.svgTint(api.birdSvg(look, { figure: "full" })), null);
     const body = api.prepareSvg("look", api.birdSvg(look, { figure: "full", state: "speaking" })).body;
     assert.ok(body.startsWith('<svg width="100%" height="100%" aria-hidden="true"'), body.slice(0, 80));
     assert.ok(body.includes('data-crest="antenna"') && body.includes('data-state="speaking"'));

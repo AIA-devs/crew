@@ -32,7 +32,7 @@ struct ConnIndicator: View {
                 .opacity((status == .connecting || status == .updating) && blink ? 0.3 : 1)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(status == .offline ? Palette.urgent : Palette.text2)
+                .foregroundStyle(status == .offline ? Palette.urgentText : Palette.text2)
                 .lineLimit(1)
         }
         .onAppear {
@@ -103,7 +103,7 @@ struct ServerBanner: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")
             }
-            .foregroundStyle(error ? Palette.urgent : Palette.accentText)
+            .foregroundStyle(error ? Palette.urgentText : Palette.accentText)
             .padding(.leading, 16)
             .padding(.trailing, 12)
             .padding(.vertical, 4)

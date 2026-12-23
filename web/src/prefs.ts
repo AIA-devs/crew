@@ -113,7 +113,7 @@ function setTheme(theme: "light" | "dark"): void {
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "dark" ? "#0E0E10" : "#F2F2EF");
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#0F0F12" : "#F3F3EE");
   for (const fn of themeListeners) fn();
 }
 

@@ -176,7 +176,7 @@ struct SharedFileRow: View {
         HStack(spacing: 12) {
             Image(systemName: AudioFiles.isAudio(mime: file.mime, name: file.name) ? "waveform" : (VideoFiles.isVideo(mime: file.mime, name: file.name) ? "film" : "doc"))
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.accentText)
                 .frame(width: AvatarSize.sheet, height: AvatarSize.sheet)
                 .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {

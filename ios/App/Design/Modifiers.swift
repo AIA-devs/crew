@@ -31,6 +31,28 @@ extension View {
     }
 }
 
+struct ConfirmButton: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            if #available(iOS 26, *) {
+                Text(title)
+                    .foregroundStyle(isEnabled ? Palette.onAccent : Palette.text3)
+            } else {
+                Text(title)
+            }
+        }
+    }
+}
+
 struct PressScale: ButtonStyle {
     var scale: CGFloat = 0.96
 

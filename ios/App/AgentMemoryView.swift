@@ -176,7 +176,7 @@ struct AgentMemoryView: View {
                 } label: {
                     Label("Correct", systemImage: "pencil")
                 }
-                .tint(Palette.accent)
+                .tint(Palette.swipe)
             }
             .contextMenu {
                 Button {
@@ -254,7 +254,7 @@ struct MemoryRowView: View {
                 statusText(text)
                 HStack(spacing: 0) {
                     Text(verbatim: MemoryText.notDelivered + " · ")
-                        .foregroundStyle(Palette.urgent)
+                        .foregroundStyle(Palette.urgentText)
                     Button("Retry") {
                         retry(clientId)
                     }
@@ -267,7 +267,7 @@ struct MemoryRowView: View {
         case .refused(let error, _):
             Text(verbatim: error)
                 .font(.crew(.footnote))
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -317,7 +317,7 @@ struct MemoryCorrectionSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    ConfirmButton("Save") {
                         submit()
                     }
                     .fontWeight(.semibold)
@@ -339,7 +339,7 @@ struct MemoryCorrectionSheet: View {
         Group {
             if let problem = check.message {
                 Text(problem)
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             } else {
                 Text("The agent changes it in its notes and acts on the corrected line from now on.")
                     .foregroundStyle(Palette.text2)

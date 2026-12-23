@@ -1,5 +1,6 @@
 import { CHIRP_SAMPLE_RATE, chirpSamples } from "./audio/chirp.ts";
 import { unlockAudio } from "./audio/index.ts";
+import appIcon from "./brand/art/app-icon.png";
 
 let ctx: AudioContext | null = null;
 let primed = false;
@@ -78,7 +79,7 @@ export function chirp(): boolean {
 export function notify(opts: { title: string; body: string; tag: string; onClick?: () => void; requireInteraction?: boolean; silent?: boolean }): void {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(opts.title, { body: opts.body, tag: opts.tag, requireInteraction: opts.requireInteraction, silent: opts.silent });
+    const n = new Notification(opts.title, { body: opts.body, icon: appIcon, tag: opts.tag, requireInteraction: opts.requireInteraction, silent: opts.silent });
     shown.set(opts.tag, n);
     n.onclick = () => {
       window.focus();

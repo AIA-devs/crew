@@ -29,7 +29,7 @@ struct ComposerField: UIViewRepresentable {
         view.scrollsToTop = false
         view.accessibilityLabel = "Message"
         view.textColor = PaletteUI.text
-        view.tintColor = UIColor(Palette.accent)
+        view.tintColor = PaletteUI.accentText
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         view.autofocus = autofocus

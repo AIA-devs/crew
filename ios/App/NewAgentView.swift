@@ -80,6 +80,7 @@ struct NewAgentSheet: View {
             if info?.voiceChats == true {
                 Section {
                     Toggle("Voice chat", isOn: $draft.voiceChat)
+                        .tint(Palette.switchOn)
                     if draft.voiceChat {
                         TextField("Paste a T3 Code thread link (optional)", text: $draft.threadUrl)
                             .keyboardType(.URL)
@@ -137,11 +138,11 @@ struct NewAgentSheet: View {
                     Label {
                         Text(error)
                             .font(.crew(.subheadline))
-                            .foregroundStyle(Palette.urgent)
+                            .foregroundStyle(Palette.urgentText)
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {
                         Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(Palette.urgent)
+                            .foregroundStyle(Palette.urgentText)
                     }
                     .id(NewAgentSheet.errorRow)
                     .accessibilityElement(children: .combine)
@@ -214,7 +215,7 @@ struct NewAgentSheet: View {
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                Button("Create") {
+                ConfirmButton("Create") {
                     create()
                 }
                 .fontWeight(.semibold)
@@ -292,7 +293,7 @@ struct ArchivedAgentRow: View {
             Button(busy ? "Restoring…" : NewAgentText.restore, action: restore)
                 .buttonStyle(.borderless)
                 .font(.crew(.body).weight(.semibold))
-                .foregroundStyle(busy ? Palette.text3 : Palette.accent)
+                .foregroundStyle(busy ? Palette.text3 : Palette.accentText)
                 .disabled(busy)
                 .accessibilityLabel("Restore \(agent.name)")
         }
@@ -350,7 +351,7 @@ struct LookPickerSheet: View {
                     if let error {
                         Text(error)
                             .font(.crew(.footnote))
-                            .foregroundStyle(Palette.urgent)
+                            .foregroundStyle(Palette.urgentText)
                     }
                 }
             }
@@ -380,7 +381,7 @@ struct LookPickerSheet: View {
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                Button("Save") {
+                ConfirmButton("Save") {
                     save()
                 }
                 .fontWeight(.semibold)
@@ -453,8 +454,8 @@ struct LookStage: View {
                     .foregroundStyle(Palette.text)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(Palette.muted, in: Capsule())
-                    .contentShape(Capsule())
+                    .background(Palette.muted, in: RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: Radius.smallButton, style: .continuous))
             }
             .buttonStyle(PressScale())
             .disabled(look == nil || disabled)
@@ -491,7 +492,7 @@ struct FolderLineView: View {
         switch line.tone {
         case .example: return Palette.text3
         case .normal: return Palette.text2
-        case .warning: return Palette.urgent
+        case .warning: return Palette.urgentText
         }
     }
 }
@@ -505,7 +506,7 @@ struct CounterLine: View {
             Text(text)
                 .font(.crew(.footnote))
                 .monospacedDigit()
-                .foregroundStyle(full ? Palette.urgent : Palette.text2)
+                .foregroundStyle(full ? Palette.urgentText : Palette.text2)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
@@ -702,7 +703,7 @@ struct AgentLookRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("Change")
                 .font(.crew(.body))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.accentText)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())

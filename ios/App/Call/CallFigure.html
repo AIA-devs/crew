@@ -41,71 +41,59 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden
   width: 248px;
   height: 248px;
   flex: none;
-  --rc: 255, 255, 255;}
-.rings.ph-listening{--rc: 61, 214, 140;}
-.rings.ph-thinking{--rc: 245, 196, 81;}
-.rings.ph-speaking{--rc: 169, 169, 255;}
+  --rc: 255, 255, 255;
+  --ft: 255, 255, 255;}
+.rings.ph-listening{--rc: 56, 207, 164;}
+.rings.ph-thinking{--rc: 245, 165, 36;}
+.rings.ph-speaking{--rc: 201, 242, 78;}
 .rings.ph-nomic{--rc: 255, 99, 105;}
 .ring{position: absolute;
-  border-radius: 50%;
+  border-radius: 31%;
   transition: background-color 300ms var(--ease-standard), opacity 300ms var(--ease-standard);}
 .r1{inset: 0;
-  background: rgba(var(--rc), 0.07);}
-.r2{inset: 34px;
-  background: rgba(var(--rc), 0.15);}
+  background: rgba(var(--rc), 0.16);}
+.r2{inset: 10px;
+  background: color-mix(in srgb, rgb(var(--ft)) 22%, #0d0e12);}
 .ph-connecting .r1,
-.ph-offline .r1{background: rgba(255, 255, 255, 0.04);
+.ph-offline .r1{background: rgba(var(--ft), 0.22);
   animation: ping 1.4s var(--ease-enter) infinite;}
-.ph-connecting .r2,
-.ph-offline .r2{background: rgba(255, 255, 255, 0.07);}
-.ph-listening .r1{background: rgba(61, 214, 140, 0.08);
-  transform: scale(calc(0.92 + var(--level) * 0.17));}
-.ph-listening .r2{background: rgba(61, 214, 140, 0.16);
-  transform: scale(calc(0.95 + var(--level) * 0.12));}
-.ph-thinking .r1{background: rgba(245, 196, 81, 0.05);}
-.ph-thinking .r2{background: rgba(245, 196, 81, 0.08);}
-.ph-speaking .r1{background: rgba(169, 169, 255, 0.1);
-  transform: scale(calc(0.94 + var(--amp) * 0.14));}
-.ph-speaking .r2{background: rgba(169, 169, 255, 0.18);
-  transform: scale(calc(0.96 + var(--amp) * 0.1));}
+.ph-listening .r1{background: rgb(var(--rc));
+  transform: scale(calc(0.955 + var(--level) * 0.12));}
+.ph-speaking .r1{background: rgb(var(--rc));
+  transform: scale(calc(0.955 + var(--amp) * 0.12));}
 .call-stage:not([data-amp="live"]) .ph-speaking .r1{animation: breathe 0.9s ease-in-out infinite alternate;}
-.call-stage:not([data-amp="live"]) .ph-speaking .r2{animation: breathe 0.9s ease-in-out 0.15s infinite alternate;}
 @keyframes breathe{from {
-    transform: scale(0.93);
+    transform: scale(0.955);
   }
   to {
-    transform: scale(1.06);
+    transform: scale(1.03);
   }}
-.ph-muted .r1,
-.ph-muted .r2{background: rgba(255, 255, 255, 0.06);
-  opacity: 0.35;}
-.ph-nomic .r1{background: rgba(255, 99, 105, 0.05);}
-.ph-nomic .r2{background: rgba(255, 99, 105, 0.08);}
+.ph-muted .r2{opacity: 0.6;}
+.ph-nomic .r1{background: rgba(var(--rc), 0.7);
+  transform: scale(0.97);}
 @keyframes ping{0% {
-    transform: scale(0.72);
+    transform: scale(0.92);
     opacity: 1;
   }
   100% {
-    transform: scale(1.08);
+    transform: scale(1.12);
     opacity: 0;
   }}
 .arc{position: absolute;
-  left: 54px;
-  top: 54px;
-  width: 140px;
-  height: 140px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
   fill: none;
   transition: opacity 200ms linear;}
-.arc circle{stroke: rgba(245, 196, 81, 0.18);
-  stroke-width: 3;}
-.arc path{stroke: #f5c451;
-  stroke-width: 3;
-  stroke-linecap: round;}
-.ph-thinking .arc{opacity: 1;
-  animation: spin 1s linear infinite;}
-@keyframes spin{to {
-    transform: rotate(360deg);
+.arc rect{stroke: rgb(var(--rc));
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 22 78;}
+.ph-thinking .arc{opacity: 1;}
+.ph-thinking .arc rect{animation: arc-run 1.4s linear infinite;}
+@keyframes arc-run{to {
+    stroke-dashoffset: -100;
   }}
 .rings-figure{position: absolute;
   left: 50%;
@@ -114,15 +102,8 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden
   display: flex;}
 .rings-phone{width: 216px;
     height: 216px;}
-.rings-phone .r2{inset: 28px;}
-.rings-phone .arc{left: 38px;
-    top: 38px;}
 .rings-ring{width: 220px;
     height: 220px;}
-.rings-ring .r1{background: rgba(255, 255, 255, 0.06);
-    animation: ping 1.4s var(--ease-enter) infinite;}
-.rings-ring .r2{inset: 30px;
-    background: rgba(255, 255, 255, 0.1);}
 @media (prefers-reduced-motion: reduce){.ring,
   .rings-figure .avatar{transform: none !important;}}
 @property --amp{syntax:'<number>';inherits:true;initial-value:0}
@@ -253,6 +234,14 @@ function runFigureMotion(el, read) {
     return ()=>cancelAnimationFrame(raf);
 }
 const BIRD = (() => {
+function svgTint(svg) {
+    const hex = /class="bg"[^>]*\sfill="#([0-9a-fA-F]{6})"/.exec(svg)?.[1];
+    return hex ? [
+        0,
+        2,
+        4
+    ].map((at)=>parseInt(hex.slice(at, at + 2), 16)).join(", ") : null;
+}
 function prepareSvg(key, raw) {
     const css = [];
     let body = raw.replace(/<\?xml[^>]*\?>/g, "").replace(/<!DOCTYPE[^>]*>/gi, "").trim();
@@ -679,7 +668,7 @@ const BIRD_CSS = [
     ".mx[data-shape=tri] .pupil{transform-origin:74.3px 62.5px}",
     ".mx[data-shape=tri] .jaw{transform-origin:88px 72px}"
 ].join("\n");
-return { birdSvg, parseLook, lookKey, prepareSvg };
+return { birdSvg, parseLook, lookKey, prepareSvg, svgTint };
 })();
 const ORB = { offline: "idle", connecting: "idle", listening: "listening", thinking: "thinking", speaking: "speaking", muted: "idle", nomic: "idle" };
 const SIZES = { phone: { rings: 216, figure: 156 }, ring: { rings: 220, figure: 156 }, picker: { rings: 0, figure: 160 } };
@@ -693,6 +682,12 @@ function artFor(agentId, state) {
   const id = String(agentId || "").toLowerCase();
   for (const key of [id + "-" + state, id, id + "-avatar-" + state, id + "-avatar"]) if (FIGURES[key]) return key;
   return null;
+}
+
+function tintFor(agentId) {
+  if (lookShown) return BIRD.svgTint(BIRD.birdSvg(lookShown, { figure: "avatar" }));
+  const avatar = FIGURES[String(agentId || "").toLowerCase() + "-avatar"];
+  return avatar ? BIRD.svgTint(avatar.body) : null;
 }
 
 function escapeText(text) {
@@ -738,13 +733,18 @@ function set(options) {
     if (variant === "picker") {
       fit.innerHTML = '<div class="picker" style="width:' + sizes.figure + "px;height:" + sizes.figure + 'px">' + figureHtml(key, options.initials, sizes.figure, state) + "</div>";
     } else {
-      fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="67"></circle><path d="M70 3 A67 67 0 0 1 137 70"></path></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
+      fit.innerHTML = '<div class="rings rings-' + variant + " ph-" + phase + '"><span class="ring r1"></span><span class="ring r2"></span><svg class="arc" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.3" y="2.3" width="95.4" height="95.4" rx="29.6" pathLength="100"></rect></svg><span class="rings-figure">' + figureHtml(key, options.initials, sizes.figure, state) + "</span></div>";
     }
     shown = { agentId: options.agentId, variant, key, phase };
     layout();
   }
   const rings = fit.firstElementChild;
-  if (rings && variant !== "picker") rings.className = "rings rings-" + variant + " ph-" + phase;
+  if (rings && variant !== "picker") {
+    rings.className = "rings rings-" + variant + " ph-" + phase;
+    const tint = tintFor(options.agentId);
+    if (tint) rings.style.setProperty("--ft", tint);
+    else rings.style.removeProperty("--ft");
+  }
   const avatar = fit.querySelector(".avatar");
   if (avatar) avatar.dataset.state = state;
   const svg = fit.querySelector(".call-avatar > svg");

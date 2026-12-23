@@ -178,7 +178,7 @@ struct AgentPageList: View {
                     }
                 }
                 .font(.crew(.body))
-                .foregroundStyle(Palette.urgent)
+                .foregroundStyle(Palette.urgentText)
                 .contentShape(Rectangle())
             }
             .disabled(archiving)
@@ -491,7 +491,7 @@ struct AgentVoiceRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text("Change")
                 .font(.crew(.body))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.accentText)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
@@ -580,7 +580,7 @@ struct AgentActionTile: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(on ? Palette.onAccent : Palette.accent)
+        .foregroundStyle(on ? Palette.onAccent : Palette.tint)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: Metrics.tileHeight)
         .background(on ? Palette.accent : Palette.cell, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
@@ -652,7 +652,7 @@ struct AgendaRow: View {
             Button(action: done) {
                 Image(systemName: "checkmark.circle")
                     .font(.title3)
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(Palette.accentText)
                     .frame(minWidth: 32, minHeight: 32)
                     .contentShape(Rectangle())
             }
@@ -675,7 +675,7 @@ struct ScheduleRow: View {
             Image(systemName: ScheduleRow.symbol(item.icon))
                 .font(.crew(.subheadline))
                 .fontWeight(.semibold)
-                .foregroundStyle(failing ? Palette.wait : Palette.text2)
+                .foregroundStyle(failing ? Palette.waitText : Palette.text2)
                 .frame(width: Metrics.subStateIcon, height: Metrics.subStateIcon)
                 .background(failing ? Palette.waitSoft : Palette.muted, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
@@ -707,7 +707,7 @@ struct ScheduleRow: View {
     private var detail: Text {
         let when: Text = Text(verbatim: line.text)
         guard line.failing else { return when }
-        let warning: Text = Text(verbatim: ScheduleText.failing).foregroundStyle(Palette.wait).fontWeight(.medium)
+        let warning: Text = Text(verbatim: ScheduleText.failing).foregroundStyle(Palette.waitText).fontWeight(.medium)
         if line.text.isEmpty { return warning }
         let separator: Text = Text(verbatim: " · ")
         return Text("\(when)\(separator)\(warning)")
@@ -762,9 +762,9 @@ struct AgentSubRow: View {
 
     private var metaColor: Color {
         switch row.tone {
-        case .wait: return Palette.wait
-        case .run: return Palette.work
-        case .fail, .warn: return Palette.urgent
+        case .wait: return Palette.waitText
+        case .run: return Palette.workText
+        case .fail, .warn: return Palette.urgentText
         default: return Palette.text3
         }
     }
@@ -812,7 +812,7 @@ struct AgentProfileCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text("Edit")
                 .font(.crew(.body))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.accentText)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
@@ -930,7 +930,7 @@ struct ProfileEditor: View {
         Group {
             if draft.nameTooLong {
                 Text(draft.problem ?? "")
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             } else {
                 Text("Empty: the agent is called \(agent?.projectName ?? "by its project name").")
                     .foregroundStyle(Palette.text2)
@@ -943,7 +943,7 @@ struct ProfileEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             if draft.characterTooLong {
                 Text(draft.problem ?? "")
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             } else if let count = draft.characterCount {
                 Text(count)
                     .monospacedDigit()
@@ -954,10 +954,10 @@ struct ProfileEditor: View {
             }
             if let failed {
                 Text(failed)
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             } else if !online {
                 Text("No connection to the server.")
-                    .foregroundStyle(Palette.urgent)
+                    .foregroundStyle(Palette.urgentText)
             }
         }
         .font(.crew(.footnote))
@@ -974,7 +974,7 @@ struct ProfileEditor: View {
             if saving {
                 ProgressView()
             } else {
-                Button("Save") {
+                ConfirmButton("Save") {
                     save()
                 }
                 .fontWeight(.semibold)

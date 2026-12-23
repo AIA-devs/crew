@@ -255,7 +255,7 @@ struct ServerFolderRowView: View {
             Image(systemName: ServerFileIcon.symbol(name: entry.name, kind: entry.kind))
                 .font(.system(size: 16, weight: .regular))
                 .symbolVariant(entry.isFolder ? .fill : .none)
-                .foregroundStyle(entry.isFolder ? Palette.accent : Palette.text2)
+                .foregroundStyle(entry.isFolder ? Palette.accentText : Palette.text2)
                 .frame(width: ServerFolderMetrics.icon)
             Text(verbatim: entry.name)
                 .font(.crew(.body))
@@ -339,7 +339,7 @@ struct ServerFileFailureView: View {
                     .foregroundStyle(Palette.accentText)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
-                    .background(Palette.accentSoft, in: Capsule())
+                    .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             }
             .buttonStyle(PressScale())
         }

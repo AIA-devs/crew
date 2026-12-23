@@ -912,7 +912,7 @@ struct ServerVideoBody: View {
                     Spacer(minLength: 0)
                     Image(systemName: "film")
                         .font(.system(size: 38, weight: .medium))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(Palette.accentText)
                         .frame(width: 96, height: 96)
                         .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
                         .accessibilityHidden(true)

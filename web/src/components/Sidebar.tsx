@@ -737,7 +737,7 @@ export function Sidebar({
           <SettingsButton agentId={selectedId} />
         </div>
         <h1 className="phone-title">
-          <CrewLogo kind="lockup" height={34} />
+          <CrewLogo kind="lockup" height={26} />
         </h1>
         <EnvSwitcher kind="phone" />
         {inbox
@@ -766,7 +766,7 @@ export function Sidebar({
       <div className="left-inner">
         <header className="sidebar-head">
           <span className="brand">
-            <CrewLogo kind="lockup" height={28} className="brand-lockup" />
+            <CrewLogo kind="lockup" height={21} className="brand-lockup" />
             <CrewLogo kind="mark" height={30} className="brand-mark" />
           </span>
           {canCreate && !rail && <NewAgentButton kind="head" />}

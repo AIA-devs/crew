@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         AppHealth.shared.start(connection: model.connection)
         push.install()
+        UINavigationBar.appearance().largeTitleTextAttributes = TitleFont.navigation
         #if !targetEnvironment(macCatalyst)
         cards.install()
         callKit.install()
