@@ -24,7 +24,7 @@ How to keep it:
 
 ### Mac
 
-- Fixed: text in a file opened beside the chat could not be selected. In text files and Markdown you now select with the mouse, also across paragraphs, and copy with ⌘C, Edit > Copy or a right click; a double click takes a word, a triple click the paragraph or line. PDFs are as before: selecting in them works only in places.
+- Fixed: text in a file opened beside the chat could not be selected. In text files, Markdown and PDFs you now select with the mouse, also across paragraphs, and copy with ⌘C, Edit > Copy or a right click; a double click takes a word, a triple click the paragraph or line.
 
 ### Server and agents
 
