@@ -14,7 +14,7 @@ How to keep it:
 
 ## Unreleased
 
-## 0.1.0 (66) - 2026-12-23
+## 0.1.0 (67) - 2026-12-23
 
 ### Web and iPhone
 
