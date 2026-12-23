@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (66) - 2026-12-23
+
 ### Web and iPhone
 
 - Crew has a new logo, app icon and colours, light and dark, on the web, the iPhone and the Mac: four letters in one block, coal and lime. The bright lime is only on buttons and marks, the chat stays calm; your own messages are pale green instead of lavender.
