@@ -94,9 +94,6 @@ final class MouseSelectRecognizer: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("select began state \(state.rawValue) selecting \(selecting != nil) scroll bar \(MouseSelectRecognizer.isScrollBar(touches.first?.view))")
-        #endif
         guard state == .possible, let touch = touches.first, let selecting, !event.buttonMask.contains(.secondary), !event.modifierFlags.contains(.control), !MouseSelectRecognizer.isScrollBar(touch.view) else {
             state = .failed
             return
@@ -114,9 +111,6 @@ final class MouseSelectRecognizer: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("select moved state \(state.rawValue) selecting \(selecting != nil)")
-        #endif
         guard let touch = touches.first, let selecting else { return }
         let point: CGPoint = touch.location(in: nil)
         if state == .possible {
@@ -132,9 +126,6 @@ final class MouseSelectRecognizer: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("select ended state \(state.rawValue)")
-        #endif
         edge.stop()
         if state == .possible {
             selecting?.selectionClicked(start)
@@ -145,17 +136,11 @@ final class MouseSelectRecognizer: UIGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("select cancelled state \(state.rawValue)")
-        #endif
         edge.stop()
         state = state == .possible ? .failed : .cancelled
     }
 
     override func reset() {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("select reset")
-        #endif
         super.reset()
         edge.stop()
     }

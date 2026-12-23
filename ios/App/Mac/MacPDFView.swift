@@ -44,10 +44,8 @@ final class MacPDFView: PDFView, MouseSelecting, UIContextMenuInteractionDelegat
 
     private func spot(_ window: CGPoint) -> (page: PDFPage, point: CGPoint)? {
         guard let document, let area = documentView, let spot = pages(document, area.bounds.size).spot(at: area.convert(window, from: nil)), let page = document.page(at: spot.page) else {
-            MouseTrace.note("pdf no page under \(window)")
             return nil
         }
-        MouseTrace.note("pdf page \(spot.page) point \(spot.point) area \(area.bounds.size) word \(page.selectionForWord(at: spot.point)?.string ?? "none")")
         return (page: page, point: spot.point)
     }
 

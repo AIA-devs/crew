@@ -468,9 +468,6 @@ final class DocumentPartView: UIView {
     }
 
     func paint(_ rect: CGRect) {
-        #if targetEnvironment(macCatalyst)
-        if let selected { MouseTrace.note("paint part \(index) \(rect) selected \(selected)") }
-        #endif
         layout.paint(rect, selected: selected, past: past)
     }
 
@@ -535,9 +532,6 @@ final class DocumentAnchor: UIView {
 
     override func resignFirstResponder() -> Bool {
         let left: Bool = super.resignFirstResponder()
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("anchor resigned \(left) \(MouseTrace.stack())")
-        #endif
         if left {
             controller.clear()
         }
@@ -611,9 +605,6 @@ final class DocumentController: NSObject, MouseSelecting {
 
     func clear() {
         guard selection != nil else { return }
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("clear \(MouseTrace.stack())")
-        #endif
         selection = nil
         show()
     }
@@ -630,9 +621,6 @@ final class DocumentController: NSObject, MouseSelecting {
     }
 
     private func show() {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("show \(selection.map { (selection: DocumentSelection) -> String in "\(selection.span)" } ?? "nothing") in \(parts.allObjects.count) parts")
-        #endif
         for part in parts.allObjects {
             part.select(selection?.span)
         }
@@ -679,12 +667,7 @@ final class DocumentController: NSObject, MouseSelecting {
     }
 
     func selectionPressed(_ point: CGPoint, clicks: Int, extend: Bool) {
-        let became: Bool = anchor?.becomeFirstResponder() ?? false
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("pressed \(point) clicks \(clicks) anchor \(anchor != nil) first responder \(became) \(anchor?.isFirstResponder ?? false) scroll \(scroll != nil) parts \(parts.allObjects.count) hit \(String(describing: hit(point)))")
-        #else
-        _ = became
-        #endif
+        anchor?.becomeFirstResponder()
         guard let hit = hit(point) else {
             clear()
             return
@@ -705,9 +688,6 @@ final class DocumentController: NSObject, MouseSelecting {
     }
 
     func selectionDragged(_ point: CGPoint) {
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("dragged \(point) hit \(String(describing: hit(point))) pressed \(String(describing: pressed))")
-        #endif
         guard let hit = hit(point) else { return }
         if selection == nil, let pressed {
             selection = DocumentSelection(at: pressed, unit: .character, read: text)
@@ -745,8 +725,6 @@ final class DocumentController: NSObject, MouseSelecting {
         anchor = next
         scroll = found
         #if targetEnvironment(macCatalyst)
-        MouseTrace.watch(found.window)
-        MouseTrace.note("attached to \(MouseTrace.chain(found))")
         add(MouseSelectRecognizer(selecting: self), to: found)
         add(UIContextMenuInteraction(delegate: self), to: found)
         add(UIPointerInteraction(delegate: self), to: found)
@@ -765,9 +743,6 @@ final class DocumentController: NSObject, MouseSelecting {
 
     func detach(_ old: DocumentAnchor) {
         guard anchor === old else { return }
-        #if targetEnvironment(macCatalyst)
-        MouseTrace.note("detached")
-        #endif
         release()
         clear()
     }

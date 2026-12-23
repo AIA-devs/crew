@@ -670,7 +670,7 @@ struct ServerPDFView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PDFView {
         #if targetEnvironment(macCatalyst)
-        let view: PDFView = UserDefaults.standard.bool(forKey: "crewNativePDF") ? PDFView() : MacPDFView(frame: .zero)
+        let view: PDFView = MacPDFView(frame: .zero)
         #else
         let view: PDFView = PDFView()
         #endif
@@ -679,11 +679,6 @@ struct ServerPDFView: UIViewRepresentable {
         view.displayDirection = .vertical
         view.backgroundColor = UIColor(Palette.canvas)
         view.document = document
-        #if targetEnvironment(macCatalyst)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in
-            MouseTrace.watch(view?.window)
-        }
-        #endif
         return view
     }
 
