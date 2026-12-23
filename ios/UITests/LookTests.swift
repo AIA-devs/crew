@@ -12,13 +12,14 @@ final class LookTests: CrewUITestCase {
     private func screens(_ mode: String) {
         continueAfterFailure = true
         XCUIDevice.shared.appearance = mode == "dark" ? .dark : .light
+        sleep(3)
         app.terminate()
         launchFromTheHomeScreen(mode)
         app.launchArguments += ["-crew.theme", mode]
         app.launch()
         dismissAlerts()
 
-        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30), "no chats list")
+        XCTAssertTrue(app.buttons["flock.open"].waitForExistence(timeout: 30), "no chats list")
         sleep(2)
         attach("look-\(mode)-list")
 
@@ -50,14 +51,14 @@ final class LookTests: CrewUITestCase {
         attach("look-\(mode)-tasks")
         back()
 
-        app.buttons["Settings"].tap()
+        openFromTheToolbar("Settings")
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10), "the settings did not open")
         sleep(1)
         attach("look-\(mode)-settings")
         app.buttons["Done"].tap()
         sleep(1)
 
-        app.buttons["New agent"].firstMatch.tap()
+        openFromTheToolbar("New agent")
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "the new agent sheet did not open")
         sleep(1)
         attach("look-\(mode)-new-agent")
@@ -99,6 +100,15 @@ final class LookTests: CrewUITestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    private func openFromTheToolbar(_ name: String) {
+        let button: XCUIElement = app.buttons[name].firstMatch
+        if !button.exists {
+            app.buttons["More"].firstMatch.tap()
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) in the toolbar or in its menu")
+        }
+        button.tap()
     }
 
     private func back() {
