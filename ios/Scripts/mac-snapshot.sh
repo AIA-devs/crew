@@ -1402,14 +1402,13 @@ pdf_blank() {
 }
 
 pdf_text() {
-  local mode="$1" tag="$2" w="$3" h="$4" kind="$5" name agent="${agents[1]:-}" wx wy ww wh got
-  local both=(57 217) unit=(106 234) files=(136 268)
+  local mode="$1" tag="$2" w="$3" h="$4" name="document-pdf" agent="${agents[1]:-}" wx wy ww wh
+  local both=(52 217) unit=(109 234) files=(136 268)
   local sentence="Both builds passed on the first try after the signing profile was renewed."
   [ -n "$agent" ] || return 0
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
   look "$mode"
-  name="document-pdf-$kind"
-  start "$mode-$tag-$kind" "$w" "$h" -crewPlainPDF "$([ "$kind" = plain ] && echo YES || echo NO)" || return 1
+  start "$mode-$tag" "$w" "$h" || return 1
   open_chat "$agent" chat 3
   if ! file_link "~/crew-snapshot/build-report.pdf" || ! sleep 3 || ! place "Resize the file pane"; then
     verdict "$name-opens-$mode" "FAIL (the PDF did not open)"
@@ -1424,7 +1423,7 @@ pdf_text() {
   pdf_drag "${both[@]}" "${unit[@]}" 0.3 "$tag-$name-dragging-$mode"
   expect_text "$name-drag-down-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
   pdf_blank
-  note "$name-$mode after a click on empty paper: [$(excerpt "$(copied)")]"
+  expect_text "$name-click-clears-$mode" "$(copied)" "="
   pdf_drag "${unit[@]}" "${both[@]}" 0.3 "$tag-$name-dragging-up-$mode"
   expect_text "$name-drag-up-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
 
@@ -1450,10 +1449,8 @@ pdf_text() {
   run_tool clicks "$px" "$py" 3 > /dev/null
   sleep 0.6
   shot "$tag-$name-triple-click-$mode"
-  got="$(copied)"
-  expect_text "$name-triple-click-$mode" "$got" "^$sentence" "!Unit tests"
-  expect_text "$name-triple-click-only-the-line-$mode" "$got" "=$sentence"
-  expect_text "$name-edit-copy-$mode" "$(edit_copy)" "^$sentence" "!Unit tests"
+  expect_text "$name-triple-click-$mode" "$(copied)" "=$sentence"
+  expect_text "$name-edit-copy-$mode" "$(edit_copy)" "=$sentence"
   run_tool pointer rightdown "$px" "$py" > /dev/null
   sleep 0.1
   run_tool pointer rightup "$px" "$py" > /dev/null
@@ -1464,17 +1461,13 @@ pdf_text() {
   sleep 0.2
   run_tool key return > /dev/null
   sleep 0.6
-  expect_text "$name-right-click-copy-$mode" "$(pbpaste)" "^Both"
+  expect_text "$name-right-click-copy-$mode" "$(pbpaste)" "=$sentence"
   run_tool key escape > /dev/null
   sleep 0.4
   run_tool key a command > /dev/null
   sleep 0.6
   shot "$tag-$name-all-$mode"
   expect_text "$name-select-all-$mode" "$(copied)" "Crew build report" "Unit tests: 431 passed" "24. Change 24"
-  pdf_blank
-  pdf_at "${both[@]}"
-  drag_text "$px" "$py" "$((px + 100))" "$((wy + wh + 20))" 3 "$tag-$name-past-the-edge-$mode"
-  note "$name-$mode dragged past the lower edge: [$(copied | tr '\n' '|' | tail -c 200)]"
   quit_app
 }
 
@@ -4223,10 +4216,8 @@ if [[ ",$steps," == *",documents,"* ]]; then
   documents light 64-default "$width" "$height"
 fi
 if [[ ",$steps," == *",pdf,"* ]]; then
-  for kind in mac plain; do
-    pdf_text dark 65-wide 1470 920 "$kind"
-    pdf_text light 66-default "$width" "$height" "$kind"
-  done
+  pdf_text dark 65-wide 1470 920
+  pdf_text light 66-default "$width" "$height"
 fi
 if want select; then
   select_text dark 20-wide 1470 560
