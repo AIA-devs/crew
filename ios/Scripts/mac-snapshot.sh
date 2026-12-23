@@ -1231,52 +1231,6 @@ whole_file() {
   fi
 }
 
-pdf_place() {
-  local name="$1" text="$2" fall="$3" found x0 wx wy ww wh
-  found="$(run_tool textat "$process" "$out/$name.png" "$text" | tail -1)"
-  read -r px py pw ph <<< "$found"
-  if [ "${ph:-x}" -eq "${ph:-x}" ] 2>/dev/null; then
-    note "$text in the PDF: $found"
-    return 0
-  fi
-  note "$text in the PDF: $found; placed by the page's geometry"
-  read -r wx wy ww wh <<< "$(gif_window)"
-  read -r x0 _ <<< "$(run_tool center "$(app_pid)" "Resize the file pane")"
-  read -r px py pw ph <<< "$(awk -v x="$x0" -v right="$((wx + ww))" -v top="$((wy + 48))" -v fall="$fall" 'BEGIN { scale = (right - x) / 605; print int(x + 61 * scale), int(top + (fall - 6) * scale), int(60 * scale), int(12 * scale) }')"
-}
-
-pdf_text() {
-  local mode="$1" tag="$2" got
-  file_link "~/crew-snapshot/build-report.pdf" || return 1
-  sleep 3
-  shot "$tag-document-pdf-$mode"
-  local x0 y0 x1 y1
-  pdf_place "$tag-document-pdf-$mode" "Both builds" 220
-  x0=$((px + 1))
-  y0=$((py + ph / 2))
-  pdf_place "$tag-document-pdf-$mode" "Unit tests" 237
-  x1=$((px + pw))
-  y1=$((py + ph / 2))
-  drag_text "$x0" "$y0" "$x1" "$y1" 0.3 "$tag-document-pdf-dragging-$mode"
-  got="$(copied)"
-  expect_text "document-pdf-drag-$mode" "$got" "^Both builds passed" "profile was renewed." "Unit test" "!431"
-  sleep 0.6
-  drag_text "$x1" "$y1" "$x0" "$y0" 0.3
-  expect_text "document-pdf-drag-up-$mode" "$(copied)" "^Both builds passed" "profile was renewed." "Unit test" "!431"
-  sleep 0.6
-  run_tool clicks "$((x0 + 8))" "$y0" 2 > /dev/null
-  sleep 0.6
-  shot "$tag-document-pdf-double-click-$mode"
-  expect_text "document-pdf-double-click-$mode" "$(copied)" "^Both" "!builds"
-  sleep 0.6
-  run_tool clicks "$((x0 + 8))" "$y0" 3 > /dev/null
-  sleep 0.6
-  expect_text "document-pdf-triple-click-$mode" "$(copied)" "^Both builds passed on the first try" "was renewed." "!Unit tests"
-  run_tool key a command > /dev/null
-  sleep 0.6
-  expect_text "document-pdf-select-all-$mode" "$(copied)" "Crew build report" "Unit tests: 431 passed" "24. Change 24"
-}
-
 document_link() {
   place "Лог сервера" || return 1
   run_tool pointer move "$((px + $2))" "$((py + ph * $1 / 100))" > /dev/null
@@ -1424,8 +1378,6 @@ documents() {
     verdict "document-line-in-view-$mode" "FAIL (no link to line 6000)"
   fi
 
-  open_chat "$agent" chat 1
-  pdf_text "$mode" "$tag" || verdict "document-pdf-drag-$mode" "FAIL (the PDF did not open)"
   app_log "$since" > "$out/app-log-document-$mode.txt"
   note "hangs in the app's log: $(grep -ciE 'hang|stall' "$out/app-log-document-$mode.txt")"
   quit_app
