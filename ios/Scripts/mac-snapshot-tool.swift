@@ -127,11 +127,12 @@ func pointer(_ type: CGEventType, _ point: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: type == .rightMouseDown || type == .rightMouseUp ? .right : .left)?.post(tap: .cghidEventTap)
 }
 
-func clicks(_ point: CGPoint, count: Int) {
+func clicks(_ point: CGPoint, count: Int, flags: CGEventFlags = []) {
     for n in 1...count {
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            event?.flags = flags
             event?.post(tap: .cghidEventTap)
             usleep(30_000)
         }
@@ -278,6 +279,24 @@ func find(_ app: AXUIElement, _ needle: String, role: String? = nil) -> AXUIElem
         return true
     }
     return found
+}
+
+func recognized(_ path: String) -> [VNRecognizedText] {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(path)") }
+    var errors: [String] = []
+    for (level, cpu) in [(VNRequestTextRecognitionLevel.accurate, false), (.fast, false), (.accurate, true), (.fast, true)] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = false
+        request.usesCPUOnly = cpu
+        do {
+            try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+        } catch {
+            errors.append("\(level == .accurate ? "accurate" : "fast")\(cpu ? " cpu" : ""): \(error)")
+        }
+    }
+    fail("ocr failed: " + errors.joined(separator: "; "))
 }
 
 func classMethod(_ name: String, _ selectorName: String) -> AnyObject? {
@@ -498,8 +517,8 @@ case "jiggle":
     print("moved the pointer \(moves) times around \(Int(x)),\(Int(y))")
 
 case "clicks":
-    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count>") }
-    clicks(CGPoint(x: x, y: y), count: count)
+    guard arguments.count >= 4, let x = Double(arguments[1]), let y = Double(arguments[2]), let count = Int(arguments[3]), count >= 1 else { fail("usage: clicks <x> <y> <count> [shift]") }
+    clicks(CGPoint(x: x, y: y), count: count, flags: arguments.count > 4 && arguments[4] == "shift" ? .maskShift : [])
     print("clicked \(count) times at \(Int(x)),\(Int(y))")
 
 case "wheel":
@@ -619,26 +638,22 @@ case "axinsert":
 
 case "ocr":
     guard arguments.count >= 2 else { fail("usage: ocr <png>: the lines of text Vision reads in the picture") }
-    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
-    var errors: [String] = []
-    var recognized: [String]? = nil
-    for (level, cpu) in [(VNRequestTextRecognitionLevel.accurate, false), (.fast, false), (.accurate, true), (.fast, true)] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = level
-        request.usesLanguageCorrection = false
-        request.usesCPUOnly = cpu
-        do {
-            try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
-            recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            break
-        } catch {
-            errors.append("\(level == .accurate ? "accurate" : "fast")\(cpu ? " cpu" : ""): \(error)")
-        }
+    for line in recognized(arguments[1]) {
+        print(line.string)
     }
-    guard let lines = recognized else { fail("ocr failed: " + errors.joined(separator: "; ")) }
-    for line in lines {
-        print(line)
+
+case "textat":
+    guard arguments.count >= 4 else { fail("usage: textat <window owner> <png of that window> <text>: the text's frame on the screen, read by Vision") }
+    guard let info = mainWindow(owner: arguments[1]) else { fail("no window") }
+    let bounds = info[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let size = CGSize(width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
+    for line in recognized(arguments[2]) {
+        guard let range = line.string.range(of: arguments[3]), let box = try? line.boundingBox(for: range) else { continue }
+        print("\(Int((bounds["X"] ?? 0) + box.topLeft.x * size.width)) \(Int((bounds["Y"] ?? 0) + (1 - box.topLeft.y) * size.height)) \(Int((box.topRight.x - box.topLeft.x) * size.width)) \(Int((box.topLeft.y - box.bottomLeft.y) * size.height))")
+        exit(0)
     }
+    print("not found: \(arguments[3])")
+    exit(2)
 
 case "caret":
     guard arguments.count >= 2 else { fail("usage: caret <pid>: the focused text area's frame, length, visible range and the bounds of its first and last character") }

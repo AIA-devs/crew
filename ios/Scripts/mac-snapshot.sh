@@ -671,6 +671,7 @@ gif_failed=""
 drafts_failed=""
 behind_failed=""
 video_failed=""
+document_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -716,6 +717,9 @@ verdict() {
       ;;
     video-*)
       [[ "$2" == FAIL* ]] && video_failed+=" $1"
+      ;;
+    document-*)
+      [[ "$2" == FAIL* ]] && document_failed+=" $1"
       ;;
   esac
   return 0
@@ -1164,6 +1168,218 @@ select_text() {
   else
     verdict file-link-opens-pane FAIL
   fi
+  quit_app
+}
+
+copied() {
+  printf '' | pbcopy
+  run_tool key c command > /dev/null
+  sleep 0.6
+  pbpaste
+}
+
+drag_text() {
+  local x0="$1" y0="$2" x1="$3" y1="$4" hold="${5:-0.2}" name="${6:-}" step
+  run_tool pointer move "$x0" "$y0" > /dev/null
+  sleep 0.2
+  run_tool pointer down "$x0" "$y0" > /dev/null
+  for step in 1 2 3 4 5 6 7 8 9 10; do
+    run_tool pointer drag "$((x0 + (x1 - x0) * step / 10))" "$((y0 + (y1 - y0) * step / 10))" > /dev/null
+    sleep 0.03
+  done
+  sleep "$hold"
+  [ -n "$name" ] && shot "$name"
+  run_tool pointer up "$x1" "$y1" > /dev/null
+  sleep 0.4
+}
+
+place() {
+  local rect
+  rect="$(run_tool frame "$(app_pid)" "$1")"
+  read -r px py pw ph _ <<< "$rect"
+  if [ "${px:-x}" -eq "${px:-x}" ] 2>/dev/null && [ "${ph:-x}" -eq "${ph:-x}" ] 2>/dev/null; then return 0; fi
+  note "$1: $rect"
+  return 1
+}
+
+excerpt() { printf '%s' "$1" | head -c 500 | tr '\n\t' '|>'; }
+
+expect_text() {
+  local name="$1" got="$2" want failed=""
+  shift 2
+  for want in "$@"; do
+    case "$want" in
+      '!'*) [[ "$got" == *"${want#!}"* ]] && failed+=" has «${want#!}»" ;;
+      '^'*) [[ "$got" == "${want#^}"* ]] || failed+=" does not start with «${want#^}»" ;;
+      '='*) [ "$got" = "${want#=}" ] || failed+=" is not «${want#=}»" ;;
+      *) [[ "$got" == *"$want"* ]] || failed+=" lacks «${want}»" ;;
+    esac
+  done
+  note "$name copied [$(excerpt "$got")]"
+  if [ -z "$failed" ]; then verdict "$name" pass; else verdict "$name" "FAIL ($failed)"; fi
+}
+
+whole_file() {
+  local name="$1" file="$2"
+  run_tool key a command > /dev/null
+  sleep 0.6
+  copied > "$out/$name.txt"
+  if [ "$(cat "$out/$name.txt")" = "$(cat "$file")" ]; then
+    verdict "$name" pass
+  else
+    verdict "$name" "FAIL ($(wc -lc < "$out/$name.txt" | tr -s ' ') of $(wc -lc < "$file" | tr -s ' '): $(diff "$out/$name.txt" "$file" | head -3 | cut -c1-200 | tr '\n' '|'))"
+  fi
+}
+
+document_link() {
+  place "Лог сервера" || return 1
+  run_tool pointer move "$((px + $2))" "$((py + ph * $1 / 100))" > /dev/null
+  sleep 0.2
+  note "link: $(run_tool clicks "$((px + $2))" "$((py + ph * $1 / 100))" 1)"
+}
+
+edit_copy() {
+  printf '' | pbcopy
+  note "Edit > Copy: $(limit 20 osascript -e "tell application \"System Events\" to tell process \"$process\" to click menu item \"Copy\" of menu 1 of menu bar item \"Edit\" of menu bar 1" 2>&1)" > /dev/null
+  sleep 0.6
+  pbpaste
+}
+
+documents() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent="${agents[1]:-}" folder="$HOME/crew-snapshot" x y width height row at since wx wy ww wh
+  [ -n "$agent" ] || return 0
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if ! file_link "~/crew-snapshot/release-plan.md"; then
+    verdict "document-opens-$mode" "FAIL (no link to release-plan.md)"
+    quit_app
+    return 1
+  fi
+  sleep 2
+  shot "$tag-document-md-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-document-md.txt"
+  if place "План релиза 0.1.0"; then
+    x="$px"; y="$py"; height="$ph"
+    drag_text "$((x + 2))" "$((y + height * 165 / 1000))" "$((x + 150))" "$((y + height * 484 / 1000))" 0.3 "$tag-document-md-dragging-$mode"
+    expect_text "document-md-drag-$mode" "$(copied)" "^Что входит в сборку и как проверяем перед TestFlight." "Что сделано" "Файлы открываются сбоку от чата на Mac" "Markdown" "!План релиза" "!PDF и текст"
+    screencapture -C -x "$out/$tag-document-md-cursor-$mode.png" || true
+    run_tool clicks "$((x + 10))" "$((y + height * 165 / 1000))" 2 > /dev/null
+    sleep 0.6
+    shot "$tag-document-md-double-click-$mode"
+    expect_text "document-md-double-click-$mode" "$(copied)" "=Что"
+    sleep 0.6
+    run_tool clicks "$((x + 10))" "$((y + height * 165 / 1000))" 3 > /dev/null
+    sleep 0.6
+    expect_text "document-md-triple-click-$mode" "$(copied)" "=Что входит в сборку и как проверяем перед TestFlight."
+    expect_text "document-edit-copy-$mode" "$(edit_copy)" "=Что входит в сборку и как проверяем перед TestFlight."
+    run_tool pointer rightdown "$((x + 10))" "$((y + height * 281 / 1000))" > /dev/null
+    sleep 0.1
+    run_tool pointer rightup "$((x + 10))" "$((y + height * 281 / 1000))" > /dev/null
+    sleep 1
+    shot "$tag-document-md-right-click-$mode"
+    printf '' | pbcopy
+    run_tool key down > /dev/null
+    run_tool key return > /dev/null
+    sleep 0.6
+    expect_text "document-right-click-copy-$mode" "$(pbpaste)" "=Что"
+    run_tool key escape > /dev/null
+    sleep 0.4
+    if place "let pane"; then
+      drag_text "$((x + 21))" "$((y + height * 964 / 1000))" "$((px + 40))" "$((py + ph / 4))" 0.3 "$tag-document-md-across-$mode"
+      expect_text "document-md-across-table-and-code-$mode" "$(copied)" "Отправить в TestFlight" "$(printf 'Платформа\tСборка\tСтатус')" "$(printf 'iPhone\t0.1.0 (22)\tготово')" "let p" "!split.show"
+      run_tool clicks "$((px + 30))" "$((py + ph / 4))" 3 > /dev/null
+      sleep 0.6
+      expect_text "document-md-code-triple-click-$mode" "$(copied)" "=let pane = FilePaneWidth.pane(stored: 0, detail: 1580)"
+    else
+      verdict "document-md-across-table-and-code-$mode" "FAIL (no code block)"
+    fi
+    if place "Платформа"; then
+      run_tool clicks "$((px + 15))" "$((py + ph / 2))" 2 > /dev/null
+      sleep 0.6
+      shot "$tag-document-md-cell-$mode"
+      expect_text "document-md-table-cell-$mode" "$(copied)" "=iPhone"
+    else
+      verdict "document-md-table-cell-$mode" "FAIL (no table)"
+    fi
+    run_tool key a command > /dev/null
+    sleep 0.6
+    shot "$tag-document-md-all-$mode"
+    expect_text "document-md-select-all-$mode" "$(copied)" "^План релиза" "Прогнать swift test" "split.show(file, beside: chat, width: pane)" "Полный лог: server-full.log"
+  else
+    verdict "document-md-drag-$mode" "FAIL (no text of release-plan.md)"
+  fi
+
+  if document_link 12 130 && sleep 2 && place "2026-12-04 14:00:00"; then
+    verdict "document-link-opens-$mode" pass
+    shot "$tag-document-text-$mode"
+    x="$px"; y="$py"; height="$ph"
+    row=$((height * 100 / 40))
+    drag_text "$((x + 43))" "$((y + row * 150 / 10000))" "$((x + 43 + 70))" "$((y + row * 350 / 10000))" 0.3 "$tag-document-text-dragging-$mode"
+    expect_text "document-text-drag-$mode" "$(copied)" "^2026-12-04 14:00:01  INFO  t3: turn started for claude-workers" "14:00:02  DEBUG files: GET /api/fs ~/crew-snapshot/release-plan.md 200 1.8 KB" "2026-12-0" "!14:00:04" "!INFO  push"
+    run_tool clicks "$((x + 43))" "$((y + row * 150 / 10000))" 1 > /dev/null
+    sleep 0.8
+    run_tool clicks "$((x + 43 + 70))" "$((y + row * 350 / 10000))" 1 shift > /dev/null
+    sleep 0.6
+    expect_text "document-text-shift-click-$mode" "$(copied)" "^2026-12-04 14:00:01  INFO  t3: turn started for claude-workers" "14:00:02  DEBUG files: GET /api/fs ~/crew-snapshot/release-plan.md 200 1.8 KB" "2026-12-0" "!14:00:04" "!INFO  push"
+    sleep 0.6
+    run_tool clicks "$((x + 196))" "$((y + row * 50 / 10000))" 2 > /dev/null
+    sleep 0.6
+    shot "$tag-document-text-double-click-$mode"
+    expect_text "document-text-double-click-$mode" "$(copied)" "=INFO"
+    sleep 0.6
+    run_tool clicks "$((x + 196))" "$((y + row * 50 / 10000))" 3 > /dev/null
+    sleep 0.6
+    expect_text "document-text-triple-click-$mode" "$(copied)" "=2026-12-04 14:00:00  INFO  crew: socket open (web, 1 client)"
+    whole_file "document-text-select-all-$mode" "$folder/server.log"
+    read -r wx wy ww wh <<< "$(gif_window)"
+    drag_text "$((x + 43))" "$((y + row * 150 / 10000))" "$((x + 200))" "$((wy + wh + 20))" 4 "$tag-document-text-autoscroll-$mode"
+    expect_text "document-text-drag-scrolls-$mode" "$(copied)" "^2026-12-04 14:00:01" "2026-12-04 14:01:28"
+  else
+    verdict "document-link-opens-$mode" "FAIL (server.log did not open from the link)"
+  fi
+
+  press "Back to the previous file" && sleep 1
+  if document_link 50 130; then
+    at="$(date +%s)"
+    for _ in $(seq 1 40); do place "line 00001" > /dev/null && break; sleep 0.1; done
+    note "server-full.log ($(wc -c < "$folder/server-full.log" | tr -d ' ') bytes, 12000 lines) shows its first lines within $(($(date +%s) - at)) s of the click"
+    sleep 1
+    shot "$tag-document-long-$mode"
+    if place "line 00001"; then
+      run_tool clicks "$((px + 60))" "$((py + 8))" 1 > /dev/null
+      sleep 0.4
+      whole_file "document-long-select-all-$mode" "$folder/server-full.log"
+      for _ in 1 2 3 4; do run_tool wheel "$((px + 200))" "$((py + 200))" -6000 40 > /dev/null; done
+      note "after the wheel: $(run_tool ping "$(app_pid)")"
+      shot "$tag-document-long-scrolled-$mode"
+    else
+      verdict "document-long-select-all-$mode" "FAIL (server-full.log did not open)"
+    fi
+    press "Back to the previous file" && sleep 1
+  else
+    verdict "document-long-select-all-$mode" "FAIL (no link to server-full.log)"
+  fi
+  if document_link 88 118; then
+    sleep 2
+    shot "$tag-document-line-$mode"
+    read -r wx wy ww wh <<< "$(gif_window)"
+    if place "*line 06000"; then
+      at=$((py + ph * 41 / 80))
+      note "line 6000 at $at in the window $wy to $((wy + wh))"
+      if [ "$at" -gt "$((wy + wh / 4))" ] && [ "$at" -lt "$((wy + wh * 3 / 4))" ]; then verdict "document-line-in-view-$mode" pass; else verdict "document-line-in-view-$mode" "FAIL (line 6000 at $at, the window is $wy to $((wy + wh)))"; fi
+    else
+      verdict "document-line-in-view-$mode" "FAIL (line 6000 is not on screen)"
+    fi
+    press "Back to the previous file" && sleep 1
+  else
+    verdict "document-line-in-view-$mode" "FAIL (no link to line 6000)"
+  fi
+
+  app_log "$since" > "$out/app-log-document-$mode.txt"
+  note "hangs in the app's log: $(grep -ciE 'hang|stall' "$out/app-log-document-$mode.txt")"
   quit_app
 }
 
@@ -3907,6 +4123,10 @@ if want question; then
   other_answer dark 22-wide 1470 920
   other_answer light 23-default "$width" "$height"
 fi
+if [[ ",$steps," == *",documents,"* ]]; then
+  documents dark 63-wide 1470 920
+  documents light 64-default "$width" "$height"
+fi
 if want select; then
   select_text dark 20-wide 1470 560
   select_text light 21-narrow 1000 520
@@ -4055,6 +4275,9 @@ fi
 if [ -n "$video_failed" ]; then
   note "video checks failed:$video_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ] || [ -n "$behind_failed" ]; then
+if [ -n "$document_failed" ]; then
+  note "document checks failed:$document_failed"
+fi
+if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ] || [ -n "$behind_failed" ] || [ -n "$document_failed" ]; then
   exit 1
 fi

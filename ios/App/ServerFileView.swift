@@ -151,21 +151,42 @@ struct ServerFileAskAlert: ViewModifier {
     }
 }
 
+struct MarkdownDocument: Sendable {
+    static let gap: Double = 12
+    static let partLength: Int = 1500
+
+    let id: String = UUID().uuidString
+    let parts: [MarkdownFlowPart]
+
+    init(_ text: String) {
+        parts = MarkdownFlow.parts(MarkdownParser.blocks(text), gap: MarkdownDocument.gap, limit: MarkdownDocument.partLength)
+    }
+}
+
+struct TextDocument: Sendable {
+    let id: String = UUID().uuidString
+    let lines: [ServerTextLine]
+    let columns: Int
+
+    init(_ text: String) {
+        lines = ServerFileText.lines(text)
+        columns = lines.reduce(0) { (widest: Int, line: ServerTextLine) -> Int in
+            max(widest, ServerFileText.columns(line.shown))
+        }
+    }
+}
+
 enum ServerFileContent: Sendable {
     case other
-    case markdown([MarkdownBlock])
-    case text(lines: [String], columns: Int)
+    case markdown(MarkdownDocument)
+    case text(TextDocument)
 
     static func make(_ file: ServerFile) -> ServerFileContent {
         switch file.kind {
         case .markdown:
-            return .markdown(MarkdownParser.blocks(file.text ?? ""))
+            return .markdown(MarkdownDocument(file.text ?? ""))
         case .text:
-            let lines: [String] = ServerFileText.lines(file.text ?? "")
-            let columns: Int = lines.reduce(0) { (widest: Int, line: String) -> Int in
-                max(widest, line.count)
-            }
-            return .text(lines: lines, columns: columns)
+            return .text(TextDocument(file.text ?? ""))
         default:
             return .other
         }
@@ -317,7 +338,7 @@ struct ServerFileBody: View {
     @ViewBuilder
     private func loaded(_ file: ServerFile, _ prepared: ServerFileContent) -> some View {
         switch prepared {
-        case .markdown(let blocks):
+        case .markdown(let document):
             if file.editable && session.mode == .edit {
                 ServerMarkdownEditor(session: session)
             } else {
@@ -325,15 +346,15 @@ struct ServerFileBody: View {
                     if file.truncated {
                         ServerFileNote(text: ServerFileText.truncatedNote(size: file.size))
                     }
-                    ServerMarkdownBody(blocks: blocks, base: file.folder)
+                    ServerMarkdownBody(document: document, base: file.folder)
                 }
             }
-        case .text(let lines, let columns):
+        case .text(let document):
             VStack(spacing: 0) {
                 if file.truncated {
                     ServerFileNote(text: ServerFileText.truncatedNote(size: file.size))
                 }
-                ServerTextBody(lines: lines, columns: columns, line: session.target.line)
+                ServerTextBody(document: document, line: session.target.line)
             }
         case .other:
             switch file.kind {
@@ -685,84 +706,174 @@ struct ServerFileNote: View {
 }
 
 struct ServerMarkdownBody: View {
-    let blocks: [MarkdownBlock]
+    let document: MarkdownDocument
     let base: String
+    @State private var controller: DocumentController = DocumentController()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let source: DocumentSource = ServerMarkdownBody.source(document, base: base, typeSize: typeSize)
+        let fonts: BubbleFonts = BubbleFonts.current()
         ScrollView {
-            if blocks.isEmpty {
+            if document.parts.isEmpty {
                 Text("This file is empty.")
                     .font(.crew(.body))
                     .foregroundStyle(Palette.text3)
                     .frame(maxWidth: .infinity)
                     .padding(.top, Spacing.xxl)
             } else {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(0..<blocks.count, id: \.self) { (index: Int) in
-                        MarkdownBlockView(block: blocks[index])
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(0..<document.parts.count, id: \.self) { (index: Int) in
+                        part(index, source: source, fonts: fonts)
+                            .padding(.top, CGFloat(document.parts[index].spaceBefore))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .font(.crew(.body))
-                .foregroundStyle(Palette.text)
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, 14)
                 .padding(.bottom, Spacing.xxl)
-                .environment(\.serverFileBase, base)
+                .documentSelection(controller, source)
             }
         }
+    }
+
+    @ViewBuilder
+    private func part(_ index: Int, source: DocumentSource, fonts: BubbleFonts) -> some View {
+        switch document.parts[index] {
+        case .text:
+            DocumentPart(controller: controller, source: source, index: index)
+        case .code(_, let outer, _):
+            CodeBox {
+                DocumentPart(controller: controller, source: source, index: index)
+            }
+            .padding(.leading, BubbleText.indentation(outer, fonts: fonts))
+        case .table(_, _, let outer, _):
+            ScrollView(.horizontal, showsIndicators: false) {
+                DocumentPart(controller: controller, source: source, index: index)
+                    .fixedSize()
+                    .padding(.vertical, 2)
+            }
+            .padding(.leading, BubbleText.indentation(outer, fonts: fonts))
+        case .rule(let outer, _):
+            Rectangle()
+                .fill(Palette.separator)
+                .frame(height: 1)
+                .padding(.vertical, 2)
+                .padding(.leading, BubbleText.indentation(outer, fonts: fonts))
+        }
+    }
+
+    private static func source(_ document: MarkdownDocument, base: String, typeSize: DynamicTypeSize) -> DocumentSource {
+        let parts: [MarkdownFlowPart] = document.parts
+        return DocumentSource(id: "\(document.id) \(typeSize)", count: parts.count, text: { (index: Int) -> DocumentText in
+            switch parts[index] {
+            case .text(let lines):
+                let flow: (text: NSAttributedString, paragraphs: [NSRange]) = BubbleText.flow(lines, base: base, fonts: BubbleFonts.current())
+                return DocumentText(text: flow.text.string, paragraphs: flow.paragraphs)
+            case .code(let code, _, _):
+                return DocumentText(text: code)
+            case .table(let head, let rows, _, _):
+                return ServerMarkdownBody.text(ServerMarkdownBody.cells(head: head, rows: rows, base: base))
+            case .rule:
+                return DocumentText(text: "")
+            }
+        }, content: { (index: Int) -> DocumentContent in
+            switch parts[index] {
+            case .text(let lines):
+                return .flow(BubbleText.run(lines, base: base, fonts: BubbleFonts.current()))
+            case .code(let code, _, _):
+                return .code(BubbleText.code(code, fonts: BubbleFonts.current()))
+            case .table(let head, let rows, _, _):
+                return .table(ServerMarkdownBody.cells(head: head, rows: rows, base: base))
+            case .rule:
+                return .empty
+            }
+        })
+    }
+
+    private static func cells(head: [String], rows: [[String]], base: String) -> [[NSAttributedString]] {
+        let font: UIFont = UIFont.preferredFont(forTextStyle: .footnote)
+        return ([head] + rows).enumerated().map { (row: (offset: Int, element: [String])) -> [NSAttributedString] in
+            head.indices.map { (column: Int) -> NSAttributedString in
+                let text: String = column < row.element.count ? row.element[column] : ""
+                return BubbleText.inline(MarkdownParser.inline(text, base: base), base: font, weight: row.offset == 0 ? .semibold : .regular, color: PaletteUI.text)
+            }
+        }
+    }
+
+    private static func text(_ cells: [[NSAttributedString]]) -> DocumentText {
+        var start: Int = 0
+        var ranges: [NSRange] = []
+        for cell in cells.joined() {
+            ranges.append(NSRange(location: start, length: cell.length))
+            start += cell.length + 1
+        }
+        let text: String = cells.map { (row: [NSAttributedString]) -> String in
+            row.map { (cell: NSAttributedString) -> String in cell.string }.joined(separator: "\t")
+        }.joined(separator: "\n")
+        return DocumentText(text: text, paragraphs: ranges)
     }
 }
 
 struct ServerTextBody: View {
-    let lines: [String]
-    let columns: Int
+    let document: TextDocument
     let line: Int?
+    @State private var controller: DocumentController = DocumentController()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let font: UIFont = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
-        let charWidth: CGFloat = ("0" as NSString).size(withAttributes: [.font: font]).width
-        let gutter: CGFloat = ceil(CGFloat(String(lines.count).count) * charWidth) + 2
-        let textWidth: CGFloat = ceil(CGFloat(columns) * charWidth)
+        let look: DocumentLines = DocumentLines(count: document.lines.count, marked: line)
+        let chunks: [Range<Int>] = DocumentChunks.make(count: document.lines.count, around: line)
+        let source: DocumentSource = ServerTextBody.source(document, chunks: chunks, look: look, typeSize: typeSize)
+        let textWidth: CGFloat = look.width(columns: document.columns)
         GeometryReader { (geometry: GeometryProxy) in
-            let rowWidth: CGFloat = max(geometry.size.width, gutter + textWidth + 14 + Spacing.gutter * 2 + 8)
+            let rowWidth: CGFloat = max(geometry.size.width, textWidth)
             ScrollViewReader { (proxy: ScrollViewProxy) in
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<lines.count, id: \.self) { (index: Int) in
-                            row(index, gutter: gutter, width: rowWidth)
-                                .id(index + 1)
+                        ForEach(0..<chunks.count, id: \.self) { (index: Int) in
+                            DocumentPart(controller: controller, source: source, index: index)
+                                .frame(width: rowWidth)
+                                .id(index)
                         }
                     }
                     .padding(.vertical, 10)
+                    .documentSelection(controller, source)
                 }
                 .task {
-                    guard let line, line >= 1, line <= lines.count else { return }
+                    guard let line, let chunk = chunks.firstIndex(where: { (chunk: Range<Int>) -> Bool in chunk.contains(line - 1) }) else { return }
                     try? await Task.sleep(nanoseconds: 150_000_000)
-                    proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.5))
+                    proxy.scrollTo(chunk, anchor: UnitPoint(x: 0, y: 0.5))
+                    for _ in 0..<2 {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        controller.center(part: chunk, y: (CGFloat(line - 1 - chunks[chunk].lowerBound) + 0.5) * look.rowHeight)
+                    }
                 }
             }
         }
     }
 
-    private func row(_ index: Int, gutter: CGFloat, width: CGFloat) -> some View {
-        let number: Int = index + 1
-        let marked: Bool = number == line
-        let text: String = lines[index]
-        return HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(verbatim: String(number))
-                .foregroundStyle(marked ? Palette.accentText : Palette.text3)
-                .frame(width: gutter, alignment: .trailing)
-                .accessibilityHidden(true)
-            Text(verbatim: text.isEmpty ? " " : text)
-                .foregroundStyle(Palette.text)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .font(.crew(.mono))
-        .padding(.horizontal, Spacing.gutter)
-        .padding(.vertical, 1)
-        .frame(minWidth: width, alignment: .leading)
-        .background(marked ? Palette.accentSoft : Color.clear)
+    private static func source(_ document: TextDocument, chunks: [Range<Int>], look: DocumentLines, typeSize: DynamicTypeSize) -> DocumentSource {
+        let lines: [ServerTextLine] = document.lines
+        return DocumentSource(id: "\(document.id) \(typeSize)", count: chunks.count, text: { (index: Int) -> DocumentText in
+            var length: Int = 0
+            var originals: [DocumentText.Original] = []
+            let shown: [String] = lines[chunks[index]].map { (line: ServerTextLine) -> String in
+                let text: String = line.shown
+                length += text.utf16.count
+                if let rest = line.rest {
+                    let mark: Int = ServerTextLine.cutMark.utf16.count
+                    originals.append(DocumentText.Original(range: NSRange(location: length - mark, length: mark), text: rest))
+                }
+                length += 1
+                return text
+            }
+            return DocumentText(text: shown.joined(separator: "\n"), originals: originals)
+        }, content: { (index: Int) -> DocumentContent in
+            let chunk: Range<Int> = chunks[index]
+            let text: String = lines[chunk].map { (line: ServerTextLine) -> String in line.shown }.joined(separator: "\n")
+            return .lines(NSAttributedString(string: text, attributes: look.attributes(PaletteUI.text)), first: chunk.lowerBound, count: chunk.count, look: look)
+        })
     }
 }
 

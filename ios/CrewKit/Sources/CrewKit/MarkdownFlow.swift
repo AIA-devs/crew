@@ -40,27 +40,27 @@ public enum MarkdownFlow {
     public static let itemGap: Double = 2
     public static let listTop: Double = 2
 
-    public static func parts(_ blocks: [MarkdownBlock]) -> [MarkdownFlowPart] {
+    public static func parts(_ blocks: [MarkdownBlock], gap: Double = blockGap, limit: Int? = nil) -> [MarkdownFlowPart] {
         var parts: [MarkdownFlowPart] = []
-        add(blocks, outer: [], first: 0, between: blockGap, into: &parts)
+        add(blocks, outer: [], first: 0, between: gap, limit: limit, into: &parts)
         return parts
     }
 
-    private static func add(_ blocks: [MarkdownBlock], outer: [String], first: Double, between: Double, into parts: inout [MarkdownFlowPart]) {
+    private static func add(_ blocks: [MarkdownBlock], outer: [String], first: Double, between: Double, limit: Int?, into parts: inout [MarkdownFlowPart]) {
         for (index, block) in blocks.enumerated() {
             let space = index == 0 ? first : between
             switch block {
             case .paragraph(let text):
-                line(MarkdownFlowLine(kind: .paragraph, text: text, outer: outer, spaceBefore: space), into: &parts)
+                line(MarkdownFlowLine(kind: .paragraph, text: text, outer: outer, spaceBefore: space), limit: limit, into: &parts)
             case .heading(let level, let text):
-                line(MarkdownFlowLine(kind: .heading(level: level), text: text, outer: outer, spaceBefore: space), into: &parts)
+                line(MarkdownFlowLine(kind: .heading(level: level), text: text, outer: outer, spaceBefore: space), limit: limit, into: &parts)
             case .quote(let text):
-                line(MarkdownFlowLine(kind: .quote, text: text, outer: outer, spaceBefore: space), into: &parts)
+                line(MarkdownFlowLine(kind: .quote, text: text, outer: outer, spaceBefore: space), limit: limit, into: &parts)
             case .list(let list):
                 for (at, item) in list.items.enumerated() {
                     let marker = list.marker(at: at)
-                    line(MarkdownFlowLine(kind: .item(marker: marker), text: item.text, outer: outer, spaceBefore: at == 0 ? space + listTop : itemGap), into: &parts)
-                    add(item.children, outer: outer + [marker], first: itemGap, between: itemGap, into: &parts)
+                    line(MarkdownFlowLine(kind: .item(marker: marker), text: item.text, outer: outer, spaceBefore: at == 0 ? space + listTop : itemGap), limit: limit, into: &parts)
+                    add(item.children, outer: outer + [marker], first: itemGap, between: itemGap, limit: limit, into: &parts)
                 }
             case .code(_, let text):
                 parts.append(.code(text, outer: outer, spaceBefore: space))
@@ -72,8 +72,8 @@ public enum MarkdownFlow {
         }
     }
 
-    private static func line(_ line: MarkdownFlowLine, into parts: inout [MarkdownFlowPart]) {
-        if case .text(var lines) = parts.last {
+    private static func line(_ line: MarkdownFlowLine, limit: Int?, into parts: inout [MarkdownFlowPart]) {
+        if case .text(var lines) = parts.last, limit.map({ (most: Int) in lines.reduce(0) { $0 + $1.text.utf16.count } < most }) ?? true {
             lines.append(line)
             parts[parts.count - 1] = .text(lines)
         } else {

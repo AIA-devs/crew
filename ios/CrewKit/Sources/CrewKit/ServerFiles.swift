@@ -439,6 +439,22 @@ public enum ServerFileSaveResult: Hashable, Sendable {
     }
 }
 
+public struct ServerTextLine: Hashable, Sendable {
+    public static let cutMark = " …"
+
+    public var text: String
+    public var rest: String?
+
+    public init(_ text: String, rest: String? = nil) {
+        self.text = text
+        self.rest = rest
+    }
+
+    public var shown: String {
+        rest == nil ? text : text + ServerTextLine.cutMark
+    }
+}
+
 public enum ServerFileText {
     public static let couldNotOpen = "Crew couldn’t open this file."
     public static let notUnderstood = "The server’s answer wasn’t understood. Your changes are kept; try again."
@@ -449,20 +465,40 @@ public enum ServerFileText {
         "Showing the first 1 MB of \(AttachmentText.size(size))."
     }
 
-    public static func lines(_ text: String, limit: Int = lineLimit) -> [String] {
-        var parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+    public static let tabWidth = 4
+    private static let breaks: Set<Character> = ["\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"]
+
+    public static func lines(_ text: String, limit: Int = lineLimit) -> [ServerTextLine] {
+        var parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
         if parts.count > 1, parts.last?.isEmpty == true {
             parts.removeLast()
         }
         return parts.map { part in
-            var line = String(part)
-            if line.contains("\t") {
-                line = line.replacingOccurrences(of: "\t", with: "    ")
+            let line = part.contains(where: { breaks.contains($0) }) ? String(part.map { breaks.contains($0) ? " " : $0 }) : String(part)
+            guard line.count > limit else { return ServerTextLine(line) }
+            let cut = line.index(line.startIndex, offsetBy: limit)
+            return ServerTextLine(String(line[..<cut]), rest: String(line[cut...]))
+        }
+    }
+
+    public static func columns(_ line: String) -> Int {
+        var columns = 0
+        for character in line {
+            if character == "\t" {
+                columns += tabWidth - columns % tabWidth
+            } else {
+                columns += character.unicodeScalars.first.map { isWide($0.value) } == true ? 2 : 1
             }
-            if line.count > limit {
-                line = String(line.prefix(limit)) + " …"
-            }
-            return line
+        }
+        return columns
+    }
+
+    private static func isWide(_ scalar: UInt32) -> Bool {
+        switch scalar {
+        case 0x1100...0x115F, 0x2E80...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFE30...0xFE6F, 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x2600...0x27BF, 0x1F000...0x1FAFF, 0x20000...0x3FFFD:
+            return true
+        default:
+            return false
         }
     }
 

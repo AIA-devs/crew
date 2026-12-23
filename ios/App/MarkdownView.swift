@@ -79,28 +79,38 @@ struct MarkdownBlockView: View {
     }
 }
 
-struct CodeBlockView: View {
-    let text: String
+struct CodeBox<Code: View>: View {
+    @ViewBuilder let code: Code
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            code
+            padded
             ScrollView(.horizontal, showsIndicators: false) {
-                code
+                padded
             }
         }
         .background(Palette.muted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private var code: some View {
-        Text(text)
-            .font(.crew(.mono))
-            .lineSpacing(4)
-            .foregroundStyle(Palette.text)
+    private var padded: some View {
+        code
             .fixedSize(horizontal: true, vertical: true)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
+    }
+}
+
+struct CodeBlockView: View {
+    let text: String
+
+    var body: some View {
+        CodeBox {
+            Text(text)
+                .font(.crew(.mono))
+                .lineSpacing(BubbleText.codeLineSpacing)
+                .foregroundStyle(Palette.text)
+        }
     }
 }
 

@@ -140,10 +140,7 @@ enum BubbleText {
             case .text(let lines):
                 parts.append(BubbleTextPart(id: index, kind: .text(run(lines, base: base, fonts: fonts)), indent: 0, space: space, key: key))
             case .code(let code, let outer, _):
-                let style: NSMutableParagraphStyle = NSMutableParagraphStyle()
-                style.lineSpacing = codeLineSpacing
-                let attributed: NSAttributedString = NSAttributedString(string: code, attributes: [.font: fonts.code, .foregroundColor: PaletteUI.text, .paragraphStyle: style])
-                parts.append(BubbleTextPart(id: index, kind: .code(attributed), indent: indentation(outer, fonts: fonts), space: space, key: key))
+                parts.append(BubbleTextPart(id: index, kind: .code(BubbleText.code(code, fonts: fonts)), indent: indentation(outer, fonts: fonts), space: space, key: key))
             case .table(let head, let rows, let outer, _):
                 parts.append(BubbleTextPart(id: index, kind: .table(head: head, rows: rows), indent: indentation(outer, fonts: fonts), space: space, key: key))
             case .rule(let outer, _):
@@ -151,6 +148,12 @@ enum BubbleText {
             }
         }
         return BubbleTextDocument(parts: parts, takesMeta: MarkdownView.takesTrailer(blocks))
+    }
+
+    static func code(_ text: String, fonts: BubbleFonts) -> NSAttributedString {
+        let style: NSMutableParagraphStyle = NSMutableParagraphStyle()
+        style.lineSpacing = codeLineSpacing
+        return NSAttributedString(string: text, attributes: [.font: fonts.code, .foregroundColor: PaletteUI.text, .paragraphStyle: style])
     }
 
     static func markerWidth(_ marker: String, fonts: BubbleFonts) -> CGFloat {
@@ -164,7 +167,12 @@ enum BubbleText {
     }
 
     static func run(_ lines: [MarkdownFlowLine], base: String?, fonts: BubbleFonts) -> NSAttributedString {
+        flow(lines, base: base, fonts: fonts).text
+    }
+
+    static func flow(_ lines: [MarkdownFlowLine], base: String?, fonts: BubbleFonts) -> (text: NSAttributedString, paragraphs: [NSRange]) {
         let out: NSMutableAttributedString = NSMutableAttributedString()
+        var paragraphs: [NSRange] = []
         for (index, line) in lines.enumerated() {
             let indent: CGFloat = indentation(line.outer, fonts: fonts)
             let style: NSMutableParagraphStyle = NSMutableParagraphStyle()
@@ -173,6 +181,7 @@ enum BubbleText {
             style.headIndent = indent
             let spans: [InlineSpan] = MarkdownParser.inline(line.text, base: base)
             let piece: NSMutableAttributedString
+            var lead: Int = 0
             switch line.kind {
             case .paragraph:
                 piece = inline(spans, base: fonts.body, weight: .regular, color: PaletteUI.text)
@@ -192,6 +201,7 @@ enum BubbleText {
                 style.tabStops = [NSTextTab(textAlignment: .left, location: start)]
                 style.defaultTabInterval = start
                 piece = NSMutableAttributedString(string: marker + "\t", attributes: [.font: fonts.marker, .foregroundColor: PaletteUI.text])
+                lead = piece.length
                 piece.append(inline(spans, base: fonts.body, weight: .regular, color: PaletteUI.text))
             }
             var lineFont: UIFont = fonts.body
@@ -217,9 +227,10 @@ enum BubbleText {
                 attributes[.strikethroughStyle] = nil
                 out.append(NSAttributedString(string: "\n", attributes: attributes))
             }
+            paragraphs.append(NSRange(location: out.length + lead, length: piece.length - lead))
             out.append(piece)
         }
-        return out
+        return (out, paragraphs)
     }
 
     static func inline(_ spans: [InlineSpan], base: UIFont, weight: UIFont.Weight, color: UIColor) -> NSMutableAttributedString {
@@ -652,20 +663,8 @@ struct SelectableCodeBlock: View {
     let owner: String
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            code
-            ScrollView(.horizontal, showsIndicators: false) {
-                code
-            }
+        CodeBox {
+            SelectableText(text: text, key: key, owner: owner, wraps: false)
         }
-        .background(Palette.muted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var code: some View {
-        SelectableText(text: text, key: key, owner: owner, wraps: false)
-            .fixedSize(horizontal: true, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
     }
 }
