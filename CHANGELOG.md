@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (64) - 2026-12-23
+
 ### iPhone
 
 - Fixed: on a slow connection the iPhone and Mac apps said "Connected" and showed nothing new for hours. After a break they now load only what changed, wait for a slow first load instead of starting again, and say "Updating…" until everything is there.
