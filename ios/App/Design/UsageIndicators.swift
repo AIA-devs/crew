@@ -21,7 +21,29 @@ enum UsageGlyph {
     }
 }
 
+enum UsageFit {
+    case regular
+    case close
+    case small
+    case percents
+
+    var gap: CGFloat { self == .regular ? 4 : 2 }
+
+    var inset: CGFloat {
+        switch self {
+        case .regular: return 4
+        case .close: return 2
+        case .small, .percents: return 1
+        }
+    }
+
+    var spacing: CGFloat { self == .regular ? 3 : 2 }
+
+    var role: TextRole { self == .small ? .meta : .caption }
+}
+
 struct UsageIndicators: View {
+    var width: CGFloat? = nil
     @Environment(CrewModel.self) private var model
     @State private var showing: Bool = false
 
@@ -29,21 +51,18 @@ struct UsageIndicators: View {
         let meters: [UsageMeter] = model.state.usage
         if !meters.isEmpty {
             TimelineView(.everyMinute) { context in
-                HStack(spacing: 4) {
-                    ForEach(meters) { (meter: UsageMeter) in
-                        Button {
-                            showing = true
-                        } label: {
-                            UsageIndicator(meter: meter)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 4)
-                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                if let width {
+                    WidthLimit(width: width) {
+                        ViewThatFits(in: .horizontal) {
+                            row(meters, fit: .regular, now: context.date)
+                            row(meters, fit: .close, now: context.date)
+                            row(meters, fit: .small, now: context.date)
+                            row(meters, fit: .percents, now: context.date)
                         }
-                        .buttonStyle(DimOnPress())
-                        .modifier(UsageHover(help: UsageText.tooltip(meter, now: context.date, calendar: Calendar.current)))
-                        .accessibilityLabel(UsageText.accessibilityLabel(meter, calendar: Calendar.current))
-                        .accessibilityHint(UsageText.hint)
                     }
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                } else {
+                    row(meters, fit: .regular, now: context.date)
                 }
             }
             .popover(isPresented: $showing, arrowEdge: .top) {
@@ -53,24 +72,44 @@ struct UsageIndicators: View {
             }
         }
     }
+
+    private func row(_ meters: [UsageMeter], fit: UsageFit, now: Date) -> some View {
+        HStack(spacing: fit.gap) {
+            ForEach(meters) { (meter: UsageMeter) in
+                Button {
+                    showing = true
+                } label: {
+                    UsageIndicator(meter: meter, fit: fit)
+                        .padding(.horizontal, fit.inset)
+                        .padding(.vertical, 4)
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(DimOnPress())
+                .modifier(UsageHover(help: UsageText.tooltip(meter, now: now, calendar: Calendar.current)))
+                .accessibilityLabel(UsageText.accessibilityLabel(meter, calendar: Calendar.current))
+                .accessibilityHint(UsageText.hint)
+            }
+        }
+    }
 }
 
 struct UsageIndicator: View {
     let meter: UsageMeter
+    let fit: UsageFit
 
     var body: some View {
         let tone: Color = Palette.usage(meter.severity, normal: Palette.text2)
-        HStack(spacing: 3) {
+        HStack(spacing: fit.spacing) {
             Image(systemName: UsageGlyph.symbol(meter.id))
                 .font(.crew(.meta).weight(.semibold))
                 .foregroundStyle(tone)
             Text(UsageText.percent(meter))
-                .font(.crew(.caption).weight(.medium))
+                .font(.crew(fit.role).weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(tone)
-            if let delta = UsageText.delta(meter) {
+            if fit != .percents, let delta = UsageText.delta(meter) {
                 Text(delta)
-                    .font(.crew(.caption))
+                    .font(.crew(fit.role))
                     .monospacedDigit()
                     .foregroundStyle(meter.pace ? Palette.waitText : Palette.text3)
             }

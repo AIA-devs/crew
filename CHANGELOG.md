@@ -23,6 +23,7 @@ How to keep it:
 
 - On the iPhone and the Mac large titles and names have their own typeface; buttons, tags and counters are rounded squares.
 - The iPhone app opens on a lime screen with the logo, coal in the dark theme, and its icon follows the dark and tinted home screens.
+- All four buttons above the chat list, Settings and New agent too, are always in sight; they no longer hide in a "…" menu. The small logo no longer slides in between them when you scroll.
 
 ## 0.1.0 (65) - 2026-12-23
 

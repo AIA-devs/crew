@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class LookTests: CrewUITestCase {
@@ -9,18 +10,46 @@ final class LookTests: CrewUITestCase {
         screens("dark")
     }
 
+    func testTheListHeaderKeepsItsFourButtons() throws {
+        let usage: XCUIElementQuery = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "% left"))
+        XCTAssertTrue(usage.firstMatch.waitForExistence(timeout: 30), "no usage indicators in the header")
+        sleep(2)
+        attach("look-header")
+        var edge: CGFloat = usage.allElementsBoundByIndex.map { $0.frame.maxX }.max() ?? 0
+        for name in ["Flock", "Sleep mode", "Settings", "New agent"] {
+            let button: XCUIElement = app.buttons[name].firstMatch
+            XCTAssertTrue(button.exists && button.isHittable, "\(name) is not in the header")
+            XCTAssertGreaterThanOrEqual(button.frame.minX + 1, edge, "\(name) overlaps what stands before it")
+            edge = button.frame.maxX
+        }
+        XCTAssertLessThanOrEqual(edge, app.frame.maxX, "the header does not fit the screen")
+        XCTAssertFalse(app.buttons["More"].exists, "the header hides buttons in a menu")
+    }
+
+    func testTheLaunchFromTheHomeScreen() throws {
+        app.terminate()
+        XCUIDevice.shared.press(.home)
+        let icon: XCUIElement = springboard.icons["Crew"].firstMatch
+        XCTAssertTrue(icon.waitForExistence(timeout: 10), "no Crew icon on the home screen")
+        if !icon.isHittable { springboard.swipeLeft() }
+        sleep(1)
+        screen("look-home")
+        icon.tap()
+        for step in 1...4 { screen("look-launch-\(step)") }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "the app did not open from its icon")
+        sleep(5)
+    }
+
     private func screens(_ mode: String) {
         continueAfterFailure = true
-        XCUIDevice.shared.appearance = mode == "dark" ? .dark : .light
-        sleep(3)
         app.terminate()
-        launchFromTheHomeScreen(mode)
         app.launchArguments += ["-crew.theme", mode]
         app.launch()
         dismissAlerts()
 
         XCTAssertTrue(app.buttons["flock.open"].waitForExistence(timeout: 30), "no chats list")
         sleep(2)
+        wakeTheScreen(mode)
         attach("look-\(mode)-list")
 
         openChat("RVN")
@@ -51,14 +80,14 @@ final class LookTests: CrewUITestCase {
         attach("look-\(mode)-tasks")
         back()
 
-        openFromTheToolbar("Settings")
+        app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10), "the settings did not open")
         sleep(1)
         attach("look-\(mode)-settings")
         app.buttons["Done"].tap()
         sleep(1)
 
-        openFromTheToolbar("New agent")
+        app.buttons["New agent"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "the new agent sheet did not open")
         sleep(1)
         attach("look-\(mode)-new-agent")
@@ -83,16 +112,25 @@ final class LookTests: CrewUITestCase {
         decline.tap()
     }
 
-    private func launchFromTheHomeScreen(_ mode: String) {
+    private func wakeTheScreen(_ mode: String) {
+        guard isBlack(XCUIScreen.main.screenshot().image) else { return }
+        screen("look-\(mode)-black-screen")
         XCUIDevice.shared.press(.home)
-        let icon: XCUIElement = springboard.icons["Crew"].firstMatch
-        guard icon.waitForExistence(timeout: 5) else { return }
-        if !icon.isHittable { springboard.swipeLeft() }
-        sleep(1)
-        screen("look-\(mode)-home")
-        icon.tap()
-        for step in 1...4 { screen("look-\(mode)-launch-\(step)") }
-        app.terminate()
+        sleep(2)
+        app.activate()
+        sleep(2)
+    }
+
+    private func isBlack(_ image: UIImage) -> Bool {
+        guard let source = image.cgImage else { return false }
+        let side: Int = 16
+        var pixels: [UInt8] = [UInt8](repeating: 0, count: side * side)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn && (pixels.max() ?? 255) < 4
     }
 
     private func screen(_ name: String) {
@@ -100,15 +138,6 @@ final class LookTests: CrewUITestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    private func openFromTheToolbar(_ name: String) {
-        let button: XCUIElement = app.buttons[name].firstMatch
-        if !button.exists {
-            app.buttons["More"].firstMatch.tap()
-            XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) in the toolbar or in its menu")
-        }
-        button.tap()
     }
 
     private func back() {

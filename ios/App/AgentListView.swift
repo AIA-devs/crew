@@ -190,7 +190,7 @@ struct ChatListScreen: View {
     @Binding var showNewAgent: Bool
     @Environment(CrewModel.self) private var model
     @State private var query: String = ""
-    @State private var headerVisible: Bool = true
+    @State private var barWidth: CGFloat = 375
     #if targetEnvironment(macCatalyst)
     @Environment(MacRouter.self) private var router: MacRouter?
     #endif
@@ -217,10 +217,15 @@ struct ChatListScreen: View {
         #else
         styled(list(page, inbox: inbox), page: page, inbox: inbox)
             .modifier(ChatListSearch(query: $query))
-            .navigationTitle("Crew")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 toolbarContent
+            }
+            .onGeometryChange(for: CGFloat.self) { (proxy: GeometryProxy) -> CGFloat in
+                proxy.size.width
+            } action: { (width: CGFloat) in
+                barWidth = width
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
@@ -273,14 +278,6 @@ struct ChatListScreen: View {
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
-        .onAppear {
-            headerVisible = true
-        }
-        .onDisappear {
-            if path.isEmpty {
-                headerVisible = false
-            }
-        }
     }
 
     @ViewBuilder
@@ -428,25 +425,37 @@ struct ChatListScreen: View {
             .listRowBackground(Color.clear)
     }
 
+    private var barLeading: CGFloat {
+        ListBar.leading(barWidth, buttons: model.state.newAgent == nil ? 3 : 4)
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if model.serverURL != nil && !model.state.isLive {
             ToolbarItem(placement: .topBarLeading) {
-                ConnIndicator(status: model.state.link, hint: true)
+                WidthLimit(width: barLeading) {
+                    ViewThatFits(in: .horizontal) {
+                        ConnIndicator(status: model.state.link, hint: true)
+                            .padding(.horizontal, 6)
+                        ConnIndicator(status: model.state.link)
+                            .padding(.horizontal, 6)
+                    }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
         }
         if model.state.isLive && !model.state.usage.isEmpty {
             ToolbarItem(placement: .topBarLeading) {
-                UsageIndicators()
+                UsageIndicators(width: barLeading)
             }
         }
-        ToolbarItem(placement: .principal) {
-            CrewLogoView(height: 15)
-                .opacity(headerVisible || !query.isEmpty ? 0 : 1)
-                .animation(.easeOut(duration: 0.2), value: headerVisible)
-                .accessibilityHidden(headerVisible)
+        ToolbarItem(placement: .topBarTrailing) {
+            barButtons
         }
-        ToolbarItemGroup(placement: .topBarTrailing) {
+    }
+
+    private var barButtons: some View {
+        HStack(spacing: 0) {
             Button {
                 path.append(.flock)
             } label: {
@@ -473,6 +482,7 @@ struct ChatListScreen: View {
                 .accessibilityLabel("New agent")
             }
         }
+        .buttonStyle(ListBarButton(width: ListBar.button(barWidth)))
     }
 
     private var sleepButton: some View {
