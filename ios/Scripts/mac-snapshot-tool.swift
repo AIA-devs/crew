@@ -124,7 +124,9 @@ func pressKey(_ code: CGKeyCode, flags: CGEventFlags) {
 }
 
 func pointer(_ type: CGEventType, _ point: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: type == .rightMouseDown || type == .rightMouseUp ? .right : .left)?.post(tap: .cghidEventTap)
+    let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: type == .rightMouseDown || type == .rightMouseUp ? .right : .left)
+    event?.flags = []
+    event?.post(tap: .cghidEventTap)
 }
 
 func clicks(_ point: CGPoint, count: Int, flags: CGEventFlags = []) {

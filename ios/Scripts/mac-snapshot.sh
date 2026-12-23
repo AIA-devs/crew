@@ -1383,6 +1383,94 @@ documents() {
   quit_app
 }
 
+pdf_at() {
+  read -r px py <<< "$(awk -v page="$pdf_page" -v x="$1" -v y="$2" 'BEGIN { split(page, at, " "); print int(at[1] + (x + 4) * at[3]), int(at[2] + (y + 4) * at[3]) }')"
+}
+
+pdf_drag() {
+  local x y
+  pdf_at "$1" "$2"
+  x="$px"; y="$py"
+  pdf_at "$3" "$4"
+  drag_text "$x" "$y" "$px" "$py" "${5:-0.3}" "${6:-}"
+}
+
+pdf_blank() {
+  pdf_at 400 296
+  run_tool clicks "$px" "$py" 1 > /dev/null
+  sleep 0.8
+}
+
+pdf_text() {
+  local mode="$1" tag="$2" w="$3" h="$4" name="document-pdf" agent="${agents[1]:-}" wx wy ww wh
+  local both=(52 217) unit=(106 234) after=(111 234) files=(136 268)
+  local sentence="Both builds passed on the first try after the signing profile was renewed."
+  [ -n "$agent" ] || return 0
+  defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
+  look "$mode"
+  start "$mode-$tag" "$w" "$h" || return 1
+  open_chat "$agent" chat 3
+  if ! file_link "~/crew-snapshot/build-report.pdf" || ! sleep 3 || ! place "Resize the file pane"; then
+    verdict "$name-opens-$mode" "FAIL (the PDF did not open)"
+    quit_app
+    return 1
+  fi
+  shot "$tag-$name-$mode"
+  read -r wx wy ww wh <<< "$(gif_window)"
+  pdf_page="$(awk -v x="$px" -v y="$py" -v right="$((wx + ww))" 'BEGIN { left = x + 3.2; print left, y + 55.35, (right - left) / 603 }')"
+  note "the PDF's page: $pdf_page"
+
+  pdf_drag "${both[@]}" "${unit[@]}" 0.3 "$tag-$name-dragging-$mode"
+  expect_text "$name-drag-down-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
+  pdf_blank
+  expect_text "$name-click-clears-$mode" "$(copied)" "="
+  pdf_drag "${unit[@]}" "${both[@]}" 0.3 "$tag-$name-dragging-up-$mode"
+  expect_text "$name-drag-up-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
+
+  pdf_blank
+  pdf_drag "${both[@]}" "${unit[@]}"
+  pdf_drag "${after[@]}" "${both[@]}"
+  expect_text "$name-again-from-end-up-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
+  pdf_blank
+  pdf_drag "${both[@]}" "${unit[@]}"
+  pdf_drag "${after[@]}" "${files[@]}" 0.3 "$tag-$name-again-from-end-$mode"
+  expect_text "$name-again-from-end-down-$mode" "$(copied)" "!Both builds" "431 passed" "Markdown file" "!saved back"
+  pdf_blank
+  pdf_drag "${both[@]}" "${unit[@]}"
+  pdf_drag "${both[@]}" "${files[@]}" 0.3 "$tag-$name-again-from-start-$mode"
+  expect_text "$name-again-from-start-$mode" "$(copied)" "^$sentence" "431 passed" "Markdown file" "!saved back"
+
+  pdf_at 66 217
+  run_tool clicks "$px" "$py" 2 > /dev/null
+  sleep 0.6
+  shot "$tag-$name-double-click-$mode"
+  expect_text "$name-double-click-$mode" "$(copied)" "=Both"
+  sleep 0.6
+  run_tool clicks "$px" "$py" 3 > /dev/null
+  sleep 0.6
+  shot "$tag-$name-triple-click-$mode"
+  expect_text "$name-triple-click-$mode" "$(copied)" "=$sentence"
+  expect_text "$name-edit-copy-$mode" "$(edit_copy)" "=$sentence"
+  run_tool pointer rightdown "$px" "$py" > /dev/null
+  sleep 0.1
+  run_tool pointer rightup "$px" "$py" > /dev/null
+  sleep 1
+  shot "$tag-$name-right-click-$mode"
+  printf '' | pbcopy
+  run_tool key c > /dev/null
+  sleep 0.2
+  run_tool key return > /dev/null
+  sleep 0.6
+  expect_text "$name-right-click-copy-$mode" "$(pbpaste)" "=$sentence"
+  run_tool key escape > /dev/null
+  sleep 0.4
+  run_tool key a command > /dev/null
+  sleep 0.6
+  shot "$tag-$name-all-$mode"
+  expect_text "$name-select-all-$mode" "$(copied)" "Crew build report" "Unit tests: 431 passed" "24. Change 24"
+  quit_app
+}
+
 jump_label="Scroll to the latest message"
 
 flock_seeded=""
@@ -4126,6 +4214,10 @@ fi
 if [[ ",$steps," == *",documents,"* ]]; then
   documents dark 63-wide 1470 920
   documents light 64-default "$width" "$height"
+fi
+if [[ ",$steps," == *",pdf,"* ]]; then
+  pdf_text dark 65-wide 1470 920
+  pdf_text light 66-default "$width" "$height"
 fi
 if want select; then
   select_text dark 20-wide 1470 560
