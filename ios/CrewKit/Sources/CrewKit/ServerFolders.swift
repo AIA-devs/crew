@@ -145,7 +145,7 @@ public struct ServerFolder: Hashable, Sendable, Decodable {
 
     public var notes: [String] {
         var lines: [String] = []
-        if entries.isEmpty {
+        if entries.isEmpty && hidden == 0 {
             lines.append(isWorkspace ? ServerFolderText.noPlaces : ServerFolderText.empty)
         }
         if truncated {
@@ -572,7 +572,7 @@ public enum ServerFolderText {
     }
 
     public static func hidden(_ n: Int) -> String {
-        n == 1 ? "1 hidden item: keys, settings and hidden files." : "\(count(n)) hidden items: keys, settings and hidden files."
+        n == 1 ? "1 item is closed: keys, settings and hidden files." : "\(count(n)) items are closed: keys, settings and hidden files."
     }
 
     public static func places(_ n: Int) -> String {

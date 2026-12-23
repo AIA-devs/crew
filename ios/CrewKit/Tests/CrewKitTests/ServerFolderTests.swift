@@ -77,7 +77,7 @@ final class ServerFolderTests: XCTestCase {
         XCTAssertEqual(docs.total, 3)
         XCTAssertEqual(docs.hidden, 2)
         XCTAssertFalse(docs.truncated)
-        XCTAssertEqual(docs.notes, ["2 hidden items: keys, settings and hidden files."])
+        XCTAssertEqual(docs.notes, ["2 items are closed: keys, settings and hidden files."])
     }
 
     func testDecodesTheWorkspace() throws {
@@ -199,7 +199,7 @@ final class ServerFolderTests: XCTestCase {
         tree.loaded(listing("/srv/r/c", [file("/srv/r/c/1")], truncated: true, total: 2500), asked: "/srv/r/c")
         XCTAssertEqual(shape(tree), [
             "a/ v", "  (This folder is empty.)",
-            "b/ v", "  (1 hidden item: keys, settings and hidden files.)",
+            "b/ v", "  (1 item is closed: keys, settings and hidden files.)",
             "c/ v", "  1", "  (Showing the first 1 of 2,500 items.)",
         ])
         XCTAssertEqual(Set(tree.rows.map(\.id)).count, tree.rows.count)
@@ -311,10 +311,11 @@ final class ServerFolderTests: XCTestCase {
         XCTAssertEqual(ServerFolderText.count(1000), "1,000")
         XCTAssertEqual(ServerFolderText.count(1234567), "1,234,567")
         XCTAssertEqual(ServerFolderText.truncated(shown: 1000, total: 4210), "Showing the first 1,000 of 4,210 items.")
-        XCTAssertEqual(ServerFolderText.hidden(1), "1 hidden item: keys, settings and hidden files.")
+        XCTAssertEqual(ServerFolderText.hidden(1), "1 item is closed: keys, settings and hidden files.")
         XCTAssertEqual(ServerFolderText.places(1), "1 folder")
+        XCTAssertEqual(ServerFolder(path: "/srv/x", hidden: 1200).notes, ["1,200 items are closed: keys, settings and hidden files."])
         let truncated = ServerFolder(path: "/srv/x", entries: [ServerFolderEntry(path: "/srv/x/a", kind: .file)], total: 1500, hidden: 3, truncated: true)
-        XCTAssertEqual(truncated.notes, ["Showing the first 1 of 1,500 items.", "3 hidden items: keys, settings and hidden files."])
+        XCTAssertEqual(truncated.notes, ["Showing the first 1 of 1,500 items.", "3 items are closed: keys, settings and hidden files."])
     }
 
     func testAgentProjectDir() throws {
