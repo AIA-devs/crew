@@ -974,7 +974,7 @@ struct ProfileEditor: View {
             if saving {
                 ProgressView()
             } else {
-                ConfirmButton("Save") {
+                Button("Save") {
                     save()
                 }
                 .fontWeight(.semibold)

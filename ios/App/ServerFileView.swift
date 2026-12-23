@@ -256,7 +256,7 @@ struct ServerFilePage: View {
             }
         }
         ToolbarItem(placement: .confirmationAction) {
-            ConfirmButton("Done") {
+            Button("Done") {
                 onDone()
             }
         }

@@ -31,25 +31,6 @@ extension View {
     }
 }
 
-struct ConfirmButton: View {
-    let title: String
-    let action: () -> Void
-
-    init(_ title: String, action: @escaping () -> Void) {
-        self.title = title
-        self.action = action
-    }
-
-    var body: some View {
-        if #available(iOS 26, *) {
-            Button(title, action: action)
-                .tint(Palette.swipe)
-        } else {
-            Button(title, action: action)
-        }
-    }
-}
-
 struct PressScale: ButtonStyle {
     var scale: CGFloat = 0.96
 

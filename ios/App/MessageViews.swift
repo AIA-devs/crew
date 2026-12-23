@@ -1336,7 +1336,7 @@ struct SelectTextSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        ConfirmButton("Done") {
+                        Button("Done") {
                             dismiss()
                         }
                     }

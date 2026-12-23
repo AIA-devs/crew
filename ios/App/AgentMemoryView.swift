@@ -317,7 +317,7 @@ struct MemoryCorrectionSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    ConfirmButton("Save") {
+                    Button("Save") {
                         submit()
                     }
                     .fontWeight(.semibold)

@@ -34,7 +34,7 @@ struct SettingsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        ConfirmButton("Done") {
+                        Button("Done") {
                             done()
                         }
                         .fontWeight(.semibold)

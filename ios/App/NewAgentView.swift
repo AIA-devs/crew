@@ -215,7 +215,7 @@ struct NewAgentSheet: View {
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                ConfirmButton("Create") {
+                Button("Create") {
                     create()
                 }
                 .fontWeight(.semibold)
@@ -381,7 +381,7 @@ struct LookPickerSheet: View {
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                ConfirmButton("Save") {
+                Button("Save") {
                     save()
                 }
                 .fontWeight(.semibold)
