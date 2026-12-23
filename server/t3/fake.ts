@@ -3,7 +3,7 @@ import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnsw
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
-type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; steerInto?: string; instance?: string | null };
+type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
@@ -108,7 +108,7 @@ export class FakeT3 implements T3 {
   }
 
   private runView(run: FakeRun): T3Run {
-    const { interruptReason: _reason, limit: _limit, steerInto: _steerInto, instance: _instance, ...view } = run;
+    const { interruptReason: _reason, limit: _limit, login: _login, steerInto: _steerInto, instance: _instance, ...view } = run;
     return { ...view };
   }
 
@@ -399,6 +399,11 @@ export class FakeT3 implements T3 {
       if (run) return run.limit ? { ...run.limit } : null;
     }
     return null;
+  }
+
+  loginFailure(runId: string): boolean {
+    this.readCheck();
+    return [...this.runList.values()].some((runs) => runs.some((run) => run.runId === runId && run.login === true));
   }
 
   interruptReason(runId: string): string | null {
@@ -703,6 +708,14 @@ export class FakeT3 implements T3 {
     const run = this.activeRun(threadId);
     if (!run || run.status !== "running") throw new Error(`fake T3: no running run on ${threadId}`);
     this.finishRun(run, text, "failed", null, { resetAt, message: "Claude API rate limit reached. Try again later." });
+    return run.runId;
+  }
+
+  loseLogin(threadId: string, text: string | null = "Failed to authenticate: OAuth session expired and could not be refreshed"): string {
+    const run = this.activeRun(threadId);
+    if (!run || run.status !== "running") throw new Error(`fake T3: no running run on ${threadId}`);
+    run.login = true;
+    this.finishRun(run, text, "failed");
     return run.runId;
   }
 

@@ -377,9 +377,11 @@ export class Api {
               ? `delivered to ${sent.threadId} into its running turn`
               : sent.delivery === "waiting"
                 ? `delivered to ${sent.threadId}; T3 holds it until the current turn ends`
-                : sent.delivery === "held"
-                  ? `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`
-                  : `delivered to ${sent.threadId}`;
+                : sent.delivery === "held" && sent.login
+                  ? `held for ${sent.threadId}: the Claude login it runs on is lost; Crew delivers it when ${ownerName()} has logged in again`
+                  : sent.delivery === "held"
+                    ? `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`
+                    : `delivered to ${sent.threadId}`;
         const moved = sent.movedTo ? `; Crew first moved it to ${deps.subs.instanceLabel(deps.subs.instance(sent.movedTo))} as the usage limit of its subscription is reached; its rules, brief, your messages and its last reports went along, the rest of its context did not` : "";
         return { text: `${text}${moved}`, ...sent };
       },

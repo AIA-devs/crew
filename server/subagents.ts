@@ -10,13 +10,14 @@ import type { Store, SubRow, SubState } from "./store.ts";
 import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved } from "./protocol.ts";
 import { activityLine, type Park, readPark } from "./supervisor.ts";
 import type { LimitAccount, Limits } from "./limits.ts";
+import { loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
 import type { ModelSelection, StartResult as T3StartResult, T3, T3Instance, T3Thread } from "./t3/types.ts";
 import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { UsageMeter } from "./usage.ts";
 import type { CloseWorktree } from "./worktrees.ts";
 import { type Fallback, limitSwitchText, type LimitMove, moveLine, type MoveWhy } from "./fallback.ts";
-import { BRIEF_HEAD, briefOf, reports, sentLines, stoppedTurn, subHandover } from "./handover.ts";
+import { BRIEF_HEAD, briefOf, reports, sentLines, stoppedTurn, subHandover, unanswered } from "./handover.ts";
 
 const CYRILLIC: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
@@ -140,6 +141,7 @@ export type SubsDeps = {
   claudeHome?: string;
   meter?(home: string | null): UsageMeter | null;
   limits?: Pick<Limits, "get" | "clear">;
+  logins?: Pick<Logins, "holds" | "watching">;
   fallback?: Fallback;
   sendMaxTokens?: number;
   closeWorktree?: CloseWorktree;
@@ -156,8 +158,8 @@ export const BG_DEFAULTS = { model: BG_MODELS.sonnet!, effort: "high" };
 type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean; provider?: string; pinned?: boolean };
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
-export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string; movedTo?: string };
-type Delivered = { runId: string; delivery: "delivered" | "steered" | "waiting"; movedTo?: string } | { held: string };
+export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string; login?: boolean; movedTo?: string };
+type Delivered = { runId: string; delivery: "delivered" | "steered" | "waiting"; movedTo?: string } | { held: string; login?: boolean };
 
 export function steeredSubText(message: string): string {
   return `${CREW_MESSAGES.steeredSub}\n${message}`;
@@ -227,6 +229,23 @@ export class Subagents {
   private selectionTo(sub: SubRow, current: ModelSelection | null, to: string): ModelSelection {
     const effort = sub.bg ? (this.deps.bg ?? BG_DEFAULTS).effort : SUBAGENT_EFFORT;
     return { instanceId: to, model: current?.model || sub.model || DEFAULT_MODEL, options: current?.options ?? [{ id: "effort", value: effort }] };
+  }
+
+  instanceOf(sub: SubRow): string {
+    return this.threadSelection(sub.thread_id)?.instanceId || sub.provider || this.globalProvider();
+  }
+
+  loginResumeText(sub: SubRow, from: number): string {
+    const { t3 } = this.deps;
+    const first = t3.runs(sub.thread_id, 0)[0]?.runId ?? null;
+    return loginResumeText("sub", unanswered(t3, sub.thread_id, from, (runId) => (runId === first ? "" : null)));
+  }
+
+  loginWaits(sub: SubRow): boolean {
+    if (sub.linked) return false;
+    const pause = this.deps.limits?.get(sub.thread_id) ?? null;
+    if (pause?.login && pause.resumedAt === null) return true;
+    return this.deps.logins?.watching() === true && this.deps.logins.holds(this.instanceOf(sub));
   }
 
   async moveOnLimit(sub: SubRow): Promise<LimitMove | null> {
@@ -322,7 +341,7 @@ export class Subagents {
       brief: this.briefText(sub.agent_id, first ? briefOf(first.text) : "(the first message of this thread could not be read)", to.own),
       sent: sentLines(messages.slice(1).filter((message) => message.runId === null || !known.has(message.runId)), stamp),
       reports: reports(t3, threadId, after, stamp),
-      stopped: stoppedTurn(t3, threadId, (runId) => ({ given: first?.runId === runId ? "Your brief, above." : null, before: null, repeated: false }))?.text ?? null,
+      stopped: stoppedTurn(t3, threadId, (runId) => ({ given: first?.runId === runId ? "Your brief, above." : null, before: null, repeated: false })),
       worktree: thread?.worktreePath ?? null,
       record: agents.recordPath(threadId, ran),
     });
@@ -484,10 +503,11 @@ export class Subagents {
       const held = this.deps.limits?.get(threadId) ?? null;
       return held !== null && held.resumedAt === null ? held : null;
     };
+    const login = pause()?.login ? loginSwitchText(fromLabel, toLabel) : null;
     if (from === to.id) {
       if (sub.provider !== to.id) this.deps.store.updateSub(threadId, { provider: to.id });
       const held = pause();
-      if (held) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» already runs on ${toLabel}`, limitSwitchText(this.instanceLabel(this.instance(held.provider || this.globalProvider())), toLabel, to.own));
+      if (held && !login) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» already runs on ${toLabel}`, limitSwitchText(this.instanceLabel(this.instance(held.provider || this.globalProvider())), toLabel, to.own));
       return { text: `${threadId} «${sub.title}» already runs on ${toLabel}`, threadId, from, to: to.id, outcome: "same" };
     }
     if (this.isRunning(sub)) throw new UserError(`${threadId} «${sub.title}» is running a turn on ${fromLabel}, and T3 moves a thread to another instance only between turns: switch it when this turn ends.`, 409);
@@ -502,7 +522,7 @@ export class Subagents {
     this.deps.store.updateSub(threadId, { provider: to.id });
     this.deps.store.addEvent("subagent-switched", agentId, { threadId, from, to: to.id });
     this.deps.onChange(agentId);
-    if (pause()) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}`, limitSwitchText(fromLabel, toLabel, to.own));
+    if (pause()) return this.continueSwitched(agentId, sub, from, to.id, `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}`, login ?? limitSwitchText(fromLabel, toLabel, to.own));
     return { text: `${threadId} «${sub.title}» moved from ${fromLabel} to ${toLabel}; its next message runs there and carries its rules, its brief, your messages and its last reports again, since the rest of its context stays behind`, threadId, from, to: to.id, outcome: "idle" };
   }
 
@@ -510,12 +530,13 @@ export class Subagents {
     const threadId = sub.thread_id;
     let sent: Delivered | null;
     try {
-      sent = await this.deliver(agentId, this.deps.store.sub(threadId) ?? sub, message);
+      sent = await this.deliver(agentId, this.deps.store.sub(threadId) ?? sub, message, true);
     } catch (error) {
       return { text: `${head}, but the message to continue failed: ${errorText(error).replace(/\.+$/, "")}. It stays paused until the reset; run crew sub switch ${threadId} ${to} again to retry.`, threadId, from, to, outcome: "held" };
     }
     this.deps.limits!.clear(threadId, `switched to ${to}`);
     const held = sent !== null && "held" in sent;
+    if (held && sent !== null && "login" in sent) return { text: `${head}; its Claude login is lost too, so it continues when ${ownerName()} has logged in again`, threadId, from, to, outcome: "held" };
     return { text: `${head}; ${held ? "Crew tells it to continue as soon as its turn can take a message" : "it continues there now"}`, threadId, from, to, outcome: "resumed" };
   }
 
@@ -535,12 +556,13 @@ export class Subagents {
   }
 
   statusOf(sub: SubRow): string {
-    if (sub.state === "queued") return "starting";
+    if (sub.state === "queued") return this.startWaits(sub.provider) ? `starts when ${ownerName()} has logged in to Claude again: the login is lost` : "starting";
     if (this.isRunning(sub)) {
       const held = this.deps.store.queuedFor(sub.thread_id);
       return held > 0 ? `running, ${held === 1 ? "1 message" : `${held} messages`} held until its turn can take ${held === 1 ? "it" : "them"}` : "running";
     }
     if (sub.linked) return "idle";
+    if (this.loginWaits(sub)) return `paused: the Claude login is lost, it continues when ${ownerName()} has logged in again`;
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
     const park = this.parkOf(sub);
     if (park) return `idle, parked${park.reason ? `: ${park.reason}` : ""}`;
@@ -776,7 +798,7 @@ export class Subagents {
     if (!("held" in sent)) return { threadId: sub.thread_id, ...sent };
     this.deps.store.addEvent("subagent-send-held", agentId, { threadId: sub.thread_id, reason: sent.held, held: this.deps.store.queuedFor(sub.thread_id) });
     this.deps.onChange(agentId);
-    return { threadId: sub.thread_id, runId: null, delivery: "held", heldFor: sent.held };
+    return { threadId: sub.thread_id, runId: null, delivery: "held", heldFor: sent.held, ...(sent.login ? { login: true } : {}) };
   }
 
   private refuseHuge(agentId: string, sub: SubRow): void {
@@ -835,12 +857,13 @@ export class Subagents {
     return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge or drop that work first if it is not needed, then run ${again} again to remove it.`;
   }
 
-  private async deliver(agentId: string, sub: SubRow, message: string | null): Promise<Delivered | null> {
+  private async deliver(agentId: string, sub: SubRow, message: string | null, switched = false): Promise<Delivered | null> {
     const threadId = sub.thread_id;
     let result: { runId: string; delivery: string } | null;
     let plan: SteerPlan = { steer: false, running: false };
     let merged = 0;
     let movedTo: string | null = null;
+    let login = false;
     try {
       result = await this.deps.agents.withThread(threadId, async () => {
         const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
@@ -850,6 +873,11 @@ export class Subagents {
         if (plan.unread && message === null) plan = { ...plan, blocked: "T3, which could not be read" };
         if (plan.blocked && sub.state !== "active") plan = { steer: false, running: true };
         if (plan.blocked) {
+          if (message !== null) this.deps.store.enqueueSub(agentId, threadId, "send", { text: message });
+          return null;
+        }
+        if (!plan.running && (switched ? this.deps.logins?.holds(this.instanceOf(sub)) : this.loginWaits(sub))) {
+          login = true;
           if (message !== null) this.deps.store.enqueueSub(agentId, threadId, "send", { text: message });
           return null;
         }
@@ -867,6 +895,7 @@ export class Subagents {
       this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
       throw new UserError(`T3 did not accept the message: ${reason}`, 502);
     }
+    if (login) return { held: "a lost Claude login", login: true };
     if (result === null) return plan.blocked ? { held: plan.blocked } : null;
     this.deps.banner("t3cli", "info", null);
     if (sub.state !== "active") {
@@ -917,6 +946,10 @@ export class Subagents {
     return this.pumps.get(agentId)?.done.catch(() => {}) ?? Promise.resolve();
   }
 
+  private startWaits(provider: string | null | undefined): boolean {
+    return this.deps.logins?.watching() === true && this.deps.logins.holds(provider || this.globalProvider());
+  }
+
   private async pumpOnce(agentId: string): Promise<void> {
     const store = this.deps.store;
     if (store.subQueue(agentId).length === 0) return;
@@ -935,7 +968,7 @@ export class Subagents {
     }
     for (;;) {
       const rows = store.subQueue(agentId);
-      const row = rows.find((r) => r.kind === "start" || (r.thread_id !== null && !held.has(r.thread_id) && store.sub(r.thread_id)?.state !== "queued"));
+      const row = rows.find((r) => (r.kind === "start" && !this.startWaits((r.payload as unknown as Prepared).provider)) || (r.kind !== "start" && r.thread_id !== null && !held.has(r.thread_id) && store.sub(r.thread_id)?.state !== "queued"));
       if (!row) return;
       if (row.kind === "start") {
         const placeholder = row.thread_id;

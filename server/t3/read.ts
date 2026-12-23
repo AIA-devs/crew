@@ -22,6 +22,8 @@ function json(value: unknown): any {
 
 const HIDDEN_REQUEST_KEYS = new Set(["id", "nodeId", "providerTurnId", "nativeRequestRef", "responseCapability", "kind", "status", "createdAt", "resolvedAt"]);
 
+const LOGIN_FAILURE = "Claude could not authenticate";
+
 const NOT_THINKING = "instr(message_id, '%3Athinking%3A') = 0";
 
 const HIDDEN_ITEM_KEYS = new Set(["id", "threadId", "runId", "nodeId", "providerThreadId", "providerTurnId", "nativeItemRef", "parentItemId", "ordinal", "status", "title", "startedAt", "completedAt", "updatedAt", "type"]);
@@ -560,6 +562,13 @@ export class T3Reader {
     if (!row) return null;
     const resetAt = typeof row.reset_at === "string" && Number.isFinite(Date.parse(row.reset_at)) ? new Date(Date.parse(row.reset_at)).toISOString() : null;
     return { resetAt, message: String(row.message ?? "") };
+  }
+
+  loginFailure(runId: string): boolean {
+    const row = this.query((sql) =>
+      sql("SELECT json_extract(payload_json, '$.failure.message') AS message FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'error' ORDER BY ordinal DESC LIMIT 1").get(runId),
+    );
+    return typeof row?.message === "string" && row.message.trimStart().startsWith(LOGIN_FAILURE);
   }
 
   interruptReason(runId: string): string | null {

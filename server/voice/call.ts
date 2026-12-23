@@ -9,7 +9,9 @@ import { Prefetch, single } from "./stream.ts";
 import { WAV_MIME, wavMs } from "./wav.ts";
 import type { LiveTranscription } from "./live.ts";
 
-export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[]; notice?: boolean };
+
+export type Announcement = { text: string; language: "ru" | "en" };
 
 export type CallDeps = {
   voice: VoiceProvider;
@@ -29,6 +31,7 @@ export type CallDeps = {
   pendingTimeoutMs?: number;
   voiceFor?(agentId: string): string | null;
   prepareCall?(agentId: string, callId: string): Promise<unknown>;
+  noticeFor?(agentId: string): Announcement | null;
   speechRate?(): number;
   log?(kind: string, agentId: string, detail: object): void;
 };
@@ -36,7 +39,7 @@ export type CallDeps = {
 export type RunTimes = { runId: string; requestedAt: string; completedAt: string | null };
 
 type Phase = "listening" | "thinking" | "speaking";
-type Kind = "greeting" | "reason" | "reply" | "filler" | "apology";
+type Kind = "greeting" | "reason" | "reply" | "filler" | "apology" | "notice";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
 type Item = { id: number; kind: Kind; text: string; spoken: string[]; line: number | null; cut: boolean; ends: number; key: string | null };
@@ -78,6 +81,12 @@ type Live = {
   speechEpoch: number;
   stale: Request[];
   said: Map<string, Said>;
+  notice: Announcement | null;
+  noticeBusy: boolean;
+  plays: number;
+  heard: string[];
+  talked: boolean;
+  aside: boolean;
 };
 
 const LOOKAHEAD = 2;
@@ -98,12 +107,15 @@ const STREAM_MAX_MS = 70_000;
 const LIVE_COMMIT_MS = 2_000;
 const QUIET_MS = 1200;
 const HANGUP_SLACK_MS = 600;
+export const NOTICE_PLAYS = 3;
+const NOTICE_RETRY_MS = 2000;
 const STALL_MS = 30;
 const MP3_KBPS = 128;
 const KEPT_TALKING = "(he kept talking before you answered: nothing you wrote for his earlier words was said aloud. Answer his earlier words and these together, in one reply)";
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken: «${texts.join(" ")}». Answer all of it together.)`;
 export const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do. When he says goodbye and nothing is left open, say a short goodbye and put [[hangup]] on its own last line.)";
 const JUST_CALLED = "(he just called you)";
+const ASIDE = "(Crew has just told him in this call that another Claude login is lost and he has to log in again)";
 const INTERRUPTED = "(he interrupted your previous answer)";
 const TYPED = "(he typed this in the call instead of saying it)";
 const TYPED_END = "(he said the first part and typed the rest in the call)";
@@ -111,6 +123,12 @@ const CUT_MARK = TEXT.callCut;
 const GREETING: Record<string, string> = { ru: "Да, слушаю.", en: "Yes, I'm listening." };
 const APOLOGY: Record<string, string> = { ru: "Не расслышал, повтори, пожалуйста.", en: "Sorry, I didn't catch that. Please say it again." };
 const CYRILLIC_LANGUAGES = new Set(["ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "tg", "mn"]);
+
+export function noticeCallText(heard: string[], rang: boolean): string {
+  const what = `The Claude login was lost, so you could not answer in this call${rang ? ", which Crew made in your name to tell him so" : ""}: Crew played him that news. The call is over.`;
+  const said = heard.length > 0 ? `What he said in it has no answer yet: ${heard.map((text) => `«${text}»`).join(" ")}. Answer it in the chat, and record what he decided.` : CREW_MESSAGES.afterCall;
+  return `${ownerHeader("call ended")}\n${what} ${said}`;
+}
 
 export function unfinished(text: string, turnProbability?: number): boolean {
   if (typeof turnProbability === "number") {
@@ -247,6 +265,15 @@ export class CallManager {
       return copy(existing.view);
     }
     const live = this.create(agentId, "in", "active", null);
+    const notice = this.noticeFor(agentId);
+    if (notice) {
+      this.takeNotice(live, notice);
+      this.save(live);
+      this.setPhase(live, "listening");
+      this.touch(live);
+      this.playNotice(live);
+      return copy(live.view);
+    }
     live.justCalled = true;
     this.save(live);
     this.setPhase(live, "listening");
@@ -285,6 +312,76 @@ export class CallManager {
     return copy(live.view);
   }
 
+  announce(agentId: string, notice: Announcement): CallView | null {
+    const lives = [...this.calls.values()];
+    const active = lives.find((live) => live.view.status === "active" && live.bound);
+    if (active?.notice || lives.some((live) => live.view.status === "ringing")) return null;
+    if (active) {
+      if (this.noticeFor(active.view.agentId)) {
+        const lines = active.view.transcript;
+        active.heard = lines.slice(lines.findLastIndex((line) => line.who === "agent") + 1).map((line) => line.text);
+        active.talked = true;
+        this.takeNotice(active, notice);
+        this.save(active);
+        this.playNotice(active);
+      } else {
+        active.aside = true;
+        this.deliver(active, { kind: "notice", text: notice.text, language: notice.language, fixed: true });
+      }
+      return copy(active.view);
+    }
+    const left = this.liveFor(agentId);
+    if (left) this.end(left.view.id);
+    const live = this.create(agentId, "out", "ringing", notice.text);
+    this.takeNotice(live, notice);
+    this.setTimer(live, "ring", this.ringTimeoutMs, () => this.miss(live));
+    this.save(live);
+    return copy(live.view);
+  }
+
+  withdraw(callId: string): void {
+    const live = this.calls.get(callId);
+    if (!live || live.view.status !== "ringing") return;
+    this.finish(live, "ended");
+    this.save(live);
+    this.prune();
+  }
+
+  private noticeFor(agentId: string): Announcement | null {
+    try {
+      return this.deps.noticeFor?.(agentId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private takeNotice(live: Live, notice: Announcement): void {
+    live.notice = notice;
+    live.view.notice = true;
+    live.plays = 0;
+  }
+
+  private playNotice(live: Live): void {
+    const notice = live.notice;
+    if (!notice || live.view.status !== "active" || live.noticeBusy || live.hearing) return;
+    if (live.plays > 0 && live.playbackEnd > Date.now()) {
+      this.scheduleHangup(live);
+      return;
+    }
+    if (live.plays >= NOTICE_PLAYS) {
+      this.end(live.view.id, true);
+      return;
+    }
+    live.plays += 1;
+    live.noticeBusy = true;
+    this.say(live, { kind: "notice", text: notice.text, language: notice.language, fixed: true, hangup: true }).catch((error: Error) => this.fail(live, "speak the notice", error));
+  }
+
+  private afterNotice(live: Live, outcome: Outcome): void {
+    live.noticeBusy = false;
+    if (live.notice && outcome === "failed" && live.view.status === "active") this.setTimer(live, "notice", NOTICE_RETRY_MS, () => this.playNotice(live));
+  }
+
   async accept(callId: string): Promise<void> {
     const live = this.calls.get(callId);
     if (!live) return;
@@ -298,6 +395,10 @@ export class CallManager {
     this.save(live);
     this.setPhase(live, "listening");
     this.touch(live);
+    if (live.notice) {
+      this.playNotice(live);
+      return;
+    }
     const reason = live.view.reason?.trim();
     if (reason) await this.say(live, { kind: "reason", text: reason, language: null, fixed: false });
   }
@@ -307,7 +408,7 @@ export class CallManager {
     if (!live || live.view.status !== "ringing") return;
     this.finish(live, "declined");
     this.save(live);
-    this.tell(live, `${ownerHeader("declined the call")}\nCall reason: ${live.view.reason ?? "(none)"}`);
+    if (!live.notice) this.tell(live, `${ownerHeader("declined the call")}\nCall reason: ${live.view.reason ?? "(none)"}`);
     this.prune();
   }
 
@@ -325,7 +426,10 @@ export class CallManager {
     this.finish(live, "ended");
     this.deps.broadcast({ t: "call.stopAudio", callId });
     this.save(live);
-    this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. ${CREW_MESSAGES.afterCall}`);
+    if (live.notice) {
+      if (lastWords) live.heard.push(lastWords);
+      if (live.talked || live.heard.length > 0) this.tell(live, noticeCallText(live.heard, live.view.direction === "out" && !live.talked));
+    } else this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. ${CREW_MESSAGES.afterCall}`);
     this.prune();
   }
 
@@ -450,6 +554,7 @@ export class CallManager {
     const held = live.held.splice(0);
     if (held.length === 0 && live.phase === "listening" && this.pendingCount(live) > 0) this.setPhase(live, "thinking");
     for (const request of held) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
+    this.playNotice(live);
   }
 
   streamAudio(callId: string, streamId: string, pcm: Buffer): void {
@@ -658,6 +763,10 @@ export class CallManager {
       if (live.hearing && !again) this.release(live);
       const message = outcome.error?.message ?? "unknown error";
       console.error(`call ${live.view.id}: transcription failed: ${message}`);
+      if (live.notice) {
+        this.playNotice(live);
+        return;
+      }
       this.setBanner("voice-stt", TEXT.speechNotRecognized);
       const language = phraseLanguage(live.language);
       this.deliver(live, { kind: "apology", text: APOLOGY[language]!, language, fixed: true });
@@ -708,11 +817,18 @@ export class CallManager {
     const waiting = busy && live.pending.every((turn) => !turn.spoke);
     live.view.transcript.push({ who: "andrei", text, at: this.stamp() });
     this.save(live);
+    if (live.notice) {
+      live.heard.push(text);
+      this.playNotice(live);
+      return;
+    }
     const lines = [ownerHeader("call")];
     const justCalled = live.justCalled;
     const interrupted = live.interrupted;
     if (justCalled) lines.push(JUST_CALLED);
     if (interrupted) lines.push(INTERRUPTED);
+    if (live.aside) lines.push(ASIDE);
+    live.aside = false;
     if (piece.typed) lines.push(piece.typed === "all" ? TYPED : TYPED_END);
     if (dropped.length > 0) lines.push(NOT_SAID([...new Set(dropped.map((request) => request.text))]));
     else if (waiting) lines.push(KEPT_TALKING);
@@ -805,6 +921,12 @@ export class CallManager {
       speechEpoch: 0,
       stale: [],
       said: new Map(),
+      notice: null,
+      noticeBusy: false,
+      plays: 0,
+      heard: [],
+      talked: false,
+      aside: false,
     };
     this.calls.set(id, live);
     return live;
@@ -824,6 +946,10 @@ export class CallManager {
     if (live.view.status !== "ringing") return;
     this.finish(live, "missed");
     this.save(live);
+    if (live.notice) {
+      this.prune();
+      return;
+    }
     const reason = live.view.reason ?? "";
     try {
       this.deps.postMissedReason(live.view.agentId, reason);
@@ -879,12 +1005,13 @@ export class CallManager {
       if (parts.length === 0) return;
       this.track(live, item);
       this.setPhase(live, "speaking");
-      outcome = await this.speakParts(live, item, parts, language, generation, this.voiceFor(live.view.agentId), say, request.turn);
+      outcome = await this.speakParts(live, item, parts, language, generation, request.kind === "notice" ? null : this.voiceFor(live.view.agentId), say, request.turn);
     } finally {
       if (request.turn) this.logTurn(live, request.turn, null, outcome);
       if (parts.length > 0) this.logSay(live, item, request, say, parts.length, outcome);
       this.afterSpeech(live, item, outcome);
       if (request.hangup && outcome === "done") this.scheduleHangup(live);
+      if (request.kind === "notice") this.afterNotice(live, outcome);
     }
   }
 
@@ -954,8 +1081,9 @@ export class CallManager {
 
   private afterSpeech(live: Live, item: Item, outcome: Outcome): void {
     if (live.view.status !== "active") return;
-    if ((item.kind === "reply" || item.kind === "reason" || item.kind === "greeting") && item.text !== "") {
-      const cut = item.kind !== "greeting" && (outcome === "cut" || item.cut);
+    const told = item.kind === "notice" && live.plays <= 1 && outcome !== "failed";
+    if ((item.kind === "reply" || item.kind === "reason" || item.kind === "greeting" || told) && item.text !== "") {
+      const cut = item.kind !== "greeting" && item.kind !== "notice" && (outcome === "cut" || item.cut);
       if (cut) {
         item.cut = true;
         live.interrupted = true;
@@ -984,7 +1112,8 @@ export class CallManager {
 
   private send(live: Live, chunk: SpeechChunk, item: Item, text: string | null, say: Say | null = null): void {
     if (text !== null) {
-      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + estimateMs(text, this.deps.speechRate?.());
+      const estimated = estimateMs(text, this.deps.speechRate?.());
+      live.playbackEnd = Math.max(Date.now(), live.playbackEnd) + (item.kind === "notice" ? Math.max(estimated, chunkMs(chunk) / this.rate()) : estimated);
       item.spoken.push(text);
       item.ends = live.playbackEnd;
     }

@@ -37,6 +37,8 @@ export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andr
 
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
 
+const CUT_OFF = `Tool calls just above that read "The user doesn't want to take this action" or "interrupted" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed`;
+
 export const CREW_MESSAGES = {
   checkpoint: [
     "[Crew · checkpoint]",
@@ -64,6 +66,7 @@ export const CREW_MESSAGES = {
   archivePrevious: (threadId: string) =>
     `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
   stoppedHead: "## Your turn that the usage limit stopped",
+  stoppedLoginHead: "## Your turn that a lost Claude login stopped",
   keepPrevious: (threadId: string) => `Your previous thread ${threadId} stays open: leave it as it is, Crew may bring you back to it.`,
   returned: (line: string, until: string, there: string, record: string, rulesChanged: boolean) =>
     [`${line} You are back in the context you had here until ${until}. Since then your work went on in another context on ${there}, a turn that stopped here included. Of that time you have only what follows. It replaces what you remember: read a memory or project file again before you rely on it. ${rulesChanged ? CREW_MESSAGES.rulesBelow : CREW_MESSAGES.rulesSame}`, record].filter(Boolean).join(" "),
@@ -84,8 +87,8 @@ export const CREW_MESSAGES = {
   moreSubs: (count: number) => `(${count} older sub-agents are not shown here; crew status lists them all)`,
   idleSubs: "(Idle says nothing about whether the work is unfinished: such a sub-agent may have been done since its last turn. Before you say where it stands, look into its task file, log.md or crew sub show; close a finished one with crew sub done.)",
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
-  steered: "(he sent this while your turn was running: answer it in this turn's final text)",
-  steeredSub: "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)",
+  steered: `(he sent this while your turn was running: answer it in this turn's final text. ${CUT_OFF})`,
+  steeredSub: `(sent while your turn was running: act on it in this turn and answer it in this turn's final text. ${CUT_OFF})`,
   duringCall: "[Crew · arrived during the call] Answer his words first; then one short spoken sentence about what finished or needs him in these, if anything does.",
   afterCall: "Record the decisions from this call in memory, and do what you promised in it or set its wake-up. Then reply (silent), or with one line about what is ready for him or needs him and he has not heard yet.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",

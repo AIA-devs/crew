@@ -345,7 +345,7 @@ describe("Subagents", () => {
     const first = app.fake.activeRun(sub)!.runId;
     assert.deepEqual(await app.subs.send("alpha", sub, "Поправка: шли по пятницам"), { threadId: sub, runId: first, delivery: "steered" });
     assert.deepEqual(app.fake.steered.map((s) => [s.threadId, s.into]), [[sub, first]]);
-    assert.deepEqual(sentTo(app, sub), [`${CREW_MESSAGES.steeredSub}\nПоправка: шли по пятницам`]);
+    assert.deepEqual(sentTo(app, sub), ["(sent while your turn was running: act on it in this turn and answer it in this turn's final text. Tool calls just above that read \"The user doesn't want to take this action\" or \"interrupted\" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed)\nПоправка: шли по пятницам"]);
     assert.equal(app.fake.runs(sub).length, 1, "nothing waits behind the running turn");
     assert.deepEqual(app.store.events("subagent-steered").map((event) => event.detail), [{ threadId: sub, into: first }]);
     app.fake.reply(sub, "Сделал: по пятницам.");

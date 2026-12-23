@@ -2,6 +2,7 @@ import type { Agents } from "./agents.ts";
 import { errorText } from "./errors.ts";
 import type { Fallback } from "./fallback.ts";
 import { limitHit } from "./limits.ts";
+import { loginLost, type Logins } from "./logins.ts";
 import { closedSlugs, openSlugs, purgeArchive, readMemory, readPassFiles, writePassFiles } from "./memoryFiles.ts";
 import { type Applied, applyPass, ARCHIVE_FILE, correctionPrompt, type LineRef, MEMORY_FILE, parsePass, type PassInput, type PassOutcome, passPrompt, RECENT_FILE, refsOf, type Said, takePart } from "./memoryPass.ts";
 import { conversation } from "./memorySaid.ts";
@@ -28,6 +29,7 @@ export type KeeperDeps = {
   model: string;
   effort: string;
   fallback?: Fallback;
+  logins?: Pick<Logins, "holds" | "failed" | "worked">;
   provider: string;
   enabled: boolean;
   notice(agentId: string, text: string): void;
@@ -161,12 +163,13 @@ export class MemoryKeeper {
   private async start(row: MemoryPassRow): Promise<boolean> {
     const { store, t3, clock, agents, model, effort } = this.deps;
     const now = clock();
+    const picked = this.instance();
+    if ("id" in picked && this.deps.logins?.holds(picked.id)) return false;
     const prepared = this.prepare(row);
     if (prepared === null) {
       store.updateMemoryPass(row.id, { state: "done", doneAt: now.toISOString(), error: null });
       return false;
     }
-    const picked = this.instance();
     if (!("id" in picked)) {
       const until = picked.until !== null && Date.parse(picked.until) > now.getTime() ? picked.until : new Date(now.getTime() + PASS_NO_ROOM_MS).toISOString();
       store.updateMemoryPass(row.id, { nextAt: until, error: "no subscription has room" });
@@ -215,6 +218,14 @@ export class MemoryKeeper {
       store.addEvent("memory-pass-limit", row.agentId, { passId: row.id, instance: row.instance, resetAt: hit.resetAt });
       return false;
     }
+    if (this.deps.logins && loginLost(t3, run)) {
+      this.deps.logins.failed(row.instance ?? this.deps.provider, row.threadId!, run);
+      await this.archive(row.threadId!);
+      store.updateMemoryPass(row.id, { state: "queued", threadId: null, runId: null, firstRunId: null, nextAt: null, error: "login lost" });
+      store.addEvent("memory-pass-login", row.agentId, { passId: row.id, instance: row.instance });
+      return false;
+    }
+    if (run.status === "completed") this.deps.logins?.worked(row.instance ?? this.deps.provider, row.threadId!, run);
     const answered = run.status === "completed" ? run.runId : null;
     let outcome = this.outcome(row, answered);
     if (outcome && !row.firstRunId) {

@@ -5,7 +5,7 @@ import { type Config, loadConfig } from "../server/config.ts";
 import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
 import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import type { CallDeps, CallView } from "../server/voice/call.ts";
+import type { Announcement, CallDeps, CallView } from "../server/voice/call.ts";
 import { fakeTranscribeFile } from "../server/voice/longform.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
 
@@ -93,9 +93,9 @@ export class StubCalls implements CallLike {
     this.deps = deps;
   }
 
-  private make(agentId: string, direction: "in" | "out", status: CallView["status"], reason: string | null): CallView {
+  private make(agentId: string, direction: "in" | "out", status: CallView["status"], reason: string | null, notice = false): CallView {
     this.seq += 1;
-    const call: CallView = { id: `call${this.seq}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [] };
+    const call: CallView = { id: `call${this.seq}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [], ...(notice ? { notice: true } : {}) };
     this.calls.set(call.id, call);
     this.deps.saveCall({ ...call });
     return call;
@@ -109,6 +109,29 @@ export class StubCalls implements CallLike {
   ring(agentId: string, reason: string): CallView {
     this.log.push(`ring ${agentId} ${reason}`);
     return this.make(agentId, "out", "ringing", reason);
+  }
+
+  readonly announced: { agentId: string; text: string; callId: string }[] = [];
+  announceBusy = false;
+
+  announce(agentId: string, notice: Announcement): CallView | null {
+    if (this.announceBusy) return null;
+    const active = [...this.calls.values()].find((call) => call.status === "active");
+    const call = active ?? this.make(agentId, "out", "ringing", notice.text, true);
+    this.announced.push({ agentId: call.agentId, text: notice.text, callId: call.id });
+    return { ...call };
+  }
+
+  withdraw(callId: string): void {
+    this.log.push(`withdraw ${callId}`);
+    this.finish(callId, "ended");
+  }
+
+  finish(callId: string, status: CallView["status"]): void {
+    const call = this.calls.get(callId);
+    if (!call || (status === "ended" && call.status !== "ringing" && call.status !== "active")) return;
+    call.status = status;
+    this.deps.saveCall({ ...call });
   }
 
   async accept(callId: string): Promise<void> {
