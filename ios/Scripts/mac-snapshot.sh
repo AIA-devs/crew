@@ -1403,7 +1403,7 @@ pdf_blank() {
 
 pdf_text() {
   local mode="$1" tag="$2" w="$3" h="$4" name="document-pdf" agent="${agents[1]:-}" wx wy ww wh
-  local both=(52 217) unit=(109 234) files=(136 268)
+  local both=(52 217) unit=(106 234) after=(111 234) files=(136 268)
   local sentence="Both builds passed on the first try after the signing profile was renewed."
   [ -n "$agent" ] || return 0
   defaults delete "$prefs" crew.mac.filePaneWidth > /dev/null 2>&1 || true
@@ -1429,11 +1429,11 @@ pdf_text() {
 
   pdf_blank
   pdf_drag "${both[@]}" "${unit[@]}"
-  pdf_drag "${unit[@]}" "${both[@]}"
+  pdf_drag "${after[@]}" "${both[@]}"
   expect_text "$name-again-from-end-up-$mode" "$(copied)" "^$sentence" "Unit test" "!431"
   pdf_blank
   pdf_drag "${both[@]}" "${unit[@]}"
-  pdf_drag "${unit[@]}" "${files[@]}" 0.3 "$tag-$name-again-from-end-$mode"
+  pdf_drag "${after[@]}" "${files[@]}" 0.3 "$tag-$name-again-from-end-$mode"
   expect_text "$name-again-from-end-down-$mode" "$(copied)" "!Both builds" "431 passed" "Markdown file" "!saved back"
   pdf_blank
   pdf_drag "${both[@]}" "${unit[@]}"
