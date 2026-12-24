@@ -286,7 +286,7 @@ describe("supervisor", () => {
   const silentEnds = (app: TestApp) => app.store.events("subagent-silent").length;
   const wake = (app: TestApp, thread: string) => app.fake.inject(thread, 'Background command "Run the tests" completed (exit code 0)');
 
-  test("a sub-agent's turn that ends with exactly (silent) sends its super agent nothing, keeps its park and stays visible; the next report comes as usual", async () => {
+  test("a sub-agent's turn whose last line is (silent) sends its super agent nothing, keeps its park and stays visible, the text above that line too; the next report comes as usual", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const thread = await sub(app);
@@ -305,14 +305,17 @@ describe("supervisor", () => {
     assert.match(app.subs.show("alpha", thread).text, /--- assistant · [^\n]*\n\(silent\)$/);
 
     app.subs.park("alpha", thread, "ждёт тестов");
-    for (const text of ["(silent)", " *(Silent)*\n", "[[topic: x]]\n(silent)"]) {
+    const news = `Запись идёт.\n\n${"Кадр за кадром. ".repeat(40)}`.trim();
+    for (const text of ["(silent)", " *(Silent)*\n", "[[topic: x]]\n(silent)", `${news}\n\n(silent)\n[[status: ok]]`]) {
       wake(app, thread);
       app.fake.reply(thread, text);
       await app.supervisor.poll();
       assert.equal(app.subs.statusOf(app.store.sub(thread)!), "idle, parked: ждёт тестов", text);
     }
     assert.deepEqual(sentTo(app, alpha), []);
-    assert.equal(silentEnds(app), 4);
+    assert.deepEqual(app.store.events("subagent-silent").map((e) => (e.detail as { text?: string }).text), [news.slice(0, 500), undefined, undefined, undefined, undefined], "what stood above the line is on record");
+    assert.ok(app.subs.show("alpha", thread).text.includes(`${news}\n\n(silent)`));
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Запись идёт.");
     for (const text of ["Сборка упала. Повторить?", "Деплой прошёл"]) await app.subs.notify("alpha", thread, { from: "CI", re: null }, text);
     app.clock.advance(5_000);
     await app.subs.pump("alpha");
@@ -334,7 +337,7 @@ describe("supervisor", () => {
     assert.equal(sentTo(app, alpha).length, 1, "a restart replays nothing");
   });
 
-  test("a (silent) end still reaches the super agent after its question, with a send_to_user text, with other text, from a failed turn, a finished bg job or a linked thread", async () => {
+  test("a (silent) end still reaches the super agent after its question, with a send_to_user text, with text below it, from a failed turn, a finished bg job or a linked thread", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const thread = await sub(app);
@@ -354,6 +357,9 @@ describe("supervisor", () => {
     await app.subs.send("alpha", thread, "Сколько ещё?");
     app.fake.reply(thread, "(silent)");
     assert.deepEqual(await next(), [`${head}\n${mute}`], "steered into the turn of the brief");
+    await app.subs.send("alpha", thread, "Сколько ещё?");
+    app.fake.reply(thread, "Минут десять.\n\n(silent)");
+    assert.deepEqual(await next(), [`${head}\nМинут десять.`], "the text above the line is the answer");
     app.fake.inject(thread, "From crew:2: готово?");
     app.fake.reply(thread, "(silent)");
     assert.deepEqual(await next(), [], "said once");
@@ -385,17 +391,20 @@ describe("supervisor", () => {
     assert.deepEqual(await next(), [`${head}\n${line}\nНужно решение: A или B?`]);
     assert.match((app.store.events("forwarded")[0]!.detail as { line: string }).line, /ended a turn \(completed\): Нужно решение: A или B\?$/);
 
-    for (const text of ["Тесты ещё идут.\n\n(silent)", "(silent)\nНашёл ошибку в проде."]) {
-      wake(app, thread);
-      app.fake.reply(thread, text);
-      assert.deepEqual(await next(), [`${head}\n${text}`]);
-    }
+    wake(app, thread);
+    app.fake.sendToUser(thread, "Нужно решение: B или C?");
+    app.fake.reply(thread, "Пока делаю B.\n\n(silent)");
+    assert.deepEqual(await next(), [`${head}\n${line}\nНужно решение: B или C?\n\n(final text)\nПока делаю B.`], "a turn that is sent anyway hides nothing");
+
+    wake(app, thread);
+    app.fake.reply(thread, "(silent)\nНашёл ошибку в проде.");
+    assert.deepEqual(await next(), [`${head}\n(silent)\nНашёл ошибку в проде.`], "only the last line decides");
     wake(app, thread);
     app.fake.reply(thread, "[[topic: x]]");
     assert.deepEqual(await next(), [`${head}\n[[topic: x]]`], "no (silent), no silence");
     wake(app, thread);
-    app.fake.reply(thread, "(silent)", "failed");
-    assert.deepEqual(await next(), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · failed]\n(silent)`]);
+    app.fake.reply(thread, "Пишу файл.\n(silent)", "failed");
+    assert.deepEqual(await next(), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · failed]\nПишу файл.\n(silent)`]);
     const silentBefore = silentEnds(app);
 
     const job = (await (await app.subs.background("alpha", "Прогони e2e")).started)!;
@@ -404,14 +413,14 @@ describe("supervisor", () => {
     assert.deepEqual(await next(), [], "a bg job that waits for its own command");
     app.fake.background.set(job, 0);
     wake(app, job);
-    app.fake.reply(job, "(silent)");
-    assert.deepEqual(await next(), [`[Sub-agent ${job} «Прогони e2e» · turn ended · completed]\n(silent)\n(Background job: Crew marked it done and archived its thread.)`]);
+    app.fake.reply(job, "Всё зелёное.\n(silent)");
+    assert.deepEqual(await next(), [`[Sub-agent ${job} «Прогони e2e» · turn ended · completed]\nВсё зелёное.\n(Background job: Crew marked it done and archived its thread.)`]);
 
     const lead = app.fake.createThread({ title: "vw-1 · Лид", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
     app.subs.link("alpha", lead);
     await app.fake.send(lead, "/ticket");
-    app.fake.reply(lead, "(silent)");
-    assert.deepEqual(await next(), [`[Linked thread ${lead} «vw-1 · Лид» · turn ended · completed]\n(silent)`]);
+    app.fake.reply(lead, "Влито.\n(silent)");
+    assert.deepEqual(await next(), [`[Linked thread ${lead} «vw-1 · Лид» · turn ended · completed]\nВлито.\n(silent)`]);
     assert.equal(silentEnds(app), silentBefore + 1);
   });
 
@@ -459,7 +468,7 @@ describe("supervisor", () => {
     assert.deepEqual(sentTo(app, alpha), [], "parked, with nothing of its own running: it waits for events by design");
 
     const other = await startSub(app, "alpha", { title: "Другая", brief: "Бриф." });
-    app.fake.reply(other, "(silent)");
+    app.fake.reply(other, "Жду сборку.\n\n(silent)");
     await later(ASLEEP_MS);
     assert.deepEqual(sentTo(app, other), [nudgeText("none")]);
     app.fake.reply(other, "(silent)");
@@ -1730,7 +1739,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     for (let i = 0; i < REPORTS; i += 1) {
       app.fake.inject(thread, `Background command "Watch ${i}" completed (exit code 0)`);
       app.fake.messageList.get(thread)!.at(-1)!.creationSource = "provider";
-      app.fake.reply(thread, "(silent)");
+      app.fake.reply(thread, i % 2 ? "(silent)" : `Смотрю ${i}.\n\n(silent)`);
       await app.supervisor.poll();
     }
     app.fake.inject(thread, "The footer is mine.", "agent", "crew:beta-1");
