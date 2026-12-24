@@ -21,6 +21,7 @@ How to keep it:
 - Fixed: what a sub-agent sent with T3's `send_to_user` while it worked was lost; its super agent now gets it with the end of that turn.
 - Fixed: an agent's long conversation is no longer cut down to a summary behind Crew's back. Crew saves the memory and starts a new context before Claude Code would compact it, at 330,000 tokens today; if a compaction happens all the same, Crew notices it, recovers what was lost into the memory files and starts a new context.
 - Fixed: after a new context an agent is no longer flooded with messages that its memory was brought up to date. What changed comes in one short message, or a few when it takes longer than 10 minutes, without repeats.
+- Agents doubt what they are about to tell you and look it up first. They say by themselves when something is not normal, answer "why" with the cause, and ask before they change a process you run with them.
 
 ## 0.1.0 (67) - 2026-12-23
 
