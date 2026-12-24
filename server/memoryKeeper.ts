@@ -150,12 +150,12 @@ export class MemoryKeeper {
     return { input: rest.length > 0 ? this.input(row, part.said, true) : whole, rest };
   }
 
-  private instance(): { id: string } | { until: string | null } {
+  private instance(agentId: string): { id: string } | { until: string | null } {
     const { fallback, model, provider } = this.deps;
     if (!fallback) return { id: provider };
-    const id = fallback.pick("agent", model);
+    const id = fallback.pick("agent", model, agentId);
     if (id !== null) return { id };
-    const until = fallback.chain("agent").map((item) => fallback.until(item, model)).filter((item): item is string => item !== null).sort()[0];
+    const until = fallback.chain("agent", agentId).map((item) => fallback.until(item, model)).filter((item): item is string => item !== null).sort()[0];
     return { until: until ?? null };
   }
 
@@ -166,7 +166,7 @@ export class MemoryKeeper {
   private async start(row: MemoryPassRow): Promise<boolean> {
     const { store, t3, clock, agents, model, effort } = this.deps;
     const now = clock();
-    const picked = this.instance();
+    const picked = this.instance(row.agentId);
     if ("id" in picked && this.deps.logins?.holds(picked.id)) return false;
     const prepared = this.prepare(row);
     if (prepared === null) {

@@ -5,6 +5,7 @@ import { resolve as resolvePath, sep } from "node:path";
 import type { Agents } from "./agents.ts";
 import { DEFAULT_MODEL, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
 import type { Chat } from "./chat.ts";
+import { instanceNames } from "./config.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
 import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, withFinal } from "./protocol.ts";
@@ -151,11 +152,15 @@ function cut(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function ownChainText(chain: string[]): string {
+  return `This agent's own chain is ${chain.join(" → ")}: Crew starts each one on the first whose usage limit is not reached. One the limit stops goes on at once on the next, and stays there until that one's limit runs out too; one started with --instance never moves.`;
+}
+
 export const START_ADOPT_MS = 10 * 60 * 1000;
 export const SUBAGENT_EFFORT = "xhigh";
 export const BG_DEFAULTS = { model: BG_MODELS.sonnet!, effort: "high" };
 
-type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean; provider?: string; pinned?: boolean };
+type Prepared = { title: string; model: string; effort?: string; base: string | null; branch: string | null; message: string; task: string | null; projectRoot: string; background?: boolean; provider?: string; pinned?: boolean; byChoice?: boolean };
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
 export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string; login?: boolean; movedTo?: string };
@@ -188,34 +193,35 @@ export class Subagents {
   }
 
   configuredProvider(agentId: string): string {
-    return this.deps.agents.config(agentId).subProvider || this.globalProvider();
+    return this.deps.agents.config(agentId).subProvider?.join(" → ") ?? this.globalProvider();
+  }
+
+  ownChain(agentId: string): string[] | null {
+    const own = this.deps.agents.ownInstances(agentId, "sub");
+    return own.length > 1 ? own : null;
   }
 
   chosenProvider(agentId: string): string | null {
-    const stored = this.deps.store.agent(agentId)?.sub_provider || null;
-    if (stored) return stored;
-    try {
-      return this.deps.agents.config(agentId).subProvider || null;
-    } catch {
-      return null;
-    }
+    const own = this.deps.agents.ownInstances(agentId, "sub");
+    return own.length === 1 ? own[0]! : null;
   }
 
-  chainProvider(model: string | null): string | null {
+  chainProvider(agentId: string, model: string | null): string | null {
     const fallback = this.deps.fallback;
-    if (!fallback?.enabled("sub") || fallback.chain("sub")[0] !== this.globalProvider()) return null;
-    return fallback.pick("sub", model);
+    if (!fallback?.enabled("sub", agentId)) return null;
+    if (!this.ownChain(agentId) && fallback.chain("sub", null)[0] !== this.globalProvider()) return null;
+    return fallback.pick("sub", model, agentId);
   }
 
   defaultProvider(agentId: string, model: string | null = DEFAULT_MODEL): string {
-    return this.chosenProvider(agentId) ?? this.chainProvider(model) ?? this.globalProvider();
+    return this.chosenProvider(agentId) ?? this.chainProvider(agentId, model) ?? this.ownChain(agentId)?.[0] ?? this.globalProvider();
   }
 
   managed(sub: SubRow): boolean {
     const fallback = this.deps.fallback;
-    if (!fallback?.enabled("sub") || sub.pinned || sub.linked || sub.state !== "active") return false;
-    if (this.chosenProvider(sub.agent_id) !== null) return false;
-    return fallback.inChain("sub", sub.provider || this.globalProvider());
+    if (!fallback?.enabled("sub", sub.agent_id) || sub.linked || sub.state !== "active") return false;
+    if (sub.pinned && !(sub.by_choice && this.ownChain(sub.agent_id))) return false;
+    return fallback.inChain("sub", sub.agent_id, sub.provider || this.globalProvider());
   }
 
   private threadSelection(threadId: string): ModelSelection | null {
@@ -255,7 +261,7 @@ export class Subagents {
     const current = this.threadSelection(threadId);
     const from = current?.instanceId || sub.provider || this.globalProvider();
     const model = current?.model || sub.model || DEFAULT_MODEL;
-    const to = fallback.firstWithRoom(fallback.chain("sub"), model, from);
+    const to = fallback.firstWithRoom(fallback.chain("sub", sub.agent_id), model, from);
     if (to === null || to === from) return null;
     try {
       await this.deps.agents.withThread(threadId, () => this.deps.t3.setSelection!(threadId, this.selectionTo(sub, current, to)));
@@ -277,15 +283,15 @@ export class Subagents {
 
   async settleInstance(sub: SubRow): Promise<boolean> {
     const fallback = this.deps.fallback;
-    if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return false;
+    if (!fallback || !this.managed(sub) || this.ownChain(sub.agent_id) || !this.deps.t3.setSelection) return false;
     const threadId = sub.thread_id;
     const failed = this.moveFailedAt.get(threadId);
     if (failed !== undefined && this.now() - failed < MOVE_RETRY_MS) return false;
     const current = this.threadSelection(threadId);
     const from = current?.instanceId || sub.provider || this.globalProvider();
     const model = current?.model || sub.model || DEFAULT_MODEL;
-    const chain = fallback.chain("sub");
-    const to = fallback.pick("sub", model);
+    const chain = fallback.chain("sub", sub.agent_id);
+    const to = fallback.pick("sub", model, sub.agent_id);
     if (to === null || to === from || chain.indexOf(to) >= chain.indexOf(from)) return false;
     if (fallback.account(to).key === fallback.account(from).key) return false;
     const ready = () => !this.deps.limits?.get(threadId) && this.deps.store.queuedFor(threadId) === 0 && !this.isRunning(sub) && this.deps.t3.backgroundTasks(threadId) === 0 && !this.switchedByHand(threadId);
@@ -367,7 +373,7 @@ export class Subagents {
     const model = current?.model || sub.model || DEFAULT_MODEL;
     const room = fallback.room(from, model);
     if (room.ok || room.why === "missing") return null;
-    const to = fallback.firstWithRoom(fallback.chain("sub"), model, from);
+    const to = fallback.firstWithRoom(fallback.chain("sub", sub.agent_id), model, from);
     if (to === null || to === from) return null;
     try {
       await this.deps.t3.setSelection(threadId, this.selectionTo(sub, current, to));
@@ -435,13 +441,14 @@ export class Subagents {
     const configured = this.configuredProvider(agentId);
     const chosen = Boolean(this.deps.store.agent(agentId)?.sub_provider);
     const pinned = this.chosenProvider(agentId) !== null;
+    const own = this.ownChain(agentId);
     const stamp = (date: Date) => this.deps.agents.stamp(date);
     const fallback = this.deps.fallback;
-    const chain = fallback?.enabled("sub") ? fallback.chain("sub") : null;
-    const auto = chain === null ? "" : pinned ? " Crew never moves them to another subscription by itself." : ` Crew picks the first of ${chain.join(" → ")} whose usage limit is not reached, and moves a sub-agent along that chain when its subscription's limit runs out.`;
+    const chain = fallback?.enabled("sub", null) ? fallback.chain("sub", null) : null;
+    const auto = own !== null ? ` ${ownChainText(own)}` : chain === null ? "" : pinned ? " Crew never moves them to another subscription by itself." : ` Crew picks the first of ${chain.join(" → ")} whose usage limit is not reached, and moves a sub-agent along that chain when its subscription's limit runs out.`;
     const head = chosen
       ? `New sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider, list))}, chosen with crew sub instance (without it: ${configured}; crew sub instance --reset goes back).${auto}`
-      : `New sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider, list))} (the default; crew sub instance <name> changes it).${auto}`;
+      : `New sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider, list))} (${own !== null ? "from this agent's configuration" : "the default"}; crew sub instance <name> changes it).${auto}`;
     if (list === null) return { text: `${head}\nT3's provider instances could not be read.`, provider, configured, chosen, instances: [] };
     const rows = list
       .filter((item) => item.driver === CLAUDE_DRIVER)
@@ -466,16 +473,24 @@ export class Subagents {
     };
   }
 
-  setDefaultProvider(agentId: string, name: string | null): { text: string; provider: string } {
+  setDefaultProvider(agentId: string, names: string | string[] | null): { text: string; provider: string } {
     this.deps.agents.config(agentId);
-    if (name === null) {
+    if (names === null) {
       this.deps.store.updateAgent(agentId, { sub_provider: null });
       this.deps.store.addEvent("sub-provider", agentId, { provider: null });
       const provider = this.defaultProvider(agentId);
       return { text: `back to the default: new sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider))}`, provider };
     }
-    const view = this.requireInstance(name);
-    this.deps.store.updateAgent(agentId, { sub_provider: view.id });
+    const wanted = instanceNames(names);
+    const views = (wanted.length > 0 ? wanted : [""]).map((name) => this.requireInstance(name));
+    const ids = views.map((item) => item.id);
+    this.deps.store.updateAgent(agentId, { sub_provider: ids.join(" ") });
+    if (ids.length > 1) {
+      const provider = this.defaultProvider(agentId);
+      this.deps.store.addEvent("sub-provider", agentId, { provider: ids[0], chain: ids });
+      return { text: `new sub-agents and bg jobs start on ${this.instanceLabel(this.instance(provider))}. ${ownChainText(ids)} The ones already started on one of these follow the chain too.`, provider };
+    }
+    const view = views[0]!;
     this.deps.store.addEvent("sub-provider", agentId, { provider: view.id });
     return { text: `new sub-agents and bg jobs start on ${this.instanceLabel(view)}; the ones already started stay where they are (crew sub switch <id> ${view.id} moves one)`, provider: view.id };
   }
@@ -642,10 +657,11 @@ export class Subagents {
       branch = branchName(agentId, title, (this.deps.randomSuffix ?? randomSuffix)());
     }
     const task = input.task?.trim() || null;
-    const chosen = input.instance?.trim() ? this.requireInstance(input.instance).id : this.chosenProvider(agentId);
-    const provider = chosen ?? this.chainProvider(model) ?? this.globalProvider();
+    const named = input.instance?.trim() ? this.requireInstance(input.instance).id : null;
+    const byChoice = named === null && this.chosenProvider(agentId) !== null;
+    const provider = named ?? this.defaultProvider(agentId, model);
     const ownProfile = this.instance(provider).own;
-    return { title, model, effort: input.effort?.trim() || SUBAGENT_EFFORT, base, branch, message: this.briefText(agentId, brief, ownProfile), task, projectRoot: agent.projectRoot, background: input.background === true, provider, pinned: chosen !== null };
+    return { title, model, effort: input.effort?.trim() || SUBAGENT_EFFORT, base, branch, message: this.briefText(agentId, brief, ownProfile), task, projectRoot: agent.projectRoot, background: input.background === true, provider, pinned: named !== null || byChoice, byChoice };
   }
 
   async start(agentId: string, input: SubStartInput): Promise<StartResult> {
@@ -666,6 +682,7 @@ export class Subagents {
         base: prepared.base,
         provider: prepared.provider ?? null,
         pinned: prepared.pinned ? 1 : 0,
+        by_choice: prepared.byChoice ? 1 : 0,
       });
       this.deps.store.enqueueSub(agentId, placeholder, "start", prepared as unknown as Record<string, unknown>);
     });

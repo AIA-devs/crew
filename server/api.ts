@@ -399,6 +399,7 @@ export class Api {
       },
       "sub/instance": (agentId, body) => {
         if (body.reset === true) return deps.subs.setDefaultProvider(agentId, null);
+        if (Array.isArray(body.instances) && body.instances.length > 0) return deps.subs.setDefaultProvider(agentId, body.instances.map((item) => str(item)));
         if (body.instance) return deps.subs.setDefaultProvider(agentId, str(body.instance));
         return deps.subs.instanceReport(agentId);
       },
@@ -537,10 +538,10 @@ export class Api {
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
       `context: ${tokens ? `${tokens.used} tokens (${deps.agents.capLine(agentId, tokens)})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
-      `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}`,
+      `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}${deps.agents.ownChainLine(agentId, "agent")}`,
       `Open questions: ${questions.length}`,
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
-      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; new ones and bg jobs start on ${deps.subs.defaultProvider(agentId)}`,
+      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; new ones and bg jobs start on ${deps.subs.defaultProvider(agentId)}${deps.agents.ownChainLine(agentId, "sub")}`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
       `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),

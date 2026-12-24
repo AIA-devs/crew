@@ -777,7 +777,7 @@ export class Supervisor {
     this.postSent(agentId, threadId, run.runId);
     const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
     if (hit) {
-      this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(), threadId, run);
+      this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
       if (source !== "keepalive" && source !== "checkpoint" && source !== "prepare") this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
       await this.pauseAgent(agentId, threadId, run, source, callId, hit);
       return;
@@ -787,7 +787,7 @@ export class Supervisor {
       this.pauseAgentLogin(agentId, threadId, run, source, callId);
       return;
     }
-    this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(), threadId, run);
+    this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
     this.limitPassed(threadId, run);
     if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
       await this.handleControlRun(agentId, threadId, run, source);
@@ -878,9 +878,9 @@ export class Supervisor {
     this.spokenEarly.delete(run.runId);
     this.fragments.delete(run.runId);
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, limit: true });
-    const current = this.recordLimit(threadId, run, hit, this.deps.agents.provider(), null);
+    const current = this.recordLimit(threadId, run, hit, this.deps.agents.provider(agentId), null);
     const fallback = this.deps.fallback;
-    const next = fallback && current && fallback.enabled("agent") ? this.deps.agents.selectionFor(agentId, current) : null;
+    const next = fallback && current && fallback.enabled("agent", agentId) ? this.deps.agents.selectionFor(agentId, current) : null;
     const moved = next && current && fallback!.account(next.instanceId).key !== fallback!.account(current.instanceId).key ? next.instanceId : null;
     if (moved && source !== "keepalive") {
       const send = store.send(run.runId);
@@ -905,7 +905,7 @@ export class Supervisor {
     const account = own?.own ? { provider: current!.instanceId, name: own.name, home: own.home } : null;
     const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive", ...(account ? { provider: account.provider, account } : {}) });
     const when = limits.label(limits.shownAt(pause));
-    if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.limitLater(when));
+    if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.limitLater(when, pause.account));
     if (source === "andrei-call" && callId) await this.reply(callId, limitCallText(when), run);
   }
 
@@ -920,7 +920,7 @@ export class Supervisor {
     this.spokenEarly.delete(run.runId);
     this.fragments.delete(run.runId);
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, login: true });
-    const instance = this.deps.agents.ranOn(threadId) ?? this.threadSelection(threadId)?.instanceId ?? this.deps.agents.provider();
+    const instance = this.deps.agents.ranOn(threadId) ?? this.threadSelection(threadId)?.instanceId ?? this.deps.agents.provider(agentId);
     const login = this.deps.logins!.failed(instance, threadId, run);
     this.deps.limits?.pauseLogin({ agentId, threadId, kind: "agent", run, login, quiet: source === "keepalive", provider: instance });
     if (source === "andrei-call" && callId) this.unansweredCalls.set(threadId, { callId, run });

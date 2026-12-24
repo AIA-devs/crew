@@ -737,7 +737,13 @@ describe("crew sub instance and crew sub switch", () => {
     const unknown = await crew(["sub", "instance", "claudeMicro2"], { env });
     assert.equal(unknown.stderr, "crew: T3 has no provider instance claudeMicro2; its Claude instances: claudeAgent, claudeSub, claudeMicro1\n");
     assert.equal(app.store.agent("alpha")!.sub_provider, null, "a refused name changes nothing");
-    assert.equal((await crew(["sub", "instance", "a", "b"], { env })).stderr, "crew: usage: crew sub instance [<name>|--reset]\n");
+    assert.match((await crew(["sub", "instance", "claudeSub", "claudeMicro2"], { env })).stderr, /^crew: T3 has no provider instance claudeMicro2;/);
+    assert.equal(app.store.agent("alpha")!.sub_provider, null, "a chain with a refused name changes nothing either");
+    assert.equal((await crew(["sub", "instance", "--reset", "claudeSub"], { env })).stderr, "crew: usage: crew sub instance [<name> [<next>…]|--reset]\n");
+    const chain = "This agent's own chain is claudeMicro1 → claudeSub: Crew starts each one on the first whose usage limit is not reached. One the limit stops goes on at once on the next, and stays there until that one's limit runs out too; one started with --instance never moves.";
+    assert.equal((await crew(["sub", "instance", "claudeMicro1", "claudeSub"], { env })).stdout, `new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1). ${chain} The ones already started on one of these follow the chain too.\n`);
+    assert.ok((await crew(["sub", "instance"], { env })).stdout.startsWith(`New sub-agents and bg jobs start on claudeMicro1 (Claude · micro1), chosen with crew sub instance (without it: claudeAgent; crew sub instance --reset goes back). ${chain}\nClaude instances in T3:\n`));
+    assert.match((await crew(["status"], { env })).stdout, /; new ones and bg jobs start on claudeMicro1 · own chain claudeMicro1 → claudeSub\n/);
 
     const set = await crew(["sub", "instance", "claudeMicro1"], { env });
     assert.equal(set.stdout, "new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1); the ones already started stay where they are (crew sub switch <id> claudeMicro1 moves one)\n");

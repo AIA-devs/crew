@@ -11,7 +11,7 @@ import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts"
 import { HANDOVER_HEAD } from "../server/handover.ts";
 import { limitSwitchText } from "../server/subagents.ts";
 import { CLAUDE_USAGE_URL } from "../server/usage.ts";
-import { boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
+import { type AgentsArg, boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
 
 function texts(app: TestApp, agentId: string): string[] {
   return app.store
@@ -1154,7 +1154,7 @@ describe("a fallback chain of Claude subscriptions", () => {
   const remember = (agentId: string, line: string) => writeFileSync(join(app.agents.memoryDir(agentId), "memory.md"), `# Memory\n\n## Standing rules\n\n- ${line}\n`);
   const lastSelection = (threadId: string) => app.fake.selections.filter((s) => s.threadId === threadId).at(-1)?.modelSelection?.instanceId ?? null;
 
-  function chainApp(used: { owner: number; micro: number; ownerReset?: string | null } | null = null, env: Record<string, string> = {}): { signIn: (expiresAt: number | null) => void; restart: () => Promise<void> } {
+  function chainApp(used: { owner: number; micro: number; ownerReset?: string | null } | null = null, env: Record<string, string> = {}, agents?: AgentsArg): { signIn: (expiresAt: number | null) => void; restart: () => Promise<void> } {
     const state = used;
     const usageFetch = async (url: string, init: { headers: Record<string, string> }) => {
       if (url !== CLAUDE_USAGE_URL || !state) return new Response("{}", { status: 404 });
@@ -1164,7 +1164,7 @@ describe("a fallback chain of Claude subscriptions", () => {
       return new Response(JSON.stringify({ limits: [{ kind: "weekly_all", group: "weekly", percent, percent_precise: percent, severity: "normal", resets_at: resetsAt, scope: null, is_active: true }] }), { status: 200 });
     };
     const overrides = used ? { usageFetch } : {};
-    app = makeApp({ env: { ...CHAIN, ...(used ? { CREW_USAGE: "on" } : {}), ...env }, overrides });
+    app = makeApp({ env: { ...CHAIN, ...(used ? { CREW_USAGE: "on" } : {}), ...env }, agents, overrides });
     const microHome = join(app.fx.dir, "claude-micro1");
     app.fake.instanceList = [
       { id: "claudeAgent", driver: "claudeAgent", name: "Claude", home: null },
@@ -1602,6 +1602,121 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.supervisor.poll();
     assert.deepEqual(limitNotices("alpha").filter((t) => t.startsWith("Claude’s")), ["Claude’s usage limit is reached: paused until 13:00, then Crew continues."]);
     assert.equal(app.limits.get(alpha)!.moved ?? null, null);
+  });
+
+  test("an agent with chains of its own spends its first subscription and goes on at once on the next when that is out, with what it started on its own choice before; one started with --instance and the other agents stay where they are; new work goes back to the first at once, a sub-agent only when its own subscription is out", async () => {
+    const used = { owner: 20, micro: 40 };
+    const { restart } = chainApp(used, { CREW_PROVIDER_FALLBACK: "", CREW_SUB_PROVIDER_FALLBACK: "" }, (defaults) => [{ ...defaults[0], provider: ["claudeCrewMicro1", "claudeCrew"] }, defaults[1]!]);
+    await app.usage.check();
+    const { alpha, beta } = await boot(app);
+    assert.deepEqual([on(alpha), on(beta)], ["claudeCrewMicro1", "claudeCrew"]);
+    app.subs.setDefaultProvider("alpha", "claudeMicro1");
+    const earlier = await sub(app, "alpha", "Ещё до цепочки");
+    app.subs.setDefaultProvider("alpha", ["claudeMicro1", "claudeSub"]);
+    const chained = await sub(app, "alpha", "По цепочке");
+    const named = await startSub(app, "alpha", { title: "Только там", brief: "Сделай.", instance: "claudeMicro1" });
+    const betaNamed = await startSub(app, "beta", { title: "Чужой", brief: "Сделай.", instance: "claudeMicro1" });
+    const betaFree = await sub(app, "beta", "Свой");
+    const provider = (id: string) => app.store.sub(id)!.provider;
+    assert.deepEqual([earlier, chained, named, betaNamed, betaFree].map(provider), ["claudeMicro1", "claudeMicro1", "claudeMicro1", "claudeMicro1", "claudeSub"]);
+    const port = await app.listen();
+    const cli = async (agentId: string, command: string, body: object = {}) => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/cli/${command}`, { method: "POST", headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": live(agentId), "content-type": "application/json" }, body: JSON.stringify(body) });
+      return ((await response.json()) as { text: string }).text;
+    };
+
+    await app.supervisor.poll();
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    for (const id of [alpha, earlier, chained, named, betaNamed]) app.fake.hitLimit(id, MICRO_RESET);
+    await app.supervisor.poll();
+    const owner = live("alpha");
+    assert.notEqual(owner, alpha);
+    assert.equal(on(owner), "claudeCrew");
+    assert.ok(opening("alpha").includes("## Your turn that the usage limit stopped"));
+    assert.ok(opening("alpha").includes("The usage limit of Claude · micro1 is reached until Tue 2026-12-01 15:00, so your work now runs on claudeCrew (Claude · Crew)."));
+    assert.deepEqual([earlier, chained, named, betaNamed, betaFree].map(provider), ["claudeSub", "claudeSub", "claudeMicro1", "claudeMicro1", "claudeSub"]);
+    for (const id of [earlier, chained]) assert.equal(said(sentTo(app, id).at(-1)!), limitSwitchText("claudeMicro1 (Claude · micro1)", "claudeSub (Claude · Sub-agents)"));
+    assert.deepEqual(app.limits.list().filter((pause) => !pause.moved).map((pause) => pause.threadId).sort(), [named, betaNamed].sort());
+    assert.deepEqual(app.store.events("fallback-switch").map((event) => [event.agentId, (event.detail as { role: string }).role, (event.detail as { to: string }).to]).sort(), [["alpha", "agent", "claudeCrew"], ["alpha", "sub", "claudeSub"]]);
+    await app.supervisor.poll();
+    assert.equal(app.hub.bannerFrame().text.includes("The usage limit of Claude · micro1 is reached until 15:00: Alpha works on Claude meanwhile."), true, app.hub.bannerFrame().text);
+    assert.equal(app.hub.bannerFrame().text.includes("agents work on"), false);
+    assert.equal(provider(await sub(app, "alpha", "Новый")), "claudeSub");
+    assert.equal(provider((await (await app.subs.background("alpha", "Проверь сборку.")).started)!), "claudeSub");
+    const status = await cli("alpha", "status");
+    assert.ok(status.includes(`Thread: ${owner} · on claudeCrew · own chain claudeCrewMicro1 (limit reached until Tue 2026-12-01 15:00) → claudeCrew\n`), status);
+    assert.ok(status.includes("new ones and bg jobs start on claudeSub · own chain claudeMicro1 (limit reached until Tue 2026-12-01 15:00) → claudeSub\n"), status);
+    assert.equal((await cli("beta", "status")).includes("own chain"), false);
+    app.fake.reply(owner, "Продолжаю отчёт.");
+    app.fake.reply(chained, "Готово, жду ответа.");
+    await app.supervisor.poll();
+    app.store.addMemoryPass("alpha", "2026-12-01T00:00:00.000Z", app.clock.now().toISOString());
+    await app.keeper.tick();
+    assert.deepEqual(app.store.events("memory-pass").map((event) => [event.agentId, (event.detail as { instance: string }).instance]), [["alpha", "claudeCrew"]], "the pass over its memory is its work too");
+
+    app.clock.set("2026-12-01T15:01:30.000Z");
+    await restart();
+    used.micro = 1;
+    await app.usage.check();
+    for (let i = 0; i < 3; i += 1) await app.supervisor.poll();
+    assert.equal(app.hub.bannerFrame().text, "");
+    assert.equal(provider(await sub(app, "alpha", "После сброса")), "claudeMicro1", "new work starts on the first one again at once, also after a restart");
+    await app.subs.send("alpha", chained, "Продолжай.");
+    assert.deepEqual([provider(chained), app.fake.thread(chained)!.selection!.instanceId, sentTo(app, chained).at(-1)], ["claudeSub", "claudeSub", "Продолжай."], "a sub-agent keeps its context where it has room");
+    for (let i = 0; i < 6; i += 1) {
+      if (app.fake.activeRun(owner)) app.fake.reply(owner, "(silent)");
+      app.clock.advance(3 * 60_000);
+      await app.supervisor.poll();
+    }
+    await app.actions.andreiText("alpha", "Что с отчётом?");
+    assert.deepEqual([live("alpha"), lastSelection(owner), sentTo(app, owner).includes(CREW_MESSAGES.checkpoint)], [owner, "claudeCrew", false], "the agent itself keeps a live context too");
+    app.fake.reply(owner, "(silent)");
+    await app.supervisor.poll();
+    app.fake.setCacheExpiry(owner, app.clock.now().toISOString());
+    await app.actions.andreiText("alpha", "Что нового?");
+    assert.equal(on(live("alpha")), "claudeCrewMicro1", "after a pause so long that its cache is gone it goes back");
+    assert.equal(on(live("beta")), "claudeCrew");
+
+    app.fake.hitLimit(chained, "2026-12-01T18:00:00.000Z");
+    app.fake.hitLimit(betaFree, "2026-12-01T18:00:00.000Z");
+    await app.supervisor.poll();
+    assert.deepEqual([provider(chained), provider(betaFree)], ["claudeMicro1", "claudeSub"], "out where it is: it goes on at once on the first with room, and only along its agent's own chain");
+    assert.equal(app.limits.get(betaFree)!.moved ?? null, null);
+    assert.equal(provider(await sub(app, "beta", "Ещё один")), "claudeSub");
+    assert.equal(app.store.events("agent-moved").some((event) => event.agentId === "beta"), false);
+  });
+
+  test("an agent that gets chains while it works moves to its first subscription after a long pause, its sub-agents stay where they run and only move when that is out", async () => {
+    const used = { owner: 20, micro: 40 };
+    const { restart } = chainApp(used, { CREW_PROVIDER_FALLBACK: "", CREW_SUB_PROVIDER_FALLBACK: "" });
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    app.subs.setDefaultProvider("alpha", "claudeSub");
+    const running = await sub(app, "alpha", "Длинная");
+    const idle = await sub(app, "alpha", "Ждёт");
+    app.fake.reply(idle, "Готово, жду.");
+    const agents = JSON.parse(readFileSync(app.fx.agentsFile, "utf8"));
+    agents[0].provider = ["claudeCrewMicro1", "claudeCrew"];
+    writeFileSync(app.fx.agentsFile, JSON.stringify(agents));
+    await restart();
+    app.subs.setDefaultProvider("alpha", ["claudeMicro1", "claudeSub"]);
+    await app.usage.check();
+    for (let i = 0; i < 3; i += 1) {
+      if (app.fake.activeRun(alpha)) app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+    }
+    assert.deepEqual([live("alpha"), app.store.agent("alpha")!.stale], [alpha, 0], "a live context is not dropped for it");
+    app.fake.setCacheExpiry(alpha, app.clock.now().toISOString());
+    await app.actions.andreiText("alpha", "Привет");
+    assert.equal(on(live("alpha")), "claudeCrewMicro1");
+    assert.ok(opening("alpha").includes("your work now runs on claudeCrewMicro1 (Claude · Crew · micro1)."));
+    assert.equal(opening("alpha").includes("has room again"), false, "it has never been there");
+    assert.deepEqual(app.fake.selectionSets, []);
+    assert.equal(app.hub.bannerFrame().text, "");
+    app.fake.hitLimit(running, RESET);
+    await app.supervisor.poll();
+    await app.subs.send("alpha", idle, "Продолжай.");
+    assert.deepEqual([running, idle].map((id) => [app.store.sub(id)!.provider, app.fake.thread(id)!.selection!.instanceId]), [["claudeMicro1", "claudeMicro1"], ["claudeMicro1", "claudeMicro1"]]);
   });
 
   test("work paused because no subscription had room moves as soon as the next one has room again, before its own limit resets", async () => {

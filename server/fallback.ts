@@ -19,7 +19,9 @@ export type Room = { ok: true } | { ok: false; until: string | null; why: "limit
 
 export type AccountHit = { key: string; scope: string | null; until: string; at: string; instance: string };
 
-export type Moved = { role: Role; from: string; to: string; until: string | null; back: boolean };
+type Away = { from: Account; to: Account; until: string | null };
+
+export type Moved = { agentId: string | null; role: Role; from: string; to: string; until: string | null; back: boolean };
 
 export function modelFamily(model: string | null | undefined): string | null {
   const match = /(?:^|[^a-z])(opus|fable|sonnet|haiku)(?:[^a-z]|$)/i.exec(model ?? "");
@@ -64,6 +66,8 @@ export type FallbackDeps = {
   store: Pick<Store, "setting" | "setSetting" | "addEvent">;
   clock: () => Date;
   chains: Record<Role, string[]>;
+  own?(agentId: string, role: Role): string[];
+  agents?(): { id: string; name: string }[];
   leftPercent: number;
   claudeHome: string;
   instances(): T3Instance[] | null;
@@ -81,23 +85,37 @@ function isHit(value: unknown): value is AccountHit {
 export class Fallback {
   private readonly deps: FallbackDeps;
   private cache: { at: number; list: T3Instance[] | null } | null = null;
-  private picked: Partial<Record<Role, string | null>> = {};
+  private readonly picked = new Map<string, string | null>();
   private bannerText: string | null = null;
 
   constructor(deps: FallbackDeps) {
     this.deps = deps;
   }
 
-  chain(role: Role): string[] {
-    return this.deps.chains[role];
+  own(role: Role, agentId: string | null): string[] | null {
+    const list = agentId === null ? [] : (this.deps.own?.(agentId, role) ?? []);
+    return list.length > 0 ? list : null;
   }
 
-  enabled(role: Role): boolean {
-    return this.chain(role).length > 1;
+  chain(role: Role, agentId: string | null): string[] {
+    return this.own(role, agentId) ?? this.deps.chains[role];
   }
 
-  inChain(role: Role, id: string | null | undefined): boolean {
-    return id !== null && id !== undefined && this.chain(role).includes(id);
+  enabled(role: Role, agentId: string | null): boolean {
+    return this.chain(role, agentId).length > 1;
+  }
+
+  inChain(role: Role, agentId: string | null, id: string): boolean {
+    return this.chain(role, agentId).includes(id);
+  }
+
+  chainText(role: Role, agentId: string | null, model: string | null, stamp: (iso: string) => string): string {
+    const marks = this.chain(role, agentId).map((id) => {
+      const room = this.room(id, model);
+      if (room.ok) return id;
+      return `${id} (${room.why === "missing" ? "not a Claude instance of T3" : `limit reached${room.until ? ` until ${stamp(room.until)}` : ""}`})`;
+    });
+    return marks.join(" → ");
   }
 
   private now(): number {
@@ -180,8 +198,8 @@ export class Fallback {
     return why === null ? { ok: true } : { ok: false, until, why };
   }
 
-  pick(role: Role, model: string | null): string | null {
-    for (const id of this.chain(role)) if (this.room(id, model).ok) return id;
+  pick(role: Role, model: string | null, agentId: string | null): string | null {
+    for (const id of this.chain(role, agentId)) if (this.room(id, model).ok) return id;
     return null;
   }
 
@@ -223,42 +241,60 @@ export class Fallback {
     return latest;
   }
 
+  private scopes(role: Role): (string | null)[] {
+    return [null, ...(this.deps.agents?.() ?? []).filter((agent) => this.own(role, agent.id) !== null).map((agent) => agent.id)];
+  }
+
   refresh(model: string | null): Moved[] {
     const moves: Moved[] = [];
-    const roles: Role[] = ["agent", "sub"];
-    for (const role of roles) {
-      if (!this.enabled(role)) continue;
-      const primary = this.chain(role)[0]!;
-      const now = this.pick(role, model);
-      const before = this.picked[role];
-      this.picked[role] = now;
-      if (before === undefined || before === now) continue;
-      const to = now ?? primary;
-      const from = before ?? primary;
-      if (to === from) continue;
-      const move: Moved = { role, from, to, until: this.until(from, model), back: this.chain(role).indexOf(to) < this.chain(role).indexOf(from) };
-      moves.push(move);
-      this.deps.store.addEvent("fallback-switch", null, { ...move, none: now === null });
+    for (const role of ["agent", "sub"] as Role[]) {
+      for (const agentId of this.scopes(role)) {
+        if (!this.enabled(role, agentId)) continue;
+        const chain = this.chain(role, agentId);
+        const primary = chain[0]!;
+        const now = this.pick(role, model, agentId);
+        const key = `${role}:${agentId ?? ""}`;
+        const before = this.picked.get(key);
+        this.picked.set(key, now);
+        if (before === undefined || before === now) continue;
+        const to = now ?? primary;
+        const from = before ?? primary;
+        if (to === from) continue;
+        const move: Moved = { agentId, role, from, to, until: this.until(from, model), back: chain.indexOf(to) < chain.indexOf(from) };
+        moves.push(move);
+        const { agentId: _agentId, ...detail } = move;
+        this.deps.store.addEvent("fallback-switch", agentId, { ...detail, none: now === null });
+      }
     }
     this.refreshBanner(model);
     return moves;
   }
 
+  private away(role: Role, agentId: string | null, model: string | null): Away | null {
+    if (!this.enabled(role, agentId)) return null;
+    const primary = this.chain(role, agentId)[0]!;
+    const room = this.room(primary, model);
+    if (room.ok || room.why === "missing") return null;
+    const picked = this.pick(role, model, agentId);
+    return picked === null || picked === primary ? null : { from: this.account(primary), to: this.account(picked), until: room.until };
+  }
+
+  private awayLine(away: Away, who: string): string {
+    const when = away.until ? (this.deps.label?.(away.until) ?? away.until) : null;
+    const head = away.from.own ? `The usage limit of ${away.from.name} is reached` : "Claude’s usage limit is reached";
+    return `${head}${when ? ` until ${when}` : ""}: ${who} on ${away.to.own ? away.to.name : "Claude"} meanwhile.`;
+  }
+
   bannerFor(model: string | null): string | null {
-    for (const role of ["agent", "sub"] as Role[]) {
-      if (!this.enabled(role)) continue;
-      const primary = this.chain(role)[0]!;
-      const room = this.room(primary, model);
-      if (room.ok || room.why === "missing") continue;
-      const picked = this.pick(role, model);
-      if (picked === null || picked === primary) continue;
-      const from = this.account(primary);
-      const to = this.account(picked);
-      const when = room.until ? (this.deps.label?.(room.until) ?? room.until) : null;
-      const head = from.own ? `The usage limit of ${from.name} is reached` : "Claude’s usage limit is reached";
-      return `${head}${when ? ` until ${when}` : ""}: agents work on ${to.own ? to.name : "Claude"} meanwhile.`;
+    const shared = this.away("agent", null, model) ?? this.away("sub", null, model);
+    const lines = shared ? [this.awayLine(shared, "agents work")] : [];
+    for (const { id, name } of this.deps.agents?.() ?? []) {
+      const self = this.own("agent", id) ? this.away("agent", id, model) : null;
+      const subs = this.own("sub", id) ? this.away("sub", id, model) : null;
+      if (self) lines.push(this.awayLine(self, `${name} works`));
+      else if (subs) lines.push(this.awayLine(subs, `the sub-agents of ${name} work`));
     }
-    return null;
+    return lines.length > 0 ? lines.join(" ") : null;
   }
 
   refreshBanner(model: string | null): void {

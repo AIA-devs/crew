@@ -276,8 +276,8 @@ async function run(command: string, parsed: Parsed): Promise<string> {
     }
     case "sub instance": {
       const reset = parsed.flags.has("reset");
-      if (positional.length > (reset ? 0 : 1)) throw new CliError("usage: crew sub instance [<name>|--reset]");
-      return call("sub/instance", reset ? { reset: true } : positional[0] ? { instance: positional[0] } : {});
+      if (reset && positional.length > 0) throw new CliError("usage: crew sub instance [<name> [<next>…]|--reset]");
+      return call("sub/instance", reset ? { reset: true } : positional.length > 0 ? { instances: positional } : {});
     }
     case "sub switch": {
       const [id, instance, ...extra] = positional;

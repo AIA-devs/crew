@@ -265,10 +265,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     } catch {}
   };
   const limits = new Limits({ store, clock, timeZone: cfg.timezone, meters: () => usage.meters(), accountMeter: (home) => usage.accountMeter(home), notice: (agentId, text) => void chat.notice(agentId, text), banner: (text) => banner("limit", "info", text) });
-  const fallback = new Fallback({
+  const fallback: Fallback = new Fallback({
     store,
     clock,
     chains: { agent: [cfg.provider || "claudeAgent", ...(cfg.providerFallback ?? [])], sub: [cfg.subProvider || "claudeAgent", ...(cfg.subProviderFallback ?? [])] },
+    own: (agentId, role) => agents.ownInstances(agentId, role),
+    agents: () => agents.list.map((agent) => ({ id: agent.id, name: agents.displayName(agent.id) })),
     leftPercent: cfg.fallbackLeftPercent ?? FALLBACK_LEFT_DEFAULT,
     claudeHome: cfg.claudeHome,
     instances: () => t3.instances?.() ?? null,
@@ -308,7 +310,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   for (const id of made.duplicates) store.addEvent("agent-duplicate", id, { id, file: cfg.agentsFile });
   for (const item of made.invalid) store.addEvent("agent-definition-invalid", null, item);
   const archivedIds = new Set(store.archivedAgents().map((row) => row.id));
-  const agents = new Agents({
+  const agents: Agents = new Agents({
     cfg,
     agents: [...fileAgents, ...made.agents].filter((agent) => !archivedIds.has(agent.id)),
     store,

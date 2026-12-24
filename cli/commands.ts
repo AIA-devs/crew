@@ -62,9 +62,12 @@ export const commandTable = (owner: string): Command[] => [
   {
     names: ["sub instance"],
     switches: ["reset"],
-    help: `  crew sub instance [<name>|--reset]      the T3 provider instance your new sub-agents and bg jobs start on:
+    help: `  crew sub instance [<name> [<next>…]|--reset]
+                                          the T3 provider instance your new sub-agents and bg jobs start on:
                                           without arguments it and every Claude instance with its usage left;
-                                          <name> makes it your default, --reset goes back to the configured one`,
+                                          <name> makes it your default; with <next> it is a chain: at the usage
+                                          limit of one Crew goes on with the next that has room; --reset goes
+                                          back to the configured one`,
   },
   {
     names: ["sub switch"],

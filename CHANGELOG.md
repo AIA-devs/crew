@@ -24,6 +24,7 @@ How to keep it:
 - Agents doubt what they are about to tell you and look it up first. They say by themselves when something is not normal, answer "why" with the cause, and ask before they change a process you run with them.
 - When an agent writes your words into its memory and they are not what you said (a part left out, words you did not say, a question taken for a decision), it learns so at once, with your real sentence, and can correct the line.
 - Shortening a long task file no longer files away what you said or decided unnoticed: such lines go last, and the agent is told each one that went.
+- One agent can use another Claude subscription first and yours only when that one is at its limit, and go back by itself, while all other agents stay on theirs; the banner names the agent that moved. Set it with `provider` and `subProvider` in the agent's entry, or `crew sub instance <first> <next>`.
 
 ## 0.1.0 (67) - 2026-12-23
 

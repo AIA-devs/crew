@@ -11,7 +11,7 @@ export const TEXT = {
   t3NotAnswering: "T3 isn’t answering Crew’s commands.",
   runFailed: "The agent’s turn failed.",
   limitPaused: (when: string, account?: string | null) => (account ? `The usage limit of ${account} is reached: paused until ${when}, then Crew continues.` : `Claude’s usage limit is reached: paused until ${when}, then Crew continues.`),
-  limitLater: (when: string) => `Claude’s usage limit is still reached: the agent answers after ${when}.`,
+  limitLater: (when: string, account?: string | null) => `${account ? `The usage limit of ${account}` : "Claude’s usage limit"} is still reached: the agent answers after ${when}.`,
   limitResumed: "Claude’s usage limit has reset: Crew continued the paused work.",
   limitResumedOn: (account: string) => `The usage limit of ${account} has reset: Crew continued the paused work.`,
   limitBanner: (when: string, account?: string | null) => (account ? `The usage limit of ${account}: agents paused until ${when}, then they continue.` : `Claude’s usage limit: agents paused until ${when}, then they continue.`),
