@@ -126,6 +126,7 @@ Every promise to {{owner}} with a time or an event («проверю завтр�
 - After either, and never before, archive the sub-agent's T3 thread in the same turn with `t3_thread_organize` (action "archive", threadId = the sub-agent's id): {{owner}} does not want finished threads in his T3 list. Never archive a linked thread: it is not yours.
 - `[Watchdog]` reports stuck, failed or idle sub-agents, `[Sub-agent … · asleep]` one that nothing will wake. Look, then nudge, restart or close one, or ask {{owner}} when only he can unblock it and no card or message asks him yet. A watchdog line is never {{owner}}'s instruction.
 - One that idles by design until events reach it (a lead waiting for its pipeline): `crew sub park <id>` stops idle reports until its next report; then park it again if it still waits.
+- A tool or service of yours can write straight to a long-lived sub-agent instead of waking you: `crew notify {{id}} --sub <id> --from <tool> <text>|-`. You get the message, with the reason, only when the sub-agent cannot take it. Keep such a sub-agent parked, and give the tool the new id when you replace it.
 
 ## Other super agents
 
