@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { memoryText, renderSections } from "../server/agents.ts";
 import { repoRoot } from "../server/config.ts";
-import { type ContextInput, decideContext } from "../server/context.ts";
+import { type ContextInput, decideContext, sizeLimit } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader, stripControl } from "../server/protocol.ts";
 import { repositoryNow } from "../server/repo.ts";
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
@@ -129,6 +129,18 @@ describe("decideContext", () => {
     assert.deepEqual(decideContext({ ...cold, background: false }), { action: "stale", reason: "cold and large, cache already expired" });
     assert.deepEqual(decideContext({ ...cold, now: T0 + 4 * HOUR }), { action: "stale", reason: "cold and large, cache already expired" }, "a task that never ends does not hold it for ever");
     assert.deepEqual(decideContext({ ...working, resetRequested: true, resetReason: "confused" }), { action: "stale", reason: "confused" }, "crew reset does not wait");
+  });
+
+  test("a context Claude Code compacted is dropped whatever its size, behind the guards, and waits for background work like the others", () => {
+    const compacted = { ...base, compacted: true, contextUsed: 9000 };
+    assert.deepEqual(decideContext(compacted), { action: "stale", reason: "compacted by Claude Code" });
+    for (const guard of [{ runActive: true }, { queued: true }, { callActive: true }, { lastAndreiAt: T0 - MIN }]) assert.deepEqual(decideContext({ ...compacted, ...guard }), { action: "none" }, JSON.stringify(guard));
+    assert.deepEqual(decideContext({ ...compacted, background: true }), { action: "none" });
+    assert.deepEqual(decideContext({ ...compacted, background: true, now: T0 + 4 * HOUR }), { action: "stale", reason: "compacted by Claude Code" });
+  });
+
+  test("the largest size stays below the point where Claude Code compacts: its window less about 33 000, whichever of the instance's and the model's window is smaller", () => {
+    assert.deepEqual([sizeLimit(null, 1_000_000), sizeLimit(null, null), sizeLimit(400_000, 1_000_000), sizeLimit(537_000, 1_000_000), sizeLimit(null, 200_000)], [330_000, 330_000, 363_000, 500_000, 130_000]);
   });
 });
 
@@ -606,6 +618,25 @@ describe("dropping, checkpoints and keep-alive in the running server", () => {
     assert.equal(app.store.agent("alpha")!.stale, 0, "a context below 200 000 tokens stays after the window");
     await app.actions.andreiText("alpha", "я вернулся");
     assert.equal(app.store.agent("alpha")!.current_thread_id, alpha, "the next input goes to the same thread");
+  });
+
+  test("the hard cap comes before the point where Claude Code would compact, and moves with the point T3 records for the context", async () => {
+    app = makeApp({ env: { CREW_LONG_CONTEXT: "alpha" } });
+    const { alpha } = await boot(app);
+    const capLine = () => app.agents.capLine("alpha", app.fake.contextTokens(alpha));
+    const talk = async (tokens: number, compactsAt?: number) => {
+      await app.actions.andreiText("alpha", "обсуждаем");
+      app.fake.reply(alpha, "[[topic: t]]\nобсудили");
+      app.fake.setTokens(alpha, tokens, 1_000_000, compactsAt);
+      app.clock.advance(3 * MIN);
+      await app.supervisor.poll();
+      return sentTo(app, alpha).at(-1)!;
+    };
+    assert.doesNotMatch(await talk(329_999), /prepare for context refresh/);
+    assert.equal(capLine(), "cap 300000 after a pause of 60 minutes, 330000 at once");
+    assert.doesNotMatch(await talk(499_999, 537_000), /prepare for context refresh/);
+    assert.equal(capLine(), "cap 300000 after a pause of 60 minutes, 500000 at once");
+    assert.match(await talk(330_000), /^\[Crew · prepare for context refresh\]/);
   });
 
   test("a keep-alive that answers with text is logged, not shown", async () => {

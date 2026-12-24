@@ -54,7 +54,7 @@ function build(): void {
   msg.run("message:provider:claudeAgent:native-item:msg_02%3Athinking%3A1", "t1", "r3", "assistant", 0, "2026-12-01T10:05:01.000Z", JSON.stringify({ text: "Thinking about the tests" }));
   const turn = db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?, ?, ?)");
   turn.run("pt1", "t1", 1, "completed", "2026-12-01T10:00:01.000Z", "2026-12-01T10:01:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 120000, maxTokens: 1000000 } }));
-  turn.run("pt2", "t1", 2, "completed", "2026-12-01T10:02:01.000Z", "2026-12-01T10:03:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 130500, maxTokens: 1000000 } }));
+  turn.run("pt2", "t1", 2, "completed", "2026-12-01T10:02:01.000Z", "2026-12-01T10:03:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 130500, maxTokens: 1000000, autoCompactThreshold: 400000 } }));
   turn.run("pt3", "t1", 3, "running", "2026-12-01T10:04:01.000Z", null, JSON.stringify({}));
   const req = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?, ?, ?)");
   req.run("rq1", "t1", "user_input", "pending", "2026-12-01T10:05:00.000Z", JSON.stringify({ id: "rq1", nodeId: "n", responseCapability: {}, kind: "user_input", questions: ["Какой цвет?"] }));
@@ -75,6 +75,8 @@ function build(): void {
   item.run("ti8", "t1", "r1", 1000002, "error", "2026-12-01T10:01:00.000Z", JSON.stringify({ type: "error", failure: { class: "provider_error", message: "overloaded" } }));
   item.run("ti9", "q", "q2", 1, "error", "2026-12-01T10:03:00.000Z", JSON.stringify({ type: "error", failure: { class: "provider_error", message: "Claude could not authenticate. Run `claude auth login`, then try again." } }));
   const work = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, 't1', ?, ?, ?, ?, ?, ?)");
+  work.run("c1", "rc", 1000001, "compaction", "2026-12-01T10:02:58.000Z", JSON.stringify({ type: "compaction", title: "Context compacted", startedAt: "2026-12-01T10:02:02.000Z", beforeTokenCount: 367782, afterTokenCount: 8775 }), "completed");
+  work.run("c2", "rc", 1000002, "compaction", "2026-12-01T10:05:30.000Z", JSON.stringify({ type: "compaction", startedAt: "2026-12-01T10:05:30.000Z" }), "running");
   work.run("w1", "rw", 1000001, "reasoning", "2026-12-01T10:06:00.000Z", JSON.stringify({ type: "reasoning", text: "x" }), "completed");
   work.run("w2", "rw", 1000002, "command_execution", "2026-12-01T10:06:30.000Z", JSON.stringify({ type: "command_execution", status: "running", startedAt: "2026-12-01T10:06:05.000Z", input: 'crew sub send s1 "hi"' }), "running");
   work.run("w3", "rr", 1000001, "dynamic_tool", "2026-12-01T10:07:00.000Z", JSON.stringify({ type: "dynamic_tool", toolName: "Read", startedAt: "2026-12-01T10:06:59.000Z", input: { file_path: "/m/index.md" } }), "completed");
@@ -268,8 +270,13 @@ describe("T3Reader on a fixture database", () => {
   });
 
   test("context tokens come from the latest provider turn that has usage", () => {
-    assert.deepEqual(reader.contextTokens("t1"), { used: 130500, max: 1000000 });
+    assert.deepEqual(reader.contextTokens("t1"), { used: 130500, max: 1000000, compactsAt: 400000 });
     assert.equal(reader.contextTokens("none"), null);
+  });
+
+  test("compactions of a thread are read with their start and sizes, a running one is not there yet", () => {
+    assert.deepEqual(reader.compactions("t1"), [{ id: "c1", runId: "rc", at: "2026-12-01T10:02:02.000Z", before: 367782, after: 8775 }]);
+    assert.deepEqual(reader.compactions("none"), []);
   });
 
   test("the start cost is the usage of the first provider turn", () => {

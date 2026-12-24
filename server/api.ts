@@ -17,7 +17,7 @@ import type { Supervisor } from "./supervisor.ts";
 import { todoLabel, type Todos } from "./todos.ts";
 import type { CrewTree } from "./tree.ts";
 import type { FakeT3 } from "./t3/fake.ts";
-import { steerPlan, type T3, threadGone } from "./t3/types.ts";
+import { steerPlan, type T3, type T3ContextTokens, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
 import { parseWhen } from "./when.ts";
 
@@ -507,7 +507,7 @@ export class Api {
     const agent = deps.agents.config(agentId);
     const row = deps.agents.row(agentId);
     const view = deps.supervisor.agentView(agentId);
-    let tokens: { used: number; max: number } | null = null;
+    let tokens: T3ContextTokens | null = null;
     if (row.current_thread_id) {
       try {
         tokens = deps.t3.contextTokens(row.current_thread_id);
@@ -535,7 +535,7 @@ export class Api {
     }
     const lines = [
       `${deps.agents.displayName(agentId)} (${agent.id}${row.alias ? `, ${agent.name}` : ""}) · ${view.status} · model ${view.model}`,
-      `context: ${tokens ? `${tokens.used} tokens (${deps.agents.capLine(agentId)})` : "unknown"}`,
+      `context: ${tokens ? `${tokens.used} tokens (${deps.agents.capLine(agentId, tokens)})` : "unknown"}`,
       `start: ${startLine(start, row.current_thread_id)}`,
       `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}`,
       `Open questions: ${questions.length}`,

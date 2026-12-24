@@ -41,6 +41,10 @@ export type T3Helper = { id: string; threadId: string; runId: string | null; chi
 
 export type T3BackgroundTask = { taskId: string; kind: string; command: string | null; description: string | null };
 
+export type T3ContextTokens = { used: number; max: number; compactsAt?: number };
+
+export type T3Compaction = { id: string; runId: string | null; at: string; before: number | null; after: number | null };
+
 export type T3Sender = { senderThreadId: string; count: number; lastAt: string };
 
 export type PromptType = "secret_request" | "approval_request" | "user_input_request" | "link_request";
@@ -154,8 +158,9 @@ export interface T3 {
   sentToUser?(runId: string): T3SentText[];
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
-  contextTokens(threadId: string): { used: number; max: number } | null;
+  contextTokens(threadId: string): T3ContextTokens | null;
   firstContextTokens(threadId: string): number | null;
+  compactions?(threadId: string): T3Compaction[];
   cacheExpiresAt(threadId: string): string | null;
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];

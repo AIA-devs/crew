@@ -405,6 +405,152 @@ describe("the memory pass: when Crew runs it", () => {
     assert.equal(sentTo(app, alpha).at(-1), "[Andrei · text]\nОк");
   });
 
+  type Line = { file: string; section: string; old: string | null; now: string | null };
+  const write = (file: string, text: string) => writeFileSync(join(app.agents.memoryDir("alpha"), file), text);
+  const recentOf = (...lines: string[]) => `# Recent\n\n${lines.map((line) => `- ${line}\n`).join("")}`;
+  const passDone = (applied: Line[]): number => {
+    const at = app.clock.now().toISOString();
+    const { id } = app.store.addMemoryPass("alpha", at, at);
+    app.store.updateMemoryPass(id, { state: "done", doneAt: at, told: "no", result: { applied: applied.map((line) => ({ ...line, why: "", from: [], words: null })) } });
+    return id;
+  };
+  const say = async (thread: string, text: string, status = "completed") => {
+    await app.actions.andreiText("alpha", text);
+    const sent = sentTo(app, thread).at(-1)!;
+    if (status === "completed") app.fake.reply(thread, "[[topic: shop]]\nДа.");
+    else app.fake.interrupt(thread);
+    await app.supervisor.poll();
+    return sent;
+  };
+  const freshContext = async (...recent: string[]): Promise<string> => {
+    await talk();
+    write("recent.md", recentOf(...recent));
+    app.store.updateAgent("alpha", { stale: 1 });
+    await app.actions.andreiText("alpha", "Дальше");
+    const thread = app.store.agent("alpha")!.current_thread_id!;
+    app.fake.reply(thread, "[[topic: shop]]\nДа.");
+    await app.supervisor.poll();
+    app.store.updateMemoryPass(app.store.openMemoryPasses("alpha")[0]!.id, { state: "done", told: "yes" });
+    return thread;
+  };
+
+  test("the passes over one conversation reach the agent as one message: last wordings, nothing it already has, task facts only by the name of their file", async () => {
+    const alpha = await freshContext("The bank writes on Friday.", "Two printers to compare.");
+    const rest = app.store.addMemoryPass("alpha", "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:01.000Z").id;
+    passDone([
+      { file: "memory.md", section: "Facts", old: "The shop has three testers.", now: "The shop has four testers." },
+      { file: "memory.md", section: "Facts", old: null, now: "The site moves on Monday." },
+      { file: "memory.md", section: "Facts", old: null, now: "The agent has changed this line since." },
+      { file: "tasks/shop.md", section: "Facts", old: null, now: "The buttons are 12 px high." },
+    ]);
+    write("memory.md", "# Memory\n\n## Facts\n- The shop has four testers.\n- The site moves on Monday.\n");
+    write("recent.md", recentOf("The bank writes on Friday.", "Half read."));
+    assert.equal(await say(alpha, "Ну что?"), "[Andrei · text]\nНу что?", "the reader is still at it");
+    app.clock.advance(MIN);
+    passDone([
+      { file: "memory.md", section: "Facts", old: "The shop has four testers.", now: "The shop has five testers." },
+      { file: "memory.md", section: "Facts", old: "The site moves on Monday.", now: null },
+      { file: "tasks/shop.md", section: "Decisions", old: null, now: "2026-12-01: Green buttons." },
+    ]);
+    app.store.updateMemoryPass(rest, { state: "done", told: "yes" });
+    write("memory.md", "# Memory\n\n## Facts\n- The shop has five testers.\n");
+    write("tasks/shop.md", "# shop\n\n## Decisions\n- 2026-12-01: Green buttons.\n\n## Facts\n- The buttons are 12 px high.\n");
+    write("recent.md", recentOf("The bank writes on Friday.", "The printer is bought."));
+    const news = await say(alpha, "А теперь?");
+    const body = news.slice(news.indexOf("\n\n") + 2);
+    assert.equal(
+      body,
+      [
+        "## What changed in recent.md",
+        "- new: The printer is bought.",
+        "- removed: «Two printers to compare.»",
+        "(unchanged and not shown: 1)",
+        "",
+        "## What changed in memory.md",
+        "- Facts: The shop has five testers.",
+        "  instead of: «The shop has three testers.»",
+        "",
+        "## What changed in tasks/shop.md",
+        "- Decisions, new: 2026-12-01: Green buttons.",
+        "",
+        "Lines also changed in tasks/shop.md. They are not repeated here: read the file again before you rely on what you know from it.",
+        "",
+        "Now handle this message in this same turn:",
+        "",
+        "[Andrei · text]\nА теперь?",
+      ].join("\n"),
+    );
+    assert.equal(await say(alpha, "Ок"), "[Andrei · text]\nОк");
+    passDone([]);
+    write("recent.md", recentOf("The printer is bought.", "The bank wrote."));
+    assert.match(await say(alpha, "И?"), /## What changed in recent\.md\n- new: The bank wrote\.\n- removed: «The bank writes on Friday\.»\n\(unchanged and not shown: 1\)/, "compared with what it got last");
+  });
+
+  test("a correction waits at most ten minutes for the rest: then the settled lines go out, recent.md with the last pass, and a message that never ran is told again", async () => {
+    const alpha = await freshContext("The bank writes on Friday.");
+    const rest = app.store.addMemoryPass("alpha", "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:01.000Z").id;
+    const first = passDone([{ file: "memory.md", section: "Facts", old: null, now: "The shop has five testers." }]);
+    write("memory.md", "# Memory\n\n## Facts\n- The shop has five testers.\n");
+    write("recent.md", recentOf("Half read."));
+    app.clock.advance(9 * MIN);
+    assert.equal(await say(alpha, "Раз"), "[Andrei · text]\nРаз");
+    app.clock.advance(MIN);
+    const early = await say(alpha, "Два", "interrupted");
+    assert.match(early, /- Facts, new: The shop has five testers\.\n\n\(Crew is not through with that conversation yet/);
+    assert.doesNotMatch(early, /Half read/);
+    assert.match(sentTo(app, alpha).at(-1)!, /The shop has five testers\./, "his message goes out again, with the news it lost");
+    app.fake.reply(alpha, "[[topic: shop]]\nДа.");
+    await app.supervisor.poll();
+    app.clock.advance(20 * MIN);
+    assert.equal(await say(alpha, "Три"), "[Andrei · text]\nТри", "nothing new to tell");
+    app.store.updateMemoryPass(rest, { state: "queued", tries: 1, nextAt: new Date(app.clock.ms + 60 * MIN).toISOString() });
+    const last = await say(alpha, "Четыре");
+    assert.match(last, /## recent\.md as it is now\n- Half read\.\n\n\(Crew is not through/, "a pass that has to wait for its next try holds nothing back");
+    assert.doesNotMatch(last, /five testers/);
+    assert.deepEqual([app.store.memoryPass(first)!.told, app.store.events("memory-told").map((event) => (event.detail as { last: boolean }).last)], ["yes", [true, false, false]]);
+  });
+
+  test("a compaction by Claude Code is noticed once: the reader goes over what was lost, and the next quiet moment starts a new context", async () => {
+    const { thread: alpha } = await talk();
+    await app.actions.andreiText("alpha", "Разбери почту");
+    app.clock.advance(MIN);
+    app.fake.autoCompact(alpha, 367_782, 8775);
+    const at = app.clock.now().toISOString();
+    app.clock.advance(MIN);
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const [event, ...more] = app.store.events("context-compacted");
+    assert.equal(more.length, 0);
+    assert.deepEqual([event!.agentId, (event!.detail as { before: number }).before, (event!.detail as { after: number }).after, (event!.detail as { threadId: string }).threadId], ["alpha", 367_782, 8775, alpha]);
+    assert.equal(app.store.openMemoryPasses("alpha")[0]!.upTo, at);
+    await app.keeper.tick();
+    assert.match(app.fake.userMessages(memoryThreads()[0]!.threadId)[0]!, /кнопки всегда зелёные[\s\S]*Разбери почту/);
+    app.fake.background.set(alpha, 1);
+    app.fake.reply(alpha, "[[topic: shop]]\nРазобрала.");
+    app.clock.advance(3 * MIN);
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 0, "its background work still runs");
+    app.fake.background.delete(alpha);
+    await app.supervisor.poll();
+    assert.equal(app.store.agent("alpha")!.stale, 1);
+    assert.equal((app.store.events("context-dropped")[0]!.detail as { reason: string }).reason, "compacted by Claude Code");
+    await app.actions.andreiText("alpha", "Дальше");
+    const next = app.store.agent("alpha")!.current_thread_id!;
+    assert.notEqual(next, alpha);
+    assert.match(app.fake.userMessages(next)[0]!, /^\[Crew · new context[\s\S]*You are Alpha/);
+    await app.supervisor.poll();
+    assert.equal(app.store.events("context-compacted").length, 1);
+  });
+
+  test("a compaction from before the thread became this agent's drops nothing", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    app.fake.compactionList.set(alpha, [{ id: "old", runId: null, at: "2026-11-01T10:00:00.000Z", before: 400_000, after: 9000 }]);
+    app.clock.advance(5 * MIN);
+    await app.supervisor.poll();
+    assert.deepEqual([app.store.events("context-compacted").length, app.store.agent("alpha")!.stale], [0, 0]);
+  });
+
   test("with an agent that maintains Crew the failure goes to it, with the reason, and not into the other agent's chat", async () => {
     await talk({}, (defaults) => [defaults[0]!, { ...defaults[1]!, maintainsCrew: true }]);
     const beta = app.store.agent("beta")!.current_thread_id!;
