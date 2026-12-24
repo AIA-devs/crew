@@ -5,6 +5,7 @@ import { MemoryDoc, sameSection } from "./memoryDoc.ts";
 import { closedSlugs, EARLIER_DIR, keepEarlier, openSlugs, purgeArchive, readMemory, TASK_BUDGET, writeMemory } from "./memoryFiles.ts";
 import { ARCHIVE_FILE, FACTS_SECTION, isForgotten, isRule, likeness, LINE_MAX, MEMORY_FILE, recall, RECENT_FILE, RULES_SECTION, withoutStamp, WORDS_MAX } from "./memoryPass.ts";
 import { ownerName } from "./protocol.ts";
+import { doubtLines, quoteDoubts, type Spoken } from "./quotes.ts";
 import type { Store } from "./store.ts";
 import { newestFirst } from "./taskState.ts";
 
@@ -12,9 +13,14 @@ const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SIMILAR = 0.6;
 const SAME = 0.85;
 const SIMILAR_SHOWN = 5;
+const DAY_MS = 24 * 60 * 60_000;
+const OWN_CHAT_DAYS = 90;
+const OTHER_CHATS_DAYS = 14;
+const TRIMMED_SHOWN = 30;
+const TRIMMED_CHARS = 240;
 const TASK_SECTIONS = { state: "State", decision: "Decisions", fact: "Facts" } as const;
 
-export type MemoryCommandsDeps = { store: Store; dir(agentId: string): string; day(): string; changed(agentId: string): void };
+export type MemoryCommandsDeps = { store: Store; dir(agentId: string): string; day(): string; stamp(at: string): string; name(agentId: string): string; changed(agentId: string): void };
 export type Remember = { rule: boolean; text: string; words: string | null; replace: string | null };
 export type Note = { slug: string; kind: keyof typeof TASK_SECTIONS; text: string; words: string | null; replace: string | null };
 
@@ -29,6 +35,22 @@ function clean(text: string, max: number, what: string): string {
   if (!flat) throw new UserError(`${what} is empty`);
   if (flat.length > max) throw new UserError(`${what} is ${flat.length} characters; keep it to one line of at most ${max}, or make two lines of it`);
   return flat;
+}
+
+const WILL = "(?:(?:also|now|again|still|just|only) )?(?:wants?|wanted|decided|decides|said|says|approved|approves|chose|chooses|picked|rejected|refused|allows?|allowed|confirmed|agreed|agrees|prefers?|ordered|ok|oked|does not want|doesn't want|did not want|will not|won't|asks? (?:for|to|that)|finds|thinks|corrected|cancelled|dropped)";
+const NOT_HIS = "(?<!\\b(?:to|for|or|and|from|by|with|on|about|via|told|tell|asks?|asked|asking|waits|waiting|needs|gave|give) )";
+const NOT_YET = "(?<!\\b(?:without|after|until|needs|for|before) )";
+
+function ownerLine(owner: string): (text: string) => boolean {
+  const name = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const tests = [
+    /\(«[^»]+»(?:, \d{4}-\d{2}-\d{2})?\)$/,
+    /\bcall\)?: /i,
+    new RegExp(`${NOT_HIS}(?<!\\p{L})${name}(?: \\([^)]*\\))?(?: (?:on|\\d)[^:;.]{0,25})?: `, "iu"),
+    new RegExp(`${NOT_HIS}(?<!\\p{L})(?:${name}|he) ${WILL}(?!\\p{L})`, "iu"),
+    new RegExp(`${NOT_YET}(?<!\\p{L})(?:${name}'s|his) (?:decisions?|words|wish(?:es)?|rules?|choice|yes|no)(?!\\p{L})`, "iu"),
+  ];
+  return (text) => tests.some((test) => test.test(text));
 }
 
 export class MemoryCommands {
@@ -56,6 +78,26 @@ export class MemoryCommands {
   private similar(agentId: string, text: string, except: string[]): string[] {
     const found = this.alike(agentId, text, except);
     return found.length > 0 ? ["Lines with similar wording; change or forget the ones this makes wrong:", ...found.map((line) => `- ${line.file}, ${line.section || "-"}: ${line.text}`)] : [];
+  }
+
+  private spoken(agentId: string, days: number | null): Spoken[] {
+    const { store } = this.deps;
+    const since = days === null ? "" : new Date(Date.parse(store.now()) - days * DAY_MS).toISOString();
+    return store.ownerWords(agentId, since).map((item) => ({ ...item, agentId }));
+  }
+
+  private doubts(agentId: string, words: string | null, decides: boolean): string[] {
+    if (words === null) return [];
+    const { store, stamp, name } = this.deps;
+    const doubts = quoteDoubts(words, decides, this.spoken(agentId, OWN_CHAT_DAYS), () => [...store.otherAgents(agentId).flatMap((other) => this.spoken(other, OTHER_CHATS_DAYS)), ...this.spoken(agentId, null)]);
+    if (!doubts) return [];
+    const { spoken } = doubts;
+    return [
+      "Check his words:",
+      ...doubtLines(doubts).map((line) => `- ${line}`),
+      ...(spoken ? [`He said (${stamp(spoken.at)}${spoken.agentId === agentId ? "" : `, to ${name(spoken.agentId)}`}): «${spoken.text}»`] : []),
+      `The line is written as you gave it. If it bends what he meant, correct it in this turn with --replace: his words as he said them, "…" for a part left out.`,
+    ];
   }
 
   private pick(lines: Found[], wanted: string): Found {
@@ -105,7 +147,7 @@ export class MemoryCommands {
     this.put(agentId, MEMORY_FILE, `# Memory\n\n## ${RULES_SECTION}\n\n## ${FACTS_SECTION}\n`, old && !input.rule && !isRule(old) ? old.section : section, line, "end", old);
     this.deps.store.addEvent("memory-remember", agentId, { section, replaced: old !== null });
     this.deps.changed(agentId);
-    return [`memory.md, ${section}: ${line}`, ...this.similar(agentId, text, [line])].join("\n");
+    return [`memory.md, ${section}: ${line}`, ...this.doubts(agentId, words, input.rule), ...this.similar(agentId, text, [line])].join("\n");
   }
 
   private task(slug: string): string {
@@ -145,7 +187,7 @@ export class MemoryCommands {
     this.deps.store.addEvent("memory-note", agentId, { file, section, replaced: input.replace !== null });
     this.deps.changed(agentId);
     const size = readMemory(dir, file).length;
-    return [`${file}, ${section}: ${line}`, ...(moved.length > 0 ? [`the State before it (${moved.length === 1 ? "1 line" : `${moved.length} lines`}) is in ${EARLIER_DIR}/${file}`] : []), ...(size > TASK_BUDGET ? [`${file} is ${size} characters, over its budget of ${TASK_BUDGET}: crew task trim ${slug}`] : []), ...this.similar(agentId, text, [line])].join("\n");
+    return [`${file}, ${section}: ${line}`, ...this.doubts(agentId, words, input.kind === "decision"), ...(moved.length > 0 ? [`the State before it (${moved.length === 1 ? "1 line" : `${moved.length} lines`}) is in ${EARLIER_DIR}/${file}`] : []), ...(size > TASK_BUDGET ? [`${file} is ${size} characters, over its budget of ${TASK_BUDGET}: crew task trim ${slug}`] : []), ...this.similar(agentId, text, [line])].join("\n");
   }
 
   forget(agentId: string, wanted: string, words: string | null): string {
@@ -204,9 +246,12 @@ export class MemoryCommands {
     });
     const decisions = doc.items("Decisions");
     const later = newestFirst(decisions.map((item) => item.text)) ? [...decisions].reverse() : decisions;
-    for (const item of [...oldest, ...later.slice(0, Math.max(0, later.length - 5))]) {
+    const his = ownerLine(ownerName());
+    const held: string[] = [];
+    for (const item of [...oldest.filter((line) => !his(line.text)), ...oldest.filter((line) => his(line.text)), ...later.slice(0, Math.max(0, later.length - 5))]) {
       if (doc.toString().length + pointer.length + 3 <= TASK_BUDGET) break;
       moved.add(item.section, item.text);
+      if (sameSection(item.section, "Decisions") || his(item.text)) held.unshift(item.text);
       doc.remove(item.text, item.section);
     }
     if (moved.items().length === 0) return `${file} is ${before.length} characters, but only its State, Goal and newest Decisions are left: shorten those yourself`;
@@ -214,6 +259,12 @@ export class MemoryCommands {
     writeMemory(dir, `closed/${name}.md`, moved.toString());
     writeMemory(dir, file, doc.toString());
     this.deps.changed(agentId);
-    return `moved ${moved.items().length} older lines of ${file} to closed/${name}.md; it is ${doc.toString().length} characters now`;
+    const shown = held.slice(0, TRIMMED_SHOWN);
+    return [
+      `moved ${moved.items().length} older lines of ${file} to closed/${name}.md; it is ${doc.toString().length} characters now`,
+      ...(held.length > 0 ? [`${held.length} of them may hold what ${ownerName()} said or decided, and no new context sees them there. Put what still holds back: crew note ${slug} --decision`] : []),
+      ...shown.map((line) => `- ${line.length > TRIMMED_CHARS ? `${line.slice(0, TRIMMED_CHARS - 1)}…` : line}`),
+      ...(held.length > shown.length ? [`and ${held.length - shown.length} older ones, only in closed/${name}.md`] : []),
+    ].join("\n");
   }
 }

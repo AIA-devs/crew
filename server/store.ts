@@ -541,6 +541,23 @@ export class Store {
     return row ? this.toMessage(row) : null;
   }
 
+  otherAgents(agentId: string): string[] {
+    return this.db.prepare("SELECT id FROM agents WHERE id <> ? ORDER BY id").all(agentId).map((row) => String(row.id));
+  }
+
+  ownerWords(agentId: string, since = ""): { at: string; text: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT created_at AS at, json_extract(body_json, '$.text') AS text FROM messages WHERE agent_id = ? AND role = 'andrei' AND kind = 'text' AND created_at > ?
+         UNION ALL SELECT coalesce(json_extract(body_json, '$.answeredAt'), created_at), json_extract(body_json, '$.answer') FROM messages WHERE agent_id = ? AND kind = 'question' AND json_extract(body_json, '$.status') = 'answered' AND created_at > ?
+         UNION ALL SELECT coalesce(json_extract(line.value, '$.at'), created_at), json_extract(line.value, '$.text') FROM messages, json_each(body_json, '$.transcript') AS line WHERE agent_id = ? AND kind = 'call' AND json_extract(line.value, '$.who') = 'andrei' AND created_at > ?
+         UNION ALL SELECT created_at, new_text FROM memory_fixes WHERE agent_id = ? AND created_at > ?
+         ORDER BY at`,
+      )
+      .all(agentId, since, agentId, since, agentId, since, agentId, since);
+    return rows.map((row) => ({ at: String(row.at), text: String(row.text ?? "") })).filter((item) => item.text.trim());
+  }
+
   findQuestion(agentId: string, questionId: string): Message | null {
     const numeric = /^q(\d+)$/.exec(questionId);
     if (numeric) {

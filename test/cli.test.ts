@@ -658,7 +658,7 @@ describe("crew CLI", () => {
     assert.equal(run.code, 0);
   });
 
-  test("sub park: listed as parked until it starts a new turn; a linked or done one is refused, and mistakes give the usage line", async () => {
+  test("sub park: listed as parked until its next report; a linked or done one is refused, and mistakes give the usage line", async () => {
     const start = await crew(["sub", "start", "--title", "Лид конвейера", "--task", "pipeline"], { env, input: "Жди задач от конвейера." });
     const placeholder = start.stdout.split(" ")[0]!;
     await app.subs.idle("alpha");
@@ -667,13 +667,13 @@ describe("crew CLI", () => {
     await app.supervisor.poll();
     const parked = await crew(["sub", "park", id.slice(0, 8), "--reason", "ждёт задач от конвейера"], { env });
     assert.equal(parked.code, 0, parked.stderr);
-    assert.equal(parked.stdout, `${id} «Лид конвейера» parked: the watchdog does not report it idle until it starts a new turn; a stuck or failed run is still reported\n`);
+    assert.equal(parked.stdout, `${id} «Лид конвейера» parked: the watchdog does not report it idle until its next report; a stuck or failed run is still reported\n`);
     assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, parked: ждёт задач от конвейера · task pipeline · `, "m"));
     assert.match((await crew(["status"], { env })).stdout, new RegExp(`\n  ${id} · active · idle, parked: ждёт задач от конвейера · task pipeline · `));
     assert.equal((await crew(["sub", "send", id, "Новая задача"], { env })).stdout, `delivered to ${id}\n`);
     assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · running · `, "m"));
     app.fake.reply(id, "Сделал.");
-    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, waits for a message · `, "m"), "a new turn ends the park");
+    assert.match((await crew(["sub", "list"], { env })).stdout, new RegExp(`^${id} · active · idle, waits for a message · `, "m"), "a new report ends the park");
 
     for (const args of [["sub", "park"], ["sub", "park", id, "extra"], ["sub", "park", id, "--reason", " "]]) assert.equal((await crew(args, { env })).stderr, "crew: usage: crew sub park <id> [--reason <text>]\n", args.join(" "));
     const lead = app.fake.createThread({ title: "vw-312 · Ждёт", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });

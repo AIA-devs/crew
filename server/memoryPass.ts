@@ -1,5 +1,6 @@
 import { type DocItem, EMPTY_LINE, lineKey, MemoryDoc, sameSection } from "./memoryDoc.ts";
 import { ownerName } from "./protocol.ts";
+import { doubtLines, quoteDoubts } from "./quotes.ts";
 import { newestFirst } from "./taskState.ts";
 
 export const MEMORY_FILE = "memory.md";
@@ -36,7 +37,7 @@ export type Left = { line: string; why: string };
 export type PassResult = { recent: RecentLine[]; left: Left[]; changes: Change[] };
 export type Refused = { what: string; why: string };
 export type Applied = { file: string; section: string; old: string | null; now: string | null; why: string; from: string[]; words: string | null };
-export type PassOutcome = { files: PassFiles; facts: { topic: string; line: string }[]; forgotten: string[]; applied: Applied[]; refused: Refused[]; left: Left[]; missing: string[]; earlier: string[]; recentOver: number };
+export type PassOutcome = { files: PassFiles; facts: { topic: string; line: string }[]; forgotten: string[]; applied: Applied[]; refused: Refused[]; doubts: Refused[]; left: Left[]; missing: string[]; earlier: string[]; recentOver: number };
 
 const OWN_WORDS = /«[^\s»]+(?:\s+[^\s»]+){2,}»/;
 const QUOTED = /\(«[^»]+»(?:, \d{4}-\d{2}-\d{2})?\)$/;
@@ -310,6 +311,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
   const tasks = new Map(input.files.tasks.map((task) => [task.file, new MemoryDoc(task.text)]));
   const applied: Applied[] = [];
   const refused: Refused[] = [];
+  const doubts: Refused[] = [];
   const facts: { topic: string; line: string }[] = [];
   const forgotten: string[] = [];
   const topics = new Set(input.said.map((item) => item.topic).filter((topic): topic is string => topic !== null && topic !== "general"));
@@ -328,11 +330,13 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     return out;
   };
 
-  const check = (change: { text?: string; from?: string[]; words?: string }, his: boolean): { at: string | null; words: string | null } | string => {
+  type Proof = { at: string | null; words: string | null; holder?: Said };
+  const check = (change: { text?: string; from?: string[]; words?: string }, his: boolean): Proof | string => {
     const from = sources(change.from);
     if (from.unknown.length > 0) return `there is no message ${from.unknown.join(", ")} in this conversation`;
     if (from.found.length === 0 && from.lines.length === 0 && !from.decisions) return "it names no message as its source";
     let words: string | null = null;
+    let quoted: Said | undefined;
     let at = from.found.map((item) => item.at).sort().at(-1) ?? null;
     if (change.words && from.found.length > 0) {
       const wanted = plain(change.words);
@@ -343,6 +347,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
       if (holder.who === "owner") {
         words = oneLine(change.words);
         at = holder.at;
+        quoted = holder;
       }
     }
     if (his && words !== null && words.split(" ").length < ASSENT_WORDS && !from.found.some((item) => item.who !== "owner" && item.at <= at!)) return `«${words}» alone does not say what ${owner} meant: name in "from" the message he answered with it as well`;
@@ -352,7 +357,14 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
       const latest = from.found.filter((item) => item.who === "owner").map((item) => item.at).sort().at(-1) ?? "";
       if (recall(change.text, input.forgotten, latest)) return `${owner} told the agent to forget this`;
     }
-    return { at, words };
+    return { at, words, holder: quoted };
+  };
+
+  const doubt = (what: string, file: string, section: string, proof: Proof) => {
+    if (!proof.words || !proof.holder) return;
+    const decides = file === MEMORY_FILE ? sameSection(section, RULES_SECTION) : sameSection(section, "Decisions");
+    const found = quoteDoubts(proof.words, decides, [{ at: proof.holder.at, agentId: "", text: proof.holder.text.replace(/^\(in a call\) /, "") }]);
+    if (found) doubts.push({ what, why: [...doubtLines(found), ...(found.spoken ? [`he said: «${found.spoken.text}»`] : [])].join("\n  ") });
   };
 
   const dressed = (file: string, section: string, text: string, proof: { at: string | null; words: string | null }): string => {
@@ -411,6 +423,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
       const order = section === "Decisions" && !newestFirst(doc!.items("Decisions").map((item) => item.text)) && doc!.items("Decisions").length > 1 ? "end" : "top";
       doc!.add(section, line, file === MEMORY_FILE ? "end" : order);
       applied.push({ file, section, old: null, now: line, why: change.why ?? "", from: change.from ?? [], words: proof.words });
+      doubt(what, file, section, proof);
       continue;
     }
     const ref = refs.get(change.line ?? "");
@@ -442,7 +455,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     }
     const rule = isRule(ref);
     const merged = !rule && input.files.memory.length > MEMORY_BUDGET && ref.file === MEMORY_FILE && (change.from ?? []).length === 0;
-    const proof = merged ? { at: null, words: null } : check(change, rule);
+    const proof: Proof | string = merged ? { at: null, words: null } : check(change, rule);
     if (typeof proof === "string") {
       refuse(rule ? `${proof}; a rule of ${owner} changes only on his own later words` : proof);
       continue;
@@ -454,7 +467,10 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     const now = change.do === "replace" ? dressed(ref.file, ref.section, change.text!, proof) : null;
     const forget = now === null && change.forget === true && proof.words !== null;
     if (now === null) doc.remove(ref.text);
-    else doc.replace(ref.text, now);
+    else {
+      doc.replace(ref.text, now);
+      doubt(what, ref.file, ref.section, proof);
+    }
     if (forget) forgotten.push(ref.text);
     else if (!isForgotten(ref.text, input.forgotten)) store(ref, now, change.why ?? "out of date", proof.words ? ` («${proof.words.replace(/[«»]/g, "")}», ${day(proof.at!)}, ${change.from!.join(", ")})` : "");
     applied.push({ file: ref.file, section: ref.section, old: ref.text, now, why: change.why ?? "", from: change.from ?? [], words: proof.words });
@@ -504,6 +520,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
     forgotten,
     applied,
     refused,
+    doubts,
     left: result.left.filter((item) => refs.get(item.line)?.file === RECENT_FILE),
     missing,
     earlier,
@@ -514,6 +531,7 @@ export function applyPass(input: Pick<PassInput, "files" | "said" | "forgotten" 
 export function correctionPrompt(outcome: PassOutcome): string | null {
   const parts: string[] = [];
   if (outcome.refused.length > 0) parts.push(`Crew did not take these:\n${outcome.refused.map((item) => `- ${item.what}\n  ${item.why}`).join("\n")}`);
+  if (outcome.doubts.length > 0) parts.push(`Crew took these, but his words may not carry them:\n${outcome.doubts.map((item) => `- ${item.what}\n  ${item.why}`).join("\n")}\nKeep such a change as it is when he did mean it; otherwise correct it or leave it out.`);
   if (outcome.missing.length > 0) parts.push(`These lines of the old recent.md are neither in "recent" nor in "left": ${outcome.missing.join(", ")}.`);
   if (outcome.recentOver > 0) parts.push(`The new recent.md is ${outcome.recentOver} characters over its ${RECENT_BUDGET}: say it shorter, or move what belongs to a task or to memory.md there.`);
   if (parts.length === 0) return null;

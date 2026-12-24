@@ -286,10 +286,10 @@ export class T3Reader {
 
   userInputs(threadId: string, runId?: string): T3Message[] {
     const rows = this.query((sql) => {
-      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user'";
+      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text, json_extract(payload_json, '$.createdBy') AS created_by FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user'";
       return runId ? sql(`${base} AND run_id = ? ORDER BY created_at, message_id`).all(threadId, runId) : sql(`${base} ORDER BY created_at, message_id`).all(threadId);
     });
-    return rows.map((row) => this.toMessage(row));
+    return rows.map((row) => ({ ...this.toMessage(row), createdBy: str(row.created_by) }));
   }
 
   runSteps(runId: string): T3Step[] {

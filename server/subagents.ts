@@ -566,7 +566,15 @@ export class Subagents {
     if (this.deps.store.queuedFor(sub.thread_id) > 0) return "queued";
     const park = this.parkOf(sub);
     if (park) return `idle, parked${park.reason ? `: ${park.reason}` : ""}`;
-    return "idle, waits for a message";
+    return this.worksBehind(sub) ? "idle, waits for its own background work" : "idle, waits for a message";
+  }
+
+  private worksBehind(sub: SubRow): boolean {
+    try {
+      return this.deps.t3.backgroundTasks(sub.thread_id) > 0;
+    } catch {
+      return false;
+    }
   }
 
   parkOf(sub: SubRow): Park | null {
