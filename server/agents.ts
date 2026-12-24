@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import type { Chat } from "./chat.ts";
-import type { AgentConfig, Config } from "./config.ts";
+import { type AgentConfig, type Config, instanceNames } from "./config.ts";
 import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext, sizeLimit } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
-import { type Fallback, moveLine, ownProfileNote } from "./fallback.ts";
+import { type Fallback, moveLine, ownProfileNote, type Role } from "./fallback.ts";
 import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, stoppedHeading, stoppedTurn, unanswered } from "./handover.ts";
 import { limitHit } from "./limits.ts";
 import { loginLost, type Logins, loginResumeText } from "./logins.ts";
@@ -458,14 +458,26 @@ export class Agents {
       .replaceAll("{{id}}", agent.id)
       .replaceAll("{{projectRoot}}", agent.projectRoot)
       .replaceAll("{{memoryDir}}", this.memoryDir(agent.id))
-      .replaceAll("{{provider}}", this.provider())
-      .replaceAll("{{subProvider}}", agent.subProvider || this.deps.cfg.subProvider || "claudeAgent")
+      .replaceAll("{{provider}}", this.provider(agent.id))
+      .replaceAll("{{subProvider}}", agent.subProvider?.[0] ?? (this.deps.cfg.subProvider || "claudeAgent"))
       .replaceAll("{{crewMaintainer}}", other)
       .replaceAll("{{owner}}", ownerName());
   }
 
-  provider(): string {
-    return this.deps.cfg.provider || "claudeAgent";
+  ownInstances(agentId: string, role: Role): string[] {
+    const agent = this.byId.get(agentId);
+    if (role === "agent") return agent?.sourceThreadId ? [] : (agent?.provider ?? []);
+    const chosen = instanceNames(this.deps.store.agent(agentId)?.sub_provider);
+    return chosen.length > 0 ? chosen : (agent?.subProvider ?? []);
+  }
+
+  ownChainLine(agentId: string, role: Role): string {
+    if (this.ownInstances(agentId, role).length < 2 || !this.deps.fallback) return "";
+    return ` · own chain ${this.deps.fallback.chainText(role, agentId, (role === "agent" && this.row(agentId).model) || DEFAULT_MODEL, (iso) => this.stamp(new Date(iso)))}`;
+  }
+
+  provider(agentId: string): string {
+    return this.ownInstances(agentId, "agent")[0] ?? (this.deps.cfg.provider || "claudeAgent");
   }
 
   areaSummary(agentId: string): string {
@@ -1082,13 +1094,13 @@ export class Agents {
 
   instanceFor(agentId: string, model: string | null, current: string | null): string {
     const fallback = this.deps.fallback;
-    if (!fallback?.enabled("agent") || this.config(agentId).sourceThreadId) return this.provider();
-    return fallback.pick("agent", model) ?? (current !== null && fallback.inChain("agent", current) ? current : this.provider());
+    if (!fallback?.enabled("agent", agentId) || this.config(agentId).sourceThreadId) return this.provider(agentId);
+    return fallback.pick("agent", model, agentId) ?? (current !== null && fallback.inChain("agent", agentId, current) ? current : this.provider(agentId));
   }
 
   currentSelection(agentId: string): ModelSelection | null {
     const threadId = this.row(agentId).current_thread_id;
-    if (!threadId || !this.deps.fallback?.enabled("agent")) return null;
+    if (!threadId || !this.deps.fallback?.enabled("agent", agentId)) return null;
     try {
       return this.deps.t3.thread(threadId)?.selection ?? null;
     } catch {
@@ -1119,8 +1131,8 @@ export class Agents {
     }
   }
 
-  private isBack(from: string, to: string): boolean {
-    const chain = this.deps.fallback?.chain("agent") ?? [];
+  private isBack(agentId: string, from: string, to: string): boolean {
+    const chain = this.deps.fallback?.chain("agent", agentId) ?? [];
     return chain.includes(to) && chain.indexOf(from) > chain.indexOf(to);
   }
 
@@ -1129,7 +1141,7 @@ export class Agents {
     const row = this.row(agentId);
     const agent = this.config(agentId);
     const threadId = row.current_thread_id;
-    if (!fallback?.enabled("agent") || !threadId || row.stale !== 0 || agent.sourceThreadId) return null;
+    if (!fallback?.enabled("agent", agentId) || !threadId || row.stale !== 0 || agent.sourceThreadId) return null;
     const t3 = this.deps.t3;
     const ran = t3.ranInstances?.(threadId) ?? [];
     const from = ran.at(-1) ?? t3.thread(threadId)?.selection?.instanceId ?? null;
@@ -1140,9 +1152,11 @@ export class Agents {
     if ((from === to && !split) || !fallback.room(to, model).ok) return null;
     if (split) return { from, to, now: true, back: false, reason: `the thread changed subscription and lost its context, now on ${to}` };
     if (!fallback.room(from, model).ok) return { from, to, now: true, back: false, reason: `moved from ${from} to ${to}: usage limit` };
-    if (!this.isBack(from, to) || t3.backgroundTasks(threadId) > 0) return null;
+    if (!this.isBack(agentId, from, to) || t3.backgroundTasks(threadId) > 0) return null;
     const expires = t3.cacheExpiresAt(threadId);
-    return { from, to, now: expires === null || this.deps.clock().getTime() >= Date.parse(expires), back: true, reason: `moved back from ${from} to ${to}` };
+    const cold = expires === null || this.deps.clock().getTime() >= Date.parse(expires);
+    if (fallback.own("agent", agentId) && (expires === null || !cold)) return null;
+    return { from, to, now: cold, back: true, reason: `moved back from ${from} to ${to}` };
   }
 
   private sendSelection(agentId: string, threadId: string): ModelSelection | null {
@@ -1150,7 +1164,7 @@ export class Agents {
     const model = this.row(agentId).model || DEFAULT_MODEL;
     let instanceId: string;
     try {
-      instanceId = this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider();
+      instanceId = this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider(agentId);
     } catch {
       return null;
     }
@@ -1167,17 +1181,23 @@ export class Agents {
     }
   }
 
-  private movedLine(previous: string, instance: string, model: string, again: Left | null, rulesChanged: boolean): string | null {
+  private movedLine(agentId: string, previous: string, instance: string, model: string, again: Left | null, rulesChanged: boolean): string | null {
     const fallback = this.deps.fallback;
     const from = this.ranOn(previous);
     if (!fallback || !from || from === instance) return null;
     const room = fallback.room(from, model);
-    const why = !room.ok ? "limit" : this.isBack(from, instance) ? "back" : "chosen";
+    const why = !room.ok ? "limit" : this.isBack(agentId, from, instance) && this.movedAway(agentId, from) ? "back" : "chosen";
     const to = fallback.account(instance);
     const line = moveLine({ why, what: "your work", from: fallback.account(from), to, toLabel: fallback.label(instance), until: room.ok ? null : room.until, stamp: (iso) => this.stamp(new Date(iso)) });
     const record = recordLine(this.recordPath(previous, from));
     if (again) return CREW_MESSAGES.returned(line, this.stamp(new Date(again.at)), fallback.label(from), record, rulesChanged);
     return [CREW_MESSAGES.moved(line, record), ...(to.own ? [ownProfileNote()] : [])].join(" ");
+  }
+
+  private movedAway(agentId: string, instance: string): boolean {
+    if (!this.deps.fallback?.own("agent", agentId)) return true;
+    const last = this.deps.store.lastEvent(agentId, "agent-moved")?.detail as { to?: string; back?: boolean } | null | undefined;
+    return last?.to === instance && last.back === false;
   }
 
   private leftThread(agentId: string, instance: string): { threadId: string } | null {
@@ -1256,9 +1276,9 @@ export class Agents {
     try {
       const move = this.moveDue(agentId);
       if (move?.now) return move.to;
-      return this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider();
+      return this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider(agentId);
     } catch {
-      return this.provider();
+      return this.provider(agentId);
     }
   }
 
@@ -1366,7 +1386,7 @@ export class Agents {
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const previous = this.row(agentId).current_thread_id;
     const again = extra.again ?? null;
-    const moved = previous !== null && instance !== null ? this.movedLine(previous, instance, this.row(agentId).model || DEFAULT_MODEL, again, Boolean(extra.rules)) : null;
+    const moved = previous !== null && instance !== null ? this.movedLine(agentId, previous, instance, this.row(agentId).model || DEFAULT_MODEL, again, Boolean(extra.rules)) : null;
     const lines = store
       .recentMessages(agentId, TAIL_SCAN)
       .filter((m) => !queuedMessages.has(m.id) && (again === null || m.createdAt > again.at))
@@ -1542,7 +1562,7 @@ export class Agents {
       this.outboxRetryAt.delete(agentId);
       this.deps.banner(`refresh:${agentId}`, "error", null);
       store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, returned, source: unit.source });
-      if (ranBefore && ranBefore !== instance) store.addEvent("agent-moved", agentId, { from: ranBefore, to: instance, back: this.isBack(ranBefore, instance), until: this.deps.fallback?.until(ranBefore, model) ?? null, left: leaving ? old : null, returned });
+      if (ranBefore && ranBefore !== instance) store.addEvent("agent-moved", agentId, { from: ranBefore, to: instance, back: this.isBack(agentId, ranBefore, instance), until: this.deps.fallback?.until(ranBefore, model) ?? null, left: leaving ? old : null, returned });
       if (!returned && (old || !unit.items.some((item) => item.source === "created"))) this.deps.chat.notice(agentId, REFRESH_NOTICE);
       if (fresh.runId) this.afterDelivery(agentId, fresh.threadId, unit, fresh.runId);
       return true;

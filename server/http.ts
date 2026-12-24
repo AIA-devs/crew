@@ -324,6 +324,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: deps.environments ?? [] });
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
       if (path === "/api/notify") return deps.api.notify(req, res);
+      if (path === "/api/notify/sub") return deps.api.notifySub(req, res);
       if (path === "/api/devices") return deps.api.devices(req, res);
       if (path === "/api/push-test") return deps.api.pushTest(req, res);
       if (path === "/api/push-log") return deps.api.pushLog(req, res);

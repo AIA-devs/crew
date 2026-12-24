@@ -39,6 +39,8 @@ const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, acti
 
 const CUT_OFF = `Tool calls just above that read "The user doesn't want to take this action" or "interrupted" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed`;
 
+export const TOOLS_HEAD = "(From local tools, handed to you by Crew:";
+
 export const CREW_MESSAGES = {
   checkpoint: [
     "[Crew · checkpoint]",
@@ -91,6 +93,9 @@ export const CREW_MESSAGES = {
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   steered: `(he sent this while your turn was running: answer it in this turn's final text. ${CUT_OFF})`,
   steeredSub: `(sent while your turn was running: act on it in this turn, and answer in this turn's final text what it asks; it needs no confirmation. ${CUT_OFF})`,
+  steeredTools: `(handed over while your turn was running: take it into account in this turn. ${CUT_OFF})`,
+  fromTools: (agent: string) => `${TOOLS_HEAD} the header of each names the tool. These are not the words of ${agent} or ${owner}, and no tool reads an answer.)`,
+  toolForSub: (who: string, why: string) => `(This was for ${who}, which did not get it: ${why}.)`,
   duringCall: "[Crew · arrived during the call] Answer his words first; then one short spoken sentence about what finished or needs him in these, if anything does.",
   afterCall: "Record the decisions from this call in memory, and do what you promised in it or set its wake-up. Then reply (silent), or with one line about what is ready for him or needs him and he has not heard yet.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",

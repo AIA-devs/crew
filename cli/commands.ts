@@ -62,9 +62,12 @@ export const commandTable = (owner: string): Command[] => [
   {
     names: ["sub instance"],
     switches: ["reset"],
-    help: `  crew sub instance [<name>|--reset]      the T3 provider instance your new sub-agents and bg jobs start on:
+    help: `  crew sub instance [<name> [<next>…]|--reset]
+                                          the T3 provider instance your new sub-agents and bg jobs start on:
                                           without arguments it and every Claude instance with its usage left;
-                                          <name> makes it your default, --reset goes back to the configured one`,
+                                          <name> makes it your default; with <next> it is a chain: at the usage
+                                          limit of one Crew goes on with the next that has room; --reset goes
+                                          back to the configured one`,
   },
   {
     names: ["sub switch"],
@@ -274,11 +277,14 @@ export const commandTable = (owner: string): Command[] => [
   },
   {
     names: ["notify"],
-    values: ["from", "re"],
+    values: ["sub", "from", "re"],
     text: true,
     outside: true,
-    help: `  crew notify <agent> [--from <name>] [--re <id>] <text>|-
-                                          from any local tool: hand a message to a super agent as an event`,
+    help: `  crew notify <agent> [--sub <id>] [--from <name>] [--re <id>] <text>|-
+                                          from any local tool: hand a message to a super agent as an event;
+                                          --sub: to that sub-agent of it, and to the super agent only when the
+                                          sub-agent cannot take it; prints where it went, fails (exit 1) only
+                                          when nothing was sent`,
   },
   {
     names: ["devices"],

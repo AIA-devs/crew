@@ -18,7 +18,8 @@ export type AgentConfig = {
   connectors?: string[];
   linkLaunched?: boolean;
   maintainsCrew?: boolean;
-  subProvider?: string;
+  provider?: string[];
+  subProvider?: string[];
   baseLook?: Look;
   createdAt?: string;
   sourceThreadId?: string;
@@ -219,14 +220,14 @@ export function usageOn(value: string | undefined, fake: boolean): boolean {
   return !fake;
 }
 
+export function instanceNames(value: unknown): string[] {
+  const texts = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string");
+  return [...new Set(texts.flatMap((text) => text.split(/[\s,>]+/)).filter(Boolean))];
+}
+
 export function instanceList(value: string | undefined, primary: string | undefined): string[] {
   const first = (primary ?? "").trim() || "claudeAgent";
-  const out: string[] = [];
-  for (const item of (value ?? "").split(/[\s,>]+/)) {
-    const id = item.trim();
-    if (id && id !== first && !out.includes(id)) out.push(id);
-  }
-  return out;
+  return instanceNames(value).filter((id) => id !== first);
 }
 
 export const FALLBACK_LEFT_DEFAULT = 3;
@@ -352,8 +353,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-function subProviderOf(value: unknown): { subProvider?: string } {
-  return typeof value === "string" && value.trim() ? { subProvider: value.trim() } : {};
+function instancesOf(raw: Record<string, unknown>): Pick<AgentConfig, "provider" | "subProvider"> {
+  const provider = instanceNames(raw.provider);
+  const subProvider = instanceNames(raw.subProvider);
+  return { ...(provider.length > 0 ? { provider } : {}), ...(subProvider.length > 0 ? { subProvider } : {}) };
 }
 
 export function loadAgents(cfg: Config): AgentConfig[] {
@@ -385,7 +388,7 @@ export function loadAgents(cfg: Config): AgentConfig[] {
       ...(Array.isArray(item.connectors) ? { connectors: item.connectors.map((name) => String(name)) } : {}),
       ...(item.linkLaunched === true ? { linkLaunched: true } : {}),
       ...(item.maintainsCrew === true ? { maintainsCrew: true } : {}),
-      ...subProviderOf(item.subProvider),
+      ...instancesOf(item),
       ...(baseLook ? { baseLook } : {}),
     };
   });
@@ -418,7 +421,7 @@ export function readAppAgent(home: string, id: string): AgentConfig {
     ...(typeof raw.forkThreadId === "string" && raw.forkThreadId ? { forkThreadId: raw.forkThreadId } : {}),
     ...(typeof raw.createdBy === "string" && raw.createdBy ? { createdBy: raw.createdBy } : {}),
     ...(typeof raw.boundThreadId === "string" && raw.boundThreadId ? { boundThreadId: raw.boundThreadId } : {}),
-    ...subProviderOf(raw.subProvider),
+    ...instancesOf(raw),
   };
 }
 

@@ -170,15 +170,16 @@ describe("config", () => {
     assert.throws(() => loadAgents(loadConfig({ CREW_AGENTS: file })), /agents\.json: "maintainsCrew": true is set on x, z; only one agent maintains Crew/);
   });
 
-  test("an agent may name the T3 provider instance for its sub-agents (\"subProvider\"), in the agents file and in an app agent's agent.json; blank or not a string is none", () => {
+  test("an agent may name the T3 provider instance for its sub-agents (\"subProvider\") and for itself (\"provider\"), or several in the order to use them, in the agents file and in an app agent's agent.json; blank or not a string is none", () => {
     mkdirSync(join(dir, "providers"), { recursive: true });
     const file = join(dir, "providers", "agents.json");
-    writeFileSync(file, JSON.stringify([{ id: "x", projectRoot: "/p", subProvider: " claudeMicro1 " }, { id: "y", projectRoot: "/p", subProvider: "  " }, { id: "z", projectRoot: "/p", subProvider: 7 }]));
-    assert.deepEqual(loadAgents(loadConfig({ CREW_AGENTS: file })).map((a) => a.subProvider ?? null), ["claudeMicro1", null, null]);
+    writeFileSync(file, JSON.stringify([{ id: "x", projectRoot: "/p", subProvider: " claudeMicro1 " }, { id: "y", projectRoot: "/p", subProvider: "  " }, { id: "z", projectRoot: "/p", subProvider: 7 }, { id: "w", projectRoot: "/p", provider: ["claudeCrewMicro1", " claudeCrew ", "claudeCrew", 3], subProvider: "claudeMicro1, claudeSub" }]));
+    assert.deepEqual(loadAgents(loadConfig({ CREW_AGENTS: file })).map((a) => [a.provider ?? null, a.subProvider ?? null]), [[null, ["claudeMicro1"]], [null, null], [null, null], [["claudeCrewMicro1", "claudeCrew"], ["claudeMicro1", "claudeSub"]]]);
     const home = join(dir, "providers", "home");
     mkdirSync(join(home, "agents", "made"), { recursive: true });
-    writeFileSync(join(home, "agents", "made", "agent.json"), JSON.stringify({ id: "made", name: "Made", projectRoot: "/p/made", subProvider: "claudeMicro1" }));
-    assert.equal(loadAppAgents(home, new Set()).agents[0]!.subProvider, "claudeMicro1");
+    writeFileSync(join(home, "agents", "made", "agent.json"), JSON.stringify({ id: "made", name: "Made", projectRoot: "/p/made", provider: ["claudeCrewMicro1", "claudeCrew"], subProvider: "claudeMicro1" }));
+    const made = loadAppAgents(home, new Set()).agents[0]!;
+    assert.deepEqual([made.provider, made.subProvider], [["claudeCrewMicro1", "claudeCrew"], ["claudeMicro1"]]);
   });
 
   test("an agents file entry may carry a look, its baseLook; an invalid one stops the start naming the agent", () => {
@@ -308,6 +309,36 @@ describe("store", () => {
     store.updateAgent("a", { look: "round-pink-heart", archived_at: "2026-12-01T10:00:00.000Z" });
     store.updateAgent("c", { archived_at: "2026-12-02T10:00:00.000Z" });
     assert.deepEqual(store.archivedAgents().map((row) => [row.id, row.look]), [["c", null], ["a", "round-pink-heart"]]);
+    store.close();
+  });
+
+  test("an older subagents table learns on open which open sub-agents run where their agent's choice of that moment put them, and which were started elsewhere on purpose", () => {
+    const clock = new Clock();
+    const path = join(dir, "choice.sqlite");
+    const old = new Store(path, clock.now);
+    old.ensureAgent("a", "A");
+    const add = (id: string, provider: string, pinned: number, state: "active" | "done" = "active", agent = "a") => old.addSub({ thread_id: id, agent_id: agent, title: id, project_root: "/p", branch: null, link: "", model: null, state, provider, pinned });
+    add("before", "claudeMicro1", 1);
+    clock.advance(1000);
+    old.addEvent("sub-provider", "a", { provider: "claudeMicro1" });
+    clock.advance(1000);
+    add("chosen", "claudeMicro1", 1);
+    add("named", "claudeSub", 1);
+    add("free", "claudeMicro1", 0);
+    add("closed", "claudeMicro1", 1, "done");
+    add("other", "claudeMicro1", 1, "active", "b");
+    clock.advance(1000);
+    old.addEvent("sub-provider", "a", { provider: "claudeSub" });
+    clock.advance(1000);
+    add("later", "claudeSub", 1);
+    clock.advance(1000);
+    old.addEvent("sub-provider", "a", { provider: null });
+    clock.advance(1000);
+    add("after", "claudeSub", 1);
+    old.db.exec("ALTER TABLE subagents DROP COLUMN by_choice");
+    old.close();
+    const store = new Store(path, clock.now);
+    assert.deepEqual(["before", "chosen", "named", "free", "closed", "other", "later", "after"].filter((id) => store.sub(id)!.by_choice === 1), ["chosen", "later"]);
     store.close();
   });
 

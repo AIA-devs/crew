@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test";
 import { commandTable, readCommand } from "../cli/commands.ts";
 import { repoRoot } from "../server/config.ts";
 import { steeredSubText } from "../server/subagents.ts";
-import { boot, Clock, makeApp, type TestApp, sentTo, tempDir, unstamp, userMessages } from "./helpers.ts";
+import { boot, Clock, makeApp, startSub, type TestApp, sentTo, tempDir, unstamp, userMessages } from "./helpers.ts";
 
 const CLI = join(repoRoot, "cli", "crew.ts");
 
@@ -143,6 +143,32 @@ describe("crew CLI", () => {
     assert.equal(wrongToken.code, 1);
     const usage = await crew(["notify", "alpha"], { env });
     assert.match(usage.stderr, /usage: crew notify/);
+  });
+
+  test("crew notify --sub prints where the message went and exits 0 both ways; an empty id counts as one; a server that does not know --sub yet gets nothing and the command fails", async () => {
+    const outside = { ...env, T3CODE_THREAD_ID: undefined };
+    const sub = await startSub(app, "beta", { title: "Конвейер", brief: "b" });
+    const running = await crew(["notify", "beta", "--sub", sub, "--from", "CI", "-"], { env: outside, input: "Сборка упала\n" });
+    assert.deepEqual([running.code, running.stderr], [0, ""]);
+    assert.match(running.stdout, new RegExp(`^held for ${sub}: its turn runs; Crew puts it into that turn within seconds`));
+    app.subs.mark("beta", sub, "done");
+    const done = await crew(["notify", "beta", "--sub", sub, "Сборка прошла"], { env: outside });
+    assert.deepEqual(done, { code: 0, stdout: `given to beta instead of ${sub}: it is marked done\n`, stderr: "" });
+    assert.deepEqual(await crew(["notify", "beta", "--sub=", "Сборка прошла"], { env: outside }), { code: 0, stdout: "given to beta instead of the sub-agent: no sub-agent id was given\n", stderr: "" });
+    const asked: string[] = [];
+    const old = createServer((request, response) => {
+      asked.push(request.url ?? "");
+      response.writeHead(request.url === "/api/notify" ? 200 : 404, { "content-type": "application/json" });
+      response.end(JSON.stringify(request.url === "/api/notify" ? { ok: true, text: "queued for beta" } : { ok: false, error: "not found" }));
+    });
+    await new Promise<void>((ready) => old.listen(0, "127.0.0.1", ready));
+    try {
+      const run = await crew(["notify", "beta", "--sub", sub, "Сборка прошла"], { env: { ...outside, CREW_PORT: String((old.address() as AddressInfo).port) } });
+      assert.deepEqual(run, { code: 1, stdout: "", stderr: "crew: nothing was sent: the running Crew server does not know --sub yet, it will after its next restart\n" });
+      assert.deepEqual(asked, ["/api/notify/sub"]);
+    } finally {
+      old.close();
+    }
   });
 
   test("crew tell and crew reply: the sender is the calling thread, the id comes back, mistakes give one-line errors", async () => {
@@ -737,7 +763,13 @@ describe("crew sub instance and crew sub switch", () => {
     const unknown = await crew(["sub", "instance", "claudeMicro2"], { env });
     assert.equal(unknown.stderr, "crew: T3 has no provider instance claudeMicro2; its Claude instances: claudeAgent, claudeSub, claudeMicro1\n");
     assert.equal(app.store.agent("alpha")!.sub_provider, null, "a refused name changes nothing");
-    assert.equal((await crew(["sub", "instance", "a", "b"], { env })).stderr, "crew: usage: crew sub instance [<name>|--reset]\n");
+    assert.match((await crew(["sub", "instance", "claudeSub", "claudeMicro2"], { env })).stderr, /^crew: T3 has no provider instance claudeMicro2;/);
+    assert.equal(app.store.agent("alpha")!.sub_provider, null, "a chain with a refused name changes nothing either");
+    assert.equal((await crew(["sub", "instance", "--reset", "claudeSub"], { env })).stderr, "crew: usage: crew sub instance [<name> [<next>…]|--reset]\n");
+    const chain = "This agent's own chain is claudeMicro1 → claudeSub: Crew starts each one on the first whose usage limit is not reached. One the limit stops goes on at once on the next, and stays there until that one's limit runs out too; one started with --instance never moves.";
+    assert.equal((await crew(["sub", "instance", "claudeMicro1", "claudeSub"], { env })).stdout, `new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1). ${chain} The ones already started on one of these follow the chain too.\n`);
+    assert.ok((await crew(["sub", "instance"], { env })).stdout.startsWith(`New sub-agents and bg jobs start on claudeMicro1 (Claude · micro1), chosen with crew sub instance (without it: claudeAgent; crew sub instance --reset goes back). ${chain}\nClaude instances in T3:\n`));
+    assert.match((await crew(["status"], { env })).stdout, /; new ones and bg jobs start on claudeMicro1 · own chain claudeMicro1 → claudeSub\n/);
 
     const set = await crew(["sub", "instance", "claudeMicro1"], { env });
     assert.equal(set.stdout, "new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1); the ones already started stay where they are (crew sub switch <id> claudeMicro1 moves one)\n");

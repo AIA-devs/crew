@@ -52,7 +52,7 @@ async function call(command: string, body: Record<string, unknown>): Promise<str
   return post(`/api/cli/${command}`, body, { "x-crew-thread": thread });
 }
 
-async function post(path: string, body: Record<string, unknown>, extra: Record<string, string>): Promise<string> {
+async function post(path: string, body: Record<string, unknown>, extra: Record<string, string>, unknown?: string): Promise<string> {
   let token: string;
   try {
     token = readFileSync(join(home(), "cli-token"), "utf8").trim();
@@ -71,6 +71,7 @@ async function post(path: string, body: Record<string, unknown>, extra: Record<s
   } catch (error) {
     throw new CliError(`Crew server is not reachable at ${base}: ${(error as Error).message}`);
   }
+  if (response.status === 404 && unknown) throw new CliError(unknown);
   let json: { ok?: boolean; text?: string; error?: string };
   try {
     json = (await response.json()) as typeof json;
@@ -95,8 +96,11 @@ async function run(command: string, parsed: Parsed): Promise<string> {
       return call("original", { text: await textArg(positional, "prompt") });
     case "notify": {
       const [agent, ...words] = positional;
-      if (!agent || words.length === 0) throw new CliError("usage: crew notify <agent> [--from <name>] [--re <id>] <text>|-");
-      return post("/api/notify", { agent, from: flag(parsed, "from") ?? "", re: flag(parsed, "re") ?? "", text: await textArg(words, "message") }, {});
+      if (!agent || words.length === 0) throw new CliError("usage: crew notify <agent> [--sub <id>] [--from <name>] [--re <id>] <text>|-");
+      const body = { agent, from: flag(parsed, "from") ?? "", re: flag(parsed, "re") ?? "", text: await textArg(words, "message") };
+      const sub = flag(parsed, "sub");
+      if (sub === undefined) return post("/api/notify", body, {});
+      return post("/api/notify/sub", { ...body, sub }, {}, "nothing was sent: the running Crew server does not know --sub yet, it will after its next restart");
     }
     case "devices":
       if (positional.length > 0) throw new CliError("usage: crew devices");
@@ -276,8 +280,8 @@ async function run(command: string, parsed: Parsed): Promise<string> {
     }
     case "sub instance": {
       const reset = parsed.flags.has("reset");
-      if (positional.length > (reset ? 0 : 1)) throw new CliError("usage: crew sub instance [<name>|--reset]");
-      return call("sub/instance", reset ? { reset: true } : positional[0] ? { instance: positional[0] } : {});
+      if (reset && positional.length > 0) throw new CliError("usage: crew sub instance [<name> [<next>…]|--reset]");
+      return call("sub/instance", reset ? { reset: true } : positional.length > 0 ? { instances: positional } : {});
     }
     case "sub switch": {
       const [id, instance, ...extra] = positional;
