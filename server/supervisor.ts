@@ -7,7 +7,7 @@ import { BACKGROUND_CAP_MS } from "./context.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { accountTitle, type Fallback, limitSwitchText, type LimitMove, movedResumeText } from "./fallback.ts";
-import { ownWords } from "./handover.ts";
+import { wordsBeforeTools } from "./handover.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
 import { isLimitText, type LimitAccount, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_MOVED_CALL_TEXT, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_LINE, type LoginEntry, loginLost, type Logins } from "./logins.ts";
@@ -1270,7 +1270,7 @@ export class Supervisor {
   private questioned(threadId: string, ended: T3Run): boolean {
     const { t3 } = this.deps;
     const first = t3.runs(threadId, 0)[0]?.runId;
-    return this.sinceReport(threadId, ended).some((run) => (t3.userInputs?.(threadId, run.runId) ?? []).slice(run.runId === first ? 1 : 0).some((message) => message.createdBy !== "agent" && asksSomething(ownWords(message.text))));
+    return this.sinceReport(threadId, ended).some((run) => (t3.userInputs?.(threadId, run.runId) ?? []).slice(run.runId === first ? 1 : 0).some((message) => message.createdBy !== "agent" && asksSomething(wordsBeforeTools(message.text))));
   }
 
   private restSilent(sub: SubRow, run: T3Run): void {

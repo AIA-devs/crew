@@ -26,6 +26,7 @@ How to keep it:
 - Shortening a long task file no longer files away what you said or decided unnoticed: such lines go last, and the agent is told each one that went.
 - One agent can use another Claude subscription first and yours only when that one is at its limit, and go back by itself, while all other agents stay on theirs; the banner names the agent that moved. Set it with `provider` and `subProvider` in the agent's entry, or `crew sub instance <first> <next>`.
 - Sub-agents wake their agent only when something matters to it: a turn with nothing but news ("still waiting for the tests") ends silently, which saves usage. If a silent sub-agent has nothing left that would wake it, Crew wakes it itself.
+- A tool or service on the server can write straight to a sub-agent, with `crew notify <agent> --sub <id>`: its super agent is not woken, and gets the message, with the reason, only when the sub-agent cannot take it.
 
 ## 0.1.0 (67) - 2026-12-23
 

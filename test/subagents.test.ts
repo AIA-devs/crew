@@ -551,6 +551,214 @@ describe("Subagents", () => {
     assert.deepEqual(sentTo(app, threadId), ["Ответ на твой вопрос: да", "И ещё мелочь"]);
   });
 
+  describe("a local tool's message to a sub-agent (crew notify --sub)", () => {
+    const CI = { from: "build watcher", re: "job-7" };
+    const HEAD = "(From local tools, handed to you by Crew: the header of each names the tool. These are not the words of Alpha or Andrei, and no tool reads an answer.)";
+    const block = (text: string, tool: { from: string; re: string | null } = CI) => `[${tool.from}${tool.re ? ` · re ${tool.re}` : ""}]\n${text}`;
+    const tell = (id: string, text: string, tool: { from: string; re: string | null } = CI) => app.subs.notify("alpha", id, tool, text);
+    const poll = async () => {
+      await app.supervisor.poll();
+      await app.subs.idle("alpha");
+      await app.agents.kick("alpha");
+    };
+    const events = (thread: string) => sentTo(app, thread).flatMap((text) => text.split(/\n\n(?=\[)/)).filter((text) => text.includes("\n(This was for "));
+
+    test("it starts an idle sub-agent's turn and goes into a running one, marked as a tool's words; a burst is one delivery, and the next waits until a minute after the last; the super agent hears nothing", async () => {
+      app = makeApp();
+      const { alpha } = await boot(app);
+      const sub = await startSub(app, "alpha", { title: "Конвейер", brief: "b" });
+      app.fake.reply(sub, "Жду событий.");
+      await poll();
+      app.fake.reply(alpha, "(silent)");
+      await poll();
+      const before = sentTo(app, alpha).length;
+      assert.deepEqual(await tell(sub, "Сборка упала"), { to: "sub", threadId: sub, delivery: "delivered" });
+      assert.equal(sentTo(app, sub).at(-1), `${HEAD}\n${block("Сборка упала")}`);
+      const turn = app.fake.activeRun(sub)!.runId;
+      for (const [text, tool] of [["раз", CI], ["два", { from: "deploy", re: null }], ["три", CI]] as const) assert.deepEqual(await tell(sub, text, tool), { to: "sub", threadId: sub, delivery: "held", heldFor: "its running turn", hold: "collecting" });
+      await poll();
+      assert.equal(app.fake.steered.length, 0, "the burst is still being collected");
+      app.clock.advance(5_000);
+      await poll();
+      assert.deepEqual(app.fake.steered, [{ threadId: sub, message: `${CREW_MESSAGES.steeredTools}\n${HEAD}\n${block("раз")}\n\n${block("два", { from: "deploy", re: null })}\n\n${block("три")}`, into: turn }], "one delivery cuts tool calls off once");
+      app.clock.advance(10_000);
+      await tell(sub, "четыре");
+      app.clock.advance(20_000);
+      await tell(sub, "пять");
+      await poll();
+      assert.equal(app.fake.steered.length, 1);
+      app.clock.advance(30_000);
+      await poll();
+      assert.deepEqual(app.fake.steered.slice(1).map((s) => s.message), [`${CREW_MESSAGES.steeredTools}\n${HEAD}\n${block("четыре")}\n\n${block("пять")}`]);
+      assert.equal(app.store.queuedFor(sub), 0);
+      assert.equal(app.fake.activeRun(sub)!.runId, turn);
+      assert.equal(sentTo(app, alpha).length, before);
+    });
+
+    test("held ones go with the super agent's next message, after its words; a turn that waits on a T3 prompt gets them once it is answered; a turn's end starts a new one with them", async () => {
+      app = makeApp();
+      await boot(app);
+      const sub = await startSub(app, "alpha", { title: "Конвейер", brief: "b" });
+      await tell(sub, "Сборка упала");
+      assert.equal((await app.subs.send("alpha", sub, "Остановись")).delivery, "steered");
+      assert.equal(sentTo(app, sub).at(-1), `${steeredSubText("Остановись")}\n\n${HEAD}\n${block("Сборка упала")}`);
+      app.clock.advance(60_000);
+      const prompt = app.fake.requestSecret(sub, { label: "Token" });
+      assert.deepEqual(await tell(sub, "Ключ просрочен"), { to: "sub", threadId: sub, delivery: "held", heldFor: "a T3 prompt (secret_request)" });
+      app.clock.advance(60_000);
+      await poll();
+      assert.equal(app.store.queuedFor(sub), 1);
+      app.fake.endPrompt(prompt, "saved");
+      await poll();
+      assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredTools}\n${HEAD}\n${block("Ключ просрочен")}`);
+      await tell(sub, "Сборка прошла");
+      app.fake.reply(sub, "Готово.");
+      await poll();
+      assert.equal(sentTo(app, sub).at(-1), `${HEAD}\n${block("Сборка прошла")}`);
+      assert.equal(app.fake.runs(sub).length, 2);
+      app.fake.reply(sub, "Готово.");
+      await poll();
+      const both = await Promise.all([tell(sub, "раз"), tell(sub, "два")]);
+      assert.deepEqual(both.map((sent) => sent.to === "sub" && sent.delivery), ["delivered", "delivered"]);
+      assert.equal(sentTo(app, sub).at(-1), `${HEAD}\n${block("раз")}\n\n${block("два")}`, "two at once start one turn");
+      assert.equal(app.fake.runs(sub).length, 3);
+    });
+
+    test("what a sub-agent cannot take goes to the super agent, with the reason", async () => {
+      app = makeApp();
+      const { alpha } = await boot(app);
+      const start = async (title: string) => {
+        const id = await startSub(app, "alpha", { title, brief: "b" });
+        app.fake.reply(id, "Готово.");
+        return id;
+      };
+      const [done, stopped, archived, huge, limited] = [await start("Готов"), await start("Стоп"), await start("Архив"), await start("Большой"), await start("Лимит")];
+      const foreign = await startSub(app, "beta", { title: "Чужой", brief: "b" });
+      const linked = app.fake.createThread({ title: "Чужой тред", projectRoot: app.agents.config("alpha").projectRoot });
+      app.subs.link("alpha", linked);
+      await poll();
+      app.subs.mark("alpha", done, "done");
+      app.subs.mark("alpha", stopped, "stopped");
+      await app.fake.archive(archived);
+      app.fake.setTokens(huge, 400_001);
+      await app.subs.send("alpha", limited, "Продолжай");
+      app.fake.hitLimit(limited, "2026-12-01T12:00:00.000Z");
+      await poll();
+      const alone = await startSub(app, "alpha", { title: "Второй архив", brief: "b" });
+      await app.fake.archive(alone);
+      const cases: [string, string, string][] = [
+        [done, `your sub-agent ${done} «Готов»`, "it is marked done"],
+        [stopped, `your sub-agent ${stopped} «Стоп»`, "it is marked stopped"],
+        [archived, `your sub-agent ${archived} «Архив»`, "it is marked stopped"],
+        [alone, `your sub-agent ${alone} «Второй архив»`, "its T3 thread is archived"],
+        [huge, `your sub-agent ${huge} «Большой»`, "its context holds 400k tokens, over the 400k up to which it takes new messages"],
+        [linked, `the linked thread ${linked} «Чужой тред»`, "Crew only follows it and never writes to it"],
+        [foreign, `sub-agent ${foreign}`, "it belongs to Beta, not to you"],
+        ["no-such-id", "sub-agent no-such-id", "you have no sub-agent with this id"],
+        ["", "a sub-agent", "no sub-agent id was given"],
+      ];
+      for (const [id, who, why] of cases) {
+        const sent = await tell(id, `для ${who}`);
+        assert.equal(sent.to === "agent" && sent.why, why, who);
+      }
+      const paused = await tell(limited, "после лимита");
+      assert.match(paused.to === "agent" ? paused.why : "", /^it is paused by the usage limit until \w{3} 2026-12-01 \d\d:\d\d$/);
+      while (app.fake.activeRun(alpha)) {
+        app.fake.reply(alpha, "(silent)");
+        await poll();
+      }
+      assert.deepEqual(events(alpha), [...cases.map(([, who, why]) => `[build watcher · re job-7]\n(This was for ${who}, which did not get it: ${why}.)\nдля ${who}`), `[build watcher · re job-7]\n(This was for your sub-agent ${limited} «Лимит», which did not get it: ${paused.to === "agent" ? paused.why : ""}.)\nпосле лимита`]);
+      assert.equal(app.store.outboxSize("alpha"), 0);
+    });
+
+    test("one already held is not lost either: its sub-agent is marked done, does not start, or is stopped by the usage limit, or T3 keeps refusing it", async () => {
+      app = makeApp();
+      const { alpha } = await boot(app);
+      const quiet = async () => {
+        await poll();
+        while (app.fake.activeRun(alpha)) {
+          app.fake.reply(alpha, "(silent)");
+          await poll();
+        }
+      };
+      const closed = await startSub(app, "alpha", { title: "Закрыт", brief: "b" });
+      await tell(closed, "раз");
+      app.subs.mark("alpha", closed, "done");
+      await quiet();
+      assert.deepEqual(events(alpha), [`${block(`(This was for your sub-agent ${closed} «Закрыт», which did not get it: it was marked done before Crew could deliver it.)`)}\nраз`]);
+
+      const limited = await startSub(app, "alpha", { title: "Лимит", brief: "b" });
+      await tell(limited, "два");
+      app.fake.hitLimit(limited, "2026-12-01T12:00:00.000Z");
+      assert.deepEqual(await tell(limited, "три"), { to: "sub", threadId: limited, delivery: "held", heldFor: "its last turn, which was just stopped", hold: "stopped" });
+      await quiet();
+      await quiet();
+      assert.deepEqual(events(alpha).slice(1).map((text) => text.split("\n").at(-1)), ["два", "три"]);
+      assert.match(events(alpha)[1]!, /did not get it: it is paused by the usage limit until /);
+      assert.deepEqual(sentTo(app, limited), [], "nothing was sent into the reached limit");
+
+      app.fake.failNextStart = "worktree exists";
+      const unborn = await app.subs.start("alpha", { title: "Не начал", brief: "b" });
+      assert.deepEqual(await tell(unborn.threadId, "четыре"), { to: "sub", threadId: unborn.threadId, delivery: "queued" });
+      await unborn.started;
+      await quiet();
+      assert.equal(events(alpha).at(-1), `${block(`(This was for your sub-agent ${unborn.threadId} «Не начал», which did not get it: it did not start.)`)}\nчетыре`);
+
+      const refused = await startSub(app, "alpha", { title: "Отказ", brief: "b" });
+      app.fake.reply(refused, "Жду.");
+      await quiet();
+      const count = events(alpha).length;
+      const tries = () => app.store.events("send-failed", 1000).length;
+      app.fake.failNextSend = "socket closed";
+      assert.deepEqual(await tell(refused, "пять"), { to: "sub", threadId: refused, delivery: "held", heldFor: "T3, which did not accept it", hold: "refused" });
+      const failed = tries();
+      await poll();
+      assert.equal(tries(), failed, "no new try at once");
+      app.clock.advance(15_000);
+      await poll();
+      assert.equal(sentTo(app, refused).at(-1), `${HEAD}\n${block("пять")}`, "a short refusal is tried again");
+      app.fake.reply(refused, "Принял.");
+      await quiet();
+      const stuck = await startSub(app, "alpha", { title: "Занят", brief: "b" });
+      const prompt = app.fake.requestSecret(stuck, { label: "Token" });
+      await app.subs.send("alpha", stuck, "Ключ в сейфе");
+      app.fake.endPrompt(prompt, "saved");
+      app.fake.failNextSend = "socket closed";
+      assert.deepEqual(await tell(stuck, "семь"), { to: "sub", threadId: stuck, delivery: "held", heldFor: "T3, which did not accept it", hold: "refused" }, "Crew keeps it, so the tool must not be told that it failed");
+      await poll();
+      assert.equal(sentTo(app, stuck).at(-1), `${steeredSubText("Ключ в сейфе")}\n\n${HEAD}\n${block("семь")}`);
+      for (let minute = 0; minute <= 10; minute += 1) {
+        app.fake.failNextSend = "socket closed";
+        if (minute === 0) await tell(refused, "шесть");
+        else await app.subs.pump("alpha");
+        app.fake.failNextSend = null;
+        app.clock.advance(60_000);
+      }
+      await quiet();
+      assert.deepEqual(events(alpha).slice(count), [`${block(`(This was for your sub-agent ${refused} «Отказ», which did not get it: T3 has not accepted it for 10 minutes (T3 did not accept the message: socket closed).)`)}\nшесть`]);
+      assert.equal(app.store.queuedFor(refused), 0);
+    });
+
+    test("a paused sub-agent's lost login sends it to the super agent; a held message survives a restart of Crew", async () => {
+      app = makeApp();
+      await boot(app);
+      const sub = await startSub(app, "alpha", { title: "Конвейер", brief: "b" });
+      await tell(sub, "Сборка упала");
+      const { fx, fake, clock } = app;
+      await app.stop();
+      app = makeApp({ fx, fake, clock });
+      clock.advance(5_000);
+      await poll();
+      assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredTools}\n${HEAD}\n${block("Сборка упала")}`);
+      const run = app.fake.latestRun(sub)!;
+      app.fake.reply(sub, "Готово.");
+      await poll();
+      app.limits.pauseLogin({ agentId: "alpha", threadId: sub, kind: "sub", run, login: "/home/x" });
+      const sent = await tell(sub, "Сборка прошла");
+      assert.equal(sent.to === "agent" && sent.why, "it is paused, as its Claude login is lost");
+    });
+  });
+
   test("crew sub done and stop remove a finished sub-agent's worktree through git when it is safe, report what was kept and why, and a sub-agent whose worktree is gone takes no more work", async () => {
     const calls: { projectRoot: string; path: string; bases: string[] }[] = [];
     const outcomes = new Map<string, Awaited<ReturnType<CloseWorktree>>>();

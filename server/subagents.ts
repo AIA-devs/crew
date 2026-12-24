@@ -3,18 +3,19 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve as resolvePath, sep } from "node:path";
 import type { Agents } from "./agents.ts";
-import { DEFAULT_MODEL, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
+import { DEFAULT_MODEL, MISSING_GRACE_MS, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { instanceNames } from "./config.ts";
 import { errorText, UserError } from "./errors.ts";
-import type { Store, SubRow, SubState } from "./store.ts";
+import type { QueueRow, Store, SubRow, SubState } from "./store.ts";
 import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, withFinal } from "./protocol.ts";
 import { activityLine, type Park, readPark } from "./supervisor.ts";
-import type { LimitAccount, Limits } from "./limits.ts";
-import { loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
+import { type LimitAccount, limitHit, type Limits } from "./limits.ts";
+import { loginLost, loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
 import type { ModelSelection, StartResult as T3StartResult, T3, T3Instance, T3Thread } from "./t3/types.ts";
 import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
+import { batch, giveToAgent, textForSub, type Tool, TOOL_COLLECT_MS, TOOL_GIVE_UP_MS, TOOL_RETRY_MS, TOOL_STEER_GAP_MS, toolMessage, type ToolMessage } from "./toolMessages.ts";
 import type { UsageMeter } from "./usage.ts";
 import type { CloseWorktree } from "./worktrees.ts";
 import { type Fallback, limitSwitchText, type LimitMove, moveLine, type MoveWhy } from "./fallback.ts";
@@ -164,7 +165,17 @@ type Prepared = { title: string; model: string; effort?: string; base: string | 
 
 export type StartResult = { threadId: string; title: string; branch: string | null; base: string | null; background: boolean; started: Promise<string | null> };
 export type SendOutcome = { threadId: string; runId: string | null; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string; login?: boolean; movedTo?: string };
-type Delivered = { runId: string; delivery: "delivered" | "steered" | "waiting"; movedTo?: string } | { held: string; login?: boolean };
+type Delivered = { runId: string; delivery: "delivered" | "steered" | "waiting"; movedTo?: string } | { held: string; login?: boolean; hold?: ToolHold };
+export type ToolHold = "collecting" | "refused" | "stopped";
+const REFUSED: { held: string; hold: ToolHold } = { held: "T3, which did not accept it", hold: "refused" };
+export type NotifyOutcome =
+  | { to: "sub"; threadId: string; delivery: "delivered" | "steered" | "waiting" | "queued" }
+  | { to: "sub"; threadId: string; delivery: "held"; heldFor: string; hold?: ToolHold }
+  | { to: "agent"; threadId: string | null; why: string };
+
+function k(tokens: number): string {
+  return `${Math.round(tokens / 1000)}k`;
+}
 
 export function steeredSubText(message: string): string {
   return `${CREW_MESSAGES.steeredSub}\n${message}`;
@@ -175,6 +186,8 @@ export class Subagents {
   private readonly failedStarts = new Map<string, number>();
   private readonly pumps = new Map<string, { again: boolean; done: Promise<void> }>();
   private readonly moveFailedAt = new Map<string, number>();
+  private readonly steeredAt = new Map<string, number>();
+  private readonly refusedTools = new Map<string, { since: number; at: number }>();
 
   constructor(deps: SubsDeps) {
     this.deps = deps;
@@ -732,8 +745,9 @@ export class Subagents {
     const store = this.deps.store;
     const sub = store.sub(placeholder);
     if (!sub) return;
-    const dropped = store.queuedFor(placeholder);
     if (sub.state === "queued") store.updateSub(placeholder, { state: "stopped", last_run_status: "failed" });
+    this.returnTools(agentId, sub, "it did not start");
+    const dropped = store.queuedFor(placeholder);
     store.dropSubQueue(placeholder);
     const reason = errorText(error);
     const text = [
@@ -826,18 +840,140 @@ export class Subagents {
     return { threadId: sub.thread_id, runId: null, delivery: "held", heldFor: sent.held, ...(sent.login ? { login: true } : {}) };
   }
 
-  private refuseHuge(agentId: string, sub: SubRow): void {
-    const max = this.deps.sendMaxTokens ?? 0;
-    if (max <= 0) return;
-    let used: number | null = null;
+  async notify(agentId: string, id: string, tool: Tool, text: string): Promise<NotifyOutcome> {
+    const { store } = this.deps;
+    const message: ToolMessage = { tool, text: textForSub(tool, text) };
+    const found = this.addressee(agentId, id);
+    const passed = (sub: SubRow | string, why: string): NotifyOutcome => {
+      const outcome: NotifyOutcome = { to: "agent", threadId: typeof sub === "string" ? null : sub.thread_id, why };
+      this.passToAgent(agentId, sub, [{ message }], why);
+      store.addEvent("subagent-notified", agentId, { ...tool, ...outcome });
+      return outcome;
+    };
+    if ("why" in found) return passed(found.sub, found.why);
+    const { sub } = found;
+    const threadId = sub.thread_id;
+    const why = this.unreachable(sub);
+    if (why !== null) return passed(sub, why);
+    const row = store.enqueueSub(agentId, threadId, "send", { text: message.text, tool });
+    let sent: Delivered | { passed: string } | null = null;
     try {
-      used = this.deps.t3.contextTokens(sub.thread_id)?.used ?? null;
+      if (sub.state !== "queued") sent = await this.deliverQueued(agentId, threadId);
     } catch {
-      return;
+      sent = REFUSED;
     }
-    if (used === null || used <= max) return;
+    const waits = store.subQueue(agentId).some((queued) => queued.id === row);
+    let outcome: NotifyOutcome;
+    if (sent && "passed" in sent) outcome = { to: "agent", threadId, why: sent.passed };
+    else if (sub.state === "queued") outcome = { to: "sub", threadId, delivery: "queued" };
+    else if (sent && "held" in sent) outcome = { to: "sub", threadId, delivery: "held", heldFor: sent.held, ...(sent.hold ? { hold: sent.hold } : {}) };
+    else if (waits) outcome = { to: "sub", threadId, delivery: "held", heldFor: "its running turn", hold: "collecting" };
+    else outcome = { to: "sub", threadId, delivery: sent?.delivery ?? "delivered" };
+    store.addEvent("subagent-notified", agentId, { ...tool, ...outcome });
+    this.deps.onChange(agentId);
+    return outcome;
+  }
+
+  private addressee(agentId: string, id: string): { sub: SubRow } | { sub: string; why: string } {
+    const { store, agents } = this.deps;
+    const key = id.trim();
+    if (!key) return { sub: key, why: "no sub-agent id was given" };
+    try {
+      return { sub: this.resolve(agentId, key) };
+    } catch (error) {
+      if (!(error instanceof UserError)) throw error;
+      const other = store.sub(key) ?? store.subByAlias(key);
+      if (other) return { sub: key, why: `it belongs to ${agents.displayName(other.agent_id)}, not to you` };
+      return { sub: key, why: error.status === 404 ? "you have no sub-agent with this id" : "the id fits more than one of your sub-agents" };
+    }
+  }
+
+  private unreachable(sub: SubRow): string | null {
+    const { t3, limits, agents } = this.deps;
+    const threadId = sub.thread_id;
+    const lost = "it is paused, as its Claude login is lost";
+    if (sub.linked) return "Crew only follows it and never writes to it";
+    if (sub.state === "queued") return this.startWaits(sub.provider) ? "it has not started, as its Claude login is lost" : null;
+    if (sub.state !== "active") return `it is marked ${sub.state}`;
+    try {
+      const gone = threadGone(t3.thread(threadId));
+      if (gone && (gone !== "thread missing" || this.now() - Date.parse(sub.created_at) >= MISSING_GRACE_MS)) return `its T3 thread is ${gone.slice("thread ".length)}`;
+    } catch {
+      return null;
+    }
+    if (!this.isRunning(sub)) {
+      if (this.loginWaits(sub)) return lost;
+      const pause = limits?.get(threadId) ?? null;
+      if (pause && pause.resumedAt === null && !pause.moved) return pause.login ? lost : `it is paused by the usage limit until ${agents.stamp(new Date(pause.resetAt ?? pause.resumeAt))}`;
+    }
+    const over = this.overContext(sub);
+    return over ? `its context holds ${k(over.used)} tokens, over the ${k(over.max)} up to which it takes new messages` : null;
+  }
+
+  private passToAgent(agentId: string, sub: SubRow | string, items: { id?: number; message: ToolMessage }[], why: string): void {
+    const { store, agents } = this.deps;
+    store.tx(() => {
+      for (const item of items) giveToAgent(agents, agentId, sub, item.message, why);
+      store.dequeueSub(items.flatMap((item) => (item.id === undefined ? [] : [item.id])));
+      store.addEvent("subagent-notify-passed", agentId, { sub: typeof sub === "string" ? sub : sub.thread_id, count: items.length, why });
+    });
+    void agents.kick(agentId).catch(() => {});
+  }
+
+  private sendRows(agentId: string, threadId: string): QueueRow[] {
+    return this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
+  }
+
+  private returnTools(agentId: string, sub: SubRow | string, why: string): void {
+    const items = this.sendRows(agentId, typeof sub === "string" ? sub : sub.thread_id).flatMap((row) => {
+      const message = toolMessage(row);
+      return message ? [{ id: row.id, message }] : [];
+    });
+    if (items.length > 0) this.passToAgent(agentId, sub, items, why);
+  }
+
+  private toolsWait(sub: SubRow): { held: string; hold: ToolHold } | null {
+    const { store, t3 } = this.deps;
+    const refused = this.refusedTools.get(sub.thread_id);
+    if (refused && this.now() - refused.at < TOOL_RETRY_MS) return REFUSED;
+    try {
+      const latest = t3.latestRun(sub.thread_id);
+      if (latest && isTerminal(latest.status) && !store.isProcessed(latest.runId) && (limitHit(t3, latest) !== null || loginLost(t3, latest))) return { held: "its last turn, which was just stopped", hold: "stopped" };
+    } catch {}
+    return null;
+  }
+
+  private toolsCollect(threadId: string, rows: QueueRow[]): boolean {
+    const now = this.now();
+    const steered = this.steeredAt.get(threadId);
+    return now - Math.min(...rows.map((row) => Date.parse(row.created_at))) < TOOL_COLLECT_MS || (steered !== undefined && now - steered < TOOL_STEER_GAP_MS);
+  }
+
+  private toolsRefused(sub: SubRow, error: unknown): void {
+    const now = this.now();
+    const since = this.refusedTools.get(sub.thread_id)?.since ?? now;
+    this.refusedTools.set(sub.thread_id, { since, at: now });
+    if (now - since < TOOL_GIVE_UP_MS) return;
+    this.refusedTools.delete(sub.thread_id);
+    this.returnTools(sub.agent_id, sub, `T3 has not accepted it for ${Math.round((now - since) / 60_000)} minutes (${errorText(error)})`);
+  }
+
+  private overContext(sub: SubRow): { used: number; max: number } | null {
+    const max = this.deps.sendMaxTokens ?? 0;
+    if (max <= 0) return null;
+    try {
+      const used = this.deps.t3.contextTokens(sub.thread_id)?.used ?? 0;
+      return used > max ? { used, max } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private refuseHuge(agentId: string, sub: SubRow): void {
+    const over = this.overContext(sub);
+    if (!over) return;
+    const { used, max } = over;
     this.deps.store.addEvent("subagent-send-refused", agentId, { threadId: sub.thread_id, tokens: used, max });
-    const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
     throw new UserError(
       [
         `Not sent: ${sub.thread_id} «${sub.title}» holds ${k(used)} tokens of context (over ${k(max)}). Every request there re-reads all of it, so new work in it is slow and costly.`,
@@ -889,11 +1025,15 @@ export class Subagents {
     let merged = 0;
     let movedTo: string | null = null;
     let login = false;
+    let collecting = false;
     try {
       result = await this.deps.agents.withThread(threadId, async () => {
-        const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
-        const texts = [...rows.map((row) => String(row.payload.text ?? "")), ...(message === null ? [] : [message])];
-        if (texts.length === 0) return null;
+        const queued = this.sendRows(agentId, threadId);
+        const words = queued.filter((row) => !toolMessage(row));
+        const own = [...words.map((row) => String(row.payload.text ?? "")), ...(message === null ? [] : [message])];
+        const tools = batch(queued.filter((row) => toolMessage(row)), own.join("\n\n").length);
+        const rows = [...words, ...tools];
+        if (own.length === 0 && tools.length === 0) return null;
         plan = steerPlan(this.deps.t3, threadId);
         if (plan.unread && message === null) plan = { ...plan, blocked: "T3, which could not be read" };
         if (plan.blocked && sub.state !== "active") plan = { steer: false, running: true };
@@ -906,10 +1046,18 @@ export class Subagents {
           if (message !== null) this.deps.store.enqueueSub(agentId, threadId, "send", { text: message });
           return null;
         }
+        if (plan.running && own.length === 0 && this.toolsCollect(threadId, tools)) {
+          collecting = true;
+          return null;
+        }
         const moved = plan.running ? null : await this.moveIdle(sub);
         if (moved) movedTo = moved.to;
-        const text = plan.running ? texts.join("\n\n") : this.withHandover(sub, texts.join("\n\n"));
-        const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
+        const fromTools = tools.length > 0 ? [[CREW_MESSAGES.fromTools(this.deps.agents.displayName(agentId)), tools.map((row) => String(row.payload.text ?? "")).join("\n\n")].join("\n")] : [];
+        const body = [...own, ...fromTools].join("\n\n");
+        const steered = own.length > 0 ? steeredSubText(body) : `${CREW_MESSAGES.steeredTools}\n${body}`;
+        const text = plan.running ? (plan.steer ? steered : body) : this.withHandover(sub, body);
+        const sent = await this.deps.t3.send(threadId, text, plan.steer ? { steer: true } : {});
+        if (sent.delivery === "steered") this.steeredAt.set(threadId, this.now());
         this.deps.store.dequeueSub(rows.map((row) => row.id));
         merged = rows.length;
         return sent;
@@ -921,6 +1069,7 @@ export class Subagents {
       throw new UserError(`T3 did not accept the message: ${reason}`, 502);
     }
     if (login) return { held: "a lost Claude login", login: true };
+    if (collecting) return { held: "its running turn", hold: "collecting" };
     if (result === null) return plan.blocked ? { held: plan.blocked } : null;
     this.deps.banner("t3cli", "info", null);
     if (sub.state !== "active") {
@@ -936,14 +1085,33 @@ export class Subagents {
     return { runId: result.runId, delivery, ...(movedTo ? { movedTo } : {}) };
   }
 
-  private async deliverQueued(agentId: string, threadId: string): Promise<Delivered | null> {
-    const sub = this.deps.store.sub(threadId);
+  private async deliverQueued(agentId: string, threadId: string): Promise<Delivered | { passed: string } | null> {
+    const { store } = this.deps;
+    const sub = store.sub(threadId);
+    const rows = this.sendRows(agentId, threadId);
+    const own = rows.some((row) => !toolMessage(row));
+    const tools = rows.some((row) => toolMessage(row));
+    const why = !tools ? null : sub ? this.unreachable(sub) : "Crew no longer knows it";
+    if (why) this.returnTools(agentId, sub ?? threadId, why);
     if (!sub || sub.state === "done" || sub.state === "stopped") {
-      const rows = this.deps.store.subQueue(agentId).filter((row) => row.kind === "send" && row.thread_id === threadId);
-      this.deps.store.dequeueSub(rows.map((row) => row.id));
-      return null;
+      store.dequeueSub(rows.map((row) => row.id));
+      return why ? { passed: why } : null;
     }
-    return this.deliver(agentId, sub, null);
+    if (!own) {
+      if (why) return { passed: why };
+      if (!tools) return null;
+      const wait = this.toolsWait(sub);
+      if (wait) return wait;
+    }
+    try {
+      const sent = await this.deliver(agentId, sub, null);
+      this.refusedTools.delete(threadId);
+      return sent;
+    } catch (error) {
+      if (tools && !why) this.toolsRefused(sub, error);
+      if (own) throw error;
+      return REFUSED;
+    }
   }
 
   pump(agentId: string): Promise<void> {
@@ -1113,7 +1281,10 @@ export class Subagents {
   mark(agentId: string, id: string, state: SubState): SubRow {
     const sub = this.resolve(agentId, id);
     this.deps.store.updateSub(sub.thread_id, { state });
-    if (state === "done" || state === "stopped") this.deps.store.dropSubQueue(sub.thread_id);
+    if (state === "done" || state === "stopped") {
+      this.returnTools(agentId, sub, `it was marked ${state} before Crew could deliver it`);
+      this.deps.store.dropSubQueue(sub.thread_id);
+    }
     this.deps.store.addEvent(`subagent-${state}`, agentId, { threadId: sub.thread_id, ...(sub.linked ? { linked: true } : {}) });
     const finished = state === "done" || state === "stopped";
     this.deps.chat.notice(agentId, finished && sub.linked ? TEXT.linkedDone(sub.title) : state === "done" ? TEXT.subDone(sub.title) : state === "stopped" ? TEXT.subStopped(sub.title) : TEXT.subActive(sub.title));

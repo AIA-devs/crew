@@ -313,6 +313,14 @@ describe("supervisor", () => {
     }
     assert.deepEqual(sentTo(app, alpha), []);
     assert.equal(silentEnds(app), 4);
+    for (const text of ["Сборка упала. Повторить?", "Деплой прошёл"]) await app.subs.notify("alpha", thread, { from: "CI", re: null }, text);
+    app.clock.advance(5_000);
+    await app.subs.pump("alpha");
+    assert.equal(app.fake.steered.length, 1);
+    app.fake.reply(thread, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [], "a local tool reads no answer, so its question needs none");
+    assert.equal(app.subs.statusOf(app.store.sub(thread)!), "idle, parked: ждёт тестов");
     app.clock.advance(3 * 60 * 60_000);
     assert.deepEqual(await app.watchdog.pass(), [], "its background work still runs");
 
@@ -359,6 +367,16 @@ describe("supervisor", () => {
     assert.deepEqual(await next(), []);
     app.fake.reply(thread, "(silent)");
     assert.deepEqual(await next(), [`${head}\n${mute}`], "asked before an interruption");
+
+    for (const [text, heard] of [["Делай по плану.", []], ["Сколько ещё?", [`${head}\n${mute}`]]] as const) {
+      wake(app, thread);
+      const before = app.fake.steered.length;
+      await app.subs.notify("alpha", thread, { from: "CI", re: null }, "Сборка упала. Повторить?");
+      await app.subs.send("alpha", thread, text);
+      assert.equal(app.fake.steered.length, before + 1, "the tool's message goes along");
+      app.fake.reply(thread, "(silent)");
+      assert.deepEqual(await next(), heard, "only the super agent's own question counts");
+    }
 
     wake(app, thread);
     const line = `(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)`;
@@ -1717,6 +1735,9 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.subs.send("alpha", thread, "Только на русском, и без картинок.");
     await app.subs.send("alpha", thread, "Подпись: команда Crew.");
     await app.fake.send(thread, "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)\nШрифт крупнее.", { steer: true });
+    await app.subs.notify("alpha", thread, { from: "CI", re: null }, "Письмо собрано.");
+    app.clock.advance(60_000);
+    await app.subs.pump("alpha");
     app.fake.work(thread, { type: "file_change", path: "letters/ru.md" });
     app.fake.hitLimit(thread, RESET);
     await app.supervisor.poll();
@@ -1740,6 +1761,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.match(handed, /\nПодпись: команда Crew\.\n[^]*\nШрифт крупнее\.\n/);
     assert.equal(handed.includes("(silent)"), false, "turns that ended silent do not push its last reports out");
     assert.equal(handed.includes("while your turn was running"), false, "the line above a steered message, also as it was worded before, is about calls the new context does not have");
+    assert.match(handed, /\nШрифт крупнее\.\n[^]*\n\(From local tools, handed to you by Crew: [^\n]*\)\n\[CI\]\nПисьмо собрано\.\n/);
     assert.deepEqual([...parts].sort((a, b) => handed.indexOf(a) - handed.indexOf(b)), parts);
     assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");
     assert.deepEqual(app.limits.list(), []);

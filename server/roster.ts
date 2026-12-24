@@ -12,6 +12,7 @@ import { CREW_MESSAGES, ownerHeader, ownerName } from "./protocol.ts";
 import type { Store } from "./store.ts";
 import { type T3, threadGone } from "./t3/types.ts";
 import { AGENT_ERRORS } from "./texts.ts";
+import { giveToAgent, toolMessage } from "./toolMessages.ts";
 
 export type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look | null; baseLook: Look | null };
 export type NewAgentInfo = { projectsDir: string; voiceChats?: boolean; looks: { shapes: { id: string; label: string }[]; colors: { id: string; label: string; base: string; deep: string; soft: string }[]; crests: { id: string; label: string }[]; version: number } };
@@ -520,6 +521,11 @@ export class Roster {
           agents.noteRules(id, bound.threadId);
           store.updateAgent(id, { current_thread_id: bound.threadId, stale: 0 });
           if (bound.ownSub) {
+            const sub = store.sub(bound.threadId)!;
+            for (const row of store.subQueue(creatorId)) {
+              const message = row.thread_id === bound.threadId ? toolMessage(row) : null;
+              if (message) giveToAgent(agents, creatorId, sub, message, `it is now the super agent ${input.name}`);
+            }
             store.updateSub(bound.threadId, { state: "done" });
             store.dropSubQueue(bound.threadId);
           }

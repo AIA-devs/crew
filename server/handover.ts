@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { limitHit } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_HEAD, loginLost } from "./logins.ts";
-import { CREW_MESSAGES, onlySilent } from "./protocol.ts";
+import { CREW_MESSAGES, onlySilent, TOOLS_HEAD } from "./protocol.ts";
 import type { T3, T3Message, T3Run, T3Step } from "./t3/types.ts";
 import { COMPACT_TEXT, HARNESS_TAG, isTerminal } from "./t3/types.ts";
 
@@ -18,7 +18,7 @@ export const REPORT_CHARS = 4000;
 export const REPORTS = 3;
 export const BEFORE_CHARS = 12_000;
 
-const STEERED_LINE = /^(\[[^\n]*\]\n)?\((?:he sent this|sent) while your turn was running: [^\n]*\)(?:\n|$)/;
+const STEERED_LINE = /^(\[[^\n]*\]\n)?\((?:he sent this|sent|handed over) while your turn was running: [^\n]*\)(?:\n|$)/;
 
 const STEP_NAMES: Record<string, string> = { assistant_message: "you wrote", command_execution: "command", file_change: "changed", dynamic_tool: "tool", subagent: "sub-agent", web_search: "search" };
 
@@ -143,6 +143,12 @@ export function ownWords(text: string): string {
   words = words.replace(STEERED_LINE, "$1").trim();
   if (words === COMPACT_TEXT || HARNESS_TAG.test(words) || words.startsWith("[Crew]") || words.startsWith(LOGIN_RESUME_HEAD)) return "";
   return words;
+}
+
+export function wordsBeforeTools(text: string): string {
+  const words = ownWords(text);
+  const tools = `\n${words}`.lastIndexOf(`\n${TOOLS_HEAD}`);
+  return tools < 0 ? words : words.slice(0, tools);
 }
 
 export function briefOf(message: string): string {

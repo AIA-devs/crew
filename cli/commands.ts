@@ -277,11 +277,14 @@ export const commandTable = (owner: string): Command[] => [
   },
   {
     names: ["notify"],
-    values: ["from", "re"],
+    values: ["sub", "from", "re"],
     text: true,
     outside: true,
-    help: `  crew notify <agent> [--from <name>] [--re <id>] <text>|-
-                                          from any local tool: hand a message to a super agent as an event`,
+    help: `  crew notify <agent> [--sub <id>] [--from <name>] [--re <id>] <text>|-
+                                          from any local tool: hand a message to a super agent as an event;
+                                          --sub: to that sub-agent of it, and to the super agent only when the
+                                          sub-agent cannot take it; prints where it went, fails (exit 1) only
+                                          when nothing was sent`,
   },
   {
     names: ["devices"],
