@@ -133,7 +133,9 @@ export class FakeT3 implements T3 {
   }
 
   userInputs(threadId: string, runId?: string): T3Message[] {
-    return this.messages(threadId).filter((m) => m.role === "user" && (!runId || m.runId === runId));
+    return this.messages(threadId)
+      .filter((m) => m.role === "user" && (!runId || m.runId === runId))
+      .map((m) => ({ ...m, creationSource: m.creationSource ?? (m.createdBy === "agent" ? "mcp" : "server"), senderThreadId: this.senderOf.get(m.id) ?? null }));
   }
 
   runSteps(runId: string): T3Step[] {

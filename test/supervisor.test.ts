@@ -1729,9 +1729,13 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.supervisor.poll();
     for (let i = 0; i < REPORTS; i += 1) {
       app.fake.inject(thread, `Background command "Watch ${i}" completed (exit code 0)`);
+      app.fake.messageList.get(thread)!.at(-1)!.creationSource = "provider";
       app.fake.reply(thread, "(silent)");
       await app.supervisor.poll();
     }
+    app.fake.inject(thread, "The footer is mine.", "agent", "crew:beta-1");
+    app.fake.reply(thread, "(silent)");
+    await app.supervisor.poll();
     await app.subs.send("alpha", thread, "Только на русском, и без картинок.");
     await app.subs.send("alpha", thread, "Подпись: команда Crew.");
     await app.fake.send(thread, "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)\nШрифт крупнее.", { steer: true });
@@ -1760,6 +1764,8 @@ describe("a fallback chain of Claude subscriptions", () => {
     assert.deepEqual(parts.filter((part) => !handed.includes(part)), []);
     assert.match(handed, /\nПодпись: команда Crew\.\n[^]*\nШрифт крупнее\.\n/);
     assert.equal(handed.includes("(silent)"), false, "turns that ended silent do not push its last reports out");
+    assert.equal(/Background command|The footer is mine/.test(handed), false, "only what its super agent sent stands under its name");
+    assert.ok(handed.includes("\n(Other threads sent you 1 message too, not shown here"));
     assert.equal(handed.includes("while your turn was running"), false, "the line above a steered message, also as it was worded before, is about calls the new context does not have");
     assert.match(handed, /\nШрифт крупнее\.\n[^]*\n\(From local tools, handed to you by Crew: [^\n]*\)\n\[CI\]\nПисьмо собрано\.\n/);
     assert.deepEqual([...parts].sort((a, b) => handed.indexOf(a) - handed.indexOf(b)), parts);

@@ -7,6 +7,7 @@ import type { T3, T3Message, T3Run, T3Step } from "./t3/types.ts";
 import { COMPACT_TEXT, HARNESS_TAG, isTerminal } from "./t3/types.ts";
 
 export const HANDOVER_HEAD = "## After the move: what you need to continue";
+export const REMINDER_HEAD = "## After the compaction: what the summary does not keep";
 export const BRIEF_HEAD = "## Your brief";
 export const HANDLE_LINE = CREW_MESSAGES.handle;
 export const INPUT_CHARS = 6000;
@@ -138,8 +139,10 @@ export function unanswered(t3: T3, threadId: string, from: number, given: (runId
 
 export function ownWords(text: string): string {
   let words = text.trim();
-  const block = words.startsWith(HANDOVER_HEAD) ? 0 : words.indexOf(`\n${HANDOVER_HEAD}`);
-  if (block >= 0) words = words.slice(0, block).trim();
+  for (const head of [HANDOVER_HEAD, REMINDER_HEAD]) {
+    const block = words.startsWith(head) ? 0 : words.indexOf(`\n${head}`);
+    if (block >= 0) words = words.slice(0, block).trim();
+  }
   words = words.replace(STEERED_LINE, "$1").trim();
   if (words === COMPACT_TEXT || HARNESS_TAG.test(words) || words.startsWith("[Crew]") || words.startsWith(LOGIN_RESUME_HEAD)) return "";
   return words;
@@ -156,8 +159,30 @@ export function briefOf(message: string): string {
   return (at < 0 ? message : message.slice(at + BRIEF_HEAD.length + 2)).trim();
 }
 
-export function sentLines(messages: T3Message[], stamp: (iso: string) => string): string[] {
-  const lines = messages.map((message) => ({ at: message.createdAt, words: ownWords(message.text) })).filter((message) => message.words).map((message) => `[${stamp(message.at)}]\n${clip(message.words, SENT_CHARS)}`);
+export type Said = { at: string; text: string; unsigned?: boolean };
+export type SaidElsewhere = Said & { from: string };
+
+export function saidTo(messages: T3Message[], ownThread: (threadId: string) => boolean): { said: Said[]; others: SaidElsewhere[] } {
+  const said: Said[] = [];
+  const others: SaidElsewhere[] = [];
+  for (const message of messages) {
+    const text = wordsBeforeTools(message.text).trim();
+    const sender = message.senderThreadId ?? null;
+    const at = message.createdAt;
+    if (!text || (message.createdBy === "agent" && message.creationSource !== "mcp")) continue;
+    if (message.createdBy !== "agent" || (sender !== null && ownThread(sender))) said.push({ at, text });
+    else if (sender === null) said.push({ at, text, unsigned: true });
+    else others.push({ at, text, from: sender });
+  }
+  return { said, others };
+}
+
+export function saidHead(said: Said, stamp: (iso: string) => string): string {
+  return `[${stamp(said.at)}${said.unsigned ? " · T3 did not record who sent it" : ""}]`;
+}
+
+export function sentLines(said: Said[], stamp: (iso: string) => string): string[] {
+  const lines = said.map((item) => `${saidHead(item, stamp)}\n${clip(item.text, SENT_CHARS)}`);
   const kept: string[] = [];
   let chars = 0;
   for (const line of [...lines].reverse()) {
@@ -179,7 +204,7 @@ export function reports(t3: T3, threadId: string, after: number, stamp: (iso: st
   return out;
 }
 
-export function subHandover(input: { line: string; returned: boolean; sender: string; brief: string; sent: string[]; reports: string[]; stopped: Stopped | null; worktree: string | null; record: string | null }): string {
+export function subHandover(input: { line: string; returned: boolean; sender: string; brief: string; sent: string[]; elsewhere: number; reports: string[]; stopped: Stopped | null; worktree: string | null; record: string | null }): string {
   return [
     HANDOVER_HEAD,
     "",
@@ -189,6 +214,7 @@ export function subHandover(input: { line: string; returned: boolean; sender: st
     "",
     input.brief.trim(),
     ...(input.sent.length > 0 ? ["", `## What ${input.sender} sent you ${input.returned ? "since" : "after the brief"}, oldest first`, "", input.sent.join("\n\n")] : []),
+    ...(input.elsewhere > 0 ? ["", `(Other threads sent you ${input.elsewhere === 1 ? "1 message" : `${input.elsewhere} messages`} ${input.returned ? "since" : "too"}, not shown here${input.record ? ": search the record named below when you need them" : ""}.)`] : []),
     ...(input.reports.length > 0 ? ["", input.returned ? "## How your turns ended since, oldest first" : "## How your last finished turns ended, oldest first", "", input.reports.join("\n\n")] : []),
     ...(input.stopped ? ["", stoppedHeading(input.stopped), "", input.stopped.text] : []),
     "",

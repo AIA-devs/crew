@@ -11,7 +11,7 @@ export const TOOL_BATCH_CHARS = 60_000;
 export type Tool = { from: string; re: string | null };
 export type ToolMessage = { tool: Tool; text: string };
 
-const CREW_LINE = /^\s*(?:\((?:he sent this|sent|handed over) while your turn was running|## (?:Your brief|After the move))/;
+const CREW_LINE = /^\s*(?:\((?:he sent this|sent|handed over) while your turn was running|\(From local tools, handed to you by Crew|## (?:Your brief|After the (?:move|compaction)))/;
 
 export function toolText(tool: Tool, text: string): string {
   return `[${tool.from}${tool.re ? ` · re ${tool.re}` : ""}]\n${quoteReserved(text)}`;
