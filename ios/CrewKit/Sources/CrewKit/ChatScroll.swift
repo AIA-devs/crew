@@ -36,6 +36,7 @@ public struct ChatScroll: Sendable {
     public private(set) var top: Double = 0
     public private(set) var bottom: Double = 0
     public private(set) var contentHeight: Double = ChatScroll.topSpace + ChatScroll.bottomSpace
+    public private(set) var holding: Bool = false
     private var speed: Double = 0
     private var pace: Double = ChatScroll.messagePace
     private var overTop: Double = 0
@@ -52,6 +53,10 @@ public struct ChatScroll: Sendable {
     public var following: Bool {
         if case .bottom = place { return true }
         return false
+    }
+
+    public var atBottom: Bool {
+        following || holding && bottomOffset - offset <= ChatScroll.slack
     }
 
     public var topInset: Double {
@@ -115,7 +120,7 @@ public struct ChatScroll: Sendable {
         self.bottom = bottom
     }
 
-    public mutating func replace(_ rows: [Row], holding sight: [Place] = []) {
+    public mutating func replace(_ rows: [Row], holding sight: [Place] = [], anchored: Bool = false) {
         var next: [Slot] = []
         next.reserveCapacity(rows.count)
         for row in rows {
@@ -131,8 +136,11 @@ public struct ChatScroll: Sendable {
             indexes[slot.id] = index
         }
         stack()
-        if !exists(place) {
-            place = sight.first { exists($0) } ?? .bottom(0)
+        if !exists(place) || anchored && !sliding && !following {
+            place = sight.first { exists($0) } ?? (exists(place) ? place : .bottom(0))
+        }
+        if holding, !sliding {
+            overBottom = max(overBottom, min(raw(place) - bottomOffset, ChatScroll.near))
         }
     }
 
@@ -153,6 +161,7 @@ public struct ChatScroll: Sendable {
     }
 
     public mutating func open(at id: String?) {
+        holding = false
         slide = 0
         speed = 0
         overTop = 0
@@ -165,6 +174,7 @@ public struct ChatScroll: Sendable {
     }
 
     public mutating func follow(pace: Double = ChatScroll.messagePace) {
+        holding = false
         place = .bottom(0)
         overTop = 0
         overBottom = 0
@@ -177,6 +187,32 @@ public struct ChatScroll: Sendable {
         overTop = 0
         overBottom = 0
         pace = ChatScroll.messagePace
+    }
+
+    public mutating func hold() {
+        guard !holding, !slots.isEmpty else { return }
+        holding = true
+        if following {
+            place = spot(at: aim)
+        }
+    }
+
+    public mutating func release() {
+        holding = false
+    }
+
+    public func shows(_ id: String, _ part: ClosedRange<Double>, margin: Double) -> Bool {
+        guard let index = indexes[id], height > 0 else { return false }
+        let from: Double = offset + top
+        let room: Double = min(margin, max(0, (visibleHeight - (part.upperBound - part.lowerBound)) / 2))
+        return tops[index] + part.lowerBound >= from + room - 0.5 && tops[index] + part.upperBound <= from + visibleHeight - room + 0.5
+    }
+
+    public mutating func reveal(_ id: String, _ part: ClosedRange<Double>) {
+        guard indexes[id] != nil else { return }
+        stop()
+        holding = true
+        show(id, below: max(0, (visibleHeight - (part.upperBound - part.lowerBound)) / 2) - part.lowerBound)
     }
 
     public mutating func center(_ id: String, measure: (Int) -> Double) {
@@ -245,7 +281,7 @@ public struct ChatScroll: Sendable {
         }
         guard case .row = place else { return }
         let left: Double = bottomOffset - target
-        if left <= ChatScroll.slack {
+        if left <= ChatScroll.slack, !holding {
             place = .bottom(left)
         } else if raw(place) != target {
             place = spot(at: target)
@@ -254,7 +290,7 @@ public struct ChatScroll: Sendable {
 
     private func spot(at offset: Double) -> Place {
         let left: Double = bottomOffset - offset
-        guard left > ChatScroll.slack, !slots.isEmpty else { return .bottom(left) }
+        guard holding || left > ChatScroll.slack, !slots.isEmpty else { return .bottom(left) }
         let from: Double = offset + top
         let range: Range<Int> = rows(from: from, to: from + visibleHeight)
         let index: Int = range.first { slots[$0].known && tops[$0] >= from - 0.5 } ?? range.first ?? 0

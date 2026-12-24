@@ -563,6 +563,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     api,
     ws: wsServer,
     files,
+    store,
     serverFiles: () => serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),

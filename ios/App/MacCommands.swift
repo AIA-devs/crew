@@ -26,11 +26,8 @@ struct CrewCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: .command)
         }
-        CommandGroup(replacing: .textEditing) {
-            Button("Find…") {
-                router.perform(.find)
-            }
-            .keyboardShortcut("f", modifiers: .command)
+        CommandGroup(after: .pasteboard) {
+            MacFindItems(router: router)
         }
         CommandGroup(replacing: .textFormatting) {}
         SidebarCommands()
@@ -47,6 +44,32 @@ struct CrewCommands: Commands {
         CommandMenu("Call") {
             MacCallItems(model: model, router: router)
         }
+    }
+}
+
+struct MacFindItems: View {
+    let router: MacRouter
+
+    var body: some View {
+        Button("Find in Chat…") {
+            router.find()
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        Button("Find Next") {
+            router.perform(.findNext)
+        }
+        .keyboardShortcut("g", modifiers: .command)
+        .disabled(!router.canFindNext)
+        Button("Find Previous") {
+            router.perform(.findPrevious)
+        }
+        .keyboardShortcut("g", modifiers: [.command, .shift])
+        .disabled(!router.canFindNext)
+        Divider()
+        Button("Search Chats…") {
+            router.perform(.searchChats)
+        }
+        .keyboardShortcut("f", modifiers: [.command, .shift])
     }
 }
 

@@ -43,6 +43,9 @@ enum PaletteUI {
     static let accentText: UIColor = UIColor.crew(light: 0x4D6500, dark: 0xC9F24E)
     static let accentSoft: UIColor = UIColor.crew(light: 0xEEF6D6, dark: 0x262C17)
     static let selection: UIColor = UIColor.crew(light: 0xC9F24E, dark: 0xC9F24E, lightAlpha: 0.5, darkAlpha: 0.3)
+    static let found: UIColor = UIColor.crew(light: 0x9DC414, dark: 0xC9F24E, lightAlpha: 0.32, darkAlpha: 0.28)
+    static let foundNow: UIColor = UIColor.crew(light: 0xB4E12E, dark: 0xC9F24E)
+    static let onFound: UIColor = UIColor(crewHex: 0x17171C)
 }
 
 enum Palette {
@@ -79,6 +82,9 @@ enum Palette {
     static let read: Color = accentText
     static let wave: Color = Color.crew(light: 0x93A957, dark: 0x7C8E48)
     static let quote: Color = Color.crew(light: 0x4D6500, dark: 0xC9F24E, lightAlpha: 0.10, darkAlpha: 0.10)
+    static let found: Color = Color(uiColor: PaletteUI.found)
+    static let foundNow: Color = Color(uiColor: PaletteUI.foundNow)
+    static let onFound: Color = Color(uiColor: PaletteUI.onFound)
     static let unreadDivider: Color = Color.crew(light: 0xC9F24E, dark: 0xC9F24E, lightAlpha: 0.3, darkAlpha: 0.12)
 
     static let wait: Color = Color.crew(light: 0xD98200, dark: 0xF5A524)

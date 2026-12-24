@@ -6,14 +6,15 @@ import CrewKit
 struct ComposerField: UIViewRepresentable {
     @Binding var text: String
     let focusToken: Int?
+    var regain: Int = 0
     var autofocus: Bool = false
-    var replying: Bool = false
+    var takesEscape: Bool = false
     let onReturn: () -> Void
     let onEscape: () -> Bool
     var onPasteAttachments: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, focusToken: focusToken, autofocus: autofocus)
+        Coordinator(text: $text, focusToken: focusToken, regain: regain, autofocus: autofocus)
     }
 
     func makeUIView(context: Context) -> ComposerTextView {
@@ -53,6 +54,10 @@ struct ComposerField: UIViewRepresentable {
                 view.focusSoon()
             }
         }
+        if regain != context.coordinator.regain {
+            context.coordinator.regain = regain
+            view.focusSoon()
+        }
         if autofocus != context.coordinator.autofocus {
             context.coordinator.autofocus = autofocus
             view.autofocus = autofocus
@@ -70,18 +75,20 @@ struct ComposerField: UIViewRepresentable {
     private func apply(to view: ComposerTextView) {
         view.onReturn = onReturn
         view.onEscape = onEscape
-        view.replying = replying
+        view.takesEscape = takesEscape
         view.onPasteAttachments = onPasteAttachments
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<String>
         var focusToken: Int?
+        var regain: Int
         var autofocus: Bool
 
-        init(text: Binding<String>, focusToken: Int?, autofocus: Bool) {
+        init(text: Binding<String>, focusToken: Int?, regain: Int, autofocus: Bool) {
             self.text = text
             self.focusToken = focusToken
+            self.regain = regain
             self.autofocus = autofocus
         }
 
@@ -105,7 +112,7 @@ struct ComposerField: UIViewRepresentable {
 final class ComposerTextView: UITextView {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Bool)?
-    var replying: Bool = false
+    var takesEscape: Bool = false
     var onPasteAttachments: (() -> Void)?
     var autofocus: Bool = false
     var onStorageEdit: (() -> Void)?
@@ -286,7 +293,7 @@ final class ComposerTextView: UITextView {
         let shift: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLinePressed))
         let option: UIKeyCommand = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(newLinePressed))
         var commands: [UIKeyCommand] = [send, shift, option]
-        if replying {
+        if takesEscape {
             commands.append(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed)))
         }
         for command in commands {

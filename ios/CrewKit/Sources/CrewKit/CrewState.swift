@@ -49,6 +49,7 @@ public struct CrewState: Hashable, Sendable {
     public var archived: [ArchivedAgent] = []
     public var newAgent: NewAgentInfo?
     public private(set) var snapshotCount: Int = 0
+    public private(set) var historyStart: [String: Int] = [:]
 
     public init() {}
 
@@ -73,6 +74,7 @@ public struct CrewState: Hashable, Sendable {
         case .snapshot(let agents, let lists, let rate, let sleep, let inbox, let archived, let newAgent, let usage, let todos):
             var sortedLists: [String: [Message]] = [:]
             var calls: [String: CallView] = [:]
+            var starts: [String: Int] = [:]
             for (agentId, list) in lists {
                 var seen = Set<Int>()
                 var unique: [Message] = []
@@ -85,12 +87,14 @@ public struct CrewState: Hashable, Sendable {
                     unique.removeFirst(unique.count - CrewState.maxMessages)
                 }
                 sortedLists[agentId] = unique
+                starts[agentId] = CrewState.start(historyStart[agentId], in: unique)
                 for message in unique {
                     if let call = message.call { calls[call.id] = call }
                 }
             }
             self.agents = AgentOrder.sorted(agents)
             self.messages = sortedLists
+            self.historyStart = starts
             self.calls = calls
             self.phases = [:]
             self.ready = true
@@ -169,6 +173,7 @@ public struct CrewState: Hashable, Sendable {
     public mutating func remove(agentId: String) {
         agents.removeAll { $0.id == agentId }
         messages[agentId] = nil
+        historyStart[agentId] = nil
         memory[agentId] = nil
         memoryMissing.remove(agentId)
         for (id, call) in calls where call.agentId == agentId {
@@ -181,6 +186,11 @@ public struct CrewState: Hashable, Sendable {
     static func keepingEarlier(_ held: [Message], before fresh: [Message]) -> [Message] {
         guard let first = fresh.first, held.contains(where: { $0.id == first.id }) else { return fresh }
         return held.filter { $0.id < first.id } + fresh
+    }
+
+    private static func start(_ held: Int?, in list: [Message]) -> Int? {
+        if let held, list.contains(where: { $0.id == held }) { return held }
+        return list.first?.id
     }
 
     @discardableResult
@@ -201,6 +211,7 @@ public struct CrewState: Hashable, Sendable {
             }
         }
         messages[message.agentId] = list
+        historyStart[message.agentId] = CrewState.start(historyStart[message.agentId], in: list)
         if let call = message.call {
             calls[call.id] = call
         }

@@ -13,10 +13,11 @@ enum MacChrome {
 
 struct MacIconButtonStyle: ButtonStyle {
     var on: Bool = false
+    var size: CGFloat = MacChrome.icon
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(width: MacChrome.icon, height: MacChrome.icon)
+            .frame(width: size, height: size)
             .background(fill(configuration.isPressed), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .hoverEffect(.highlight)
@@ -291,7 +292,7 @@ struct MacSidebarHeader: View {
         .padding(.bottom, 12)
         .background(Palette.canvas.ignoresSafeArea(edges: .top))
         .onChange(of: router?.request) { _, request in
-            if request?.action == .find {
+            if request?.action == .searchChats {
                 searching = true
             }
         }

@@ -497,7 +497,7 @@ async function serveFolder(policy: FilePolicy, res: ServerResponse, folder: Foun
   sendJson(res, 200, listed);
 }
 
-function foreign(req: IncomingMessage, allowedOrigins?: string[]): boolean {
+export function foreignRequest(req: IncomingMessage, allowedOrigins?: string[]): boolean {
   const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
   return req.headers["sec-fetch-site"] === "cross-site" || !originAllowed(origin, req.headers.host, allowedOrigins);
 }
@@ -662,7 +662,7 @@ export async function handleServerFile(
   if (req.method !== "GET" && !saving && !(opts.raw && req.method === "HEAD")) return sendJson(res, 405, { ok: false, error: "method not allowed" });
   const asked = url.searchParams.get("path");
   const shown = asked?.slice(0, 500) ?? null;
-  if (foreign(req, opts.allowedOrigins)) {
+  if (foreignRequest(req, opts.allowedOrigins)) {
     opts.log?.(saving ? "server-file-save-refused" : "server-file-refused", { reason: "forbidden", path: shown });
     if (saving) req.resume();
     return sendJson(res, 403, { ok: false, reason: "denied", error: "forbidden" });
@@ -683,7 +683,7 @@ export async function handleServerFile(
 
 export function handleServerWorkspace(policy: FilePolicy | null, req: IncomingMessage, res: ServerResponse, opts: { allowedOrigins?: string[]; log?(kind: string, detail: unknown): void } = {}): void {
   if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "method not allowed" });
-  if (foreign(req, opts.allowedOrigins)) {
+  if (foreignRequest(req, opts.allowedOrigins)) {
     opts.log?.("server-file-refused", { reason: "forbidden", path: null });
     return sendJson(res, 403, { ok: false, reason: "denied", error: "forbidden" });
   }

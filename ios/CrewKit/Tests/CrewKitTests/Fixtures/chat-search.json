@@ -1,0 +1,32 @@
+{
+  "ranges": [
+    { "query": "крю", "text": "Крю и крю, а ещё КРЮчок", "out": ["Крю", "крю", "КРЮ"] },
+    { "query": "еще", "text": "Ещё раз, еще раз, ЕЩЁ", "out": ["Ещё", "еще", "ЕЩЁ"] },
+    { "query": "ёлка", "text": "елка и Ёлка", "out": ["елка", "Ёлка"] },
+    { "query": "  новый   чат ", "text": "новый  чат, новый чат\nновый\nчат", "out": ["новый  чат", "новый чат"] },
+    { "query": "a.b", "text": "axb a.b", "out": ["a.b"] },
+    { "query": "f(x)[0]{1}|$^*+?\\/-", "text": "see f(x)[0]{1}|$^*+?\\/- there", "out": ["f(x)[0]{1}|$^*+?\\/-"] },
+    { "query": "flight", "text": "TestFlight", "out": ["Flight"] },
+    { "query": "", "text": "anything", "out": [] },
+    { "query": "   ", "text": "anything", "out": [] }
+  ],
+  "markdown": [
+    { "text": "The **build** is ready", "query": "the build is", "found": true },
+    { "text": "un**believ**able", "query": "unbelievable", "found": true },
+    { "text": "# Heading one\n\nText", "query": "heading one", "found": true },
+    { "text": "See [the report](https://example.com/secret-page)", "query": "the report", "found": true },
+    { "text": "See [the report](https://example.com/secret-page)", "query": "secret-page", "found": false },
+    { "text": "Open https://example.com/some_page_here now", "query": "some_page_here", "found": true },
+    { "text": "- one\n- two **bold** thing\n  - nested item", "query": "two bold thing", "found": true },
+    { "text": "- one\n- two\n  - nested item", "query": "nested item", "found": true },
+    { "text": "- one\n- two", "query": "one two", "found": false },
+    { "text": "```ts\nconst **a** = 1;\n```", "query": "const **a** = 1", "found": true },
+    { "text": "```ts\nconst a = 1;\n```", "query": "ts", "found": false },
+    { "text": "| Name | Value |\n|---|---|\n| Speed | **fast** one |", "query": "fast one", "found": true },
+    { "text": "| Name | Value |\n|---|---|\n| Speed | fast |", "query": "speed fast", "found": false },
+    { "text": "> quoted *words* here", "query": "quoted words here", "found": true },
+    { "text": "Run `npm test` first", "query": "run npm test first", "found": true },
+    { "text": "one\n\n---\n\ntwo", "query": "---", "found": false },
+    { "text": "1. first\n2. ~~second~~ step", "query": "second step", "found": true }
+  ]
+}

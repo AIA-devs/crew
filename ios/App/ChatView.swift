@@ -8,12 +8,18 @@ enum ChatRow: Identifiable, Equatable {
     case intro
     case unread(Int)
     case item(TimelineItem, BubbleLayout, TickState?)
+    case loading(ChatHistorySide, stuck: Bool)
+
+    static func loadingId(_ side: ChatHistorySide) -> String {
+        side == .older ? "history-older" : "history-newer"
+    }
 
     var id: String {
         switch self {
         case .intro: return ChatRow.introId
         case .unread(let messageId): return UnreadDivider.itemId(messageId)
         case .item(let item, _, _): return item.id
+        case .loading(let side, _): return ChatRow.loadingId(side)
         }
     }
 
@@ -32,18 +38,30 @@ enum ChatRow: Identifiable, Equatable {
         case .intro: return ChatRowHeight.card
         case .unread: return ChatRowHeight.small
         case .item(let item, _, _): return ChatRowHeight.guess(item, width: width)
+        case .loading: return Double(ChatLoadingRow.height)
         }
     }
 
-    static func build(_ items: [TimelineItem], divider: UnreadDivider, tick: (Message) -> TickState? = { _ in nil }) -> [ChatRow] {
+    var message: Message? {
+        if case .item(.message(let message), _, _) = self { return message }
+        return nil
+    }
+
+    static func build(_ items: [TimelineItem], divider: UnreadDivider, gaps: [ChatHistorySide: Int] = [:], stuck: Set<ChatHistorySide> = [], tick: (Message) -> TickState? = { _ in nil }) -> [ChatRow] {
         var breaks: Set<String> = []
         if let id = divider.messageId {
             breaks.insert(ChatDay.messageId(id))
         }
+        if let gap = gaps[.newer], gap < items.count {
+            breaks.insert(items[gap].id)
+        }
         let layouts: [String: BubbleLayout] = BubbleGrouping.layout(items, breaks: breaks)
         var rows: [ChatRow] = []
-        rows.reserveCapacity(items.count + 1)
-        for item in items {
+        rows.reserveCapacity(items.count + 3)
+        for (index, item) in items.enumerated() {
+            if !gaps.isEmpty {
+                rows.append(contentsOf: gapRows(at: index, gaps: gaps, stuck: stuck))
+            }
             var mark: TickState? = nil
             if case .message(let message) = item {
                 if divider.isBefore(message) {
@@ -54,7 +72,12 @@ enum ChatRow: Identifiable, Equatable {
             let layout: BubbleLayout = layouts[item.id] ?? BubbleLayout(side: nil, groupStart: true, tail: false)
             rows.append(.item(item, layout, mark))
         }
+        rows.append(contentsOf: gapRows(at: items.count, gaps: gaps, stuck: stuck))
         return rows
+    }
+
+    private static func gapRows(at index: Int, gaps: [ChatHistorySide: Int], stuck: Set<ChatHistorySide>) -> [ChatRow] {
+        [ChatHistorySide.older, ChatHistorySide.newer].filter { gaps[$0] == index }.map { ChatRow.loading($0, stuck: stuck.contains($0)) }
     }
 }
 
@@ -67,6 +90,9 @@ final class ChatRowsCache {
         var day: String
         var deliveredUpTo: Int?
         var readUpTo: Int?
+        var history: ChatHistory? = nil
+        var start: Int? = nil
+        var stuck: Set<ChatHistorySide> = []
     }
 
     private var key: Key?
@@ -76,8 +102,9 @@ final class ChatRowsCache {
         if let key, key == next {
             return value
         }
-        let items: [TimelineItem] = CrewState.timeline(messages: next.messages, pending: next.pending, typing: next.typing, now: now, calendar: calendar)
-        let rows: [ChatRow] = ChatRow.build(items, divider: next.divider) { (message: Message) -> TickState? in
+        let whole: ChatHistoryView = next.history?.together(with: next.messages, from: next.start) ?? ChatHistoryView(messages: next.messages)
+        let items: [TimelineItem] = CrewState.timeline(messages: whole.messages, pending: next.pending, typing: next.typing, now: now, calendar: calendar)
+        let rows: [ChatRow] = ChatRow.build(items, divider: next.divider, gaps: whole.gaps(in: items), stuck: next.stuck) { (message: Message) -> TickState? in
             guard Ticks.carriesTicks(message) else { return nil }
             return Ticks.state(messageId: message.id, deliveredUpTo: next.deliveredUpTo, readUpTo: next.readUpTo)
         }
@@ -94,6 +121,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var rowsCache: ChatRowsCache = ChatRowsCache()
     @State private var list: ChatListHandle = ChatListHandle()
+    @State private var finder: ChatFinder = ChatFinder()
     @State private var opening: UnreadOpening? = nil
     @State private var openings: Int = 0
     @State private var atBottom: Bool = true
@@ -112,16 +140,20 @@ struct ChatView: View {
         messageList(rows: timelineRows())
         .background(Palette.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ChatComposer(agentId: agentId, agentName: agentName, active: active, onSent: {
+            ChatComposer(agentId: agentId, agentName: agentName, active: active, searching: finder.shown, regain: finder.messageRequest, onSent: {
                 list.toBottom()
             }, onToast: { (text: String) in
                 show(toast: text)
+            }, onEscape: {
+                finder.close()
             })
             .macTrailPadding(active)
             .macPaneProbe(agentId, .composer)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            ChatTopBar(agentId: agentId)
+            ChatTopBar(agentId: agentId, finder: finder, onStep: { (side: ChatHistorySide) in
+                find(side)
+            })
                 .macTrailPadding(active)
                 .macPaneProbe(agentId, .header)
         }
@@ -144,6 +176,9 @@ struct ChatView: View {
         #if targetEnvironment(macCatalyst)
         .modifier(MacFileDrop(agentId: agentId, enabled: active, onToast: { (text: String) in
             show(toast: text)
+        }))
+        .modifier(MacChatFinding(agentId: agentId, active: active, finder: finder, onStep: { (side: ChatHistorySide) in
+            find(side)
         }))
         #endif
         .sheet(item: $answerSheet) { (item: AnswerSheetItem) in
@@ -231,7 +266,10 @@ struct ChatView: View {
             divider: currentDivider,
             day: ChatDay.key(now, calendar: calendar),
             deliveredUpTo: agent?.deliveredUpTo,
-            readUpTo: agent?.readUpTo
+            readUpTo: agent?.readUpTo,
+            history: finder.history,
+            start: finder.history == nil ? nil : state.historyStart[agentId],
+            stuck: finder.stuck
         )
         return rowsCache.rows(key, now: now, calendar: calendar)
     }
@@ -247,6 +285,8 @@ struct ChatView: View {
             viewer = ImageViewerItem(images: images, index: index)
         }, onToast: { (text: String) in
             show(toast: text)
+        }, onLoad: { (side: ChatHistorySide) in
+            finder.retry(side)
         })
     }
 
@@ -259,7 +299,7 @@ struct ChatView: View {
 
     private func messageList(rows: [ChatRow]) -> some View {
         ChatList(
-            input: ChatListInput(agentId: agentId, rows: rows, flashId: flashId, actions: actions, active: active, opening: openings),
+            input: ChatListInput(agentId: agentId, rows: rows, flashId: flashId, actions: actions, active: active, opening: openings, searching: finder.shown, find: finder.marks, focus: finder.focus, history: finder.history == nil ? nil : finder.version),
             handle: list,
             onFollow: { (following: Bool) in
                 atBottom = following
@@ -269,12 +309,22 @@ struct ChatView: View {
             },
             onUnseen: { (count: Int) in
                 unseen += count
+            },
+            onPage: { (side: ChatHistorySide) in
+                finder.load(side)
+            },
+            onSettled: {
+                finder.settled()
+            },
+            onUnmarked: { (id: Int) in
+                flash(id)
             }
         )
         .macPaneProbe(agentId, .list)
         .overlay(alignment: .bottomTrailing) {
             JumpDownButton(count: unseen, visible: !atBottom && active) {
                 unseen = 0
+                finder.goDown()
                 list.toBottom()
             }
             .padding(.trailing, Spacing.gutter)
@@ -307,6 +357,14 @@ struct ChatView: View {
             show(toast: "The original message is no longer in this chat")
             return
         }
+        flash(id)
+    }
+
+    private func find(_ side: ChatHistorySide) {
+        finder.step(side) { list.step($0) }
+    }
+
+    private func flash(_ id: Int) {
         flashId = id
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_600_000_000)
@@ -333,6 +391,8 @@ struct ChatView: View {
 
 struct ChatTopBar: View {
     let agentId: String
+    let finder: ChatFinder
+    let onStep: (ChatHistorySide) -> Void
     #if targetEnvironment(macCatalyst)
     @Environment(MacRouter.self) private var router: MacRouter?
     #endif
@@ -342,6 +402,9 @@ struct ChatTopBar: View {
         VStack(spacing: 0) {
             MacChatHeader(agentId: agentId)
             MacCallStrip()
+            if finder.shown {
+                MacFindBar(finder: finder, onStep: onStep)
+            }
             if router?.sidebarHidden ?? true {
                 ConnectionBanner()
             }
@@ -533,6 +596,34 @@ struct ToastLabel: View {
             .background(Color.hex(0x1C1C21), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 12)
             .padding(.horizontal, 16)
+    }
+}
+
+struct ChatLoadingRow: View {
+    static let height: CGFloat = 48
+
+    let stuck: Bool
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if stuck {
+                Text("These messages didn’t load")
+                    .foregroundStyle(Palette.text2)
+                Button("Try Again", action: onRetry)
+                    .buttonStyle(.plain)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Palette.accentText)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading…")
+                    .foregroundStyle(Palette.text2)
+            }
+        }
+        .font(.crew(.footnote))
+        .frame(height: ChatLoadingRow.height)
+        .macCentered()
     }
 }
 
