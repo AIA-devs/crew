@@ -323,6 +323,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
       if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: deps.environments ?? [] });
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
+      if (path === "/hooks/compacted") return deps.api.compactHook(req, res, Number(url.searchParams.get("part")));
       if (path === "/api/notify") return deps.api.notify(req, res);
       if (path === "/api/notify/sub") return deps.api.notifySub(req, res);
       if (path === "/api/devices") return deps.api.devices(req, res);

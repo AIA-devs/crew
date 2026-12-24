@@ -133,7 +133,7 @@ function build(): void {
   msg.run("mv-m1", "mv", "mv-r1", "user", 0, "2026-12-02T10:00:00.000Z", JSON.stringify({ text: "Brief" }));
   msg.run("mv-m2", "mv", "mv-r1", "user", 0, "2026-12-02T10:00:30.000Z", JSON.stringify({ text: "Steered in" }));
   msg.run("mv-a1", "mv", "mv-r1", "assistant", 0, "2026-12-02T10:00:40.000Z", JSON.stringify({ text: "Reading the letters" }));
-  msg.run("mv-m3", "mv", "mv-r2", "user", 0, "2026-12-02T10:02:00.000Z", JSON.stringify({ text: "Later", createdBy: "agent" }));
+  msg.run("mv-m3", "mv", "mv-r2", "user", 0, "2026-12-02T10:02:00.000Z", JSON.stringify({ text: "Later", createdBy: "agent", creationSource: "mcp", senderThreadId: "crew:beta-1" }));
   const step = (ordinal: number, type: string, status: string, payload: Record<string, unknown>) => prompt.run(`mv-s${ordinal}`, "mv", "mv-r1", ordinal, type, "2026-12-02T10:00:50.000Z", JSON.stringify(payload), status);
   step(1000002, "reasoning", "completed", { text: "Let me look" });
   step(1000003, "assistant_message", "completed", { text: "Reading the letters" });
@@ -236,7 +236,7 @@ describe("T3Reader on a fixture database", () => {
 
   test("what was sent to a thread, all of it or into one run, and the steps of a run without its thinking", () => {
     assert.deepEqual(reader.userInputs("mv").map((m) => [m.id, m.text]), [["mv-m1", "Brief"], ["mv-m2", "Steered in"], ["mv-m3", "Later"]]);
-    assert.deepEqual(reader.userInputs("mv", "mv-r2").map((m) => [m.id, m.createdBy]), [["mv-m3", "agent"]]);
+    assert.deepEqual(reader.userInputs("mv", "mv-r2").map((m) => [m.id, m.createdBy, m.creationSource, m.senderThreadId]), [["mv-m3", "agent", "mcp", "crew:beta-1"]]);
     assert.deepEqual(reader.runSteps("mv-r1").map((step) => [step.type, step.status, step.text]), [
       ["assistant_message", "completed", "Reading the letters"],
       ["command_execution", "completed", "ls letters"],

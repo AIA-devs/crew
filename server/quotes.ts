@@ -39,7 +39,7 @@ const BLOCK = 1200;
 const SENTENCE_END = /(?<!\.)[.!?](?!\.)|\n/;
 
 const LATIN: Record<string, string> = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "u", я: "a" };
-const latin = (word: string) => [...word].map((letter) => LATIN[letter] ?? letter).join("");
+export const latin = (word: string) => [...word].map((letter) => LATIN[letter] ?? letter).join("");
 const flat = (text: string) => text.toLowerCase().replaceAll("ё", "е");
 const squeezed = (word: string) => word.replace(/(.)\1{2,}/gu, "$1");
 

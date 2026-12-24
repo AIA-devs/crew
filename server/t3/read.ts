@@ -63,7 +63,7 @@ export const SENT_TO_USER_SQL =
   "SELECT turn_item_id, json_extract(payload_json, '$.toolName') AS tool, json_extract(payload_json, '$.input.message') AS text, COALESCE(json_extract(payload_json, '$.completedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'dynamic_tool' AND status = 'completed' ORDER BY ordinal";
 
 export const COMPACTIONS_SQL =
-  "SELECT turn_item_id, run_id, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at, json_extract(payload_json, '$.beforeTokenCount') AS before, json_extract(payload_json, '$.afterTokenCount') AS after FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'compaction' AND status = 'completed' ORDER BY ordinal";
+  "SELECT turn_item_id, run_id, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at, json_extract(payload_json, '$.beforeTokenCount') AS before, json_extract(payload_json, '$.afterTokenCount') AS after FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'compaction' AND status = 'completed' ORDER BY +ordinal";
 
 const RESULT_KEPT = 2000;
 const CACHED_MAX = 5000;
@@ -286,10 +286,10 @@ export class T3Reader {
 
   userInputs(threadId: string, runId?: string): T3Message[] {
     const rows = this.query((sql) => {
-      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text, json_extract(payload_json, '$.createdBy') AS created_by FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user'";
+      const base = "SELECT message_id, thread_id, run_id, role, streaming, created_at, json_extract(payload_json, '$.text') AS text, json_extract(payload_json, '$.createdBy') AS created_by, json_extract(payload_json, '$.creationSource') AS source, json_extract(payload_json, '$.senderThreadId') AS sender FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user'";
       return runId ? sql(`${base} AND run_id = ? ORDER BY created_at, message_id`).all(threadId, runId) : sql(`${base} ORDER BY created_at, message_id`).all(threadId);
     });
-    return rows.map((row) => ({ ...this.toMessage(row), createdBy: str(row.created_by) }));
+    return rows.map((row) => ({ ...this.toMessage(row), createdBy: str(row.created_by), creationSource: str(row.source), senderThreadId: str(row.sender) }));
   }
 
   runSteps(runId: string): T3Step[] {

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
@@ -8,6 +9,7 @@ import { type Push, pushOffText, tail, TEST_CARD_TEXT, TEST_TEXT, type TestCardR
 import { itemId, orderSchedules, type Scheduler } from "./schedules.ts";
 import type { MemoryCommands } from "./memoryCommands.ts";
 import type { Peers } from "./peers.ts";
+import type { HookPart } from "./reminder.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import { type NotifyOutcome, type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
@@ -51,6 +53,7 @@ type Handler = (agentId: string, body: Body, threadId: string) => Promise<Result
 
 const MAX_BODY = 4 * 1024 * 1024;
 const NOTIFY_MAX = 8000;
+const HOOK_GONE_MS = 10;
 const PUSH_LOG_KINDS = ["push", "push-suppressed", "push-skipped", "push-config", "client-diag"];
 const PUSH_LOG_DEFAULT = 20;
 const PUSH_LOG_MAX = 500;
@@ -609,6 +612,26 @@ export class Api {
     const from = label(str(body.from)) || "external";
     if (reservedSender().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
     return { agentId, tool: { from, re: label(str(body.re)) || null }, text };
+  }
+
+  async compactHook(req: IncomingMessage, res: ServerResponse, part: number): Promise<void> {
+    const auth = str(req.headers.authorization);
+    if (!tokenEqual(auth.startsWith("Bearer ") ? auth.slice(7).trim() : "", this.deps.token())) return sendJson(res, 401, { ok: false, error: "bad or missing token" });
+    if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+    const threadId = str(req.headers["x-crew-thread"]).trim();
+    let answer: HookPart | null = null;
+    try {
+      answer = this.deps.subs.reminders?.hookPart(await readBody(req), threadId, part) ?? null;
+    } catch (error) {
+      this.deps.store.addEvent("compact-hook-error", null, { threadId, part, error: errorText(error) });
+    }
+    await delay(HOOK_GONE_MS);
+    if (!answer) {
+      res.writeHead(204).end();
+      return;
+    }
+    res.once("finish", answer.delivered);
+    sendJson(res, 200, { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: answer.text } });
   }
 
   notify(req: IncomingMessage, res: ServerResponse): Promise<void> {

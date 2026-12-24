@@ -2,7 +2,7 @@ export type RunStatus = "queued" | "starting" | "running" | "completed" | "faile
 
 export type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
 
-export type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean; createdBy?: string | null };
+export type T3Message = { id: string; threadId: string; runId: string | null; role: "user" | "assistant" | string; text: string; createdAt: string; streaming: boolean; createdBy?: string | null; creationSource?: string | null; senderThreadId?: string | null };
 
 export type T3Thread = {
   threadId: string;

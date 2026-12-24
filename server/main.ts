@@ -361,6 +361,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     logins,
     sendMaxTokens: cfg.subSendMaxTokens,
     closeWorktree: overrides.closeWorktree ?? (fake ? undefined : closeWorktree),
+    messagesDir: join(cfg.home, "sub-messages"),
   });
   let voice: VoiceProvider;
   if (overrides.voice) voice = overrides.voice;
@@ -592,6 +593,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       if (removed > 0) store.addEvent("files-pruned", null, { removed });
     } catch (error) {
       log("files-prune-failed", null, { error: errorText(error) });
+    }
+    try {
+      subs?.reminders?.sweep();
+    } catch (error) {
+      log("sub-messages-sweep-failed", null, { error: errorText(error) });
     }
   };
   return {

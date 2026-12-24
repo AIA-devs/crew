@@ -126,6 +126,13 @@ Result in the lab: 41% cheaper than the first design at the same recall (66 of 7
 - A compaction that happens all the same is an event, starts the memory reader, and the agent gets a new context at the next quiet moment: a context built from the files is better than one that lives on from a summary.
 - The reader's news waits for its last pass, at most 10 minutes, and comes as one short block. One block per pass filled a night's context with about 81 000 tokens of repeats. Without the limit an agent could act for an hour on something already corrected.
 
+**A sub-agent gets its rules, brief and messages back after a compaction** (2026-12-24, Andrei agreed the same day). Sub-agents work through dozens of compactions, and the summaries kept a few percent of the rules, the brief and his words.
+
+- **A hook of Claude Code, and the next message where there is no hook.** A message sent the moment Crew sees the compaction was rejected: it cuts off the tool calls of the running turn. Waiting for the next message alone was not enough: it came after 13 minutes in the median, and in 49 of 552 cases never.
+- **The original brief comes back unchanged, and loses to everything later.** An old order must not beat a correction, and finished work must not start again. So the text says what wins, every message has its date, and a file holds all messages. A command to replace a brief was not built.
+- **30 000 characters of the newest messages, 10 000 of older passages with his words.** All of a long thread would be up to 290 000. The limit keeps the cost at about 4% of a sub-agent's context, 7% at most.
+- **Only what its super agent or Andrei wrote.** Messages of tools, T3 and Crew would push his words out; those of other sub-agents are in the file.
+
 **What a dropped conversation held is read again, every time** (2026-12-22, Andrei: after a reset the agent must remember what mattered, not the last few messages; he must not wait for it; a superseded decision must not come back as current). Asking the agent to write everything down as it goes was not enough: the rule was there and lines were still missing. So:
 
 - **A separate reader goes over the whole lost conversation** and returns single changes, each with the message it comes from. The agent itself was rejected for it: it would have to do it at the end of a full context, at its cost, and it is not there when the cache has already expired. A summary of the conversation was rejected too: it is written anew each time, so each reset would lose a little more.

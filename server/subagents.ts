@@ -19,7 +19,8 @@ import { batch, giveToAgent, textForSub, type Tool, TOOL_COLLECT_MS, TOOL_GIVE_U
 import type { UsageMeter } from "./usage.ts";
 import type { CloseWorktree } from "./worktrees.ts";
 import { type Fallback, limitSwitchText, type LimitMove, moveLine, type MoveWhy } from "./fallback.ts";
-import { BRIEF_HEAD, briefOf, reports, sentLines, stoppedTurn, subHandover, unanswered } from "./handover.ts";
+import { type Reminder, Reminders } from "./reminder.ts";
+import { BRIEF_HEAD, briefOf, reports, saidTo, sentLines, stoppedTurn, subHandover, unanswered } from "./handover.ts";
 
 const CYRILLIC: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
@@ -147,6 +148,7 @@ export type SubsDeps = {
   fallback?: Fallback;
   sendMaxTokens?: number;
   closeWorktree?: CloseWorktree;
+  messagesDir?: string;
 };
 
 function cut(text: string, max: number): string {
@@ -188,9 +190,22 @@ export class Subagents {
   private readonly moveFailedAt = new Map<string, number>();
   private readonly steeredAt = new Map<string, number>();
   private readonly refusedTools = new Map<string, { since: number; at: number }>();
+  readonly reminders: Reminders | null;
 
   constructor(deps: SubsDeps) {
     this.deps = deps;
+    this.reminders = deps.messagesDir
+      ? new Reminders({
+          store: deps.store,
+          t3: deps.t3,
+          dir: deps.messagesDir,
+          now: () => this.now(),
+          stamp: (date) => deps.agents.stamp(date),
+          sender: (sub) => deps.agents.displayName(sub.agent_id),
+          brief: (sub, text) => this.briefText(sub.agent_id, text, this.instance(this.ranOn(sub)).own),
+          instance: (sub) => this.ranOn(sub),
+        })
+      : null;
   }
 
   private now(): number {
@@ -252,6 +267,14 @@ export class Subagents {
 
   instanceOf(sub: SubRow): string {
     return this.threadSelection(sub.thread_id)?.instanceId || sub.provider || this.globalProvider();
+  }
+
+  private ranOn(sub: SubRow): string {
+    try {
+      return this.deps.t3.ranOn?.(sub.thread_id) ?? this.instanceOf(sub);
+    } catch {
+      return this.instanceOf(sub);
+    }
   }
 
   loginResumeText(sub: SubRow, from: number): string {
@@ -353,12 +376,14 @@ export class Subagents {
     const to = this.instance(now);
     const after = (t3.sessions?.(threadId) ?? []).findLast((session) => session.instance === now)?.lastRunOrdinal ?? 0;
     const known = new Set(t3.runs(threadId, 0).filter((run) => run.ordinal <= after).map((run) => run.runId));
+    const { said, others } = saidTo(messages.slice(1).filter((message) => message.runId === null || !known.has(message.runId)), (id) => this.deps.store.agentForThread(id) === sub.agent_id);
     return subHandover({
       line: this.movedLine(sub, ran, now),
       returned: after > 0,
       sender: agents.displayName(sub.agent_id),
       brief: this.briefText(sub.agent_id, first ? briefOf(first.text) : "(the first message of this thread could not be read)", to.own),
-      sent: sentLines(messages.slice(1).filter((message) => message.runId === null || !known.has(message.runId)), stamp),
+      sent: sentLines(said, stamp),
+      elsewhere: others.length,
       reports: reports(t3, threadId, after, stamp),
       stopped: stoppedTurn(t3, threadId, (runId) => ({ given: first?.runId === runId ? "Your brief, above." : null, before: null, repeated: false })),
       worktree: thread?.worktreePath ?? null,
@@ -1054,11 +1079,14 @@ export class Subagents {
         if (moved) movedTo = moved.to;
         const fromTools = tools.length > 0 ? [[CREW_MESSAGES.fromTools(this.deps.agents.displayName(agentId)), tools.map((row) => String(row.payload.text ?? "")).join("\n\n")].join("\n")] : [];
         const body = [...own, ...fromTools].join("\n\n");
-        const steered = own.length > 0 ? steeredSubText(body) : `${CREW_MESSAGES.steeredTools}\n${body}`;
-        const text = plan.running ? (plan.steer ? steered : body) : this.withHandover(sub, body);
-        const sent = await this.deps.t3.send(threadId, text, plan.steer ? { steer: true } : {});
+        const handed = plan.running ? body : this.withHandover(sub, body);
+        const reminder: Reminder | null = handed === body ? (this.reminders?.forMessage(sub, body.length) ?? null) : null;
+        const whole = reminder ? `${body}\n\n${reminder.text}` : handed;
+        const steered = own.length > 0 ? steeredSubText(whole) : `${CREW_MESSAGES.steeredTools}\n${whole}`;
+        const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steered : whole, plan.steer ? { steer: true } : {});
         if (sent.delivery === "steered") this.steeredAt.set(threadId, this.now());
         this.deps.store.dequeueSub(rows.map((row) => row.id));
+        if (reminder) this.reminders!.given(sub, "message", reminder);
         merged = rows.length;
         return sent;
       });
@@ -1284,6 +1312,7 @@ export class Subagents {
     if (state === "done" || state === "stopped") {
       this.returnTools(agentId, sub, `it was marked ${state} before Crew could deliver it`);
       this.deps.store.dropSubQueue(sub.thread_id);
+      this.reminders?.forget(sub.thread_id);
     }
     this.deps.store.addEvent(`subagent-${state}`, agentId, { threadId: sub.thread_id, ...(sub.linked ? { linked: true } : {}) });
     const finished = state === "done" || state === "stopped";
