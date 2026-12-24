@@ -90,7 +90,7 @@ export const CREW_MESSAGES = {
   idleSubs: "(Idle says nothing about whether the work is unfinished: such a sub-agent may have been done since its last turn. Before you say where it stands, look into its task file, log.md or crew sub show; close a finished one with crew sub done.)",
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   steered: `(he sent this while your turn was running: answer it in this turn's final text. ${CUT_OFF})`,
-  steeredSub: `(sent while your turn was running: act on it in this turn and answer it in this turn's final text. ${CUT_OFF})`,
+  steeredSub: `(sent while your turn was running: act on it in this turn, and answer in this turn's final text what it asks; it needs no confirmation. ${CUT_OFF})`,
   duringCall: "[Crew · arrived during the call] Answer his words first; then one short spoken sentence about what finished or needs him in these, if anything does.",
   afterCall: "Record the decisions from this call in memory, and do what you promised in it or set its wake-up. Then reply (silent), or with one line about what is ready for him or needs him and he has not heard yet.",
   quietCall: "[Crew · during the call, he is on the line and silent] If any of this is worth telling him now, say it in one or two short spoken sentences; otherwise reply (silent).",
@@ -257,8 +257,21 @@ export function splitHangup(text: string): { text: string; hangup: boolean } {
 
 const SILENT_LINE = /^[*_\s]*\(\s*silent\s*\)[*_\s]*$/i;
 
+function spokenLines(text: string): string[] {
+  return text.split("\n").filter((line) => line.trim() && !CONTROL_LINE.test(line));
+}
+
+export function onlySilent(text: string): boolean {
+  const lines = spokenLines(text);
+  return lines.length === 1 && SILENT_LINE.test(lines[0]!);
+}
+
+export function asksSomething(text: string): boolean {
+  return /\?(?=[\s"'»”)\]*_!?.,;:]|$)/.test(text);
+}
+
 export function silence(text: string): "bare" | "stray" | null {
-  const lines = text.split("\n").filter((line) => line.trim() && !CONTROL_LINE.test(line));
+  const lines = spokenLines(text);
   if (lines.length === 0 || (lines.length === 1 && SILENT_LINE.test(lines[0]!))) return "bare";
   return SILENT_LINE.test(lines[0]!) || SILENT_LINE.test(lines.at(-1)!) ? "stray" : null;
 }

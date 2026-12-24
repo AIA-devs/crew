@@ -104,7 +104,7 @@ export const commandTable = (owner: string): Command[] => [
     values: ["reason"],
     help: `  crew sub park <id> [--reason <text>]    a sub-agent that idles by design until events reach it (a lead
                                           waiting for its pipeline): the watchdog stops reporting it idle
-                                          until it starts a new turn; stuck or failed runs are still reported`,
+                                          until its next report; stuck or failed runs are still reported`,
   },
   {
     names: ["sub link"],

@@ -3,9 +3,11 @@ import type { Agents } from "./agents.ts";
 import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
+import { BACKGROUND_CAP_MS } from "./context.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { accountTitle, type Fallback, limitSwitchText, type LimitMove, movedResumeText } from "./fallback.ts";
+import { ownWords } from "./handover.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
 import { isLimitText, type LimitAccount, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_MOVED_CALL_TEXT, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_LINE, type LoginEntry, loginLost, type Logins } from "./logins.ts";
@@ -14,7 +16,7 @@ import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { ModelSelection, T3, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
-import { clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
+import { asksSomething, clipLinked, EVENT_SOURCES, isSilent, onlySilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
 import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -109,6 +111,15 @@ function yieldToIo(): Promise<void> {
 
 export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
 export const MAX_RESUMES = 3;
+export const ASLEEP_MS = 2 * 60_000;
+export const NUDGE_HEAD = "[Crew] Your last turn ended (silent),";
+
+export function nudgeText(why: "gone" | "none" | "long"): string {
+  if (why === "none") return `${NUDGE_HEAD} but nothing of yours is running in the background, so nothing will wake you. Go on with your work. If you wait for something else, end this turn with a line that says for what.`;
+  const what = why === "gone" ? "and the background command or watcher it waited for is gone without waking you." : "and what it waits for has not woken you for 4 hours; T3 stops background work after that time.";
+  return `${NUDGE_HEAD} ${what} Check what became of it, start it again if you still need it, and go on with your work.`;
+}
+
 const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call", "andrei-memory"]);
 const SILENT = "(silent)";
 const WHOLE = -1;
@@ -145,7 +156,8 @@ function saidAgain(fragment: string, from: number, next: string): number {
 }
 
 export type Finding = { at: string; count: number };
-export type Watch = { resumes?: number; resumedRun?: string; found?: Record<string, Finding | string> };
+export type Silent = { run: string; tasks: number; nudged?: boolean; told?: boolean };
+export type Watch = { resumes?: number; resumedRun?: string; found?: Record<string, Finding | string>; silent?: Silent };
 
 export function readWatch(sub: SubRow): Watch {
   try {
@@ -203,6 +215,7 @@ export class Supervisor {
   private readonly startRecorded = new Map<string, string>();
   private readonly sentViews = new Map<string, string>();
   private readonly resuming = new Set<string>();
+  private readonly asleepSince = new Map<string, number>();
   private readonly blocked = new Map<string, InboxPrompt[]>();
   private inboxJson: string | null = null;
   private inboxScheduled = false;
@@ -1168,6 +1181,54 @@ export class Supervisor {
     await this.forwardRequests(sub.thread_id);
     if (await this.stopIfGone(sub.thread_id)) return;
     this.updateSubView(sub.thread_id);
+    await this.wakeAsleep(sub.thread_id);
+  }
+
+  private async wakeAsleep(threadId: string): Promise<void> {
+    const { store, t3, agents } = this.deps;
+    const sub = store.sub(threadId);
+    const silent = sub && sub.state === "active" ? readWatch(sub).silent : undefined;
+    const why = sub && silent && !silent.told ? this.asleep(sub, silent) : null;
+    if (!sub || !silent || !why) {
+      this.asleepSince.delete(threadId);
+      return;
+    }
+    const now = this.deps.clock().getTime();
+    const since = this.asleepSince.get(threadId) ?? now;
+    this.asleepSince.set(threadId, since);
+    if (now - since < ASLEEP_MS) return;
+    this.asleepSince.delete(threadId);
+    if (silent.nudged) {
+      store.updateSub(threadId, { watchdog_json: JSON.stringify({ ...readWatch(sub), silent: { ...silent, told: true } }) });
+      store.addEvent("subagent-asleep", sub.agent_id, { threadId, runId: silent.run, why });
+      const lost = why === "long" ? "what it waits for has not woken it for 4 hours" : "nothing of its own is running that would wake it";
+      const text = `[${subHeader(sub)} · asleep]\nIts last turn ended silent, and ${lost}. Crew told it so once, and it ended silent again. Look at it with crew sub show, then nudge it, close it (crew sub done), or park it if it waits for events by design (crew sub park).`;
+      await agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, runId: silent.run, asleep: true }, summary: `sub-agent ${threadId} «${sub.title}» ended silent and nothing will wake it` });
+      return;
+    }
+    try {
+      const sent = await agents.withThread(threadId, async () => (t3.latestRun(threadId)?.runId === silent.run ? t3.send(threadId, this.subText(threadId, nudgeText(why))) : null));
+      if (!sent) return;
+      store.updateSub(threadId, { last_run_id: sent.runId, last_run_status: "running" });
+      store.addEvent("subagent-nudged", sub.agent_id, { threadId, runId: silent.run, newRunId: sent.runId, why });
+      this.deps.banner("t3cli", "info", null);
+    } catch (error) {
+      if (isReadError(error)) throw error;
+      store.addEvent("subagent-nudge-failed", sub.agent_id, { threadId, runId: silent.run, error: errorText(error) });
+      this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
+    }
+  }
+
+  private asleep(sub: SubRow, silent: Silent): "gone" | "none" | "long" | null {
+    const { store, t3, agents, limits, logins } = this.deps;
+    const threadId = sub.thread_id;
+    const latest = t3.latestRun(threadId);
+    if (!latest || latest.runId !== silent.run) return null;
+    if (store.queuedFor(threadId) > 0 || agents.inflightFor(threadId) > 0 || limits?.held(threadId)) return null;
+    if (logins?.watching() && logins.holds(this.deps.subs?.instanceOf?.(sub) ?? this.subInstance(sub))) return null;
+    if (t3.backgroundTasks(threadId) > 0) return this.deps.clock().getTime() - Date.parse(latest.completedAt ?? latest.requestedAt) >= BACKGROUND_CAP_MS ? "long" : null;
+    if (silent.tasks > 0) return "gone";
+    return readPark(sub)?.run === silent.run ? null : "none";
   }
 
   async stopIfGone(threadId: string): Promise<boolean> {
@@ -1189,16 +1250,43 @@ export class Supervisor {
     return true;
   }
 
-  private unheard(threadId: string, ended: T3Run | null): T3SentText[] {
-    const { t3, store } = this.deps;
-    const out: T3SentText[] = [];
+  private sinceReport(threadId: string, ended: T3Run | null): T3Run[] {
+    const { t3 } = this.deps;
+    const out: T3Run[] = [];
     for (const run of t3.runs(threadId, 0).reverse()) {
       if (ended && run.ordinal > ended.ordinal) continue;
       const reported = run.status === "completed" ? !this.isCompact(run) : run.status === "failed" && limitHit(t3, run) === null && !loginLost(t3, run);
       if (reported && run.runId !== ended?.runId) break;
-      out.unshift(...(t3.sentToUser?.(run.runId) ?? []).filter((item) => !store.isProcessed(sentKey(item.id))));
+      out.unshift(run);
     }
     return out;
+  }
+
+  private unheard(threadId: string, ended: T3Run | null): T3SentText[] {
+    const { t3, store } = this.deps;
+    return this.sinceReport(threadId, ended).flatMap((run) => (t3.sentToUser?.(run.runId) ?? []).filter((item) => !store.isProcessed(sentKey(item.id))));
+  }
+
+  private questioned(threadId: string, ended: T3Run): boolean {
+    const { t3 } = this.deps;
+    const first = t3.runs(threadId, 0)[0]?.runId;
+    return this.sinceReport(threadId, ended).some((run) => (t3.userInputs?.(threadId, run.runId) ?? []).slice(run.runId === first ? 1 : 0).some((message) => message.createdBy !== "agent" && asksSomething(ownWords(message.text))));
+  }
+
+  private restSilent(sub: SubRow, run: T3Run): void {
+    const { store, t3 } = this.deps;
+    const threadId = sub.thread_id;
+    const tasks = t3.backgroundTasks(threadId);
+    const nudged = t3.runUserMessage(run.runId)?.text.startsWith(NUDGE_HEAD) === true;
+    const park = readPark(sub);
+    const { found, resumedRun } = readWatch(sub);
+    store.updateSub(threadId, {
+      last_handled_run_id: run.runId,
+      last_run_status: run.status,
+      watchdog_json: JSON.stringify({ found, resumedRun, resumes: 0, silent: { run: run.runId, tasks, ...(nudged ? { nudged } : {}) } }),
+      ...(park && park.run !== (t3.latestRun(threadId)?.runId ?? null) ? { parked_json: JSON.stringify({ ...park, run: run.runId }) } : {}),
+    });
+    store.addEvent("subagent-silent", sub.agent_id, { threadId, runId: run.runId, tasks, parked: park !== null });
   }
 
   private markHeard(threadId: string, sent: T3SentText[]): void {
@@ -1230,23 +1318,31 @@ export class Supervisor {
     if (run.status === "completed" || run.status === "failed") {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
       const sent = this.unheard(threadId, run);
-      const text = withFinal(this.sentParts(sent, final), (sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final)) || "(no text)");
+      const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
+      const silent = run.status === "completed" && !sub.linked && onlySilent(final);
+      const asked = silent && this.questioned(threadId, run);
+      if (silent && !asked && !finish && sent.length === 0) {
+        this.restSilent(sub, run);
+        return;
+      }
+      const parts = this.sentParts(sent, final);
+      const text = silent && parts.length > 0 ? parts.join("\n\n") : withFinal(parts, (sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final)) || "(no text)");
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
       const park = readPark(sub);
       const unparked = park !== null && park.run !== (this.deps.t3.latestRun(threadId)?.runId ?? null);
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,
         last_run_status: run.status,
-        ...(final ? { activity_text: activityLine(final), activity_at: run.completedAt } : {}),
-        watchdog_json: JSON.stringify({ ...watch, resumes: 0 }),
+        ...(final && !silent ? { activity_text: activityLine(final), activity_at: run.completedAt } : {}),
+        watchdog_json: JSON.stringify({ ...watch, resumes: 0, silent: undefined }),
         ...(unparked ? { parked_json: null } : {}),
       });
       if (unparked) store.addEvent("subagent-unparked", sub.agent_id, { threadId, runId: run.runId });
-      const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
+      const mute = asked && parts.length === 0 ? "\n(It ended this turn silent, although a message with a question reached it in this turn.)" : "";
       const note = lost ? `\n(A Claude login is lost, which stopped this turn. Crew never writes to a linked thread, so it does not continue by itself: once ${ownerName()} has logged in again, it goes on when someone writes to it.)` : finish ? "\n(Background job: Crew marked it done and archived its thread.)" : unparked ? `\n${parkEndedText(threadId)}` : "";
       store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status, ...(sent.length > 0 ? { sent: sent.map((item) => item.id) } : {}) });
       this.markHeard(threadId, sent);
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(final || sent.at(-1)?.text || "(no text)")}` });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text}${mute}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText((silent ? sent.at(-1)?.text : "") || final || sent.at(-1)?.text || "(no text)")}` });
       if (finish) await this.deps.subs!.finishBackground!(threadId);
       return;
     }
@@ -1373,7 +1469,7 @@ export class Supervisor {
     if (latest && !isTerminal(latest.status)) {
       const activity = this.deps.t3.runActivity(latest.runId);
       if (activity && activity.at !== sub.activity_at) {
-        const line = activityLine(activity.text);
+        const line = onlySilent(activity.text) ? "" : activityLine(activity.text);
         if (line) {
           fields.activity_text = line;
           fields.activity_at = activity.at;

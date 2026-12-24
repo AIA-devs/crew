@@ -25,6 +25,7 @@ How to keep it:
 - When an agent writes your words into its memory and they are not what you said (a part left out, words you did not say, a question taken for a decision), it learns so at once, with your real sentence, and can correct the line.
 - Shortening a long task file no longer files away what you said or decided unnoticed: such lines go last, and the agent is told each one that went.
 - One agent can use another Claude subscription first and yours only when that one is at its limit, and go back by itself, while all other agents stay on theirs; the banner names the agent that moved. Set it with `provider` and `subProvider` in the agent's entry, or `crew sub instance <first> <next>`.
+- Sub-agents wake their agent only when something matters to it: a turn with nothing but news ("still waiting for the tests") ends silently, which saves usage. If a silent sub-agent has nothing left that would wake it, Crew wakes it itself.
 
 ## 0.1.0 (67) - 2026-12-23
 
