@@ -17,8 +17,11 @@ struct ChatComposer: View {
     let agentId: String
     let agentName: String
     var active: Bool = true
+    var searching: Bool = false
+    var regain: Int = 0
     let onSent: () -> Void
     let onToast: (String) -> Void
+    var onEscape: () -> Void = {}
     @Environment(CrewModel.self) private var model
     @State private var text: String = ""
     @State private var loaded: Bool = false
@@ -202,13 +205,17 @@ struct ChatComposer: View {
     }
 
     private func messageField(reply: ReplyRef?) -> some View {
-        ComposerField(text: $text, focusToken: focusToken, autofocus: autofocus, replying: reply != nil, onReturn: {
+        ComposerField(text: $text, focusToken: focusToken, regain: regain, autofocus: autofocus, takesEscape: reply != nil || searching, onReturn: {
             if hasText || !model.uploads.list(for: agentId).isEmpty {
                 send()
             }
         }, onEscape: {
-            guard model.replyTargets.reply(for: agentId) != nil else { return false }
-            model.clearReply(agentId: agentId)
+            if model.replyTargets.reply(for: agentId) != nil {
+                model.clearReply(agentId: agentId)
+                return true
+            }
+            guard searching else { return false }
+            onEscape()
             return true
         }, onPasteAttachments: {
             pasteAttachments()

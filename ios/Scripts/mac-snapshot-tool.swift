@@ -171,12 +171,15 @@ func chatScene(_ pid: pid_t) -> ChatScene? {
     }
     guard let attach = parts.first(where: { $0.label == "Attach" }), let head = parts.first(where: { $0.label.hasSuffix(": details and sub-agents") }) else { return nil }
     let edge = parts.filter { $0.label == "Message" }.map(\.rect.maxX).max() ?? attach.rect.maxX + 200
-    let view = CGRect(x: attach.rect.minX, y: head.rect.maxY + 4, width: edge - attach.rect.minX, height: attach.rect.minY - 6 - head.rect.maxY - 4)
+    let bar = parts.first { $0.label == "Close search" }?.rect
+    let top = max(head.rect.maxY, (bar?.maxY ?? 0) + 6) + 4
+    let view = CGRect(x: attach.rect.minX, y: top, width: edge - attach.rect.minX, height: attach.rect.minY - 6 - top)
     let isDown: (Part) -> Bool = { $0.label == "Scroll to the latest message" || $0.label.hasSuffix("new messages, scroll down") }
     let chrome = ["Attach", "Message", "Send", "Record a voice message", "Cancel reply", "Show the agent page", "Hide the agent page"]
     let rows = parts.filter { part in
         guard ["AXGenericElement", "AXHeading", "AXStaticText", "AXButton", "AXImage"].contains(part.role) else { return false }
         if part.label == "Unread messages" { return true }
+        if let bar, part.rect.minY >= bar.minY - 8, part.rect.maxY <= bar.maxY + 8 { return false }
         guard part.rect.minX >= view.minX - 6, part.rect.minX < view.maxX, part.rect.height > 0 else { return false }
         return !isDown(part) && !chrome.contains(part.label) && !part.label.hasPrefix("Call ") && !part.label.hasSuffix(": details and sub-agents")
     }
@@ -961,6 +964,29 @@ case "diff":
         at += 4 * 5
     }
     print(String(format: "%.3f changed", Double(changed) / Double(max(checked, 1))))
+
+case "paint":
+    guard arguments.count >= 3, let hex = Int(arguments[2], radix: 16) else { fail("usage: paint <png> <rrggbb>: how many pixels of the picture have about that colour, and the first and last line with them, as shares of the height") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil), let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("no image \(arguments[1])") }
+    var dots = [UInt8](repeating: 0, count: picture.width * picture.height * 4)
+    dots.withUnsafeMutableBytes { buffer in
+        guard let context = CGContext(data: buffer.baseAddress, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: picture.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+    }
+    var painted = 0
+    var firstLine = -1
+    var lastLine = -1
+    for y in 0..<picture.height {
+        for x in 0..<picture.width {
+            let at = (y * picture.width + x) * 4
+            let away = abs(Int(dots[at]) - (hex >> 16) & 255) + abs(Int(dots[at + 1]) - (hex >> 8) & 255) + abs(Int(dots[at + 2]) - hex & 255)
+            guard away < 24 else { continue }
+            painted += 1
+            if firstLine < 0 { firstLine = y }
+            lastLine = y
+        }
+    }
+    print(String(format: "%d %.2f %.2f", painted, Double(firstLine) / Double(max(1, picture.height)), Double(lastLine) / Double(max(1, picture.height))))
 
 case "color":
     guard arguments.count >= 2 else { fail("usage: color <png> [x y w h]: how much of the picture is the GIF's red and blue, named red, blue or other, and the median point of those pixels in screen points when the region it was captured from is given") }

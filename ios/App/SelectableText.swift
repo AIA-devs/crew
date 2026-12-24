@@ -341,10 +341,30 @@ final class CrewLayoutManager: NSLayoutManager {
             PaletteUI.separator.setFill()
             UIBezierPath(rect: CGRect(x: origin.x + CGFloat(indent.doubleValue), y: origin.y + top, width: 3, height: bottom - top)).fill()
         }
+        storage.enumerateAttribute(.crewFound, in: characters, options: []) { (value: Any?, range: NSRange, _: UnsafeMutablePointer<ObjCBool>) in
+            guard let color = value as? UIColor else { return }
+            color.setFill()
+            for rect in markRects(range) {
+                UIBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), cornerRadius: 3).fill()
+            }
+        }
+    }
+
+    func markRects(_ characters: NSRange) -> [CGRect] {
+        let glyphs: NSRange = glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+        var rects: [CGRect] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { (_: CGRect, used: CGRect, container: NSTextContainer, line: NSRange, _: UnsafeMutablePointer<ObjCBool>) in
+            let part: NSRange = NSIntersectionRange(line, glyphs)
+            guard part.length > 0 else { return }
+            let box: CGRect = self.boundingRect(forGlyphRange: part, in: container)
+            rects.append(CGRect(x: box.minX, y: used.minY, width: box.width, height: used.height))
+        }
+        return rects
     }
 }
 
 final class CrewTextView: UITextView {
+    static let links: [NSAttributedString.Key: Any] = [.foregroundColor: PaletteUI.accentText, .underlineStyle: NSUnderlineStyle.single.rawValue]
     static weak var active: CrewTextView?
 
     var owner: String = ""
@@ -372,7 +392,7 @@ final class CrewTextView: UITextView {
         backgroundColor = .clear
         textContainerInset = .zero
         clipsToBounds = false
-        linkTextAttributes = [.foregroundColor: PaletteUI.accentText, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        linkTextAttributes = CrewTextView.links
         dropContextMenus()
     }
 
@@ -421,7 +441,7 @@ final class CrewTextView: UITextView {
     }
 }
 
-final class CrewTextHost: UIView {
+final class CrewTextHost: UIView, ChatMarked {
     static let settle: TimeInterval = 0.12
 
     private let storage: NSTextStorage = NSTextStorage()
@@ -429,6 +449,8 @@ final class CrewTextHost: UIView {
     private let container: NSTextContainer = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
     private var text: NSAttributedString = NSAttributedString()
     private(set) var key: String = ""
+    private var find: ChatFind?
+    private var marks: [NSRange] = []
     private(set) var textView: CrewTextView?
     private var hovering: Bool = false
     private var armed: Bool = false
@@ -466,13 +488,41 @@ final class CrewTextHost: UIView {
         return nil
     }
 
-    func show(_ text: NSAttributedString, key: String) {
-        guard key != self.key else { return }
+    func show(_ text: NSAttributedString, key: String, find: ChatFind? = nil) {
+        let changed: Bool = key != self.key
+        guard changed || find != self.find else { return }
         self.key = key
         self.text = text
-        storage.setAttributedString(CrewTextHost.drawn(text))
-        textView?.attributedText = text
+        self.find = find
+        marks = ChatMarks.ranges(find, in: text.string)
+        storage.setAttributedString(painted)
+        if let textView {
+            let selected: NSRange = textView.selectedRange
+            fill(textView)
+            if !changed {
+                textView.selectedRange = selected
+            }
+        }
         setNeedsDisplay()
+    }
+
+    private var painted: NSAttributedString {
+        ChatMarks.painted(CrewTextHost.drawn(text), marks, current: find?.current == true)
+    }
+
+    private func fill(_ view: CrewTextView) {
+        view.linkTextAttributes = marks.isEmpty ? CrewTextView.links : [:]
+        view.attributedText = marks.isEmpty ? text : painted
+    }
+
+    var markRects: [CGRect] {
+        guard !marks.isEmpty else { return [] }
+        layoutIfNeeded()
+        manager.ensureLayout(for: container)
+        return marks.compactMap { (mark: NSRange) -> CGRect? in
+            let rects: [CGRect] = manager.markRects(mark)
+            return rects.dropFirst().reduce(rects.first) { (all: CGRect?, rect: CGRect) -> CGRect? in all?.union(rect) }
+        }
     }
 
     override var accessibilityLabel: String? {
@@ -551,7 +601,7 @@ final class CrewTextHost: UIView {
         view.delegate = delegate
         view.owner = owner
         view.wraps = wraps
-        view.attributedText = text
+        fill(view)
         view.frame = bounds
         addSubview(view)
         view.layoutIfNeeded()
@@ -568,6 +618,7 @@ struct SelectableText: UIViewRepresentable {
     var wraps: Bool = true
     var meta: CGSize? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.chatFind) private var find: ChatFind?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -596,7 +647,7 @@ struct SelectableText: UIViewRepresentable {
         coordinator.open = openURL
         host.owner = owner
         host.wraps = wraps
-        host.show(text, key: key)
+        host.show(text, key: key, find: find)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {

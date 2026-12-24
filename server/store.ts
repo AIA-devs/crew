@@ -499,6 +499,22 @@ export class Store {
       .reverse();
   }
 
+  shownMessages(agentId: string): Message[] {
+    return this.db
+      .prepare("SELECT * FROM messages WHERE agent_id = ? AND role != 'system' AND NOT (kind = 'text' AND json_extract(body_json, '$.via') IS 'call') ORDER BY id")
+      .all(agentId)
+      .map((row) => this.toMessage(row));
+  }
+
+  messagesBeside(agentId: string, side: "before" | "after", id: number, limit: number): Message[] {
+    const where = "agent_id = ? AND NOT (kind = 'text' AND json_extract(body_json, '$.via') IS 'call')";
+    const sql = side === "before" ? `SELECT * FROM (SELECT * FROM messages WHERE ${where} AND id < ? ORDER BY id DESC LIMIT ?) ORDER BY id` : `SELECT * FROM messages WHERE ${where} AND id > ? ORDER BY id LIMIT ?`;
+    return this.db
+      .prepare(sql)
+      .all(agentId, id, limit)
+      .map((row) => this.toMessage(row));
+  }
+
   messagesBetween(agentId: string, after: string, upTo: string): Message[] {
     return this.db
       .prepare("SELECT * FROM messages WHERE agent_id = ? AND created_at > ? AND created_at <= ? ORDER BY id")

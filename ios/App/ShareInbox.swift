@@ -84,6 +84,10 @@ enum AttachmentStaging {
 
 @MainActor
 enum ScreenPresentations {
+    static var shown: Bool {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+    }
+
     static func dismissAll() -> Bool {
         let scenes: [UIWindowScene] = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {

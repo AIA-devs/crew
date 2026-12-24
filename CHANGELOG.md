@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Mac
+
+- ⌘F searches the open chat's whole history, also messages from weeks ago, voice messages and calls: Return goes to the older match, ⇧Return to the newer one, Esc closes. The search over the chat list moved to ⇧⌘F.
+
 ### Server and agents
 
 - Fixed: `crew sub done` and `crew sub stop` also remove a sub-agent's clean worktree when its commits reached the base branch by rebase or cherry-pick, under other hashes; the branch stays.

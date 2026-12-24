@@ -211,7 +211,7 @@ struct ChatQuestionCard: View {
         let tick: TickState? = model.state.tick(for: message)
         let answeredAt: String = card.answeredAt.map { TimeText.clock(CrewDate.parse($0)) } ?? ""
         return VStack(alignment: .leading, spacing: 0) {
-            Text(state.questionPlain)
+            FoundText(text: AttributedString(state.questionPlain))
                 .font(.crew(.bodyEmphasized))
                 .foregroundStyle(Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -237,12 +237,12 @@ struct ChatQuestionCard: View {
         }
     }
 
-    static func answeredText(_ state: QuestionCardModel) -> Text {
-        let label: Text = Text(verbatim: state.answerLabel).fontWeight(.semibold).foregroundStyle(Palette.text)
-        if state.note.isEmpty {
-            return Text("You answered \(label)")
-        }
-        return Text("You answered \(label): \(Text(verbatim: state.note))")
+    static func answeredText(_ state: QuestionCardModel) -> FoundText {
+        let lead: String = "You answered "
+        let answer: String = state.note.isEmpty ? state.answerLabel : "\(state.answerLabel): \(state.note)"
+        let label: AttributedString = RichText.piece(state.answerLabel, font: Font.crew(.subheadline).weight(.semibold), color: Palette.text)
+        let note: AttributedString = state.note.isEmpty ? AttributedString() : AttributedString(": " + state.note)
+        return FoundText(text: AttributedString(lead) + label + note, within: NSRange(location: (lead as NSString).length, length: (answer as NSString).length))
     }
 
     private func answer(_ value: String) {
@@ -329,7 +329,7 @@ struct IfNoAnswerLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "clock")
                 .font(.system(size: 12, weight: .medium))
-            Text("\(Text("If no answer:").fontWeight(.semibold).foregroundStyle(Palette.text2)) \(Text(verbatim: text))")
+            FoundText(text: RichText.piece("If no answer: ", font: Font.crew(.footnote).weight(.semibold), color: Palette.text2) + AttributedString(text), within: NSRange(location: 14, length: (text as NSString).length))
                 .font(.crew(.footnote))
                 .fixedSize(horizontal: false, vertical: true)
         }

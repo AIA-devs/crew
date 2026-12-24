@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import WebSocket from "ws";
@@ -20,6 +21,7 @@ const busy = Math.max(0, Number(option("--busy", "0")) || 0);
 const flood = Math.max(0, Number(option("--flood", "0")) || 0);
 const newAgents = args.includes("--new-agents");
 const flockOnly = args.includes("--flock");
+const oldChat = args.includes("--search");
 const projectsDir = option("--projects", process.env.CREW_PROJECTS_DIR || "");
 const socketUrl = `${base.replace(/^http/, "ws")}/ws`;
 
@@ -639,6 +641,69 @@ async function seedHistory(agentId, count, photoId) {
   socket.send({ t: "read", agentId });
 }
 
+const pelican = {
+  query: "пеликан",
+  count: 420,
+  found: 8,
+};
+
+function oldMessage(n, at) {
+  const later = (minutes) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
+  const his = (text, via = "text") => ["andrei", "text", { text, via }];
+  const agent = (text) => ["agent", "text", { text, via: "text" }];
+  if (n === 6) return his("Заведи проект «Пеликан»: сайт, рассылка и смета, детали пришлю позже");
+  if (n === 20) {
+    return [
+      "agent",
+      "question",
+      {
+        questionId: "old-domain",
+        task: "Сайт",
+        context: "Оба домена свободны.",
+        question: "Какой домен берём для Пеликана?",
+        options: ["pelikan.studio"],
+        recommendation: "Взять pelican.studio на год",
+        ifNoAnswer: "",
+        urgent: false,
+        status: "answered",
+        answer: "pelikan.studio, он короче",
+        answeredAt: later(4),
+      },
+    ];
+  }
+  if (n === 70) {
+    const report = historyReport(n, 7).split("\n\n").slice(1).join("\n\n");
+    return agent(`**Большой отчёт.** Начну с главного: проект «Пеликан» идёт по плану.\n\n${report}\n\n| Проект | Срок |\n|---|---|\n| Пеликан | пятница |\n| Atlas | через неделю |\n\nИтог: пеликан почти готов к запуску.`);
+  }
+  if (n === 120) return his("Слушай, я тут посмотрел на всё это ещё раз по дороге домой. Рассылка мне нравится, картинки тоже, а вот тексты надо сделать короче, их никто не дочитает. И ещё, пожалуйста, пересчитай до завтра смету по пеликану, там что-то не сходится", "voice");
+  if (n === 170) {
+    const lines = ["Привет, есть минута?", "Да, говори", "Подрядчик ответил, готов начать в понедельник", "Отлично, а сколько он хочет?", "Двести тысяч за всё, это по проекту Пеликан", "Нормально, соглашайся", "Хорошо, напишу ему сегодня"];
+    return ["andrei", "call", { callId: "old-call", direction: "incoming", status: "ended", reason: null, startedAt: at, endedAt: later(3), transcript: lines.map((text, i) => ({ who: i % 2 === 0 ? "agent" : "andrei", text, at: later(i / 4) })) }];
+  }
+  if (n === 330) return his("Что там с пеликаном?");
+  if (n === 331) return agent("**Пеликан** почти готов: осталась смета и ещё один текст.");
+  if (n === 405) return agent("Выложил макет: [пеликан, третья версия](https://example.com/pelican). Собирается командой `npm run пеликан`.");
+  if (n % 2 === 0) return n % 18 === 0 ? his(`Голосовое ${n}: проверь, пожалуйста, вечером отчёт`, "voice") : his(historyAsks[n % historyAsks.length](n));
+  return agent(n % 21 === 0 ? historyReport(n, 2) : historyShort[n % historyShort.length](n));
+}
+
+function seedOldChat(agentId) {
+  const db = new DatabaseSync(join(home, "crew.sqlite"));
+  db.exec("PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE");
+  const add = db.prepare("INSERT INTO messages(agent_id, role, kind, body_json, created_at) VALUES(?, ?, ?, ?, ?)");
+  const step = (58 * 24 * 3600_000) / pelican.count;
+  const start = Date.now() - 60 * 24 * 3600_000;
+  for (let n = 0; n < pelican.count; n++) {
+    const at = new Date(start + n * step).toISOString();
+    const [role, kind, body] = oldMessage(n, at);
+    add.run(agentId, role, kind, JSON.stringify(body), at);
+  }
+  db.exec("COMMIT");
+  db.close();
+  socket.send({ t: "read", agentId });
+  return { agentId, query: pelican.query, found: pelican.found };
+}
+
 async function floodChats(agents, count) {
   const started = Date.now();
   await Promise.all(
@@ -900,6 +965,7 @@ try {
       await seedHistory(agent.id, history, photoId);
     }
   }
+  const search = oldChat ? seedOldChat(agents[0].id) : null;
   const results = [];
   for (let i = 0; i < scenarios.length; i++) {
     const agent = agents[i % agents.length];
@@ -930,6 +996,7 @@ try {
     scenarios: results,
     newAgents: made,
     todos,
+    search,
   };
   await sleep(500);
   socket.ws.close();

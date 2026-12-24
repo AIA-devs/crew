@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { connect, createServer } from "node:net";
 
-const [port, target, hold] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4]];
+const [port, target, hold, refused] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4], process.argv[5]];
 
 createServer((client) => {
   const server = connect(target, "127.0.0.1");
@@ -37,6 +37,12 @@ createServer((client) => {
     if (line.startsWith("GET /ws")) {
       isSocket = true;
       console.log(`${existsSync(hold) ? "opened while held" : "opened"}: ${line}`);
+    }
+    if (refused && line.startsWith(`GET ${refused}`)) {
+      console.log(`${existsSync(hold) ? "late" : "refused"}: ${line}`);
+      if (existsSync(hold)) setTimeout(() => server.write(chunk), 2500);
+      else client.end("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+      return;
     }
     server.write(chunk);
   });

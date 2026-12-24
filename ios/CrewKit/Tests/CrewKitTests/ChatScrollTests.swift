@@ -37,10 +37,20 @@ final class ChatScrollTests: XCTestCase {
             measured += count
         }
 
-        mutating func put(_ rows: [(String, Double)], holding sight: [ChatScroll.Place] = []) {
+        mutating func put(_ rows: [(String, Double)], holding sight: [ChatScroll.Place] = [], anchored: Bool = false) {
             ids = rows.map(\.0)
             for (id, height) in rows { real[id] = height }
-            scroll.replace(rows.map { ChatScroll.Row(id: $0.0, estimate: 60) }, holding: sight)
+            scroll.replace(rows.map { ChatScroll.Row(id: $0.0, estimate: 60) }, holding: sight, anchored: anchored)
+        }
+
+        mutating func page(_ rows: [(String, Double)]) {
+            let old: Set<String> = Set(ids)
+            let sight: [ChatScroll.Place] = scroll.sight.filter { (place: ChatScroll.Place) -> Bool in
+                if case .row(let id, _) = place { return id.hasPrefix("m") && old.contains(id) }
+                return false
+            }
+            put(rows, holding: sight, anchored: true)
+            settle(from: sight)
         }
 
         mutating func change(_ rows: [(String, Double)], mine: Bool = false) {
@@ -331,6 +341,103 @@ final class ChatScrollTests: XCTestCase {
         }
     }
 
+    private func stay(_ screen: Screen, _ before: [(String, Double)], _ note: String, line: UInt = #line) {
+        for (id, y) in before where id.hasPrefix("m") {
+            XCTAssertEqual(screen.y(id) ?? -1, y, accuracy: 0.001, "\(note) \(id)", line: line)
+        }
+    }
+
+    private func places(_ screen: Screen) -> [(String, Double)] {
+        screen.inView.map { ($0, screen.y($0)!) }
+    }
+
+    func testAPageOfOlderOrNewerMessagesMovesNothingEvenUnderAMovingDayLine() {
+        for start in stride(from: 0, to: 40, by: 1) {
+            var screen: Screen = Screen()
+            screen.scroll.resize(height: 885, top: 106, bottom: 70)
+            let found: [(String, Double)] = uneven(60, from: 500)
+            let live: [(String, Double)] = uneven(200, from: 2000)
+            screen.put(live)
+            screen.scroll.open(at: nil)
+            screen.settle()
+            screen.put([("older", 48), ("day", 40)] + found + [("newer", 48)] + live)
+            let real: [String: Double] = screen.real
+            screen.scroll.learn("m\(500 + start)", height: real["m\(500 + start)"]!)
+            screen.scroll.reveal("m\(500 + start)", 4...22)
+            screen.settle()
+            screen.check("found \(start)")
+            XCTAssertTrue(screen.scroll.isInView("m\(500 + start)"))
+            XCTAssertFalse(screen.scroll.sliding)
+            for _ in 0..<(start % 9) { screen.pull(-160) }
+            var before: [(String, Double)] = places(screen)
+            screen.page([("older", 48), ("day", 40)] + uneven(60, from: 440) + found + [("newer", 48)] + live)
+            stay(screen, before, "older page \(start)")
+            screen.check("older page \(start)")
+            before = places(screen)
+            screen.page([("day", 40)] + uneven(60, from: 440) + found + uneven(60, from: 560) + [("newer", 48)] + live)
+            stay(screen, before, "newer page \(start)")
+            XCTAssertFalse(screen.scroll.sliding)
+            screen.wait()
+            stay(screen, before, "newer page, later \(start)")
+            screen.check("newer page \(start)")
+        }
+    }
+
+    func testAFoundPlaceStandsStillWhateverArrivesEvenAtTheVeryBottom() {
+        for up in [0.0, 30, 70, 200, 2000] {
+            var screen: Screen = screen(200)
+            if up > 0 { screen.pull(-up) }
+            screen.scroll.hold()
+            screen.settle()
+            XCTAssertEqual(screen.scroll.atBottom, up <= ChatScroll.slack, "\(up) up")
+            let before: [(String, Double)] = places(screen)
+            screen.change(screen.rows + [("typing", 46)])
+            stay(screen, before, "typing, \(up) up")
+            screen.change(screen.rows.dropLast() + [])
+            stay(screen, before, "typing gone, \(up) up")
+            for n in 900..<910 {
+                screen.change(screen.rows + uneven(1, from: n))
+                screen.wait(0.3)
+                stay(screen, before, "arrival \(n), \(up) up")
+            }
+            XCTAssertFalse(screen.scroll.atBottom)
+            screen.change(screen.rows + [("p1", 60)], mine: true)
+            screen.wait()
+            XCTAssertEqual(screen.gap, 0, accuracy: 0.001)
+            XCTAssertFalse(screen.scroll.holding)
+            screen.change(screen.rows + [("m950", 60)])
+            screen.wait()
+            XCTAssertEqual(screen.gap, 0, accuracy: 0.001, "follows again after his own message")
+        }
+    }
+
+    func testReleasingAtTheBottomFollowsAgain() {
+        var screen: Screen = screen(200)
+        screen.scroll.hold()
+        screen.settle()
+        XCTAssertFalse(screen.scroll.following)
+        screen.scroll.release()
+        screen.settle()
+        XCTAssertTrue(screen.scroll.following)
+        screen.change(screen.rows + [("m950", 60)])
+        screen.wait()
+        XCTAssertEqual(screen.gap, 0, accuracy: 0.001)
+    }
+
+    func testAPartOfATallRowIsBroughtToTheMiddleAndKnownToBeInView() {
+        var screen: Screen = screen(200)
+        let id: String = screen.ids.last { screen.real[$0]! > 3000 }!
+        for part in [10.0...30, 1500...1520, 3280...3300, 200...2000] {
+            screen.scroll.learn(id, height: screen.real[id]!)
+            screen.scroll.reveal(id, part)
+            screen.settle()
+            screen.check("\(part)")
+            XCTAssertTrue(screen.scroll.shows(id, part, margin: 24) || part.upperBound - part.lowerBound > screen.scroll.visibleHeight, "\(part)")
+            XCTAssertGreaterThanOrEqual(screen.y(id)! + part.lowerBound, 60 - 0.001, "\(part) starts in view")
+        }
+        XCTAssertFalse(screen.scroll.shows(id, 3280...3300, margin: 24))
+    }
+
     func testAPullPastTheEndIsLeftToTheSystem() {
         var screen: Screen = screen()
         screen.scroll.scrolled(to: screen.scroll.bottomOffset + 90)
@@ -369,7 +476,7 @@ final class ChatScrollTests: XCTestCase {
             var made: Int = 1000
             for step in 0..<700 {
                 let sight: [ChatScroll.Place] = screen.scroll.sight
-                switch next(12) {
+                switch next(15) {
                 case 0, 1, 2:
                     screen.pull(Double(next(1800)) - 900)
                 case 3, 4:
@@ -396,6 +503,28 @@ final class ChatScrollTests: XCTestCase {
                 case 9:
                     screen.scroll.open(at: next(2) == 0 ? nil : screen.ids[next(screen.ids.count)])
                     screen.settle()
+                case 10:
+                    let id: String = screen.ids[next(screen.ids.count)]
+                    screen.scroll.learn(id, height: screen.real[id]!)
+                    let low: Double = Double(next(Int(screen.real[id]!)))
+                    screen.scroll.reveal(id, low...(low + 20))
+                    screen.settle(from: next(2) == 0 ? sight : [])
+                case 11:
+                    if next(2) == 0 { screen.scroll.hold() } else { screen.scroll.release() }
+                    screen.settle()
+                case 12:
+                    made += 40
+                    let at: Int = next(screen.ids.count + 1)
+                    let sliding: Bool = screen.scroll.sliding
+                    let following: Bool = screen.scroll.following
+                    let before: [(String, Double)] = places(screen)
+                    var rows: [(String, Double)] = screen.rows
+                    rows.insert(contentsOf: uneven(next(40), from: made).map { ("m\($0.0)-\(made)", $0.1) }, at: at)
+                    let first: Int? = before.first.flatMap { (id: String, _: Double) -> Int? in screen.ids.firstIndex(of: id) }
+                    screen.page(rows)
+                    if !sliding, !following, let first, at <= first {
+                        stay(screen, before, "round \(round) step \(step): page above")
+                    }
                 default:
                     screen.wait(Double(next(20)) / 60)
                 }

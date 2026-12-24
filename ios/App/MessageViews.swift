@@ -8,6 +8,7 @@ struct ChatActions: Equatable {
     let onJump: (Int) -> Void
     let onOpenImages: ([Attachment], Int) -> Void
     let onToast: (String) -> Void
+    let onLoad: (ChatHistorySide) -> Void
 
     static func == (lhs: ChatActions, rhs: ChatActions) -> Bool {
         lhs.agentId == rhs.agentId && lhs.agentName == rhs.agentName
@@ -393,11 +394,11 @@ struct BubbleBody: View {
             let quoted: String = "«" + model.text + "»"
             Group {
                 if model.transcriptOpen {
-                    Text("\(Text(verbatim: quoted))\(trailer)")
+                    FoundText(text: AttributedString(quoted), trailer: trailer)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(alignment: .lastTextBaseline, spacing: 0) {
-                        Text(verbatim: quoted)
+                        FoundText(text: AttributedString(quoted))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         trailer
@@ -560,8 +561,11 @@ struct ChatTextBubble: View {
     @Environment(CrewModel.self) private var model
     @State private var size: BubbleSizeBox = BubbleSizeBox()
     @State private var selecting: Bool = false
-    @State private var transcriptOpen: Bool = false
+    @State private var unfolded: Bool? = nil
+    @Environment(\.chatFind) private var find: ChatFind?
 
+    private var found: Bool { message.isVoice && find?.current == true }
+    private var transcriptOpen: Bool { unfolded ?? found }
     private var mine: Bool { message.role == .andrei }
     private var text: String { message.text ?? "" }
 
@@ -601,6 +605,11 @@ struct ChatTextBubble: View {
         .accessibilityAction(named: "Reply") {
             model.setReply(message)
         }
+        .onChange(of: found, initial: true) { _, now in
+            if now {
+                unfolded = true
+            }
+        }
     }
 
     private var bubbleModel: BubbleModel {
@@ -625,7 +634,7 @@ struct ChatTextBubble: View {
 
     private func toggleTranscript() {
         withAnimation(.snappy(duration: 0.25)) {
-            transcriptOpen.toggle()
+            unfolded = !transcriptOpen
         }
     }
 
@@ -1162,16 +1171,33 @@ struct ChatCallRow: View {
     let message: Message
     let agentName: String
     @Environment(CrewModel.self) private var model
-    @State private var expanded: Bool = false
+    @Environment(\.chatFind) private var find: ChatFind?
+    @State private var unfolded: Bool? = nil
+
+    private var found: Bool { find?.current == true }
+
+    private var open: Binding<Bool> {
+        Binding(get: { unfolded ?? found }, set: { unfolded = $0 })
+    }
 
     var body: some View {
+        content
+            .onChange(of: found, initial: true) { _, now in
+                if now {
+                    unfolded = true
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let row = model.state.callRow(for: message, agentName: agentName, now: Date(), calendar: Calendar.current) {
             if row.live {
                 TimelineView(.periodic(from: Date(), by: 1)) { context in
-                    CallRowContent(row: model.state.callRow(for: message, agentName: agentName, now: context.date, calendar: Calendar.current) ?? row, agentName: agentName, expanded: $expanded)
+                    CallRowContent(row: model.state.callRow(for: message, agentName: agentName, now: context.date, calendar: Calendar.current) ?? row, agentName: agentName, expanded: open)
                 }
             } else {
-                CallRowContent(row: row, agentName: agentName, expanded: $expanded)
+                CallRowContent(row: row, agentName: agentName, expanded: open)
             }
         }
     }
@@ -1261,7 +1287,7 @@ struct CallRowContent: View {
     private var transcript: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let reason = row.call.reason, !reason.isEmpty {
-                Text("\(Text("Reason:").fontWeight(.semibold)) \(Text(verbatim: reason))")
+                FoundText(text: RichText.piece("Reason: ", font: Font.crew(.footnote).weight(.semibold)) + RichText.piece(reason), within: NSRange(location: 8, length: (reason as NSString).length))
                     .font(.crew(.footnote))
                     .foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1271,7 +1297,7 @@ struct CallRowContent: View {
                     Text(row.speaker(line.element, agentName: agentName))
                         .textRole(.tag)
                         .foregroundStyle(Palette.text3)
-                    Text(line.element.text)
+                    FoundText(text: AttributedString(line.element.text))
                         .font(.crew(.footnote))
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)

@@ -9,6 +9,9 @@ enum MacAction: Equatable {
     case previous
     case settings
     case find
+    case findNext
+    case findPrevious
+    case searchChats
     case attach
     case record
     case save
@@ -62,6 +65,7 @@ final class MacRouter {
     var sidebarHidden: Bool = false
     var chats: [MacChatEntry] = []
     var kept: [String] = []
+    var canFindNext: Bool = false
     let files: ServerFileStack = ServerFileStack()
     private(set) var filesShown: Bool = false
     @ObservationIgnored private var pageUnderFiles: Bool = false
@@ -358,11 +362,11 @@ struct MacSplitView: View {
             step(-1)
         case .settings:
             openSettings()
-        case .find:
+        case .searchChats:
             if columns == .detailOnly {
                 columns = .all
             }
-        case .attach, .record, .save:
+        case .find, .findNext, .findPrevious, .attach, .record, .save:
             break
         }
     }

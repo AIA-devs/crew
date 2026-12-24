@@ -56,13 +56,13 @@ struct SecretCardView: View {
     private var pending: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Text(secret.title)
+            FoundText(text: AttributedString(secret.title))
                 .font(.crew(.cardTitle))
                 .foregroundStyle(Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 9)
             if !secret.reason.isEmpty {
-                Text(RichText.linkified(secret.reason))
+                FoundText(text: RichText.linkified(secret.reason))
                     .font(.crew(.subheadline))
                     .foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -252,7 +252,7 @@ struct SecretCardView: View {
                 .foregroundStyle(saved ? Palette.workText : Palette.text3)
                 .frame(width: 26, height: 26)
                 .background(saved ? Palette.workSoft : Palette.muted, in: Circle())
-            Text("\(Text(verbatim: secret.title).fontWeight(.semibold)) · \(Text(verbatim: secret.statusText))")
+            FoundText(text: RichText.piece(secret.title, font: Font.crew(.footnote).weight(.semibold)) + AttributedString(" · " + secret.statusText), within: NSRange(location: 0, length: (secret.title as NSString).length))
                 .font(.crew(.footnote))
                 .foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)

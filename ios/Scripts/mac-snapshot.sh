@@ -672,6 +672,7 @@ drafts_failed=""
 behind_failed=""
 video_failed=""
 document_failed=""
+search_failed=""
 
 verdict() {
   note "check $1: $2"
@@ -720,6 +721,9 @@ verdict() {
       ;;
     document-*)
       [[ "$2" == FAIL* ]] && document_failed+=" $1"
+      ;;
+    search-*)
+      [[ "$2" == FAIL* ]] && search_failed+=" $1"
       ;;
   esac
   return 0
@@ -3308,6 +3312,219 @@ behind() {
   kill "$proxy"
 }
 
+search_label() { run_tool tree "$(app_pid)" | grep -oE "[0-9]+ of [0-9]+|No matches|This server can’t search yet|No connection" | head -1; }
+
+search_wait() {
+  local want="$1" label=""
+  for _ in $(seq 1 24); do
+    label="$(search_label)"
+    [ "$label" = "$want" ] && break
+    sleep 0.25
+  done
+  echo "${label:-nothing}"
+}
+
+search_paint() {
+  local region
+  region="$(chat_region "$(run_tool chat "$(app_pid)")")"
+  [ -n "$region" ] || { echo "0 no chat"; return; }
+  screencapture -x -t png -R "${region// /,}" "$out/search-look.png" 2>/dev/null
+  run_tool paint "$out/search-look.png" "$1"
+}
+
+search_same() {
+  local name="$1" before="$2" after="$3" result
+  result="$(awk -F'\t' '
+    { split($0, part, " "); top = part[1]; label = $0; sub(/^-?[0-9]+ -?[0-9]+ /, "", label) }
+    NR == FNR { if (label in first) twice[label] = 1; first[label] = top; next }
+    label in first && !(label in twice) { seen++; if (top - first[label] > 2 || first[label] - top > 2) moved = moved " " label " by " (top - first[label]) ";" }
+    END { print seen + 0 "|" moved }' <(echo "$before") <(echo "$after"))"
+  if [ "${result%%|*}" -lt 1 ]; then
+    verdict "$name" "FAIL (no row of before is in view)"
+  elif [ -n "${result#*|}" ]; then
+    verdict "$name" "FAIL (moved:${result#*|})"
+  else
+    verdict "$name" "pass (${result%%|*} rows where they were)"
+  fi
+}
+
+search_at() {
+  local tag="$1" want="$2" text="$3" label paint
+  label="$(search_wait "$want")"
+  sleep 0.9
+  paint="$(search_paint "$search_color")"
+  shot "$tag"
+  if [ "$label" != "$want" ]; then
+    verdict "search-$tag" "FAIL (the bar says $label, $want expected)"
+  elif [ "${paint%% *}" -lt 60 ] 2>/dev/null; then
+    verdict "search-$tag" "FAIL (no full mark in view: $paint)"
+  elif [ -n "$text" ] && ! run_tool rows "$(app_pid)" | grep -qF -- "$text"; then
+    verdict "search-$tag" "FAIL ($text is not in view)"
+  else
+    verdict "search-$tag" "pass ($label, mark $paint)"
+  fi
+}
+
+search() {
+  local mode="$1" tag="$2" w="$3" h="$4" agent query found line x y rw rh before after label n seen_late="" port proxy hold="$out/search.hold" slow=4898
+  agent="$(jq -r '.search.agentId // empty' "$seed")"
+  query="$(jq -r '.search.query // empty' "$seed")"
+  found="$(jq -r '.search.found // empty' "$seed")"
+  if [ -z "$agent" ]; then
+    verdict "search-$tag-$mode" "FAIL (not checkable: the seed has no old chat)"
+    return 0
+  fi
+  search_color=B4E12E
+  [ "$mode" = dark ] && search_color=C9F24E
+  look "$mode"
+  run_tool pointer move 10 "$((h + 80))" > /dev/null
+  start "$mode-$tag" "$w" "$h" -crewDraftsReset YES || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.5
+  run_tool type "Draft before the search" > /dev/null
+  sleep 1
+  before="$(run_tool rows "$(app_pid)")"
+  run_tool key f command > /dev/null
+  sleep 1.2
+  after="$(run_tool rows "$(app_pid)")"
+  shot "$tag-search-open-$mode"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-search-$mode.txt"
+  line="$(run_tool focused "$(app_pid)")"
+  if [[ "$line" == *"Search this chat"* ]]; then verdict "search-opens-$mode" "pass ($line)"; else verdict "search-opens-$mode" "FAIL (the cursor is in $line)"; fi
+  search_same "search-opens-in-place-$mode" "$before" "$after"
+
+  run_tool type "$query" > /dev/null
+  search_at "$tag-1-link-$mode" "1 of $found" "Выложил макет"
+  run_tool key return > /dev/null
+  search_at "$tag-2-loaded-$mode" "2 of $found" "Пеликан почти готов"
+  run_tool key g command > /dev/null
+  search_at "$tag-3-loaded-$mode" "3 of $found" "Что там с пеликаном"
+  run_tool key return > /dev/null
+  search_at "$tag-4-call-$mode" "4 of $found" "Двести тысяч за всё"
+  run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-search-call-$mode.txt"
+  run_tool key return > /dev/null
+  search_at "$tag-5-voice-$mode" "5 of $found" ""
+
+  before="$(run_tool rows "$(app_pid)")"
+  for n in 1 2 3; do agent_says "$agent" "$(long_text "пришло во время поиска, пеликан $n" 3)"; done
+  sleep 2
+  after="$(run_tool rows "$(app_pid)")"
+  label="$(search_label)"
+  search_same "search-arrivals-move-nothing-$mode" "$before" "$after"
+  if [ "$label" = "5 of $found" ]; then verdict "search-arrivals-keep-the-count-$mode" pass; else verdict "search-arrivals-keep-the-count-$mode" "FAIL (the bar says $label)"; fi
+
+  run_tool key return > /dev/null
+  search_at "$tag-6-report-end-$mode" "6 of $found" ""
+  for n in 1 2 3 4; do
+    run_tool key return > /dev/null
+    sleep 1.4
+    label="$(search_label)"
+    [ "$label" = "6 of $found" ] || break
+    shot "$tag-6-report-$n-$mode"
+    note "return $n inside the report: $label, mark $(search_paint "$search_color")"
+  done
+  if [ "$n" -gt 1 ] && [ "$label" = "7 of $found" ]; then verdict "search-walks-a-tall-message-$mode" "pass ($n presses)"; else verdict "search-walks-a-tall-message-$mode" "FAIL (after $n presses the bar says $label)"; fi
+  search_at "$tag-7-question-$mode" "7 of $found" ""
+  run_tool key return > /dev/null
+  search_at "$tag-8-first-$mode" "8 of $found" "Заведи проект"
+  run_tool key return > /dev/null
+  search_at "$tag-9-round-$mode" "1 of $found" "Выложил макет"
+  run_tool key return shift > /dev/null
+  search_at "$tag-10-back-$mode" "8 of $found" "Заведи проект"
+  for n in 7 6; do
+    run_tool key g command+shift > /dev/null
+    label="$(search_wait "$n of $found")"
+  done
+  [ "$label" = "6 of $found" ] || note "⇧⌘G: the bar says $label"
+  sleep 1
+
+  line="$(run_tool chat "$(app_pid)")"
+  read -r x y rw rh <<< "$(chat_region "$line")"
+  if [ "${rh:-x}" -eq "${rh:-x}" ] 2>/dev/null; then
+    x=$((x + rw / 2))
+    y=$((y + rh / 2))
+    run_tool steady "$(app_pid)" "$x" "$y" -300 40 > "$out/$tag-search-down-$mode.txt"
+    run_tool steady "$(app_pid)" "$x" "$y" -300 40 >> "$out/$tag-search-down-$mode.txt"
+    steady_verdict "search-pages-load-in-place-$mode" "$out/$tag-search-down-$mode.txt"
+    shot "$tag-scrolled-down-$mode"
+    run_tool steady "$(app_pid)" "$x" "$y" 300 24 > "$out/$tag-search-up-$mode.txt"
+    steady_verdict "search-scrolls-back-in-place-$mode" "$out/$tag-search-up-$mode.txt"
+  else
+    verdict "search-pages-load-in-place-$mode" "FAIL (not checkable: $line)"
+  fi
+
+  before="$(run_tool rows "$(app_pid)")"
+  run_tool key escape > /dev/null
+  sleep 1.2
+  after="$(run_tool rows "$(app_pid)")"
+  shot "$tag-closed-$mode"
+  search_same "search-closes-in-place-$mode" "$before" "$after"
+  line="$(run_tool focused "$(app_pid)")"
+  run_tool type " and after it" > /dev/null
+  sleep 1
+  composer_look "$tag-draft-after-search-$mode"
+  if seen "=Search this chat"; then
+    verdict "search-escape-$mode" "FAIL (the search is still open)"
+  elif [[ "$look_ocr" == *"before the search and after it"* ]]; then
+    verdict "search-escape-$mode" "pass (focus $line, draft $look_ocr)"
+  else
+    verdict "search-escape-$mode" "FAIL (focus $line, draft $look_ocr)"
+  fi
+  composer_clear
+  press "$jump_label" || press "3 new messages, scroll down" || true
+  sleep 2
+  shot "$tag-down-$mode"
+  line="$(run_tool chat "$(app_pid)")"
+  if [[ "$line" == "bottom none"* ]]; then verdict "search-down-to-the-newest-$mode" pass; else verdict "search-down-to-the-newest-$mode" "FAIL ($line)"; fi
+
+  run_tool key f command > /dev/null
+  sleep 0.8
+  run_tool type "ЕЩЕ ОДИН ТЕКСТ" > /dev/null
+  search_at "$tag-yo-$mode" "1 of 1" "Пеликан почти готов"
+  run_tool type " zzz" > /dev/null
+  label="$(search_wait "No matches")"
+  shot "$tag-none-$mode"
+  if [ "$label" = "No matches" ]; then verdict "search-no-matches-$mode" pass; else verdict "search-no-matches-$mode" "FAIL (the bar says $label)"; fi
+  run_tool key f command+shift > /dev/null
+  sleep 0.8
+  line="$(run_tool focused "$(app_pid)")"
+  shot "$tag-sidebar-$mode"
+  if [[ "$line" == *Search* && "$line" != *"this chat"* ]]; then verdict "search-sidebar-$mode" "pass ($line)"; else verdict "search-sidebar-$mode" "FAIL (the cursor is in $line)"; fi
+  run_tool menu "$(app_pid)" Edit > "$out/$tag-menu-edit-$mode.txt"
+  quit_app
+
+  port="$(echo "$socket" | sed -E 's#^wss?://[^/:]+:([0-9]+).*#\1#')"
+  rm -f "$hold"
+  node "$here/held-proxy.mjs" "$slow" "$port" "$hold" /api/chat/ > "$out/$tag-proxy-$mode.log" 2>&1 &
+  proxy=$!
+  start "$mode-$tag-old" "$w" "$h" -crew.serverURL "ws://127.0.0.1:$slow/ws" || { kill "$proxy"; return 1; }
+  open_chat "$agent" chat 3
+  run_tool key f command > /dev/null
+  sleep 0.8
+  run_tool type "$query" > /dev/null
+  label="$(search_wait "This server can’t search yet")"
+  sleep 0.5
+  shot "$tag-old-server-$mode"
+  if [ "$label" = "This server can’t search yet" ]; then verdict "search-old-server-$mode" pass; else verdict "search-old-server-$mode" "FAIL (the bar says $label)"; fi
+  run_tool key a command > /dev/null
+  touch "$hold"
+  run_tool type "$query" > /dev/null
+  sleep 1
+  shot "$tag-slow-$mode"
+  run_tool type " zzz" > /dev/null
+  for _ in $(seq 1 24); do
+    label="$(search_label)"
+    [[ "$label" == *" of "* ]] && seen_late="$label"
+    [ "$label" = "No matches" ] && break
+    sleep 0.25
+  done
+  if [ "$label" = "No matches" ] && [ -z "$seen_late" ]; then verdict "search-drops-a-late-answer-$mode" pass; else verdict "search-drops-a-late-answer-$mode" "FAIL (the bar says $label, in between ${seen_late:-nothing})"; fi
+  rm -f "$hold"
+  quit_app
+  kill "$proxy"
+}
+
 page_default() {
   local mode="$1" tag="$2" w="$3" h="$4" first="${agents[0]:-}" second="${agents[1]:-}"
   [ -n "$first" ] && [ -n "$second" ] || return 0
@@ -4311,6 +4528,10 @@ if want flock; then
   flock_view light 48-default "$width" "$height" keys
   flock_view light 49-narrow 900 600
 fi
+if [[ ",$steps," == *",search,"* ]]; then
+  search dark 67-wide 1470 920
+  search light 68-default "$width" "$height"
+fi
 if [[ ",$steps," == *",behind,"* ]]; then
   behind light 62-default "$width" "$height"
 fi
@@ -4370,6 +4591,9 @@ fi
 if [ -n "$document_failed" ]; then
   note "document checks failed:$document_failed"
 fi
-if [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ] || [ -n "$behind_failed" ] || [ -n "$document_failed" ]; then
+if [ -n "$search_failed" ]; then
+  note "chat search checks failed:$search_failed"
+fi
+if [ -n "$search_failed" ] || [ -n "$reply_failed" ] || [ -n "$screen_failed" ] || [ -n "$jump_failed" ] || [ -n "$health_failed" ] || [ -n "$composer_failed" ] || [ -n "$page_failed" ] || [ -n "$flock_failed" ] || [ -n "$secret_failed" ] || [ -n "$picture_failed" ] || [ -n "$gif_failed" ] || [ -n "$video_failed" ] || [ -n "$hit_failed" ] || [ -n "$drafts_failed" ] || [ -n "$behind_failed" ] || [ -n "$document_failed" ]; then
   exit 1
 fi

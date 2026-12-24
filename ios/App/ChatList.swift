@@ -9,6 +9,10 @@ struct ChatListInput {
     var actions: ChatActions
     var active: Bool
     var opening: Int
+    var searching: Bool = false
+    var find: ChatListFind? = nil
+    var focus: ChatFocus? = nil
+    var history: Int? = nil
     var top: CGFloat = 0
     var bottom: CGFloat = 0
     var beside: CGFloat = 0
@@ -28,6 +32,10 @@ final class ChatListHandle {
     func jump(to id: String) -> Bool {
         controller?.jump(to: id) ?? false
     }
+
+    func step(_ side: ChatHistorySide) -> Bool {
+        controller?.step(side) ?? false
+    }
 }
 
 struct ChatList: View {
@@ -35,6 +43,9 @@ struct ChatList: View {
     let handle: ChatListHandle
     let onFollow: (Bool) -> Void
     let onUnseen: (Int) -> Void
+    let onPage: (ChatHistorySide) -> Void
+    let onSettled: () -> Void
+    let onUnmarked: (Int) -> Void
     @Environment(CrewModel.self) private var model
     @Environment(\.openURL) private var openURL
     #if targetEnvironment(macCatalyst)
@@ -43,7 +54,7 @@ struct ChatList: View {
 
     var body: some View {
         GeometryReader { (proxy: GeometryProxy) in
-            ChatListHost(input: placed(proxy.safeAreaInsets), handle: handle, model: model, router: rowRouter, openURL: openURL, onFollow: onFollow, onUnseen: onUnseen)
+            ChatListHost(input: placed(proxy.safeAreaInsets), handle: handle, model: model, router: rowRouter, openURL: openURL, onFollow: onFollow, onUnseen: onUnseen, onPage: onPage, onSettled: onSettled, onUnmarked: onUnmarked)
                 .ignoresSafeArea(.all, edges: .vertical)
         }
     }
@@ -83,6 +94,9 @@ struct ChatListHost: UIViewControllerRepresentable {
     let openURL: OpenURLAction
     let onFollow: (Bool) -> Void
     let onUnseen: (Int) -> Void
+    let onPage: (ChatHistorySide) -> Void
+    let onSettled: () -> Void
+    let onUnmarked: (Int) -> Void
 
     func makeUIViewController(context: Context) -> ChatListController {
         ChatListController(model: model, router: router)
@@ -93,6 +107,9 @@ struct ChatListHost: UIViewControllerRepresentable {
         controller.links.openURL = openURL
         controller.onFollow = onFollow
         controller.onUnseen = onUnseen
+        controller.onPage = onPage
+        controller.onSettled = onSettled
+        controller.onUnmarked = onUnmarked
         controller.take(input)
     }
 
@@ -163,6 +180,7 @@ struct ChatRowSurroundings: Equatable {
 struct ChatRowLook: Equatable {
     var row: ChatRow
     var flashed: Bool
+    var find: ChatFind?
     var actions: ChatActions
     var surroundings: ChatRowSurroundings
 }
@@ -190,6 +208,7 @@ struct ChatRowRoot: View {
         .environment(model)
         .environment(\.openURL, links)
         .environment(\.chatRowHold, hold)
+        .environment(\.chatFind, look.find)
         #if targetEnvironment(macCatalyst)
         .environment(router)
         .environment(\.macBubbleCap, look.surroundings.bubbleCap)
@@ -235,6 +254,10 @@ struct ChatRowView: View {
                 .equatable()
                 .padding(.horizontal, TimelineRowView.sideInset(item))
                 .padding(.top, TimelineRowView.gap(item, layout: layout))
+        case .loading(let side, let stuck):
+            ChatLoadingRow(stuck: stuck) {
+                actions.onLoad(side)
+            }
         }
     }
 }
@@ -253,6 +276,8 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
     static let kept: Int = 90
     static let opens: CFTimeInterval = 0.6
     static let unfold: TimeInterval = 0.25
+    static let ahead: Double = 2
+    static let clear: Double = 28
 
     private final class Host {
         let controller: UIHostingController<ChatRowRoot>
@@ -265,6 +290,17 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             self.hold = hold
             self.look = look
         }
+    }
+
+    private struct Mark {
+        let view: UIView
+        let rect: CGRect
+        let part: ClosedRange<Double>
+    }
+
+    private struct Rest: Equatable {
+        let history: Int
+        let searching: Bool
     }
 
     private final class Ticker {
@@ -286,6 +322,9 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
     let links: ChatRowLinks = ChatRowLinks()
     var onFollow: ((Bool) -> Void)?
     var onUnseen: ((Int) -> Void)?
+    var onPage: ((ChatHistorySide) -> Void)?
+    var onSettled: (() -> Void)?
+    var onUnmarked: ((Int) -> Void)?
     private(set) var untouched: Bool = true
 
     private let model: CrewModel
@@ -304,6 +343,9 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
     private var arranging: Bool = false
     private var unfolding: Bool = false
     private var followed: Bool?
+    private var steady: [ChatScroll.Place]?
+    private var sought: Int = 0
+    private var rested: Rest?
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
     private var watching: Bool = false
@@ -386,6 +428,119 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         return true
     }
 
+    func step(_ side: ChatHistorySide) -> Bool {
+        guard opened, let current = shown?.find?.current else { return false }
+        let id: String = ChatDay.messageId(current)
+        guard let index = scroll.index(of: id), hosts[id]?.mounted == true else { return false }
+        let from: Double = scroll.offset - scroll.slide + scroll.top - scroll.rowTop(index)
+        let to: Double = from + scroll.visibleHeight
+        guard to > 0, from < scroll.rowHeight(index) else { return false }
+        let marks: [Mark] = self.marks(id)
+        let next: Mark? = side == .older ? marks.last { $0.part.lowerBound < from - 0.5 } : marks.first { $0.part.upperBound > to + 0.5 }
+        guard let next else { return false }
+        let sight: [ChatScroll.Place] = scroll.sight
+        halt()
+        uncover(next)
+        scroll.reveal(id, next.part)
+        untouched = false
+        arrange(from: sight)
+        glide()
+        return true
+    }
+
+    private func seek(_ focus: ChatFocus, from sight: [ChatScroll.Place]) -> [ChatScroll.Place] {
+        let id: String = ChatDay.messageId(focus.id)
+        guard let index = scroll.index(of: id) else { return sight }
+        sought = focus.serial
+        untouched = false
+        halt()
+        var marks: [Mark] = []
+        busy {
+            let height: Double = measure(index)
+            scroll.learn(id, height: height)
+            if let host = hosts[id] {
+                host.controller.view.frame = frame(index)
+                marks = self.marks(id)
+            }
+        }
+        let mark: Mark? = focus.side == .older ? marks.last : marks.first
+        if let mark {
+            uncover(mark)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.seekAgain(focus)
+            }
+        }
+        let part: ClosedRange<Double> = mark?.part ?? 0...min(scroll.rowHeight(index), scroll.visibleHeight / 2)
+        scroll.hold()
+        guard !scroll.shows(id, part, margin: ChatListController.clear) else { return sight }
+        let before: Double = scroll.offset
+        scroll.reveal(id, part)
+        return abs(scroll.offset - before) <= ChatScroll.travel * scroll.height ? sight : []
+    }
+
+    private func seekAgain(_ focus: ChatFocus) {
+        guard opened, active, shown?.focus == focus else { return }
+        let id: String = ChatDay.messageId(focus.id)
+        let marks: [Mark] = self.marks(id)
+        guard let mark = focus.side == .older ? marks.last : marks.first else {
+            onUnmarked?(focus.id)
+            return
+        }
+        uncover(mark)
+        guard !scroll.shows(id, mark.part, margin: ChatListController.clear) else { return }
+        let sight: [ChatScroll.Place] = scroll.sight
+        scroll.reveal(id, mark.part)
+        arrange(from: sight)
+        glide()
+    }
+
+    private func marks(_ id: String) -> [Mark] {
+        guard let host = hosts[id], host.mounted, let root = host.controller.view else { return [] }
+        root.layoutIfNeeded()
+        var found: [Mark] = []
+        var views: [UIView] = [root]
+        while let view = views.popLast() {
+            if let marked = view as? ChatMarked {
+                for rect in marked.markRects {
+                    let place: CGRect = marked.convert(rect, to: root)
+                    found.append(Mark(view: marked, rect: rect, part: Double(place.minY)...Double(place.maxY)))
+                }
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        return found.sorted { $0.part.lowerBound < $1.part.lowerBound }
+    }
+
+    private func uncover(_ mark: Mark) {
+        var view: UIView? = mark.view.superview
+        while let current = view, current !== list {
+            if let box = current as? UIScrollView {
+                box.scrollRectToVisible(mark.view.convert(mark.rect, to: box).insetBy(dx: -12, dy: 0), animated: false)
+            }
+            view = current.superview
+        }
+    }
+
+    private func page() {
+        guard opened, active, let shown, let history = shown.history, !scroll.sliding else { return }
+        for side in [ChatHistorySide.older, ChatHistorySide.newer] {
+            guard let index = scroll.index(of: ChatRow.loadingId(side)) else { continue }
+            let away: Double = scroll.rowTop(index) - scroll.offset
+            guard away > -ChatListController.ahead * scroll.height, away < (1 + ChatListController.ahead) * scroll.height else { continue }
+            DispatchQueue.main.async { [weak self] in
+                self?.onPage?(side)
+            }
+        }
+        let rest: Rest? = scroll.following ? Rest(history: history, searching: shown.searching) : nil
+        guard rested != rest else { return }
+        rested = rest
+        guard rest != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.onSettled?()
+        }
+    }
+
     private var active: Bool { (coming ?? shown)?.active == true }
 
     private var fingerDown: Bool {
@@ -411,7 +566,12 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         let sight: [ChatScroll.Place] = scroll.sight
         let fresh: Bool = absorb(size: size, sight: sight)
         let changed: Bool = absorbHeights()
-        arrange(from: fresh || resized || !opened ? [] : sight, margin: fresh ? ChatScroll.near : ChatListController.margin)
+        var from: [ChatScroll.Place] = fresh || resized || !opened ? [] : steady ?? sight
+        steady = nil
+        if let focus = shown?.focus, focus.serial != sought {
+            from = seek(focus, from: from)
+        }
+        arrange(from: from, margin: fresh ? ChatScroll.near : ChatListController.margin)
         if fresh {
             opened = true
             widen()
@@ -443,6 +603,9 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             #endif
         }
         bars(input)
+        if old?.searching == true, !input.searching {
+            scroll.release()
+        }
         let arrival: ChatArrival? = replace(input.rows, old: old, sight: sight)
         let inset: Bool = Double(input.top) != scroll.top || Double(input.bottom) != scroll.bottom
         let jumped: Bool = abs(Double(input.bottom) - scroll.bottom) > 120
@@ -453,6 +616,10 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             openedAt = now
             untouched = true
             followed = nil
+            rested = nil
+        }
+        if let focus = input.focus, focus.serial != sought {
+            untouched = false
         }
         let settling: Bool = untouched && arrival?.mine != true && (openedAt.map { now - $0 < ChatListController.opens } ?? false)
         if reopened || settling {
@@ -473,7 +640,8 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         } else if let arrival, arrival.theirs > 0, !scroll.following {
             let count: Int = arrival.theirs
             DispatchQueue.main.async { [weak self] in
-                self?.onUnseen?(count)
+                guard let self, !self.scroll.atBottom else { return }
+                self.onUnseen?(count)
             }
         }
         if inset, fingerDown {
@@ -489,9 +657,19 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             before[row.id] = row
         }
         let width: Double = surroundings.textWidth
+        if let old, old.history != shown?.history {
+            var after: [String: ChatRow] = [:]
+            for row in rows where row.message != nil {
+                after[row.id] = row
+            }
+            steady = sight.filter { (place: ChatScroll.Place) -> Bool in
+                guard case .row(let id, _) = place, let row = after[id] else { return false }
+                return before[id] == row
+            }
+        }
         scroll.replace(rows.map { (row: ChatRow) -> ChatScroll.Row in
             ChatScroll.Row(id: row.id, estimate: before[row.id] == nil ? row.guess(width: width) : 0)
-        }, holding: sight)
+        }, holding: steady ?? sight, anchored: steady?.isEmpty == false)
         for row in rows {
             if let last = before.removeValue(forKey: row.id), last != row {
                 scroll.forget(row.id)
@@ -549,7 +727,8 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             mount(range)
             commit()
         }
-        let following: Bool = scroll.following
+        page()
+        let following: Bool = scroll.atBottom
         guard followed != following else { return }
         followed = following
         DispatchQueue.main.async { [weak self] in
@@ -586,7 +765,8 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         guard let shown, shown.rows.indices.contains(index) else { return nil }
         let row: ChatRow = shown.rows[index]
         let flashed: Bool = shown.flashId.map { ChatDay.messageId($0) == row.id } ?? false
-        return ChatRowLook(row: row, flashed: flashed, actions: shown.actions, surroundings: surroundings)
+        let find: ChatFind? = row.message.flatMap { shown.find?.mark($0.id) }
+        return ChatRowLook(row: row, flashed: flashed, find: find, actions: shown.actions, surroundings: surroundings)
     }
 
     private func root(_ look: ChatRowLook, hold: ChatRowHold) -> ChatRowRoot {
@@ -629,7 +809,7 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         host.mounted = true
         addChild(host.controller)
         guard let view = host.controller.view else { return }
-        view.frame = CGRect(x: 0, y: CGFloat(scroll.rowTop(index)), width: surroundings.width, height: CGFloat(scroll.rowHeight(index)))
+        view.frame = frame(index)
         var place: Int = 0
         for other in hosts.values where other !== host && other.mounted {
             if let at = scroll.index(of: other.look.row.id), at < index {
@@ -638,6 +818,10 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
         }
         content.insertSubview(view, at: min(place, content.subviews.count))
         host.controller.didMove(toParent: self)
+    }
+
+    private func frame(_ index: Int) -> CGRect {
+        CGRect(x: 0, y: CGFloat(scroll.rowTop(index)), width: surroundings.width, height: CGFloat(scroll.rowHeight(index)))
     }
 
     private func detach(_ host: Host) {
@@ -683,7 +867,7 @@ final class ChatListController: UIViewController, UIScrollViewDelegate {
             if !range.contains(index) {
                 _ = self.host(index)
             }
-            let frame: CGRect = CGRect(x: 0, y: CGFloat(scroll.rowTop(index)), width: surroundings.width, height: CGFloat(scroll.rowHeight(index)))
+            let frame: CGRect = self.frame(index)
             if view.frame == frame { continue }
             if still, view.frame.size == frame.size {
                 moves.append((view, frame))

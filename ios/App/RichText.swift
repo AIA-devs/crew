@@ -42,6 +42,26 @@ enum RichText {
         return result
     }
 
+    static func piece(_ text: String, font: Font? = nil, color: Color? = nil) -> AttributedString {
+        var piece: AttributedString = AttributedString(text)
+        if let font { piece.font = font }
+        if let color { piece.foregroundColor = color }
+        return piece
+    }
+
+    static func painted(_ text: AttributedString, _ marks: [NSRange], current: Bool) -> AttributedString {
+        guard !marks.isEmpty else { return text }
+        var out: AttributedString = text
+        for mark in marks {
+            guard let range = Range<AttributedString.Index>(mark, in: out) else { continue }
+            out[range].backgroundColor = current ? Palette.foundNow : Palette.found
+            if current {
+                out[range].foregroundColor = Palette.onFound
+            }
+        }
+        return out
+    }
+
     static func inline(_ text: String, base: String? = nil) -> AttributedString {
         TextCache.shared.inline(text, base: base, linkify: false) {
             attributed(MarkdownParser.inline(text, base: base))
