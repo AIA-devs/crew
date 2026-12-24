@@ -935,11 +935,12 @@ case "film":
     print(String(format: "%d frames, tallest empty band %.2f at %.2f s, over a third for %.2f s", frames, worst, worstAt, blank))
 
 case "rows":
-    guard arguments.count >= 2 else { fail("usage: rows <pid> [whole]: the rows of the shown chat in view, or only those whole in view, from the top: top, bottom, label") }
+    guard arguments.count >= 2 else { fail("usage: rows <pid> [whole|long]: the rows of the shown chat in view, or only those whole in view, from the top: top, bottom, label (long: up to 600 characters of it instead of 70)") }
     guard let scene = chatScene(pid(arguments[1])) else { fail("no chat") }
-    let whole = arguments.count > 2
+    let whole = arguments.count > 2 && arguments[2] != "long"
+    let long = arguments.count > 2 && arguments[2] == "long"
     for row in scene.shown where !row.label.isEmpty && (!whole || (row.rect.minY >= scene.view.minY - 1 && row.rect.maxY <= scene.view.maxY + 1)) {
-        print("\(Int(row.rect.minY)) \(Int(row.rect.maxY)) \(row.label.prefix(70))")
+        print("\(Int(row.rect.minY)) \(Int(row.rect.maxY)) \(long ? row.label.replacingOccurrences(of: "\n", with: " ").prefix(600) : row.label.prefix(70))")
     }
 
 case "diff":

@@ -3387,6 +3387,29 @@ search_texts() {
   [ -z "$missing" ] && echo pass || echo "FAIL (not in Edit:$missing)"
 }
 
+search_right_click() {
+  local way="$1" what="$2" x y w h name offered="" missing=""
+  read -r x y w h _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
+  if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
+    note "right click $way, $what: not checkable, no message field"
+    return 0
+  fi
+  run_tool pointer move "$((x + 50))" "$((y + h / 2))" > /dev/null
+  sleep 0.3
+  run_tool pointer rightdown "$((x + 50))" "$((y + h / 2))" > /dev/null
+  sleep 0.1
+  run_tool pointer rightup "$((x + 50))" "$((y + h / 2))" > /dev/null
+  sleep 1.5
+  shot "right-click-$way-$what"
+  run_tool tree "$(app_pid)" | grep AXMenu > "$out/right-click-$way-$what.txt"
+  for name in "Spelling and Grammar" Substitutions Transformations Speech; do
+    if grep -q "$name" "$out/right-click-$way-$what.txt"; then offered+=" $name;"; else missing+=" $name;"; fi
+  done
+  note "right click $way, $what: $(grep -c AXMenuItem "$out/right-click-$way-$what.txt") items, offers:${offered:- none of the four}, not there:${missing:- none}"
+  run_tool key escape > /dev/null
+  sleep 0.8
+}
+
 search_menu() {
   local way="$1" agent query found name menu label line
   agent="$(jq -r '.search.agentId // empty' "$seed")"
@@ -3425,6 +3448,19 @@ search_menu() {
   run_tool key f command > /dev/null
   sleep 1
   if seen "=Search this chat"; then verdict "search-menu-keys-without-a-cursor-$way" "pass (from $line)"; else verdict "search-menu-keys-without-a-cursor-$way" "FAIL (from $line)"; fi
+  run_tool key f command+shift > /dev/null
+  sleep 0.8
+  line="$(run_tool focused "$(app_pid)")"
+  if [[ "$line" == AXTextField* && "$line" != *"this chat"* ]]; then verdict "search-menu-sidebar-$way" "pass ($line)"; else verdict "search-menu-sidebar-$way" "FAIL (the cursor is in $line)"; fi
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 0.5
+  run_tool type "Draft befor the search" > /dev/null
+  sleep 0.8
+  search_right_click "$way" word
+  run_tool key a command > /dev/null
+  sleep 0.5
+  search_right_click "$way" selection
+  composer_clear
   quit_app
 }
 
@@ -3457,10 +3493,10 @@ search() {
   else
     verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== Format/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
   fi
-  before="$(run_tool rows "$(app_pid)")"
+  before="$(run_tool rows "$(app_pid)" long)"
   run_tool key f command > /dev/null
   sleep 1.2
-  after="$(run_tool rows "$(app_pid)")"
+  after="$(run_tool rows "$(app_pid)" long)"
   shot "$tag-search-open-$mode"
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-search-$mode.txt"
   line="$(run_tool focused "$(app_pid)")"
@@ -3484,10 +3520,10 @@ search() {
   run_tool key return > /dev/null
   search_at "$tag-5-voice-$mode" "5 of $found" ""
 
-  before="$(run_tool rows "$(app_pid)")"
+  before="$(run_tool rows "$(app_pid)" long)"
   for n in 1 2 3; do agent_says "$agent" "$(long_text "пришло во время поиска, $news $n" 3)"; done
   sleep 2
-  after="$(run_tool rows "$(app_pid)")"
+  after="$(run_tool rows "$(app_pid)" long)"
   label="$(search_label)"
   search_same "search-arrivals-move-nothing-$mode" "$before" "$after"
   if [ "$label" = "5 of $found" ]; then verdict "search-arrivals-keep-the-count-$mode" pass; else verdict "search-arrivals-keep-the-count-$mode" "FAIL (the bar says $label)"; fi
@@ -3533,10 +3569,10 @@ search() {
     verdict "search-pages-load-in-place-$mode" "FAIL (not checkable: $line)"
   fi
 
-  before="$(run_tool rows "$(app_pid)")"
+  before="$(run_tool rows "$(app_pid)" long)"
   run_tool key escape > /dev/null
   sleep 1.2
-  after="$(run_tool rows "$(app_pid)")"
+  after="$(run_tool rows "$(app_pid)" long)"
   shot "$tag-closed-$mode"
   search_same "search-closes-in-place-$mode" "$before" "$after"
   line="$(run_tool focused "$(app_pid)")"
@@ -4610,9 +4646,10 @@ if want flock; then
   flock_view light 49-narrow 900 600
 fi
 if [[ ",$steps," == *",search,"* ]]; then
-  search_menu included
-  search_menu answered
+  search_menu together
+  search_menu alone
   search_menu removed
+  search_menu untouched
   search dark 67-wide 1470 920
   search light 68-default "$width" "$height"
 fi

@@ -17,9 +17,6 @@ struct CrewApp: App {
                 .environment(router)
                 .modifier(MacZoomed())
                 .modifier(MacWindow())
-                .onAppear {
-                    MacSystemMenus.router = router
-                }
                 #endif
         }
         #if targetEnvironment(macCatalyst)
