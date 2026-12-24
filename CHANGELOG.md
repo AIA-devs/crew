@@ -18,6 +18,7 @@ How to keep it:
 
 - Fixed: `crew sub done` and `crew sub stop` also remove a sub-agent's clean worktree when its commits reached the base branch by rebase or cherry-pick, under other hashes; the branch stays.
 - Agents think harder in the text chat: at effort xhigh instead of high. Calls stay at medium.
+- Fixed: what a sub-agent sent with T3's `send_to_user` while it worked was lost; its super agent now gets it with the end of that turn.
 
 ## 0.1.0 (67) - 2026-12-23
 

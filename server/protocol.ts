@@ -184,6 +184,23 @@ export function quoteReserved(text: string): string {
     .join("\n");
 }
 
+function flatLines(text: string): string {
+  return `\n${text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n")}\n`;
+}
+
+export function sentParts(sent: { text: string; at: string }[], final: string, stamp: (date: Date) => string): string[] {
+  const said = flatLines(final);
+  return sent.filter((item) => item.text.trim() && !said.includes(flatLines(item.text))).map((item) => `(sent ${stamp(new Date(item.at))}, while it worked, with send_to_user)\n${quoteReserved(item.text.trim())}`);
+}
+
+export function withFinal(parts: string[], final: string): string {
+  return parts.length > 0 ? [...parts, `(final text)\n${final}`].join("\n\n") : final;
+}
+
+export function sentKey(itemId: string): string {
+  return `sent:${itemId}`;
+}
+
 export function stampHeader(text: string, stamp: string): string {
   const newline = text.indexOf("\n");
   const first = newline >= 0 ? text.slice(0, newline) : text;

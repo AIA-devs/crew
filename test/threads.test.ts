@@ -78,6 +78,7 @@ describe("archived, deleted and missing threads", () => {
     const { alpha } = await boot(app);
     const a = await startSub(app, "alpha", { title: "Архивная", brief: "b" });
     const b = await startSub(app, "alpha", { title: "Удалённая", brief: "b" });
+    app.fake.sendToUser(a, "Находка.");
     app.fake.archive(a);
     app.fake.remove(b);
     await app.supervisor.poll();
@@ -92,7 +93,7 @@ describe("archived, deleted and missing threads", () => {
     assert.equal(told.length, 2);
     const archived = told.find((m) => m.includes(a))!;
     const deleted = told.find((m) => m.includes(b))!;
-    assert.match(archived, new RegExp(`^\\[Sub-agent ${a} «Архивная» · thread archived\\]\\nIts T3 thread is archived, so Crew marked this sub-agent stopped`));
+    assert.match(archived, new RegExp(`^\\[Sub-agent ${a} «Архивная» · thread archived\\]\\n\\(sent [^\\n]*, while it worked, with send_to_user\\)\\nНаходка\\.\\n\\nIts T3 thread is archived, so Crew marked this sub-agent stopped`));
     assert.match(deleted, new RegExp(`^\\[Sub-agent ${b} «Удалённая» · thread deleted\\]`));
   });
 });

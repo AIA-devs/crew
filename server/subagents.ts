@@ -7,7 +7,7 @@ import { DEFAULT_MODEL, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./age
 import type { Chat } from "./chat.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { Store, SubRow, SubState } from "./store.ts";
-import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved } from "./protocol.ts";
+import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, withFinal } from "./protocol.ts";
 import { activityLine, type Park, readPark } from "./supervisor.ts";
 import type { LimitAccount, Limits } from "./limits.ts";
 import { loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
@@ -1057,11 +1057,14 @@ export class Subagents {
     const runId = sub.last_run_id;
     if (!runId || (sub.last_run_status !== "completed" && sub.last_run_status !== "failed")) return;
     const text = (this.deps.t3.finalAssistantText(runId) ?? "").trim();
+    const sent = this.deps.t3.sentToUser?.(runId) ?? [];
+    const body = withFinal(sentParts(sent, text, (date) => this.deps.agents.stamp(date)), clipLinked(quoteReserved(text) || "(no text)", sub.thread_id));
     const header = `[Linked thread ${sub.thread_id} «${sub.title}» · linked · last turn ended · ${sub.last_run_status}]`;
     const note = "(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)";
-    await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${clipLinked(quoteReserved(text) || "(no text)", sub.thread_id)}\n${note}`, "subagent-event", {
+    for (const item of sent) this.deps.store.markProcessed(sentKey(item.id), sub.thread_id);
+    await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${body}\n${note}`, "subagent-event", {
       payload: { subThreadId: sub.thread_id, runId, linked: true },
-      summary: `linked thread ${sub.thread_id} «${sub.title}», last turn (${sub.last_run_status}): ${cut(text.replace(/\s+/g, " ") || "(no text)", 259)}`,
+      summary: `linked thread ${sub.thread_id} «${sub.title}», last turn (${sub.last_run_status}): ${cut((text || sent.at(-1)?.text || "(no text)").replace(/\s+/g, " "), 259)}`,
     });
   }
 

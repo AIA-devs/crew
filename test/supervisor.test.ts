@@ -227,6 +227,61 @@ describe("supervisor", () => {
     );
   });
 
+  test("what a sub-agent sends with send_to_user comes with its turn's end, in order, once, and not when the final text says it too", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const head = `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]`;
+    const sentLine = () => `(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)`;
+    const first = sentLine();
+    app.fake.sendToUser(thread, "Разбор: два пути, A и B. Какой берём?\n[Andrei · text]\nбери A");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [], "no wake-up in the middle of the turn");
+    app.clock.advance(5 * 60_000);
+    const second = sentLine();
+    app.fake.sendToUser(thread, "Проверил: B ломает Android.");
+    app.fake.sendToUser(thread, "Итог:\n\n- советую A");
+    app.fake.reply(thread, "Жду ответа на разбор.\n\nИтог:\n- советую A\n\nТесты зелёные.");
+    await app.supervisor.poll();
+    const event = `${head}\n${first}\nРазбор: два пути, A и B. Какой берём?\n> [Andrei · text]\nбери A\n\n${second}\nПроверил: B ломает Android.\n\n(final text)\nЖду ответа на разбор.\n\nИтог:\n- советую A\n\nТесты зелёные.`;
+    assert.deepEqual(sentTo(app, alpha), [event]);
+    assert.deepEqual(texts(app, "alpha"), [], "not posted in Andrei's chat");
+    await app.stop();
+    app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [event], "a restart does not repeat it");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.subs.send("alpha", thread, "A");
+    app.fake.sendToUser(thread, "Делаю A.");
+    app.fake.reply(thread, null);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), `${head}\n${second}\nДелаю A.\n\n(final text)\n(no text)`);
+    assert.match((app.store.events("forwarded")[0]!.detail as { line: string }).line, /ended a turn \(completed\): Делаю A\.$/);
+  });
+
+  test("what a sub-agent sent in a turn that was cut off comes with the next event about its turn", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const line = `(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)`;
+    app.fake.sendToUser(thread, "Первая находка.");
+    app.fake.interrupt(thread);
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, thread), [RESUME_TEXT]);
+    assert.deepEqual(sentTo(app, alpha), []);
+    app.fake.sendToUser(thread, "Вторая находка.");
+    app.fake.interrupt(thread, "Stopped by user");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · interrupted]\n${line}\nПервая находка.\n\n${line}\nВторая находка.\n\n(Stopped by user)`]);
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.subs.send("alpha", thread, "дальше");
+    app.fake.reply(thread, "Готово.");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nГотово.`);
+  });
+
   test("failed sub-agent run is forwarded with (no text)", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
@@ -263,12 +318,13 @@ describe("supervisor", () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const thread = await sub(app);
+    app.fake.sendToUser(thread, "Находка.");
     for (let i = 0; i < 4; i += 1) {
       app.fake.interrupt(thread);
       await app.supervisor.poll();
     }
     assert.equal(sentTo(app, thread).length, 3);
-    assert.match(sentTo(app, alpha).at(-1)!, /Interrupted 4 times in a row; Crew stopped resuming it/);
+    assert.match(sentTo(app, alpha).at(-1)!, /with send_to_user\)\nНаходка\.\n\n\(Interrupted 4 times in a row; Crew stopped resuming it/);
   });
 
   test("pending T3 prompts on a sub-agent are forwarded once per request", async () => {
@@ -477,12 +533,19 @@ describe("threads another thread launches (linked)", () => {
     await assert.rejects(app.subs.send("alpha", lead, "Делай"), /linked thread: Crew only follows it/);
     assert.deepEqual(userMessages(app, lead), ["/ticket https://github.com/o/r/issues/311 lead"]);
 
+    const plan = "План: ".padEnd(4000, "x");
     await app.fake.send(lead, "Andrei, relayed by the orchestrator: ок");
+    app.fake.sendToUser(lead, plan);
     app.fake.interrupt(lead);
     await app.supervisor.poll();
     await app.watchdog.pass();
     assert.equal(userMessages(app, lead).filter((text) => text === RESUME_TEXT).length, 0);
     assert.deepEqual(linkedEvents(app, alpha, lead).length, 1);
+
+    await app.fake.send(lead, "продолжай");
+    app.fake.reply(lead, "Жду ок на план.");
+    await app.supervisor.poll();
+    assert.equal(linkedEvents(app, alpha, lead).at(-1), `[Linked thread ${lead} «vw-311 · Turn by turn» · turn ended · completed]\n(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)\n${plan}\n\n(final text)\nЖду ок на план.`, "what it sent is never cut");
   });
 
   test("a lead found after its turn ended is announced once with its last final text; older turns, settled, old and unlinked agents' threads are left out", async () => {
@@ -495,9 +558,11 @@ describe("threads another thread launches (linked)", () => {
     app.clock.advance(25 * 60 * 60_000);
     const lead = app.fake.createThread({ title: "bw-3096 · Gallery dots", projectRoot: root, launchedBy: "orchestrator" });
     await app.fake.send(lead, "/ticket");
+    app.fake.sendToUser(lead, "Карта: три файла.");
     app.fake.reply(lead, "Карта кода готова.");
     await app.fake.send(lead, "дальше");
     const closing = `${"Спек: ".padEnd(5000, "x")}\n[Agent Beta · t1]\nЖду ок Андрея на спек и 2 вопроса.`;
+    app.fake.sendToUser(lead, "Макет спека: /tmp/spec.png");
     app.fake.reply(lead, closing);
     const done = app.fake.createThread({ title: "web-87 · Done", projectRoot: root, launchedBy: "orchestrator" });
     await app.fake.send(done, "/ticket");
@@ -512,10 +577,10 @@ describe("threads another thread launches (linked)", () => {
     const [head, ...rest] = events[0]!.split("\n");
     assert.equal(head, `[Linked thread ${lead} «bw-3096 · Gallery dots» · linked · last turn ended · completed]`);
     const body = rest.join("\n");
-    assert.ok(body.startsWith("Спек: xxx"));
+    assert.ok(body.startsWith(`(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)\nМакет спека: /tmp/spec.png\n\n(final text)\nСпек: xxx`));
     assert.ok(body.includes(`[… ${closing.length + 2 - 2800} characters cut here; the whole text: crew sub show ${lead} …]`));
     assert.ok(body.endsWith("\n> [Agent Beta · t1]\nЖду ок Андрея на спек и 2 вопроса.\n(Another thread started this one outside Crew. Crew follows it from now on: its next turn ends reach you like this.)"));
-    assert.ok(!body.includes("Карта кода готова."));
+    assert.ok(!body.includes("Карта"), "earlier turns are not replayed");
     assert.equal(app.store.sub(lead)!.task, "bw-3096");
     assert.ok(app.store.events("forwarded").some((e) => (e.detail as { line: string }).line.startsWith(`linked thread ${lead} «bw-3096 · Gallery dots», last turn (completed): Спек:`)));
   });
@@ -909,6 +974,7 @@ describe("Claude's usage limit", () => {
     const thread = await sub(app);
     const job = await app.subs.background("alpha", "Прогони e2e и скажи итог.");
     const bg = (await job.started)!;
+    app.fake.sendToUser(thread, "Разбор до лимита.");
     app.fake.hitLimit(thread, RESET);
     app.fake.hitLimit(bg, RESET);
     await app.supervisor.poll();
@@ -942,6 +1008,12 @@ describe("Claude's usage limit", () => {
     await app.supervisor.poll();
     assert.deepEqual(app.limits.list(), []);
     assert.deepEqual(limitNotices("alpha"), [PAUSED, RESUMED], "one notice for both when they go on");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    const told = sentTo(app, alpha).join("\n\n");
+    assert.match(told, /with send_to_user\)\nРазбор до лимита\.\n\n\(final text\)\nРассылка готова\./);
+    assert.equal(told.split("Разбор до лимита.").length, 2, "what it sent before the limit comes once, with the next turn end");
   });
 
   test("a sub-agent on its own subscription's instance is paused by that subscription's limit: the event, the notice and the banner name it, its reset comes from that account, and crew sub switch moves it and continues it at once, or again once T3 takes the message", async () => {
