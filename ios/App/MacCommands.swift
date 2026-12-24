@@ -1,5 +1,6 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
+import UIKit
 import CrewKit
 
 struct CrewCommands: Commands {
@@ -26,7 +27,7 @@ struct CrewCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: .command)
         }
-        CommandGroup(replacing: .textEditing) {
+        CommandGroup(after: .pasteboard) {
             MacFindItems(router: router)
         }
         CommandGroup(replacing: .textFormatting) {}
@@ -44,6 +45,16 @@ struct CrewCommands: Commands {
         CommandMenu("Call") {
             MacCallItems(model: model, router: router)
         }
+    }
+}
+
+@MainActor
+enum MacSystemMenus {
+    static func install() {
+        guard #available(iOS 26, *) else { return }
+        let configuration: UIMainMenuSystem.Configuration = UIMainMenuSystem.Configuration()
+        configuration.findingPreference = .removed
+        UIMainMenuSystem.shared.setBuildConfiguration(configuration)
     }
 }
 

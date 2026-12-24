@@ -16,7 +16,7 @@ How to keep it:
 
 ### Mac
 
-- ⌘F searches the open chat's whole history, also messages from weeks ago, voice messages and calls: Return goes to the older match, ⇧Return to the newer one, Esc closes. The search over the chat list moved to ⇧⌘F.
+- ⌘F searches the open chat's whole history, also messages from weeks ago, voice messages and calls: Return goes to the older match, ⇧Return to the newer one, Esc closes. ⇧⌘F searches the chat list.
 
 ### Server and agents
 

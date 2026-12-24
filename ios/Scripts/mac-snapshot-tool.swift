@@ -256,15 +256,19 @@ func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
     guard let bar = attribute(app, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return ["no menu bar"] }
     guard let item = children(bar).first(where: { text($0, kAXTitleAttribute) == title }) else { return ["no menu \(title)"] }
     var lines: [String] = []
-    for menu in children(item) {
+    func add(_ menu: AXUIElement, _ indent: String) {
         for entry in children(menu) {
             let name = text(entry, kAXTitleAttribute)
             let enabled = (attribute(entry, kAXEnabledAttribute) as? Bool) ?? false
             let key = text(entry, "AXMenuItemCmdChar")
             let modifiers = text(entry, "AXMenuItemCmdModifiers")
-            lines.append("\(name.isEmpty ? "-" : name) | \(enabled ? "enabled" : "disabled") | \(key) \(modifiers)")
+            lines.append("\(indent)\(name.isEmpty ? "-" : name) | \(enabled ? "enabled" : "disabled") | \(key) \(modifiers)")
+            if indent.count < 4 {
+                for deeper in children(entry) { add(deeper, indent + "  ") }
+            }
         }
     }
+    for menu in children(item) { add(menu, "") }
     return lines
 }
 

@@ -3384,6 +3384,15 @@ search() {
   sleep 0.5
   run_tool type "Draft before the search" > /dev/null
   sleep 1
+  for n in Edit File View; do
+    echo "== $n"
+    run_tool menu "$(app_pid)" "$n"
+  done > "$out/$tag-menus-$mode.txt"
+  if grep -qF "Find in Chat… | enabled | F 0" "$out/$tag-menus-$mode.txt" && grep -qF "Search Chats… | enabled | F 1" "$out/$tag-menus-$mode.txt" && ! grep -qF "Find… |" "$out/$tag-menus-$mode.txt"; then
+    verdict "search-in-the-menu-$mode" pass
+  else
+    verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== File/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
+  fi
   before="$(run_tool rows "$(app_pid)")"
   run_tool key f command > /dev/null
   sleep 1.2
@@ -3392,6 +3401,11 @@ search() {
   run_tool tree "$(app_pid)" > "$out/ui-tree-$tag-search-$mode.txt"
   line="$(run_tool focused "$(app_pid)")"
   if [[ "$line" == *"Search this chat"* ]]; then verdict "search-opens-$mode" "pass ($line)"; else verdict "search-opens-$mode" "FAIL (the cursor is in $line)"; fi
+  if ! seen "=Search this chat"; then
+    note "the search did not open, its other checks are left out"
+    quit_app
+    return 0
+  fi
   search_same "search-opens-in-place-$mode" "$before" "$after"
 
   run_tool type "$query" > /dev/null
@@ -3490,8 +3504,7 @@ search() {
   sleep 0.8
   line="$(run_tool focused "$(app_pid)")"
   shot "$tag-sidebar-$mode"
-  if [[ "$line" == *Search* && "$line" != *"this chat"* ]]; then verdict "search-sidebar-$mode" "pass ($line)"; else verdict "search-sidebar-$mode" "FAIL (the cursor is in $line)"; fi
-  run_tool menu "$(app_pid)" Edit > "$out/$tag-menu-edit-$mode.txt"
+  if [[ "$line" == AXTextField* && "$line" != *"this chat"* ]]; then verdict "search-sidebar-$mode" "pass ($line)"; else verdict "search-sidebar-$mode" "FAIL (the cursor is in $line)"; fi
   quit_app
 
   port="$(echo "$socket" | sed -E 's#^wss?://[^/:]+:([0-9]+).*#\1#')"
