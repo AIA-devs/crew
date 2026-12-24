@@ -434,7 +434,7 @@ describe("new contexts", () => {
     const thread = app.store.agent("alpha")!.current_thread_id!;
     const starts = app.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);
     assert.equal(starts[0]!.provider, "claudeCrew");
-    assert.equal((starts[0] as { effort?: string }).effort, "high", "a new context's first turn in the chat starts at the chat's effort");
+    assert.equal((starts[0] as { effort?: string }).effort, "xhigh", "a new context's first turn in the chat starts at the chat's effort");
     assert.ok(starts[0]!.message.includes("Switch with instanceId claudeCrew."));
     app.fake.reply(thread, "[[topic: general]]\nпривет");
     await app.supervisor.poll();

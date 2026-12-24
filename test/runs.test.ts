@@ -399,12 +399,12 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Пока, удачи!\n[[hangup]]" }]);
   });
 
-  test("every message sets the model and effort: the chat at high (Fable at xhigh), a call at medium for both, and the turn after the call at the chat's effort again", async () => {
+  test("every message sets the model and effort: the chat at xhigh, a call at medium, Fable the same, and the turn after the call at the chat's effort again", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const selection = (words: string) => app.fake.selections.find((entry) => entry.threadId === alpha && entry.message.includes(words))?.modelSelection;
     await app.actions.andreiText("alpha", "что нового?");
-    assert.deepEqual(selection("что нового?"), { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] });
+    assert.deepEqual(selection("что нового?"), { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "xhigh" }] });
     app.fake.reply(alpha, "ничего");
     await app.supervisor.poll();
     const call = app.stub.start("alpha");
@@ -413,7 +413,7 @@ describe("run handling", () => {
     app.fake.reply(alpha, "ок");
     app.stub.end(call.id);
     await app.agents.kick("alpha");
-    assert.equal(selection("[Andrei · call ended")?.options?.[0]?.value, "high", "the memory write after the call has nobody waiting on it");
+    assert.equal(selection("[Andrei · call ended")?.options?.[0]?.value, "xhigh", "the memory write after the call has nobody waiting on it");
     app.fake.reply(alpha, "(silent)");
     app.store.updateAgent("alpha", { model: "claude-fable-5-2" });
     await app.actions.andreiText("alpha", "на фейбле");
