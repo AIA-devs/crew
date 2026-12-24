@@ -87,7 +87,10 @@ struct MacFindBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 14)
         .frame(maxWidth: .infinity)
-        .background(Palette.canvas, ignoresSafeAreaEdges: [])
+        .background {
+            Palette.canvas
+                .padding(.top, -1)
+        }
         .hairline(.bottom)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.find")

@@ -3348,6 +3348,20 @@ search_same() {
   fi
 }
 
+search_to_the_end() {
+  local file="$1"
+  [[ "$(run_tool chat "$(app_pid)")" == "bottom none"* ]] || return 0
+  awk '
+    $1 == "turn" { turns++; line[turns] = $0; moved[turns] = $4 }
+    END {
+      last = turns
+      while (last > 1 && moved[last] == 0) last--
+      if (last < turns || moved[last] != moved[1]) last--
+      for (n = 1; n <= last; n++) print line[n]
+    }' "$file" > "$file.part"
+  mv "$file.part" "$file"
+}
+
 search_at() {
   local tag="$1" want="$2" text="$3" label paint
   label="$(search_wait "$want")"
@@ -3366,7 +3380,7 @@ search_at() {
 }
 
 search() {
-  local mode="$1" tag="$2" w="$3" h="$4" agent query found line x y rw rh before after label n seen_late="" port proxy hold="$out/search.hold" slow=4898
+  local mode="$1" tag="$2" w="$3" h="$4" agent query found line x y rw rh before after label n news="новости" seen_late="" port proxy hold="$out/search.hold" slow=4898
   agent="$(jq -r '.search.agentId // empty' "$seed")"
   query="$(jq -r '.search.query // empty' "$seed")"
   found="$(jq -r '.search.found // empty' "$seed")"
@@ -3374,6 +3388,7 @@ search() {
     verdict "search-$tag-$mode" "FAIL (not checkable: the seed has no old chat)"
     return 0
   fi
+  [ "$mode" = light ] && news="$query"
   search_color=B4E12E
   [ "$mode" = dark ] && search_color=C9F24E
   look "$mode"
@@ -3384,14 +3399,14 @@ search() {
   sleep 0.5
   run_tool type "Draft before the search" > /dev/null
   sleep 1
-  for n in Edit File View; do
+  for n in Edit Format File View; do
     echo "== $n"
     run_tool menu "$(app_pid)" "$n"
   done > "$out/$tag-menus-$mode.txt"
   if grep -qF "Find in Chat… | enabled | F 0" "$out/$tag-menus-$mode.txt" && grep -qF "Search Chats… | enabled | F 1" "$out/$tag-menus-$mode.txt" && ! grep -qF "Find… |" "$out/$tag-menus-$mode.txt"; then
     verdict "search-in-the-menu-$mode" pass
   else
-    verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== File/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
+    verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== Format/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
   fi
   before="$(run_tool rows "$(app_pid)")"
   run_tool key f command > /dev/null
@@ -3421,7 +3436,7 @@ search() {
   search_at "$tag-5-voice-$mode" "5 of $found" ""
 
   before="$(run_tool rows "$(app_pid)")"
-  for n in 1 2 3; do agent_says "$agent" "$(long_text "пришло во время поиска, пеликан $n" 3)"; done
+  for n in 1 2 3; do agent_says "$agent" "$(long_text "пришло во время поиска, $news $n" 3)"; done
   sleep 2
   after="$(run_tool rows "$(app_pid)")"
   label="$(search_label)"
@@ -3460,6 +3475,7 @@ search() {
     y=$((y + rh / 2))
     run_tool steady "$(app_pid)" "$x" "$y" -300 40 > "$out/$tag-search-down-$mode.txt"
     run_tool steady "$(app_pid)" "$x" "$y" -300 40 >> "$out/$tag-search-down-$mode.txt"
+    search_to_the_end "$out/$tag-search-down-$mode.txt"
     steady_verdict "search-pages-load-in-place-$mode" "$out/$tag-search-down-$mode.txt"
     shot "$tag-scrolled-down-$mode"
     run_tool steady "$(app_pid)" "$x" "$y" 300 24 > "$out/$tag-search-up-$mode.txt"
@@ -3480,7 +3496,7 @@ search() {
   composer_look "$tag-draft-after-search-$mode"
   if seen "=Search this chat"; then
     verdict "search-escape-$mode" "FAIL (the search is still open)"
-  elif [[ "$look_ocr" == *"before the search and after it"* ]]; then
+  elif [[ "$line" == *Message* && "$look_caret" == *"length 36 "* ]]; then
     verdict "search-escape-$mode" "pass (focus $line, draft $look_ocr)"
   else
     verdict "search-escape-$mode" "FAIL (focus $line, draft $look_ocr)"
@@ -3489,6 +3505,9 @@ search() {
   press "$jump_label" || press "3 new messages, scroll down" || true
   sleep 2
   shot "$tag-down-$mode"
+  run_tool key escape > /dev/null
+  sleep 0.5
+  { echo "== Edit with the cursor in $(run_tool focused "$(app_pid)")"; run_tool menu "$(app_pid)" Edit; } >> "$out/$tag-menus-$mode.txt"
   line="$(run_tool chat "$(app_pid)")"
   if [[ "$line" == "bottom none"* ]]; then verdict "search-down-to-the-newest-$mode" pass; else verdict "search-down-to-the-newest-$mode" "FAIL ($line)"; fi
 

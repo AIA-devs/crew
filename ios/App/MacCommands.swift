@@ -54,6 +54,7 @@ enum MacSystemMenus {
         guard #available(iOS 26, *) else { return }
         let configuration: UIMainMenuSystem.Configuration = UIMainMenuSystem.Configuration()
         configuration.findingPreference = .removed
+        configuration.textFormattingPreference = .included
         UIMainMenuSystem.shared.setBuildConfiguration(configuration)
     }
 }
