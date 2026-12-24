@@ -110,6 +110,89 @@ describe("closeWorktree", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("commits that reached a base by rebase or cherry-pick, under other hashes, count as merged; a missing one, a merge commit, a git error, an uncommitted change or commits on no branch keep the worktree", async () => {
+    const dir = tempDir();
+    const repo = join(dir, "repo");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const commit = (cwd: string, file: string, text: string) => {
+      writeFileSync(join(cwd, file), text);
+      git(cwd, "add", ".");
+      git(cwd, "commit", "-q", "-m", `${file}: ${text.trim()}`);
+      return git(cwd, "rev-parse", "HEAD").trim();
+    };
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      commit(repo, "shared.txt", "start\n");
+      const start = git(repo, "rev-parse", "HEAD").trim();
+      git(repo, "branch", "release");
+      const worktree = (name: string) => {
+        const path = join(dir, name);
+        git(repo, "worktree", "add", "-q", "-b", `crew/alpha/${name}`, path, start);
+        return path;
+      };
+      const close = (path: string, bases = ["main"]) => closeWorktree({ projectRoot: repo, path, bases });
+
+      const rebased = worktree("rebased");
+      commit(rebased, "r1.txt", "one\n");
+      const rebasedHead = commit(rebased, "r2.txt", "two\n");
+      const picked = worktree("picked");
+      const pickedHead = commit(picked, "p.txt", "picked\n");
+      const partly = worktree("partly");
+      const shipped = commit(partly, "a.txt", "shipped\n");
+      commit(partly, "b.txt", "not shipped\n");
+      const nothing = worktree("nothing");
+      commit(nothing, "n1.txt", "n1\n");
+      commit(nothing, "n2.txt", "n2\n");
+      const dirty = worktree("dirty");
+      const dirtyHead = commit(dirty, "d.txt", "d\n");
+      const loose = worktree("loose");
+      git(loose, "checkout", "-q", "--detach");
+      const looseHead = commit(loose, "l.txt", "l\n");
+      const split = worktree("split");
+      const splitMain = commit(split, "s1.txt", "s1\n");
+      const splitRelease = commit(split, "s2.txt", "s2\n");
+      const resolved = worktree("resolved");
+      const ours = commit(resolved, "ours.txt", "ours\n");
+      git(repo, "checkout", "-q", "-b", "side", start);
+      const theirs = commit(repo, "theirs.txt", "theirs\n");
+      git(resolved, "merge", "-q", "--no-commit", "side");
+      const resolvedHead = commit(resolved, "ours.txt", "ours, settled in the merge\n");
+      assert.equal(git(resolved, "rev-list", "--count", "--min-parents=2", "HEAD").trim(), "1");
+
+      git(repo, "checkout", "-q", "main");
+      commit(repo, "shared.txt", "main moved on\n");
+      git(repo, "checkout", "-q", "-b", "shipping", rebasedHead);
+      git(repo, "rebase", "-q", "main");
+      git(repo, "checkout", "-q", "main");
+      git(repo, "merge", "-q", "--ff-only", "shipping");
+      git(repo, "cherry-pick", pickedHead, shipped, dirtyHead, looseHead, splitMain, ours, theirs);
+      git(repo, "checkout", "-q", "release");
+      git(repo, "cherry-pick", splitRelease);
+      writeFileSync(join(dirty, "draft.txt"), "not committed\n");
+
+      assert.deepEqual(await close(rebased), { removed: true });
+      assert.deepEqual(await close(picked, ["gone", "main"]), { removed: true }, "a base that is gone does not hide the one that has them");
+      assert.deepEqual(await close(split, ["main", "release"]), { removed: true }, "each commit is in one of the bases");
+      assert.ok(!existsSync(rebased) && !existsSync(picked) && !existsSync(split));
+      for (const [name, head] of [["rebased", rebasedHead], ["picked", pickedHead], ["split", splitRelease]] as const) {
+        assert.equal(git(repo, "rev-parse", `crew/alpha/${name}`).trim(), head, `the branch of ${name} still holds its commits`);
+      }
+
+      assert.deepEqual(await close(partly, ["main", "release"]), { removed: false, reason: "1 commit not in main or release" });
+      assert.deepEqual(await close(nothing), { removed: false, reason: "2 commits not in main" });
+      assert.deepEqual(await close(nothing, ["gone", "main"]), { removed: false, reason: "2 commits not in main; git cherry gone failed: fatal: unknown commit gone" });
+      assert.deepEqual(await close(nothing, ["gone"]), { removed: false, reason: "git cherry gone failed: fatal: unknown commit gone" });
+      assert.deepEqual(await close(resolved), { removed: false, reason: "1 merge commit not in main, which may hold changes of its own (a resolved conflict); the other commits are there" });
+      assert.deepEqual(await close(dirty), { removed: false, reason: "1 uncommitted change (git status in the worktree)" });
+      assert.deepEqual(await close(loose), { removed: false, reason: "its commits are in main only under other hashes, and no branch holds the originals" });
+      assert.equal(git(resolved, "rev-parse", "HEAD").trim(), resolvedHead);
+      assert.ok([partly, nothing, resolved, dirty, loose].every((path) => existsSync(path)), "the kept worktrees are still there");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Subagents", () => {

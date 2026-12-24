@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Fixed: `crew sub done` and `crew sub stop` also remove a sub-agent's clean worktree when its commits reached the base branch by rebase or cherry-pick, under other hashes; the branch stays.
+
 ## 0.1.0 (67) - 2026-12-23
 
 ### Web and iPhone

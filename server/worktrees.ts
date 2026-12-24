@@ -2,13 +2,15 @@ import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
+const CHERRY_TIMEOUT_MS = 20_000;
+
 export type WorktreeOutcome = { removed: true } | { removed: false; reason: string };
 
 export type CloseWorktree = (input: { projectRoot: string; path: string; bases: string[] }) => Promise<WorktreeOutcome>;
 
-function git(cwd: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
+function git(cwd: string, args: string[], timeout = 60_000): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
-    execFile("git", ["-C", cwd, ...args], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", ["-C", cwd, ...args], { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       const code = error ? (typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : 1) : 0;
       done({ code, out: String(stdout), err: String(stderr || (error ? error.message : "")).trim() });
     });
@@ -25,6 +27,33 @@ function real(path: string): string {
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+async function unmerged(projectRoot: string, commit: string, refs: string[]): Promise<string | null> {
+  const checked: string[] = [];
+  const failures: string[] = [];
+  let missing: string[] = [];
+  for (const ref of refs) {
+    const cherry = await git(projectRoot, ["cherry", ref, commit], CHERRY_TIMEOUT_MS);
+    if (cherry.code !== 0) {
+      failures.push(`git cherry ${ref} failed: ${cherry.err.split("\n")[0]}`);
+      continue;
+    }
+    const absent = cherry.out.split("\n").filter((line) => line !== "" && !line.startsWith("- "));
+    missing = checked.length === 0 ? absent : missing.filter((line) => absent.includes(line));
+    checked.push(ref);
+  }
+  if (checked.length === 0) return failures.join("; ");
+  const where = checked.join(" or ");
+  if (missing.length > 0) return [`${plural(missing.length, "commit")} not in ${where}`, ...failures].join("; ");
+  const merges = await git(projectRoot, ["rev-list", "--count", "--min-parents=2", commit, "--not", ...checked]);
+  if (merges.code !== 0) return `git rev-list failed: ${merges.err.split("\n")[0]}`;
+  const count = merges.out.trim();
+  if (count !== "0") return `${plural(Number(count), "merge commit")} not in ${where}, which may hold changes of ${count === "1" ? "its" : "their"} own (a resolved conflict); the other commits are there`;
+  const branches = await git(projectRoot, ["for-each-ref", "--count=1", "--contains", commit, "refs/heads"]);
+  if (branches.code !== 0) return `git for-each-ref failed: ${branches.err.split("\n")[0]}`;
+  if (branches.out.trim() === "") return `its commits are in ${where} only under other hashes, and no branch holds the originals`;
+  return null;
 }
 
 export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases }) => {
@@ -53,9 +82,8 @@ export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases })
     }
   }
   if (!merged) {
-    const ahead = await git(projectRoot, ["rev-list", "--count", `${refs[0]}..${commit}`]);
-    const count = ahead.code === 0 ? Number(ahead.out.trim()) : NaN;
-    return { removed: false, reason: `${Number.isFinite(count) ? plural(count, "commit") : "commits"} not in ${refs.join(" or ")}` };
+    const reason = await unmerged(projectRoot, commit, refs);
+    if (reason) return { removed: false, reason };
   }
   const removed = await git(projectRoot, ["worktree", "remove", "--", target]);
   if (removed.code !== 0) return { removed: false, reason: `git worktree remove failed: ${removed.err.split("\n")[0]}` };
