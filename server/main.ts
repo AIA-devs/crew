@@ -501,7 +501,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     clock,
     log,
   });
-  const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), changed: (agentId) => ws?.memoryChanged(agentId) });
+  const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), stamp: (at) => formatStamp(new Date(at), cfg.timezone), name: (agentId) => agents.displayName(agentId), changed: (agentId) => ws?.memoryChanged(agentId) });
   const api = new Api({ memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
   const wsServer = new WsServer({
     hub,

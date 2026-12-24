@@ -113,6 +113,30 @@ describe("the memory pass: what it may write", () => {
     assert.match(good.files.memory, /- Answer at length\. \(«Да», 2026-12-01\)/);
   });
 
+  test("a question taken for a rule or a decision, and words cut off from his doubt, go back to the reader with his sentence; the change stands", () => {
+    const talk = [
+      said("#1", "owner", "Слушай, почему склад закрыт? Он нам вообще нужен?", 0),
+      said("#2.0", "owner", "(in a call) По-моему, витрину лучше делать светлой. А печать чеков отключи.", 1),
+    ];
+    const out = run(input({ said: talk }), {
+      ...KEEP,
+      changes: [
+        { do: "add", file: "memory.md", section: "Standing rules", text: "The warehouse stays open.", from: ["#1"], words: "почему склад закрыт?" },
+        { do: "add", file: "memory.md", section: "Facts", text: "He asked about the warehouse.", from: ["#1"], words: "почему склад закрыт?" },
+        { do: "replace", line: "t1.2", text: "A light shop window.", from: ["#2.0"], words: "витрину лучше делать светлой" },
+        { do: "add", file: "tasks/shop.md", section: "Decisions", text: "No printed receipts.", from: ["#2.0"], words: "печать чеков отключи" },
+      ],
+    });
+    assert.deepEqual(out.refused, []);
+    assert.match(out.files.memory, /The warehouse stays open/);
+    assert.deepEqual(out.doubts.map((item) => item.why.split("\n  ")), [
+      ["it is a question in his words: did he decide it?", "he said: «Слушай, почему склад закрыт?»"],
+      ['left out without "…": «По-моему»', "he said: «По-моему, витрину лучше делать светлой.»"],
+    ]);
+    assert.match(correctionPrompt(out)!, /Crew took these, but his words may not carry them:\n- add memory\.md «Standing rules»: The warehouse stays open\.\n {2}it is a question/);
+    assert.equal(correctionPrompt(run(input(), KEEP)), null);
+  });
+
   test("on the first pass the old decisions.md may add a rule, but never changes or removes one", () => {
     const first = input({ decisions: true });
     const add = run(first, { ...KEEP, changes: [{ do: "add", file: "memory.md", section: "Standing rules", text: "No calls at night (2026-11-01).", from: ["decisions.md"] }] });
@@ -764,6 +788,52 @@ describe("crew remember, note, forget and task", () => {
     assert.match(read("decisions.md"), /from the lawyer, five testers/, "forgetting something else later leaves it alone");
   });
 
+  test("a quote that is not what he said is named with his real sentence, in the answer only; a cleaned-up or shortened one is not", () => {
+    app = makeApp();
+    const { commands, store } = app;
+    const say = (text: string, agent = "alpha") => store.addMessage(agent, "andrei", "text", { text, via: "voice" });
+    say("Вопрос, во-первых, почему старый прайс до сих пор в-висит на витрине, если, насколько я понимаю, мы его сразу убираем? Во-вторых, кто его печатал?");
+    say("Слушай, э-э-э, поставь на витринууу лампу, ну, типа тёплую, и-- и вывеску перекрась в синий. Можешь ещё, блядь, починить замок на складе?");
+    say("Не выбрасывай коробки. По-моему, кассу надо поставить у входа. Ставь туда же весы, только если влезут.");
+    say(`${"Строка чужого журнала без всякого смысла. ".repeat(400)}\nЗакажи двадцать пакетов муки к пятнице. ${"Ещё одна строка журнала. ".repeat(200)}`);
+    say("Скидку пенсионерам оставь десять процентов. А про доставку поговорим в среду.", "beta");
+    store.addMessage("alpha", "andrei", "call", { callId: "c1", transcript: [{ who: "agent", text: "Красить забор в зелёный цвет до конца недели?" }, { who: "andrei", text: "Забор крась в серый, а калитку не трогай" }] });
+    const note = (words: string, kind: "decision" | "fact" = "decision") => commands.note("alpha", { slug: "shop", kind, text: `Line ${words.length} ${kind}.`, words, replace: null }).split("\n");
+    const doubts = (words: string, kind: "decision" | "fact" = "decision") => note(words, kind).filter((line) => /^- (?:left out|not in|Crew has|it is)|^He said/.test(line));
+
+    const bent = note("почему старый прайс до сих пор висит на витрине, если мы его сразу убираем?");
+    assert.deepEqual(bent.slice(1, 5), [
+      "Check his words:",
+      '- left out without "…": «насколько я понимаю»',
+      "- it is a question in his words: did he decide it?",
+      "He said (Tue 2026-12-01 10:00): «Вопрос, во-первых, почему старый прайс до сих пор в-висит на витрине, если, насколько я понимаю, мы его сразу убираем?»",
+    ]);
+    assert.match(bent[5]!, /The line is written as you gave it\..*--replace/);
+    assert.doesNotMatch(read("tasks/shop.md"), /Check|He said|left out/);
+
+    for (const good of [
+      "поставь на витрину лампу, тёплую, и вывеску перекрась в синий",
+      "Поставь на витрину теплую лампу",
+      "поставь на витрину лампу… вывеску перекрась в синий",
+      "Можешь починить замок на складе?",
+      "Не выбрасывай коробки",
+      "Закажи двадцать пакетов муки к пятнице.",
+      "Забор крась в серый / Не выбрасывай коробки",
+      "Забор крась в серый. Не выбрасывай коробки.",
+      "скидку пенсионерам оставь десять процентов",
+    ]) assert.deepEqual(doubts(good), [], good);
+    assert.deepEqual(doubts("почему старый прайс до сих пор висит на витрине", "fact"), [], "a question kept as a fact");
+
+    const line = (words: string) => doubts(words)[0];
+    assert.equal(line("выбрасывай коробки"), '- left out without "…": «Не»');
+    assert.equal(line("кассу надо поставить у входа"), '- left out without "…": «По-моему»');
+    assert.equal(line("Ставь туда же весы, если влезут"), '- left out without "…": «только»');
+    assert.equal(line("Забор крась в серый, калитку трогай"), '- left out without "…": «не»');
+    assert.equal(line("Забор крась в серый, а калитку никогда не трогай"), "- not in his words: «никогда»");
+    assert.deepEqual(doubts("Красить забор в зелёный цвет до конца недели"), ["- Crew has no message of his with these words: «Красить забор в зелёный цвет до конца недели»"], "the agent's own words in the call are not his");
+    assert.deepEqual(doubts("Скидку пенсионерам десять процентов, доставку поговорим никогда").at(-1), "He said (Tue 2026-12-01 10:00, to Beta): «Скидку пенсионерам оставь десять процентов. А про доставку поговорим в среду.»");
+  });
+
   test("closing never overwrites an older closed file, and trimming moves the oldest lines out", () => {
     app = makeApp();
     const { commands } = app;
@@ -783,5 +853,38 @@ describe("crew remember, note, forget and task", () => {
     assert.match(read("closed/big-1.md"), /Fact 1 /);
     const lines = (text: string) => new MemoryDoc(text).items().filter((item) => item.text.startsWith("Fact ")).length;
     assert.equal(lines(read("tasks/big.md")) + lines(read("closed/big-1.md")), 60);
+  });
+
+  test("trimming moves what he said last, and names every such line it did move", () => {
+    app = makeApp();
+    setOwnerName("Andrei");
+    const { commands } = app;
+    const file = join(app.agents.memoryDir("alpha"), "tasks", "shop.md");
+    const log = (count: number, text: (n: number) => string) => Array.from({ length: count }, (_, i) => `- ${text(i + 1)} ${"x".repeat(200)}\n`).join("");
+    const his = [
+      "18.11 14:09 call: Andrei: a harder window if there is a way, else the easy one.",
+      "19.11 Andrei wants no paper receipts.",
+      "20.11 the sign goes above the door («вывеску вешай над дверью»)",
+      "21.11 blue paint is his decision.",
+    ];
+    const other = ["Told Andrei: the paint is dry.", "Waiting for Andrei: two answers.", "Not started without his yes."];
+    const write = (journal: number) => writeFileSync(file, `# shop\n\n## State\n- Runs.\n\n## Decisions\n${log(7, (n) => `2026-11-0${n}: Decision ${n}.`)}\n## Sub-agent\n${[...his, ...other].map((line) => `- ${line}\n`).join("")}${log(journal, (n) => `Step ${n}`)}`);
+    write(60);
+    assert.equal(commands.trim("alpha", "shop").split("\n").length, 1, "the journal alone was enough");
+    for (const line of [...his, "Decision 1."]) assert.ok(read("tasks/shop.md").includes(line), line);
+    for (const line of other) assert.ok(read("closed/shop-1.md").includes(line), line);
+
+    writeFileSync(file, `# shop\n\n## State\n- ${"Runs. ".repeat(1900)}\n\n## Decisions\n${log(7, (n) => `2026-11-0${n}: Decision ${n}.`)}\n## Sub-agent\n${[...his, ...other].map((line) => `- ${line}\n`).join("")}`);
+    const [first, head, ...listed] = commands.trim("alpha", "shop").split("\n");
+    assert.match(first!, /^moved 9 older lines/);
+    assert.match(head!, /^6 of them may hold what Andrei said or decided.*crew note shop --decision$/);
+    assert.deepEqual(listed.map((line) => line.slice(2, 30)), ["2026-11-02: Decision 2. xxxx", "2026-11-01: Decision 1. xxxx", ...[...his].reverse().map((line) => line.slice(0, 28))]);
+
+    writeFileSync(file, `# shop\n\n## State\n- ${"Runs. ".repeat(2010)}\n\n## Sub-agent\n${log(45, (n) => `Andrei wants thing ${n}.`)}`);
+    const many = commands.trim("alpha", "shop").split("\n");
+    assert.match(many[1]!, /^45 of them/);
+    assert.match(many[2]!, /^- Andrei wants thing 45\./);
+    assert.equal(many.length, 2 + 30 + 1);
+    assert.equal(many.at(-1), "and 15 older ones, only in closed/shop-3.md");
   });
 });

@@ -131,6 +131,8 @@ Result in the lab: 41% cheaper than the first design at the same recall (66 of 7
 - **The new context does not wait.** It starts from the files and the last messages, and the result follows in front of a later message.
 - **Opus 5.6 at high, on the agent's own subscriptions.** A limit there delays a pass and loses nothing.
 - **Commands instead of editing files by hand** (`crew remember`, `note`, `forget`, `task close`, `task trim`): lines used to land in the wrong place, lose their dates or overwrite an older closed file.
+- **A quote is compared with his real words, and the agent decides** (2026-12-24). A cut quote had turned his question into an order. Crew answers at once with what is missing and with his sentence, and writes the line all the same. A refusal was rejected: he also speaks where Crew hears nothing. So was any mark of a source or of doubt in the memory: Andrei ruled it out, this is about agents paying attention.
+- **Trimming a task file moves his words last and names each line** (2026-12-24). A decision of his stood in the journal of a task and went to `closed/` with it, and he was asked the same again. Never moving such lines was rejected: some files could then not get under their limit.
 - **Open questions, promises and ids are kept once**, in Crew's own lists, not copied into memory, where they went stale.
 
 The lab itself used about 190 M input tokens (96% from cache) and 1.9 M output, about 130 USD at API prices, on Andrei's subscription.
