@@ -142,6 +142,7 @@ describe("crew agent create", () => {
     app.fake.reply(sub, "The importer reads CSV files.");
     await app.supervisor.poll();
     const history = app.fake.messages(sub).length;
+    app.store.enqueueSub("alpha", sub, "send", { text: "[CI]\nThe nightly import failed.", tool: { from: "CI", re: null } });
     const run = await crew(["agent", "create", "--name", "importer", "--project", root, "--thread", app.fake.link(sub)], env);
     assert.equal(run.code, 0, run.stderr);
     assert.match(run.stdout, new RegExp(`^created importer «importer» in .* · bound to the thread ${sub} \\(no longer your sub-agent`));
@@ -150,6 +151,8 @@ describe("crew agent create", () => {
     assert.equal(app.agents.config("importer").boundThreadId, sub);
     assert.equal(app.agents.agentForThread(sub), "importer");
     assert.equal(app.store.sub(sub)!.state, "done");
+    assert.equal(app.store.queuedFor(sub), 0);
+    assert.ok(app.store.outbox("alpha").some((item) => item.text === `[CI]\n(This was for your sub-agent ${sub} «Importer», which did not get it: it is now the super agent importer.)\nThe nightly import failed.`), "a tool's message held for it goes to its former super agent");
     await waitFor(() => sentTo(app, sub).some((text) => text.includes("you are now a super agent")));
     const adoption = sentTo(app, sub).find((text) => text.includes("you are now a super agent"))!;
     assert.ok(adoption.includes("From this message on you are importer"));

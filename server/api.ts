@@ -10,9 +10,10 @@ import type { MemoryCommands } from "./memoryCommands.ts";
 import type { Peers } from "./peers.ts";
 import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
-import { type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
+import { type NotifyOutcome, type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
+import { type Tool, toolSummary, toolText } from "./toolMessages.ts";
 import { agendaLine, attachedSuffix, DEFAULT_MODEL, renderChatLine } from "./agents.ts";
-import { ownerName, quoteReserved, reservedSender } from "./protocol.ts";
+import { ownerName, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { todoLabel, type Todos } from "./todos.ts";
 import type { CrewTree } from "./tree.ts";
@@ -74,6 +75,27 @@ function ttsPart(value: unknown): string {
 
 function label(value: string): string {
   return value.replace(/[\[\]\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+function sentText(sent: { threadId: string; delivery: "delivered" | "steered" | "waiting" | "queued" | "held"; heldFor?: string }): string {
+  if (sent.delivery === "queued") return `queued for ${sent.threadId} (it starts shortly)`;
+  if (sent.delivery === "steered") return `delivered to ${sent.threadId} into its running turn`;
+  if (sent.delivery === "waiting") return `delivered to ${sent.threadId}; T3 holds it until the current turn ends`;
+  if (sent.delivery === "held") return `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`;
+  return `delivered to ${sent.threadId}`;
+}
+
+function notifiedText(agentId: string, sent: NotifyOutcome): string {
+  if (sent.to === "agent") return `given to ${agentId} instead of ${sent.threadId ?? "the sub-agent"}: ${sent.why}`;
+  const hold = sent.delivery === "held" ? sent.hold : undefined;
+  if (hold === "collecting") return `held for ${sent.threadId}: its turn runs; Crew puts it into that turn within seconds, or within a minute of the last message put there, together with what else has come by then`;
+  if (hold === "refused") return `held for ${sent.threadId}: T3 did not accept it; Crew keeps trying, and after 10 minutes gives it to ${agentId}`;
+  if (hold === "stopped") return `held for ${sent.threadId}: its last turn was just stopped by a usage limit or a lost login; Crew delivers it if the sub-agent goes on at once, else gives it to ${agentId}`;
+  return sentText(sent);
+}
+
+function plainName(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 export function readBody(req: IncomingMessage): Promise<Body> {
@@ -370,18 +392,7 @@ export class Api {
       },
       "sub/send": async (agentId, body) => {
         const sent = await deps.subs.send(agentId, str(body.id), str(body.text), body.force === true);
-        const text =
-          sent.delivery === "queued"
-            ? `queued for ${sent.threadId} (it starts shortly)`
-            : sent.delivery === "steered"
-              ? `delivered to ${sent.threadId} into its running turn`
-              : sent.delivery === "waiting"
-                ? `delivered to ${sent.threadId}; T3 holds it until the current turn ends`
-                : sent.delivery === "held" && sent.login
-                  ? `held for ${sent.threadId}: the Claude login it runs on is lost; Crew delivers it when ${ownerName()} has logged in again`
-                  : sent.delivery === "held"
-                    ? `held for ${sent.threadId}: its turn waits on ${sent.heldFor ?? "a T3 prompt"} and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`
-                    : `delivered to ${sent.threadId}`;
+        const text = sent.login ? `held for ${sent.threadId}: the Claude login it runs on is lost; Crew delivers it when ${ownerName()} has logged in again` : sentText(sent);
         const moved = sent.movedTo ? `; Crew first moved it to ${deps.subs.instanceLabel(deps.subs.instance(sent.movedTo))} as the usage limit of its subscription is reached; its rules, brief, your messages and its last reports went along, the rest of its context did not` : "";
         return { text: `${text}${moved}`, ...sent };
       },
@@ -588,20 +599,34 @@ export class Api {
     }
   }
 
+  private toolMessage(body: Body): { agentId: string; tool: Tool; text: string } {
+    const agentId = str(body.agent).trim();
+    if (!this.deps.agents.list.some((agent) => agent.id === agentId)) throw new UserError(`unknown agent ${agentId || "(none)"}`);
+    const text = str(body.text).trim();
+    if (!text) throw new UserError("text is required");
+    if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
+    const from = label(str(body.from)) || "external";
+    if (reservedSender().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
+    return { agentId, tool: { from, re: label(str(body.re)) || null }, text };
+  }
+
   notify(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return this.tokenOnly(req, res, (body) => {
-      const agentId = str(body.agent).trim();
-      if (!this.deps.agents.list.some((agent) => agent.id === agentId)) throw new UserError(`unknown agent ${agentId || "(none)"}`);
-      const text = str(body.text).trim();
-      if (!text) throw new UserError("text is required");
-      if (text.length > NOTIFY_MAX) throw new UserError(`text is longer than ${NOTIFY_MAX} characters`);
-      const from = label(str(body.from)) || "external";
-      if (reservedSender().test(from)) throw new UserError(`"${from}" is reserved for Crew's own messages`);
-      const re = label(str(body.re));
-      const header = `[${from}${re ? ` · re ${re}` : ""}]`;
-      const id = this.deps.agents.queue(agentId, `${header}\n${quoteReserved(text)}`, "external", { payload: { from, re: re || null }, summary: `${from}${re ? ` (re ${re})` : ""}: ${short(text, 200)}` });
+      const { agentId, tool, text } = this.toolMessage(body);
+      const id = this.deps.agents.queue(agentId, toolText(tool, text), "external", { payload: tool, summary: `${toolSummary(tool)}: ${short(text, 200)}` });
       void this.deps.agents.kick(agentId).catch(() => {});
       return { text: `queued for ${agentId}`, outboxId: id };
+    });
+  }
+
+  notifySub(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return this.tokenOnly(req, res, async (body) => {
+      const { agentId, tool, text } = this.toolMessage(body);
+      const { agents, subs } = this.deps;
+      const from = plainName(tool.from);
+      if (agents.list.some((agent) => [agent.id, agent.name, agents.displayName(agent.id)].some((name) => plainName(name) === from))) throw new UserError(`"${tool.from}" is a super agent's name: name the tool that sends this`);
+      const sent = await subs.notify(agentId, label(str(body.sub)), tool, text);
+      return { text: notifiedText(agentId, sent), ...sent };
     });
   }
 
