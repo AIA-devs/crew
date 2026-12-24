@@ -266,9 +266,16 @@ function spokenLines(text: string): string[] {
   return text.split("\n").filter((line) => line.trim() && !CONTROL_LINE.test(line));
 }
 
-export function onlySilent(text: string): boolean {
-  const lines = spokenLines(text);
-  return lines.length === 1 && SILENT_LINE.test(lines[0]!);
+export function aboveSilent(text: string): string | null {
+  const lines = text.split("\n");
+  let silent = false;
+  while (lines.length > 0) {
+    const line = lines.at(-1)!;
+    if (SILENT_LINE.test(line)) silent = true;
+    else if (line.trim() && !CONTROL_LINE.test(line)) break;
+    lines.pop();
+  }
+  return silent ? lines.join("\n").trim() : null;
 }
 
 export function asksSomething(text: string): boolean {

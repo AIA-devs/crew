@@ -16,7 +16,7 @@ import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { ModelSelection, T3, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
-import { asksSomething, clipLinked, EVENT_SOURCES, isSilent, onlySilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
+import { aboveSilent, asksSomething, clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
 import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -1273,7 +1273,7 @@ export class Supervisor {
     return this.sinceReport(threadId, ended).some((run) => (t3.userInputs?.(threadId, run.runId) ?? []).slice(run.runId === first ? 1 : 0).some((message) => message.createdBy !== "agent" && asksSomething(wordsBeforeTools(message.text))));
   }
 
-  private restSilent(sub: SubRow, run: T3Run): void {
+  private restSilent(sub: SubRow, run: T3Run, above: string): void {
     const { store, t3 } = this.deps;
     const threadId = sub.thread_id;
     const tasks = t3.backgroundTasks(threadId);
@@ -1283,10 +1283,11 @@ export class Supervisor {
     store.updateSub(threadId, {
       last_handled_run_id: run.runId,
       last_run_status: run.status,
+      ...(above ? { activity_text: activityLine(above), activity_at: run.completedAt } : {}),
       watchdog_json: JSON.stringify({ found, resumedRun, resumes: 0, silent: { run: run.runId, tasks, ...(nudged ? { nudged } : {}) } }),
       ...(park && park.run !== (t3.latestRun(threadId)?.runId ?? null) ? { parked_json: JSON.stringify({ ...park, run: run.runId }) } : {}),
     });
-    store.addEvent("subagent-silent", sub.agent_id, { threadId, runId: run.runId, tasks, parked: park !== null });
+    store.addEvent("subagent-silent", sub.agent_id, { threadId, runId: run.runId, tasks, parked: park !== null, ...(above ? { text: above.slice(0, 500) } : {}) });
   }
 
   private markHeard(threadId: string, sent: T3SentText[]): void {
@@ -1319,30 +1320,32 @@ export class Supervisor {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
       const sent = this.unheard(threadId, run);
       const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
-      const silent = run.status === "completed" && !sub.linked && onlySilent(final);
+      const above = run.status === "completed" && !sub.linked ? aboveSilent(final) : null;
+      const silent = above !== null;
+      const words = above ?? final;
       const asked = silent && this.questioned(threadId, run);
       if (silent && !asked && !finish && sent.length === 0) {
-        this.restSilent(sub, run);
+        this.restSilent(sub, run, words);
         return;
       }
-      const parts = this.sentParts(sent, final);
-      const text = silent && parts.length > 0 ? parts.join("\n\n") : withFinal(parts, (sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final)) || "(no text)");
+      const parts = this.sentParts(sent, words);
+      const text = silent && !words && parts.length > 0 ? parts.join("\n\n") : withFinal(parts, (sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(words || final)) || "(no text)");
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
       const park = readPark(sub);
       const unparked = park !== null && park.run !== (this.deps.t3.latestRun(threadId)?.runId ?? null);
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,
         last_run_status: run.status,
-        ...(final && !silent ? { activity_text: activityLine(final), activity_at: run.completedAt } : {}),
+        ...(words ? { activity_text: activityLine(words), activity_at: run.completedAt } : {}),
         watchdog_json: JSON.stringify({ ...watch, resumes: 0, silent: undefined }),
         ...(unparked ? { parked_json: null } : {}),
       });
       if (unparked) store.addEvent("subagent-unparked", sub.agent_id, { threadId, runId: run.runId });
-      const mute = asked && parts.length === 0 ? "\n(It ended this turn silent, although a message with a question reached it in this turn.)" : "";
+      const mute = asked && !words && parts.length === 0 ? "\n(It ended this turn silent, although a message with a question reached it in this turn.)" : "";
       const note = lost ? `\n(A Claude login is lost, which stopped this turn. Crew never writes to a linked thread, so it does not continue by itself: once ${ownerName()} has logged in again, it goes on when someone writes to it.)` : finish ? "\n(Background job: Crew marked it done and archived its thread.)" : unparked ? `\n${parkEndedText(threadId)}` : "";
       store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status, ...(sent.length > 0 ? { sent: sent.map((item) => item.id) } : {}) });
       this.markHeard(threadId, sent);
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text}${mute}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText((silent ? sent.at(-1)?.text : "") || final || sent.at(-1)?.text || "(no text)")}` });
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text}${mute}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(words || sent.at(-1)?.text || final || "(no text)")}` });
       if (finish) await this.deps.subs!.finishBackground!(threadId);
       return;
     }
@@ -1469,7 +1472,7 @@ export class Supervisor {
     if (latest && !isTerminal(latest.status)) {
       const activity = this.deps.t3.runActivity(latest.runId);
       if (activity && activity.at !== sub.activity_at) {
-        const line = onlySilent(activity.text) ? "" : activityLine(activity.text);
+        const line = activityLine(aboveSilent(activity.text) ?? activity.text);
         if (line) {
           fields.activity_text = line;
           fields.activity_at = activity.at;
