@@ -1,6 +1,5 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
-import UIKit
 import CrewKit
 
 struct CrewCommands: Commands {
@@ -48,36 +47,27 @@ struct CrewCommands: Commands {
     }
 }
 
-@MainActor
-enum MacSystemMenus {
-    static func install() {
-        guard #available(iOS 26, *) else { return }
-        let configuration: UIMainMenuSystem.Configuration = UIMainMenuSystem.Configuration()
-        configuration.findingPreference = .removed
-        configuration.textFormattingPreference = .included
-        UIMainMenuSystem.shared.setBuildConfiguration(configuration)
-    }
-}
-
 struct MacFindItems: View {
     let router: MacRouter
 
     var body: some View {
-        Button("Find in Chat…") {
-            router.perform(router.selectedChat == nil ? .searchChats : .find)
+        if MacSystemMenus.way != .answered {
+            Button("Find in Chat…") {
+                router.find()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            Button("Find Next") {
+                router.perform(.findNext)
+            }
+            .keyboardShortcut("g", modifiers: .command)
+            .disabled(!router.canFindNext)
+            Button("Find Previous") {
+                router.perform(.findPrevious)
+            }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+            .disabled(!router.canFindNext)
+            Divider()
         }
-        .keyboardShortcut("f", modifiers: .command)
-        Button("Find Next") {
-            router.perform(.findNext)
-        }
-        .keyboardShortcut("g", modifiers: .command)
-        .disabled(!router.canFindNext)
-        Button("Find Previous") {
-            router.perform(.findPrevious)
-        }
-        .keyboardShortcut("g", modifiers: [.command, .shift])
-        .disabled(!router.canFindNext)
-        Divider()
         Button("Search Chats…") {
             router.perform(.searchChats)
         }

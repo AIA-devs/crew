@@ -254,7 +254,7 @@ let keyCodes: [String: CGKeyCode] = [
 
 func menuItems(_ app: AXUIElement, _ title: String) -> [String] {
     guard let bar = attribute(app, kAXMenuBarAttribute).map({ $0 as! AXUIElement }) else { return ["no menu bar"] }
-    guard let item = children(bar).first(where: { text($0, kAXTitleAttribute) == title }) else { return ["no menu \(title)"] }
+    guard let item = children(bar).first(where: { text($0, kAXTitleAttribute) == title }) else { return ["no menu \(title) in: \(children(bar).map { text($0, kAXTitleAttribute) }.joined(separator: ", "))"] }
     var lines: [String] = []
     func add(_ menu: AXUIElement, _ indent: String) {
         for entry in children(menu) {

@@ -3379,6 +3379,55 @@ search_at() {
   fi
 }
 
+search_texts() {
+  local name missing=""
+  for name in "Spelling and Grammar" Substitutions Transformations Speech; do
+    grep -q "^$name | enabled" <<< "$1" || missing+=" $name;"
+  done
+  [ -z "$missing" ] && echo pass || echo "FAIL (not in Edit:$missing)"
+}
+
+search_menu() {
+  local way="$1" agent query found name menu label line
+  agent="$(jq -r '.search.agentId // empty' "$seed")"
+  query="$(jq -r '.search.query // empty' "$seed")"
+  found="$(jq -r '.search.found // empty' "$seed")"
+  [ -n "$agent" ] || return 0
+  start "menu-$way" "$width" "$height" -crewDraftsReset YES -crewFindMenu "$way" || return 1
+  open_chat "$agent" chat 3
+  note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
+  sleep 1
+  for name in Edit Format; do
+    echo "== $name, the cursor in $(run_tool focused "$(app_pid)")"
+    run_tool menu "$(app_pid)" "$name"
+  done > "$out/menus-$way.txt"
+  verdict "search-menu-texts-$way" "$(search_texts "$(cat "$out/menus-$way.txt")")"
+  run_tool key f command > /dev/null
+  sleep 1
+  run_tool type "$query" > /dev/null
+  label="$(search_wait "1 of $found")"
+  sleep 0.5
+  run_tool key g command > /dev/null
+  label+=", ⌘G $(search_wait "2 of $found")"
+  sleep 0.5
+  run_tool key g command+shift > /dev/null
+  label+=", ⇧⌘G $(search_wait "1 of $found")"
+  if [ "$label" = "1 of $found, ⌘G 2 of $found, ⇧⌘G 1 of $found" ]; then verdict "search-menu-keys-$way" "pass ($label)"; else verdict "search-menu-keys-$way" "FAIL ($label)"; fi
+  { echo "== Edit while searching"; run_tool menu "$(app_pid)" Edit; } >> "$out/menus-$way.txt"
+  run_tool key escape > /dev/null
+  sleep 0.8
+  run_tool key escape > /dev/null
+  sleep 0.8
+  line="$(run_tool focused "$(app_pid)")"
+  menu="$(run_tool menu "$(app_pid)" Edit)"
+  { echo "== Edit, the cursor in $line"; echo "$menu"; } >> "$out/menus-$way.txt"
+  verdict "search-menu-texts-without-a-cursor-$way" "$(search_texts "$menu")"
+  run_tool key f command > /dev/null
+  sleep 1
+  if seen "=Search this chat"; then verdict "search-menu-keys-without-a-cursor-$way" "pass (from $line)"; else verdict "search-menu-keys-without-a-cursor-$way" "FAIL (from $line)"; fi
+  quit_app
+}
+
 search() {
   local mode="$1" tag="$2" w="$3" h="$4" agent query found line x y rw rh before after label n news="новости" seen_late="" port proxy hold="$out/search.hold" slow=4898
   agent="$(jq -r '.search.agentId // empty' "$seed")"
@@ -4561,6 +4610,9 @@ if want flock; then
   flock_view light 49-narrow 900 600
 fi
 if [[ ",$steps," == *",search,"* ]]; then
+  search_menu included
+  search_menu answered
+  search_menu removed
   search dark 67-wide 1470 920
   search light 68-default "$width" "$height"
 fi

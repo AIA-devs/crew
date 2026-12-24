@@ -91,6 +91,10 @@ final class MacRouter {
         request = MacRequest(serial: serial, action: action)
     }
 
+    func find() {
+        perform(selectedChat == nil ? .searchChats : .find)
+    }
+
     func toggleInfo() {
         guard let agentId = selectedChat else { return }
         let opening: Bool = !showInfo

@@ -89,7 +89,7 @@ struct MacFindBar: View {
         .frame(maxWidth: .infinity)
         .background {
             Palette.canvas
-                .padding(.top, -1)
+                .padding(.top, -2)
         }
         .hairline(.bottom)
         .accessibilityElement(children: .contain)
