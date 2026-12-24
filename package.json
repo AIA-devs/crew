@@ -11,7 +11,7 @@
     "dev": "CREW_T3=fake CREW_VOICE=fake CREW_USAGE=fake CREW_HOME=./.dev-home CREW_PROJECTS_DIR=./.dev-home/projects CREW_PORT=4831 CREW_AGENTS=config/agents.example.json node --no-warnings --watch server/main.ts",
     "dev:web": "vite --config web/vite.config.ts --host 0.0.0.0",
     "build": "vite build --config web/vite.config.ts",
-    "test": "nice -n 10 node --no-warnings --test --test-concurrency=2 'test/**/*.test.ts'",
+    "test": "node --no-warnings --test 'test/**/*.test.ts'",
     "test:e2e": "playwright test --config test/e2e/playwright.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json"
   },
