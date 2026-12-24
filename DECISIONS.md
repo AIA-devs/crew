@@ -119,7 +119,8 @@ Result in the lab: 41% cheaper than the first design at the same recall (66 of 7
 
 **Crew drops a context before Claude Code compacts it** (2026-12-24). One agent's context was compacted four times in a day without a word to Crew: a summary was left, the rules and the memory files were gone, and the memory reader never saw what was lost.
 
-- No context comes closer than 37 000 tokens to the compaction point, whatever `CREW_CAP_TOKENS` and `CREW_HARD_CAP_TOKENS` say: 330 000 today. 27 000 would have been too little: a single turn has added 27 700. A real trial of 500 000 needs a window of 570 000 on the super agents' instance in T3's settings; Crew follows it by itself. Not done: it is Andrei's setting.
+- No context comes closer than 37 000 tokens to the compaction point, whatever `CREW_CAP_TOKENS` and `CREW_HARD_CAP_TOKENS` say: 330 000 today. 27 000 would have been too little: a single turn has added 27 700. With a window of 570 000 on the super agents' instance in T3's settings the limit moves to 500 000 by itself.
+- The window is 570 000 and the cap in the chat stays at 330 000 (Andrei, 2026-12-24, the same day): Crew never changes a context during a call, and one agent was compacted 19 minutes into a call and lost its rules. A call now has about 200 000 tokens before that can happen, instead of 37 000. A trial of 500 000 in the chat was not chosen: it would use up the same room.
 - A compaction that happens all the same is an event, starts the memory reader, and the agent gets a new context at the next quiet moment: a context built from the files is better than one that lives on from a summary.
 - The reader's news waits for its last pass, at most 10 minutes, and comes as one short block. One block per pass filled a night's context with about 81 000 tokens of repeats. Without the limit an agent could act for an hour on something already corrected.
 
