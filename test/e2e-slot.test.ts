@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
+import { getPriority } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { holdSlot, release, REPORT_EVERY_MS, SLOT_ENV, slotsMax, type SlotOptions, takeSlot, tryTake } from "./e2e/slot.ts";
+import { holdSlot, lowerPriority, NICE, release, REPORT_EVERY_MS, SLOT_ENV, slotsMax, type SlotOptions, takeSlot, tryTake } from "./e2e/slot.ts";
 import { tempDir } from "./helpers.ts";
 
 const root = tempDir("crew-e2e-slots-");
@@ -13,8 +15,8 @@ function options(pid: number, live: Set<number>, clock: { ms: number }, dir = jo
   return { dir, max: 2, staleMs: 20 * 60_000, pid, cwd: `/worktree/${pid}`, now: () => clock.ms, alive: (p) => live.has(p) };
 }
 
-describe("e2e slots: at most two Playwright runs at once on the server", () => {
-  test("two runs take the two slots, a third waits and names them; a dead or overdue holder's slot is taken over; a run frees only its own slot", () => {
+describe("e2e slots: Playwright runs take turns on the server, at a low priority", () => {
+  test("with two slots two runs take them, a third waits and names them; a dead or overdue holder's slot is taken over; a run frees only its own slot", () => {
     const clock = { ms: Date.parse("2026-12-02T06:00:00Z") };
     const live = new Set([101, 102, 103, 104]);
     const first = options(101, live, clock);
@@ -77,9 +79,41 @@ describe("e2e slots: at most two Playwright runs at once on the server", () => {
     }
   });
 
-  test("CREW_E2E_MAX sets the limit, two by default", () => {
-    assert.equal(slotsMax({}), 2);
+  test("one run at a time by default, a second waits for it; CREW_E2E_MAX sets another limit", async () => {
+    assert.equal(slotsMax({}), 1);
     assert.equal(slotsMax({ CREW_E2E_MAX: "3" }), 3);
-    assert.equal(slotsMax({ CREW_E2E_MAX: "0" }), 2);
+    assert.equal(slotsMax({ CREW_E2E_MAX: "0" }), 1);
+    const clock = { ms: Date.parse("2026-12-24T12:00:00Z") };
+    const live = new Set([301, 302]);
+    const opts = { ...options(302, live, clock), max: slotsMax({}) };
+    const first = tryTake({ ...opts, pid: 301, cwd: "/worktree/301" });
+    assert.ok("path" in first);
+    const lines: string[] = [];
+    const path = await takeSlot(opts, (line) => lines.push(line), async () => release(first.path, 301));
+    assert.equal(path, first.path);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /^e2e: the only e2e slot of this server is busy \(pid 301 since \d\d:\d\d:\d\d in \/worktree\/301\); waiting for one to free up\.$/);
+  });
+
+  test("a run lowers itself and what it starts to nice 10, keeps a higher nice value, and goes on where the priority cannot be changed", () => {
+    const script = `
+      import { execFileSync } from "node:child_process";
+      import { getPriority } from "node:os";
+      import { lowerPriority, threadIds } from ${JSON.stringify(new URL("./e2e/slot.ts", import.meta.url).href)};
+      lowerPriority();
+      const started = Number(execFileSync(process.execPath, ["-p", "os.getPriority()"], { encoding: "utf8" }));
+      console.log(JSON.stringify([...threadIds().map((id) => getPriority(id)), started]));
+    `;
+    const run = (nice: number): number[] =>
+      JSON.parse(execFileSync("nice", ["-n", String(nice), process.execPath, "--no-warnings", "--input-type=module", "-e", script], { encoding: "utf8" }));
+    const own = getPriority();
+    assert.deepEqual([...new Set(run(0))], [Math.max(own, NICE)], "every thread of the run and a process it starts");
+    assert.deepEqual([...new Set(run(15))], [Math.min(own + 15, 19)]);
+    let refused = 0;
+    lowerPriority([process.pid], () => {
+      refused += 1;
+      throw new Error("EPERM");
+    });
+    assert.equal(refused, own < NICE ? 1 : 0);
   });
 });

@@ -253,6 +253,6 @@ npm run typecheck
 npm run test:e2e  # MOCK_PORT=<free port> when another run uses 4874
 ```
 
-At most two e2e runs go at once on the server, however Playwright is started (`CREW_E2E_MAX`); a third waits for a slot and prints which runs hold them. A run ends itself after 15 minutes.
+One e2e run goes at a time on the server, however Playwright is started (`CREW_E2E_MAX` allows more); the next one waits for the slot and prints which run holds it. A run and everything it starts go at nice 10. A run ends itself after 15 minutes.
 
 Tests never read `~/.config/crew`. `docs/ARCHITECTURE.md` is the contract: a change to behaviour, protocol, settings or layout updates it in the same commit, and a change to setup updates this guide. A change merged into `main` adds its line under `Unreleased` in `CHANGELOG.md`; its header has the rules, including the step for a new TestFlight build.

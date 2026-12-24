@@ -1,5 +1,5 @@
-import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { linkSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { getPriority, homedir, setPriority } from "node:os";
 import { join } from "node:path";
 
 export type Holder = { pid: number; at: number; cwd: string };
@@ -15,7 +15,8 @@ export type SlotOptions = {
 };
 
 export const SLOT_ENV = "CREW_E2E_SLOT";
-export const DEFAULT_MAX = 2;
+export const DEFAULT_MAX = 1;
+export const NICE = 10;
 export const POLL_MS = 2_000;
 export const REPORT_EVERY_MS = 60_000;
 
@@ -34,6 +35,22 @@ export function pidAlive(pid: number): boolean {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export function threadIds(): number[] {
+  try {
+    return readdirSync("/proc/self/task").map(Number);
+  } catch {
+    return [process.pid];
+  }
+}
+
+export function lowerPriority(ids = threadIds(), set = setPriority): void {
+  for (const id of ids) {
+    try {
+      if (getPriority(id) < NICE) set(id, NICE);
+    } catch {}
   }
 }
 
@@ -114,7 +131,8 @@ export async function takeSlot(opts: SlotOptions, log: (line: string) => void, s
     const result = tryTake(opts);
     if ("path" in result) return result.path;
     if (opts.now() - reported >= REPORT_EVERY_MS) {
-      log(`e2e: all ${opts.max} e2e slots of this server are busy (${holders(result.busy)}); waiting for one to free up.`);
+      const slots = opts.max === 1 ? "the only e2e slot of this server is busy" : `all ${opts.max} e2e slots of this server are busy`;
+      log(`e2e: ${slots} (${holders(result.busy)}); waiting for one to free up.`);
       reported = opts.now();
     }
     await sleep(POLL_MS);

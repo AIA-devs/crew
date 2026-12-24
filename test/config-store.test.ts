@@ -147,7 +147,7 @@ describe("config", () => {
     }
     assert.deepEqual(readdirSync(join(repoRoot, "agents")).sort(), ["SHARED.md", "SUBAGENT.md"]);
     assert.match(readFileSync(join(repoRoot, "agents/SHARED.md"), "utf8"), /^# You are \{\{name\}\}, one of \{\{owner\}\}'s super agents in Crew$/m);
-    assert.match(readFileSync(join(repoRoot, "agents/SUBAGENT.md"), "utf8"), /You never talk to \{\{owner\}\}/);
+    assert.match(readFileSync(join(repoRoot, "agents/SUBAGENT.md"), "utf8"), /You never talk to \{\{owner\}\}[^\n]* never into `send_to_user`/);
   });
 
   test("identity paths relative to the agents file win when they exist; bad ids are rejected", () => {

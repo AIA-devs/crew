@@ -13,8 +13,8 @@ import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
-import type { ModelSelection, T3, T3Limit, T3Message, T3Run } from "./t3/types.ts";
-import { clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, silence, splitHangup, stripControl } from "./protocol.ts";
+import type { ModelSelection, T3, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
+import { clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
 import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -583,7 +583,7 @@ export class Supervisor {
   private postSent(agentId: string, threadId: string, runId: string): void {
     const { store, t3, chat, agents } = this.deps;
     for (const item of t3.sentToUser?.(runId) ?? []) {
-      const key = `sent:${item.id}`;
+      const key = sentKey(item.id);
       if (store.isProcessed(key)) continue;
       store.markProcessed(key, threadId);
       const { text } = stripControl(item.text);
@@ -1177,14 +1177,36 @@ export class Supervisor {
     let reason: string | null = threadGone(this.deps.t3.thread(threadId));
     if (reason === "thread missing" && this.deps.clock().getTime() - Date.parse(sub.created_at) < MISSING_GRACE_MS) reason = null;
     if (!reason) return false;
+    const sent = this.unheard(threadId, null);
     store.updateSub(threadId, { state: "stopped" });
     store.addEvent("subagent-gone", sub.agent_id, { threadId, reason });
     const word = GONE_WORDS[reason] ?? reason;
     const advice = sub.linked ? `Its T3 thread is ${word}, so Crew marked it stopped and no longer follows it.` : `Its T3 thread is ${word}, so Crew marked this sub-agent stopped and no longer follows it. If its work is not finished, start a new sub-agent.`;
-    const text = [`[${subHeader(sub)} · ${reason}]`, advice].join("\n");
+    const text = `[${subHeader(sub)} · ${reason}]\n${[...this.sentParts(sent), advice].join("\n\n")}`;
+    this.markHeard(threadId, sent);
     await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, gone: reason }, summary: `${kindOf(sub)} ${threadId} «${sub.title}»: ${reason}, marked stopped` });
     this.pushAgent(sub.agent_id);
     return true;
+  }
+
+  private unheard(threadId: string, ended: T3Run | null): T3SentText[] {
+    const { t3, store } = this.deps;
+    const out: T3SentText[] = [];
+    for (const run of t3.runs(threadId, 0).reverse()) {
+      if (ended && run.ordinal > ended.ordinal) continue;
+      const reported = run.status === "completed" ? !this.isCompact(run) : run.status === "failed" && limitHit(t3, run) === null && !loginLost(t3, run);
+      if (reported && run.runId !== ended?.runId) break;
+      out.unshift(...(t3.sentToUser?.(run.runId) ?? []).filter((item) => !store.isProcessed(sentKey(item.id))));
+    }
+    return out;
+  }
+
+  private markHeard(threadId: string, sent: T3SentText[]): void {
+    for (const item of sent) this.deps.store.markProcessed(sentKey(item.id), threadId);
+  }
+
+  private sentParts(sent: T3SentText[], final = ""): string[] {
+    return sentParts(sent, final, (date) => this.deps.agents.stamp(date));
   }
 
   async handleSubRun(threadId: string, run: T3Run): Promise<void> {
@@ -1207,7 +1229,8 @@ export class Supervisor {
     const watch = readWatch(sub);
     if (run.status === "completed" || run.status === "failed") {
       const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
-      const text = sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final);
+      const sent = this.unheard(threadId, run);
+      const text = withFinal(this.sentParts(sent, final), (sub.linked ? clipLinked(quoteReserved(final), threadId) : quoteReserved(final)) || "(no text)");
       const header = `[${subHeader(sub)} · turn ended · ${run.status}]`;
       const park = readPark(sub);
       const unparked = park !== null && park.run !== (this.deps.t3.latestRun(threadId)?.runId ?? null);
@@ -1221,8 +1244,9 @@ export class Supervisor {
       if (unparked) store.addEvent("subagent-unparked", sub.agent_id, { threadId, runId: run.runId });
       const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
       const note = lost ? `\n(A Claude login is lost, which stopped this turn. Crew never writes to a linked thread, so it does not continue by itself: once ${ownerName()} has logged in again, it goes on when someone writes to it.)` : finish ? "\n(Background job: Crew marked it done and archived its thread.)" : unparked ? `\n${parkEndedText(threadId)}` : "";
-      store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status });
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text || "(no text)"}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(final || "(no text)")}` });
+      store.addEvent("forward", sub.agent_id, { threadId, runId: run.runId, status: run.status, ...(sent.length > 0 ? { sent: sent.map((item) => item.id) } : {}) });
+      this.markHeard(threadId, sent);
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${text}${note}`, "subagent-event", { payload: { subThreadId: threadId, runId: run.runId, ...(sub.linked ? { linked: true } : {}) }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» ended a turn (${run.status}): ${summaryText(final || sent.at(-1)?.text || "(no text)")}` });
       if (finish) await this.deps.subs!.finishBackground!(threadId);
       return;
     }
@@ -1276,19 +1300,22 @@ export class Supervisor {
     const reason = t3.interruptReason(run.runId);
     const before = readWatch(store.sub(sub.thread_id) ?? sub);
     if (before.resumedRun === run.runId) return false;
+    const sent = this.unheard(sub.thread_id, run);
     store.updateSub(sub.thread_id, { last_handled_run_id: run.runId, last_run_status: run.status });
     const header = `[${subHeader(sub)} · turn ended · interrupted]`;
     if (reason !== null) {
       store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumedRun: run.runId }) });
-      store.addEvent("forward", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: "interrupted", reason });
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n(${reason})`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» was interrupted (${reason})` });
+      store.addEvent("forward", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: "interrupted", reason, ...(sent.length > 0 ? { sent: sent.map((item) => item.id) } : {}) });
+      this.markHeard(sub.thread_id, sent);
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${[...this.sentParts(sent), `(${reason})`].join("\n\n")}`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» was interrupted (${reason})` });
       return false;
     }
     const resumes = before.resumes ?? 0;
     if (resumes >= MAX_RESUMES) {
       store.updateSub(sub.thread_id, { watchdog_json: JSON.stringify({ ...before, resumedRun: run.runId }) });
       store.addEvent("resume-gave-up", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, resumes });
-      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n(Interrupted ${resumes + 1} times in a row; Crew stopped resuming it. Nudge it with crew sub send or close it.)`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» keeps being interrupted; Crew stopped resuming it` });
+      this.markHeard(sub.thread_id, sent);
+      await this.deps.agents.sendToAgent(sub.agent_id, `${header}\n${[...this.sentParts(sent), `(Interrupted ${resumes + 1} times in a row; Crew stopped resuming it. Nudge it with crew sub send or close it.)`].join("\n\n")}`, "subagent-event", { payload: { subThreadId: sub.thread_id, runId: run.runId }, summary: `sub-agent ${sub.thread_id} «${sub.title}» keeps being interrupted; Crew stopped resuming it` });
       return false;
     }
     this.resuming.add(run.runId);
