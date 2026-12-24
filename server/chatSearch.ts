@@ -86,11 +86,7 @@ function text(value: unknown): string {
 
 export function searchedText(message: Message): string {
   const { body, kind, role } = message;
-  if (role === "system" || kind === "notice") return "";
-  if (kind === "text") {
-    if (body.via === "call") return "";
-    return role === "agent" && body.via !== "voice" ? shownText(text(body.text)) : text(body.text);
-  }
+  if (kind === "text") return role === "agent" && body.via !== "voice" ? shownText(text(body.text)) : text(body.text);
   if (kind === "call") {
     const lines = Array.isArray(body.transcript) ? body.transcript.map((line: { text?: unknown }) => text(line?.text)) : [];
     return [text(body.reason), ...lines].join("\n");
