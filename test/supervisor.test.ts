@@ -3,12 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { classifyActivity } from "../server/activity.ts";
-import { type AgentView, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
+import { type AgentView, ASLEEP_MS, nudgeText, parkEndedText, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
+import { BACKGROUND_CAP_MS } from "../server/context.ts";
 import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
 import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts";
-import { HANDOVER_HEAD } from "../server/handover.ts";
+import { HANDOVER_HEAD, REPORTS } from "../server/handover.ts";
 import { limitSwitchText } from "../server/subagents.ts";
 import { CLAUDE_USAGE_URL } from "../server/usage.ts";
 import { boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
@@ -280,6 +281,178 @@ describe("supervisor", () => {
     app.fake.reply(thread, "Готово.");
     await app.supervisor.poll();
     assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nГотово.`);
+  });
+
+  const silentEnds = (app: TestApp) => app.store.events("subagent-silent").length;
+  const wake = (app: TestApp, thread: string) => app.fake.inject(thread, 'Background command "Run the tests" completed (exit code 0)');
+
+  test("a sub-agent's turn that ends with exactly (silent) sends its super agent nothing, keeps its park and stays visible; the next report comes as usual", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.narrate(thread, "Гоняю тесты");
+    await app.supervisor.poll();
+    app.fake.background.set(thread, 1);
+    app.clock.advance(1000);
+    app.fake.narrate(thread, "(silent)");
+    await app.supervisor.poll();
+    app.fake.reply(thread, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [], "the turn of the brief too");
+    assert.equal(app.store.sub(thread)!.last_run_status, "completed");
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "Гоняю тесты", "the page keeps its last real line");
+    assert.equal(app.subs.statusOf(app.store.sub(thread)!), "idle, waits for its own background work");
+    assert.match(app.subs.show("alpha", thread).text, /--- assistant · [^\n]*\n\(silent\)$/);
+
+    app.subs.park("alpha", thread, "ждёт тестов");
+    for (const text of ["(silent)", " *(Silent)*\n", "[[topic: x]]\n(silent)"]) {
+      wake(app, thread);
+      app.fake.reply(thread, text);
+      await app.supervisor.poll();
+      assert.equal(app.subs.statusOf(app.store.sub(thread)!), "idle, parked: ждёт тестов", text);
+    }
+    assert.deepEqual(sentTo(app, alpha), []);
+    assert.equal(silentEnds(app), 4);
+    app.clock.advance(3 * 60 * 60_000);
+    assert.deepEqual(await app.watchdog.pass(), [], "its background work still runs");
+
+    wake(app, thread);
+    app.fake.reply(thread, "Тесты зелёные, влито.");
+    await app.supervisor.poll();
+    assert.deepEqual(sentTo(app, alpha), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nТесты зелёные, влито.\n${parkEndedText(thread)}`]);
+    await app.stop();
+    app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 1, "a restart replays nothing");
+  });
+
+  test("a (silent) end still reaches the super agent after its question, with a send_to_user text, with other text, from a failed turn, a finished bg job or a linked thread", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const events: string[] = [];
+    const next = async () => {
+      await app.supervisor.poll();
+      const fresh = sentTo(app, alpha).slice(events.length);
+      events.push(...fresh);
+      if (app.fake.activeRun(alpha)) app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+      return fresh;
+    };
+    const head = `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]`;
+    const mute = "(silent)\n(It ended this turn silent, although a message with a question reached it in this turn.)";
+    app.fake.background.set(thread, 1);
+
+    await app.subs.send("alpha", thread, "Сколько ещё?");
+    app.fake.reply(thread, "(silent)");
+    assert.deepEqual(await next(), [`${head}\n${mute}`], "steered into the turn of the brief");
+    app.fake.inject(thread, "From crew:2: готово?");
+    app.fake.reply(thread, "(silent)");
+    assert.deepEqual(await next(), [], "said once");
+    for (const text of ["Делай по плану.", "Возьми https://x.test/a?b=1 и продолжай."]) {
+      await app.subs.send("alpha", thread, text);
+      app.fake.reply(thread, "(silent)");
+      assert.deepEqual(await next(), [], "an instruction needs no confirmation");
+    }
+    await app.subs.send("alpha", thread, "Он спросил: «Сколько ещё?»");
+    app.fake.interrupt(thread);
+    assert.deepEqual(await next(), []);
+    app.fake.reply(thread, "(silent)");
+    assert.deepEqual(await next(), [`${head}\n${mute}`], "asked before an interruption");
+
+    wake(app, thread);
+    const line = `(sent ${app.agents.stamp(app.clock.now())}, while it worked, with send_to_user)`;
+    app.fake.sendToUser(thread, "Нужно решение: A или B?");
+    app.fake.reply(thread, "(silent)");
+    assert.deepEqual(await next(), [`${head}\n${line}\nНужно решение: A или B?`]);
+    assert.match((app.store.events("forwarded")[0]!.detail as { line: string }).line, /ended a turn \(completed\): Нужно решение: A или B\?$/);
+
+    for (const text of ["Тесты ещё идут.\n\n(silent)", "(silent)\nНашёл ошибку в проде."]) {
+      wake(app, thread);
+      app.fake.reply(thread, text);
+      assert.deepEqual(await next(), [`${head}\n${text}`]);
+    }
+    wake(app, thread);
+    app.fake.reply(thread, "[[topic: x]]");
+    assert.deepEqual(await next(), [`${head}\n[[topic: x]]`], "no (silent), no silence");
+    wake(app, thread);
+    app.fake.reply(thread, "(silent)", "failed");
+    assert.deepEqual(await next(), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · failed]\n(silent)`]);
+    const silentBefore = silentEnds(app);
+
+    const job = (await (await app.subs.background("alpha", "Прогони e2e")).started)!;
+    app.fake.background.set(job, 1);
+    app.fake.reply(job, "(silent)");
+    assert.deepEqual(await next(), [], "a bg job that waits for its own command");
+    app.fake.background.set(job, 0);
+    wake(app, job);
+    app.fake.reply(job, "(silent)");
+    assert.deepEqual(await next(), [`[Sub-agent ${job} «Прогони e2e» · turn ended · completed]\n(silent)\n(Background job: Crew marked it done and archived its thread.)`]);
+
+    const lead = app.fake.createThread({ title: "vw-1 · Лид", projectRoot: app.agents.config("alpha").projectRoot, launchedBy: "orchestrator" });
+    app.subs.link("alpha", lead);
+    await app.fake.send(lead, "/ticket");
+    app.fake.reply(lead, "(silent)");
+    assert.deepEqual(await next(), [`[Linked thread ${lead} «vw-1 · Лид» · turn ended · completed]\n(silent)`]);
+    assert.equal(silentEnds(app), silentBefore + 1);
+  });
+
+  test("a sub-agent that ended (silent) and that nothing will wake is told so by Crew, once; silent again, its super agent hears of it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const later = async (ms: number) => {
+      await app.supervisor.poll();
+      app.clock.advance(ms);
+      await app.supervisor.poll();
+    };
+    const nudges = () => sentTo(app, thread);
+    app.fake.background.set(thread, 1);
+    app.fake.reply(thread, "(silent)");
+    await later(60 * 60_000);
+    app.subs.park("alpha", thread, "ждёт тестов");
+    assert.deepEqual(nudges(), [], "its command runs");
+    app.fake.background.set(thread, 0);
+    await later(ASLEEP_MS - 1000);
+    assert.deepEqual(nudges(), [], "T3 may be starting the turn that wakes it");
+    app.fake.failNextSend = "T3 is restarting";
+    await later(1000);
+    assert.equal(app.store.events("subagent-nudge-failed").length, 1);
+    await later(ASLEEP_MS);
+    assert.deepEqual(nudges().at(-1), nudgeText("gone"), "its command died without waking it, parked or not");
+    assert.deepEqual(sentTo(app, alpha), []);
+
+    app.fake.background.set(thread, 1);
+    app.fake.reply(thread, "(silent)");
+    await later(BACKGROUND_CAP_MS - 1000);
+    wake(app, thread);
+    app.fake.reply(thread, "(silent)");
+    const before = nudges().length;
+    await later(BACKGROUND_CAP_MS - 1000);
+    assert.equal(nudges().length, before);
+    await later(1000);
+    await later(ASLEEP_MS);
+    assert.deepEqual(nudges().slice(before), [nudgeText("long")], "a count T3 never cleared does not hide it for ever");
+
+    app.fake.background.set(thread, 0);
+    app.fake.reply(thread, "(silent)");
+    await later(ASLEEP_MS);
+    await later(60 * 60_000);
+    assert.deepEqual(sentTo(app, alpha), [], "parked, with nothing of its own running: it waits for events by design");
+
+    const other = await startSub(app, "alpha", { title: "Другая", brief: "Бриф." });
+    app.fake.reply(other, "(silent)");
+    await later(ASLEEP_MS);
+    assert.deepEqual(sentTo(app, other), [nudgeText("none")]);
+    app.fake.reply(other, "(silent)");
+    await later(ASLEEP_MS);
+    assert.equal(sentTo(app, alpha).length, 1);
+    assert.match(sentTo(app, alpha)[0]!, new RegExp(`^\\[Sub-agent ${other} «Другая» · asleep\\]\\nIts last turn ended silent, and nothing of its own is running`));
+    app.fake.reply(alpha, "(silent)");
+    await later(ASLEEP_MS);
+    assert.deepEqual([sentTo(app, alpha).length, sentTo(app, other).length], [1, 1], "said once");
+    app.clock.advance(60 * 60_000);
+    assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["idle", other]], "after that the watchdog reports it idle like any other");
   });
 
   test("failed sub-agent run is forwarded with (no text)", async () => {
@@ -1536,6 +1709,11 @@ describe("a fallback chain of Claude subscriptions", () => {
     const thread = await sub(app);
     app.fake.reply(thread, "Черновик письма готов: draft.md.");
     await app.supervisor.poll();
+    for (let i = 0; i < REPORTS; i += 1) {
+      app.fake.inject(thread, `Background command "Watch ${i}" completed (exit code 0)`);
+      app.fake.reply(thread, "(silent)");
+      await app.supervisor.poll();
+    }
     await app.subs.send("alpha", thread, "Только на русском, и без картинок.");
     await app.subs.send("alpha", thread, "Подпись: команда Crew.");
     await app.fake.send(thread, "(sent while your turn was running: act on it in this turn and answer it in this turn's final text)\nШрифт крупнее.", { steer: true });
@@ -1560,6 +1738,7 @@ describe("a fallback chain of Claude subscriptions", () => {
     ];
     assert.deepEqual(parts.filter((part) => !handed.includes(part)), []);
     assert.match(handed, /\nПодпись: команда Crew\.\n[^]*\nШрифт крупнее\.\n/);
+    assert.equal(handed.includes("(silent)"), false, "turns that ended silent do not push its last reports out");
     assert.equal(handed.includes("while your turn was running"), false, "the line above a steered message, also as it was worded before, is about calls the new context does not have");
     assert.deepEqual([...parts].sort((a, b) => handed.indexOf(a) - handed.indexOf(b)), parts);
     assert.equal(app.store.sub(thread)!.provider, "claudeMicro1");

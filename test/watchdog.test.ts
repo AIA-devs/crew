@@ -92,7 +92,7 @@ describe("watchdog", () => {
     assert.deepEqual((await app.watchdog.pass()).map((f) => [f.kind, f.threadId]), [["idle", helpers]], "once its background work is gone without a new turn, it is idle");
   });
 
-  test("a parked sub-agent is not reported idle until it starts a new turn; a stuck or failed run of it still is, and forgotten ones are reported as before", async () => {
+  test("a parked sub-agent is not reported idle until its next report; a stuck or failed run of it still is, and forgotten ones are reported as before", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const lead = await sub(app, "Лид конвейера");
