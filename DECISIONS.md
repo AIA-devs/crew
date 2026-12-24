@@ -112,9 +112,15 @@ Result in the lab: 41% cheaper than the first design at the same recall (66 of 7
 
 - Changed rules or a changed area never drop a context. Its next message carries what changed since it last got them, as one difference, with what is no longer valid. A turn of its own for it was rejected (cost, and an answer nobody asked for), and so was sending the whole rules every time (about 45 000 characters).
 - A new context carries 40 chat messages of up to 2000 characters instead of 6 of 700, and State and Decisions of the task under discussion. A start costs 5 000 to 9 000 tokens more, so the notice about an expensive start comes at 80 000 tokens instead of 70 000.
-- `CREW_LONG_CONTEXT` lets chosen agents grow past the 300 000 cap while the owner is in the conversation, up to 500 000: a trial, off by default. Whether an agent still remembers well above 300 000 tokens is what it has to show.
+- `CREW_LONG_CONTEXT` lets chosen agents grow past the 300 000 cap while the owner is in the conversation: a trial, off by default. Whether an agent still remembers well above 300 000 tokens is what it has to show. It was meant to go up to 500 000 and never could: Claude Code compacted at about 367 000 (below, 2026-12-24), so it ends at 330 000.
 - A drop waits for running background work for up to 4 hours, and what is lost with it is named in the next context.
 - What an agent sends with T3's `send_to_user` reaches the Crew chat.
+
+**Crew drops a context before Claude Code compacts it** (2026-12-24). One agent's context was compacted four times in a day without a word to Crew: a summary was left, the rules and the memory files were gone, and the memory reader never saw what was lost.
+
+- No context comes closer than 37 000 tokens to the compaction point, whatever `CREW_CAP_TOKENS` and `CREW_HARD_CAP_TOKENS` say: 330 000 today. 27 000 would have been too little: a single turn has added 27 700. A real trial of 500 000 needs a window of 570 000 on the super agents' instance in T3's settings; Crew follows it by itself. Not done: it is Andrei's setting.
+- A compaction that happens all the same is an event, starts the memory reader, and the agent gets a new context at the next quiet moment: a context built from the files is better than one that lives on from a summary.
+- The reader's news waits for its last pass, at most 10 minutes, and comes as one short block. One block per pass filled a night's context with about 81 000 tokens of repeats. Without the limit an agent could act for an hour on something already corrected.
 
 **What a dropped conversation held is read again, every time** (2026-12-22, Andrei: after a reset the agent must remember what mattered, not the last few messages; he must not wait for it; a superseded decision must not come back as current). Asking the agent to write everything down as it goes was not enough: the rule was there and lines were still missing. So:
 
@@ -131,7 +137,7 @@ The lab itself used about 190 M input tokens (96% from cache) and 1.9 M output, 
 ## Open: Andrei's call
 
 1. **RVN beyond the bridge.** The Crew RVN agent relays between Andrei and the existing orchestrator. Whether it should become the orchestrator itself is open.
-2. **T3 idle compaction.** T3 compacts an idle thread when he opens it (`idleCompaction: onReturn`). Crew ignores those runs, but it changes an agent's context behind Crew's back. It is a global T3 setting; turning it off affects all his threads.
+2. **T3 idle compaction.** T3 compacts an idle thread when he opens it (`idleCompaction: onReturn`). Crew ignores those runs; since 2026-12-24 it notices the compaction, has the memory reader go over what was lost and starts a new context. It is a global T3 setting; turning it off affects all his threads.
 3. **Voice.** The RECAPP voice is used for now; pick a better Russian voice by listening to samples (ElevenLabs Voice Library, Gemini TTS, local Silero). The ElevenLabs Starter plan covers about 90 minutes of agent speech a month.
 
 ## Deferred

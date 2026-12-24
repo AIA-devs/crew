@@ -177,6 +177,10 @@ export type MemoryFixRow = { id: number; agentId: string; itemId: string; sectio
 
 export type MemoryPassState = "queued" | "running" | "done";
 
+export type MemoryTold = "no" | "lines" | "yes";
+
+const TOLD: Record<MemoryTold, number> = { no: 0, yes: 1, lines: 2 };
+
 export type MemoryPassRow = {
   id: number;
   agentId: string;
@@ -192,7 +196,7 @@ export type MemoryPassRow = {
   nextAt: string | null;
   startedAt: string | null;
   doneAt: string | null;
-  told: boolean;
+  told: MemoryTold;
   refs: unknown;
   result: unknown;
   error: string | null;
@@ -299,6 +303,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ["files", "transcript_json", "ALTER TABLE files ADD COLUMN transcript_json TEXT"],
   ["files", "media_json", "ALTER TABLE files ADD COLUMN media_json TEXT"],
   ["agent_threads", "rules", "ALTER TABLE agent_threads ADD COLUMN rules TEXT"],
+  ["agent_threads", "recent", "ALTER TABLE agent_threads ADD COLUMN recent TEXT"],
 ];
 
 const RULE_TEXTS_KEPT = 10;
@@ -403,6 +408,15 @@ export class Store {
 
   setAgentThreadRules(threadId: string, rules: string | null): void {
     this.db.prepare("UPDATE agent_threads SET rules = ? WHERE thread_id = ?").run(rules, threadId);
+  }
+
+  agentThreadRecent(threadId: string): string | null {
+    const row = this.db.prepare("SELECT recent FROM agent_threads WHERE thread_id = ?").get(threadId);
+    return typeof row?.recent === "string" ? row.recent : null;
+  }
+
+  setAgentThreadRecent(threadId: string, recent: string | null): void {
+    this.db.prepare("UPDATE agent_threads SET recent = ? WHERE thread_id = ?").run(recent, threadId);
   }
 
   ruleText(agentId: string, version: string): string | null {
@@ -1276,7 +1290,7 @@ export class Store {
       nextAt: text(row.next_at),
       startedAt: text(row.started_at),
       doneAt: text(row.done_at),
-      told: Number(row.told) === 1,
+      told: Number(row.told) === TOLD.no ? "no" : Number(row.told) === TOLD.lines ? "lines" : "yes",
       refs: parse(row.refs_json),
       result: parse(row.result_json),
       error: text(row.error),
@@ -1307,8 +1321,8 @@ export class Store {
 
   untoldMemoryPasses(agentId: string): MemoryPassRow[] {
     return this.db
-      .prepare("SELECT * FROM memory_passes WHERE agent_id = ? AND state = 'done' AND told = 0 ORDER BY after_at, id")
-      .all(agentId)
+      .prepare("SELECT * FROM memory_passes WHERE agent_id = ? AND state = 'done' AND told <> ? ORDER BY after_at, id")
+      .all(agentId, TOLD.yes)
       .map((row) => this.toMemoryPass(row));
   }
 
@@ -1317,14 +1331,15 @@ export class Store {
     const names: Record<string, string> = { afterAt: "after_at", upTo: "up_to", state: "state", threadId: "thread_id", runId: "run_id", firstRunId: "first_run_id", instance: "instance", tries: "tries", nextAt: "next_at", startedAt: "started_at", doneAt: "done_at", error: "error" };
     for (const [key, value] of Object.entries(change)) {
       if (key === "refs" || key === "result") columns[`${key}_json`] = value === null || value === undefined ? null : JSON.stringify(value);
-      else if (key === "told" || key === "decisions") columns[key] = value ? 1 : 0;
+      else if (key === "told") columns.told = TOLD[value as MemoryTold];
+      else if (key === "decisions") columns.decisions = value ? 1 : 0;
       else columns[names[key]!] = (value ?? null) as string | number | null;
     }
     const keys = Object.keys(columns);
     if (keys.length > 0) this.db.prepare(`UPDATE memory_passes SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((key) => columns[key]!), id);
   }
 
-  setMemoryTold(ids: number[], told: boolean): void {
+  setMemoryTold(ids: number[], told: MemoryTold): void {
     for (const id of ids) this.updateMemoryPass(id, { told });
   }
 

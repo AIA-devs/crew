@@ -79,8 +79,10 @@ export const CREW_MESSAGES = {
   memoryPending: "(Crew is still going over the conversation of your previous context: what it held may be missing from these files. What it adds comes to you in front of a later message.)",
   openTasksHead: "## Your open tasks (tasks/<slug>.md, with the first line of each State)",
   memoryNewsHead: "[Crew · your memory was brought up to date]",
-  memoryNews: "Crew has gone over the conversation from before this context and written into your memory files what was missing there. This is not an event: take it in without reporting it. It replaces what you have above from those files; what was said or done in this context since is newer than it.",
-  memoryNewsMore: (count: number) => `(${count} more changes did not fit here: they are in the files)`,
+  memoryNews: "Crew has gone over the conversation from before this context and written into your memory files what was missing there. Below is only what that changed, each line as it stands now. This is not an event: take it in without reporting it. It replaces what you have above from those files; what was said or done in this context since is newer than it.",
+  memoryNewsFiles: (files: string[]) => `Lines also changed in ${files.join(", ")}. They are not repeated here: read the file again before you rely on what you know from it.`,
+  memoryNewsSame: (count: number) => `(unchanged and not shown: ${count})`,
+  memoryNewsRest: "(Crew is not through with that conversation yet: the rest, recent.md included, comes in front of a later message.)",
   memoryFailing: (stamp: string, name: string, tries: number, why: string) =>
     `[Crew · memory · ${stamp}]\nCrew has tried ${tries} times to go over the last conversation of ${name} and write what matters into its memory files, and it failed each time: ${why}. Nothing is lost: the conversation stays marked as unread, Crew keeps trying, and the next pass covers it too. Find out why (the events memory-pass-failed hold the thread of each try) and repair it.`,
   memoryNotJson: "That was not one JSON object of the form asked for. Answer again with the whole JSON object and nothing else.",

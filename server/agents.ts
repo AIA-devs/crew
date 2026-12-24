@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import type { Chat } from "./chat.ts";
 import type { AgentConfig, Config } from "./config.ts";
 import { applyConnectors } from "./connectors.ts";
-import { type ContextDecision, type ContextInput, decideContext } from "./context.ts";
+import { type ContextDecision, type ContextInput, decideContext, sizeLimit } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
 import { type Fallback, moveLine, ownProfileNote } from "./fallback.ts";
@@ -21,7 +21,7 @@ import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } 
 import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
-import type { ModelSelection, T3, T3Run } from "./t3/types.ts";
+import type { ModelSelection, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
 import { isTerminal, openItem, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { taskSection } from "./taskState.ts";
 import { TEXT } from "./texts.ts";
@@ -357,9 +357,16 @@ export class Agents {
     return this.profile(agentId).alias ?? agent.name;
   }
 
-  capLine(agentId: string): string {
-    const { capTokens, longContext, hardCapTokens, capPauseMs } = this.deps.cfg;
-    return longContext.includes(agentId) ? `cap ${capTokens} after a pause of ${Math.round(capPauseMs / 60_000)} minutes, ${hardCapTokens} at once` : `cap ${capTokens}`;
+  private caps(tokens: T3ContextTokens | null): { cap: number; hard: number } {
+    const { capTokens, hardCapTokens } = this.deps.cfg;
+    const limit = sizeLimit(tokens?.compactsAt ?? null, tokens?.max ?? null);
+    return { cap: Math.min(capTokens, limit), hard: Math.min(Math.max(capTokens, hardCapTokens), limit) };
+  }
+
+  capLine(agentId: string, tokens: T3ContextTokens | null): string {
+    const { longContext, capPauseMs } = this.deps.cfg;
+    const { cap, hard } = this.caps(tokens);
+    return longContext.includes(agentId) && hard > cap ? `cap ${cap} after a pause of ${Math.round(capPauseMs / 60_000)} minutes, ${hard} at once` : `cap ${cap}`;
   }
 
   stamp(date: Date = this.deps.clock(), seconds = false): string {
@@ -523,7 +530,7 @@ export class Agents {
       this.deps.store.addEvent("rules-change-failed", agentId, { threadId, error: errorText(error) });
     }
     try {
-      notes.news = this.deps.keeper?.()?.news(agentId) ?? null;
+      notes.news = this.deps.keeper?.()?.news(agentId, threadId) ?? null;
     } catch (error) {
       this.deps.store.addEvent("memory-news-failed", agentId, { threadId, error: errorText(error) });
     }
@@ -533,8 +540,10 @@ export class Agents {
   private notesReached(agentId: string, threadId: string, notes: Notes): void {
     if (notes.rules) this.rulesReached(agentId, threadId, notes.rules);
     if (!notes.news) return;
-    this.deps.store.setMemoryTold(notes.news.ids, true);
-    this.deps.store.addEvent("memory-told", agentId, { threadId, passes: notes.news.ids, chars: notes.news.text.length });
+    const { ids, text, recent } = notes.news;
+    this.deps.store.setMemoryTold(ids, recent === null ? "lines" : "yes");
+    if (recent !== null) this.deps.store.setAgentThreadRecent(threadId, recent);
+    this.deps.store.addEvent("memory-told", agentId, { threadId, passes: ids, chars: text.length, last: recent !== null });
   }
 
   private rulesReached(agentId: string, threadId: string, update: RulesUpdate): void {
@@ -547,7 +556,10 @@ export class Agents {
   }
 
   notesLost(threadId: string, payload: Record<string, unknown>): void {
-    if (Array.isArray(payload.memory)) this.deps.store.setMemoryTold(payload.memory.map(Number), false);
+    if (Array.isArray(payload.memory)) {
+      this.deps.store.setMemoryTold(payload.memory.map(Number), "no");
+      if (payload.recent === true) this.deps.store.setAgentThreadRecent(threadId, "");
+    }
     const sent = payload.rules as { from?: string | null; to?: string } | undefined;
     if (sent?.to && this.deps.store.agentThreadRules(threadId) === sent.to) this.deps.store.setAgentThreadRules(threadId, sent.from ?? null);
   }
@@ -967,7 +979,7 @@ export class Agents {
     const chat = this.steersChat(unit);
     const target = this.steerInto(agentId, threadId, unit);
     const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text) } : unit) : null;
-    const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, { ...unit.payload, ...(rules?.change ? { rules: { from: rules.from, to: rules.to } } : {}), ...(notes.news ? { memory: notes.news.ids } : {}) }));
+    const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, { ...unit.payload, ...(rules?.change ? { rules: { from: rules.from, to: rules.to } } : {}), ...(notes.news ? { memory: notes.news.ids, recent: notes.news.recent !== null } : {}) }));
     if (result.ok) {
       if (steered === null) this.notesReached(agentId, threadId, notes);
       store.tx(() => {
@@ -1187,6 +1199,7 @@ export class Agents {
     const used = t3.contextTokens(threadId)?.used ?? null;
     const last = lastRan(t3, threadId);
     if (ran.length !== 1 || ran[0] !== instance || used === null || used >= cfg.idleDropTokens || last === null || t3.backgroundTasks(threadId) > 0) return null;
+    if (this.compactions(threadId).length > 0) return null;
     return t3.runs(threadId, 0).every((run) => isTerminal(run.status) && store.isProcessed(run.runId)) ? { threadId, at: last.requestedAt } : null;
   }
 
@@ -1489,10 +1502,16 @@ export class Agents {
       const stopped = old && !this.gone.has(agentId) ? this.stoppedIn(old, unit) : null;
       const leaving = old !== null && this.leaves(old, move);
       const again = !started && instance !== null && ranBefore !== null && ranBefore !== instance ? this.returnable(agentId, instance) : null;
-      if (again) started = await this.sendBack(agentId, again, this.bootstrapText(agentId, unit, null, instance, { stopped, again, rules: this.rulesUpdate(agentId, again.threadId)?.change ?? null }));
+      let recent: string | null = null;
+      const opening = (extra: BootExtra): string => {
+        const text = this.bootstrapText(agentId, unit, null, instance, { stopped, ...extra });
+        recent = readMemory(this.memoryDir(agentId), RECENT_FILE);
+        return text;
+      };
+      if (again) started = await this.sendBack(agentId, again, opening({ again, rules: this.rulesUpdate(agentId, again.threadId)?.change ?? null }));
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
-        const message = this.bootstrapText(agentId, unit, null, instance, { stopped, leaving });
+        const message = opening({ leaving });
         const begun = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance, effort: this.turnEffort(agentId) });
         if (begun.selectionError) store.addEvent("agent-effort-failed", agentId, { threadId: begun.threadId, error: begun.selectionError });
         started = begun;
@@ -1503,6 +1522,7 @@ export class Agents {
         if (returned) store.reopenAgentThread(fresh.threadId, reason);
         else store.addAgentThread(fresh.threadId, agentId, reason);
         store.setAgentThreadRules(fresh.threadId, rules);
+        store.setAgentThreadRecent(fresh.threadId, recent);
         store.saveRuleText(agentId, rules, rulesText);
         if (old && old !== fresh.threadId) store.endAgentThread(old, reason);
         store.updateAgent(agentId, { current_thread_id: fresh.threadId, stale: 0, reset_requested_at: null, reset_reason: null, prepare_run_id: null });
@@ -1589,6 +1609,25 @@ export class Agents {
     this.holdRun.delete(agentId);
     this.deps.onChange(agentId);
     void this.kick(agentId).catch(() => {});
+  }
+
+  private compactions(threadId: string): T3Compaction[] {
+    const started = this.deps.store.agentThreadStartedAt(threadId);
+    return started === null ? [] : (this.deps.t3.compactions?.(threadId) ?? []).filter((item) => item.at >= started);
+  }
+
+  private noteCompactions(agentId: string): void {
+    const { store } = this.deps;
+    const { current_thread_id: threadId, stale } = this.row(agentId);
+    if (threadId === null || stale !== 0) return;
+    for (const { id, runId, at, before, after } of this.compactions(threadId)) {
+      const key = `compaction:${id}`;
+      if (store.isProcessed(key)) continue;
+      store.markProcessed(key, threadId);
+      store.setAgentThreadRecent(threadId, "");
+      store.addEvent("context-compacted", agentId, { threadId, runId, at, before, after });
+      this.deps.keeper?.()?.dropped(agentId, threadId, at);
+    }
   }
 
   requestReset(agentId: string, reason: string): void {
@@ -1733,7 +1772,8 @@ export class Agents {
     let runActive = false;
     let unprocessed = false;
     let failedTwice = false;
-    let contextUsed: number | null = null;
+    let tokens: T3ContextTokens | null = null;
+    let compacted = false;
     let cacheExpiresAt: number | null = null;
     let lastRunCompletedAt: number | null = null;
     let prepareRunStatus: string | null = null;
@@ -1749,7 +1789,8 @@ export class Agents {
       runActive = runs.some((run) => !isTerminal(run.status)) || this.inflightFor(threadId) > 0;
       unprocessed = runs.some((run) => isTerminal(run.status) && !store.isProcessed(run.runId));
       failedTwice = lastTwoFailed(runs.filter((run) => !QUIET_SOURCES.has(store.send(run.runId)?.source ?? "") && limitHit(t3, run) === null && !loginLost(t3, run)));
-      contextUsed = t3.contextTokens(threadId)?.used ?? null;
+      tokens = t3.contextTokens(threadId);
+      compacted = this.compactions(threadId).length > 0;
       const expires = t3.cacheExpiresAt(threadId);
       cacheExpiresAt = expires ? Date.parse(expires) : null;
       const finished = runs.filter((run) => isTerminal(run.status) && run.completedAt).sort((a, b) => b.ordinal - a.ordinal)[0];
@@ -1760,6 +1801,7 @@ export class Agents {
         prepareRunRequestedAt = found ? Date.parse(found.requestedAt) : null;
       }
     }
+    const { cap, hard } = this.caps(tokens);
     return {
       now: now.getTime(),
       hasThread: threadId !== null,
@@ -1780,14 +1822,15 @@ export class Agents {
       limitPaused: threadId !== null && row.stale === 0 && (this.deps.limits?.paused(threadId) === true || this.loginHeld(agentId)),
       moveWaits: move !== null && !move.back,
       moveBack: move?.back ? move.reason : null,
-      contextUsed,
+      contextUsed: tokens?.used ?? null,
+      compacted,
       background,
       cacheExpiresAt,
       lastRealTurnAt: row.last_real_turn_at ? Date.parse(row.last_real_turn_at) : null,
       lastRunCompletedAt,
       quiet: inQuietHours(now, cfg.quietHours, cfg.timezone),
-      capTokens: cfg.capTokens,
-      hardCapTokens: Math.max(cfg.capTokens, cfg.hardCapTokens),
+      capTokens: cap,
+      hardCapTokens: hard,
       capPauseMs: cfg.longContext.includes(agentId) ? cfg.capPauseMs : 0,
       idleDropTokens: cfg.idleDropTokens,
       keepWarmMs: cfg.keepWarmMs,
@@ -1800,6 +1843,7 @@ export class Agents {
     if (this.refreshing.has(agentId) || this.checking.has(agentId)) return { action: "none" };
     this.checking.add(agentId);
     try {
+      this.noteCompactions(agentId);
       const input = this.contextInput(agentId);
       const decision = decideContext(input);
       if (decision.action === "stale") {

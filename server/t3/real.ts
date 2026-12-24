@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Compaction, type T3ContextTokens, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -90,12 +90,16 @@ export class RealT3 implements T3 {
     return this.reader.finalAssistantText(runId);
   }
 
-  contextTokens(threadId: string): { used: number; max: number } | null {
+  contextTokens(threadId: string): T3ContextTokens | null {
     return this.reader.contextTokens(threadId);
   }
 
   firstContextTokens(threadId: string): number | null {
     return this.reader.firstContextTokens(threadId);
+  }
+
+  compactions(threadId: string): T3Compaction[] {
+    return this.reader.compactions(threadId);
   }
 
   cacheExpiresAt(threadId: string): string | null {

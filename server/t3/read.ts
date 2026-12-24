@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { groupSenders, helperOrder, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -61,6 +61,9 @@ export const SENDER_SQL =
 
 export const SENT_TO_USER_SQL =
   "SELECT turn_item_id, json_extract(payload_json, '$.toolName') AS tool, json_extract(payload_json, '$.input.message') AS text, COALESCE(json_extract(payload_json, '$.completedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'dynamic_tool' AND status = 'completed' ORDER BY ordinal";
+
+export const COMPACTIONS_SQL =
+  "SELECT turn_item_id, run_id, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at, json_extract(payload_json, '$.beforeTokenCount') AS before, json_extract(payload_json, '$.afterTokenCount') AS after FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'compaction' AND status = 'completed' ORDER BY ordinal";
 
 const RESULT_KEPT = 2000;
 const CACHED_MAX = 5000;
@@ -333,14 +336,14 @@ export class T3Reader {
     return row ? String(row.text ?? "") : null;
   }
 
-  contextTokens(threadId: string): { used: number; max: number } | null {
+  contextTokens(threadId: string): T3ContextTokens | null {
     const row = this.query((sql) =>
       sql(
-        "SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used, json_extract(payload_json, '$.tokenUsage.maxTokens') AS max FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? AND json_extract(payload_json, '$.tokenUsage.usedTokens') IS NOT NULL ORDER BY COALESCE(started_at, completed_at) DESC, ordinal DESC LIMIT 1",
+        "SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used, json_extract(payload_json, '$.tokenUsage.maxTokens') AS max, json_extract(payload_json, '$.tokenUsage.autoCompactThreshold') AS compacts FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? AND json_extract(payload_json, '$.tokenUsage.usedTokens') IS NOT NULL ORDER BY COALESCE(started_at, completed_at) DESC, ordinal DESC LIMIT 1",
       ).get(threadId),
     );
     if (!row || row.used == null) return null;
-    return { used: Number(row.used), max: Number(row.max ?? 0) };
+    return { used: Number(row.used), max: Number(row.max ?? 0), ...(typeof row.compacts === "number" ? { compactsAt: row.compacts } : {}) };
   }
 
   firstContextTokens(threadId: string): number | null {
@@ -350,6 +353,12 @@ export class T3Reader {
       ).get(threadId),
     );
     return row && row.used != null ? Number(row.used) : null;
+  }
+
+  compactions(threadId: string): T3Compaction[] {
+    const rows = this.query((sql) => sql(COMPACTIONS_SQL).all(threadId));
+    const size = (value: unknown) => (typeof value === "number" ? value : null);
+    return rows.map((row) => ({ id: String(row.turn_item_id), runId: str(row.run_id), at: String(row.at), before: size(row.before), after: size(row.after) }));
   }
 
   cacheExpiresAt(threadId: string): string | null {

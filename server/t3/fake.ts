@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
@@ -28,8 +28,9 @@ export class FakeT3 implements T3 {
   failNextSecretAnswer: string | null = null;
   secretWarmups = 0;
   secretAnswerGate: Promise<void> | null = null;
-  readonly tokens = new Map<string, { used: number; max: number }>();
+  readonly tokens = new Map<string, T3ContextTokens>();
   readonly firstTokens = new Map<string, number>();
+  readonly compactionList = new Map<string, T3Compaction[]>();
   readonly cacheExpiry = new Map<string, string | null>();
   cacheTtlMs = 3_600_000;
   readonly calls: FakeCall[] = [];
@@ -199,7 +200,7 @@ export class FakeT3 implements T3 {
     return { type, status: last.status ?? "completed", at: last.at, toolName: last.toolName ?? null, command: last.command ?? null, path: last.path ?? null };
   }
 
-  contextTokens(threadId: string): { used: number; max: number } | null {
+  contextTokens(threadId: string): T3ContextTokens | null {
     this.readCheck();
     const value = this.tokens.get(threadId);
     return value ? { ...value } : null;
@@ -208,6 +209,11 @@ export class FakeT3 implements T3 {
   firstContextTokens(threadId: string): number | null {
     this.readCheck();
     return this.firstTokens.get(threadId) ?? null;
+  }
+
+  compactions(threadId: string): T3Compaction[] {
+    this.readCheck();
+    return (this.compactionList.get(threadId) ?? []).map((item) => ({ ...item }));
   }
 
   cacheExpiresAt(threadId: string): string | null {
@@ -733,6 +739,13 @@ export class FakeT3 implements T3 {
     return runId;
   }
 
+  autoCompact(threadId: string, before = 367_000, after = 9000): T3Compaction {
+    const item = { id: `turn-item:fake:compaction:${randomUUID()}`, runId: this.activeRun(threadId)?.runId ?? null, at: this.iso(), before, after };
+    this.compactionList.set(threadId, [...(this.compactionList.get(threadId) ?? []), item]);
+    this.setTokens(threadId, after);
+    return item;
+  }
+
   narrate(threadId: string, text: string, opts: { streaming?: boolean; thinking?: boolean } = {}): string {
     const run = this.activeRun(threadId);
     const id = opts.thinking ? `message:provider:claudeAgent:native-item:msg_${randomUUID()}%3Athinking%3A1` : randomUUID();
@@ -758,8 +771,8 @@ export class FakeT3 implements T3 {
     this.items.push({ threadId, runId: run?.runId ?? null, kind: item.type, text: "", at: this.iso(), toolName: item.toolName ?? null, command: item.command ?? null, path: item.path ?? null });
   }
 
-  setTokens(threadId: string, used: number, max = 1_000_000): void {
-    this.tokens.set(threadId, { used, max });
+  setTokens(threadId: string, used: number, max = 1_000_000, compactsAt?: number): void {
+    this.tokens.set(threadId, { used, max, ...(compactsAt ? { compactsAt } : {}) });
     if (!this.firstTokens.has(threadId)) this.firstTokens.set(threadId, used);
   }
 

@@ -19,6 +19,9 @@ export const PASS_NO_ROOM_MS = 15 * 60_000;
 export const PASS_RETRY_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000, 6 * 60 * 60_000];
 export const PASS_NOTICE_AFTER = 3;
 export const NEWS_CHARS = 16_000;
+export const NEWS_OLD_CHARS = 120;
+export const NEWS_WAIT_MS = 10 * 60_000;
+const NEWS_SECTIONS: ReadonlySet<string> = new Set(["State", "Decisions"]);
 
 export type KeeperDeps = {
   store: Store;
@@ -35,7 +38,7 @@ export type KeeperDeps = {
   notice(agentId: string, text: string): void;
 };
 
-export type MemoryNews = { ids: number[]; text: string };
+export type MemoryNews = { ids: number[]; text: string; recent: string | null };
 
 type Prepared = { input: PassInput & { closed: string[] }; rest: Said[] };
 
@@ -279,7 +282,7 @@ export class MemoryKeeper {
       nextAt: null,
       error: null,
       refs: null,
-      told: written.length === 0 || (!live && !agents.isRefreshing(row.agentId)),
+      told: written.length === 0 || (!live && !agents.isRefreshing(row.agentId)) ? "yes" : "no",
       result: { applied: outcome.applied, refused: outcome.refused, left: outcome.left, missing: outcome.missing, written },
     });
     store.addEvent("memory-pass-done", row.agentId, { passId: row.id, threadId: row.threadId, applied: outcome.applied.length, refused: outcome.refused.length, written });
@@ -310,38 +313,79 @@ export class MemoryKeeper {
     } catch {}
   }
 
-  news(agentId: string): MemoryNews | null {
+  news(agentId: string, threadId: string): MemoryNews | null {
     if (!this.deps.enabled) return null;
-    const rows = this.deps.store.untoldMemoryPasses(agentId);
+    const { store, agents, clock } = this.deps;
+    const rows = store.untoldMemoryPasses(agentId);
     if (rows.length === 0) return null;
-    const applied = rows.flatMap((row) => (row.result as { applied?: Applied[] } | null)?.applied ?? []);
-    const recent = readMemory(this.deps.agents.memoryDir(agentId), RECENT_FILE).replace(/^# Recent\n+/, "").trim();
-    return { ids: rows.map((row) => row.id), text: [CREW_MESSAGES.memoryNewsHead, CREW_MESSAGES.memoryNews, "", `## ${RECENT_FILE} as it is now`, recent || "(empty)", ...changes(applied)].join("\n") };
+    const now = clock().getTime();
+    const open = store.openMemoryPasses(agentId);
+    const reading = open.some((row) => row.state === "running" || row.nextAt === null || Date.parse(row.nextAt) <= now);
+    const fresh = rows.filter((row) => row.told === "no");
+    if (reading && !fresh.some((row) => now - Date.parse(row.doneAt!) >= NEWS_WAIT_MS)) return null;
+    const dir = agents.memoryDir(agentId);
+    const lines = changedLines(dir, settled(fresh.flatMap((row) => (row.result as { applied?: Applied[] } | null)?.applied ?? [])));
+    const recent = reading ? null : readMemory(dir, RECENT_FILE);
+    const parts = [...(recent === null ? [] : changedRecent(store.agentThreadRecent(threadId), recent)), ...lines];
+    const ids = (reading ? fresh : rows).map((row) => row.id);
+    if (parts.length === 0) {
+      if (!reading) store.setMemoryTold(ids, "yes");
+      return null;
+    }
+    return { ids, recent, text: [CREW_MESSAGES.memoryNewsHead, CREW_MESSAGES.memoryNews, ...parts, ...(open.length > 0 ? ["", CREW_MESSAGES.memoryNewsRest] : [])].join("\n") };
   }
 
   toldBefore(agentId: string, at: string): void {
     const { store } = this.deps;
-    store.setMemoryTold(store.untoldMemoryPasses(agentId).filter((row) => row.doneAt !== null && row.doneAt <= at).map((row) => row.id), true);
+    store.setMemoryTold(store.untoldMemoryPasses(agentId).filter((row) => row.doneAt !== null && row.doneAt <= at).map((row) => row.id), "yes");
   }
 }
 
-function changes(applied: Applied[]): string[] {
+const quoted = (text: string) => `«${text.length > NEWS_OLD_CHARS ? `${text.slice(0, NEWS_OLD_CHARS - 1)}…` : text}»`;
+
+export function settled(applied: Applied[]): Applied[] {
+  const out: Applied[] = [];
+  for (const item of applied) {
+    const before = item.old === null ? undefined : out.find((other) => other.file === item.file && other.now === item.old);
+    if (before) Object.assign(before, { ...item, old: before.old });
+    else out.push({ ...item });
+  }
+  return out.filter((item) => item.old !== item.now);
+}
+
+function changedLine(item: Applied): string {
+  if (item.now === null) return `- removed: ${quoted(item.old!)}${item.words ? ` (he said: «${item.words}»)` : item.why.startsWith("moved to ") ? ` (${item.why})` : ""}`;
+  return item.old === null ? `- ${item.section}, new: ${item.now}` : `- ${item.section}: ${item.now}\n  instead of: ${quoted(item.old)}`;
+}
+
+function changedLines(dir: string, applied: Applied[]): string[] {
+  const docs = new Map([...new Set(applied.map((item) => item.file))].filter((file) => file !== ARCHIVE_FILE).map((file) => [file, new MemoryDoc(readMemory(dir, file))]));
+  const files = [...docs.keys()].sort((a, b) => Number(b === MEMORY_FILE) - Number(a === MEMORY_FILE));
   const out: string[] = [];
+  const again: string[] = [];
   let left = NEWS_CHARS;
-  let skipped = 0;
-  const files = [...new Set(applied.map((item) => item.file))].sort((a, b) => Number(b === MEMORY_FILE) - Number(a === MEMORY_FILE));
-  for (const file of files.filter((name) => name !== ARCHIVE_FILE)) {
-    const lines = applied.filter((item) => item.file === file).map((item) => (item.now === null ? `- no longer valid: ${item.old}${item.words ? ` (he said: «${item.words}»)` : ""}` : item.old === null ? `- ${item.section}, new: ${item.now}` : `- ${item.section}: ${item.now}\n  instead of: ${item.old}`));
+  for (const file of files) {
+    const standing = applied.filter((item) => item.file === file && (item.now === null ? !docs.get(file)!.has(item.old!) : docs.get(file)!.has(item.now)));
     const kept: string[] = [];
-    for (const line of lines) {
-      if (line.length > left) {
-        skipped += 1;
-        continue;
-      }
+    for (const item of standing) {
+      const line = changedLine(item);
+      if ((file !== MEMORY_FILE && !NEWS_SECTIONS.has(item.section)) || line.length > left) continue;
       kept.push(line);
       left -= line.length;
     }
     if (kept.length > 0) out.push("", `## What changed in ${file}`, ...kept);
+    if (kept.length < standing.length) again.push(file);
   }
-  return skipped > 0 ? [...out, CREW_MESSAGES.memoryNewsMore(skipped)] : out;
+  return again.length > 0 ? [...out, "", CREW_MESSAGES.memoryNewsFiles(again)] : out;
+}
+
+function changedRecent(before: string | null, after: string): string[] {
+  const lines = (text: string) => new MemoryDoc(text).items().map((item) => item.text);
+  const now = lines(after);
+  const had = lines(before ?? "");
+  const fresh = now.filter((line) => !had.includes(line));
+  const gone = had.filter((line) => !now.includes(line));
+  if (had.length === 0 || fresh.length === now.length) return now.length === 0 && had.length === 0 && before !== null ? [] : ["", `## ${RECENT_FILE} as it is now`, ...(now.length > 0 ? now.map((line) => `- ${line}`) : ["(empty)"])];
+  if (fresh.length === 0 && gone.length === 0) return [];
+  return ["", `## What changed in ${RECENT_FILE}`, ...fresh.map((line) => `- new: ${line}`), ...gone.map((line) => `- removed: ${quoted(line)}`), CREW_MESSAGES.memoryNewsSame(now.length - fresh.length)];
 }

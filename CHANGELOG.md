@@ -19,6 +19,8 @@ How to keep it:
 - Fixed: `crew sub done` and `crew sub stop` also remove a sub-agent's clean worktree when its commits reached the base branch by rebase or cherry-pick, under other hashes; the branch stays.
 - Agents think harder in the text chat: at effort xhigh instead of high. Calls stay at medium.
 - Fixed: what a sub-agent sent with T3's `send_to_user` while it worked was lost; its super agent now gets it with the end of that turn.
+- Fixed: an agent's long conversation is no longer cut down to a summary behind Crew's back. Crew saves the memory and starts a new context before Claude Code would compact it, at 330,000 tokens today; if a compaction happens all the same, Crew notices it, recovers what was lost into the memory files and starts a new context.
+- Fixed: after a new context an agent is no longer flooded with messages that its memory was brought up to date. What changed comes in one short message, or a few when it takes longer than 10 minutes, without repeats.
 
 ## 0.1.0 (67) - 2026-12-23
 
