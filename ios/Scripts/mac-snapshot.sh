@@ -3379,19 +3379,11 @@ search_at() {
   fi
 }
 
-search_texts() {
-  local name missing=""
-  for name in "Spelling and Grammar" Substitutions Transformations Speech; do
-    grep -q "^$name | enabled" <<< "$1" || missing+=" $name;"
-  done
-  [ -z "$missing" ] && echo pass || echo "FAIL (not in Edit:$missing)"
-}
-
 search_right_click() {
-  local way="$1" what="$2" x y w h name offered="" missing=""
+  local what="$1" x y w h name offered="" missing=""
   read -r x y w h _ <<< "$(run_tool frame "$(app_pid)" "=Message")"
   if ! [ "${h:-x}" -eq "${h:-x}" ] 2>/dev/null; then
-    note "right click $way, $what: not checkable, no message field"
+    note "right click, $what: not checkable, no message field"
     return 0
   fi
   run_tool pointer move "$((x + 50))" "$((y + h / 2))" > /dev/null
@@ -3400,31 +3392,26 @@ search_right_click() {
   sleep 0.1
   run_tool pointer rightup "$((x + 50))" "$((y + h / 2))" > /dev/null
   sleep 1.5
-  shot "right-click-$way-$what"
-  run_tool tree "$(app_pid)" | grep AXMenu > "$out/right-click-$way-$what.txt"
+  shot "right-click-$what"
+  run_tool tree "$(app_pid)" | grep AXMenu > "$out/right-click-$what.txt"
   for name in "Spelling and Grammar" Substitutions Transformations Speech; do
-    if grep -q "$name" "$out/right-click-$way-$what.txt"; then offered+=" $name;"; else missing+=" $name;"; fi
+    if grep -q "$name" "$out/right-click-$what.txt"; then offered+=" $name;"; else missing+=" $name;"; fi
   done
-  note "right click $way, $what: $(grep -c AXMenuItem "$out/right-click-$way-$what.txt") items, offers:${offered:- none of the four}, not there:${missing:- none}"
+  note "right click, $what: $(grep -c AXMenuItem "$out/right-click-$what.txt") items, offers:${offered:- none of the four}, not there:${missing:- none}"
   run_tool key escape > /dev/null
   sleep 0.8
 }
 
-search_menu() {
-  local way="$1" agent query found name menu label line
+search_keys() {
+  local agent query found label line
   agent="$(jq -r '.search.agentId // empty' "$seed")"
   query="$(jq -r '.search.query // empty' "$seed")"
   found="$(jq -r '.search.found // empty' "$seed")"
   [ -n "$agent" ] || return 0
-  start "menu-$way" "$width" "$height" -crewDraftsReset YES -crewFindMenu "$way" || return 1
+  start search-menu "$width" "$height" -crewDraftsReset YES || return 1
   open_chat "$agent" chat 3
   note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
   sleep 1
-  for name in Edit Format; do
-    echo "== $name, the cursor in $(run_tool focused "$(app_pid)")"
-    run_tool menu "$(app_pid)" "$name"
-  done > "$out/menus-$way.txt"
-  verdict "search-menu-texts-$way" "$(search_texts "$(cat "$out/menus-$way.txt")")"
   run_tool key f command > /dev/null
   sleep 1
   run_tool type "$query" > /dev/null
@@ -3435,31 +3422,27 @@ search_menu() {
   sleep 0.5
   run_tool key g command+shift > /dev/null
   label+=", ⇧⌘G $(search_wait "1 of $found")"
-  if [ "$label" = "1 of $found, ⌘G 2 of $found, ⇧⌘G 1 of $found" ]; then verdict "search-menu-keys-$way" "pass ($label)"; else verdict "search-menu-keys-$way" "FAIL ($label)"; fi
-  { echo "== Edit while searching"; run_tool menu "$(app_pid)" Edit; } >> "$out/menus-$way.txt"
+  if [ "$label" = "1 of $found, ⌘G 2 of $found, ⇧⌘G 1 of $found" ]; then verdict "search-keys" "pass ($label)"; else verdict "search-keys" "FAIL ($label)"; fi
   run_tool key escape > /dev/null
   sleep 0.8
   run_tool key escape > /dev/null
   sleep 0.8
   line="$(run_tool focused "$(app_pid)")"
-  menu="$(run_tool menu "$(app_pid)" Edit)"
-  { echo "== Edit, the cursor in $line"; echo "$menu"; } >> "$out/menus-$way.txt"
-  verdict "search-menu-texts-without-a-cursor-$way" "$(search_texts "$menu")"
   run_tool key f command > /dev/null
   sleep 1
-  if seen "=Search this chat"; then verdict "search-menu-keys-without-a-cursor-$way" "pass (from $line)"; else verdict "search-menu-keys-without-a-cursor-$way" "FAIL (from $line)"; fi
+  if seen "=Search this chat"; then verdict "search-keys-without-a-cursor" "pass (from $line)"; else verdict "search-keys-without-a-cursor" "FAIL (from $line)"; fi
   run_tool key f command+shift > /dev/null
   sleep 0.8
   line="$(run_tool focused "$(app_pid)")"
-  if [[ "$line" == AXTextField* && "$line" != *"this chat"* ]]; then verdict "search-menu-sidebar-$way" "pass ($line)"; else verdict "search-menu-sidebar-$way" "FAIL (the cursor is in $line)"; fi
+  if [[ "$line" == AXTextField* && "$line" != *"this chat"* ]]; then verdict "search-keys-sidebar" "pass ($line)"; else verdict "search-keys-sidebar" "FAIL (the cursor is in $line)"; fi
   note "composer: $(run_tool click "$(app_pid)" "=Message" AXText)"
   sleep 0.5
   run_tool type "Draft befor the search" > /dev/null
   sleep 0.8
-  search_right_click "$way" word
+  search_right_click word
   run_tool key a command > /dev/null
   sleep 0.5
-  search_right_click "$way" selection
+  search_right_click selection
   composer_clear
   quit_app
 }
@@ -3484,14 +3467,14 @@ search() {
   sleep 0.5
   run_tool type "Draft before the search" > /dev/null
   sleep 1
-  for n in Edit Format File View; do
+  for n in Edit File View; do
     echo "== $n"
     run_tool menu "$(app_pid)" "$n"
   done > "$out/$tag-menus-$mode.txt"
   if grep -qF "Find in Chat… | enabled | F 0" "$out/$tag-menus-$mode.txt" && grep -qF "Search Chats… | enabled | F 1" "$out/$tag-menus-$mode.txt" && ! grep -qF "Find… |" "$out/$tag-menus-$mode.txt"; then
     verdict "search-in-the-menu-$mode" pass
   else
-    verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== Format/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
+    verdict "search-in-the-menu-$mode" "FAIL (Edit: $(sed -n '/== Edit/,/== File/p' "$out/$tag-menus-$mode.txt" | grep -i "find\|search" | tr '\n' ';'))"
   fi
   before="$(run_tool rows "$(app_pid)" long)"
   run_tool key f command > /dev/null
@@ -4646,10 +4629,7 @@ if want flock; then
   flock_view light 49-narrow 900 600
 fi
 if [[ ",$steps," == *",search,"* ]]; then
-  search_menu together
-  search_menu alone
-  search_menu removed
-  search_menu untouched
+  search_keys
   search dark 67-wide 1470 920
   search light 68-default "$width" "$height"
 fi

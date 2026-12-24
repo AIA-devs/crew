@@ -26,9 +26,6 @@ struct CrewCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: .command)
         }
-        if MacSystemMenus.way.texts {
-            TextEditingCommands()
-        }
         CommandGroup(after: .pasteboard) {
             MacFindItems(router: router)
         }

@@ -10,9 +10,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     #endif
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        #if targetEnvironment(macCatalyst)
-        MacSystemMenus.install()
-        #endif
         AppHealth.shared.start(connection: model.connection)
         push.install()
         UINavigationBar.appearance().largeTitleTextAttributes = TitleFont.navigation
