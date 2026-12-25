@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
-import { BUILT_IN_INSTANCES, groupSenders, helperOrder, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
+import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null };
@@ -11,6 +11,8 @@ type FakeHelper = T3Helper & { ordinal: number };
 type FakeTask = T3BackgroundTask & { threadId: string };
 export type HelperInput = { title: string; origin?: string; status?: string; progress?: string | null; result?: string | null; child?: boolean; startedAt?: string };
 export type HelperFields = Partial<Pick<T3Helper, "title" | "status" | "progress" | "result">>;
+
+const BACKGROUND_REFUSAL = "thread.model-selection.set: The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.";
 
 const HELPER_RUN_END: Record<string, string> = { completed: "completed", failed: "failed", cancelled: "cancelled", interrupted: "interrupted", stopped: "interrupted" };
 export type FakeSecretAnswer = { threadId: string; id: string; type: "save" | "decline"; secret?: string };
@@ -339,6 +341,23 @@ export class FakeT3 implements T3 {
     if (at >= 0) this.taskList.splice(at, 1);
   }
 
+  backgroundEnds(threadId: string, taskId: string, end: { empty?: boolean; notice?: boolean } = {}): string {
+    const task = this.taskList.find((item) => item.threadId === threadId && item.taskId === taskId);
+    if (!task) throw new Error(`fake T3: no background task ${taskId} on ${threadId}`);
+    if (this.activeRun(threadId)) throw new Error(`fake T3: a turn is running on ${threadId}`);
+    this.endBackgroundTask(threadId, taskId);
+    const text = task.kind === "subagent" ? "Agent terminated early due to an API error: You've hit your 5-hour limit" : `Background command "${task.description ?? task.command ?? taskId}" completed (exit code 0)`;
+    const runId = this.enqueueRun(threadId, text, "agent");
+    this.messageList.get(threadId)!.at(-1)!.creationSource = "provider";
+    const idle = (kind: string) => this.items.push({ threadId, runId, kind, text: "", at: this.iso() });
+    idle("notification");
+    if (!end.empty) return runId;
+    if (end.notice) idle("system_notice");
+    idle("checkpoint");
+    this.finishRun(this.activeRun(threadId)!, null, "completed");
+    return runId;
+  }
+
   pendingRequests(threadId: string): T3Request[] {
     this.readCheck();
     return this.requests.filter((r) => r.threadId === threadId && r.status === "pending").map((r) => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, payload: r.payload }));
@@ -409,6 +428,12 @@ export class FakeT3 implements T3 {
     return null;
   }
 
+  didNothing(runId: string): boolean {
+    this.readCheck();
+    if (this.items.some((item) => item.runId === runId && !IDLE_ITEMS.has(item.kind))) return false;
+    return ![...this.messageList.values()].some((list) => list.some((message) => message.runId === runId && message.role === "assistant"));
+  }
+
   loginFailure(runId: string): boolean {
     this.readCheck();
     return [...this.runList.values()].some((runs) => runs.some((run) => run.runId === runId && run.login === true));
@@ -455,6 +480,7 @@ export class FakeT3 implements T3 {
     const thread = this.threads.get(threadId);
     if (!thread || thread.deletedAt) throw new Error("T3 thread not found");
     if (this.activeRun(threadId) && selection.instanceId !== thread.selection?.instanceId) throw new Error(`Thread ${threadId} has an active turn. Wait for it to finish, then retry the provider selection change.`);
+    if (this.backgroundTasks(threadId) > 0 && selection.instanceId !== thread.selection?.instanceId) throw new Error(BACKGROUND_REFUSAL);
     this.selectionSets.push({ threadId, selection: { ...selection } });
     thread.selection = { ...selection };
     thread.model = selection.model;

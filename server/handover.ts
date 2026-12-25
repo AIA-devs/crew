@@ -4,7 +4,7 @@ import { limitHit } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_HEAD, loginLost } from "./logins.ts";
 import { aboveSilent, CREW_MESSAGES, TOOLS_HEAD } from "./protocol.ts";
 import type { T3, T3Message, T3Run, T3Step } from "./t3/types.ts";
-import { COMPACT_TEXT, HARNESS_TAG, isTerminal } from "./t3/types.ts";
+import { COMPACT_TEXT, emptyRun, HARNESS_TAG, isTerminal } from "./t3/types.ts";
 
 export const HANDOVER_HEAD = "## After the move: what you need to continue";
 export const REMINDER_HEAD = "## After the compaction: what the summary does not keep";
@@ -70,7 +70,7 @@ export type Stopped = { runId: string; text: string; login: boolean };
 type About = (runId: string) => { given: string | null; before: string | null; repeated: boolean } | null;
 
 function failedLogins(t3: T3, threadId: string): T3Run[] {
-  const ran = t3.runs(threadId, 0).filter((run) => run.status !== "queued" && run.status !== "cancelled");
+  const ran = t3.runs(threadId, 0).filter((run) => run.status !== "queued" && run.status !== "cancelled" && !emptyRun(t3, run));
   const last = ran.findLastIndex((run) => !loginLost(t3, run));
   return ran.slice(last + 1);
 }
@@ -80,7 +80,7 @@ export function stoppedHeading(stopped: Stopped): string {
 }
 
 export function stoppedTurn(t3: T3, threadId: string, about: About): Stopped | null {
-  const last = lastRan(t3, threadId);
+  const last = t3.runs(threadId, 0).findLast((run) => run.status !== "queued" && run.status !== "cancelled" && !emptyRun(t3, run));
   if (!last) return null;
   const login = loginLost(t3, last);
   if (!login && limitHit(t3, last) === null) return null;
@@ -96,8 +96,8 @@ export function stoppedTurn(t3: T3, threadId: string, about: About): Stopped | n
     return [item.known?.repeated ? "" : ownWords(item.known?.given ?? texts[0] ?? ""), ...texts.slice(1).map(ownWords)];
   });
   const queued = t3
-    .runs(threadId, last.ordinal)
-    .filter((behind) => behind.status === "queued")
+    .runs(threadId, run.ordinal)
+    .filter((behind) => (behind.status === "queued" && behind.ordinal > last.ordinal) || emptyRun(t3, behind))
     .map((behind) => ownWords(t3.runUserMessage(behind.runId)?.text ?? ""));
   const waiting = [...failed, ...queued].filter(Boolean);
   const steps = stepLines((t3.runSteps?.(run.runId) ?? []).filter((step) => step.type !== "assistant_message" || !(isLimitStep(step.text) || isLoginText(step.text))));

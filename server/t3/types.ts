@@ -177,6 +177,7 @@ export interface T3 {
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
   usageLimit(runId: string): T3Limit | null;
+  didNothing(runId: string): boolean;
   loginFailure?(runId: string): boolean;
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null;
   runActivity(runId: string): { at: string; text: string } | null;
@@ -208,6 +209,8 @@ export const COMPACT_TEXT = "/compact";
 export const SEND_TO_USER = /(?:^|_)send_to_user$/;
 
 export const HARNESS_TAG = /^<(system-reminder|task-notification|local-command-[a-z-]+|command-(name|message|args)|bash-(input|stdout|stderr))>/i;
+
+export const IDLE_ITEMS: ReadonlySet<string> = new Set(["notification", "system_notice", "checkpoint", "user_message", "handoff"]);
 
 export const STEP_TYPES: ReadonlySet<string> = new Set(["assistant_message", "command_execution", "file_change", "dynamic_tool", "subagent", "web_search"]);
 
@@ -258,6 +261,14 @@ export function waitsOnPrompt(item: { type: string; status: string } | null): bo
 
 export function isTerminal(status: RunStatus): boolean {
   return TERMINAL_STATUSES.has(status);
+}
+
+export function emptyRun(t3: Pick<T3, "didNothing">, run: T3Run): boolean {
+  return run.status === "completed" && t3.didNothing(run.runId);
+}
+
+export function turnActive(t3: Pick<T3, "runs">, threadId: string): boolean {
+  return t3.runs(threadId).some((run) => ACTIVE_STATUSES.has(run.status));
 }
 
 export function currentRun(t3: Pick<T3, "latestRun" | "runs">, threadId: string): T3Run | null {

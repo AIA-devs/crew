@@ -1216,6 +1216,77 @@ describe("Claude's usage limit", () => {
     assert.equal(told.split("Разбор до лимита.").length, 2, "what it sent before the limit comes once, with the next turn end");
   });
 
+  test("background work that ends while the limit holds starts turns in which Claude does nothing: they end no pause, wake nobody and close no background job, and after the reset each thread gets its one continue; a turn that works ends the pause as before", async () => {
+    app = makeApp();
+    const { alpha, beta } = await boot(app);
+    const thread = await sub(app, "beta");
+    const other = await sub(app, "beta", "Проверить тесты");
+    const job = (await (await app.subs.background("beta", "Прогони e2e и скажи итог.")).started)!;
+    await app.actions.andreiText("alpha", "Сделай отчёт");
+    app.fake.sendToUser(thread, "Разбор до лимита.");
+    const command = (threadId: string, description: string) => app.fake.addBackgroundTask(threadId, { description, command: "npm test" });
+    const reviewer = app.fake.addBackgroundTask(thread, { kind: "subagent", description: "Review" });
+    const [suite, guards, scenes] = ["suite", "guards", "scenes"].map((name) => command(thread, name)) as [string, string, string];
+    const [own, e2e, checks] = [command(alpha, "own"), command(job, "e2e"), command(other, "checks")];
+    app.clock.set("2026-12-01T12:38:50.000Z");
+    for (const threadId of [thread, other, job, alpha]) app.fake.hitLimit(threadId, RESET);
+    const poll = async (at: string) => {
+      app.clock.set(`2026-12-01T${at}.000Z`);
+      for (let i = 0; i < 3; i += 1) await app.supervisor.poll();
+      await app.watchdog.pass();
+      if (app.fake.activeRun(beta)) app.fake.reply(beta, "(silent)");
+      await app.supervisor.poll();
+      await app.agents.kick("beta");
+    };
+    await poll("12:38:52");
+    const paused = () => app.limits.list().map((pause) => pause.threadId).sort();
+    const told = () => sentTo(app, beta).filter((text) => text.startsWith("[Sub-agent"));
+    assert.deepEqual(paused(), [thread, other, job, alpha].sort());
+    const before = told();
+    assert.equal(before.join("\n").split("· paused: Claude usage limit]").length, 4, "one line for each of the three");
+    app.fake.backgroundEnds(thread, reviewer, { empty: true, notice: true });
+    await poll("12:39:40");
+    app.subs.park("beta", thread, "waits for the reset");
+    app.fake.backgroundEnds(thread, suite, { empty: true });
+    app.fake.backgroundEnds(job, e2e, { empty: true });
+    app.fake.backgroundEnds(alpha, own, { empty: true });
+    await poll("12:50:18");
+    app.fake.backgroundEnds(thread, guards, { empty: true });
+    await poll("12:50:20");
+    app.fake.backgroundEnds(thread, scenes, { empty: true });
+    await poll("12:55:48");
+    assert.deepEqual(paused(), [thread, other, job, alpha].sort(), "nothing was done, so nothing shows that the limit is gone");
+    assert.deepEqual(told(), before, "beta hears of the pauses once");
+    assert.ok(app.subs.parkOf(app.store.sub(thread)!), "the park holds");
+    assert.deepEqual([app.store.sub(job)!.state, app.fake.thread(job)!.archivedAt], ["active", null]);
+    assert.equal(app.hub.bannerFrame().text, BANNER);
+    assert.deepEqual(app.store.events("subagent-run-ended").filter((event) => (event.detail as { empty?: boolean }).empty).length, 5);
+
+    app.fake.backgroundEnds(other, checks);
+    app.fake.reply(other, "Тесты зелёные.");
+    await poll("12:57:00");
+    assert.deepEqual(paused(), [thread, job, alpha].sort(), "a turn that worked ends the pause");
+    assert.deepEqual(told().slice(before.length), [`[Sub-agent ${other} «Проверить тесты» · turn ended · completed]\nТесты зелёные.`]);
+
+    const continued = () => [thread, job, alpha].map((threadId) => sentTo(app, threadId).filter((text) => text === LIMIT_RESUME_TEXT || text === LIMIT_RESUME_AGENT_TEXT).length);
+    await poll("13:00:30");
+    assert.deepEqual(continued(), [0, 0, 0]);
+    await poll("13:01:00");
+    assert.deepEqual(continued(), [1, 1, 1]);
+    await poll("13:05:00");
+    assert.deepEqual(continued(), [1, 1, 1]);
+    app.fake.reply(thread, "Рассылка готова.");
+    app.fake.reply(job, "e2e зелёные.");
+    app.fake.reply(alpha, "Отчёт готов.");
+    await poll("13:06:00");
+    assert.deepEqual(paused(), []);
+    assert.deepEqual(texts(app, "alpha"), ["Отчёт готов."]);
+    assert.equal(app.store.sub(job)!.state, "done");
+    const ended = told().slice(before.length).join("\n\n");
+    assert.match(ended, /with send_to_user\)\nРазбор до лимита\.\n\n\(final text\)\nРассылка готова\./, "what it sent before the limit is not lost");
+    assert.doesNotMatch(ended, /\(no text\)/);
+  });
+
   test("a sub-agent on its own subscription's instance is paused by that subscription's limit: the event, the notice and the banner name it, its reset comes from that account, and crew sub switch moves it and continues it at once, or again once T3 takes the message", async () => {
     const usageFetch = async (url: string, init: { headers: Record<string, string> }) => {
       const micro = init.headers.authorization === "Bearer micro1-token";
@@ -1933,6 +2004,66 @@ describe("a fallback chain of Claude subscriptions", () => {
     await app.supervisor.poll();
     await app.subs.send("alpha", idle, "Продолжай.");
     assert.deepEqual([running, idle].map((id) => [app.store.sub(id)!.provider, app.fake.thread(id)!.selection!.instanceId]), [["claudeMicro1", "claudeMicro1"], ["claudeMicro1", "claudeMicro1"]]);
+  });
+
+  test("a sub-agent the limit stops while its background commands run is not moved before they have ended, as T3 would refuse it; then it moves at once, knows what ended meanwhile, and its super agent hears of the pause and of the move, once each", async () => {
+    chainApp({ owner: 10, micro: 10 }, {}, [{ id: "alpha", name: "Alpha", subProvider: ["claudeMicro1", "claudeSub"] }, { id: "beta", name: "Beta" }]);
+    await app.usage.check();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    assert.equal(on(thread), "claudeMicro1");
+    app.fake.work(thread, { type: "file_change", path: "letters/ru.md" });
+    const reviewer = app.fake.addBackgroundTask(thread, { kind: "subagent", description: "Review" });
+    const [suite, guards, scenes] = ["suite", "guards", "scenes"].map((description) => app.fake.addBackgroundTask(thread, { description })) as [string, string, string];
+    app.clock.set("2026-12-01T12:38:50.000Z");
+    app.fake.hitLimit(thread, RESET, "You've hit your 5-hour limit · resets 1pm (UTC)");
+    const poll = async (at: string) => {
+      app.clock.set(`2026-12-01T${at}.000Z`);
+      for (let i = 0; i < 3; i += 1) await app.supervisor.poll();
+      if (app.fake.activeRun(alpha)) app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+      await app.agents.kick("alpha");
+    };
+    const told = () => sentTo(app, alpha).filter((text) => text.startsWith("[Sub-agent"));
+    const refused = () => app.store.events("subagent-switch-failed").length;
+    await poll("12:38:52");
+    const line = `[Sub-agent ${thread} «Сделать рассылку» · paused: usage limit of claudeMicro1 (Claude · micro1)]\nIts turn stopped on the usage limit of claudeMicro1 (Claude · micro1), which resets Tue 2026-12-01 13:00. Crew continues it there by itself after the reset, or on claudeSub (Claude · Sub-agents) as soon as its own background work has ended (T3 moves it only then); nothing to do.`;
+    assert.deepEqual(told(), [line]);
+    app.fake.backgroundEnds(thread, reviewer, { empty: true, notice: true });
+    await poll("12:39:40");
+    app.fake.backgroundEnds(thread, suite, { empty: true });
+    await poll("12:50:18");
+    app.fake.backgroundEnds(thread, guards, { empty: true });
+    await poll("12:50:20");
+    assert.deepEqual([on(thread), told(), refused(), sentTo(app, thread)], ["claudeMicro1", [line], 0, []], "T3 is not asked while it must refuse");
+    app.fake.failNextSelection = "The current session is still running background agents or commands";
+    app.fake.backgroundEnds(thread, scenes, { empty: true });
+    await poll("12:55:48");
+    assert.deepEqual([on(thread), refused()], ["claudeMicro1", 1], "a refusal all the same is not repeated on every poll");
+    await poll("12:56:48");
+    assert.deepEqual([on(thread), refused(), app.limits.list()], ["claudeSub", 1, []], "minutes before the reset");
+    assert.deepEqual(sentTo(app, thread).length, 1);
+    const handed = sentTo(app, thread)[0]!;
+    assert.equal(said(handed), limitSwitchText("claudeMicro1 (Claude · micro1)", "claudeSub (Claude · Sub-agents)"));
+    const parts = ["## Your turn that the usage limit stopped", "- changed: letters/ru.md", "Waiting behind it, not handled yet:", 'Background command "suite" completed (exit code 0)', 'Background command "guards" completed (exit code 0)', 'Background command "scenes" completed (exit code 0)', "act on the message at the top"];
+    assert.deepEqual(parts.filter((part) => !handed.includes(part)), []);
+    assert.deepEqual(told().length, 2);
+    assert.ok(told()[1]!.startsWith(`[Sub-agent ${thread} «Сделать рассылку» · moved to claudeSub (Claude · Sub-agents)]\n`));
+    await poll("13:01:00");
+    app.fake.reply(thread, "Рассылка готова.");
+    await poll("13:02:00");
+    assert.deepEqual(told().slice(2), [`[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]\nРассылка готова.`]);
+    assert.equal(sentTo(app, thread).length, 1, "the old reset does not continue it again");
+
+    const late = await sub(app, "alpha", "Позднее");
+    const last = app.fake.addBackgroundTask(late, { description: "last" });
+    app.fake.hitLimit(late, "2026-12-01T14:00:00.000Z");
+    await poll("13:03:00");
+    app.fake.backgroundEnds(late, last, { empty: true });
+    await poll("14:00:30");
+    assert.equal(on(late), "claudeMicro1", "its own subscription has room again: a move would only cost it its context");
+    await poll("14:01:00");
+    assert.deepEqual([on(late), sentTo(app, late)], ["claudeMicro1", [LIMIT_RESUME_TEXT]]);
   });
 
   test("work paused because no subscription had room moves as soon as the next one has room again, before its own limit resets", async () => {

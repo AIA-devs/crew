@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
-import { groupSenders, helperOrder, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
+import { groupSenders, helperOrder, IDLE_ITEMS, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
 
@@ -64,6 +64,9 @@ export const SENT_TO_USER_SQL =
 
 export const COMPACTIONS_SQL =
   "SELECT turn_item_id, run_id, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at, json_extract(payload_json, '$.beforeTokenCount') AS before, json_extract(payload_json, '$.afterTokenCount') AS after FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'compaction' AND status = 'completed' ORDER BY +ordinal";
+
+export const DID_SOMETHING_SQL = `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type NOT IN (${[...IDLE_ITEMS].map((type) => `'${type}'`).join(", ")}))
+  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant') AS did`;
 
 const RESULT_KEPT = 2000;
 const CACHED_MAX = 5000;
@@ -571,6 +574,10 @@ export class T3Reader {
     if (!row) return null;
     const resetAt = typeof row.reset_at === "string" && Number.isFinite(Date.parse(row.reset_at)) ? new Date(Date.parse(row.reset_at)).toISOString() : null;
     return { resetAt, message: String(row.message ?? "") };
+  }
+
+  didNothing(runId: string): boolean {
+    return Number(this.query((sql) => sql(DID_SOMETHING_SQL).get(runId, runId))?.did ?? 1) === 0;
   }
 
   loginFailure(runId: string): boolean {
