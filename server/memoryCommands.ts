@@ -4,6 +4,7 @@ import { UserError } from "./errors.ts";
 import { MemoryDoc, sameSection } from "./memoryDoc.ts";
 import { closedSlugs, EARLIER_DIR, keepEarlier, openSlugs, purgeArchive, readMemory, TASK_BUDGET, writeMemory } from "./memoryFiles.ts";
 import { ARCHIVE_FILE, FACTS_SECTION, isForgotten, isRule, likeness, LINE_MAX, MEMORY_FILE, recall, RECENT_FILE, RULES_SECTION, withoutStamp, WORDS_MAX } from "./memoryPass.ts";
+import { joinPointers, type TrimLine, trimPlan } from "./memoryTrim.ts";
 import { ownerName } from "./protocol.ts";
 import { doubtLines, quoteDoubts, type Spoken } from "./quotes.ts";
 import type { Store } from "./store.ts";
@@ -35,22 +36,6 @@ function clean(text: string, max: number, what: string): string {
   if (!flat) throw new UserError(`${what} is empty`);
   if (flat.length > max) throw new UserError(`${what} is ${flat.length} characters; keep it to one line of at most ${max}, or make two lines of it`);
   return flat;
-}
-
-const WILL = "(?:(?:also|now|again|still|just|only) )?(?:wants?|wanted|decided|decides|said|says|approved|approves|chose|chooses|picked|rejected|refused|allows?|allowed|confirmed|agreed|agrees|prefers?|ordered|ok|oked|does not want|doesn't want|did not want|will not|won't|asks? (?:for|to|that)|finds|thinks|corrected|cancelled|dropped)";
-const NOT_HIS = "(?<!\\b(?:to|for|or|and|from|by|with|on|about|via|told|tell|asks?|asked|asking|waits|waiting|needs|gave|give) )";
-const NOT_YET = "(?<!\\b(?:without|after|until|needs|for|before) )";
-
-function ownerLine(owner: string): (text: string) => boolean {
-  const name = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const tests = [
-    /\(«[^»]+»(?:, \d{4}-\d{2}-\d{2})?\)$/,
-    /\bcall\)?: /i,
-    new RegExp(`${NOT_HIS}(?<!\\p{L})${name}(?: \\([^)]*\\))?(?: (?:on|\\d)[^:;.]{0,25})?: `, "iu"),
-    new RegExp(`${NOT_HIS}(?<!\\p{L})(?:${name}|he) ${WILL}(?!\\p{L})`, "iu"),
-    new RegExp(`${NOT_YET}(?<!\\p{L})(?:${name}'s|his) (?:decisions?|words|wish(?:es)?|rules?|choice|yes|no)(?!\\p{L})`, "iu"),
-  ];
-  return (text) => tests.some((test) => test.test(text));
 }
 
 export class MemoryCommands {
@@ -236,33 +221,43 @@ export class MemoryCommands {
     if (!before) throw new UserError(`there is no ${file}`, 404);
     if (before.length <= TASK_BUDGET) return `${file} is ${before.length} characters, within its budget of ${TASK_BUDGET}`;
     const doc = new MemoryDoc(before);
+    const day = this.deps.day();
     const name = `${slug}-${[1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !closedSlugs(dir).includes(`${slug}-${n}`)) ?? Date.now()}`;
-    const pointer = `Older lines are in closed/${name}.md (${this.deps.day()})`;
-    const moved = new MemoryDoc(`# ${slug}: older lines, moved ${this.deps.day()}\n`);
-    const keep = (section: string) => ["State", "Decisions", "Goal"].some((other) => sameSection(other, section));
-    const oldest = [...doc.sections()].filter((section) => !keep(section)).reverse().flatMap((section) => {
-      const items = doc.items(section);
-      return newestFirst(items.map((item) => item.text)) ? items.reverse() : items;
-    });
-    const decisions = doc.items("Decisions");
-    const later = newestFirst(decisions.map((item) => item.text)) ? [...decisions].reverse() : decisions;
-    const his = ownerLine(ownerName());
+    const moved = new MemoryDoc(`# ${slug}: older lines, moved ${day}\n`);
+    joinPointers(doc, slug, day);
+    const { stalePlain, staleHis, alive } = trimPlan(doc, slug, day, ownerName());
+    const rest = new MemoryDoc(doc.toString());
+    for (const line of [...stalePlain, ...staleHis, ...alive]) rest.remove(line.text, line.section);
+    const fixed = rest.toString().length;
     const held: string[] = [];
-    for (const item of [...oldest.filter((line) => !his(line.text)), ...oldest.filter((line) => his(line.text)), ...later.slice(0, Math.max(0, later.length - 5))]) {
-      if (doc.toString().length + pointer.length + 3 <= TASK_BUDGET) break;
-      moved.add(item.section, item.text);
-      if (sameSection(item.section, "Decisions") || his(item.text)) held.unshift(item.text);
-      doc.remove(item.text, item.section);
-    }
-    if (moved.items().length === 0) return `${file} is ${before.length} characters, but only its State, Goal and newest Decisions are left: shorten those yourself`;
-    doc.add("Facts", pointer, "end");
-    writeMemory(dir, `closed/${name}.md`, moved.toString());
+    const size = () => doc.toString().length;
+    const take = (lines: TrimLine[]): number => {
+      let taken = 0;
+      for (const line of lines) {
+        if (size() <= TASK_BUDGET) break;
+        moved.add(line.section, line.text);
+        if (line.named) held.unshift(line.text);
+        doc.remove(line.text, line.section);
+        taken += 1;
+      }
+      return taken;
+    };
+    take(stalePlain);
+    if (fixed <= TASK_BUDGET) take(staleHis);
+    const fresh = fixed <= TASK_BUDGET ? take(alive) : 0;
+    const count = moved.items().length;
+    const byHand = `what trimming never takes (State, Goal, Sub-agent, text above the first section) is ${fixed} characters alone: shorten that yourself`;
+    if (count === 0 && size() > TASK_BUDGET) return `${file} is ${before.length} characters, and trimming finds nothing to take; ${byHand}`;
+    if (count > 0) writeMemory(dir, `closed/${name}.md`, moved.toString());
     writeMemory(dir, file, doc.toString());
     this.deps.changed(agentId);
+    if (count === 0) return `${file}: the lines that point to older lines in closed/ are one line now; it is ${size()} characters`;
     const shown = held.slice(0, TRIMMED_SHOWN);
     return [
-      `moved ${moved.items().length} older lines of ${file} to closed/${name}.md; it is ${doc.toString().length} characters now`,
-      ...(held.length > 0 ? [`${held.length} of them may hold what ${ownerName()} said or decided, and no new context sees them there. Put what still holds back: crew note ${slug} --decision`] : []),
+      `moved ${count} ${count === 1 ? "line" : "lines"} of ${file} to closed/${name}.md; it is ${size()} characters now`,
+      ...(size() > TASK_BUDGET ? [`That is still over its budget of ${TASK_BUDGET}; ${byHand}`] : []),
+      ...(fresh > 0 ? [`What is older than yesterday was not enough, so ${fresh} of them ${fresh === 1 ? "is" : "are"} newer or among his newest decisions: the file probably holds several tasks. Better split it, one file for each: crew note <slug>${fixed > TASK_BUDGET / 2 ? `; and ${byHand}` : ""}`] : []),
+      ...(held.length > 0 ? [`${held.length} of them may hold what ${ownerName()} said or decided, and no new context sees them there. A decision of his holds until he changes it, however old it is: put each line below that still holds back, shorter, or into a file of its own: crew note <slug> --decision`] : []),
       ...shown.map((line) => `- ${line.length > TRIMMED_CHARS ? `${line.slice(0, TRIMMED_CHARS - 1)}…` : line}`),
       ...(held.length > shown.length ? [`and ${held.length - shown.length} older ones, only in closed/${name}.md`] : []),
     ].join("\n");

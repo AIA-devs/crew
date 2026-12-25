@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
@@ -847,15 +847,73 @@ describe("crew remember, note, forget and task", () => {
     assert.throws(() => commands.note("alpha", { slug: "shop", kind: "fact", text: "x", words: null, replace: null }), /is closed/);
     const facts = Array.from({ length: 60 }, (_, i) => `- Fact ${60 - i} ${"x".repeat(290)} (2026-11-${String(30 - Math.floor(i / 2)).padStart(2, "0")})`).join("\n");
     writeFileSync(join(dir, "tasks", "big.md"), `# big\n\n## State\n- Runs.\n\n## Facts\n${facts}\n`);
-    assert.match(commands.trim("alpha", "big"), /moved \d+ older lines of tasks\/big\.md to closed\/big-1\.md/);
-    assert.ok(read("tasks/big.md").length <= 12_100);
-    assert.match(read("tasks/big.md"), /Fact 60 [\s\S]*Older lines are in closed\/big-1\.md/);
+    assert.match(commands.trim("alpha", "big"), /^moved \d+ lines of tasks\/big\.md to closed\/big-1\.md/);
+    assert.ok(read("tasks/big.md").length <= 12_000);
+    assert.match(read("tasks/big.md"), /Fact 60 [\s\S]*Older lines are in closed\/big-\*\.md \(2026-12-01\)/);
     assert.match(read("closed/big-1.md"), /Fact 1 /);
     const lines = (text: string) => new MemoryDoc(text).items().filter((item) => item.text.startsWith("Fact ")).length;
     assert.equal(lines(read("tasks/big.md")) + lines(read("closed/big-1.md")), 60);
+    const crews = (...names: string[]) => names.map((name) => `- Older lines are in closed/${name}.md (2026-11-30)\n`).join("");
+    const pointers = () => new MemoryDoc(read("tasks/big.md")).items().map((item) => item.text).filter((text) => text.includes("closed/"));
+    writeFileSync(join(dir, "tasks", "big.md"), `# big\n\n## Facts\n${facts}\n${crews("big-1", "big-2", "big-1798168481467")}`);
+    assert.match(commands.trim("alpha", "big"), /to closed\/big-2\.md/);
+    assert.deepEqual(pointers(), ["Older lines are in closed/big-*.md (2026-12-01)"]);
+    writeFileSync(join(dir, "tasks", "big.md"), `# big\n\n## Facts\n${facts}\n- More, still true: facts/big.md. The rest: closed/big-*.md\n${crews("big-2")}`);
+    commands.trim("alpha", "big");
+    assert.deepEqual(pointers(), ["More, still true: facts/big.md. The rest: closed/big-*.md"], "one line that points there is enough, also one written by hand");
   });
 
-  test("trimming moves what he said last, and names every such line it did move", () => {
+  test("trimming takes what is old before what is fresh, his words after plain lines of the same age, and never the State, the Goal, the Sub-agent or the pointer", () => {
+    app = makeApp();
+    setOwnerName("Andrei");
+    const { commands } = app;
+    const dir = app.agents.memoryDir("alpha");
+    const pad = (text: string, end = "") => `- ${text} ${"x".repeat(496 - text.length - end.length)}${end}\n`;
+    const fact = (text: string, day: string) => pad(text, ` (${day})`);
+    const never = ["Runs.", "Sell chairs.", "crew:12345678 builds the shelf", "Older lines are in closed/shop-*.md (2026-12-01)"];
+    const file = (state: number) =>
+      `# shop\n\n## State\n- Runs. ${"y".repeat(state)}\n\n## Decisions\n${[7, 6, 5, 4, 3].map((n) => pad(`2026-11-0${n}: D${n} the sign`)).join("")}${pad("2026-11-15: Mine: M1 no carpet")}${[2, 1].map((n) => pad(`2026-11-0${n}: D${n} the sign`)).join("")}\n## Goal\n- Sell chairs.\n\n## Facts\n${fact("P1 the paint", "2026-12-01")}${fact("H2 Andrei wants blue", "2026-12-01")}${fact("P2 the till, due 31.12", "2026-11-30")}${pad("U1 the lamp takes 10-15 minutes")}${fact("P3 the door", "2026-11-20")}${fact("H1 Andrei wants no bell", "2026-11-19")}${fact("P4 the floor", "2026-11-10")}- Older lines are in closed/shop-*.md (2026-12-01)\n\n## Sub-agent\n- crew:12345678 builds the shelf (2026-11-01)\n`;
+    const order = ["P4", "M1", "P3", "U1", "D1", "D2", "H1", "P2", "P1", "D3", "D4", "D5", "D6", "D7", "H2"];
+    const label = (text: string) => /\b[DHMPU]\d\b/.exec(text)![0];
+    for (let n = 1; n <= order.length; n += 1) {
+      rmSync(join(dir, "closed"), { recursive: true, force: true });
+      writeFileSync(join(dir, "tasks", "shop.md"), file(12_000 + n * 499 - 250 - file(0).length));
+      const answer = commands.trim("alpha", "shop");
+      assert.deepEqual(new MemoryDoc(read("closed/shop-1.md")).items().map((item) => label(item.text)).sort(), order.slice(0, n).sort(), `${n} lines`);
+      for (const line of never) assert.ok(read("tasks/shop.md").includes(line), line);
+      assert.equal(/probably holds several tasks/.test(answer), n > 7, answer);
+      const named = answer.split("\n").filter((line) => line.startsWith("- ")).map(label);
+      assert.deepEqual(named.sort(), order.slice(0, n).filter((name) => /[DHM]/.test(name)).sort());
+      assert.equal(/holds until he changes it.*back, shorter, or into a file of its own/.test(answer), named.length > 0);
+    }
+    rmSync(join(dir, "closed"), { recursive: true, force: true });
+    writeFileSync(join(dir, "tasks", "shop.md"), file(12_000));
+    const answer = commands.trim("alpha", "shop");
+    assert.deepEqual(new MemoryDoc(read("closed/shop-1.md")).items().map((item) => label(item.text)).sort(), ["M1", "P3", "P4", "U1"], "a State over the limit by itself costs no words of his and nothing fresh");
+    assert.match(answer, /still over its budget of 12000; what trimming never takes .* shorten that yourself/);
+    assert.match(commands.trim("alpha", "shop"), /trimming finds nothing to take; what trimming never takes/);
+  });
+
+  test("a log on one day, or with times only, goes from its oldest end, and a line without a date counts as written with the line before it", () => {
+    app = makeApp();
+    const { commands } = app;
+    const dir = app.agents.memoryDir("alpha");
+    const trimmed = (heading: string, lines: string[]) => {
+      rmSync(join(dir, "closed"), { recursive: true, force: true });
+      writeFileSync(join(dir, "tasks", "shop.md"), `# shop\n\n## ${heading}\n${lines.map((line) => `- ${line}\n`).join("")}`);
+      const answer = commands.trim("alpha", "shop");
+      return { fresh: /several tasks/.test(answer), first: new MemoryDoc(read("closed/shop-1.md")).items()[0]!.text.slice(0, 6) };
+    };
+    const x = "x".repeat(300);
+    const clock = (n: number) => `${String(8 + Math.floor(n / 6)).padStart(2, "0")}:${n % 6}0`;
+    const count = Array.from({ length: 42 }, (_, n) => n);
+    assert.deepEqual(trimmed("Facts", count.map((n) => `Fact${String(42 - n).padStart(2, "0")} ${x} (2026-12-01)`)), { fresh: true, first: "Fact01" });
+    assert.deepEqual(trimmed("Log 2026-12-01", count.map((n) => `${clock(41 - n)} ${x}`)), { fresh: true, first: "08:00 " });
+    assert.deepEqual(trimmed("Log 2026-11-20", count.map((n) => `${clock(n)} ${x}`)), { fresh: false, first: "08:00 " });
+    assert.deepEqual(trimmed("Log", ["30.11 07:50 opened", ...count.map((n) => `${clock(n)} ${x}`)]), { fresh: true, first: "30.11 " });
+  });
+
+  test("trimming knows his words from words about him, and names the newest 30 lines that may be his", () => {
     app = makeApp();
     setOwnerName("Andrei");
     const { commands } = app;
@@ -868,23 +926,16 @@ describe("crew remember, note, forget and task", () => {
       "21.11 blue paint is his decision.",
     ];
     const other = ["Told Andrei: the paint is dry.", "Waiting for Andrei: two answers.", "Not started without his yes."];
-    const write = (journal: number) => writeFileSync(file, `# shop\n\n## State\n- Runs.\n\n## Decisions\n${log(7, (n) => `2026-11-0${n}: Decision ${n}.`)}\n## Sub-agent\n${[...his, ...other].map((line) => `- ${line}\n`).join("")}${log(journal, (n) => `Step ${n}`)}`);
-    write(60);
+    writeFileSync(file, `# shop\n\n## State\n- Runs.\n\n## Decisions\n${log(7, (n) => `2026-11-0${n}: Decision ${n}.`)}\n## Facts\n${[...his, ...other].map((line) => `- ${line}\n`).join("")}${log(60, (n) => `Step ${n}`)}`);
     assert.equal(commands.trim("alpha", "shop").split("\n").length, 1, "the journal alone was enough");
     for (const line of [...his, "Decision 1."]) assert.ok(read("tasks/shop.md").includes(line), line);
     for (const line of other) assert.ok(read("closed/shop-1.md").includes(line), line);
 
-    writeFileSync(file, `# shop\n\n## State\n- ${"Runs. ".repeat(1900)}\n\n## Decisions\n${log(7, (n) => `2026-11-0${n}: Decision ${n}.`)}\n## Sub-agent\n${[...his, ...other].map((line) => `- ${line}\n`).join("")}`);
-    const [first, head, ...listed] = commands.trim("alpha", "shop").split("\n");
-    assert.match(first!, /^moved 9 older lines/);
-    assert.match(head!, /^6 of them may hold what Andrei said or decided.*crew note shop --decision$/);
-    assert.deepEqual(listed.map((line) => line.slice(2, 30)), ["2026-11-02: Decision 2. xxxx", "2026-11-01: Decision 1. xxxx", ...[...his].reverse().map((line) => line.slice(0, 28))]);
-
-    writeFileSync(file, `# shop\n\n## State\n- ${"Runs. ".repeat(2010)}\n\n## Sub-agent\n${log(45, (n) => `Andrei wants thing ${n}.`)}`);
+    writeFileSync(file, `# shop\n\n## State\n- ${"Runs. ".repeat(1950)}\n\n## Facts\n${log(45, (n) => `Andrei wants thing ${n}.`)}`);
     const many = commands.trim("alpha", "shop").split("\n");
     assert.match(many[1]!, /^45 of them/);
     assert.match(many[2]!, /^- Andrei wants thing 45\./);
     assert.equal(many.length, 2 + 30 + 1);
-    assert.equal(many.at(-1), "and 15 older ones, only in closed/shop-3.md");
+    assert.equal(many.at(-1), "and 15 older ones, only in closed/shop-2.md");
   });
 });
