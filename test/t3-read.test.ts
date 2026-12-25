@@ -138,6 +138,17 @@ function build(): void {
   step(1000002, "reasoning", "completed", { text: "Let me look" });
   step(1000003, "assistant_message", "completed", { text: "Reading the letters" });
   step(1000004, "command_execution", "completed", { input: "ls letters", output: "a.md" });
+  const woken = (id: string, notes: string[], ...work: string[]) => {
+    msg.run(`${id}-u`, "woken", id, "user", 0, "2026-12-03T10:00:00.000Z", JSON.stringify({ text: 'Background command "Run the suite" completed (exit code 0)', createdBy: "agent", creationSource: "provider", notification: { source: { kind: "background_command" }, outcome: "completed" } }));
+    for (const [index, type] of ["notification", ...notes, ...work, "checkpoint"].entries()) prompt.run(`${id}-i${index}`, "woken", id, index + 1, type, "2026-12-03T10:00:00.200Z", JSON.stringify({ type, status: "completed" }), "completed");
+  };
+  woken("wk-empty", []);
+  woken("wk-notice", ["system_notice"]);
+  woken("wk-thought", [], "reasoning");
+  woken("wk-command", [], "command_execution");
+  woken("wk-new", [], "a_type_t3_adds_later");
+  woken("wk-text", []);
+  msg.run("wk-text-a", "woken", "wk-text", "assistant", 0, "2026-12-03T10:00:00.250Z", JSON.stringify({ text: "The suite passed." }));
   step(1000005, "file_change", "completed", { changes: [{ path: "letters/a.md" }, { path: "letters/b.md" }] });
   step(1000006, "file_change", "completed", { fileName: "letters/c.md" });
   step(1000007, "dynamic_tool", "failed", { toolName: "Read", input: { file_path: "x" } });
@@ -299,6 +310,10 @@ describe("T3Reader on a fixture database", () => {
     assert.equal(reader.usageLimit("r1"), null, "another failure class is not the usage limit");
     assert.equal(reader.usageLimit("r3"), null);
     assert.deepEqual(["q2", "r1", "r2", "r3"].map((runId) => reader.loginFailure(runId)), [true, false, false, false], "only Claude's own sign-in error is a lost login");
+  });
+
+  test("a turn a background command started did nothing when it holds only T3's own notes; anything else counts as work", () => {
+    assert.deepEqual(["wk-empty", "wk-notice", "wk-thought", "wk-command", "wk-new", "wk-text", "r1"].map((runId) => reader.didNothing(runId)), [true, true, false, false, false, false, false]);
   });
 
   test("background work after a turn, as T3 counts it: the active provider thread's background shells plus sub-agents, commands and tools still running, each once", () => {

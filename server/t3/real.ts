@@ -171,6 +171,10 @@ export class RealT3 implements T3 {
     return this.reader.usageLimit(runId);
   }
 
+  didNothing(runId: string): boolean {
+    return this.reader.didNothing(runId);
+  }
+
   loginFailure(runId: string): boolean {
     return this.reader.loginFailure(runId);
   }

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve as resolvePath, sep } from "node:path";
 import type { Agents } from "./agents.ts";
-import { DEFAULT_MODEL, MISSING_GRACE_MS, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
+import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS, MODEL_SLUGS, MOVE_RETRY_MS, renderSections } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import { instanceNames } from "./config.ts";
 import { errorText, UserError } from "./errors.ts";
@@ -13,7 +13,7 @@ import { activityLine, type Park, readPark } from "./supervisor.ts";
 import { type LimitAccount, limitHit, type Limits } from "./limits.ts";
 import { loginLost, loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
 import type { ModelSelection, StartResult as T3StartResult, T3, T3Instance, T3Thread } from "./t3/types.ts";
-import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threadGone } from "./t3/types.ts";
+import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threadGone, turnActive } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import { batch, giveToAgent, textForSub, type Tool, TOOL_COLLECT_MS, TOOL_GIVE_UP_MS, TOOL_RETRY_MS, TOOL_STEER_GAP_MS, toolMessage, type ToolMessage } from "./toolMessages.ts";
 import type { UsageMeter } from "./usage.ts";
@@ -290,21 +290,44 @@ export class Subagents {
     return this.deps.logins?.watching() === true && this.deps.logins.holds(this.instanceOf(sub));
   }
 
-  async moveOnLimit(sub: SubRow): Promise<LimitMove | null> {
+  private nextOnLimit(sub: SubRow): { from: string; to: string; model: string; current: ModelSelection | null } | null {
     const fallback = this.deps.fallback;
     if (!fallback || !this.managed(sub) || !this.deps.t3.setSelection) return null;
-    const threadId = sub.thread_id;
-    const current = this.threadSelection(threadId);
+    const current = this.threadSelection(sub.thread_id);
     const from = current?.instanceId || sub.provider || this.globalProvider();
     const model = current?.model || sub.model || DEFAULT_MODEL;
     const to = fallback.firstWithRoom(fallback.chain("sub", sub.agent_id), model, from);
-    if (to === null || to === from) return null;
+    return to === null || to === from ? null : { from, to, model, current };
+  }
+
+  movesLater(sub: SubRow): string | null {
+    const next = this.deps.t3.backgroundTasks(sub.thread_id) > 0 ? this.nextOnLimit(sub) : null;
+    return next ? this.instanceLabel(this.instance(next.to)) : null;
+  }
+
+  async moveOnLimit(sub: SubRow, waiting = false): Promise<LimitMove | null> {
+    const next = this.nextOnLimit(sub);
+    if (!next) return null;
+    const fallback = this.deps.fallback!;
+    const { from, to } = next;
+    const threadId = sub.thread_id;
+    if (waiting && (fallback.room(from, next.model).ok || this.moveRefused(threadId))) return null;
+    const ready = () => !turnActive(this.deps.t3, threadId) && this.deps.t3.backgroundTasks(threadId) === 0;
+    let moved: boolean;
     try {
-      await this.deps.agents.withThread(threadId, () => this.deps.t3.setSelection!(threadId, this.selectionTo(sub, current, to)));
+      moved = await this.deps.agents.withThread(threadId, async () => {
+        if (!ready()) return false;
+        await this.deps.t3.setSelection!(threadId, this.selectionTo(sub, next.current, to));
+        return true;
+      });
     } catch (error) {
+      if (isReadError(error)) throw error;
+      this.moveFailedAt.set(threadId, this.now());
       this.deps.store.addEvent("subagent-switch-failed", sub.agent_id, { threadId, from, to, error: errorText(error), auto: "limit" });
       return null;
     }
+    if (!moved) return null;
+    this.moveFailedAt.delete(threadId);
     this.deps.store.updateSub(threadId, { provider: to });
     this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: "limit" });
     this.deps.onChange(sub.agent_id);
@@ -321,8 +344,7 @@ export class Subagents {
     const fallback = this.deps.fallback;
     if (!fallback || !this.managed(sub) || this.ownChain(sub.agent_id) || !this.deps.t3.setSelection) return false;
     const threadId = sub.thread_id;
-    const failed = this.moveFailedAt.get(threadId);
-    if (failed !== undefined && this.now() - failed < MOVE_RETRY_MS) return false;
+    if (this.moveRefused(threadId)) return false;
     const current = this.threadSelection(threadId);
     const from = current?.instanceId || sub.provider || this.globalProvider();
     const model = current?.model || sub.model || DEFAULT_MODEL;
@@ -351,6 +373,11 @@ export class Subagents {
     this.deps.store.addEvent("subagent-switched", sub.agent_id, { threadId, from, to, auto: "back" });
     this.deps.onChange(sub.agent_id);
     return true;
+  }
+
+  private moveRefused(threadId: string): boolean {
+    const failed = this.moveFailedAt.get(threadId);
+    return failed !== undefined && this.now() - failed < MOVE_RETRY_MS;
   }
 
   private switchedByHand(threadId: string): boolean {

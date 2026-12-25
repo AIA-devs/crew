@@ -34,6 +34,7 @@ How to keep it:
 - Sub-agents wake their agent only when something matters to it: a turn with nothing but news ("still waiting for the tests") ends silently, which saves usage. If a silent sub-agent has nothing left that would wake it, Crew wakes it itself.
 - A sub-agent's news with `(silent)` as its last line no longer wakes its agent either; the text stays in the sub-agent's thread.
 - A tool or service on the server can write straight to a sub-agent, with `crew notify <agent> --sub <id>`: its super agent is not woken, and gets the message, with the reason, only when the sub-agent cannot take it.
+- Fixed: an agent or sub-agent stopped by a Claude usage limit while its own background commands still ran did not go on after the reset, and a sub-agent woke its agent with an empty report each time one of them ended. Now it goes on by itself after the reset, or on the next subscription as soon as its background commands have ended.
 
 ## 0.1.0 (67) - 2026-12-23
 

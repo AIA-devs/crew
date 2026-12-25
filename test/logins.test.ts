@@ -265,6 +265,41 @@ describe("a lost Claude login", () => {
     assert.deepEqual(app.logins.lost(), []);
   });
 
+  test("a turn that background work started and in which Claude did nothing shows nothing about the login: it wakes no super agent, ends no pause and no loss", async () => {
+    open();
+    await boot(app);
+    const thread = await sub("alpha", "Сделать рассылку");
+    const other = await sub("beta", "Проверить тесты");
+    const [suite, first, second] = [app.fake.addBackgroundTask(thread, { description: "suite" }), app.fake.addBackgroundTask(other, { description: "first" }), app.fake.addBackgroundTask(other, { description: "second" })];
+    app.fake.reply(other, "(silent)");
+    login.status = 503;
+    app.fake.loseLogin(thread);
+    await settle(3);
+    app.fake.backgroundEnds(thread, suite, { empty: true });
+    await settle(3);
+    assert.deepEqual(events("forward"), []);
+    assert.deepEqual(app.limits.list().map((pause) => [pause.threadId, pause.resumedAt]), [[thread, null]]);
+    app.clock.advance(30_000);
+    await settle(3);
+    assert.equal(sentTo(app, thread).filter((text) => text.startsWith(`[Crew] ${LOGIN_RESUME_LINE}`)).length, 1);
+    app.clock.advance(2000);
+    app.fake.loseLogin(thread);
+    await settle(3);
+    app.subs.mark("alpha", thread, "done");
+    app.clock.advance(MINUTE);
+    await settle(3);
+    assert.deepEqual([app.limits.list(), app.logins.lost().map((entry) => entry.openedAt !== null)], [[], [true]], "nobody is paused, so the next turn of anyone tries the login");
+    app.clock.advance(1000);
+    app.fake.backgroundEnds(other, first, { empty: true });
+    await settle(3);
+    assert.equal(app.logins.lost().length, 1);
+    app.clock.advance(1000);
+    app.fake.backgroundEnds(other, second);
+    app.fake.reply(other, "Тесты зелёные.");
+    await settle(3);
+    assert.deepEqual(app.logins.lost(), []);
+  });
+
   test("a sign-in due for renewal is renewed by one turn, not by all paused threads at once", async () => {
     open();
     const { alpha, beta } = await boot(app);

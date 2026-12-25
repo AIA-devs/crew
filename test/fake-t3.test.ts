@@ -31,6 +31,25 @@ describe("fake T3", () => {
     t3.close();
   });
 
+  test("background work holds a thread on its instance; its end starts a turn, which holds nothing of Claude's while the limit lasts", async () => {
+    const t3 = new FakeT3();
+    const { threadId } = await t3.startThread({ projectRoot: "/p", message: "boot", title: "T", model: "opus", provider: "claudeMicro1" });
+    const [suite, build] = [t3.addBackgroundTask(threadId, { description: "suite" }), t3.addBackgroundTask(threadId, { description: "build" })];
+    t3.hitLimit(threadId, null);
+    const move = () => t3.setSelection(threadId, { instanceId: "claudeSub", model: "opus" });
+    await assert.rejects(move(), /still running background agents or commands/);
+    const empty = t3.backgroundEnds(threadId, suite, { empty: true, notice: true });
+    assert.deepEqual([t3.latestRun(threadId)!.status, t3.didNothing(empty), t3.finalAssistantText(empty)], ["completed", true, null]);
+    assert.deepEqual(t3.userInputs(threadId, empty).map((m) => [m.text, m.createdBy, m.creationSource]), [['Background command "suite" completed (exit code 0)', "agent", "provider"]]);
+    await assert.rejects(move(), /still running background agents or commands/);
+    const worked = t3.backgroundEnds(threadId, build);
+    t3.reply(threadId, "The build is ready.");
+    assert.equal(t3.didNothing(worked), false);
+    await move();
+    assert.equal(t3.thread(threadId)!.selection!.instanceId, "claudeSub");
+    t3.close();
+  });
+
   test("autoReply answers after the delay with the received text", async () => {
     const t3 = new FakeT3();
     t3.autoReplyDelayMs = 10;
