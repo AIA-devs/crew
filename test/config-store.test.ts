@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { applyEnvFile, cleanOwnerName, findT3Bin, loadAgents, loadAppAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
+import { applyEnvFile, cleanOwnerName, loadAgents, loadAppAgents, loadConfig, repoRoot, validSpeechRate } from "../server/config.ts";
 import { lookKey } from "../web/src/brand/bird.ts";
 import { fakeReply } from "../server/main.ts";
 import { setOwnerName } from "../server/protocol.ts";
@@ -68,19 +68,11 @@ describe("config", () => {
     assert.equal(cfg.agentsFile, join(dir, "install", "agents.json"));
     assert.equal(cfg.elevenLabsKeyFile, join(dir, "install", "keys", "elevenlabs.key"));
     assert.equal(cfg.t3Db, join(dir, "t3home", "userdata", "statev2.sqlite"));
-    assert.equal(cfg.t3Bin, "t3");
+    assert.equal(cfg.t3Bin, null);
     assert.deepEqual(cfg.allowedOrigins, ["https://a.example.ts.net:8443", "http://b:4830"]);
     assert.equal(loadConfig({ T3CODE_HOME: join(dir, "t3code") }).t3Home, join(dir, "t3code"));
     assert.equal(loadConfig({ T3_BIN: "/opt/t3/t3", T3_HOME: join(dir, "t3home") }).t3Bin, "/opt/t3/t3");
     assert.equal(loadConfig({ CREW_ELEVENLABS_KEY_FILE: "/k/eleven.key" }).elevenLabsKeyFile, "/k/eleven.key");
-  });
-
-  test("the T3 binary is the newest installed runtime version, else t3 on PATH", () => {
-    const home = join(dir, "t3versions");
-    for (const version of ["0.1.9", "0.1.10", "0.1.2", "0.2.0"]) mkdirSync(join(home, "runtime", "versions", version), { recursive: true });
-    for (const version of ["0.1.9", "0.1.10", "0.1.2"]) writeFileSync(join(home, "runtime", "versions", version, "t3"), "");
-    assert.equal(findT3Bin(home), join(home, "runtime", "versions", "0.1.10", "t3"));
-    assert.equal(findT3Bin(join(dir, "no-t3")), "t3");
   });
 
   test("the owner's name is one clean line; empty means Owner", () => {

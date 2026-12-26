@@ -37,10 +37,10 @@ function parseJson(stdout: string): CliResult {
 
 export const WARM_IDLE_MS = 10 * 60 * 1000;
 
-type Launched = { readonly exited: boolean; finish(input: string, opts?: FinishOptions): Promise<CliResult>; kill(): void };
+type Launched = { readonly exited: boolean; readonly bin: string | null; finish(input: string, opts?: FinishOptions): Promise<CliResult>; kill(): void };
 
 export class T3Cli {
-  private readonly bin: string;
+  private readonly bin: () => string;
   private readonly timeoutMs: number;
   private readonly warmIdleMs: number;
   private readonly warm = new Map<string, { launched: Launched; timer: ReturnType<typeof setTimeout> }>();
@@ -48,8 +48,8 @@ export class T3Cli {
   lastErrorAt: string | null = null;
   lastOkAt: string | null = null;
 
-  constructor(bin: string, opts: { timeoutMs?: number; warmIdleMs?: number } = {}) {
-    this.bin = bin;
+  constructor(bin: string | (() => string), opts: { timeoutMs?: number; warmIdleMs?: number } = {}) {
+    this.bin = typeof bin === "string" ? () => bin : bin;
     this.timeoutMs = opts.timeoutMs ?? 90_000;
     this.warmIdleMs = opts.warmIdleMs ?? WARM_IDLE_MS;
   }
@@ -65,10 +65,12 @@ export class T3Cli {
     let exited = false;
     let failure: string | null = null;
     let child: ReturnType<typeof spawn> | null = null;
+    let bin: string | null = null;
     let onClose: ((code: number | null) => void) | null = null;
     let code: number | null | undefined;
     try {
-      child = spawn(this.bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
+      bin = this.bin();
+      child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
     } catch (error) {
       exited = true;
       failure = `${label}: ${(error as Error).message}`;
@@ -104,6 +106,7 @@ export class T3Cli {
       reject(error);
     };
     return {
+      bin,
       get exited() {
         return exited;
       },
@@ -160,7 +163,7 @@ export class T3Cli {
 
   prewarm(threadId: string): void {
     const held = this.warm.get(threadId);
-    if (held && !held.launched.exited) return;
+    if (held && this.usable(held.launched)) return;
     if (held) this.dropWarm(threadId);
     const launched = this.launch(this.sendArgs(threadId));
     if (launched.exited) return;
@@ -187,8 +190,18 @@ export class T3Cli {
     if (!held) return null;
     clearTimeout(held.timer);
     this.warm.delete(threadId);
-    if (held.launched.exited) return null;
-    return held.launched;
+    if (this.usable(held.launched)) return held.launched;
+    held.launched.kill();
+    return null;
+  }
+
+  private usable(launched: Launched): boolean {
+    if (launched.exited) return false;
+    try {
+      return launched.bin === this.bin();
+    } catch {
+      return false;
+    }
   }
 
   startArgs(input: StartInput): string[] {

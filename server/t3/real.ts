@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
+import { runningBin } from "./runtime.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -38,12 +39,15 @@ export class RealT3 implements T3 {
   private readonly worktreesDir: string;
   runWaitMs = 10_000;
 
-  constructor(opts: { db: string; bin: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
+  constructor(opts: { db: string; bin: string | null; versionsDir?: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
+    const runtimeFile = opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json");
+    const versions = opts.versionsDir ?? join(dirname(dirname(opts.db)), "runtime", "versions");
+    const bin = () => runningBin({ runtimeFile, versions, bin: opts.bin });
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
-    this.cli = new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs });
+    this.cli = new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs });
     this.settingsFile = join(dirname(opts.db), "settings.json");
     this.worktreesDir = opts.worktreesDir ?? join(dirname(dirname(opts.db)), "worktrees");
-    this.organizer = new T3Organizer({ cli: new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile: opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json"), timeoutMs: opts.organizeTimeoutMs });
+    this.organizer = new T3Organizer({ cli: new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile, timeoutMs: opts.organizeTimeoutMs });
   }
 
   thread(threadId: string): T3Thread | null {

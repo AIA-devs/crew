@@ -233,7 +233,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const store = new Store(join(cfg.home, "crew.sqlite"), clock);
   const token = ensureToken(cfg.home);
   const fake = overrides.t3 ? (overrides.t3 instanceof FakeT3 ? overrides.t3 : null) : cfg.t3Mode === "fake" ? new FakeT3({ now: clock }) : null;
-  const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin });
+  const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin, versionsDir: join(cfg.t3Home, "runtime", "versions") });
   const hub = new Hub();
   const banner = (key: string, level: "info" | "error", text: string | null) => hub.setBanner(key, level, text);
   let push: Push | null = null;

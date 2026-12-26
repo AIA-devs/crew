@@ -47,6 +47,9 @@ process.stdin.on("end", () => {
 );
 chmodSync(bin, 0o755);
 writeFileSync(join(dir, "environment-id"), "env-9\n");
+const runtimeFile = join(dir, "server-runtime.json");
+const running = (state: object = {}) => writeFileSync(runtimeFile, JSON.stringify({ version: 1, pid: process.pid, origin: "http://127.0.0.1:1", ...state }));
+running();
 
 function calls(): { args: string[]; input: string }[] {
   return timedCalls().map(({ args, input }) => ({ args, input }));
@@ -103,8 +106,49 @@ describe("T3 CLI wrapper", () => {
     assert.deepEqual(calls()[0], { args: ["thread", "send", "--json", "th-7", "-"], input: "[Andrei · text]\nпривет" });
   });
 
+  test("RealT3 runs the command line of the T3 version that runs now, not the newest one on disk, and none at all while T3 is down", async () => {
+    const versions = join(dir, "home", "runtime", "versions");
+    const install = (version: string) => {
+      mkdirSync(join(versions, version), { recursive: true });
+      writeFileSync(join(versions, version, "t3"), `#!/bin/sh\ncat > /dev/null\necho '{"runId":"by ${version}"}'\n`);
+      chmodSync(join(versions, version, "t3"), 0o755);
+    };
+    for (const version of ["0.1.9", "0.1.10", "0.1.18"]) install(version);
+    const t3 = new RealT3({ db: join(dir, "none.sqlite"), bin: null, versionsDir: versions, runtimeFile });
+    const by = async () => (await t3.cli.send("th", "m")).runId;
+    const down = async (why: string) => assert.rejects(t3.cli.send("th", "m"), (error: Error) => error instanceof T3CliError && error.message === "t3 thread send: T3 is not running", why);
+    const dead = execFileSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" });
+    try {
+      rmSync(runtimeFile);
+      await down("T3 has stopped, or Crew came up first");
+      assert.match(t3.health().cliError ?? "", /T3 is not running/);
+      t3.cli.prewarm("th");
+      assert.deepEqual(t3.cli.warmThreads(), []);
+      running({ serverVersion: "0.1.10" });
+      assert.equal(await by(), "by 0.1.10", "0.1.18 lies on disk but does not run");
+      t3.cli.prewarm("th");
+      assert.deepEqual(t3.cli.warmThreads(), ["th"]);
+      running({ serverVersion: "0.1.18" });
+      assert.equal(await by(), "by 0.1.18", "T3 was updated while Crew stayed up; the process kept warm was of the old version");
+      running({ serverVersion: "0.1.18", pid: Number(dead) });
+      await down("a killed T3 leaves its file behind");
+      running({});
+      assert.equal(await by(), "by 0.1.18", "a T3 that names no version: the newest, in numeric order");
+      running({ serverVersion: "0.1.11" });
+      assert.equal(await by(), "by 0.1.18", "a version that is not among the folders");
+      const chosen = new RealT3({ db: join(dir, "none.sqlite"), bin: join(versions, "0.1.9", "t3"), versionsDir: versions, runtimeFile });
+      assert.equal((await chosen.cli.send("th", "m")).runId, "by 0.1.9", "T3_BIN wins");
+      rmSync(runtimeFile);
+      await assert.rejects(chosen.cli.send("th", "m"), /T3 is not running/);
+      chosen.close();
+    } finally {
+      running();
+      t3.close();
+    }
+  });
+
   test("RealT3 fills the link from the environment id when start does not return one", async () => {
-    const t3 = new RealT3({ db: join(dir, "none.sqlite"), bin, environmentIdFile: join(dir, "environment-id") });
+    const t3 = new RealT3({ db: join(dir, "none.sqlite"), bin, environmentIdFile: join(dir, "environment-id"), runtimeFile });
     const result = await t3.startThread({ projectRoot: "/p", message: "m", title: "t" });
     assert.equal(result.link, "https://app.t3.codes/threads/env-9/th-1");
     t3.close();
@@ -121,14 +165,14 @@ describe("T3 CLI wrapper", () => {
     db.prepare("INSERT INTO projection_projects VALUES ('p2', '/plain', NULL, '2026-12-01', NULL)").run();
     db.close();
     writeFileSync(join(home, "settings.json"), JSON.stringify({ defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "xhigh" }] } }));
-    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile: join(home, "missing-runtime.json") });
+    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile });
     const plain = await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", effort: "xhigh" });
     await t3.startThread({ projectRoot: "/own", message: "m", title: "t", model: "claude-opus-5-5", effort: "xhigh" });
     await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-fable-5-2", effort: "xhigh" });
     await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", provider: "claudeCrew" });
-    const args = calls().map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
+    const args = calls().filter((call) => call.args[0] === "thread").map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
     assert.deepEqual(args, [[], ["--provider=claudeAgent", "--model=claude-opus-5-5"], ["--provider=claudeAgent", "--model=claude-fable-5-2"], ["--provider=claudeCrew", "--model=claude-opus-5-5"]]);
-    assert.match(plain.selectionError ?? "", /not running/);
+    assert.match(plain.selectionError ?? "", /thread\.model-selection\.set: .*no session/);
     t3.close();
   });
 
@@ -145,7 +189,7 @@ describe("T3 CLI wrapper", () => {
     db.exec("CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT, default_model_selection_json TEXT, created_at TEXT, deleted_at TEXT)");
     db.exec("CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, payload_json TEXT)");
     db.prepare("INSERT INTO projection_projects VALUES ('p1', ?, NULL, '2026-12-01', NULL)").run(repo);
-    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile: join(home, "missing.json"), worktreesDir: join(home, "worktrees") });
+    const t3 = new RealT3({ db: dbPath, bin, environmentIdFile: join(dir, "environment-id"), runtimeFile, worktreesDir: join(home, "worktrees") });
     t3.runWaitMs = 300;
     const created: Record<string, unknown>[] = [];
     let refuse = false;
