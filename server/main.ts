@@ -30,6 +30,7 @@ import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
+import { HeldQueue } from "./held.ts";
 import { Settler } from "./settler.ts";
 import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
@@ -323,6 +324,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       const call = calls?.activeCall(agentId);
       return call?.status === "active" && calls?.quiet?.(agentId) ? call.id : null;
     },
+    releasing: (threadId) => held.releasing(threadId),
     onChange: pushAgent,
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
@@ -418,6 +420,18 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const closed = actions.closeStaleCalls();
   if (closed > 0) store.addEvent("stale-calls-closed", null, { count: closed });
   const settler = new Settler({ store, t3, clock, inCall: (agentId) => calls?.activeCall(agentId) != null, turnHoldMs: cfg.turnHoldMs, limited: (threadId) => limits.paused(threadId) });
+  const held = new HeldQueue({
+    store,
+    t3,
+    clock,
+    blocked: (threadId) => {
+      if (limits.held(threadId)) return true;
+      const agentId = store.agentForThread(threadId);
+      if (agentId && agents.has(agentId)) return agents.loginHeld(agentId, threadId);
+      const sub = store.sub(threadId);
+      return sub !== null && subs !== null && logins.holds(subs.instanceOf(sub), threadId);
+    },
+  });
   const prompts = new Prompts({ store, t3, chat, clock, agentName: (agentId) => agents.list.find((agent) => agent.id === agentId)?.name ?? agentId, active: (agentId) => agents.has(agentId), wake: (how) => sleep.wake(how) });
   const pullRequests = new PullRequests({
     query: cfg.prQuery,
@@ -448,7 +462,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     readCredentials: overrides.readCredentials ?? (cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined),
     now: () => clock().getTime(),
   });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback, logins, loginAlarm });
+  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, held, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback, logins, loginAlarm });
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });

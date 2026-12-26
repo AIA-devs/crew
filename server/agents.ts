@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
@@ -20,8 +20,8 @@ import { INDEX_FILE, MEMORY_TEMPLATE, moveMemory, needsMove, RECENT_TEMPLATE } f
 import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } from "./memoryPass.ts";
 import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
-import type { AgendaRow, AgentRow, Message, OutboxRow, Store } from "./store.ts";
-import type { ModelSelection, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
+import type { AgendaRow, AgentRow, Message, OutboxRow, SteerBody, SteerRow, Store } from "./store.ts";
+import type { ModelSelection, SteerFate, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
 import { isTerminal, openItem, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { taskSection } from "./taskState.ts";
 import { TEXT } from "./texts.ts";
@@ -100,6 +100,7 @@ const STEER_INTO: ReadonlySet<string> = new Set([...ANDREI_INPUT, "andrei-memory
 
 type Unit = { items: OutboxRow[]; text: string; source: string; callId: string | null; payload: Record<string, unknown> };
 type ItemOutcome = "delivered" | "retry";
+export type AgentSteer = SteerRow<Extract<SteerBody, { items: OutboxRow[] }>>;
 export type AgentMove = { from: string; to: string; now: boolean; back: boolean; reason: string };
 type Left = { threadId: string; at: string };
 type BootExtra = { stopped?: Stopped | null; leaving?: boolean; again?: Left | null; rules?: RulesChange | null };
@@ -260,6 +261,7 @@ export type AgentsDeps = {
   banner(key: string, level: "info" | "error", text: string | null): void;
   callActive(agentId: string): boolean;
   callQuiet?(agentId: string): string | null;
+  releasing?(threadId: string): boolean;
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
   scheduleLines?(agentId: string): string[];
@@ -288,7 +290,6 @@ export class Agents {
   private readonly failures = new Map<string, number>();
   private readonly inflight = new Map<string, number>();
   private readonly inflightAt = new Map<string, string>();
-  private readonly steeredInto = new Map<string, OutboxRow[]>();
   private readonly lastAndrei = new Map<string, number>();
   private readonly checking = new Set<string>();
   private readonly outboxRetryAt = new Map<string, number>();
@@ -788,7 +789,20 @@ export class Agents {
   private threadBusy(threadId: string): boolean {
     if (this.inflightFor(threadId) > 0) return true;
     const latest = this.deps.t3.latestRun(threadId);
-    return latest !== null && !isTerminal(latest.status);
+    if (latest === null || isTerminal(latest.status)) return this.deps.releasing?.(threadId) === true;
+    return latest.status !== "queued" || !this.keptBack(threadId);
+  }
+
+  private keptBack(threadId: string): boolean {
+    const held = new Set((this.deps.t3.heldRuns?.(threadId) ?? []).map((run) => run.runId));
+    return held.size > 0 && this.deps.releasing?.(threadId) !== true && this.deps.t3.runs(threadId, 0).every((run) => isTerminal(run.status) || held.has(run.runId));
+  }
+
+  private continuedSoon(threadId: string): boolean {
+    const latest = this.deps.t3.latestRun(threadId);
+    if (latest === null || latest.status === "completed" || !isTerminal(latest.status)) return false;
+    const next = this.deps.t3.continuation?.(latest) ?? null;
+    return next?.state === "due" && next.soon;
   }
 
   private holdingForCallEnd(agentId: string, row: AgentRow): boolean {
@@ -862,6 +876,7 @@ export class Agents {
       let quietCall: string | null = null;
       const callEndWaiting = items.some((item) => item.source === "call-control" && isCallEnded(item.text));
       try {
+        if (usable && this.continuedSoon(threadId!)) return;
         inCall = this.deps.callActive(agentId);
         holdEvents = inCall || callEndWaiting || (usable && (this.holdingForCallEnd(agentId, row) || this.threadBusy(threadId!)));
         if (inCall && usable && !callEndWaiting && !this.threadBusy(threadId!)) quietCall = this.deps.callQuiet?.(agentId) ?? null;
@@ -1070,14 +1085,21 @@ export class Agents {
     }
   }
 
-  steeredNow(runId: string): OutboxRow[] {
-    return this.steeredInto.get(runId) ?? [];
+  steers(runId: string): AgentSteer[] {
+    return this.deps.store.steers(runId).filter((row): row is AgentSteer => "items" in row.body);
   }
 
-  takeSteered(runId: string): OutboxRow[] {
-    const items = this.steeredNow(runId);
-    this.steeredInto.delete(runId);
-    return items;
+  steer(messageId: string): AgentSteer | null {
+    const row = this.deps.store.steer(messageId);
+    return row && "items" in row.body ? (row as AgentSteer) : null;
+  }
+
+  steerFate(steer: AgentSteer): SteerFate | null {
+    return this.deps.t3.steerFate?.(steer.threadId, steer.messageId) ?? null;
+  }
+
+  steeredNow(runId: string): OutboxRow[] {
+    return this.steers(runId).flatMap((row) => row.body.items);
   }
 
   private async rawSteer(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
@@ -1085,7 +1107,7 @@ export class Agents {
     try {
       const result = await this.deps.t3.steer!(threadId, unit.text);
       if (result.runId) this.deps.store.addSend({ run_id: result.runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, steeredInto: target } });
-      else if (unit.items.some((item) => ANDREI_INPUT.has(item.source))) this.steeredInto.set(target, [...(this.steeredInto.get(target) ?? []), ...unit.items]);
+      if (unit.items.some((item) => ANDREI_INPUT.has(item.source))) this.deps.store.addSteer({ messageId: result.messageId ?? `steer:${randomUUID()}`, threadId, runId: target, body: { items: unit.items, source: unit.source, callId: unit.callId, payload: unit.payload } });
       this.deps.store.addEvent("steer", agentId, { threadId, into: target, runId: result.runId });
       this.deps.onChange(agentId);
       return { ok: true, runId: result.runId, queued: false, merged: result.runId === null };
@@ -1822,7 +1844,7 @@ export class Agents {
       lastRunCompletedAt = finished?.completedAt ? Date.parse(finished.completedAt) : null;
       if (row.prepare_run_id) {
         const found = runs.find((run) => run.runId === row.prepare_run_id) ?? t3.runs(threadId, 0).find((run) => run.runId === row.prepare_run_id);
-        prepareRunStatus = found ? found.status : null;
+        prepareRunStatus = found ? (isTerminal(found.status) && !store.isProcessed(found.runId) ? "running" : found.status) : null;
         prepareRunRequestedAt = found ? Date.parse(found.requestedAt) : null;
       }
     }

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { ContinuationFacts } from "./continuation.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SteerFate, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { groupSenders, helperOrder, IDLE_ITEMS, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -70,6 +71,22 @@ export const COMPACTIONS_SQL =
 
 export const DID_SOMETHING_SQL = `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type NOT IN (${[...IDLE_ITEMS].map((type) => `'${type}'`).join(", ")}))
   OR EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant') AS did`;
+
+export const ORIGIN_SQL =
+  "SELECT json_extract(payload_json, '$.userMessageId') AS message, json_extract(payload_json, '$.restartContinuationOfRunId') AS continues FROM orchestration_v2_projection_runs WHERE run_id = ?";
+
+export const CONTINUATION_EFFECT_SQL = "SELECT status, available_at FROM orchestration_v2_effect_outbox WHERE effect_id = ?";
+
+export const CONTINUATION_RUN_SQL =
+  "SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.restartContinuationOfRunId') = ? ORDER BY ordinal LIMIT 1";
+
+export const RESTART_CUT_SQL = "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'system_notice' AND turn_item_id LIKE '%:signal:server-recovery' LIMIT 1";
+
+export const STEER_ITEM_SQL =
+  "SELECT status FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'user_message' AND json_valid(payload_json) AND json_extract(payload_json, '$.messageId') = ? ORDER BY ordinal DESC LIMIT 1";
+
+export const HELD_RUNS_SQL =
+  "SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') = 1 ORDER BY ordinal";
 
 const RESULT_KEPT = 2000;
 const CACHED_MAX = 5000;
@@ -514,6 +531,37 @@ export class T3Reader {
       sql("SELECT run_id, status, json_extract(payload_json, '$.steerWhenReadyRunId') AS steer_into FROM orchestration_v2_projection_runs WHERE thread_id = ? AND json_extract(payload_json, '$.userMessageId') = ? LIMIT 1").get(threadId, messageId),
     );
     return row ? { runId: String(row.run_id), status: String(row.status), steerInto: typeof row.steer_into === "string" ? row.steer_into : null } : null;
+  }
+
+  origin(runId: string): T3Origin | null {
+    const row = this.query((sql) => sql(ORIGIN_SQL).get(runId));
+    return row ? { messageId: textOrNull(row.message), continues: textOrNull(row.continues) } : null;
+  }
+
+  continuationFacts(run: T3Run): ContinuationFacts {
+    return this.query((sql) => {
+      const effect = sql(CONTINUATION_EFFECT_SQL).get(`effect:restart-continuation:${run.runId}`);
+      const by = sql(CONTINUATION_RUN_SQL).get(run.threadId, run.runId);
+      return {
+        by: by ? String(by.run_id) : null,
+        effect: effect ? { status: String(effect.status), availableAt: String(effect.available_at ?? "") } : null,
+        cut: sql(RESTART_CUT_SQL).get(run.runId) !== undefined,
+        continues: textOrNull(sql(ORIGIN_SQL).get(run.runId)?.continues) !== null,
+        empty: Number(sql(DID_SOMETHING_SQL).get(run.runId, run.runId)?.did ?? 1) === 0,
+      };
+    });
+  }
+
+  steerFate(threadId: string, messageId: string): SteerFate | null {
+    const own = this.runForMessage(threadId, messageId);
+    if (own && (own.steerInto === null || own.status !== "cancelled")) return "own";
+    const row = this.query((sql) => sql(STEER_ITEM_SQL).get(threadId, messageId));
+    if (row?.status === "completed") return "read";
+    return row?.status === "cancelled" ? "unread" : null;
+  }
+
+  heldRuns(threadId: string): T3Run[] {
+    return this.query((sql) => sql(HELD_RUNS_SQL).all(threadId)).map((row) => this.toRun(row));
   }
 
   projectDefaultSelection(root: string): ModelSelection | null {

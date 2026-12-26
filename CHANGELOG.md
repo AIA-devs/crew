@@ -20,6 +20,8 @@ How to keep it:
 
 ### Server and agents
 
+- Fixed: when T3 restarts while an agent works, the job is done once. Until now T3 went on with it and Crew sent your message again as well. Crew sends it again only when T3 does not go on.
+- Fixed: a message the agent had not read yet when T3 stopped is no longer lost or left waiting for good. It gets its answer after the restart; the same goes for messages T3 kept back after an error or a stop, as soon as a later turn has completed.
 - Fixed: `crew sub done` and `crew sub stop` also remove a sub-agent's clean worktree when its commits reached the base branch by rebase or cherry-pick, under other hashes; the branch stays.
 - Agents think harder in the text chat: at effort xhigh instead of high. Calls stay at medium.
 - Fixed: what a sub-agent sent with T3's `send_to_user` while it worked was lost; its super agent now gets it with the end of that turn.

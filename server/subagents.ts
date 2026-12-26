@@ -1114,7 +1114,10 @@ export class Subagents {
         const finishes = this.deps.t3.finishesAnswers();
         const steered = own.length > 0 ? steeredSubText(whole, finishes) : `${steeredLine("steeredTools", finishes)}\n${whole}`;
         const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steered : whole, plan.steer ? { steer: true } : {});
-        if (sent.delivery === "steered") this.steeredAt.set(threadId, this.now());
+        if (sent.delivery === "steered") {
+          this.steeredAt.set(threadId, this.now());
+          if (sent.messageId) this.deps.store.addSteer({ messageId: sent.messageId, threadId, runId: sent.runId, body: { text: whole } });
+        }
         this.deps.store.dequeueSub(rows.map((row) => row.id));
         if (reminder) this.reminders!.given(sub, "message", reminder);
         merged = rows.length;

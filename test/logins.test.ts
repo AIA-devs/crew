@@ -66,6 +66,7 @@ describe("a lost Claude login", () => {
     await app.actions.andreiText("beta", "Что с релизом?");
     login.own = EMPTIED;
     app.fake.loseLogin(alpha);
+    await app.fake.releaseHeld(alpha);
     app.fake.loseLogin(alpha);
     app.fake.loseLogin(beta);
     app.fake.loseLogin(thread);

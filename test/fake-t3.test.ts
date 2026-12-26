@@ -15,7 +15,7 @@ describe("fake T3", () => {
     t3.close();
   });
 
-  test("a turn stopped by the usage limit holds the queue; a new message starts at once and the queue follows it", async () => {
+  test("a turn stopped by the usage limit holds the queue; a new message starts at once and the queue waits until it is released", async () => {
     const t3 = new FakeT3();
     const { threadId, runId } = await t3.startThread({ projectRoot: "/p", message: "boot", title: "T" });
     const queued = await t3.send(threadId, "queued behind");
@@ -27,7 +27,10 @@ describe("fake T3", () => {
     assert.equal(resume.delivery, "started");
     assert.deepEqual(t3.runs(threadId).map((r) => r.status), ["failed", "queued", "running"]);
     assert.equal(t3.reply(threadId, "continued"), resume.runId);
-    assert.deepEqual(t3.runs(threadId).map((r) => r.status), ["failed", "running", "completed"]);
+    assert.deepEqual(t3.runs(threadId).map((r) => r.status), ["failed", "queued", "completed"]);
+    assert.deepEqual(t3.heldRuns(threadId).map((r) => r.runId), [queued.runId]);
+    await t3.releaseHeld(threadId);
+    assert.deepEqual(t3.runs(threadId).map((r) => [r.runId, r.ordinal, r.status]), [[runId, 1, "failed"], [resume.runId, 3, "completed"], [queued.runId, 4, "running"]], "T3 gives it a new place behind the turns that ran while it waited");
     t3.close();
   });
 

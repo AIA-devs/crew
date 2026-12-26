@@ -131,7 +131,7 @@ export type T3Image = { path: string; name: string; mime: string; size: number }
 
 export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[]; steer?: boolean };
 
-export type SendOutcome = { runId: string; delivery: string; attached?: number; attachError?: string };
+export type SendOutcome = { runId: string; delivery: string; messageId?: string; attached?: number; attachError?: string };
 
 export type StartResult = { threadId: string; runId: string; link: string; selectionError?: string };
 
@@ -145,6 +145,14 @@ export function sameSelection(a: ModelSelection | null, b: ModelSelection | null
   const norm = (s: ModelSelection) => JSON.stringify([...(s.options ?? [])].map((o) => [o.id, o.value]).sort());
   return norm(a) === norm(b);
 }
+
+export type T3Continuation = { state: "started"; runId: string } | { state: "due"; soon: boolean } | { state: "refused" };
+
+export type T3Origin = { messageId: string | null; continues: string | null };
+
+export type SteerFate = "read" | "unread" | "own";
+
+export type SteerOutcome = { runId: string | null; messageId?: string };
 
 export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
 
@@ -196,7 +204,12 @@ export interface T3 {
   forkThread?(sourceThreadId: string, title: string): Promise<string>;
   send(threadId: string, message: string, opts?: SendOptions): Promise<SendOutcome>;
   restart?(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }>;
-  steer?(threadId: string, message: string): Promise<{ runId: string | null }>;
+  steer?(threadId: string, message: string): Promise<SteerOutcome>;
+  continuation?(run: T3Run): T3Continuation | null;
+  origin?(runId: string): T3Origin | null;
+  steerFate?(threadId: string, messageId: string): SteerFate | null;
+  heldRuns?(threadId: string): T3Run[];
+  releaseHeld?(threadId: string): Promise<void>;
   stop?(threadId: string, reason: string): Promise<void>;
   settle(threadId: string, expectedLatestRunId: string): Promise<void>;
   archive?(threadId: string): Promise<void>;

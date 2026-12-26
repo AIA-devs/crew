@@ -1,5 +1,5 @@
 import { type AgentActivity, classifyActivity } from "./activity.ts";
-import type { Agents } from "./agents.ts";
+import type { Agents, AgentSteer } from "./agents.ts";
 import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
@@ -97,6 +97,7 @@ export type SupervisorDeps = {
   wake?(how: string, at: string): void;
   subs?: { pump(agentId: string): Promise<void>; finishBackground?(threadId: string): Promise<void>; adoptLaunched?(): Promise<void>; limitAccount?(sub: SubRow): LimitAccount | null; otherAccounts?(sub: SubRow): boolean; moveOnLimit?(sub: SubRow, waiting?: boolean): Promise<LimitMove | null>; movesLater?(sub: SubRow): string | null; settleInstance?(sub: SubRow): Promise<boolean>; withHandover?(sub: SubRow, message: string): string; instanceOf?(sub: SubRow): string; loginResumeText?(sub: SubRow, from: number): string };
   settler?: { kick(): Promise<void> };
+  held?: { release(threadId: string, agentId: string): Promise<void> };
   prompts?: Prompts;
   pullRequests?: { list(): OwnedPullRequest[] };
   limits?: Limits;
@@ -105,12 +106,19 @@ export type SupervisorDeps = {
   loginAlarm?: { tick(): void };
 };
 
+const dueKey = (runId: string) => `due:${runId}`;
+
+function resends(payload: Record<string, unknown>): number {
+  return payload.resent === true ? 1 : Number(payload.resent) || 0;
+}
+
 function yieldToIo(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
 export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a restart). Continue where you left off.";
 export const MAX_RESUMES = 3;
+export const RESENDS_AFTER_RESTART = 3;
 export const ASLEEP_MS = 2 * 60_000;
 export const NUDGE_HEAD = "[Crew] Your last turn ended (silent),";
 
@@ -303,7 +311,7 @@ export class Supervisor {
         if (!isTerminal(run.status) || store.isProcessed(run.runId)) continue;
         const afterLastRun = this.startedAfter !== null && run.completedAt !== null && run.completedAt >= this.startedAfter;
         const afterStart = run.completedAt !== null && run.completedAt >= this.processStartedAt;
-        if (afterLastRun || afterStart) {
+        if (afterLastRun || afterStart || store.isProcessed(dueKey(run.runId))) {
           kept += 1;
           continue;
         }
@@ -551,6 +559,17 @@ export class Supervisor {
       }
     }
     this.setDb(readError === null, readError);
+    if (scanned && readError === null && this.deps.held) {
+      try {
+        for (const agent of this.deps.agents.list) {
+          const threadId = this.deps.store.agent(agent.id)?.current_thread_id;
+          if (threadId) await this.deps.held.release(threadId, agent.id);
+        }
+        for (const sub of this.ownSubs()) if (!sub.linked) await this.deps.held.release(sub.thread_id, sub.agent_id);
+      } catch (error) {
+        note(error, null, null);
+      }
+    }
     if (scanned && readError === null && this.deps.settler) {
       this.deps.settler.kick().catch((error) => note(error, null, null));
     }
@@ -582,6 +601,10 @@ export class Supervisor {
           contiguous = false;
           continue;
         }
+        if (this.undecided(threadId, run)) {
+          contiguous = false;
+          continue;
+        }
         if (this.isCompact(run)) {
           store.addEvent("compact-ignored", null, { threadId, runId: run.runId, status: run.status });
         } else {
@@ -596,6 +619,16 @@ export class Supervisor {
       }
       if (contiguous) this.lastOrdinal.set(threadId, run.ordinal);
     }
+  }
+
+  private undecided(threadId: string, run: T3Run): boolean {
+    if (run.status === "completed" || this.deps.t3.continuation?.(run)?.state !== "due") return false;
+    const key = dueKey(run.runId);
+    if (!this.deps.store.isProcessed(key)) {
+      this.deps.store.markProcessed(key, threadId);
+      this.deps.store.addEvent("t3-continuation-due", null, { threadId, runId: run.runId, status: run.status });
+    }
+    return true;
   }
 
   private async pollAgent(agentId: string): Promise<void> {
@@ -680,6 +713,7 @@ export class Supervisor {
       const key = `direct:${run.runId}`;
       if (store.send(run.runId) || store.isProcessed(run.runId) || store.isProcessed(key)) continue;
       if (this.deps.agents.deliveryPending(threadId)) return;
+      if (this.adoptRun(agentId, threadId, run)) continue;
       store.markProcessed(key, threadId);
       const user = this.deps.t3.runUserMessage(run.runId);
       const text = (user?.text ?? "").trim();
@@ -697,6 +731,26 @@ export class Supervisor {
       if (!this.deps.agents.andreiWaiting(agentId)) this.deps.agents.advanceTicks(agentId, message.id, runStarted(run.status) ? message.id : null);
       store.addEvent("andrei-direct", agentId, { threadId, runId: run.runId, messageId: message.id });
     }
+  }
+
+  private adoptRun(agentId: string, threadId: string, run: T3Run): boolean {
+    const { store, t3 } = this.deps;
+    const origin = t3.origin?.(run.runId) ?? null;
+    if (origin === null) return false;
+    if (origin.continues !== null) {
+      const before = store.send(origin.continues);
+      if (!before || t3.runs(threadId, 0).find((other) => other.runId === origin.continues)?.status === "completed") return false;
+      const { bootstrap: _bootstrap, ...payload } = before.payload;
+      store.addSend({ run_id: run.runId, agent_id: agentId, thread_id: threadId, source: before.source, call_id: before.call_id, payload: { ...payload, continues: origin.continues } });
+      store.addEvent("t3-continued", agentId, { threadId, runId: run.runId, continues: origin.continues, source: before.source });
+      return true;
+    }
+    const steer = origin.messageId === null || run.status === "cancelled" ? null : this.deps.agents.steer(origin.messageId);
+    if (steer === null) return false;
+    const { source, callId, payload } = steer.body;
+    store.addSend({ run_id: run.runId, agent_id: agentId, thread_id: threadId, source, call_id: callId, payload });
+    store.addEvent("steer-own-run", agentId, { threadId, runId: run.runId, into: steer.runId, source });
+    return true;
   }
 
   private noteRead(agentId: string, runs: T3Run[]): void {
@@ -846,13 +900,38 @@ export class Supervisor {
     return ids;
   }
 
+  private async passOn(agentId: string, threadId: string, run: T3Run, next: string, source: string, answered: string | null, direct: number | undefined, steers: AgentSteer[]): Promise<void> {
+    const { store, agents } = this.deps;
+    this.spokenEarly.delete(run.runId);
+    this.fragments.delete(run.runId);
+    if (direct !== undefined && answered === null) this.direct.set(next, direct);
+    if (agents.row(agentId).prepare_run_id === run.runId) store.updateAgent(agentId, { prepare_run_id: next });
+    const again: AgentSteer[] = [];
+    for (const steer of steers) {
+      const fate = agents.steerFate(steer);
+      if (fate === "own") continue;
+      if (fate !== "read") again.push(steer);
+      else if (answered === null || steer.body.items.some((item) => item.created_at > answered)) store.moveSteer(steer.messageId, next);
+    }
+    store.addEvent("agent-run-continued", agentId, { runId: run.runId, by: next, status: run.status, source, ...(again.length > 0 ? { resent: again.flatMap((steer) => steer.body.items.map((item) => item.id)) } : {}) });
+    await this.resendSteers(agentId, run, again);
+  }
+
+  private async resendSteers(agentId: string, run: T3Run, steers: AgentSteer[]): Promise<void> {
+    for (const { messageId, body } of steers) {
+      this.deps.store.dropSteer(messageId);
+      for (const item of body.items) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: resends(item.payload) + 1, resentFrom: run.runId } });
+    }
+  }
+
   private async handleAgentRunBody(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
     const store = this.deps.store;
     const send = store.send(run.runId);
     const callId = send?.call_id ?? null;
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
-    const steered = this.deps.agents.takeSteered(run.runId);
+    const steers = this.deps.agents.steers(run.runId);
+    const steered = steers.flatMap((steer) => steer.body.items);
     this.postSent(agentId, threadId, run.runId);
     const answered = this.postAnswers(agentId, threadId, run, direct, steered);
     const asked = answered === null ? send : null;
@@ -860,6 +939,12 @@ export class Supervisor {
     const inCall = this.inCall(send);
     if (inCall) this.finishEarly(threadId, run, callId!, source);
     const goodbye = this.saidGoodbye(threadId, run.runId);
+    const next = run.status === "completed" ? null : (this.deps.t3.continuation?.(run) ?? null);
+    if (next?.state === "started") {
+      await this.passOn(agentId, threadId, run, next.runId, source, answered, direct, steers);
+      return;
+    }
+    const refused = next?.state === "refused";
     const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
     if (hit) {
       this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
@@ -899,7 +984,7 @@ export class Supervisor {
       return;
     }
     fileRest(null);
-    if (run.status === "failed") {
+    if (run.status === "failed" && !refused) {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);
       if (source === "andrei-call" && callId) await this.reply(callId, "Не получилось ответить. Повтори, пожалуйста.", run);
@@ -908,29 +993,30 @@ export class Supervisor {
     const reason = run.status === "interrupted" ? this.deps.t3.interruptReason(run.runId) : null;
     const latest = run.status === "interrupted" ? this.deps.t3.latestRun(threadId) : null;
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, reason });
-    if (run.status !== "interrupted" && run.status !== "cancelled") {
+    if (run.status !== "interrupted" && run.status !== "cancelled" && !refused) {
       if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }
     const newer = latest !== null && latest.ordinal > run.ordinal;
     const text = typeof send?.payload.text === "string" ? send.payload.text : null;
-    const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
-    const lost = run.status === "cancelled" || (reason === null && !newer);
-    const resend = fromAndrei && lost && answered === null;
+    const allowed = refused ? RESENDS_AFTER_RESTART : 1;
+    const fromAndrei = ANDREI_SOURCES.has(source) && text !== null;
+    const lost = run.status === "cancelled" || refused || (reason === null && !newer);
+    const resend = fromAndrei && lost && answered === null && resends(send!.payload) < allowed;
     if (lost && send) this.deps.agents.notesLost(threadId, send.payload);
-    const again = lost ? steered.filter((item) => !item.payload.resent) : [];
+    const again = lost ? steers.filter((steer) => this.deps.agents.steerFate(steer) !== "own" && steer.body.items.every((item) => resends(item.payload) < allowed)) : [];
     if (!resend && again.length === 0) {
-      if (run.status === "interrupted") this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
+      if (run.status === "interrupted" || (refused && fromAndrei && answered === null)) this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
       if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
       return;
     }
     this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
-    store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status, ...(again.length > 0 ? { steered: again.map((item) => item.id) } : {}) });
+    store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status, ...(refused ? { restart: true } : {}), ...(again.length > 0 ? { steered: again.flatMap((steer) => steer.body.items.map((item) => item.id)) } : {}) });
     if (resend) {
-      const { bootstrap: _bootstrap, reason: _reason, rules: _rules, ...payload } = send!.payload;
-      await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+      const { bootstrap: _bootstrap, reason: _reason, rules: _rules, continues: _continues, ...payload } = send!.payload;
+      await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: resends(payload) + 1, resentFrom: run.runId } });
     } else if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
-    for (const item of again) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: true, resentFrom: run.runId } });
+    await this.resendSteers(agentId, run, again);
   }
 
   private threadSelection(threadId: string): ModelSelection | null {
@@ -1385,6 +1471,7 @@ export class Supervisor {
     const store = this.deps.store;
     const sub = store.sub(threadId);
     if (!sub || sub.state !== "active") return;
+    if (run.status !== "completed" && !sub.linked && this.deps.t3.continuation?.(run)) this.returnSteers(sub, run);
     const hit = this.deps.limits && !sub.linked ? limitHit(this.deps.t3, run) : null;
     if (hit) {
       await this.pauseSub(sub, run, hit);
@@ -1407,7 +1494,7 @@ export class Supervisor {
     if (run.status === "completed" || run.status === "failed") {
       const { text: final, words, last, silent } = turnReport(this.deps.t3.finalAnswers(run.runId), run.status === "completed" && !sub.linked);
       const sent = this.unheard(threadId, run);
-      const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
+      const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0 && (this.deps.t3.heldRuns?.(threadId) ?? []).length === 0;
       const asked = silent && this.questioned(threadId, run);
       if (silent && !asked && !finish && sent.length === 0) {
         this.restSilent(sub, run, words);
@@ -1440,6 +1527,17 @@ export class Supervisor {
     }
     store.updateSub(threadId, { last_handled_run_id: run.runId, last_run_status: run.status });
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId, runId: run.runId, status: run.status });
+  }
+
+  private returnSteers(sub: SubRow, run: T3Run): void {
+    const { store, t3 } = this.deps;
+    for (const { messageId, body } of store.steers(run.runId)) {
+      const fate = t3.steerFate?.(sub.thread_id, messageId) ?? null;
+      if (fate === "own" || fate === "read" || !("text" in body)) continue;
+      store.dropSteer(messageId);
+      store.enqueueSub(sub.agent_id, sub.thread_id, "send", { text: body.text });
+      store.addEvent("subagent-resend", sub.agent_id, { threadId: sub.thread_id, runId: run.runId });
+    }
   }
 
   private stayPaused(sub: SubRow, run: T3Run): void {

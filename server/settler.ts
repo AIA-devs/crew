@@ -41,6 +41,7 @@ export class Settler {
     const run = t3.latestRun(threadId);
     if (this.hold(threadId, now, run)) return null;
     if (!run) return null;
+    if (run.status !== "completed" && t3.continuation?.(run)?.state === "due") return null;
     if (run.status === "failed" && (thread.limitAutoResume || this.deps.limited?.(threadId) === true)) return null;
     if (run.status === "interrupted") {
       const endedAt = Date.parse(run.completedAt ?? run.requestedAt);

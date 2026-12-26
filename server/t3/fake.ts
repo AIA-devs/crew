@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, SteerFate, SteerOutcome, T3, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Continuation, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
-type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null };
+type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null; messageId?: string; held?: boolean; continues?: string; cut?: "due" | "refused" };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
 type FakePrompt = T3Prompt & { waiting: boolean };
@@ -11,6 +11,8 @@ type FakeHelper = T3Helper & { ordinal: number };
 type FakeTask = T3BackgroundTask & { threadId: string };
 export type HelperInput = { title: string; origin?: string; status?: string; progress?: string | null; result?: string | null; child?: boolean; startedAt?: string };
 export type HelperFields = Partial<Pick<T3Helper, "title" | "status" | "progress" | "result">>;
+
+const NOT_RUNNING = "T3 is not running";
 
 const BACKGROUND_REFUSAL = "thread.model-selection.set: The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.";
 
@@ -25,6 +27,11 @@ export class FakeT3 implements T3 {
   readonly messageList = new Map<string, T3Message[]>();
   readonly finals = new Set<string>();
   answersFinish = false;
+  down = false;
+  steersUnread = false;
+  readonly releases: string[] = [];
+  failNextRelease: string | null = null;
+  private readonly unreadSteers = new Map<string, boolean>();
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
   readonly prompts: FakePrompt[] = [];
@@ -113,7 +120,7 @@ export class FakeT3 implements T3 {
   }
 
   private runView(run: FakeRun): T3Run {
-    const { interruptReason: _reason, limit: _limit, login: _login, steerInto: _steerInto, instance: _instance, ...view } = run;
+    const { interruptReason: _reason, limit: _limit, login: _login, steerInto: _steerInto, instance: _instance, messageId: _messageId, held: _held, continues: _continues, cut: _cut, ...view } = run;
     return { ...view };
   }
 
@@ -526,9 +533,9 @@ export class FakeT3 implements T3 {
 
   steerPlaceholder = false;
 
-  async steer(threadId: string, message: string): Promise<{ runId: string | null }> {
-    if (this.failNextSend) {
-      const error = this.failNextSend;
+  async steer(threadId: string, message: string): Promise<SteerOutcome> {
+    if (this.failNextSend || this.down) {
+      const error = this.failNextSend ?? NOT_RUNNING;
       this.failNextSend = null;
       throw new Error(error);
     }
@@ -536,16 +543,106 @@ export class FakeT3 implements T3 {
     this.calls.push({ kind: "send", threadId, message });
     this.steered.push({ threadId, message, into: active?.runId ?? null });
     if (!active) return { runId: this.enqueueRun(threadId, message) };
-    if (!this.steerPlaceholder) {
-      this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: active.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
-      return { runId: null };
-    }
+    if (!this.steerPlaceholder) return { runId: null, messageId: this.joinSteer(threadId, active.runId, message) };
     return { runId: this.steerPlaceholderRun(threadId, active.runId, message) };
+  }
+
+  private joinSteer(threadId: string, runId: string, message: string): string {
+    const id = randomUUID();
+    this.messageList.get(threadId)!.push({ id, threadId, runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
+    this.unreadSteers.set(id, this.steersUnread);
+    return id;
+  }
+
+  steerFate(threadId: string, messageId: string): SteerFate | null {
+    this.readCheck();
+    if ((this.runList.get(threadId) ?? []).some((run) => run.messageId === messageId)) return "own";
+    const unread = this.unreadSteers.get(messageId);
+    return unread === undefined ? null : unread ? "unread" : "read";
+  }
+
+  origin(runId: string): T3Origin | null {
+    this.readCheck();
+    const run = this.findRun(runId);
+    return run ? { messageId: run.messageId ?? null, continues: run.continues ?? null } : null;
+  }
+
+  private findRun(runId: string): FakeRun | null {
+    return [...this.runList.values()].flat().find((run) => run.runId === runId) ?? null;
+  }
+
+  continuation(run: T3Run): T3Continuation | null {
+    this.readCheck();
+    const next = (this.runList.get(run.threadId) ?? []).find((other) => other.continues === run.runId);
+    if (next) return { state: "started", runId: next.runId };
+    const cut = this.findRun(run.runId)?.cut;
+    if (cut === undefined) return null;
+    return cut === "due" ? { state: "due", soon: !this.down } : { state: "refused" };
+  }
+
+  heldRuns(threadId: string): T3Run[] {
+    this.readCheck();
+    if (this.down) return [];
+    return (this.runList.get(threadId) ?? []).filter((run) => run.status === "queued" && run.held).map((run) => this.runView(run));
+  }
+
+  async releaseHeld(threadId: string): Promise<void> {
+    if (this.failNextRelease || this.down) {
+      const error = this.failNextRelease ?? NOT_RUNNING;
+      this.failNextRelease = null;
+      throw new Error(error);
+    }
+    this.releases.push(threadId);
+    for (const run of this.runList.get(threadId) ?? []) run.held = false;
+    this.startQueued(threadId);
+  }
+
+  stopServer(): void {
+    this.down = true;
+    for (const [threadId, runs] of this.runList) {
+      for (const run of runs) if (run.status === "queued") run.held = true;
+      for (const run of runs.filter((item) => !isTerminal(item.status) && item.status !== "queued")) {
+        run.status = "cancelled";
+        run.completedAt = this.iso();
+        run.cut = "due";
+        if (!this.answersFinish) continue;
+        const messages = this.messageList.get(threadId)!;
+        for (const message of messages.filter((item) => item.runId === run.runId && this.unreadSteers.get(item.id) === true)) this.holdSteer(threadId, message);
+      }
+    }
+  }
+
+  private holdSteer(threadId: string, message: T3Message): string {
+    const runs = this.runList.get(threadId)!;
+    const ordinal = nextOrdinal(runs);
+    const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
+    runs.push({ runId, threadId, ordinal, status: "queued", requestedAt: this.iso(), completedAt: null, interruptReason: null, messageId: message.id, held: true });
+    message.runId = runId;
+    return runId;
+  }
+
+  ownRun(threadId: string, words: string): { runId: string } {
+    const message = this.messageList.get(threadId)!.findLast((item) => item.role === "user" && item.text.endsWith(words))!;
+    return { runId: this.holdSteer(threadId, message) };
+  }
+
+  startServer(continues: boolean | null = true): void {
+    this.down = false;
+    if (continues !== null) this.decideCut(continues);
+  }
+
+  decideCut(continues: boolean): void {
+    for (const [threadId, runs] of this.runList) {
+      for (const run of runs.filter((item) => item.cut === "due")) {
+        if (!continues || runs.some((other) => other.ordinal > run.ordinal && other.status !== "queued")) run.cut = "refused";
+        else this.findRun(this.enqueueRun(threadId, "Continue where you left off.", "agent"))!.continues = run.runId;
+      }
+    }
   }
 
   private steerPlaceholderRun(threadId: string, into: string, message: string): string {
     const runs = this.runList.get(threadId)!;
-    const ordinal = runs.length + 1;
+    const ordinal = nextOrdinal(runs);
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     runs.push({ runId, threadId, ordinal, status: "cancelled", requestedAt: this.iso(), completedAt: this.iso(), interruptReason: null, steerInto: into });
     this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: into, role: "user", text: message, createdAt: this.iso(), streaming: false });
@@ -574,8 +671,8 @@ export class FakeT3 implements T3 {
     this.selections.push({ threadId, message, modelSelection: opts.modelSelection ?? null });
     this.warm.delete(threadId);
     this.calls.push({ kind: "send", threadId, message });
-    if (this.failNextSend || this.cliError) {
-      const error = this.failNextSend ?? this.cliError!;
+    if (this.failNextSend || this.cliError || this.down) {
+      const error = this.failNextSend ?? this.cliError ?? NOT_RUNNING;
       this.failNextSend = null;
       throw new Error(error);
     }
@@ -588,7 +685,7 @@ export class FakeT3 implements T3 {
       this.steered.push({ threadId, message, into: target.runId });
       thread.settled = null;
       if (this.steerPlaceholder) this.steerPlaceholderRun(threadId, target.runId, message);
-      else this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: target.runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
+      else return { runId: target.runId, delivery: "steered", messageId: this.joinSteer(threadId, target.runId, message) };
       return { runId: target.runId, delivery: "steered" };
     }
     if (opts.modelSelection && !opts.steer) {
@@ -681,13 +778,7 @@ export class FakeT3 implements T3 {
 
   private busy(threadId: string): boolean {
     const runs = this.runList.get(threadId) ?? [];
-    if (runs.some((run) => !isTerminal(run.status) && run.status !== "queued")) return true;
-    return runs.some((run) => run.status === "queued") && !this.limitHeld(threadId);
-  }
-
-  private limitHeld(threadId: string): boolean {
-    const executed = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued");
-    return executed.at(-1)?.limit != null;
+    return runs.some((run) => !isTerminal(run.status) && !(run.status === "queued" && run.held));
   }
 
   inject(threadId: string, text: string, createdBy = "agent", senderThreadId: string | null = null): string {
@@ -697,12 +788,13 @@ export class FakeT3 implements T3 {
   private enqueueRun(threadId: string, userText: string, createdBy = "user", senderThreadId: string | null = null): string {
     const runs = this.runList.get(threadId)!;
     const sender = senderThreadId ?? (runs.length === 0 ? (this.threads.get(threadId)?.launchedBy ?? null) : null);
-    const ordinal = runs.length + 1;
+    const ordinal = nextOrdinal(runs);
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     const busy = this.busy(threadId);
-    const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null, instance: this.threads.get(threadId)?.selection?.instanceId ?? null };
-    runs.push(run);
     const messageId = randomUUID();
+    const held = busy && runs.some((other) => other.status === "queued" && other.held);
+    const run: FakeRun = { runId, threadId, ordinal, status: busy ? "queued" : "running", requestedAt: this.iso(), completedAt: null, interruptReason: null, instance: this.threads.get(threadId)?.selection?.instanceId ?? null, messageId, held };
+    runs.push(run);
     this.messageList.get(threadId)!.push({ id: messageId, threadId, runId, role: "user", text: userText, createdAt: this.iso(), streaming: false, createdBy });
     if (sender) this.senderOf.set(messageId, sender);
     if (!busy) this.scheduleAutoReply(run);
@@ -734,13 +826,22 @@ export class FakeT3 implements T3 {
     run.completedAt = this.iso();
     run.interruptReason = interruptReason;
     run.limit = limit;
-    if (limit) return;
-    const next = (this.runList.get(run.threadId) ?? []).find((r) => r.status === "queued");
-    if (next) {
-      next.status = "running";
-      next.instance = this.threads.get(run.threadId)?.selection?.instanceId ?? next.instance ?? null;
-      this.scheduleAutoReply(next);
+    if (status === "failed" || interruptReason !== null) for (const other of this.runList.get(run.threadId) ?? []) if (other.status === "queued") other.held = true;
+    this.startQueued(run.threadId);
+  }
+
+  private startQueued(threadId: string): void {
+    const runs = this.runList.get(threadId) ?? [];
+    if (runs.some((run) => !isTerminal(run.status) && run.status !== "queued")) return;
+    const next = runs.find((run) => run.status === "queued" && !run.held);
+    if (!next) return;
+    if (runs.some((run) => run.status !== "queued" && !run.steerInto && run.ordinal > next.ordinal)) {
+      next.ordinal = nextOrdinal(runs);
+      runs.push(...runs.splice(runs.indexOf(next), 1));
     }
+    next.status = "running";
+    next.instance = this.threads.get(threadId)?.selection?.instanceId ?? next.instance ?? null;
+    this.scheduleAutoReply(next);
   }
 
   reply(threadId: string, text: string | null, status = "completed"): string {
@@ -864,6 +965,10 @@ export class FakeT3 implements T3 {
   userMessages(threadId: string): string[] {
     return (this.messageList.get(threadId) ?? []).filter((m) => m.role === "user").map((m) => m.text);
   }
+}
+
+function nextOrdinal(runs: FakeRun[]): number {
+  return Math.max(0, ...runs.map((run) => run.ordinal)) + 1;
 }
 
 function isThinking(message: T3Message): boolean {
