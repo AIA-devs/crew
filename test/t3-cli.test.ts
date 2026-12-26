@@ -126,10 +126,12 @@ describe("T3 CLI wrapper", () => {
       assert.deepEqual(t3.cli.warmThreads(), []);
       running({ serverVersion: "0.1.10" });
       assert.equal(await by(), "by 0.1.10", "0.1.18 lies on disk but does not run");
+      assert.equal(t3.finishesAnswers(), false);
       t3.cli.prewarm("th");
       assert.deepEqual(t3.cli.warmThreads(), ["th"]);
       running({ serverVersion: "0.1.18" });
       assert.equal(await by(), "by 0.1.18", "T3 was updated while Crew stayed up; the process kept warm was of the old version");
+      assert.equal(t3.finishesAnswers(), true);
       running({ serverVersion: "0.1.18", pid: Number(dead) });
       await down("a killed T3 leaves its file behind");
       running({});

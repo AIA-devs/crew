@@ -8,7 +8,7 @@ import type { Chat } from "./chat.ts";
 import { instanceNames } from "./config.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { QueueRow, Store, SubRow, SubState } from "./store.ts";
-import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, turnReport, withFinal } from "./protocol.ts";
+import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, steeredLine, turnReport, withFinal } from "./protocol.ts";
 import { activityLine, type Park, readPark } from "./supervisor.ts";
 import { type LimitAccount, limitHit, type Limits } from "./limits.ts";
 import { loginLost, loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
@@ -179,8 +179,8 @@ function k(tokens: number): string {
   return `${Math.round(tokens / 1000)}k`;
 }
 
-export function steeredSubText(message: string): string {
-  return `${CREW_MESSAGES.steeredSub}\n${message}`;
+export function steeredSubText(message: string, finishes = false): string {
+  return `${steeredLine("steeredSub", finishes)}\n${message}`;
 }
 
 export class Subagents {
@@ -1111,7 +1111,8 @@ export class Subagents {
         const handed = plan.running ? body : this.withHandover(sub, body);
         const reminder: Reminder | null = handed === body ? (this.reminders?.forMessage(sub, body.length) ?? null) : null;
         const whole = reminder ? `${body}\n\n${reminder.text}` : handed;
-        const steered = own.length > 0 ? steeredSubText(whole) : `${CREW_MESSAGES.steeredTools}\n${whole}`;
+        const finishes = this.deps.t3.finishesAnswers();
+        const steered = own.length > 0 ? steeredSubText(whole, finishes) : `${steeredLine("steeredTools", finishes)}\n${whole}`;
         const sent = await this.deps.t3.send(threadId, plan.steer && plan.running ? steered : whole, plan.steer ? { steer: true } : {});
         if (sent.delivery === "steered") this.steeredAt.set(threadId, this.now());
         this.deps.store.dequeueSub(rows.map((row) => row.id));

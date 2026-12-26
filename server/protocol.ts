@@ -38,6 +38,11 @@ export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andr
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
 
 const CUT_OFF = `Tool calls just above that read "The user doesn't want to take this action" or "interrupted" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed`;
+const FINISHED_ABOVE = {
+  steered: "An answer that stands finished above has reached him: do not repeat it.",
+  steeredSub: "A final text that stands finished above is delivered together with this turn's: do not repeat it.",
+  steeredTools: "A final text that stands finished above is delivered together with this turn's: do not repeat it.",
+};
 
 export const TOOLS_HEAD = "(From local tools, handed to you by Crew:";
 
@@ -303,4 +308,9 @@ export function isSilent(text: string): boolean {
 
 export function stripControl(text: string): { text: string; hangup: boolean } {
   return splitHangup(parseTopic(text).text);
+}
+
+export function steeredLine(kind: keyof typeof FINISHED_ABOVE, finishes: boolean): string {
+  const line = CREW_MESSAGES[kind];
+  return finishes ? line.replace(CUT_OFF, `${FINISHED_ABOVE[kind]} ${CUT_OFF}`) : line;
 }

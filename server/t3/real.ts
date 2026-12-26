@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
-import { runningBin } from "./runtime.ts";
+import { atLeast, FINISHES_ANSWERS, liveServer, runningBin } from "./runtime.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -36,11 +36,13 @@ export class RealT3 implements T3 {
   readonly cli: T3Cli;
   readonly organizer: T3Organizer;
   private readonly settingsFile: string;
+  private readonly runtimeFile: string;
   private readonly worktreesDir: string;
   runWaitMs = 10_000;
 
   constructor(opts: { db: string; bin: string | null; versionsDir?: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
     const runtimeFile = opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json");
+    this.runtimeFile = runtimeFile;
     const versions = opts.versionsDir ?? join(dirname(dirname(opts.db)), "runtime", "versions");
     const bin = () => runningBin({ runtimeFile, versions, bin: opts.bin });
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
@@ -92,6 +94,10 @@ export class RealT3 implements T3 {
 
   finalAssistantText(runId: string): string | null {
     return this.reader.finalAssistantText(runId);
+  }
+
+  finishesAnswers(): boolean {
+    return atLeast(liveServer(this.runtimeFile)?.version, FINISHES_ANSWERS);
   }
 
   finalAnswers(runId: string): T3Answer[] {

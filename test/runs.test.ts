@@ -375,6 +375,10 @@ describe("run handling", () => {
     assert.equal(agent.at(-1)!.body.text, "Тесты ещё идут, минут пять.");
     assert.equal(app.store.message(message.id)!.topic, "tests", "his message is filed with the turn that answered it");
     assert.equal(app.fake.runs(alpha).length, runs);
+    app.fake.answersFinish = true;
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nготово", "subagent-event");
+    await app.actions.andreiText("alpha", "и со сборкой?");
+    assert.match(app.fake.steered.at(-1)!.message, /answer it in this turn's final text\. An answer that stands finished above has reached him: do not repeat it\. Tool calls just above/, "where T3 lets an answer finish, he has it already");
   });
 
   test("his chat message is queued as before during a call, behind a call-ended turn and behind a turn waiting on a T3 prompt", async () => {
@@ -701,7 +705,7 @@ describe("delivery order", () => {
     };
     await Promise.all([app.subs.send("alpha", sub, "a"), app.subs.send("alpha", sub, "b"), app.subs.send("alpha", sub, "c")]);
     assert.equal(maxInFlight, 1);
-    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"].map(steeredSubText));
+    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"].map((text) => steeredSubText(text)));
   });
 
   test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {

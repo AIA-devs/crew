@@ -161,6 +161,7 @@ export interface T3 {
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   finalAnswers(runId: string): T3Answer[];
+  finishesAnswers(): boolean;
   contextTokens(threadId: string): T3ContextTokens | null;
   firstContextTokens(threadId: string): number | null;
   compactions?(threadId: string): T3Compaction[];

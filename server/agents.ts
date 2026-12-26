@@ -12,7 +12,7 @@ import { type Fallback, moveLine, ownProfileNote, type Role } from "./fallback.t
 import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, stoppedHeading, stoppedTurn, unanswered } from "./handover.ts";
 import { limitHit } from "./limits.ts";
 import { loginLost, type Logins, loginResumeText } from "./logins.ts";
-import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader } from "./protocol.ts";
+import { ANDREI_SOURCES, CREW_MESSAGES, EVENT_SOURCES, formatStamp, inQuietHours, isOwnerHeader, ownerName, stampHeader, steeredLine } from "./protocol.ts";
 import { repositoryNow } from "./repo.ts";
 import type { MemoryKeeper, MemoryNews } from "./memoryKeeper.ts";
 import { ARCHIVE_TEMPLATE, openTaskLines, readMemory } from "./memoryFiles.ts";
@@ -118,9 +118,10 @@ export function tickOf(items: Carried[], cardId: (questionId: string) => number 
   return top;
 }
 
-export function steeredText(text: string): string {
+export function steeredText(text: string, finishes = false): string {
+  const line = steeredLine("steered", finishes);
   const cut = text.indexOf("\n");
-  return cut < 0 ? `${text}\n${CREW_MESSAGES.steered}` : `${text.slice(0, cut)}\n${CREW_MESSAGES.steered}${text.slice(cut)}`;
+  return cut < 0 ? `${text}\n${line}` : `${text.slice(0, cut)}\n${line}${text.slice(cut)}`;
 }
 
 export function deliverable(items: OutboxRow[]): OutboxRow[] {
@@ -990,7 +991,7 @@ export class Agents {
     const attemptAt = this.deps.clock().toISOString();
     const chat = this.steersChat(unit);
     const target = this.steerInto(agentId, threadId, unit);
-    const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text) } : unit) : null;
+    const steered = target ? await this.rawSteer(agentId, threadId, target, chat ? { ...unit, text: steeredText(unit.text, this.deps.t3.finishesAnswers()) } : unit) : null;
     const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, { ...unit.payload, ...(rules?.change ? { rules: { from: rules.from, to: rules.to } } : {}), ...(notes.news ? { memory: notes.news.ids, recent: notes.news.recent !== null } : {}) }));
     if (result.ok) {
       if (steered === null) this.notesReached(agentId, threadId, notes);

@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { T3CliError } from "./cli.ts";
 
+export const FINISHES_ANSWERS = "0.1.18";
+
 export type T3Server = { pid: number; version: string | null; startedAt: string | null };
 
 export function liveServer(runtimeFile: string): T3Server | null {
@@ -34,6 +36,10 @@ function byVersion(a: string, b: string): number {
     if (diff !== 0) return diff;
   }
   return a.localeCompare(b);
+}
+
+export function atLeast(version: string | null | undefined, wanted: string): boolean {
+  return Boolean(version) && byVersion(version!, wanted) >= 0;
 }
 
 function newestBin(versions: string): string {

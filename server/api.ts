@@ -249,7 +249,7 @@ export class Api {
         if (threadGone(deps.t3.thread(sourceThreadId))) throw new UserError("The original T3 Code thread is unavailable or archived.", 409);
         const sent = await deps.agents.withThread(sourceThreadId, () => {
           const plan = steerPlan(deps.t3, sourceThreadId);
-          return deps.t3.send(sourceThreadId, plan.steer && plan.running ? steeredSubText(text) : text, plan.steer ? { steer: true } : {});
+          return deps.t3.send(sourceThreadId, plan.steer && plan.running ? steeredSubText(text, deps.t3.finishesAnswers()) : text, plan.steer ? { steer: true } : {});
         });
         deps.store.addEvent("voice-chat-prompt-sent", agentId, { sourceThreadId, runId: sent.runId, delivery: sent.delivery });
         return { text: sent.delivery === "queued" ? "queued in the original thread" : sent.delivery === "steered" ? "sent into the original thread's running turn" : "sent to the original thread", runId: sent.runId };

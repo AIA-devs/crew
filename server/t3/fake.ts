@@ -24,6 +24,7 @@ export class FakeT3 implements T3 {
   readonly runList = new Map<string, FakeRun[]>();
   readonly messageList = new Map<string, T3Message[]>();
   readonly finals = new Set<string>();
+  answersFinish = false;
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
   readonly prompts: FakePrompt[] = [];
@@ -179,6 +180,10 @@ export class FakeT3 implements T3 {
       if (found.length > 0) return found[found.length - 1]!.text;
     }
     return null;
+  }
+
+  finishesAnswers(): boolean {
+    return this.answersFinish;
   }
 
   finalAnswers(runId: string): T3Answer[] {
