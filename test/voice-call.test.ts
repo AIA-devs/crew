@@ -35,7 +35,9 @@ type Options = {
   into?: string;
   busy?: (text: string) => boolean;
   agentBusy?: () => boolean;
-  finishes?: boolean;
+  overtaken?: (key: string) => boolean;
+  online?: () => Promise<boolean>;
+  holdMaxMs?: number;
   runId?: (text: string) => string | null;
   sendDelayMs?: number;
   failSendOf?: (text: string) => boolean;
@@ -179,7 +181,9 @@ function harness(options: Options = {}) {
     prepareCall: options.prepareCall,
     noticeFor: options.noticeFor,
     agentBusy: options.agentBusy,
-    finishesAnswers: () => options.finishes === true,
+    overtaken: options.overtaken === undefined ? undefined : (_callId, _runId, key) => options.overtaken!(key),
+    online: options.online,
+    holdMaxMs: options.holdMaxMs,
     speechRate: typeof options.speechRate === "number" ? () => options.speechRate as number : options.speechRate,
     log(event, agentId, detail) {
       log.push({ kind: "event", event, agentId, detail: detail as Record<string, unknown> });
@@ -310,7 +314,7 @@ describe("CallManager: Andrei calls", () => {
     const sent = h.calls();
     assert.equal(sent.length, 2);
     assert.equal(sent[0]!.text, `[Andrei · call]\n(he just called you)\nЧто сейчас происходит?\n${CALL_LINE}`);
-    assert.equal(sent[1]!.text, `[Andrei · call]\n(he kept talking before you answered: nothing you wrote for his earlier words was said aloud. Answer his earlier words and these together, in one reply)\nИ ещё вопрос`);
+    assert.equal(sent[1]!.text, `[Andrei · call]\n(he kept talking before you answered: nothing you wrote for his earlier words was said aloud, nor will it be, even where it stands finished above. Answer his earlier words and these together, in one reply)\nИ ещё вопрос`);
     await h.manager.agentReply(call.id, "(silent)");
     await h.manager.agentReply(call.id, "Отвечаю на оба.");
     await h.manager.utterance(call.id, speech("Понял"), "audio/wav");
@@ -397,7 +401,7 @@ describe("CallManager: Andrei calls", () => {
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), [], "held while he talks");
     await h.manager.utterance(call.id, speech("И ещё, проверь отчёты"), "audio/wav");
-    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken: «Рассылка готова.». Answer all of it together.)\nИ ещё, проверь отчёты`);
+    assert.equal(h.calls()[1]!.text, `[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken, nor will it be: «Рассылка готова.». Answer his earlier words and these together, in one reply)\nИ ещё, проверь отчёты`);
     await h.manager.agentReply(call.id, "Готова, отчёты смотрю.");
     await h.manager.settled(call.id);
     assert.deepEqual(h.replies(), ["Готова, отчёты смотрю."]);
@@ -457,7 +461,7 @@ describe("CallManager: Andrei calls", () => {
     assert.deepEqual(h.replies(), ["Да, запускаю в фоне."]);
     assert.equal(h.events("call-turn").length, 1, "the turn's time counts to its first spoken words");
     await h.manager.utterance(call.id, speech("И ещё одно"), "audio/wav");
-    assert.doesNotMatch(h.calls()[1]!.text, /kept talking/, "but without the line about an unanswered turn");
+    assert.equal(h.calls()[1]!.text, "[Andrei · call]\n(he heard you up to «Да, запускаю в фоне.»; nothing you wrote after that was said aloud, nor will it be. Answer what is still open of his earlier words and these together, in one reply)\nИ ещё одно");
     assert.equal(h.manager.quiet("heartbit"), false, "two turns are open");
     await h.manager.agentReply(call.id, "(silent)");
     await h.manager.agentReply(call.id, "Ок.");
@@ -614,6 +618,165 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.calls().length, 1);
     assert.match(h.calls()[0]!.text, /\nКороче, у меня жалобы пооо, э-э-э а-а-а, отклику\. Анимация птицы тормозит\. В приложении на айфоне\.\n/);
     assert.deepEqual(h.events("call-speech").map((entry) => entry.detail.kind), ["hearing", "held-talking", "hearing", "held-talking"]);
+  });
+
+  test("an answer that comes while a piece of his speech waits for its rest is not said before the piece reached the agent: one answer to all of it", async () => {
+    for (const noise of [false, true]) {
+      const h = harness({ runId: (text) => (text.includes("второе") ? "run-2" : "run-1") });
+      const run = (runId: string) => ({ runId, requestedAt: new Date().toISOString(), completedAt: null });
+      const call = await h.begin();
+      await h.manager.utterance(call.id, speech("Первое готово?"), "audio/wav");
+      await h.manager.utterance(call.id, speech("И ещё второе, э-э-э..."), "audio/wav");
+      h.manager.agentInterim(call.id, "Первое готово.", "run-1", "m1");
+      await h.manager.settled(call.id);
+      assert.deepEqual(h.replies(), []);
+      assert.equal(h.manager.quiet("heartbit"), false);
+      if (noise) {
+        h.manager.hearing(call.id);
+        await h.manager.utterance(call.id, speech("м"), "audio/wav");
+      }
+      await waitFor(() => h.calls().length === 2, 4000);
+      await h.manager.settled(call.id);
+      assert.deepEqual(h.replies(), [], "neither when the piece goes out");
+      assert.match(h.calls()[1]!.text, /was not spoken, nor will it be: «Первое готово\.»\. Answer his earlier words and these together, in one reply\)\nИ ещё второе, э-э-э\.\.\.$/);
+      await h.manager.agentReply(call.id, "Первое готово, второе завтра.", run("run-2"), "m2");
+      await h.manager.settled(call.id);
+      assert.deepEqual(h.replies(), ["Первое готово, второе завтра."]);
+    }
+  });
+
+  test("a held piece goes to the agent at a hard limit, however often something that sounds like speech starts again", async () => {
+    const h = harness({ holdMaxMs: 400 });
+    const call = await h.begin();
+    const sounds = async (text: string) => {
+      const heard = h.manager.utterance(call.id, speech(text, 60), "audio/wav");
+      await pause(10);
+      h.manager.hearing(call.id);
+      await heard;
+    };
+    h.manager.hearing(call.id);
+    await sounds("Проверь отчёты");
+    const since = Date.now();
+    while (h.calls().length === 0 && Date.now() - since < 3000) await sounds("м");
+    assert.ok(Date.now() - since < 1500, `sent after ${Date.now() - since} ms`);
+    assert.match(h.calls()[0]!.text, /\nПроверь отчёты\n/);
+    assert.equal(h.phases().at(-1), "listening", "something still sounds");
+  });
+
+  test("a held piece whose limit ends while his next words are being transcribed goes before them, in one message", async () => {
+    const h = harness({ holdMaxMs: 150 });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Проверь отчёты и"), "audio/wav");
+    h.manager.hearing(call.id);
+    await h.manager.utterance(call.id, speech("письма.", 400), "audio/wav");
+    await h.manager.settled(call.id);
+    assert.equal(h.calls().length, 1);
+    assert.match(h.calls()[0]!.text, /\nПроверь отчёты и письма\.\n/);
+  });
+
+  test("an answer cut before its first sound is told to the agent as not said", async () => {
+    const voice = scriptedVoice({ hold: true });
+    const h = harness({ voice });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Что с тестами?"), "audio/wav");
+    await h.manager.agentReply(call.id, "Тесты зелёные.");
+    await waitFor(() => voice.held().length === 1);
+    h.manager.hearing(call.id);
+    voice.release();
+    await h.manager.settled(call.id);
+    await h.manager.utterance(call.id, speech("А релиз?"), "audio/wav");
+    assert.equal(h.calls()[1]!.text, "[Andrei · call]\n(he kept talking before your answer was said aloud, so it was not spoken, nor will it be: «Тесты зелёные.». Answer his earlier words and these together, in one reply)\nА релиз?");
+  });
+
+  describe("his audio stops in the middle of a phrase", () => {
+    const live = () => {
+      const base = scriptedVoice();
+      return {
+        ...base,
+        liveTranscription() {
+          const parts: Buffer[] = [];
+          return { push: (pcm: Buffer) => void parts.push(pcm), commit: async () => ({ text: Buffer.concat(parts).toString("utf8"), language: "ru" }), close: () => {} };
+        },
+      } as unknown as ScriptedVoice;
+    };
+
+    test("muted by an app that says nothing of it: what he had said goes to the agent at once, also when it looks unfinished", async () => {
+      const h = harness({ voice: live(), online: async () => true });
+      const call = await h.begin();
+      h.manager.hearing(call.id);
+      h.manager.streamAudio(call.id, "s1", Buffer.from("Проверь отчёты и"));
+      const since = Date.now();
+      await waitFor(() => h.calls().length === 1, 5000);
+      assert.ok(Date.now() - since < 3500, "without the wait for an unfinished phrase");
+      assert.match(h.calls()[0]!.text, /\nПроверь отчёты и\n/);
+      assert.equal(h.phases().at(-1), "thinking");
+    });
+
+    test("he speaks again before Crew noticed: both parts are one message", async () => {
+      const h = harness({ voice: live(), online: async () => true });
+      const call = await h.begin();
+      h.manager.hearing(call.id);
+      h.manager.streamAudio(call.id, "s1", Buffer.from("Проверь отчёты"));
+      await pause(300);
+      h.manager.hearing(call.id);
+      h.manager.streamAudio(call.id, "s2", Buffer.from("за ноябрь."));
+      await h.manager.utterance(call.id, speech("за ноябрь."), "audio/wav", "s2");
+      assert.equal(h.calls().length, 1);
+      assert.match(h.calls()[0]!.text, /\nПроверь отчёты за ноябрь\.\n/);
+      await pause(2600);
+      assert.equal(h.calls().length, 1);
+    });
+
+    test("the network stalls: nothing is cut, however long it takes, and the phrase arrives whole", async () => {
+      const h = harness({ voice: live(), online: async () => false });
+      const call = await h.begin();
+      h.manager.clientBound(call.id);
+      h.manager.hearing(call.id);
+      h.manager.streamAudio(call.id, "s1", Buffer.from("Проверь отчёты "));
+      await pause(4500);
+      assert.equal(h.calls().length, 0);
+      assert.equal(h.phases().at(-1), "listening");
+      h.manager.streamAudio(call.id, "s1", Buffer.from("за ноябрь."));
+      await h.manager.utterance(call.id, speech("за ноябрь."), "audio/wav", "s1");
+      assert.match(h.calls()[0]!.text, /\nПроверь отчёты за ноябрь\.\n/);
+    });
+
+    test("the rest still comes after Crew ended the phrase: it gets one answer with it", async () => {
+      const h = harness({ voice: live(), online: async () => true, runId: (text) => (text.includes("Проверь") ? "run-1" : "run-2") });
+      const run = (runId: string) => ({ runId, requestedAt: new Date().toISOString(), completedAt: null });
+      const call = await h.begin();
+      h.manager.hearing(call.id);
+      h.manager.streamAudio(call.id, "s1", Buffer.from("Проверь отчёты"));
+      await waitFor(() => h.calls().length === 1, 5000);
+      h.manager.streamAudio(call.id, "s1", Buffer.from("за ноябрь."));
+      assert.equal(h.phases().at(-1), "listening");
+      await h.manager.agentReply(call.id, "Смотрю все отчёты.", run("run-1"), "m1");
+      await h.manager.utterance(call.id, speech("Проверь отчёты за ноябрь."), "audio/wav", "s1");
+      assert.match(h.calls()[1]!.text, /«Смотрю все отчёты\.»\. Answer his earlier words and these together, in one reply\)\nза ноябрь\.$/);
+      await h.manager.agentReply(call.id, "Смотрю отчёты за ноябрь.", run("run-2"), "m2");
+      await h.manager.settled(call.id);
+      assert.deepEqual(h.replies(), ["Смотрю отчёты за ноябрь."]);
+    });
+
+    test("an app that says he muted: a phrase that looks unfinished goes at once, and speech that came to nothing lets the answer be said", async () => {
+      const h = harness();
+      const call = await h.begin();
+      h.manager.hearing(call.id);
+      const said = h.manager.utterance(call.id, speech("Проверь отчёты и", 60), "audio/wav");
+      h.manager.muted(call.id);
+      await said;
+      await h.manager.settled(call.id);
+      assert.match(h.calls()[0]!.text, /\nПроверь отчёты и\n/);
+      h.manager.hearing(call.id);
+      await h.manager.agentReply(call.id, "Проверил.");
+      assert.deepEqual(h.replies(), []);
+      h.manager.muted(call.id);
+      await h.manager.settled(call.id);
+      assert.deepEqual(h.replies(), ["Проверил."]);
+      h.manager.muted(call.id);
+      await h.manager.settled(call.id);
+      assert.equal(h.calls().length, 1, "with nothing said it only mutes");
+    });
   });
 
   test("an answer that comes while his next phrase is still being transcribed is not spoken over him", async () => {
@@ -1084,7 +1247,7 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.phases().at(-1), "listening");
     assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. Третье. Четвёртое. … (interrupted)");
     await h.manager.utterance(call.id, speech("Стоп, другое"), "audio/wav");
-    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\n(he interrupted your previous answer)\nСтоп, другое`);
+    assert.equal(h.calls().at(-1)!.text, `[Andrei · call]\n(he interrupted your previous answer at about «Первое.»; nothing you wrote after that was said aloud)\nСтоп, другое`);
     await h.manager.agentReply(call.id, "Слушаю внимательно.");
     await h.manager.settled(call.id);
     const last = h.audio().at(-1)!;
@@ -1092,35 +1255,65 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(last.seq, sentBefore.length + 2);
   });
 
-  test("where T3 lets an answer finish, what the agent typed while his added words were on their way is said once, and the agent is told not to repeat it", async () => {
-    for (const finishes of [true, false]) {
-      const h = harness({ finishes, sendDelayMs: 30, runId: () => "r1", merged: (text) => text.includes("второе") });
-      const call = await h.begin();
-      await h.manager.utterance(call.id, speech("Первое."), "audio/wav");
-      const added = h.manager.utterance(call.id, speech("И второе."), "audio/wav");
-      await waitFor(() => h.calls().length === 2);
-      h.manager.agentInterim(call.id, "Начало ответа.", "r1", "m1");
-      await added;
-      h.manager.agentInterim(call.id, " Конец ответа.", "r1", "m1");
-      await h.manager.agentReply(call.id, "Второе готово.", { runId: "r1", requestedAt: "2026-12-01T10:00:00.000Z", completedAt: null }, "m2");
-      await h.manager.settled(call.id);
-      assert.deepEqual(h.said().slice(1), finishes ? ["Начало ответа.", "Конец ответа.", "Второе готово."] : ["Конец ответа.", "Второе готово."]);
-      assert.match(h.calls()[1]!.text, finishes ? /stands finished above is said aloud in full: do not repeat it/ : /nothing you wrote for his earlier words was said aloud\. Answer his earlier words and these together/);
-    }
+  test("an answer the agent wrote before it had read his added words is not said, also when it comes while they are on their way; the agent is told so, and what it writes after them is said at once", async () => {
+    const h = harness({ overtaken: (key) => key === "m1", sendDelayMs: 30, runId: () => "r1", merged: (text) => text.includes("второе"), into: "r1" });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Первое."), "audio/wav");
+    const added = h.manager.utterance(call.id, speech("И второе."), "audio/wav");
+    await waitFor(() => h.calls().length === 2);
+    h.manager.agentInterim(call.id, "Начало ответа.", "r1", "m1");
+    await added;
+    h.manager.agentInterim(call.id, " Конец ответа.", "r1", "m1");
+    h.manager.agentInterim(call.id, "Сейчас проверю.", "r1", "m2");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said().slice(1), ["Сейчас проверю."]);
+    await h.manager.agentReply(call.id, "Первое и второе готовы.", { runId: "r1", requestedAt: "2026-12-01T10:00:00.000Z", completedAt: null }, "m3");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said().slice(1), ["Сейчас проверю.", "Первое и второе готовы."]);
+    assert.match(h.calls()[1]!.text, /nothing you wrote for his earlier words was said aloud, nor will it be, even where it stands finished above\. Answer his earlier words and these together, in one reply/);
+    assert.deepEqual(h.events("call-speech").filter((entry) => entry.detail.kind === "overtaken").length, 2);
   });
 
-  test("the rest of an answer he interrupted is not said where T3 lets the agent finish it", async () => {
-    const h = harness({ finishes: true, runId: () => "r1", merged: (text) => text.includes("другое") });
+  test("the joint answer that comes before Crew knows that his words are in the turn is said, not lost", async () => {
+    const h = harness({ overtaken: (key) => key === "m1", sendDelayMs: 30, runId: () => "r1", merged: (text) => text.includes("второе"), into: "r1" });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Первое."), "audio/wav");
+    const added = h.manager.utterance(call.id, speech("И второе."), "audio/wav");
+    await waitFor(() => h.calls().length === 2);
+    h.manager.agentInterim(call.id, "Первое готово.", "r1", "m1");
+    h.manager.agentInterim(call.id, "Первое и второе готовы.", "r1", "m2");
+    await added;
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said().slice(1), ["Первое и второе готовы."]);
+  });
+
+  test("an answer nobody follows up is said after all: his added words went into another turn of the agent", async () => {
+    const run = (runId: string) => ({ runId, requestedAt: "2026-12-01T10:00:00.000Z", completedAt: null });
+    const h = harness({ overtaken: (key) => key === "m1", runId: () => "r1", merged: (text) => text.includes("второе"), into: "r1" });
+    const call = await h.begin();
+    await h.manager.utterance(call.id, speech("Первое."), "audio/wav");
+    await h.manager.utterance(call.id, speech("И второе."), "audio/wav");
+    await h.manager.agentReply(call.id, "Первое готово.", run("r1"), "m1");
+    assert.equal(h.phases().at(-1), "thinking", "the turn T3 gives his added words owes the answer to both");
+    await h.manager.agentReply(call.id, "Первое и второе готовы.", run("r2"), "m2");
+    await h.manager.settled(call.id);
+    assert.deepEqual(h.said().slice(1), ["Первое и второе готовы."]);
+    assert.equal(h.phases().at(-1), "listening");
+  });
+
+  test("the rest of an answer he interrupted is not said, and the agent is told how far he heard it", async () => {
+    const h = harness({ overtaken: (key) => key === "m1", runId: () => "r1", merged: (text) => text.includes("другое"), into: "r1" });
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Расскажи всё"), "audio/wav");
-    h.manager.agentInterim(call.id, "Первое предложение.", "r1", "m1");
+    h.manager.agentInterim(call.id, "Первое предложение. Второе предложение.", "r1", "m1");
     await h.manager.settled(call.id);
     h.manager.bargeIn(call.id);
     await h.manager.utterance(call.id, speech("Стоп, другое"), "audio/wav");
-    h.manager.agentInterim(call.id, " Второе предложение.", "r1", "m1");
+    h.manager.agentInterim(call.id, " Третье предложение.", "r1", "m1");
     await h.manager.agentReply(call.id, "Хорошо, другое.", { runId: "r1", requestedAt: "2026-12-01T10:00:00.000Z", completedAt: null }, "m2");
     await h.manager.settled(call.id);
-    assert.deepEqual(h.said().slice(1), ["Первое предложение.", "Хорошо, другое."]);
+    assert.deepEqual(h.said().slice(1), ["Первое предложение.", "Второе предложение.", "Хорошо, другое."]);
+    assert.equal(h.calls()[1]!.text, "[Andrei · call]\n(he interrupted your previous answer at about «Первое предложение.»; nothing you wrote after that was said aloud)\nСтоп, другое");
   });
 
   test("barge-in after every frame was sent, while the client still plays, marks the finished line", async () => {
@@ -1805,7 +1998,7 @@ describe("CallManager: streamed speech", () => {
     assert.equal(h.transcript(call.id).at(-1)![1], "Первое. Второе. … (interrupted)");
     assert.equal(h.phases().at(-1), "listening");
     await h.manager.utterance(call.id, speech("Другое"), "audio/wav");
-    assert.match(h.calls().at(-1)!.text, /\(he interrupted your previous answer\)/);
+    assert.match(h.calls().at(-1)!.text, /\(he interrupted your previous answer at about «Первое\.»; nothing you wrote after that was said aloud\)/);
     await h.manager.agentReply(call.id, "Слушаю.");
     await waitFor(() => voice.streams.length === 3);
     voice.stream("Слушаю.")!.push();

@@ -90,6 +90,8 @@ export type SendSource =
 
 export type SendResult = { ok: true; runId: string | null; queued: boolean; merged?: boolean; into?: string | null; busy?: boolean } | { ok: false; error: string };
 
+const SLOW_DELIVERY_MS = 3000;
+
 export type SendOptions = { callId?: string | null; payload?: Record<string, unknown>; summary?: string };
 
 const RETRYABLE: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "answer", "andrei-memory", "subagent-event", "watchdog", "external", "peer", "profile", "schedule", "schedule-removed", "created", "other"]);
@@ -1034,8 +1036,10 @@ export class Agents {
     const target = this.steerInto(agentId, threadId, unit);
     const busy = unit.source === "andrei-call" && this.busyElsewhere(threadId, unit.callId);
     const steered = target ? await this.rawSteer(agentId, threadId, target, this.withSteeredLine(agentId, unit, target)) : null;
+    const steeredAt = this.deps.clock().toISOString();
     const result = steered ?? (await this.rawSend(agentId, threadId, text, unit.source, unit.callId, { ...unit.payload, ...(rules?.change ? { rules: { from: rules.from, to: rules.to } } : {}), ...(notes.news ? { memory: notes.news.ids, recent: notes.news.recent !== null } : {}) }));
     if (result.ok) {
+      if (unit.source === "andrei-call") this.noteSlowDelivery(agentId, unit, result, attemptAt, target === null ? null : steeredAt);
       if (steered === null) this.notesReached(agentId, threadId, notes);
       store.tx(() => {
         for (const item of unit.items) store.dequeue(item.id);
@@ -1066,6 +1070,25 @@ export class Agents {
     if (ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, TEXT.notDelivered);
     for (const item of dropped) this.settle(item.id, result);
     return "retry";
+  }
+
+  private noteSlowDelivery(agentId: string, unit: Unit, result: SendResult & { ok: true }, attemptAt: string, steeredAt: string | null): void {
+    const words = unit.items.filter((item) => item.source === "andrei-call");
+    if (words.length === 0) return;
+    const now = this.deps.clock().getTime();
+    const since = Math.min(...words.map((item) => Date.parse(item.created_at)));
+    if (now - since < SLOW_DELIVERY_MS) return;
+    const sentFrom = Date.parse(steeredAt ?? attemptAt);
+    this.deps.store.addEvent("call-delivery-slow", agentId, {
+      callId: unit.callId,
+      runId: result.runId ?? result.into ?? null,
+      ms: now - since,
+      queueMs: Date.parse(attemptAt) - since,
+      steerMs: steeredAt === null ? null : sentFrom - Date.parse(attemptAt),
+      sendMs: result.merged ? null : now - sentFrom,
+      attempts: Math.max(...words.map((item) => item.attempts)) + 1,
+      channelError: this.deps.t3.channelError?.() ?? null,
+    });
   }
 
   private steersChat(unit: Unit): boolean {

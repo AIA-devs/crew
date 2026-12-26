@@ -76,6 +76,10 @@ export class Hub {
     return this.callSockets.bind(callId, client);
   }
 
+  callSocket(callId: string): WebSocket | null {
+    return this.callSockets.get(callId);
+  }
+
   unbindSocket(client: WebSocket): string[] {
     return this.callSockets.release(client);
   }
@@ -123,6 +127,7 @@ export type CallActions = {
   streamAudio?(callId: string, streamId: string, pcm: Buffer): void;
   bargeIn(callId: string): void;
   hearing?(callId: string): void;
+  muted?(callId: string): void;
   get(callId: string): { agentId: string } | null;
   clientBound?(callId: string): void;
   clientGone?(callId: string): void;
@@ -172,6 +177,9 @@ export type WsDeps = {
 };
 
 type Frame = Record<string, unknown> & { t?: unknown };
+type Probe = { socket: WebSocket; done(answer: boolean): void; timer: ReturnType<typeof setTimeout> };
+
+const ONLINE_WAIT_MS = 1500;
 
 export const COMPRESS_FROM = 1024;
 
@@ -307,6 +315,7 @@ export class WsServer {
   private readonly appDiagSeen = new RecentKeys(APP_DIAG_SEEN);
   private readonly appDiagWindows = new Map<WebSocket, { start: number; count: number }>();
   private appDiagPrunedAt = 0;
+  private probes: Probe[] = [];
 
   constructor(deps: WsDeps) {
     this.deps = deps;
@@ -510,7 +519,11 @@ export class WsServer {
       }
       if (frame?.t === "alive") return;
       hub.heard(socket, this.now());
-      if (!frame || typeof frame !== "object" || frame.t === "pong") return;
+      if (!frame || typeof frame !== "object") return;
+      if (frame.t === "pong") {
+        this.answered(socket, true);
+        return;
+      }
       if (BINARY_FRAMES.has(str(frame.t))) {
         pending = frame;
         return;
@@ -521,7 +534,28 @@ export class WsServer {
     socket.on("error", () => this.disconnect(socket));
   }
 
+  online(callId: string): Promise<boolean> {
+    const socket = this.deps.hub.callSocket(callId);
+    if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const probe: Probe = { socket, done: resolve, timer: setTimeout(() => this.answered(socket, false), ONLINE_WAIT_MS) };
+      this.probes.push(probe);
+      this.ping(socket);
+    });
+  }
+
+  private answered(socket: WebSocket, answer: boolean): void {
+    const probes = this.probes.filter((probe) => probe.socket === socket);
+    if (probes.length === 0) return;
+    this.probes = this.probes.filter((probe) => probe.socket !== socket);
+    for (const probe of probes) {
+      clearTimeout(probe.timer);
+      probe.done(answer);
+    }
+  }
+
   private disconnect(socket: WebSocket): void {
+    this.answered(socket, false);
     this.deps.hub.forget(socket);
     this.liveness.forget(socket);
     this.memoryWatch.delete(socket);
@@ -539,7 +573,10 @@ export class WsServer {
   private bind(callId: string, socket: WebSocket): void {
     if (!callId) return;
     const previous = this.deps.hub.bindCall(callId, socket);
-    if (previous) this.sendJson(previous, movedFrame(callId));
+    if (previous) {
+      this.sendJson(previous, movedFrame(callId));
+      this.deps.calls().clientGone?.(callId);
+    }
     this.deps.calls().clientBound?.(callId);
   }
 
@@ -811,6 +848,10 @@ export class WsServer {
       case "call.hearing":
         this.bind(callId, socket);
         this.deps.calls().hearing?.(callId);
+        return;
+      case "call.muted":
+        this.bind(callId, socket);
+        this.deps.calls().muted?.(callId);
         return;
       case "call.diag": {
         const owner = agentId || this.deps.calls().get(callId)?.agentId || null;

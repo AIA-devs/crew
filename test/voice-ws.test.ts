@@ -34,7 +34,7 @@ async function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   }
 }
 
-async function setup(orphanTimeoutMs: number) {
+async function setup(orphanTimeoutMs: number, answersPings = true) {
   const home = mkdtempSync(join(tmpdir(), "crew-voice-ws-"));
   homes.push(home);
   const hub = new Hub();
@@ -50,6 +50,7 @@ async function setup(orphanTimeoutMs: number) {
     broadcast: (msg) => hub.broadcast(msg),
     sendAudio: (callId, header, bytes) => hub.sendAudio(callId, header, bytes),
     orphanTimeoutMs,
+    online: (callId) => ws.online(callId),
   });
   const deps = {
     hub,
@@ -69,7 +70,7 @@ async function setup(orphanTimeoutMs: number) {
     agentIds: () => [],
     log() {},
   } as unknown as WsDeps;
-  const ws = new WsServer(deps);
+  const ws: WsServer = new WsServer(deps);
   const server = createServer();
   server.on("upgrade", (req, socket, head) => ws.handleUpgrade(req, socket, head));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -80,7 +81,10 @@ async function setup(orphanTimeoutMs: number) {
     sockets.push(socket);
     const frames: Record<string, unknown>[] = [];
     socket.on("message", (data, isBinary) => {
-      if (!isBinary) frames.push(JSON.parse(data.toString()) as Record<string, unknown>);
+      if (isBinary) return;
+      const frame = JSON.parse(data.toString()) as Record<string, unknown>;
+      frames.push(frame);
+      if (frame.t === "ping" && answersPings) socket.send(JSON.stringify({ t: "pong" }));
     });
     await new Promise((resolve, reject) => {
       socket.once("open", resolve);
@@ -134,5 +138,34 @@ describe("voice over the WebSocket", () => {
     assert.notEqual(rung.id, callId);
     assert.equal(rung.status, "ringing");
     assert.equal(calls.get(callId)!.status, "ended");
+  });
+
+  test("muting in the middle of a phrase: an app that says so ends it at once; when only the sound stops, Crew ends it if the app still answers and waits if it does not", async () => {
+    const speak = (socket: WebSocket, frame: object, bytes: string) => {
+      socket.send(JSON.stringify(frame));
+      socket.send(Buffer.from(bytes));
+    };
+    for (const way of ["frame", "answers", "stalls"]) {
+      const { told, open } = await setup(60_000, way !== "stalls");
+      const a = await open();
+      a.socket.send(JSON.stringify({ t: "call.start", agentId: "alpha" }));
+      await waitFor(() => a.frames.some((frame) => frame.t === "call.audio"));
+      const callId = String(a.frames.find((frame) => frame.t === "call.audio")!.callId);
+      a.socket.send(JSON.stringify({ t: "call.hearing", callId }));
+      speak(a.socket, { t: "call.stream", callId, stream: "s1" }, "FAKE:Проверь отчёты и");
+      const since = Date.now();
+      if (way === "frame") {
+        speak(a.socket, { t: "call.utterance", callId, mime: "audio/wav", stream: "s1" }, "FAKE:Проверь отчёты и");
+        a.socket.send(JSON.stringify({ t: "call.muted", callId }));
+      }
+      if (way === "stalls") {
+        await new Promise((resolve) => setTimeout(resolve, 3800));
+        assert.deepEqual(told, []);
+        continue;
+      }
+      await waitFor(() => told.length === 1);
+      assert.match(told[0]!, /\nПроверь отчёты и\n/);
+      if (way === "frame") assert.ok(Date.now() - since < 1500, `took ${Date.now() - since} ms`);
+    }
   });
 });

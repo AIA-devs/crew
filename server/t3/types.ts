@@ -217,6 +217,7 @@ export interface T3 {
   prewarmSend?(threadId: string): void;
   dropWarmSend?(threadId?: string): void;
   health(): T3Health;
+  channelError?(): string | null;
   close(): void | Promise<void>;
 }
 

@@ -185,8 +185,9 @@ final class CallController {
     }
 
     func toggleMute() {
-        if let session, let callId = session.callId, system?.requestMute(callId, muted: !session.muted) == true { return }
-        apply(machine.toggleMute())
+        guard let session else { return }
+        if let callId = session.callId, system?.requestMute(callId, muted: !session.muted) == true { return }
+        systemMuted(!session.muted)
     }
 
     func systemAnswered(callId: String, agentId: String) {
@@ -210,7 +211,7 @@ final class CallController {
     }
 
     func systemMuted(_ muted: Bool) {
-        apply(machine.setMuted(muted))
+        apply(machine.setMuted(muted, ending: capture, uptime: ProcessInfo.processInfo.systemUptime))
     }
 
     func systemAudioActivated() {

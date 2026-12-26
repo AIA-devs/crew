@@ -80,7 +80,7 @@ export type CallHooks = {
   agentReply(callId: string, text: string, run?: RunTimes | null, key?: string | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
   agentInterim?(callId: string, text: string, runId?: string | null, key?: string | null): void;
-  agentSays?(callId: string, text: string, key?: string | null): void;
+  agentSays?(callId: string, text: string, key?: string | null, runId?: string | null): void;
   agentMerged?(callId: string, run: RunTimes, into: string): Promise<void>;
   agentTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean): void;
   quiet?(agentId: string): boolean;
@@ -407,8 +407,25 @@ export class Supervisor {
       const piece = steered ? this.withoutGoodbye(latest.runId, message.id, message.text.slice(from, upTo)) : message.text.slice(from, upTo);
       if (!piece.trim()) continue;
       if (part.words) calls.agentInterim(call.id, piece, latest.runId, message.id);
-      else calls.agentSays?.(call.id, piece, message.id);
+      else calls.agentSays?.(call.id, piece, message.id, latest.runId);
     }
+  }
+
+  overtaken(callId: string, runId: string, messageId: string): boolean {
+    const steers = this.deps.agents.steers(runId).filter((steer) => steer.body.source === "andrei-call" && steer.body.callId === callId);
+    const threadId = steers[0]?.threadId;
+    if (threadId === undefined) return false;
+    const { t3 } = this.deps;
+    const replies = t3.messages(threadId, { runId }).filter((message) => message.role === "assistant");
+    const message = replies.find((reply) => reply.id === messageId);
+    if (!message) return false;
+    const run = t3.runs(threadId, 0).find((item) => item.runId === runId);
+    const over = !run || isTerminal(run.status);
+    return steers.some((steer) => {
+      const read = t3.readAt(steer.threadId, steer.messageId);
+      if (read !== null) return read > message.createdAt && !(over && message === replies.at(-1));
+      return !over || run?.status !== "completed" || this.deps.agents.steerFate(steer) === "own";
+    });
   }
 
   private callStart(runId: string, messages: T3Message[]): CallPart | null {
@@ -481,7 +498,7 @@ export class Supervisor {
       const piece = this.withoutGoodbye(runId, message.id, message.text.slice(from));
       if (!piece.trim()) continue;
       if (part.words) calls.agentInterim?.(part.callId, piece, runId, message.id);
-      else calls.agentSays?.(part.callId, piece, message.id);
+      else calls.agentSays?.(part.callId, piece, message.id, runId);
     }
   }
 
@@ -1022,8 +1039,8 @@ export class Supervisor {
       fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: part ? "call" : "text" }).id]);
       const rest = silent ? "" : early ? early.rest.trim() : said;
       const spoken = goodbye ? `${rest}\n[[hangup]]`.trim() : rest;
-      if (part?.words) await this.reply(part.callId, spoken || SILENT, run, early?.key);
-      else if (part && spoken) this.says(part.callId, spoken, early?.key);
+      if (part?.words) await this.reply(part.callId, spoken || SILENT, run, last!.id);
+      else if (part && spoken) this.says(part.callId, spoken, last!.id, run.runId);
       await answerCalls(SILENT, part?.words ? part.callId : null);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent: silent && answered === null, topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;
@@ -1366,9 +1383,9 @@ export class Supervisor {
     return ["[Crew · usage limit · moved]", movedResumeText({ from, toLabel: fallback.label(next), until, stamp: (iso) => this.deps.agents.stamp(new Date(iso)) })].join("\n");
   }
 
-  private says(callId: string, text: string, key: string | null = null): void {
+  private says(callId: string, text: string, key: string, runId: string): void {
     try {
-      this.deps.calls().agentSays?.(callId, text, key);
+      this.deps.calls().agentSays?.(callId, text, key, runId);
     } catch (error) {
       this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
     }

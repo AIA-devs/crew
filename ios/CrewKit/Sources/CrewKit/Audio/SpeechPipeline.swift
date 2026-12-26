@@ -75,6 +75,10 @@ public final class SpeechPipeline {
         streamed = 0
     }
 
+    public func finish() -> [PipelineEvent] {
+        segmenter.end().map { handle([$0]) } ?? []
+    }
+
     public func feed(_ frame: [Float], guard echo: EchoGuard) -> [PipelineEvent] {
         let db = AudioLevel.frameDb(frame)
         let voiced = voice?(frame)

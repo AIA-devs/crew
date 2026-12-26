@@ -128,6 +128,10 @@ public final class Segmenter {
         return held
     }
 
+    public func end() -> SegmentEvent? {
+        speaking ? finish() : nil
+    }
+
     public func reset() {
         buffer = []
         speaking = false

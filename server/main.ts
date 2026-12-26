@@ -416,7 +416,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     voiceFor: (agentId) => agents.voiceId(agentId),
     prepareCall: (agentId, callId) => agents.prepareCall(agentId, callId),
     noticeFor: (agentId) => loginAlarm.noticeFor(agentId),
-    finishesAnswers: () => t3.finishesAnswers(),
+    overtaken: (callId, runId, key) => supervisor?.overtaken(callId, runId, key) === true,
+    online: (callId) => ws?.online(callId) ?? Promise.resolve(false),
     speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
   };
