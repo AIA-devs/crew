@@ -451,7 +451,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
-  const tempFolders = new TempFolders({ store, t3, clock, root: overrides.tempRoot ?? (fake ? null : claudeTempRoot()), projectRoots: () => agents.list.map((agent) => agent.projectRoot) });
+  const tempFolders = new TempFolders({ store, t3, clock, root: overrides.tempRoot ?? (fake ? null : claudeTempRoot()), projectRoots: () => agents.list.map((agent) => agent.projectRoot), stamp: (at) => agents.stamp(at) });
   const log = (kind: string, agentId: string | null, detail: unknown) => {
     try {
       store.addEvent(kind, agentId, detail);
@@ -505,7 +505,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
   });
   const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), stamp: (at) => formatStamp(new Date(at), cfg.timezone), name: (agentId) => agents.displayName(agentId), changed: (agentId) => ws?.memoryChanged(agentId) });
-  const api = new Api({ memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build() });
+  const api = new Api({ memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build(), tempFolders });
   const wsServer = new WsServer({
     hub,
     store,

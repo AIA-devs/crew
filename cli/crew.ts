@@ -315,8 +315,8 @@ async function run(command: string, parsed: Parsed): Promise<string> {
     case "sub done":
     case "sub stop": {
       const id = positional[0];
-      if (!id) throw new CliError(`usage: crew ${command} <id>`);
-      return call(command.replace(" ", "/"), { id });
+      if (!id) throw new CliError(`usage: crew ${command} <id> [--unmerged]`);
+      return call(command.replace(" ", "/"), { id, ...(parsed.flags.has("unmerged") ? { unmerged: true } : {}) });
     }
     default:
       throw new CliError(`unknown command ${command} (crew --help)`);

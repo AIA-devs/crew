@@ -93,7 +93,7 @@ describe("crew CLI", () => {
   let env: Record<string, string> = {};
 
   before(async () => {
-    app = makeApp();
+    app = makeApp({ overrides: { closeWorktree: async ({ unmerged }) => (unmerged ? { removed: true } : { removed: false, reason: "1 commit not in main", onlyUnmerged: true }) } });
     ({ alpha } = await boot(app));
     const port = await app.listen();
     env = { CREW_HOME: app.fx.home, CREW_PORT: String(port), T3CODE_THREAD_ID: alpha };
@@ -463,7 +463,9 @@ describe("crew CLI", () => {
     assert.equal((await crew(["sub", "send", id!, "--force", "-"], { env, input: "И ещё" })).stdout, `delivered to ${id}\n`);
     assert.deepEqual(sentTo(app, id!), [steeredSubText("Добавь кнопку «Забыл пароль»"), "Ответ: да", "И ещё"]);
 
-    assert.equal((await crew(["sub", "done", id!], { env })).stdout, `${id} marked done\n`);
+    app.fake.reply(id!, "Всё.");
+    assert.match((await crew(["sub", "done", id!], { env })).stdout, new RegExp(`^${id} marked done\\nworktree kept, nothing deleted: .*, run crew sub done ${id} --unmerged: the worktree goes, the branch stays\\.\\n$`));
+    assert.match((await crew(["sub", "done", id!, "--unmerged"], { env })).stdout, new RegExp(`^${id} marked done\\nworktree removed: .* kept\\)\\n$`));
     assert.equal(app.store.sub(id!)!.state, "done");
     const missing = await crew(["sub", "show", "deadbeef"], { env });
     assert.equal(missing.stderr, "crew: no sub-agent deadbeef (see crew sub list)\n");

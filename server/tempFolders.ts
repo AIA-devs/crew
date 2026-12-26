@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { errorText } from "./errors.ts";
-import type { Store } from "./store.ts";
+import { forgetWorktrees, GIT_LIMITS, type GitCopy, type LinkedWorktree, unsavedGit } from "./gitCopies.ts";
+import type { Store, SubRow } from "./store.ts";
 import { isTerminal, type T3 } from "./t3/types.ts";
 
 export const TEMP_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
@@ -12,7 +13,9 @@ export const TEMP_NAME_MAX = 200;
 
 export type Leftover = { threadId: string; agentId: string; worktree: string; name: string; folder: string };
 
-export type TempFoldersDeps = { store: Store; t3: T3; clock: () => Date; root: string | null; projectRoots(): string[] };
+type Checked = { bytes: number; reason: string | null; unsaved: boolean; worktrees: LinkedWorktree[] };
+
+export type TempFoldersDeps = { store: Store; t3: T3; clock: () => Date; root: string | null; projectRoots(): string[]; stamp(at: Date): string };
 
 export function claudeTempRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const uid = process.getuid?.();
@@ -45,19 +48,32 @@ async function ownFolder(path: string): Promise<boolean> {
   return info.isDirectory() && info.uid === process.getuid?.();
 }
 
-async function measure(folder: string): Promise<{ bytes: number; reason: string | null }> {
+async function measure(folder: string, until = Number.POSITIVE_INFINITY): Promise<{ bytes: number; reason: string | null; copies: GitCopy[] }> {
   const top = await lstat(folder);
   const linked = new Set<number>();
-  const folders = [folder];
+  const copies: GitCopy[] = [];
+  const folders: { dir: string; within: "none" | "tree" | "git" }[] = [{ dir: folder, within: "none" }];
   let bytes = top.blocks * 512;
-  for (let dir = folders.pop(); dir !== undefined; dir = folders.pop()) {
-    for (const entry of await readdir(dir)) {
+  for (let place = folders.pop(); place !== undefined; place = folders.pop()) {
+    if (Date.now() > until) return { bytes, reason: "it was not looked through in time", copies };
+    const { dir } = place;
+    let { within } = place;
+    const entries = await readdir(dir);
+    if (within === "none" && !entries.includes(".git") && ["HEAD", "objects", "refs"].every((name) => entries.includes(name))) {
+      copies.push({ path: dir, gitDir: dir, bare: true, linked: false });
+      within = "git";
+    }
+    if (within === "none" && entries.includes(".git")) within = "tree";
+    const infos = await Promise.all(entries.map((entry) => lstat(join(dir, entry))));
+    for (const [index, entry] of entries.entries()) {
       const path = join(dir, entry);
-      const info = await lstat(path);
-      if (info.dev !== top.dev) return { bytes, reason: `another file system is mounted in it (${path})` };
+      const info = infos[index]!;
+      if (info.dev !== top.dev) return { bytes, reason: `another file system is mounted in it (${path})`, copies };
+      const git = entry === ".git" && within !== "git";
+      if (git) copies.push({ path: dir, gitDir: path, bare: false, linked: !info.isDirectory() });
       if (info.isDirectory()) {
-        if (info.uid !== top.uid) return { bytes, reason: `it holds a folder of another user (${path})` };
-        folders.push(path);
+        if (info.uid !== top.uid) return { bytes, reason: `it holds a folder of another user (${path})`, copies };
+        folders.push({ dir: path, within: git ? "git" : within });
       } else if (info.nlink > 1) {
         if (linked.has(info.ino)) continue;
         linked.add(info.ino);
@@ -65,7 +81,7 @@ async function measure(folder: string): Promise<{ bytes: number; reason: string 
       bytes += info.blocks * 512;
     }
   }
-  return { bytes, reason: null };
+  return { bytes, reason: null, copies };
 }
 
 function processText(pid: string): string[] {
@@ -125,30 +141,67 @@ export class TempFolders {
     const before = new Date(this.deps.clock().getTime() - TEMP_KEEP_MS).toISOString();
     const found: Leftover[] = [];
     for (const { threadId, agentId, path } of this.deps.store.removedWorktrees(before)) {
-      const parent = await realpath(dirname(path)).catch(() => dirname(path));
-      const worktree = join(parent, basename(path));
-      const name = tempFolderName(worktree);
-      if (name === null) continue;
-      const folder = join(root, name);
-      if (await exists(folder)) found.push({ threadId, agentId, worktree, name, folder });
+      const item = await this.leftover(root, threadId, agentId, path);
+      if (item !== null) found.push(item);
     }
     return found;
   }
 
-  async check(item: Leftover): Promise<{ bytes: number; reason: string | null }> {
-    let bytes = 0;
+  async check(item: Leftover, until?: number): Promise<Checked> {
+    const checked: Checked = { bytes: 0, reason: null, unsaved: false, worktrees: [] };
     try {
       const early = await this.refusal(item);
-      if (early !== null) return { bytes, reason: early };
-      const measured = await measure(item.folder);
-      bytes = measured.bytes;
-      if (measured.reason !== null) return measured;
+      if (early !== null) return { ...checked, reason: early };
+      const { bytes, reason, copies } = await measure(item.folder, until);
+      checked.bytes = bytes;
+      if (reason !== null) return { ...checked, reason };
       const pid = await processUsing([item.name, item.worktree]);
-      if (pid !== null) return { bytes, reason: `process ${pid} uses it` };
-      return { bytes, reason: await this.refusal(item) };
+      if (pid !== null) return { ...checked, reason: `process ${pid} uses it` };
+      const git = await unsavedGit(item.folder, copies, GIT_LIMITS, until);
+      if (git.reason !== null) return { ...checked, reason: git.reason, unsaved: true };
+      return { ...checked, reason: await this.refusal(item), worktrees: git.worktrees };
     } catch (error) {
-      return { bytes, reason: `it could not be checked: ${errorText(error)}` };
+      return { ...checked, reason: `it could not be checked: ${errorText(error)}` };
     }
+  }
+
+  async fate(sub: SubRow): Promise<string | null> {
+    if (sub.linked || sub.bg || !sub.branch || (sub.state !== "done" && sub.state !== "stopped")) return null;
+    const { store, t3, clock, stamp } = this.deps;
+    let item: Leftover | null = null;
+    try {
+      const root = await this.root();
+      const path = sub.worktree_removed_at ? store.removedWorktrees(sub.worktree_removed_at).find((removed) => removed.threadId === sub.thread_id)?.path : t3.thread(sub.thread_id)?.worktreePath;
+      if (root !== null && path) item = await this.leftover(root, sub.thread_id, sub.agent_id, path);
+    } catch {}
+    if (item === null) return null;
+    if (!sub.worktree_removed_at) return `temporary folder stays until three days after the worktree is removed: ${item.folder}`;
+    const due = new Date(Date.parse(sub.worktree_removed_at) + TEMP_KEEP_MS);
+    const overdue = due.getTime() <= clock().getTime();
+    const { reason, unsaved } = await (overdue ? this.check(item, Date.now() + GIT_LIMITS.folderMs) : this.unsaved(item, Date.now() + GIT_LIMITS.folderMs));
+    if (reason === null) return `temporary folder goes by itself ${overdue ? "within the hour" : `after ${stamp(due)}`}: ${item.folder}`;
+    const next = unsaved ? "Save or drop it soon: the system may clear its temp folder. Then Crew removes the folder by itself." : "Crew looks at it again before it removes it.";
+    return `temporary folder stays: ${item.folder}: ${reason}. ${next}`;
+  }
+
+  private async unsaved(item: Leftover, until: number): Promise<{ reason: string | null; unsaved: boolean }> {
+    try {
+      const { reason, copies } = await measure(item.folder, until);
+      if (reason !== null) return { reason, unsaved: false };
+      const git = await unsavedGit(item.folder, copies, GIT_LIMITS, until);
+      return { reason: git.reason, unsaved: git.reason !== null };
+    } catch (error) {
+      return { reason: `it could not be checked: ${errorText(error)}`, unsaved: false };
+    }
+  }
+
+  private async leftover(root: string, threadId: string, agentId: string, path: string): Promise<Leftover | null> {
+    const parent = await realpath(dirname(path)).catch(() => dirname(path));
+    const worktree = join(parent, basename(path));
+    const name = tempFolderName(worktree);
+    if (name === null) return null;
+    const folder = join(root, name);
+    return (await exists(folder)) ? { threadId, agentId, worktree, name, folder } : null;
   }
 
   private async root(): Promise<string | null> {
@@ -193,7 +246,7 @@ export class TempFolders {
   private async pass(): Promise<void> {
     for (const item of await this.leftovers()) {
       if (this.stopped) return;
-      const { bytes, reason } = await this.check(item);
+      const { bytes, reason, worktrees } = await this.check(item);
       if (this.stopped) return;
       if (reason !== null) {
         this.tell("temp-folder-kept", item, { reason });
@@ -205,6 +258,7 @@ export class TempFolders {
         this.tell("temp-folder-remove-failed", item, { error: errorText(error) });
         continue;
       }
+      await forgetWorktrees(worktrees);
       this.told.delete(item.folder);
       this.deps.store.addEvent("temp-folder-removed", item.agentId, { threadId: item.threadId, path: item.folder, worktree: item.worktree, bytes });
     }
