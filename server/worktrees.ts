@@ -8,9 +8,9 @@ export type WorktreeOutcome = { removed: true } | { removed: false; reason: stri
 
 export type CloseWorktree = (input: { projectRoot: string; path: string; bases: string[] }) => Promise<WorktreeOutcome>;
 
-function git(cwd: string, args: string[], timeout = 60_000): Promise<{ code: number; out: string; err: string }> {
+export function git(cwd: string, args: string[], timeout = 60_000, env?: NodeJS.ProcessEnv): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
-    execFile("git", ["-C", cwd, ...args], { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", ["-C", cwd, ...args], { timeout, maxBuffer: 16 * 1024 * 1024, env }, (error, stdout, stderr) => {
       const code = error ? (typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : 1) : 0;
       done({ code, out: String(stdout), err: String(stderr || (error ? error.message : "")).trim() });
     });
@@ -25,7 +25,7 @@ function real(path: string): string {
   }
 }
 
-function plural(count: number, word: string): string {
+export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 

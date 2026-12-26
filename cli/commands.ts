@@ -97,7 +97,8 @@ export const commandTable = (owner: string): Command[] => [
   {
     names: ["sub done", "sub stop"],
     help: `  crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped; Crew removes its worktree when
-                                          that is clean and merged, else says what it kept and why`,
+                                          that is clean and merged, else says what it kept and why, and
+                                          says what becomes of its temporary folder`,
   },
   {
     names: ["sub park"],
