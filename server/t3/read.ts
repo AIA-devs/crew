@@ -83,7 +83,7 @@ export const CONTINUATION_RUN_SQL =
 export const RESTART_CUT_SQL = "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'system_notice' AND turn_item_id LIKE '%:signal:server-recovery' LIMIT 1";
 
 export const STEER_ITEM_SQL =
-  "SELECT status FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'user_message' AND json_valid(payload_json) AND json_extract(payload_json, '$.messageId') = ? ORDER BY ordinal DESC LIMIT 1";
+  "SELECT status, json_extract(payload_json, '$.completedAt') AS completed_at FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'user_message' AND json_valid(payload_json) AND json_extract(payload_json, '$.messageId') = ? ORDER BY ordinal DESC LIMIT 1";
 
 export const HELD_RUNS_SQL =
   "SELECT run_id, thread_id, ordinal, status, requested_at, completed_at FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') = 1 ORDER BY ordinal";
@@ -558,6 +558,11 @@ export class T3Reader {
     const row = this.query((sql) => sql(STEER_ITEM_SQL).get(threadId, messageId));
     if (row?.status === "completed") return "read";
     return row?.status === "cancelled" ? "unread" : null;
+  }
+
+  readAt(threadId: string, messageId: string): string | null {
+    const row = this.query((sql) => sql(STEER_ITEM_SQL).get(threadId, messageId));
+    return row?.status === "completed" && typeof row.completed_at === "string" ? row.completed_at : null;
   }
 
   heldRuns(threadId: string): T3Run[] {

@@ -319,7 +319,11 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     chat,
     clock,
     banner,
-    callActive: (agentId) => calls?.activeCall(agentId)?.status === "active",
+    callActive: (agentId, callId) => {
+      const call = calls?.activeCall(agentId);
+      return call?.status === "active" && (callId === undefined || call.id === callId);
+    },
+    callTook: (callId, runId, resentFrom, busy) => calls?.agentTook?.(callId, runId, resentFrom, busy),
     callQuiet: (agentId) => {
       const call = calls?.activeCall(agentId);
       return call?.status === "active" && calls?.quiet?.(agentId) ? call.id : null;
@@ -393,11 +397,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
-    sendToAgent: async (agentId, text, source, callId, opts) => {
-      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload: opts?.steer ? { steer: true } : undefined });
+    sendToAgent: async (agentId, text, source, callId) => {
+      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId });
       if (!result.ok) throw new Error(result.error);
-      return { merged: result.merged === true, runId: result.runId };
+      return { merged: result.merged === true, runId: result.runId, into: result.into ?? null, busy: result.busy === true || result.queued, queued: result.queued };
     },
+    agentBusy: (agentId) => agents.working(agentId),
     saveCall: (call) => actions.saveCall(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
     broadcast,

@@ -81,8 +81,12 @@ export type CallHooks = {
   activeCall(agentId: string): CallView | null;
   agentInterim?(callId: string, text: string, runId?: string | null, key?: string | null): void;
   agentSays?(callId: string, text: string, key?: string | null): void;
+  agentMerged?(callId: string, run: RunTimes, into: string): Promise<void>;
+  agentTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean): void;
   quiet?(agentId: string): boolean;
 };
+
+type CallPart = { callId: string; words: boolean };
 
 export type SupervisorDeps = {
   cfg: Config;
@@ -369,16 +373,18 @@ export class Supervisor {
     const calls = this.deps.calls();
     const call = calls.activeCall(agentId);
     if (!call || call.status !== "active" || !calls.agentInterim) return;
-    const latest = this.deps.t3.latestRun(threadId);
+    const latest = currentRun(this.deps.t3, threadId);
     if (!latest || isTerminal(latest.status)) return;
-    const send = this.deps.store.send(latest.runId);
-    if (!send || send.call_id !== call.id) return;
-    const spoken = this.spokenEarly.get(latest.runId) ?? new Map<string, number>();
     const messages = this.deps.t3.messages(threadId, { runId: latest.runId });
+    const parts = this.callParts(latest, messages);
+    if (parts.size === 0) return;
+    const spoken = this.spokenEarly.get(latest.runId) ?? new Map<string, number>();
     const steered = messages.filter((message) => message.role === "user").length > 1;
     const marked = steered ? this.markedAnswers(latest.runId) : new Set<string>();
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of replies.entries()) {
+      const part = parts.get(message.id);
+      if (part?.callId !== call.id) continue;
       const from = spoken.get(message.id) ?? 0;
       if (from === WHOLE || isSilent(message.text) || (!message.streaming && (isLimitText(message.text) || isLoginText(message.text)))) continue;
       if (steered && !message.streaming && !marked.has(message.id) && unfinished(message.text)) {
@@ -394,15 +400,45 @@ export class Supervisor {
           continue;
         }
       }
-      const upTo = !message.streaming ? message.text.length : send.source === "andrei-call" ? finishedSentences(message.text, from) : from;
+      const upTo = !message.streaming ? message.text.length : part.words ? finishedSentences(message.text, from) : from;
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);
       const piece = steered ? this.withoutGoodbye(latest.runId, message.id, message.text.slice(from, upTo)) : message.text.slice(from, upTo);
       if (!piece.trim()) continue;
-      if (send.source === "andrei-call") calls.agentInterim(call.id, piece, latest.runId, message.id);
+      if (part.words) calls.agentInterim(call.id, piece, latest.runId, message.id);
       else calls.agentSays?.(call.id, piece, message.id);
     }
+  }
+
+  private callStart(runId: string, messages: T3Message[]): CallPart | null {
+    const send = this.deps.store.send(runId);
+    const carried = typeof send?.payload.continues === "string" ? this.deps.agents.steers(runId).findLast((steer) => steer.body.source === "andrei-call" && !messages.some((message) => message.id === steer.messageId)) : undefined;
+    if (carried?.body.callId) return { callId: carried.body.callId, words: true };
+    return this.inCall(send) ? { callId: send!.call_id!, words: send!.source === "andrei-call" } : null;
+  }
+
+  private callParts(run: T3Run, messages: T3Message[]): Map<string, CallPart> {
+    const start = this.callStart(run.runId, messages);
+    const read: { at: string; part: CallPart }[] = [];
+    const parts = new Map<string, CallPart>();
+    for (const message of messages) {
+      if (message.role === "user") {
+        const callId = this.deps.agents.callOf(message.id);
+        const at = callId === null ? null : (this.deps.t3.readAt(message.threadId, message.id) ?? (isTerminal(run.status) ? message.createdAt : null));
+        if (callId !== null && at !== null) read.push({ at, part: { callId, words: true } });
+      } else {
+        const part = read.findLast((words) => words.at <= message.createdAt)?.part ?? start;
+        if (part) parts.set(message.id, part);
+      }
+    }
+    return parts;
+  }
+
+  private callsIn(runId: string, messages: T3Message[]): string[] {
+    const start = this.callStart(runId, messages);
+    const landed = messages.flatMap((message) => (message.role === "user" ? (this.deps.agents.callOf(message.id) ?? []) : []));
+    return [...new Set([...(start?.words ? [start.callId] : []), ...landed])];
   }
 
   private markedAnswers(runId: string): Set<string> {
@@ -421,7 +457,7 @@ export class Supervisor {
     return id !== undefined && this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant" && !isSilent(message.text)).at(-1)?.id === id;
   }
 
-  private finishEarly(threadId: string, run: T3Run, callId: string, source: string): void {
+  private finishEarly(run: T3Run, messages: T3Message[], parts: Map<string, CallPart>): void {
     const { runId } = run;
     const marked = this.markedAnswers(runId);
     const spoken = this.spokenEarly.get(runId) ?? new Map<string, number>();
@@ -429,10 +465,11 @@ export class Supervisor {
     const completed = run.status === "completed";
     this.fragments.delete(runId);
     const calls = this.deps.calls();
-    const messages = this.deps.t3.messages(threadId, { runId });
     const steered = messages.filter((message) => message.role === "user").length > 1;
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of (completed ? replies.slice(0, -1) : replies).entries()) {
+      const part = parts.get(message.id);
+      if (!part) continue;
       const final = marked.has(message.id);
       const from = spoken.get(message.id) ?? (final ? 0 : undefined);
       if (from === undefined || from === WHOLE || isSilent(message.text) || (!completed && !final)) continue;
@@ -443,8 +480,8 @@ export class Supervisor {
       spoken.set(message.id, WHOLE);
       const piece = this.withoutGoodbye(runId, message.id, message.text.slice(from));
       if (!piece.trim()) continue;
-      if (source === "andrei-call") calls.agentInterim?.(callId, piece, runId, message.id);
-      else calls.agentSays?.(callId, piece, message.id);
+      if (part.words) calls.agentInterim?.(part.callId, piece, runId, message.id);
+      else calls.agentSays?.(part.callId, piece, message.id);
     }
   }
 
@@ -678,6 +715,7 @@ export class Supervisor {
     const send = store.send(run.runId);
     if (CONTROL_SOURCES.has(send?.source ?? "") || (!send && agents.deliveryPending(threadId))) return null;
     const answers = t3.finalAnswers(run.runId);
+    const parts = this.callParts(run, t3.messages(threadId, { runId: run.runId }));
     let answered: string | null = null;
     for (const answer of run.status === "completed" ? answers.slice(0, -1) : answers) {
       if (!answer.marked) continue;
@@ -687,7 +725,7 @@ export class Supervisor {
         store.markProcessed(key, threadId);
         if (quiet === "stray") store.addEvent("silent-with-text", agentId, { runId: run.runId, source: send?.source ?? "other", text: text.slice(0, 500) });
         if (quiet === null) {
-          const message = chat.post(agentId, "agent", "text", { text, via: this.inCall(send) ? "call" : "text" });
+          const message = chat.post(agentId, "agent", "text", { text, via: parts.has(answer.id) ? "call" : "text" });
           this.fileTopic(agentId, threadId, topic, answered === null ? send : null, [message.id, ...this.askedBetween(agentId, answered, answer.at, direct, steered)]);
           store.addEvent("answer-before-end", agentId, { runId: run.runId, answerId: answer.id, messageId: message.id });
         }
@@ -698,7 +736,7 @@ export class Supervisor {
   }
 
   private askedBetween(agentId: string, after: string | null, upTo: string | null, direct: number | undefined, steered: OutboxRow[]): number[] {
-    const items = steered.filter((item) => (after === null || item.created_at > after) && (upTo === null || item.created_at <= upTo));
+    const items = steered.filter((item) => item.source !== "andrei-call" && ANDREI_SOURCES.has(item.source) && (after === null || item.created_at > after) && (upTo === null || item.created_at <= upTo));
     return [...(direct !== undefined && after === null ? [direct] : []), ...this.steeredIds(agentId, items)];
   }
 
@@ -920,14 +958,19 @@ export class Supervisor {
   private async resendSteers(agentId: string, run: T3Run, steers: AgentSteer[]): Promise<void> {
     for (const { messageId, body } of steers) {
       this.deps.store.dropSteer(messageId);
-      for (const item of body.items) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { payload: { ...item.payload, resent: resends(item.payload) + 1, resentFrom: run.runId } });
+      for (const item of body.items) await this.deps.agents.sendToAgent(agentId, item.text, item.source as "andrei-text", { callId: item.call_id, payload: { ...item.payload, resent: resends(item.payload) + 1, resentFrom: run.runId } });
     }
   }
 
   private async handleAgentRunBody(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
     const store = this.deps.store;
     const send = store.send(run.runId);
-    const callId = send?.call_id ?? null;
+    const messages = this.deps.t3.messages(threadId, { runId: run.runId });
+    const parts = this.callParts(run, messages);
+    const calls = this.callsIn(run.runId, messages);
+    const answerCalls = async (text: string, except: string | null = null) => {
+      for (const callId of calls) if (callId !== except) await this.reply(callId, text, run);
+    };
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
     const steers = this.deps.agents.steers(run.runId);
@@ -936,12 +979,12 @@ export class Supervisor {
     const answered = this.postAnswers(agentId, threadId, run, direct, steered);
     const asked = answered === null ? send : null;
     const fileRest = (topic: string | null, ids: number[] = []) => this.fileTopic(agentId, threadId, topic, asked, [...this.askedBetween(agentId, answered, null, direct, steered), ...ids]);
-    const inCall = this.inCall(send);
-    if (inCall) this.finishEarly(threadId, run, callId!, source);
+    if (parts.size > 0) this.finishEarly(run, messages, parts);
     const goodbye = this.saidGoodbye(threadId, run.runId);
     const next = run.status === "completed" ? null : (this.deps.t3.continuation?.(run) ?? null);
     if (next?.state === "started") {
       await this.passOn(agentId, threadId, run, next.runId, source, answered, direct, steers);
+      for (const callId of calls) await this.merged(callId, run, next.runId);
       return;
     }
     const refused = next?.state === "refused";
@@ -949,12 +992,12 @@ export class Supervisor {
     if (hit) {
       this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
       if (!CONTROL_SOURCES.has(source)) fileRest(null);
-      await this.pauseAgent(agentId, threadId, run, source, callId, hit);
+      await this.pauseAgent(agentId, threadId, run, source, calls, hit);
       return;
     }
     if (this.deps.logins && loginLost(this.deps.t3, run)) {
       if (!CONTROL_SOURCES.has(source)) fileRest(null);
-      this.pauseAgentLogin(agentId, threadId, run, source, callId);
+      this.pauseAgentLogin(agentId, threadId, run, source, calls);
       return;
     }
     this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
@@ -965,21 +1008,23 @@ export class Supervisor {
     }
     if (typeof send?.payload.steeredInto === "string" && run.status === "cancelled") {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, steeredInto: send.payload.steeredInto });
-      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+      if (source === "andrei-call" && send.call_id) await this.merged(send.call_id, run, send.payload.steeredInto);
       return;
     }
     if (run.status === "completed") {
       const last = this.deps.t3.finalAnswers(run.runId).at(-1);
       const { topic, said, text, quiet } = readAnswer(last);
       const silent = quiet !== null;
+      const part = last ? parts.get(last.id) : undefined;
       const early = this.spokenRest(threadId, run.runId);
       const posted = last?.marked === true && store.isProcessed(sentKey(last.id));
       if (quiet === "stray" && !posted) store.addEvent("silent-with-text", agentId, { runId: run.runId, source, text: text.slice(0, 500) });
-      fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id]);
+      fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: part ? "call" : "text" }).id]);
       const rest = silent ? "" : early ? early.rest.trim() : said;
       const spoken = goodbye ? `${rest}\n[[hangup]]`.trim() : rest;
-      if (source === "andrei-call" && callId) await this.reply(callId, spoken || SILENT, run, early?.key);
-      else if (inCall && spoken) this.says(callId!, spoken, early?.key);
+      if (part?.words) await this.reply(part.callId, spoken || SILENT, run, early?.key);
+      else if (part && spoken) this.says(part.callId, spoken, early?.key);
+      await answerCalls(SILENT, part?.words ? part.callId : null);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent: silent && answered === null, topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;
     }
@@ -987,14 +1032,14 @@ export class Supervisor {
     if (run.status === "failed" && !refused) {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);
-      if (source === "andrei-call" && callId) await this.reply(callId, "Не получилось ответить. Повтори, пожалуйста.", run);
+      await answerCalls("Не получилось ответить. Повтори, пожалуйста.");
       return;
     }
     const reason = run.status === "interrupted" ? this.deps.t3.interruptReason(run.runId) : null;
     const latest = run.status === "interrupted" ? this.deps.t3.latestRun(threadId) : null;
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, reason });
     if (run.status !== "interrupted" && run.status !== "cancelled" && !refused) {
-      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+      await answerCalls(SILENT);
       return;
     }
     const newer = latest !== null && latest.ordinal > run.ordinal;
@@ -1007,15 +1052,15 @@ export class Supervisor {
     const again = lost ? steers.filter((steer) => this.deps.agents.steerFate(steer) !== "own" && steer.body.items.every((item) => resends(item.payload) < allowed)) : [];
     if (!resend && again.length === 0) {
       if (run.status === "interrupted" || (refused && fromAndrei && answered === null)) this.deps.chat.notice(agentId, reason === "Stopped by user" ? TEXT.runStopped : TEXT.runInterrupted);
-      if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+      await answerCalls(SILENT);
       return;
     }
     this.deps.chat.notice(agentId, TEXT.resent(run.status === "cancelled"));
     store.addEvent("resend", agentId, { runId: run.runId, source, status: run.status, ...(refused ? { restart: true } : {}), ...(again.length > 0 ? { steered: again.flatMap((steer) => steer.body.items.map((item) => item.id)) } : {}) });
     if (resend) {
       const { bootstrap: _bootstrap, reason: _reason, rules: _rules, continues: _continues, ...payload } = send!.payload;
-      await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId, payload: { ...payload, resent: resends(payload) + 1, resentFrom: run.runId } });
-    } else if (source === "andrei-call" && callId) await this.reply(callId, SILENT, run);
+      await this.deps.agents.sendToAgent(agentId, text!, source as "andrei-text", { callId: send!.call_id, payload: { ...payload, resent: resends(payload) + 1, resentFrom: run.runId } });
+    } else if (again.every((steer) => steer.body.source !== "andrei-call")) await answerCalls(SILENT);
     await this.resendSteers(agentId, run, again);
   }
 
@@ -1039,7 +1084,7 @@ export class Supervisor {
     return selection;
   }
 
-  private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, callId: string | null, hit: T3Limit): Promise<void> {
+  private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, calls: string[], hit: T3Limit): Promise<void> {
     const limits = this.deps.limits!;
     const store = this.deps.store;
     this.spokenEarly.delete(run.runId);
@@ -1057,15 +1102,15 @@ export class Supervisor {
         return;
       }
       const text = typeof send?.payload.text === "string" ? send.payload.text : null;
-      if (source === "andrei-call" && callId && text !== null && !send?.payload.resent) {
+      if (source === "andrei-call" && send?.call_id && text !== null && !send.payload.resent) {
         store.addEvent("limit-moved", agentId, { threadId, runId: run.runId, from: current!.instanceId, to: moved, resent: true });
-        const { bootstrap: _bootstrap, reason: _reason, rules: _rules, ...payload } = send!.payload;
-        await this.deps.agents.sendToAgent(agentId, text, "andrei-call", { callId, payload: { ...payload, resent: true, resentFrom: run.runId } });
+        const { bootstrap: _bootstrap, reason: _reason, rules: _rules, ...payload } = send.payload;
+        await this.deps.agents.sendToAgent(agentId, text, "andrei-call", { callId: send.call_id, payload: { ...payload, resent: true, resentFrom: run.runId } });
         return;
       }
       limits.pause({ agentId, threadId, kind: "agent", run, hit, provider: current!.instanceId, moved });
       store.addEvent("limit-moved", agentId, { threadId, runId: run.runId, from: current!.instanceId, to: moved });
-      if (source === "andrei-call" && callId) await this.reply(callId, LIMIT_MOVED_CALL_TEXT, run);
+      for (const callId of calls) await this.reply(callId, LIMIT_MOVED_CALL_TEXT, run);
       return;
     }
     const own = fallback && current ? fallback.account(current.instanceId) : null;
@@ -1073,7 +1118,7 @@ export class Supervisor {
     const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive", ...(account ? { provider: account.provider, account } : {}) });
     const when = limits.label(limits.shownAt(pause));
     if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.limitLater(when, pause.account));
-    if (source === "andrei-call" && callId) await this.reply(callId, limitCallText(when), run);
+    for (const callId of calls) await this.reply(callId, limitCallText(when), run);
   }
 
   private loginWorked(instanceId: string, threadId: string, run: T3Run): void {
@@ -1082,7 +1127,7 @@ export class Supervisor {
     logins.worked(instanceId, threadId, run);
   }
 
-  private pauseAgentLogin(agentId: string, threadId: string, run: T3Run, source: string, callId: string | null): void {
+  private pauseAgentLogin(agentId: string, threadId: string, run: T3Run, source: string, calls: string[]): void {
     const store = this.deps.store;
     this.spokenEarly.delete(run.runId);
     this.fragments.delete(run.runId);
@@ -1090,7 +1135,8 @@ export class Supervisor {
     const instance = this.deps.agents.ranOn(threadId) ?? this.threadSelection(threadId)?.instanceId ?? this.deps.agents.provider(agentId);
     const login = this.deps.logins!.failed(instance, threadId, run);
     this.deps.limits?.pauseLogin({ agentId, threadId, kind: "agent", run, login, quiet: source === "keepalive", provider: instance });
-    if (source === "andrei-call" && callId) this.unansweredCalls.set(threadId, { callId, run });
+    const callId = calls.at(-1);
+    if (callId) this.unansweredCalls.set(threadId, { callId, run });
   }
 
   private pauseSubLogin(sub: SubRow, run: T3Run): void {
@@ -1323,6 +1369,14 @@ export class Supervisor {
   private says(callId: string, text: string, key: string | null = null): void {
     try {
       this.deps.calls().agentSays?.(callId, text, key);
+    } catch (error) {
+      this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
+    }
+  }
+
+  private async merged(callId: string, run: T3Run, into: string): Promise<void> {
+    try {
+      await this.deps.calls().agentMerged?.(callId, { runId: run.runId, requestedAt: run.requestedAt, completedAt: run.completedAt }, into);
     } catch (error) {
       this.deps.store.addEvent("call-reply-failed", null, { callId, error: errorText(error) });
     }

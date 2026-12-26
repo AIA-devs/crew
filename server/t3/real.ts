@@ -14,7 +14,7 @@ import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAns
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
 const SENT_CHECK_MS = 1_000;
-const STEER_RUN_WAIT_MS = 1_000;
+const STEER_WAIT_MS = 1_000;
 const CHANNEL_COOLDOWN_MS = 30_000;
 const CLI_NO_IMAGES = "sent through the T3 CLI, which takes no attachments";
 
@@ -368,8 +368,8 @@ export class RealT3 implements T3 {
     return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId), ...(selectionError ? { selectionError } : {}) };
   }
 
-  private async runStatusFor(threadId: string, messageId: string, waitMs = SEND_WAIT_MS): Promise<{ runId: string; status: string } | null> {
-    for (let waited = 0; waited <= waitMs; waited += SEND_POLL_MS) {
+  private async runStatusFor(threadId: string, messageId: string): Promise<{ runId: string; status: string } | null> {
+    for (let waited = 0; waited <= SEND_WAIT_MS; waited += SEND_POLL_MS) {
       try {
         const found = this.reader.runForMessage(threadId, messageId);
         if (found) return found;
@@ -424,21 +424,24 @@ export class RealT3 implements T3 {
       await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "steer" } });
     } catch (error) {
       if (error instanceof T3NotSentError || error instanceof T3RefusedError) throw error;
-      if (!(await this.messageArrived(threadId, messageId))) throw error;
-      return { runId: (await this.runStatusFor(threadId, messageId, 0))?.runId ?? null, messageId };
+      const landed = await this.landed(threadId, messageId);
+      if (!landed) throw error;
+      return landed;
     }
-    const run = await this.runStatusFor(threadId, messageId, STEER_RUN_WAIT_MS);
-    return { runId: run?.runId ?? null, messageId };
+    return (await this.landed(threadId, messageId)) ?? { runId: null, into: null, messageId };
   }
 
-  private async messageArrived(threadId: string, messageId: string): Promise<boolean> {
-    for (let waited = 0; waited <= SENT_CHECK_MS; waited += SEND_POLL_MS) {
+  private async landed(threadId: string, messageId: string): Promise<SteerOutcome | null> {
+    for (let waited = 0; waited <= STEER_WAIT_MS; waited += SEND_POLL_MS) {
       try {
-        if (this.reader.messageRun(threadId, messageId)) return true;
+        const joined = this.reader.messageRun(threadId, messageId);
+        const own = this.reader.runForMessage(threadId, messageId);
+        if (own) return { runId: own.runId, into: own.steerInto, messageId };
+        if (joined?.runId) return { runId: null, into: joined.runId, messageId };
       } catch {}
       await new Promise((resolve) => setTimeout(resolve, SEND_POLL_MS));
     }
-    return false;
+    return null;
   }
 
   async restart(threadId: string, targetRunId: string, message: string): Promise<{ runId: string }> {
@@ -471,6 +474,10 @@ export class RealT3 implements T3 {
 
   steerFate(threadId: string, messageId: string): SteerFate | null {
     return this.reader.steerFate(threadId, messageId);
+  }
+
+  readAt(threadId: string, messageId: string): string | null {
+    return this.reader.readAt(threadId, messageId);
   }
 
   heldRuns(threadId: string): T3Run[] {

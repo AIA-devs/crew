@@ -238,10 +238,12 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
 
   test("a steer T3 attaches to the running turn without a run of its own counts as delivered, also when its answer is lost", async () => {
     mode = "attach";
-    const first = await t3.steer("th-12", "[Andrei · call]\nи ещё");
-    mode = "attach-silent";
-    const second = await t3.steer("th-12", "[Andrei · call]\nи ещё раз");
-    assert.deepEqual([first, second], commands.map((c) => ({ runId: null, messageId: c.messageId })), "the id under which T3 tells later whether Claude read it");
+    for (const [how, text] of [["attach", "и ещё"], ["attach-silent", "и ещё раз"]] as const) {
+      mode = how;
+      const { messageId, ...steered } = await t3.steer("th-12", `[Andrei · call]\n${text}`);
+      assert.deepEqual(steered, { runId: null, into: "run:th-12:running" }, "the turn T3 put the words into");
+      assert.equal(messageId, commands.at(-1)!.messageId);
+    }
     assert.deepEqual(threadCli(), [], "nothing is sent a second time");
   });
 

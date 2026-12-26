@@ -10,7 +10,7 @@ import { cachedSpeech, cachePath } from "../server/voice/cache.ts";
 import { readElevenLabsKey } from "../server/voice/key.ts";
 import { normalizeLanguage } from "../server/voice/language.ts";
 import { elevenLabsTranscribeFile } from "../server/voice/longform.ts";
-import { createVoiceProvider, fillerPhrase, finishedSentences, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider } from "../server/voice/provider.ts";
+import { createVoiceProvider, finishedSentences, isDegraded, type SpeechChunk, splitSentences, type VoiceConfig, type VoiceProvider, waitPhrase } from "../server/voice/provider.ts";
 
 const homes: string[] = [];
 
@@ -85,13 +85,10 @@ describe("finishedSentences", () => {
   });
 });
 
-describe("fillerPhrase", () => {
-  test("is Russian by default and English for English", () => {
-    assert.equal(fillerPhrase("ru"), "Секунду, смотрю.");
-    assert.equal(fillerPhrase(null), "Секунду, смотрю.");
-    assert.equal(fillerPhrase("en"), "One moment, let me check.");
-    assert.equal(fillerPhrase("eng"), "One moment, let me check.");
-    assert.equal(fillerPhrase("en-US"), "One moment, let me check.");
+describe("waitPhrase", () => {
+  test("is Russian by default and English for English, and names other work only when there is some", () => {
+    for (const language of ["ru", null, "de"]) assert.deepEqual([waitPhrase(language, true), waitPhrase(language, false)], ["Секунду, я тут, доделываю одно дело.", "Секунду, я тут."]);
+    for (const language of ["en", "eng", "en-US"]) assert.deepEqual([waitPhrase(language, true), waitPhrase(language, false)], ["One second, I'm here, just finishing something.", "One second, I'm here."]);
   });
 });
 

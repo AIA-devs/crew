@@ -375,6 +375,9 @@ describe("crew close and stale calls", () => {
     assert.equal(app.store.findCall("cA")!.body.status, "ended");
     const missedReason = app.store.recentMessages("alpha", 50).find((m) => m.kind === "text" && m.body.urgent === true);
     assert.match(missedReason!.body.text, /Нужен логин/);
+    assert.equal(sentTo(app, alpha).length, 1, "the call end waits until the thread is free");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
     const told = sentTo(app, alpha);
     assert.match(told[0]!, /^\[Andrei · missed the call\]\nCall reason: Нужен логин/);
     assert.equal(told[1]!.replace(/^\[Andrei · call ended[^\]]*\]/, ""), `\nThe call is over (Crew restarted during it). ${CREW_MESSAGES.afterCall}`);
@@ -485,21 +488,25 @@ describe("delivery ticks: deliveredUpTo and readUpTo", () => {
 
   test("a message steered into the running turn is delivered and read at once; words said in a call move nothing", async () => {
     app = makeApp();
-    await boot(app);
+    const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     await app.supervisor.poll();
     assert.deepEqual(ticks(), [null, null], "call words get no ticks");
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav");
+    assert.equal(app.fake.steered.length, 1);
+    assert.deepEqual(ticks(), [null, null]);
+    app.fake.reply(alpha, "Да.");
+    app.stub.finish(call.id, "ended");
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nготово", "subagent-event");
+    await app.supervisor.poll();
     const merged = app.chat.post("alpha", "andrei", "text", { text: "ссылку кидаю текстом", via: "text" });
-    const result = await app.agents.sendToAgent("alpha", "[Andrei · text]\nссылку кидаю текстом", "andrei-text", { callId: call.id, payload: { messageId: merged.id, steer: true } });
-    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true });
-    assert.deepEqual(ticks(), [merged.id, merged.id]);
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", null, { steer: true });
-    assert.equal(app.fake.steered.length, 2);
+    const result = await app.agents.sendToAgent("alpha", "[Andrei · text]\nссылку кидаю текстом", "andrei-text", { payload: { messageId: merged.id } });
+    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true, into: app.fake.activeRun(alpha)!.runId });
     assert.deepEqual(ticks(), [merged.id, merged.id]);
     app.fake.steerPlaceholder = true;
     const placeholder = app.chat.post("alpha", "andrei", "text", { text: "и ещё одно", via: "text" });
-    const second = await app.agents.sendToAgent("alpha", "[Andrei · text]\nи ещё одно", "andrei-text", { callId: call.id, payload: { messageId: placeholder.id, steer: true } });
+    const second = await app.agents.sendToAgent("alpha", "[Andrei · text]\nи ещё одно", "andrei-text", { payload: { messageId: placeholder.id } });
     assert.ok(second.ok && second.runId, "T3 recorded a placeholder run");
     assert.equal(app.fake.steered.length, 3);
     assert.deepEqual(ticks(), [placeholder.id, placeholder.id]);
