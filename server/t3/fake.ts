@@ -32,6 +32,7 @@ export class FakeT3 implements T3 {
   readonly releases: string[] = [];
   failNextRelease: string | null = null;
   private readonly unreadSteers = new Map<string, boolean>();
+  private readonly readTimes = new Map<string, string>();
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
   readonly prompts: FakePrompt[] = [];
@@ -542,15 +543,20 @@ export class FakeT3 implements T3 {
     const active = this.activeRun(threadId);
     this.calls.push({ kind: "send", threadId, message });
     this.steered.push({ threadId, message, into: active?.runId ?? null });
-    if (!active) return { runId: this.enqueueRun(threadId, message) };
-    if (!this.steerPlaceholder) return { runId: null, messageId: this.joinSteer(threadId, active.runId, message) };
-    return { runId: this.steerPlaceholderRun(threadId, active.runId, message) };
+    if (!active) {
+      const runId = this.enqueueRun(threadId, message);
+      return { runId, into: null, messageId: this.messageList.get(threadId)!.at(-1)!.id };
+    }
+    if (!this.steerPlaceholder) return { runId: null, into: active.runId, messageId: this.joinSteer(threadId, active.runId, message) };
+    const runId = this.steerPlaceholderRun(threadId, active.runId, message);
+    return { runId, into: active.runId, messageId: this.messageList.get(threadId)!.at(-1)!.id };
   }
 
   private joinSteer(threadId: string, runId: string, message: string): string {
     const id = randomUUID();
     this.messageList.get(threadId)!.push({ id, threadId, runId, role: "user", text: message, createdAt: this.iso(), streaming: false });
     this.unreadSteers.set(id, this.steersUnread);
+    if (!this.steersUnread) this.readTimes.set(id, this.iso());
     return id;
   }
 
@@ -559,6 +565,20 @@ export class FakeT3 implements T3 {
     if ((this.runList.get(threadId) ?? []).some((run) => run.messageId === messageId)) return "own";
     const unread = this.unreadSteers.get(messageId);
     return unread === undefined ? null : unread ? "unread" : "read";
+  }
+
+  readAt(threadId: string, messageId: string): string | null {
+    this.readCheck();
+    return (this.messageList.get(threadId) ?? []).some((message) => message.id === messageId) ? (this.readTimes.get(messageId) ?? null) : null;
+  }
+
+  readSteers(): void {
+    this.steersUnread = false;
+    for (const [id, unread] of this.unreadSteers) {
+      if (!unread) continue;
+      this.unreadSteers.set(id, false);
+      this.readTimes.set(id, this.iso());
+    }
   }
 
   origin(runId: string): T3Origin | null {
@@ -645,7 +665,7 @@ export class FakeT3 implements T3 {
     const ordinal = nextOrdinal(runs);
     const runId = `run:thread:${threadId}:ordinal:${ordinal}`;
     runs.push({ runId, threadId, ordinal, status: "cancelled", requestedAt: this.iso(), completedAt: this.iso(), interruptReason: null, steerInto: into });
-    this.messageList.get(threadId)!.push({ id: randomUUID(), threadId, runId: into, role: "user", text: message, createdAt: this.iso(), streaming: false });
+    this.joinSteer(threadId, into, message);
     return runId;
   }
 

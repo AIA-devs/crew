@@ -131,6 +131,8 @@ export type T3Image = { path: string; name: string; mime: string; size: number }
 
 export type SendOptions = { modelSelection?: ModelSelection; images?: T3Image[]; steer?: boolean };
 
+export type SteerOutcome = { runId: string | null; into: string | null; messageId: string };
+
 export type SendOutcome = { runId: string; delivery: string; messageId?: string; attached?: number; attachError?: string };
 
 export type StartResult = { threadId: string; runId: string; link: string; selectionError?: string };
@@ -151,8 +153,6 @@ export type T3Continuation = { state: "started"; runId: string } | { state: "due
 export type T3Origin = { messageId: string | null; continues: string | null };
 
 export type SteerFate = "read" | "unread" | "own";
-
-export type SteerOutcome = { runId: string | null; messageId?: string };
 
 export type T3Health = { dbOk: boolean; dbError: string | null; cliOk: boolean; cliError: string | null; cliErrorAt: string | null };
 
@@ -208,6 +208,7 @@ export interface T3 {
   continuation?(run: T3Run): T3Continuation | null;
   origin?(runId: string): T3Origin | null;
   steerFate?(threadId: string, messageId: string): SteerFate | null;
+  readAt(threadId: string, messageId: string): string | null;
   heldRuns?(threadId: string): T3Run[];
   releaseHeld?(threadId: string): Promise<void>;
   stop?(threadId: string, reason: string): Promise<void>;

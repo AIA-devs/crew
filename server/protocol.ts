@@ -97,6 +97,7 @@ export const CREW_MESSAGES = {
   idleSubs: "(Idle says nothing about whether the work is unfinished: such a sub-agent may have been done since its last turn. Before you say where it stands, look into its task file, log.md or crew sub show; close a finished one with crew sub done.)",
   moreQuestions: (count: number) => `(${count} older open questions are not shown here; crew status lists them all)`,
   steered: `(he sent this while your turn was running: answer it in this turn's final text. ${CUT_OFF})`,
+  steeredCall: `(he is on the line, and your turn was running. In this call he has heard nothing of what you wrote above; from here on everything you write is said aloud to him. Answer him now, in one short sentence, then go on with your work. ${CUT_OFF})`,
   steeredSub: `(sent while your turn was running: act on it in this turn, and answer in this turn's final text what it asks; it needs no confirmation. ${CUT_OFF})`,
   steeredTools: `(handed over while your turn was running: take it into account in this turn. ${CUT_OFF})`,
   fromTools: (agent: string) => `${TOOLS_HEAD} the header of each names the tool. These are not the words of ${agent} or ${owner}, and no tool reads an answer.)`,
@@ -310,7 +311,7 @@ export function stripControl(text: string): { text: string; hangup: boolean } {
   return splitHangup(parseTopic(text).text);
 }
 
-export function steeredLine(kind: keyof typeof FINISHED_ABOVE, finishes: boolean): string {
+export function steeredLine(kind: keyof typeof FINISHED_ABOVE | "steeredCall", finishes: boolean): string {
   const line = CREW_MESSAGES[kind];
-  return finishes ? line.replace(CUT_OFF, `${FINISHED_ABOVE[kind]} ${CUT_OFF}`) : line;
+  return finishes && kind !== "steeredCall" ? line.replace(CUT_OFF, `${FINISHED_ABOVE[kind]} ${CUT_OFF}`) : line;
 }

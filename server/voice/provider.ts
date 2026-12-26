@@ -42,8 +42,9 @@ export function createVoiceProvider(cfg: VoiceConfig): VoiceProvider {
   return cfg.mode === "fake" ? fakeVoice() : elevenLabsVoice(cfg);
 }
 
-export function fillerPhrase(language: string | null): string {
-  return normalizeLanguage(language) === "en" ? "One moment, let me check." : "Секунду, смотрю.";
+export function waitPhrase(language: string | null, busy: boolean): string {
+  if (normalizeLanguage(language) === "en") return busy ? "One second, I'm here, just finishing something." : "One second, I'm here.";
+  return busy ? "Секунду, я тут, доделываю одно дело." : "Секунду, я тут.";
 }
 
 const ABBREVIATIONS = new Set(["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "approx", "т.е", "т.к", "т.н", "напр", "см", "стр", "им", "ул"]);

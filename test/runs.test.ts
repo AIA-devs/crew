@@ -155,7 +155,7 @@ describe("run handling", () => {
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nоборот через Юлю"), "audio/wav");
     const cut = app.fake.narrate(alpha, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в", { streaming: true });
     await app.supervisor.pollCalls();
-    await app.agents.sendToAgent("alpha", "[Andrei · call]\nсверху НДС", "andrei-call", { callId: call.id, payload: { steer: true } });
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nсверху НДС", "andrei-call", { callId: call.id });
     app.fake.stream(alpha, cut, "[[topic: tax]]\nЯсно: основной оборот, больше 60 миллионов в год, идёт через ИП Юли, она", false);
     await app.supervisor.pollCalls();
     assert.equal(app.stub.interims.length, 0, "the cut-off text waits for what comes next");
@@ -177,7 +177,7 @@ describe("run handling", () => {
     const cut = app.fake.narrate(alpha, "Ясно. Основной оборот идёт через", { streaming: true });
     await app.supervisor.pollCalls();
     assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Ясно."]);
-    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи НДС", "andrei-call", { callId: call.id, payload: { steer: true } });
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи НДС", "andrei-call", { callId: call.id });
     app.fake.stream(alpha, cut, "Ясно. Основной оборот идёт через ИП Юли, она", false);
     const again = app.fake.narrate(alpha, "Ясно. Основной", { streaming: true });
     await app.supervisor.pollCalls();
@@ -194,7 +194,7 @@ describe("run handling", () => {
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпосмотри логи"), "audio/wav");
-    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи базу", "andrei-call", { callId: call.id, payload: { steer: true } });
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nи базу", "andrei-call", { callId: call.id });
     app.fake.narrate(alpha, "Смотрю логи:");
     await app.supervisor.pollCalls();
     assert.deepEqual(app.stub.interims.map((entry) => entry.text), ["Смотрю логи:"]);
@@ -219,7 +219,7 @@ describe("run handling", () => {
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
-    await app.agents.sendToAgent("alpha", "[Andrei · call]\nвторое", "andrei-call", { callId: call.id, payload: { steer: true } });
+    await app.agents.sendToAgent("alpha", "[Andrei · call]\nвторое", "andrei-call", { callId: call.id });
     app.fake.narrate(alpha, "[[topic: x]]\nОтвечаю сразу на оба, первое");
     await app.supervisor.pollCalls();
     app.fake.reply(alpha, "[[topic: x]]\nОтвечаю сразу на оба: первое сделаю, второе тоже.");
@@ -232,14 +232,14 @@ describe("run handling", () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
-    const say = (text: string, steer = false) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id, ...(steer ? { payload: { steer: true } } : {}) });
+    const say = (text: string) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id });
     const heard = () => [...app.stub.interims.splice(0), ...app.stub.replies.splice(0)].map((entry) => entry.text);
     const shown = () => app.store.recentMessages("alpha", 100).filter((m) => m.kind === "text" && m.role === "agent").map((m) => [m.body.text, m.body.via]);
 
     await say("что с пекарней?");
     const first = app.fake.narrate(alpha, "[[topic: bakery]]\nОткрывается в мае. Ремонт почти", { streaming: true });
     await app.supervisor.pollCalls();
-    await say("а сколько 7 на 8?", true);
+    await say("а сколько 7 на 8?");
     app.fake.stream(alpha, first, "[[topic: bakery]]\nОткрывается в мае. Ремонт почти готов", false);
     app.fake.finals.add(first);
     await app.supervisor.pollCalls();
@@ -251,7 +251,7 @@ describe("run handling", () => {
     assert.deepEqual(shown(), [["Открывается в мае. Ремонт почти готов", "call"], ["Пятьдесят шесть.", "call"]]);
 
     await say("раз");
-    await say("два", true);
+    await say("два");
     app.fake.answer(alpha, "Первый.");
     app.fake.reply(alpha, "Второй.");
     await app.supervisor.pollCalls();
@@ -269,25 +269,25 @@ describe("run handling", () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
-    const say = (text: string, steer = false) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id, ...(steer ? { payload: { steer: true } } : {}) });
+    const say = (text: string) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id });
     const heard = () => [...app.stub.interims.splice(0), ...app.stub.replies.splice(0)].map((entry) => entry.text);
     for (const seen of [true, false]) {
       await say("пока");
-      await say("ой, а сколько 7 на 8?", true);
+      await say("ой, а сколько 7 на 8?");
       app.fake.answer(alpha, "До связи!\n[[hangup]]");
       if (seen) await app.supervisor.pollCalls();
       app.fake.reply(alpha, "Пятьдесят шесть.");
       await app.supervisor.pollCalls();
       assert.deepEqual(heard(), ["До связи!", "Пятьдесят шесть."], `spoken before the end: ${seen}`);
       await say("всё, пока");
-      await say("ага", true);
+      await say("ага");
       app.fake.answer(alpha, "До связи!\n[[hangup]]");
       if (seen) await app.supervisor.pollCalls();
       app.fake.reply(alpha, "(silent)");
       await app.supervisor.pollCalls();
       assert.deepEqual(heard(), ["До связи!", "[[hangup]]"], `spoken before the end: ${seen}`);
       await say("всё, пока");
-      await say("ага", true);
+      await say("ага");
       app.fake.narrate(alpha, "До связи!\n[[hangup]]");
       if (seen) await app.supervisor.pollCalls();
       app.fake.reply(alpha, null);
@@ -312,8 +312,8 @@ describe("run handling", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nОкей. Во-первых, баг"), "audio/wav");
     const first = app.fake.activeRun(alpha)!.runId;
-    const result = await app.agents.sendToAgent("alpha", "[Andrei · call]\nты мне отвечаешь два раза", "andrei-call", { callId: call.id, payload: { steer: true } });
-    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true });
+    const result = await app.agents.sendToAgent("alpha", "[Andrei · call]\nты мне отвечаешь два раза", "andrei-call", { callId: call.id });
+    assert.deepEqual(result, { ok: true, runId: null, queued: false, merged: true, into: first });
     assert.equal(app.fake.runs(alpha).length, app.fake.runs(alpha).findIndex((run) => run.runId === first) + 1, "no new run for the steered words");
     assert.equal(app.fake.sentTo(alpha).filter((text) => text.includes("два раза")).length, 1, "sent once");
     assert.equal(app.store.events("steer-failed").length, 0);
@@ -329,13 +329,13 @@ describe("run handling", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     const first = app.fake.activeRun(alpha)!.runId;
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav", null, { steer: true });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nи второе"), "audio/wav");
     assert.deepEqual(app.fake.steered.map((s) => s.into), [first]);
     assert.match(app.fake.steered[0]!.message, /^\[Andrei · call · [^\]]+\]\nи второе$/);
     assert.equal(app.fake.activeRun(alpha)!.runId, first, "the running turn goes on with his new words");
     assert.equal(app.store.events("steer").length, 1);
     await app.supervisor.pollCalls();
-    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "(silent)" }], "the placeholder answers nothing");
+    assert.deepEqual([app.stub.replies, app.stub.merges], [[], [{ callId: call.id, into: first }]], "the placeholder answers nothing: the turn his words are in does");
     app.fake.reply(alpha, "Отвечаю на оба.");
     await app.supervisor.pollCalls();
     assert.deepEqual(app.stub.replies.at(-1), { callId: call.id, text: "Отвечаю на оба." });
@@ -350,7 +350,7 @@ describe("run handling", () => {
     const call = app.stub.start("alpha");
     await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nпервое"), "audio/wav");
     app.fake.reply(alpha, "Ответ.");
-    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav", null, { steer: true });
+    await app.stub.utterance(call.id, Buffer.from("[Andrei · call]\nвторое"), "audio/wav");
     assert.equal(app.store.events("steer").length, 0);
     assert.deepEqual(app.fake.steered, []);
   });

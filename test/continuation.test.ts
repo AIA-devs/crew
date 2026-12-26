@@ -120,11 +120,12 @@ describe("what T3 does with a turn its restart cut off, read from its database",
 
   test("whether Claude read a message added to a running turn, and which queued ones T3 holds", () => {
     const made = cut("steers");
-    for (const [id, status] of [["read", "completed"], ["dropped", "cancelled"], ["open", "pending"], ["moved", "pending"]] as const) item(made, "user_message", status, { messageId: id });
+    for (const [id, status] of [["read", "completed"], ["dropped", "cancelled"], ["open", "pending"], ["moved", "pending"]] as const) item(made, "user_message", status, { messageId: id, completedAt: status === "pending" ? null : "2026-12-26T09:00:02.500Z" });
     const held = run("steers", "queued", null, { userMessageId: "moved", queueHeld: true });
     run("steers", "queued", null, { userMessageId: "free" });
     run("steers", "cancelled", ago(0), { userMessageId: "read", steerWhenReadyRunId: made.runId });
     assert.deepEqual(["read", "dropped", "open", "moved", "unknown"].map((id) => t3.steerFate("steers", id)), ["read", "unread", null, "own", null]);
+    assert.deepEqual(["read", "dropped", "open", "unknown"].map((id) => t3.readAt("steers", id)), ["2026-12-26T09:00:02.500Z", null, null, null]);
     server(ago(1000));
     assert.deepEqual(t3.heldRuns("steers").map((other) => other.runId), [held.runId]);
     server(null);
