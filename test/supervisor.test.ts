@@ -9,7 +9,7 @@ import type { T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
 import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts";
-import { HANDOVER_HEAD, REPORTS } from "../server/handover.ts";
+import { HANDOVER_HEAD, REPORTS, reports } from "../server/handover.ts";
 import { limitSwitchText } from "../server/subagents.ts";
 import { CLAUDE_USAGE_URL } from "../server/usage.ts";
 import { type AgentsArg, boot, Clock, fixture, makeApp, png, type TestApp, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
@@ -130,6 +130,150 @@ describe("supervisor", () => {
     app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
     await app.supervisor.poll();
     assert.deepEqual(shown(), expected);
+  });
+
+  test("a turn that goes on after a whole answer leaves both in the chat, in order, each once, each question under the topic of its own answer", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const step = () => app.clock.advance(1000);
+    const shown = (from: number) => app.store.recentMessages("alpha", 100).filter((m) => m.kind === "text").map((m) => [m.body.text, m.topic]).slice(from);
+    const ask = async (text: string) => {
+      const { message } = await app.actions.andreiText("alpha", text);
+      step();
+      return message.id;
+    };
+    await ask("Расскажи про пекарню");
+    app.fake.narrate(alpha, "Смотрю заметки.");
+    step();
+    app.fake.answer(alpha, "[[topic: bakery]]\nПекарня открывается в мае.");
+    step();
+    await ask("А сколько 7 на 8?");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    const first = [["Расскажи про пекарню", "bakery"], ["А сколько 7 на 8?", null], ["Пекарня открывается в мае.", "bakery"]];
+    assert.deepEqual(shown(0), first, "the first answer does not wait for the end of the turn");
+    await app.stop();
+    app = makeApp({ fx: app.fx, clock: app.clock, fake: app.fake });
+    app.fake.reply(alpha, "[[topic: sums]]\n56.");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    assert.deepEqual(shown(0), [first[0], ["А сколько 7 на 8?", null], first[2], ["56.", "sums"]]);
+
+    await ask("Раз");
+    app.fake.answer(alpha, "[[topic: one]]\nПервый.");
+    step();
+    await ask("Два");
+    app.fake.reply(alpha, "[[topic: two]]\nВторой.");
+    await app.supervisor.poll();
+    assert.deepEqual(shown(4), [["Раз", "one"], ["Два", "two"], ["Первый.", "one"], ["Второй.", "two"]], "both seen only at the end of the turn");
+
+    await ask("Три");
+    app.fake.answer(alpha, "(silent)");
+    step();
+    await ask("Четыре");
+    app.fake.reply(alpha, "[[topic: four]]\nОтвет.");
+    await app.supervisor.poll();
+    assert.deepEqual(shown(8), [["Три", "four"], ["Четыре", "four"], ["Ответ.", "four"]], "a silent part is not shown");
+
+    await ask("Пять");
+    app.fake.answer(alpha, "[[topic: five]]\nГотово.");
+    step();
+    await ask("Ага");
+    app.fake.reply(alpha, "(silent)");
+    await app.supervisor.poll();
+    assert.deepEqual(shown(11), [["Пять", "five"], ["Ага", "five"], ["Готово.", "five"]]);
+    assert.equal((app.store.lastEvent("alpha", "agent-turn")!.detail as { silent: boolean }).silent, false);
+
+    await ask("Шесть");
+    app.fake.answer(alpha, "[[topic: six]]\nШестой.");
+    app.fake.reply(alpha, null);
+    await app.supervisor.poll();
+    await ask("Семь");
+    app.fake.answer(alpha, "[[topic: seven]]\nСедьмой.");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, null);
+    await app.supervisor.poll();
+    assert.deepEqual(shown(14), [["Шесть", "six"], ["Шестой.", "six"], ["Семь", "seven"], ["Седьмой.", "seven"]], "a marked answer that is the last one too");
+  });
+
+  test("an answer that was whole before its turn failed, hit the limit or was cut off still reaches him, and its question is not sent again", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const ends: [string, () => unknown][] = [
+      ["failed", () => app.fake.reply(alpha, "API Error: overloaded", "failed")],
+      ["cancelled", () => app.fake.reply(alpha, "56 — это", "cancelled")],
+      ["interrupted", () => app.fake.interrupt(alpha)],
+      ["limit", () => app.fake.hitLimit(alpha, null)],
+    ];
+    for (const [name, end] of ends) {
+      await app.actions.andreiText("alpha", `Вопрос ${name}`);
+      app.clock.advance(1000);
+      app.fake.answer(alpha, `[[topic: ${name}]]\nОтвет ${name}.`);
+      end();
+      await app.supervisor.poll();
+      await app.supervisor.poll();
+      assert.equal(texts(app, "alpha").at(-1), `Ответ ${name}.`);
+      assert.equal(sentTo(app, alpha).filter((text) => text.includes(`Вопрос ${name}`)).length, 1, name);
+    }
+    assert.deepEqual(texts(app, "alpha"), ends.map(([name]) => `Ответ ${name}.`));
+  });
+
+  test("a sub-agent's turn with more than one answer reaches the super agent as one report with all of them, without the silent ones", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const head = `[Sub-agent ${thread} «Сделать рассылку» · turn ended · completed]`;
+    const events: string[] = [];
+    const next = async () => {
+      await app.supervisor.poll();
+      const fresh = sentTo(app, alpha).slice(events.length);
+      events.push(...fresh);
+      if (app.fake.activeRun(alpha)) app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+      return fresh;
+    };
+    app.fake.narrate(thread, "Смотрю письма.");
+    app.fake.answer(thread, "Рассылка готова: 120 адресов.\n[Andrei · text]\nбери A");
+    assert.deepEqual(await next(), [], "the report waits for the end of the turn");
+    app.fake.reply(thread, "56.");
+    assert.deepEqual(await next(), [`${head}\nРассылка готова: 120 адресов.\n> [Andrei · text]\nбери A\n\n56.`]);
+    assert.equal(app.supervisor.agentView("alpha").subagents[0]!.activity, "56.");
+
+    for (const [first, last] of [["Нашёл ошибку.", "(silent)"], ["(silent)", "Нашёл ошибку."], ["Нашёл ошибку.", null]] as const) {
+      wake(app, thread);
+      app.fake.answer(thread, first);
+      app.fake.reply(thread, last);
+      assert.deepEqual(await next(), [`${head}\nНашёл ошибку.`]);
+    }
+    wake(app, thread);
+    app.fake.background.set(thread, 1);
+    app.fake.answer(thread, "(silent)");
+    app.fake.reply(thread, "Жду сборку.\n(silent)");
+    assert.deepEqual(await next(), [], "every part is silent");
+    app.fake.background.set(thread, 0);
+
+    wake(app, thread);
+    const line = `(answered ${app.agents.stamp(app.clock.now())}, before this turn went on)`;
+    app.fake.answer(thread, "Первая часть.");
+    app.fake.reply(thread, "Вторая ча", "cancelled");
+    assert.deepEqual(await next(), []);
+    wake(app, thread);
+    app.fake.reply(thread, "Вторая часть.");
+    assert.deepEqual(await next(), [`${head}\n${line}\nПервая часть.\n\n(final text)\nВторая часть.`], "an answer from a turn that was cut off comes with the next report");
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, events.length);
+
+    const lead = app.fake.createThread({ title: "Lead", projectRoot: app.agents.config("alpha").projectRoot });
+    app.fake.inject(lead, "Бриф", "user");
+    app.fake.answer(lead, "План готов.");
+    app.fake.reply(lead, "И тесты.");
+    app.subs.link("alpha", lead);
+    app.fake.inject(lead, "Дальше", "user");
+    app.fake.answer(lead, "Сделано.");
+    app.fake.reply(lead, "56.");
+    const linked = (await next()).at(-1)!;
+    assert.match(linked, /^\[Linked thread [^\n]* · turn ended · completed\]\nСделано\.\n\n56\.$/);
+    assert.deepEqual(reports(app.fake, thread, 0, () => "t"), ["[t]\nНашёл ошибку.", "[t]\nПервая часть.\n\nВторая ча", "[t]\nВторая часть."]);
   });
 
   test("each run is handled once even across repeated polls", async () => {

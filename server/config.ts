@@ -49,7 +49,7 @@ export type Config = {
   host: string;
   port: number;
   t3Home: string;
-  t3Bin: string;
+  t3Bin: string | null;
   t3Db: string;
   t3Mode: "real" | "fake";
   claudeHome: string;
@@ -179,33 +179,6 @@ export function applyEnvFile(env: NodeJS.ProcessEnv = process.env): string | nul
   return file;
 }
 
-function versionKey(name: string): number[] {
-  return name.split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : -1));
-}
-
-function byVersion(a: string, b: string): number {
-  const left = versionKey(a);
-  const right = versionKey(b);
-  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
-    const diff = (left[i] ?? -1) - (right[i] ?? -1);
-    if (diff !== 0) return diff;
-  }
-  return a.localeCompare(b);
-}
-
-export function findT3Bin(t3Home: string): string {
-  const versions = join(t3Home, "runtime", "versions");
-  let names: string[];
-  try {
-    names = readdirSync(versions);
-  } catch {
-    return "t3";
-  }
-  const found = names.filter((name) => existsSync(join(versions, name, "t3"))).sort(byVersion);
-  const latest = found[found.length - 1];
-  return latest ? join(versions, latest, "t3") : "t3";
-}
-
 export function prQuery(value: string | undefined, fake: boolean): string | null {
   const text = (value ?? "").trim();
   if (text.toLowerCase() === "off") return null;
@@ -288,7 +261,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: env.CREW_HOST || "0.0.0.0",
     port: int(env.CREW_PORT, 4830),
     t3Home,
-    t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : findT3Bin(t3Home),
+    t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : null,
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
     t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
     claudeHome: claudeDir,

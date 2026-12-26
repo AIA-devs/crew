@@ -40,9 +40,9 @@ describe("run handling", () => {
     const { alpha } = await boot(app);
     await app.actions.andreiText("alpha", "Привет");
     app.fake.reply(alpha, "Ответ");
-    const original = app.fake.finalAssistantText.bind(app.fake);
+    const original = app.fake.finalAnswers.bind(app.fake);
     let failures = 1;
-    app.fake.finalAssistantText = (runId: string) => {
+    app.fake.finalAnswers = (runId: string) => {
       if (failures-- > 0) throw new T3ReadError("T3 database: database is locked");
       return original(runId);
     };
@@ -228,6 +228,74 @@ describe("run handling", () => {
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "Отвечаю сразу на оба: первое сделаю, второе тоже." }]);
   });
 
+  test("in a call, both answers of one turn are said once and posted once, in order; what was spoken while it was written is not said again", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    const say = (text: string, steer = false) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id, ...(steer ? { payload: { steer: true } } : {}) });
+    const heard = () => [...app.stub.interims.splice(0), ...app.stub.replies.splice(0)].map((entry) => entry.text);
+    const shown = () => app.store.recentMessages("alpha", 100).filter((m) => m.kind === "text" && m.role === "agent").map((m) => [m.body.text, m.body.via]);
+
+    await say("что с пекарней?");
+    const first = app.fake.narrate(alpha, "[[topic: bakery]]\nОткрывается в мае. Ремонт почти", { streaming: true });
+    await app.supervisor.pollCalls();
+    await say("а сколько 7 на 8?", true);
+    app.fake.stream(alpha, first, "[[topic: bakery]]\nОткрывается в мае. Ремонт почти готов", false);
+    app.fake.finals.add(first);
+    await app.supervisor.pollCalls();
+    assert.deepEqual(heard(), ["[[topic: bakery]]\nОткрывается в мае.", " Ремонт почти готов"], "a whole answer is no cut-off text, whatever its ending");
+    await app.supervisor.poll();
+    app.fake.reply(alpha, "Пятьдесят шесть.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(heard(), ["Пятьдесят шесть."]);
+    assert.deepEqual(shown(), [["Открывается в мае. Ремонт почти готов", "call"], ["Пятьдесят шесть.", "call"]]);
+
+    await say("раз");
+    await say("два", true);
+    app.fake.answer(alpha, "Первый.");
+    app.fake.reply(alpha, "Второй.");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(heard(), ["Первый.", "Второй."], "nothing of the turn was heard before it ended");
+
+    await say("три");
+    app.fake.answer(alpha, "Третий.");
+    app.fake.reply(alpha, null, "failed");
+    await app.supervisor.pollCalls();
+    assert.deepEqual(heard()[0], "Третий.", "also when the turn failed after it");
+    assert.deepEqual(shown().slice(2), [["Первый.", "call"], ["Второй.", "call"], ["Третий.", "call"]]);
+  });
+
+  test("a goodbye in a call turn that goes on ends the call only when nothing more is said after it", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    const say = (text: string, steer = false) => app.agents.sendToAgent("alpha", `[Andrei · call]\n${text}`, "andrei-call", { callId: call.id, ...(steer ? { payload: { steer: true } } : {}) });
+    const heard = () => [...app.stub.interims.splice(0), ...app.stub.replies.splice(0)].map((entry) => entry.text);
+    for (const seen of [true, false]) {
+      await say("пока");
+      await say("ой, а сколько 7 на 8?", true);
+      app.fake.answer(alpha, "До связи!\n[[hangup]]");
+      if (seen) await app.supervisor.pollCalls();
+      app.fake.reply(alpha, "Пятьдесят шесть.");
+      await app.supervisor.pollCalls();
+      assert.deepEqual(heard(), ["До связи!", "Пятьдесят шесть."], `spoken before the end: ${seen}`);
+      await say("всё, пока");
+      await say("ага", true);
+      app.fake.answer(alpha, "До связи!\n[[hangup]]");
+      if (seen) await app.supervisor.pollCalls();
+      app.fake.reply(alpha, "(silent)");
+      await app.supervisor.pollCalls();
+      assert.deepEqual(heard(), ["До связи!", "[[hangup]]"], `spoken before the end: ${seen}`);
+      await say("всё, пока");
+      await say("ага", true);
+      app.fake.narrate(alpha, "До связи!\n[[hangup]]");
+      if (seen) await app.supervisor.pollCalls();
+      app.fake.reply(alpha, null);
+      await app.supervisor.pollCalls();
+      assert.deepEqual(heard(), seen ? ["До связи!", "[[hangup]]"] : ["До связи!\n[[hangup]]"]);
+    }
+  });
+
   test("in a call turn nobody steered, text without an ending is spoken as soon as it is written", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
@@ -307,6 +375,10 @@ describe("run handling", () => {
     assert.equal(agent.at(-1)!.body.text, "Тесты ещё идут, минут пять.");
     assert.equal(app.store.message(message.id)!.topic, "tests", "his message is filed with the turn that answered it");
     assert.equal(app.fake.runs(alpha).length, runs);
+    app.fake.answersFinish = true;
+    await app.agents.sendToAgent("alpha", "[Sub-agent s1 «Тесты» · turn ended · completed]\nготово", "subagent-event");
+    await app.actions.andreiText("alpha", "и со сборкой?");
+    assert.match(app.fake.steered.at(-1)!.message, /answer it in this turn's final text\. An answer that stands finished above has reached him: do not repeat it\. Tool calls just above/, "where T3 lets an answer finish, he has it already");
   });
 
   test("his chat message is queued as before during a call, behind a call-ended turn and behind a turn waiting on a T3 prompt", async () => {
@@ -633,7 +705,7 @@ describe("delivery order", () => {
     };
     await Promise.all([app.subs.send("alpha", sub, "a"), app.subs.send("alpha", sub, "b"), app.subs.send("alpha", sub, "c")]);
     assert.equal(maxInFlight, 1);
-    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"].map(steeredSubText));
+    assert.deepEqual(sentTo(app, sub), ["a", "b", "c"].map((text) => steeredSubText(text)));
   });
 
   test("an interrupted sub-agent run is resumed once even when the supervisor and the watchdog race", async () => {

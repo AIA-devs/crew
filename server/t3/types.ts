@@ -33,7 +33,9 @@ export type T3TurnItem = { type: string; status: string; at: string; toolName: s
 
 export type T3Step = { type: string; status: string; at: string; text: string };
 
-export type T3SentText = { id: string; text: string; at: string };
+export type T3SentText = { id: string; text: string; at: string; answer?: boolean };
+
+export type T3Answer = { id: string; text: string; at: string; marked: boolean };
 
 export type T3Session = { instance: string; nativeId: string; lastRunOrdinal: number };
 
@@ -158,6 +160,8 @@ export interface T3 {
   sentToUser?(runId: string): T3SentText[];
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
+  finalAnswers(runId: string): T3Answer[];
+  finishesAnswers(): boolean;
   contextTokens(threadId: string): T3ContextTokens | null;
   firstContextTokens(threadId: string): number | null;
   compactions?(threadId: string): T3Compaction[];

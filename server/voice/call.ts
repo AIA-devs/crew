@@ -32,6 +32,7 @@ export type CallDeps = {
   voiceFor?(agentId: string): string | null;
   prepareCall?(agentId: string, callId: string): Promise<unknown>;
   noticeFor?(agentId: string): Announcement | null;
+  finishesAnswers?(): boolean;
   speechRate?(): number;
   log?(kind: string, agentId: string, detail: object): void;
 };
@@ -87,6 +88,7 @@ type Live = {
   heard: string[];
   talked: boolean;
   aside: boolean;
+  cutOff: Set<string>;
 };
 
 const LOOKAHEAD = 2;
@@ -112,6 +114,7 @@ const NOTICE_RETRY_MS = 2000;
 const STALL_MS = 30;
 const MP3_KBPS = 128;
 const KEPT_TALKING = "(he kept talking before you answered: nothing you wrote for his earlier words was said aloud. Answer his earlier words and these together, in one reply)";
+const KEPT_TALKING_ON = "(he kept talking before you answered. An answer to his earlier words that stands finished above is said aloud in full: do not repeat it, answer only these words. If none does, nothing you wrote for them was said aloud: answer them and these together, in one reply)";
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken: «${texts.join(" ")}». Answer all of it together.)`;
 export const CALL_LINE = "(Live call. Answer in one short spoken sentence, two at most, in the language he used. Do not repeat yourself or his words. No markdown, lists, code or links. Before any tool, first one short sentence of what you do. When he says goodbye and nothing is left open, say a short goodbye and put [[hangup]] on its own last line.)";
 const JUST_CALLED = "(he just called you)";
@@ -460,8 +463,15 @@ export class CallManager {
   agentInterim(callId: string, text: string, runId: string | null = null, key: string | null = null): void {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
+    if (key && live.cutOff.has(key)) {
+      this.noteSpeech(live, "cut-answer-goes-on", { chars: text.length });
+      return;
+    }
     const { said, hangup } = cleanReply(text);
-    if (isSilent(said)) return;
+    if (isSilent(said)) {
+      if (hangup && !said) this.hangUpAfterSpeech(live);
+      return;
+    }
     this.clearFiller(live);
     const turn = (runId ? live.pending.find((entry) => entry.runId === runId) : undefined) ?? live.pending[0];
     this.answer(live, { kind: "reply", text: said, language: live.language, fixed: false, turn, hangup, key, source: "early" });
@@ -470,8 +480,15 @@ export class CallManager {
   agentSays(callId: string, text: string, key: string | null = null): void {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
+    if (key && live.cutOff.has(key)) {
+      this.noteSpeech(live, "cut-answer-goes-on", { chars: text.length });
+      return;
+    }
     const { said, hangup } = cleanReply(text);
-    if (isSilent(said)) return;
+    if (isSilent(said)) {
+      if (hangup && !said) this.hangUpAfterSpeech(live);
+      return;
+    }
     this.deliver(live, { kind: "reply", text: said, language: live.language, fixed: false, hangup, key, source: "event" });
   }
 
@@ -697,6 +714,7 @@ export class CallManager {
         this.clearFiller(live);
         if (live.phase === "thinking") this.setPhase(live, "listening");
       }
+      if (hangup && !said) this.hangUpAfterSpeech(live);
       return;
     }
     this.clearFiller(live);
@@ -822,6 +840,7 @@ export class CallManager {
       this.playNotice(live);
       return;
     }
+    const finishes = this.deps.finishesAnswers?.() ?? false;
     const lines = [ownerHeader("call")];
     const justCalled = live.justCalled;
     const interrupted = live.interrupted;
@@ -831,7 +850,7 @@ export class CallManager {
     live.aside = false;
     if (piece.typed) lines.push(piece.typed === "all" ? TYPED : TYPED_END);
     if (dropped.length > 0) lines.push(NOT_SAID([...new Set(dropped.map((request) => request.text))]));
-    else if (waiting) lines.push(KEPT_TALKING);
+    else if (waiting) lines.push(finishes ? KEPT_TALKING_ON : KEPT_TALKING);
     lines.push(text);
     if (justCalled) lines.push(CALL_LINE);
     live.justCalled = false;
@@ -852,7 +871,8 @@ export class CallManager {
       if (sent && sent.merged) {
         const index = live.pending.indexOf(turn);
         if (index >= 0) live.pending.splice(index, 1);
-        this.undoReplace(live, replaced, turn, false);
+        this.undoReplace(live, replaced, turn, finishes);
+        if (finishes && interrupted) for (const item of live.items) if (item.cut && item.key) live.cutOff.add(item.key);
         this.schedulePending(live);
       }
     } catch (error) {
@@ -927,6 +947,7 @@ export class CallManager {
       heard: [],
       talked: false,
       aside: false,
+      cutOff: new Set(),
     };
     this.calls.set(id, live);
     return live;
@@ -1176,6 +1197,12 @@ export class CallManager {
         })),
       });
     } catch {}
+  }
+
+  private hangUpAfterSpeech(live: Live): void {
+    void live.speech.then(() => {
+      if (!live.hearing) this.scheduleHangup(live);
+    });
   }
 
   private scheduleHangup(live: Live): void {

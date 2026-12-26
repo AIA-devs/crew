@@ -374,6 +374,19 @@ describe("Subagents", () => {
     await assert.rejects(app.subs.background("alpha", "   "), /say what to do/);
   });
 
+  test("a background job whose turn holds two answers hands over both and is then done", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const started = await app.subs.background("alpha", "Посчитай строки в server/");
+    const real = (await started.started)!;
+    app.fake.answer(real, "1200 строк.");
+    app.fake.reply(real, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${real} «${started.title}» · turn ended · completed]\n1200 строк.\n(Background job: Crew marked it done and archived its thread.)`);
+    assert.equal(app.store.sub(real)!.state, "done");
+  });
+
   test("a background job that was sent more work stays open until its latest turn ends", async () => {
     app = makeApp();
     await boot(app);
@@ -475,6 +488,10 @@ describe("Subagents", () => {
     assert.equal(sentTo(app, sub).at(-1), `${CREW_MESSAGES.steeredSub}\nКлюч в 1Password\n\nИ проверь срок`);
     assert.deepEqual(app.fake.steered.at(-1)!.into, second, "into the turn that waited, as soon as it can take it");
     assert.equal(app.fake.runs(sub).length, 2);
+    app.fake.answersFinish = true;
+    await app.subs.send("alpha", sub, "И подпись");
+    assert.match(sentTo(app, sub).at(-1)!, /it needs no confirmation\. A final text that stands finished above is delivered together with this turn's: do not repeat it\. Tool calls just above[^\n]*\)\nИ подпись$/, "where T3 lets a final text finish, the super agent gets it too");
+    app.fake.answersFinish = false;
     assert.equal(app.store.queuedFor(sub), 0);
     assert.equal(app.subs.statusOf(app.store.sub(sub)!), "running");
     app.fake.requestSecret(sub, { label: "Token" });

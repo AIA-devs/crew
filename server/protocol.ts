@@ -38,6 +38,11 @@ export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andr
 const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
 
 const CUT_OFF = `Tool calls just above that read "The user doesn't want to take this action" or "interrupted" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed`;
+const FINISHED_ABOVE = {
+  steered: "An answer that stands finished above has reached him: do not repeat it.",
+  steeredSub: "A final text that stands finished above is delivered together with this turn's: do not repeat it.",
+  steeredTools: "A final text that stands finished above is delivered together with this turn's: do not repeat it.",
+};
 
 export const TOOLS_HEAD = "(From local tools, handed to you by Crew:";
 
@@ -195,9 +200,9 @@ function flatLines(text: string): string {
   return `\n${text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n")}\n`;
 }
 
-export function sentParts(sent: { text: string; at: string }[], final: string, stamp: (date: Date) => string): string[] {
+export function sentParts(sent: { text: string; at: string; answer?: boolean }[], final: string, stamp: (date: Date) => string): string[] {
   const said = flatLines(final);
-  return sent.filter((item) => item.text.trim() && !said.includes(flatLines(item.text))).map((item) => `(sent ${stamp(new Date(item.at))}, while it worked, with send_to_user)\n${quoteReserved(item.text.trim())}`);
+  return sent.filter((item) => item.text.trim() && !said.includes(flatLines(item.text))).map((item) => `${item.answer ? `(answered ${stamp(new Date(item.at))}, before this turn went on)` : `(sent ${stamp(new Date(item.at))}, while it worked, with send_to_user)`}\n${quoteReserved(item.text.trim())}`);
 }
 
 export function withFinal(parts: string[], final: string): string {
@@ -278,6 +283,15 @@ export function aboveSilent(text: string): string | null {
   return silent ? lines.join("\n").trim() : null;
 }
 
+export function turnReport(answers: { text: string }[], mayBeSilent: boolean): { text: string; words: string; last: string; silent: boolean } {
+  const parts = answers.map((answer) => answer.text.trim()).filter(Boolean);
+  const above = parts.map(aboveSilent);
+  const said = parts.filter((_part, index) => above[index] !== "");
+  const words = mayBeSilent ? parts.map((part, index) => above[index] ?? part).filter(Boolean) : said;
+  const text = (said.length > 0 ? said : parts.slice(-1)).join("\n\n");
+  return { text, words: mayBeSilent ? words.join("\n\n") : text, last: words.at(-1) ?? "", silent: mayBeSilent && parts.length > 0 && above.every((rest) => rest !== null) };
+}
+
 export function asksSomething(text: string): boolean {
   return /\?(?=[\s"'»”)\]*_!?.,;:]|$)/.test(text);
 }
@@ -294,4 +308,9 @@ export function isSilent(text: string): boolean {
 
 export function stripControl(text: string): { text: string; hangup: boolean } {
   return splitHangup(parseTopic(text).text);
+}
+
+export function steeredLine(kind: keyof typeof FINISHED_ABOVE, finishes: boolean): string {
+  const line = CREW_MESSAGES[kind];
+  return finishes ? line.replace(CUT_OFF, `${FINISHED_ABOVE[kind]} ${CUT_OFF}`) : line;
 }

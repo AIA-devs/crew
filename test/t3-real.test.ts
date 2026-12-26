@@ -105,9 +105,13 @@ after(async () => {
 
 let t3: RealT3;
 
+function runtime(port: number): void {
+  writeFileSync(runtimeFile, JSON.stringify({ pid: process.pid, origin: `http://127.0.0.1:${port}` }));
+}
+
 beforeEach(async () => {
   mode = "ok";
-  writeFileSync(runtimeFile, JSON.stringify({ origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }));
+  runtime((server.address() as AddressInfo).port);
   t3 = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 3000 });
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
@@ -142,7 +146,7 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
   });
 
   test("without T3's WebSocket a message is sent by the CLI", async () => {
-    rmSync(runtimeFile);
+    runtime(1);
     const sent = await t3.send("th-2", "текст");
     assert.deepEqual(sent, { runId: "cli-run-2", delivery: "queued" });
     assert.deepEqual(threadCli().map((call) => call.args.slice(0, 2)), [["thread", "send"]]);
@@ -192,7 +196,7 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     assert.deepEqual(commands[0].attachments, [{ type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 9, dataUrl: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}` }]);
     assert.equal(commands[0].messageId, commands[1].messageId);
     assert.deepEqual(commands[1].attachments, [{ type: "image", id: "th-20-0", name: "shot.png", mimeType: "image/png", sizeBytes: 9 }]);
-    rmSync(runtimeFile);
+    runtime(1);
     const byCli = await t3.send("th-21", "смотри", { images: [image] });
     assert.deepEqual(byCli, { runId: "cli-run-2", delivery: "queued", attached: 0, attachError: "sent through the T3 CLI, which takes no attachments" });
     assert.deepEqual(await t3.send("th-22", "без картинок"), { runId: "cli-run-2", delivery: "queued" });

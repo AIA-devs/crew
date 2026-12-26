@@ -52,6 +52,13 @@ function build(): void {
   msg.run("m4", "t1", "r3", "assistant", 1, "2026-12-01T10:05:00.000Z", JSON.stringify({ text: "Пишу тесты" }));
   msg.run("message:provider:claudeAgent:native-item:msg_01%3Athinking%3A1", "t1", "r1", "assistant", 0, "2026-12-01T10:00:59.500Z", JSON.stringify({ text: "I should check the memory first" }));
   msg.run("message:provider:claudeAgent:native-item:msg_02%3Athinking%3A1", "t1", "r3", "assistant", 0, "2026-12-01T10:05:01.000Z", JSON.stringify({ text: "Thinking about the tests" }));
+  const reply = (id: string, runId: string, at: string, text: string) => msg.run(id, "fa", runId, "assistant", 0, `2026-12-01T${at}.000Z`, JSON.stringify({ text }));
+  reply("fa-m1", "fa-r1", "10:00:00", "Looking");
+  reply("fa-m2", "fa-r1", "10:01:00", "Whole answer");
+  reply("fa-m3", "fa-r1", "10:02:00", "Adding it up");
+  reply("fa-m4", "fa-r1", "10:03:00", "56");
+  reply("message:provider:claudeAgent:native-item:msg_03%3Athinking%3A1", "fa-r1", "10:03:01", "Done");
+  reply("fa-m5", "fa-r2", "10:05:00", "Only one");
   const turn = db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?, ?, ?)");
   turn.run("pt1", "t1", 1, "completed", "2026-12-01T10:00:01.000Z", "2026-12-01T10:01:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 120000, maxTokens: 1000000 } }));
   turn.run("pt2", "t1", 2, "completed", "2026-12-01T10:02:01.000Z", "2026-12-01T10:03:00.000Z", JSON.stringify({ tokenUsage: { usedTokens: 130500, maxTokens: 1000000, autoCompactThreshold: 400000 } }));
@@ -65,6 +72,12 @@ function build(): void {
   pthread.run("pth3", "t2", JSON.stringify({ pendingBackgroundTasks: [] }));
   pthread.run("pth4", "t3", JSON.stringify({}));
   const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const written = (messageId: string, runId: string, ordinal: number, phase?: string) => item.run(`ti-${messageId}`, "fa", runId, ordinal, "assistant_message", "2026-12-01T10:05:00.000Z", JSON.stringify({ messageId, ...(phase ? { phase } : {}) }));
+  written("fa-m1", "fa-r1", 1, "commentary");
+  written("fa-m2", "fa-r1", 2, "final_answer");
+  written("fa-m3", "fa-r1", 3);
+  written("fa-m4", "fa-r1", 4);
+  written("fa-m5", "fa-r2", 5, "final_answer");
   item.run("ti1", "t1", "r2", 2000002, "run_interrupt_request", "2026-12-01T10:03:00.000Z", JSON.stringify({ message: "Stopped by user" }));
   item.run("ti2", "t1", "r3", 3000001, "reasoning", "2026-12-01T10:04:10.000Z", JSON.stringify({ text: "Looking at the tests" }));
   item.run("ti3", "t1", "r3", 3000002, "command_execution", "2026-12-01T10:04:20.000Z", JSON.stringify({ text: "npm test" }));
@@ -270,6 +283,14 @@ describe("T3Reader on a fixture database", () => {
   test("final assistant text ignores narration earlier in the run and the thinking T3 keeps as assistant messages", () => {
     assert.equal(reader.finalAssistantText("r1"), "Итоговый ответ");
     assert.equal(reader.finalAssistantText("r2"), null);
+  });
+
+  test("the answers of a run: the ones T3 marks as final and the last text, in order, each once", () => {
+    const of = (runId: string) => reader.finalAnswers(runId).map(({ text, at, marked }) => [text, at.slice(11, 19), marked]);
+    assert.deepEqual(of("r1"), [["Итоговый ответ", "10:00:59", false]]);
+    assert.deepEqual(of("fa-r1"), [["Whole answer", "10:01:00", true], ["56", "10:03:00", false]], "not the narration, nor the thinking after them");
+    assert.deepEqual(of("fa-r2"), [["Only one", "10:05:00", true]], "the last text may be marked itself");
+    assert.deepEqual(of("r2"), []);
   });
 
   test("messages in order, filtered by run, limited to the latest, without thinking", () => {

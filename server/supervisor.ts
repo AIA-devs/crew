@@ -15,8 +15,8 @@ import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
 import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
-import type { ModelSelection, T3, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
-import { aboveSilent, asksSomething, clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, withFinal } from "./protocol.ts";
+import type { ModelSelection, T3, T3Answer, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
+import { aboveSilent, asksSomething, clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, turnReport, withFinal } from "./protocol.ts";
 import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, emptyRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
@@ -121,6 +121,7 @@ export function nudgeText(why: "gone" | "none" | "long"): string {
 }
 
 const ANDREI_SOURCES = new Set(["andrei-text", "andrei-voice", "answer", "andrei-call", "andrei-memory"]);
+const CONTROL_SOURCES: ReadonlySet<string> = new Set(["keepalive", "checkpoint", "prepare"]);
 const SILENT = "(silent)";
 const WHOLE = -1;
 const FRAGMENT_MS = 2500;
@@ -132,6 +133,12 @@ const FINISHED_END = /[.!?…:;][»"”')\]]*$/u;
 function unfinished(text: string): boolean {
   const plain = text.replace(MARKERS, "").trim();
   return plain.length > 0 && !FINISHED_END.test(plain);
+}
+
+function readAnswer(answer: T3Answer | undefined): { topic: string | null; said: string; text: string; quiet: "bare" | "stray" | null } {
+  const parsed = parseTopic(answer?.text ?? "");
+  const { text } = splitHangup(parsed.text);
+  return { topic: parsed.topic, said: parsed.text, text, quiet: silence(text) };
 }
 
 function words(text: string): string[] {
@@ -223,6 +230,7 @@ export class Supervisor {
   private readonly direct = new Map<string, number>();
   private readonly spokenEarly = new Map<string, Map<string, number>>();
   private readonly fragments = new Map<string, { id: string; since: number }>();
+  private readonly goodbyes = new Map<string, string>();
   private readonly unansweredCalls = new Map<string, { callId: string; run: T3Run }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -360,11 +368,12 @@ export class Supervisor {
     const spoken = this.spokenEarly.get(latest.runId) ?? new Map<string, number>();
     const messages = this.deps.t3.messages(threadId, { runId: latest.runId });
     const steered = messages.filter((message) => message.role === "user").length > 1;
+    const marked = steered ? this.markedAnswers(latest.runId) : new Set<string>();
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of replies.entries()) {
       const from = spoken.get(message.id) ?? 0;
       if (from === WHOLE || isSilent(message.text) || (!message.streaming && (isLimitText(message.text) || isLoginText(message.text)))) continue;
-      if (steered && !message.streaming && unfinished(message.text)) {
+      if (steered && !message.streaming && !marked.has(message.id) && unfinished(message.text)) {
         const fate = this.fragmentFate(latest.runId, message, from, replies[index + 1]);
         if (fate === "wait") {
           spoken.set(message.id, from);
@@ -381,30 +390,50 @@ export class Supervisor {
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);
-      const piece = message.text.slice(from, upTo);
+      const piece = steered ? this.withoutGoodbye(latest.runId, message.id, message.text.slice(from, upTo)) : message.text.slice(from, upTo);
       if (!piece.trim()) continue;
       if (send.source === "andrei-call") calls.agentInterim(call.id, piece, latest.runId, message.id);
       else calls.agentSays?.(call.id, piece, message.id);
     }
   }
 
-  private finishEarly(threadId: string, runId: string, callId: string, source: string): void {
-    const spoken = this.spokenEarly.get(runId);
-    if (!spoken) return;
+  private markedAnswers(runId: string): Set<string> {
+    return new Set(this.deps.t3.finalAnswers(runId).filter((answer) => answer.marked).map((answer) => answer.id));
+  }
+
+  private withoutGoodbye(runId: string, messageId: string, piece: string): string {
+    const { text, hangup } = splitHangup(piece);
+    if (hangup) this.goodbyes.set(runId, messageId);
+    return text;
+  }
+
+  private saidGoodbye(threadId: string, runId: string): boolean {
+    const id = this.goodbyes.get(runId);
+    this.goodbyes.delete(runId);
+    return id !== undefined && this.deps.t3.messages(threadId, { runId }).filter((message) => message.role === "assistant" && !isSilent(message.text)).at(-1)?.id === id;
+  }
+
+  private finishEarly(threadId: string, run: T3Run, callId: string, source: string): void {
+    const { runId } = run;
+    const marked = this.markedAnswers(runId);
+    const spoken = this.spokenEarly.get(runId) ?? new Map<string, number>();
+    if (spoken.size === 0 && marked.size === 0) return;
+    const completed = run.status === "completed";
     this.fragments.delete(runId);
     const calls = this.deps.calls();
     const messages = this.deps.t3.messages(threadId, { runId });
     const steered = messages.filter((message) => message.role === "user").length > 1;
     const replies = messages.filter((message) => message.role === "assistant");
-    for (const [index, message] of replies.slice(0, -1).entries()) {
-      const from = spoken.get(message.id);
-      if (from === undefined || from === WHOLE || isSilent(message.text)) continue;
-      if (steered && unfinished(message.text) && retold(message.text, from, replies[index + 1], true) === true) {
+    for (const [index, message] of (completed ? replies.slice(0, -1) : replies).entries()) {
+      const final = marked.has(message.id);
+      const from = spoken.get(message.id) ?? (final ? 0 : undefined);
+      if (from === undefined || from === WHOLE || isSilent(message.text) || (!completed && !final)) continue;
+      if (!final && steered && unfinished(message.text) && retold(message.text, from, replies[index + 1], true) === true) {
         this.dropFragment(spoken, message, from, replies[index + 1]!);
         continue;
       }
       spoken.set(message.id, WHOLE);
-      const piece = message.text.slice(from);
+      const piece = this.withoutGoodbye(runId, message.id, message.text.slice(from));
       if (!piece.trim()) continue;
       if (source === "andrei-call") calls.agentInterim?.(callId, piece, runId, message.id);
       else calls.agentSays?.(callId, piece, message.id);
@@ -574,7 +603,11 @@ export class Supervisor {
     const threadId = row?.current_thread_id ?? null;
     if (threadId) {
       this.noticeDirect(agentId, threadId);
-      for (const run of this.deps.t3.runs(threadId, this.lastOrdinal.get(threadId) ?? 0)) if (run.status !== "queued" && !this.deps.store.isProcessed(run.runId)) this.postSent(agentId, threadId, run.runId);
+      for (const run of this.deps.t3.runs(threadId, this.lastOrdinal.get(threadId) ?? 0)) {
+        if (run.status === "queued" || this.deps.store.isProcessed(run.runId)) continue;
+        this.postSent(agentId, threadId, run.runId);
+        if (!isTerminal(run.status)) this.postAnswers(agentId, threadId, run, this.direct.get(run.runId), this.deps.agents.steeredNow(run.runId));
+      }
       await this.processRuns(threadId, (run) => this.handleAgentRun(agentId, threadId, run), true, (runs) => this.noteRead(agentId, runs));
       this.speakEarly(agentId, threadId);
       const latest = this.deps.t3.latestRun(threadId);
@@ -605,6 +638,39 @@ export class Supervisor {
       agents.noteCliMessage(agentId, message.id);
       store.addEvent("sent-to-user", agentId, { runId, itemId: item.id, messageId: message.id });
     }
+  }
+
+  private postAnswers(agentId: string, threadId: string, run: T3Run, direct: number | undefined, steered: OutboxRow[]): string | null {
+    const { store, t3, chat, agents } = this.deps;
+    const send = store.send(run.runId);
+    if (CONTROL_SOURCES.has(send?.source ?? "") || (!send && agents.deliveryPending(threadId))) return null;
+    const answers = t3.finalAnswers(run.runId);
+    let answered: string | null = null;
+    for (const answer of run.status === "completed" ? answers.slice(0, -1) : answers) {
+      if (!answer.marked) continue;
+      const key = sentKey(answer.id);
+      const { topic, text, quiet } = readAnswer(answer);
+      if (!store.isProcessed(key)) {
+        store.markProcessed(key, threadId);
+        if (quiet === "stray") store.addEvent("silent-with-text", agentId, { runId: run.runId, source: send?.source ?? "other", text: text.slice(0, 500) });
+        if (quiet === null) {
+          const message = chat.post(agentId, "agent", "text", { text, via: this.inCall(send) ? "call" : "text" });
+          this.fileTopic(agentId, threadId, topic, answered === null ? send : null, [message.id, ...this.askedBetween(agentId, answered, answer.at, direct, steered)]);
+          store.addEvent("answer-before-end", agentId, { runId: run.runId, answerId: answer.id, messageId: message.id });
+        }
+      }
+      if (quiet === null) answered = answer.at;
+    }
+    return answered;
+  }
+
+  private askedBetween(agentId: string, after: string | null, upTo: string | null, direct: number | undefined, steered: OutboxRow[]): number[] {
+    const items = steered.filter((item) => (after === null || item.created_at > after) && (upTo === null || item.created_at <= upTo));
+    return [...(direct !== undefined && after === null ? [direct] : []), ...this.steeredIds(agentId, items)];
+  }
+
+  private inCall(send: ReturnType<Store["send"]>): boolean {
+    return Boolean(send?.call_id) && (send!.source === "andrei-call" || EVENT_SOURCES.has(send!.source));
   }
 
   private noticeDirect(agentId: string, threadId: string): void {
@@ -788,21 +854,27 @@ export class Supervisor {
     this.direct.delete(run.runId);
     const steered = this.deps.agents.takeSteered(run.runId);
     this.postSent(agentId, threadId, run.runId);
+    const answered = this.postAnswers(agentId, threadId, run, direct, steered);
+    const asked = answered === null ? send : null;
+    const fileRest = (topic: string | null, ids: number[] = []) => this.fileTopic(agentId, threadId, topic, asked, [...this.askedBetween(agentId, answered, null, direct, steered), ...ids]);
+    const inCall = this.inCall(send);
+    if (inCall) this.finishEarly(threadId, run, callId!, source);
+    const goodbye = this.saidGoodbye(threadId, run.runId);
     const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
     if (hit) {
       this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
-      if (source !== "keepalive" && source !== "checkpoint" && source !== "prepare") this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
+      if (!CONTROL_SOURCES.has(source)) fileRest(null);
       await this.pauseAgent(agentId, threadId, run, source, callId, hit);
       return;
     }
     if (this.deps.logins && loginLost(this.deps.t3, run)) {
-      if (source !== "keepalive" && source !== "checkpoint" && source !== "prepare") this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
+      if (!CONTROL_SOURCES.has(source)) fileRest(null);
       this.pauseAgentLogin(agentId, threadId, run, source, callId);
       return;
     }
     this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
     this.limitPassed(threadId, run);
-    if (source === "keepalive" || source === "checkpoint" || source === "prepare") {
+    if (CONTROL_SOURCES.has(source)) {
       await this.handleControlRun(agentId, threadId, run, source);
       return;
     }
@@ -812,25 +884,21 @@ export class Supervisor {
       return;
     }
     if (run.status === "completed") {
-      const parsed = parseTopic(this.deps.t3.finalAssistantText(run.runId) ?? "");
-      const spoken = splitHangup(parsed.text);
-      const text = spoken.text;
-      const quiet = silence(text);
+      const last = this.deps.t3.finalAnswers(run.runId).at(-1);
+      const { topic, said, text, quiet } = readAnswer(last);
       const silent = quiet !== null;
-      if (quiet === "stray") store.addEvent("silent-with-text", agentId, { runId: run.runId, source, text: text.slice(0, 500) });
-      const inCall = callId !== null && (source === "andrei-call" || EVENT_SOURCES.has(source));
-      if (inCall) this.finishEarly(threadId, run.runId, callId!, source);
       const early = this.spokenRest(threadId, run.runId);
-      const ids: number[] = this.steeredIds(agentId, steered);
-      if (direct !== undefined) ids.push(direct);
-      if (!silent) ids.push(this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id);
-      this.fileTopic(agentId, threadId, parsed.topic, send, ids);
-      if (source === "andrei-call" && callId) await this.reply(callId, silent ? SILENT : early ? early.rest.trim() || SILENT : parsed.text, run, early?.key);
-      else if (inCall && !silent && (!early || early.rest.trim())) this.says(callId!, early ? early.rest : parsed.text, early?.key);
-      store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent, topic: parsed.topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
+      const posted = last?.marked === true && store.isProcessed(sentKey(last.id));
+      if (quiet === "stray" && !posted) store.addEvent("silent-with-text", agentId, { runId: run.runId, source, text: text.slice(0, 500) });
+      fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: inCall ? "call" : "text" }).id]);
+      const rest = silent ? "" : early ? early.rest.trim() : said;
+      const spoken = goodbye ? `${rest}\n[[hangup]]`.trim() : rest;
+      if (source === "andrei-call" && callId) await this.reply(callId, spoken || SILENT, run, early?.key);
+      else if (inCall && spoken) this.says(callId!, spoken, early?.key);
+      store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent: silent && answered === null, topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;
     }
-    this.fileTopic(agentId, threadId, null, send, [...(direct !== undefined ? [direct] : []), ...this.steeredIds(agentId, steered)]);
+    fileRest(null);
     if (run.status === "failed") {
       store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source });
       this.deps.chat.notice(agentId, TEXT.runFailed);
@@ -848,7 +916,7 @@ export class Supervisor {
     const text = typeof send?.payload.text === "string" ? send.payload.text : null;
     const fromAndrei = ANDREI_SOURCES.has(source) && text !== null && !send?.payload.resent;
     const lost = run.status === "cancelled" || (reason === null && !newer);
-    const resend = fromAndrei && lost;
+    const resend = fromAndrei && lost && answered === null;
     if (lost && send) this.deps.agents.notesLost(threadId, send.payload);
     const again = lost ? steered.filter((item) => !item.payload.resent) : [];
     if (!resend && again.length === 0) {
@@ -1270,7 +1338,11 @@ export class Supervisor {
 
   private unheard(threadId: string, ended: T3Run | null): T3SentText[] {
     const { t3, store } = this.deps;
-    return this.sinceReport(threadId, ended).flatMap((run) => (t3.sentToUser?.(run.runId) ?? []).filter((item) => !store.isProcessed(sentKey(item.id))));
+    return this.sinceReport(threadId, ended).flatMap((run) => {
+      const reported = run.runId === ended?.runId && (run.status === "completed" || run.status === "failed");
+      const answers = reported ? [] : t3.finalAnswers(run.runId).filter((answer) => answer.marked && aboveSilent(answer.text) === null);
+      return [...(t3.sentToUser?.(run.runId) ?? []), ...answers.map(({ id, text, at }) => ({ id, text, at, answer: true }))].sort((a, b) => a.at.localeCompare(b.at)).filter((item) => !store.isProcessed(sentKey(item.id)));
+    });
   }
 
   private questioned(threadId: string, ended: T3Run): boolean {
@@ -1333,12 +1405,9 @@ export class Supervisor {
     }
     const watch = readWatch(sub);
     if (run.status === "completed" || run.status === "failed") {
-      const final = (this.deps.t3.finalAssistantText(run.runId) ?? "").trim();
+      const { text: final, words, last, silent } = turnReport(this.deps.t3.finalAnswers(run.runId), run.status === "completed" && !sub.linked);
       const sent = this.unheard(threadId, run);
       const finish = sub.bg === 1 && this.deps.subs?.finishBackground !== undefined && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0;
-      const above = run.status === "completed" && !sub.linked ? aboveSilent(final) : null;
-      const silent = above !== null;
-      const words = above ?? final;
       const asked = silent && this.questioned(threadId, run);
       if (silent && !asked && !finish && sent.length === 0) {
         this.restSilent(sub, run, words);
@@ -1352,7 +1421,7 @@ export class Supervisor {
       store.updateSub(threadId, {
         last_handled_run_id: run.runId,
         last_run_status: run.status,
-        ...(words ? { activity_text: activityLine(words), activity_at: run.completedAt } : {}),
+        ...(words ? { activity_text: activityLine(last || words), activity_at: run.completedAt } : {}),
         watchdog_json: JSON.stringify({ ...watch, resumes: 0, silent: undefined }),
         ...(unparked ? { parked_json: null } : {}),
       });

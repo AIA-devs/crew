@@ -37,6 +37,8 @@ How to keep it:
 - A tool or service on the server can write straight to a sub-agent, with `crew notify <agent> --sub <id>`: its super agent is not woken, and gets the message, with the reason, only when the sub-agent cannot take it.
 - Fixed: an agent or sub-agent stopped by a Claude usage limit while its own background commands still ran did not go on after the reset, and a sub-agent woke its agent with an empty report each time one of them ended. Now it goes on by itself after the reset, or on the next subscription as soon as its background commands have ended.
 - Fixed: Crew no longer deletes a closed sub-agent's temporary folder while a git worktree or clone in it holds work that is saved nowhere else, and `crew sub done` and `crew sub stop` say when the folder goes or why it stays.
+- Fixed: when a message of yours reaches an agent while it is writing its answer and T3 Code lets that answer finish (from 0.1.18 on), you get both answers, in the chat and in a call, not only the last one; an agent gets the whole report of its sub-agent.
+- Fixed: Crew works with the version of T3 Code that runs, also when T3 Code has downloaded a newer one or was updated while Crew stayed up, and leaves T3 Code's data alone while it is down.
 - `crew sub done` and `crew sub stop` take `--unmerged`: a clean worktree goes although its commits are not in the base branch, once you agreed to leave them out; the branch stays, so no commit is lost.
 
 ## 0.1.0 (67) - 2026-12-23

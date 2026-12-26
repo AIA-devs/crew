@@ -3,11 +3,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
+import { atLeast, FINISHES_ANSWERS, liveServer, runningBin } from "./runtime.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3BackgroundTask, type T3Compaction, type T3ContextTokens, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3Answer, type T3BackgroundTask, type T3Compaction, type T3ContextTokens, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -35,15 +36,20 @@ export class RealT3 implements T3 {
   readonly cli: T3Cli;
   readonly organizer: T3Organizer;
   private readonly settingsFile: string;
+  private readonly runtimeFile: string;
   private readonly worktreesDir: string;
   runWaitMs = 10_000;
 
-  constructor(opts: { db: string; bin: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
+  constructor(opts: { db: string; bin: string | null; versionsDir?: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
+    const runtimeFile = opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json");
+    this.runtimeFile = runtimeFile;
+    const versions = opts.versionsDir ?? join(dirname(dirname(opts.db)), "runtime", "versions");
+    const bin = () => runningBin({ runtimeFile, versions, bin: opts.bin });
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
-    this.cli = new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs });
+    this.cli = new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs });
     this.settingsFile = join(dirname(opts.db), "settings.json");
     this.worktreesDir = opts.worktreesDir ?? join(dirname(dirname(opts.db)), "worktrees");
-    this.organizer = new T3Organizer({ cli: new T3Cli(opts.bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile: opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json"), timeoutMs: opts.organizeTimeoutMs });
+    this.organizer = new T3Organizer({ cli: new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile, timeoutMs: opts.organizeTimeoutMs });
   }
 
   thread(threadId: string): T3Thread | null {
@@ -88,6 +94,14 @@ export class RealT3 implements T3 {
 
   finalAssistantText(runId: string): string | null {
     return this.reader.finalAssistantText(runId);
+  }
+
+  finishesAnswers(): boolean {
+    return atLeast(liveServer(this.runtimeFile)?.version, FINISHES_ANSWERS);
+  }
+
+  finalAnswers(runId: string): T3Answer[] {
+    return this.reader.finalAnswers(runId);
   }
 
   contextTokens(threadId: string): T3ContextTokens | null {
