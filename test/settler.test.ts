@@ -131,6 +131,25 @@ describe("Settler keeps Crew's T3 threads settled", () => {
     assert.deepEqual(new Set(t3.settles.map((s) => s.threadId)), new Set([failed, cancelled]));
   });
 
+  test("a turn cut off by a restart of T3 is not settled until T3 has gone on with it or not", async () => {
+    const continued = sub("Continued");
+    const left = sub("Left");
+    for (const id of [continued, left]) await t3.send(id, "x");
+    t3.stopServer();
+    await settler.kick();
+    t3.startServer(null);
+    await settler.kick();
+    assert.equal(t3.settles.length, 0, "T3 does not go on with a settled thread");
+    await t3.send(left, "newer");
+    t3.reply(left, "ok");
+    t3.decideCut(true);
+    await settler.kick();
+    assert.deepEqual(t3.settles.map((s) => s.threadId), [left]);
+    t3.reply(continued, "done");
+    await settler.kick();
+    assert.deepEqual(t3.settles.map((s) => s.threadId), [left, continued]);
+  });
+
   test("an interrupted run waits so a resume can happen first", async () => {
     const id = sub("Interrupted");
     await t3.send(id, "x");

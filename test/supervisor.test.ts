@@ -157,7 +157,7 @@ describe("supervisor", () => {
     app.fake.reply(alpha, "[[topic: sums]]\n56.");
     await app.supervisor.poll();
     await app.supervisor.poll();
-    assert.deepEqual(shown(0), [first[0], ["А сколько 7 на 8?", null], first[2], ["56.", "sums"]]);
+    assert.deepEqual(shown(0), [first[0], ["А сколько 7 на 8?", "sums"], first[2], ["56.", "sums"]], "also over a restart of Crew");
 
     await ask("Раз");
     app.fake.answer(alpha, "[[topic: one]]\nПервый.");

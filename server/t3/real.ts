@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
+import { continuationState } from "./continuation.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
 import { atLeast, FINISHES_ANSWERS, liveServer, runningBin } from "./runtime.ts";
@@ -8,7 +9,7 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type T3, type T3Answer, type T3BackgroundTask, type T3Compaction, type T3ContextTokens, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type SteerFate, type SteerOutcome, type T3, type T3Answer, type T3BackgroundTask, type T3Compaction, type T3ContextTokens, type T3Continuation, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Origin, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -382,10 +383,10 @@ export class RealT3 implements T3 {
     for (let waited = 0; waited <= waitMs; waited += SEND_POLL_MS) {
       try {
         const own = this.reader.runForMessage(threadId, messageId);
-        if (own?.steerInto) return { runId: own.steerInto, delivery: "steered" };
+        if (own?.steerInto) return { runId: own.steerInto, delivery: "steered", messageId };
         if (own) return { runId: own.runId, delivery: own.status === "queued" ? "queued" : "started" };
         const joined = steer ? this.reader.messageRun(threadId, messageId) : null;
-        if (joined?.runId) return { runId: joined.runId, delivery: "steered" };
+        if (joined?.runId) return { runId: joined.runId, delivery: "steered", messageId };
       } catch {}
       await new Promise((resolve) => setTimeout(resolve, SEND_POLL_MS));
     }
@@ -417,17 +418,17 @@ export class RealT3 implements T3 {
     return images.length > 0 ? { ...result, attached: 0, attachError: CLI_NO_IMAGES } : result;
   }
 
-  async steer(threadId: string, message: string): Promise<{ runId: string | null }> {
+  async steer(threadId: string, message: string): Promise<SteerOutcome> {
     const messageId = `crew:${randomUUID()}`;
     try {
       await this.organizer.sendMessage({ threadId, messageId, text: message, mode: { type: "steer" } });
     } catch (error) {
       if (error instanceof T3NotSentError || error instanceof T3RefusedError) throw error;
       if (!(await this.messageArrived(threadId, messageId))) throw error;
-      return { runId: (await this.runStatusFor(threadId, messageId, 0))?.runId ?? null };
+      return { runId: (await this.runStatusFor(threadId, messageId, 0))?.runId ?? null, messageId };
     }
     const run = await this.runStatusFor(threadId, messageId, STEER_RUN_WAIT_MS);
-    return { runId: run?.runId ?? null };
+    return { runId: run?.runId ?? null, messageId };
   }
 
   private async messageArrived(threadId: string, messageId: string): Promise<boolean> {
@@ -458,6 +459,27 @@ export class RealT3 implements T3 {
 
   settle(threadId: string, expectedLatestRunId: string): Promise<void> {
     return this.organizer.settle(threadId, expectedLatestRunId);
+  }
+
+  continuation(run: T3Run): T3Continuation | null {
+    return continuationState(this.reader.continuationFacts(run), run, liveServer(this.runtimeFile), Date.now());
+  }
+
+  origin(runId: string): T3Origin | null {
+    return this.reader.origin(runId);
+  }
+
+  steerFate(threadId: string, messageId: string): SteerFate | null {
+    return this.reader.steerFate(threadId, messageId);
+  }
+
+  heldRuns(threadId: string): T3Run[] {
+    const held = this.reader.heldRuns(threadId);
+    return held.length > 0 && liveServer(this.runtimeFile) !== null ? held : [];
+  }
+
+  releaseHeld(threadId: string): Promise<void> {
+    return this.organizer.releaseHeld(threadId);
   }
 
   prewarmSend(threadId: string): void {

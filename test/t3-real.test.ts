@@ -238,9 +238,10 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
 
   test("a steer T3 attaches to the running turn without a run of its own counts as delivered, also when its answer is lost", async () => {
     mode = "attach";
-    assert.deepEqual(await t3.steer("th-12", "[Andrei · call]\nи ещё"), { runId: null });
+    const first = await t3.steer("th-12", "[Andrei · call]\nи ещё");
     mode = "attach-silent";
-    assert.deepEqual(await t3.steer("th-12", "[Andrei · call]\nи ещё раз"), { runId: null });
+    const second = await t3.steer("th-12", "[Andrei · call]\nи ещё раз");
+    assert.deepEqual([first, second], commands.map((c) => ({ runId: null, messageId: c.messageId })), "the id under which T3 tells later whether Claude read it");
     assert.deepEqual(threadCli(), [], "nothing is sent a second time");
   });
 
@@ -248,11 +249,11 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const modelSelection = { instanceId: "claudeCrew", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
     assert.deepEqual(await t3.send("steer-1", "сделай", { steer: true, modelSelection }), { runId: "run:steer-1:1", delivery: "started" });
     mode = "attach";
-    assert.deepEqual(await t3.send("steer-2", "и ещё", { steer: true }), { runId: "run:steer-2:running", delivery: "steered" });
+    assert.deepEqual(await t3.send("steer-2", "и ещё", { steer: true }), { runId: "run:steer-2:running", delivery: "steered", messageId: commands.at(-1)!.messageId });
     mode = "placeholder";
-    assert.deepEqual(await t3.send("steer-3", "пока стартует", { steer: true }), { runId: "run:steer-3:running", delivery: "steered" });
+    assert.deepEqual(await t3.send("steer-3", "пока стартует", { steer: true }), { runId: "run:steer-3:running", delivery: "steered", messageId: commands.at(-1)!.messageId });
     mode = "attach-silent";
-    assert.deepEqual(await t3.send("steer-2", "и ещё раз", { steer: true }), { runId: "run:steer-2:running", delivery: "steered" });
+    assert.deepEqual(await t3.send("steer-2", "и ещё раз", { steer: true }), { runId: "run:steer-2:running", delivery: "steered", messageId: commands.at(-1)!.messageId });
     assert.deepEqual(
       commands.map((c) => [c.type, c.dispatchMode, c.deliveryIntent, c.modelSelection ?? null]),
       [0, 1, 2, 3].map(() => ["message.dispatch", { type: "start_immediately" }, "steer", null]),

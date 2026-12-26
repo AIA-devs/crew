@@ -205,11 +205,17 @@ export type MemoryPassRow = {
 
 export type MemoryPassUpdate = Partial<Omit<MemoryPassRow, "id" | "agentId">>;
 
+export type SteerBody = { items: OutboxRow[]; source: string; callId: string | null; payload: Record<string, any> } | { text: string };
+
+export type SteerRow<T extends SteerBody = SteerBody> = { messageId: string; threadId: string; runId: string; body: T };
+
 export type ForgottenRow = { text: string; now: string | null; at: string };
 
 export type EventRow = { id: number; at: string; kind: string; agentId: string | null; detail: unknown };
 
 export type UsageSampleRow = { at: string; used: number; resetsAt: string | null };
+
+const STEER_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, name TEXT, current_thread_id TEXT, model TEXT, reset_requested_at TEXT, reset_reason TEXT, prepare_run_id TEXT, last_nightly_date TEXT, created_at TEXT, updated_at TEXT);
@@ -252,6 +258,8 @@ CREATE INDEX IF NOT EXISTS memory_passes_state_idx ON memory_passes(state, after
 CREATE TABLE IF NOT EXISTS memory_forgotten(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, text TEXT, now_text TEXT, at TEXT);
 CREATE INDEX IF NOT EXISTS memory_forgotten_agent_idx ON memory_forgotten(agent_id, id);
 CREATE INDEX IF NOT EXISTS sends_agent_idx ON sends(agent_id, created_at);
+CREATE TABLE IF NOT EXISTS steers(message_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, body_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS steers_run_idx ON steers(run_id);
 CREATE INDEX IF NOT EXISTS messages_agent_time_idx ON messages(agent_id, created_at);
 CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT, text TEXT, task TEXT, rule_json TEXT, check_cmd TEXT, every_ms INTEGER, until_at TEXT, next_at TEXT, created_at TEXT, updated_at TEXT, last_at TEXT, runs INTEGER NOT NULL DEFAULT 0, last_exit INTEGER, last_output TEXT, fail_streak INTEGER NOT NULL DEFAULT 0, done_at TEXT, done_by TEXT);
 CREATE INDEX IF NOT EXISTS schedules_agent_idx ON schedules(agent_id, done_at, id);
@@ -674,6 +682,32 @@ export class Store {
       payload: parse(row.payload_json) ?? {},
       created_at: String(row.created_at),
     };
+  }
+
+  addSteer(row: SteerRow): void {
+    this.db.prepare("DELETE FROM steers WHERE created_at < ?").run(new Date(Date.parse(this.now()) - STEER_KEEP_MS).toISOString());
+    this.db.prepare("INSERT OR REPLACE INTO steers(message_id, thread_id, run_id, body_json, created_at) VALUES (?, ?, ?, ?, ?)").run(row.messageId, row.threadId, row.runId, JSON.stringify(row.body), this.now());
+  }
+
+  steers(runId: string): SteerRow[] {
+    return this.db.prepare("SELECT * FROM steers WHERE run_id = ? ORDER BY created_at, rowid").all(runId).map((row) => this.toSteer(row));
+  }
+
+  steer(messageId: string): SteerRow | null {
+    const row = this.db.prepare("SELECT * FROM steers WHERE message_id = ?").get(messageId);
+    return row ? this.toSteer(row) : null;
+  }
+
+  private toSteer(row: Record<string, unknown>): SteerRow {
+    return { messageId: String(row.message_id), threadId: String(row.thread_id), runId: String(row.run_id), body: parse(row.body_json) };
+  }
+
+  moveSteer(messageId: string, runId: string): void {
+    this.db.prepare("UPDATE steers SET run_id = ? WHERE message_id = ?").run(runId, messageId);
+  }
+
+  dropSteer(messageId: string): void {
+    this.db.prepare("DELETE FROM steers WHERE message_id = ?").run(messageId);
   }
 
   enqueue(agentId: string, text: string, source: string, callId: string | null, payload: Record<string, unknown>): number {

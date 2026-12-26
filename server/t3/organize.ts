@@ -146,6 +146,10 @@ export class T3Organizer {
     return this.serial(() => this.dispatch({ type: "thread.stop", commandId: `crew:stop:${randomUUID()}`, threadId, reason }));
   }
 
+  releaseHeld(threadId: string): Promise<void> {
+    return this.serial(() => this.dispatch({ type: "queue.resume", commandId: `crew:resume:${randomUUID()}`, threadId }));
+  }
+
   warm(): void {
     void this.token().catch(() => {});
   }
