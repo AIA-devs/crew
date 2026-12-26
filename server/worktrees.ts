@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 
 const CHERRY_TIMEOUT_MS = 20_000;
 
-export type WorktreeOutcome = { removed: true } | { removed: false; reason: string };
+export type WorktreeOutcome = { removed: true } | { removed: false; reason: string; onlyUnmerged?: true };
 
-export type CloseWorktree = (input: { projectRoot: string; path: string; bases: string[] }) => Promise<WorktreeOutcome>;
+export type CloseWorktree = (input: { projectRoot: string; path: string; bases: string[]; unmerged?: boolean }) => Promise<WorktreeOutcome>;
 
 export function git(cwd: string, args: string[], timeout = 60_000, env?: NodeJS.ProcessEnv): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
@@ -29,7 +29,8 @@ export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
-async function unmerged(projectRoot: string, commit: string, refs: string[]): Promise<string | null> {
+async function notIn(projectRoot: string, commit: string, refs: string[]): Promise<string | null> {
+  if (refs.length === 0) return "no base branch to check it against";
   const checked: string[] = [];
   const failures: string[] = [];
   let missing: string[] = [];
@@ -56,7 +57,7 @@ async function unmerged(projectRoot: string, commit: string, refs: string[]): Pr
   return null;
 }
 
-export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases }) => {
+export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases, unmerged }) => {
   const target = real(path);
   if (target === real(projectRoot)) return { removed: false, reason: "it runs in the project folder itself, not in a worktree" };
   const list = await git(projectRoot, ["worktree", "list", "--porcelain"]);
@@ -73,7 +74,6 @@ export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases })
   if (head.code !== 0) return { removed: false, reason: `git rev-parse HEAD failed: ${head.err.split("\n")[0]}` };
   const commit = head.out.trim();
   const refs = [...new Set(bases.map((base) => base.trim()).filter(Boolean))];
-  if (refs.length === 0) return { removed: false, reason: "no base branch to check it against" };
   let merged = false;
   for (const ref of refs) {
     if ((await git(projectRoot, ["merge-base", "--is-ancestor", commit, ref])).code === 0) {
@@ -82,8 +82,14 @@ export const closeWorktree: CloseWorktree = async ({ projectRoot, path, bases })
     }
   }
   if (!merged) {
-    const reason = await unmerged(projectRoot, commit, refs);
-    if (reason) return { removed: false, reason };
+    const loose = await git(projectRoot, ["rev-list", "--count", commit, "--not", "--branches"]);
+    const count = loose.code === 0 ? Number(loose.out) : null;
+    if (!unmerged) {
+      const reason = await notIn(projectRoot, commit, refs);
+      if (reason) return { removed: false, reason, ...(count === 0 ? { onlyUnmerged: true } : {}) };
+    } else if (count !== 0) {
+      return { removed: false, reason: count === null ? `git rev-list failed: ${loose.err.split("\n")[0]}` : `${plural(count, "commit")} on no branch, which would be lost (git branch <name> in the worktree keeps ${count === 1 ? "it" : "them"})` };
+    }
   }
   const removed = await git(projectRoot, ["worktree", "remove", "--", target]);
   if (removed.code !== 0) return { removed: false, reason: `git worktree remove failed: ${removed.err.split("\n")[0]}` };

@@ -96,9 +96,12 @@ export const commandTable = (owner: string): Command[] => [
   },
   {
     names: ["sub done", "sub stop"],
+    switches: ["unmerged"],
     help: `  crew sub done <id> | crew sub stop <id> mark a sub-agent done or stopped; Crew removes its worktree when
                                           that is clean and merged, else says what it kept and why, and
-                                          says what becomes of its temporary folder`,
+                                          says what becomes of its temporary folder; --unmerged removes a
+                                          clean worktree whose commits are not in the base once ${owner}
+                                          has agreed to leave them out; the branch stays`,
   },
   {
     names: ["sub park"],

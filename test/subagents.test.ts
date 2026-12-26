@@ -63,7 +63,7 @@ describe("sub-agent naming", () => {
 });
 
 describe("closeWorktree", () => {
-  test("removes a clean worktree whose commits are in the base and keeps its branch; keeps one with uncommitted or unmerged work, the project folder, the main worktree and any other folder, saying why", async () => {
+  test("removes a clean worktree whose commits are in the base and keeps its branch; keeps one with uncommitted or unmerged work, the project folder, the main worktree and any other folder, saying why; asked to, it removes an unmerged one, but only when a branch holds its commits", async () => {
     const dir = tempDir();
     const repo = join(dir, "repo");
     const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" });
@@ -92,20 +92,39 @@ describe("closeWorktree", () => {
       writeFileSync(join(ahead, "work.txt"), "unmerged\n");
       git(ahead, "add", ".");
       git(ahead, "commit", "-q", "-m", "work");
+      const loose = worktree("loose");
+      git(loose, "checkout", "-q", "--detach");
+      for (const file of ["l1.txt", "l2.txt"]) {
+        writeFileSync(join(loose, file), "on no branch\n");
+        git(loose, "add", ".");
+        git(loose, "commit", "-q", "-m", file);
+      }
       const other = join(dir, "other");
       mkdirSync(other);
 
-      const close = (path: string, bases = ["main"]) => closeWorktree({ projectRoot: repo, path, bases });
+      const close = (path: string, bases = ["main"], unmerged?: boolean) => closeWorktree({ projectRoot: repo, path, bases, unmerged });
       assert.deepEqual(await close(merged), { removed: true });
       assert.equal(existsSync(merged), false);
       assert.match(git(repo, "branch", "--list", "crew/alpha/merged"), /crew\/alpha\/merged/, "the branch stays");
       assert.deepEqual(await close(untouched, ["develop", "main"]), { removed: true }, "a branch with nothing beyond its base goes too; any base that holds it will do");
       assert.deepEqual(await close(dirty), { removed: false, reason: "1 uncommitted change (git status in the worktree)" });
-      assert.deepEqual(await close(ahead), { removed: false, reason: "1 commit not in main" });
-      assert.deepEqual(await close(ahead, []), { removed: false, reason: "no base branch to check it against" });
+      assert.deepEqual(await close(ahead), { removed: false, reason: "1 commit not in main", onlyUnmerged: true });
+      assert.deepEqual(await close(ahead, []), { removed: false, reason: "no base branch to check it against", onlyUnmerged: true });
+      assert.deepEqual(await close(loose), { removed: false, reason: "2 commits not in main" });
       assert.deepEqual(await close(repo), { removed: false, reason: "it runs in the project folder itself, not in a worktree" });
       assert.deepEqual(await close(other), { removed: false, reason: `it is not a worktree of ${repo}` });
-      assert.ok(existsSync(join(dirty, "draft.txt")) && existsSync(join(ahead, "work.txt")), "nothing of the kept work was touched");
+      assert.deepEqual(await close(dirty, ["main"], true), { removed: false, reason: "1 uncommitted change (git status in the worktree)" });
+      assert.deepEqual(await close(loose, ["main"], true), { removed: false, reason: "2 commits on no branch, which would be lost (git branch <name> in the worktree keeps them)" });
+      assert.deepEqual(await close(repo, ["main"], true), { removed: false, reason: "it runs in the project folder itself, not in a worktree" });
+      assert.ok(existsSync(join(dirty, "draft.txt")) && existsSync(join(ahead, "work.txt")) && existsSync(join(loose, "l2.txt")), "nothing of the kept work was touched");
+
+      const work = git(ahead, "rev-parse", "HEAD");
+      assert.deepEqual(await close(ahead, ["main"], true), { removed: true });
+      assert.equal(existsSync(ahead), false);
+      assert.equal(git(repo, "rev-parse", "crew/alpha/ahead"), work, "the branch still holds the unmerged commit");
+      git(loose, "branch", "kept");
+      assert.deepEqual(await close(loose, [], true), { removed: true });
+      assert.equal(git(repo, "log", "-1", "--format=%s", "kept").trim(), "l2.txt");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -180,11 +199,11 @@ describe("closeWorktree", () => {
         assert.equal(git(repo, "rev-parse", `crew/alpha/${name}`).trim(), head, `the branch of ${name} still holds its commits`);
       }
 
-      assert.deepEqual(await close(partly, ["main", "release"]), { removed: false, reason: "1 commit not in main or release" });
-      assert.deepEqual(await close(nothing), { removed: false, reason: "2 commits not in main" });
-      assert.deepEqual(await close(nothing, ["gone", "main"]), { removed: false, reason: "2 commits not in main; git cherry gone failed: fatal: unknown commit gone" });
-      assert.deepEqual(await close(nothing, ["gone"]), { removed: false, reason: "git cherry gone failed: fatal: unknown commit gone" });
-      assert.deepEqual(await close(resolved), { removed: false, reason: "1 merge commit not in main, which may hold changes of its own (a resolved conflict); the other commits are there" });
+      assert.deepEqual(await close(partly, ["main", "release"]), { removed: false, reason: "1 commit not in main or release", onlyUnmerged: true });
+      assert.deepEqual(await close(nothing), { removed: false, reason: "2 commits not in main", onlyUnmerged: true });
+      assert.deepEqual(await close(nothing, ["gone", "main"]), { removed: false, reason: "2 commits not in main; git cherry gone failed: fatal: unknown commit gone", onlyUnmerged: true });
+      assert.deepEqual(await close(nothing, ["gone"]), { removed: false, reason: "git cherry gone failed: fatal: unknown commit gone", onlyUnmerged: true });
+      assert.deepEqual(await close(resolved), { removed: false, reason: "1 merge commit not in main, which may hold changes of its own (a resolved conflict); the other commits are there", onlyUnmerged: true });
       assert.deepEqual(await close(dirty), { removed: false, reason: "1 uncommitted change (git status in the worktree)" });
       assert.deepEqual(await close(loose), { removed: false, reason: "its commits are in main only under other hashes, and no branch holds the originals" });
       assert.equal(git(resolved, "rev-parse", "HEAD").trim(), resolvedHead);
@@ -760,7 +779,7 @@ describe("Subagents", () => {
   });
 
   test("crew sub done and stop remove a finished sub-agent's worktree through git when it is safe, report what was kept and why, and a sub-agent whose worktree is gone takes no more work", async () => {
-    const calls: { projectRoot: string; path: string; bases: string[] }[] = [];
+    const calls: { projectRoot: string; path: string; bases: string[]; unmerged?: boolean }[] = [];
     const outcomes = new Map<string, Awaited<ReturnType<CloseWorktree>>>();
     const closer: CloseWorktree = async (input) => {
       calls.push(input);
@@ -800,11 +819,24 @@ describe("Subagents", () => {
     assert.equal(app.store.sub(kept)!.worktree_removed_at, null);
     assert.deepEqual(app.store.events("worktree-kept").map((event) => (event.detail as { reason: string }).reason).sort(), ["2 commits not in main", "still running"]);
     assert.equal((await app.subs.send("alpha", kept, "доделай")).delivery, "delivered", "a kept worktree can still take work");
+    assert.match(await cli("sub/stop", { id: kept, unmerged: true }), /its thread is still running in T3\. Run crew sub stop \S+ --unmerged again once it has stopped\.$/);
+    assert.equal(calls.length, 2, "a running thread's worktree is not touched, whatever was asked");
+    app.fake.reply(kept, "Доделал.");
+    outcomes.set(keptPath, { removed: false, reason: "2 commits not in main", onlyUnmerged: true });
+    assert.equal(
+      await cli("sub/stop", { id: kept }),
+      `${kept} marked stopped\nworktree kept, nothing deleted: ${keptPath}: 2 commits not in main. Merge that work and run crew sub stop ${kept} again, or, once Andrei has agreed to leave it unmerged, run crew sub stop ${kept} --unmerged: the worktree goes, the branch stays.`,
+    );
+    assert.equal(calls.at(-1)!.unmerged, undefined);
+    outcomes.delete(keptPath);
+    assert.equal(await cli("sub/stop", { id: kept, unmerged: true }), `${kept} marked stopped\nworktree removed: ${keptPath} (branch ${app.store.sub(kept)!.branch} kept)`);
+    assert.equal(calls.at(-1)!.unmerged, true);
+    assert.equal((app.store.events("worktree-removed").find((event) => (event.detail as { threadId: string }).threadId === kept)!.detail as { unmerged?: boolean }).unmerged, true);
 
     const plain = await startSub(app, "alpha", { title: "Без worktree", brief: "b", noWorktree: true });
     app.fake.reply(plain, "Готово.");
     assert.equal(await cli("sub/done", { id: plain }), `${plain} marked done`);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 4);
   });
 
   test("show cuts long messages at 1500 characters", async () => {

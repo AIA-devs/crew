@@ -427,8 +427,8 @@ export class Api {
         const row = deps.subs.park(agentId, str(body.id), body.reason ? str(body.reason) : null);
         return { text: `${row.thread_id} «${row.title}» parked: the watchdog does not report it idle until its next report; a stuck or failed run is still reported`, id: row.thread_id };
       },
-      "sub/done": (agentId, body) => this.closeSub(agentId, str(body.id), "done"),
-      "sub/stop": (agentId, body) => this.closeSub(agentId, str(body.id), "stopped"),
+      "sub/done": (agentId, body) => this.closeSub(agentId, body, "done"),
+      "sub/stop": (agentId, body) => this.closeSub(agentId, body, "stopped"),
       model: (agentId, body) => {
         const slug = deps.agents.setModel(agentId, str(body.model));
         return { text: `model from your next message on: ${slug}`, model: slug };
@@ -495,10 +495,10 @@ export class Api {
     return { text: lines.length > 0 ? lines.join("\n") : "(none)", items: rows.map((row) => itemId(row)) };
   }
 
-  private async closeSub(agentId: string, id: string, state: "done" | "stopped"): Promise<Result> {
+  private async closeSub(agentId: string, body: Body, state: "done" | "stopped"): Promise<Result> {
     const { subs, store, tempFolders } = this.deps;
-    const row = subs.mark(agentId, id, state);
-    const worktree = await subs.closeWorktree(row);
+    const row = subs.mark(agentId, str(body.id), state);
+    const worktree = await subs.closeWorktree(row, body.unmerged === true);
     const folder = await tempFolders?.fate(store.sub(row.thread_id) ?? row);
     return { text: [`${row.thread_id} marked ${state}${row.linked ? " (Crew no longer follows it)" : ""}`, worktree, folder].filter(Boolean).join("\n"), id: row.thread_id };
   }

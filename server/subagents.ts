@@ -17,7 +17,7 @@ import { CLAUDE_DRIVER, currentRun, isTerminal, type SteerPlan, steerPlan, threa
 import { TEXT } from "./texts.ts";
 import { batch, giveToAgent, textForSub, type Tool, TOOL_COLLECT_MS, TOOL_GIVE_UP_MS, TOOL_RETRY_MS, TOOL_STEER_GAP_MS, toolMessage, type ToolMessage } from "./toolMessages.ts";
 import type { UsageMeter } from "./usage.ts";
-import type { CloseWorktree } from "./worktrees.ts";
+import type { CloseWorktree, WorktreeOutcome } from "./worktrees.ts";
 import { type Fallback, limitSwitchText, type LimitMove, moveLine, type MoveWhy } from "./fallback.ts";
 import { type Reminder, Reminders } from "./reminder.ts";
 import { BRIEF_HEAD, briefOf, reports, saidTo, sentLines, stoppedTurn, subHandover, unanswered } from "./handover.ts";
@@ -1036,7 +1036,7 @@ export class Subagents {
     );
   }
 
-  async closeWorktree(sub: SubRow): Promise<string | null> {
+  async closeWorktree(sub: SubRow, unmerged = false): Promise<string | null> {
     const closer = this.deps.closeWorktree;
     if (!closer || sub.linked || sub.worktree_removed_at || (sub.state !== "done" && sub.state !== "stopped")) return null;
     let path: string | null = null;
@@ -1050,7 +1050,8 @@ export class Subagents {
     }
     if (!path) return null;
     const agentId = sub.agent_id;
-    const again = `crew sub ${sub.state === "done" ? "done" : "stop"} ${sub.thread_id}`;
+    const command = `crew sub ${sub.state === "done" ? "done" : "stop"} ${sub.thread_id}`;
+    const again = `${command}${unmerged ? " --unmerged" : ""}`;
     if (running) {
       this.deps.store.addEvent("worktree-kept", agentId, { threadId: sub.thread_id, path, reason: "still running" });
       return `worktree kept: ${path}: its thread is still running in T3. Run ${again} again once it has stopped.`;
@@ -1060,13 +1061,14 @@ export class Subagents {
     try {
       bases.push(await this.deps.gitHead(sub.project_root));
     } catch {}
-    const outcome = await closer({ projectRoot: sub.project_root, path, bases }).catch((error: unknown): { removed: false; reason: string } => ({ removed: false, reason: errorText(error) }));
+    const outcome = await closer({ projectRoot: sub.project_root, path, bases, ...(unmerged ? { unmerged } : {}) }).catch((error: unknown): WorktreeOutcome => ({ removed: false, reason: errorText(error) }));
     if (outcome.removed) {
       this.deps.store.updateSub(sub.thread_id, { worktree_removed_at: new Date(this.now()).toISOString() });
-      this.deps.store.addEvent("worktree-removed", agentId, { threadId: sub.thread_id, path, branch: sub.branch });
+      this.deps.store.addEvent("worktree-removed", agentId, { threadId: sub.thread_id, path, branch: sub.branch, ...(unmerged ? { unmerged } : {}) });
       return `worktree removed: ${path}${sub.branch ? ` (branch ${sub.branch} kept)` : ""}`;
     }
     this.deps.store.addEvent("worktree-kept", agentId, { threadId: sub.thread_id, path, reason: outcome.reason });
+    if (outcome.onlyUnmerged) return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge that work and run ${command} again, or, once ${ownerName()} has agreed to leave it unmerged, run ${command} --unmerged: the worktree goes, the branch stays.`;
     return `worktree kept, nothing deleted: ${path}: ${outcome.reason}. Merge or drop that work first if it is not needed, then run ${again} again to remove it.`;
   }
 
