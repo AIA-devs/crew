@@ -172,7 +172,7 @@ describe("T3 CLI wrapper", () => {
     await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", provider: "claudeCrew" });
     const args = calls().filter((call) => call.args[0] === "thread").map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
     assert.deepEqual(args, [[], ["--provider=claudeAgent", "--model=claude-opus-5-5"], ["--provider=claudeAgent", "--model=claude-fable-5-2"], ["--provider=claudeCrew", "--model=claude-opus-5-5"]]);
-    assert.match(plain.selectionError ?? "", /thread\.model-selection\.set: .*no session/);
+    assert.match(plain.selectionError ?? "", /thread\.create: .*t3 auth session/);
     t3.close();
   });
 
