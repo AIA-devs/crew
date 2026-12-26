@@ -81,6 +81,7 @@ final class CallController {
         engine.onRoute = { [weak self] in
             guard let self, self.session != nil else { return }
             self.speaker = self.engine.outputIsSpeaker
+            self.capture?.setRoute(AudioSession.routeDescription)
         }
         engine.onResumed = { [weak self] in
             self?.engineResumed()
@@ -385,7 +386,7 @@ final class CallController {
 
     private func startEngine(_ token: Int) {
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let capture = CallCapture(startedAt: startedAt)
+        let capture = CallCapture(startedAt: startedAt, voice: CallVoiceModel.load())
         capture.setMuted(machine.session?.muted ?? false)
         self.capture = capture
         engine.setMuted(machine.session?.muted ?? false)
@@ -400,6 +401,7 @@ final class CallController {
         }
         let now = ProcessInfo.processInfo.systemUptime
         capture.captureStarted(inputRate: engine.inputRate, now: now)
+        capture.setRoute(AudioSession.routeDescription)
         speaker = engine.outputIsSpeaker
         apply(machine.diag("mic-open", "ms=\(capture.ms(now)) \(engine.summary)"))
         apply(machine.diag("capture", "processor=AVAudioEngine ms=\(capture.ms(now))"))

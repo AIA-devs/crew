@@ -91,6 +91,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build.log | grep -E "error:|warning:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
+          ls -l "$(find build/Build/Products -maxdepth 2 -name Crew.app | head -1)/SileroVAD.bin"
       - name: Build the Mac app without signing
         if: ${{ !cancelled() }}
         run: |
@@ -106,6 +107,7 @@ jobs:
           plutil -extract UIDeviceFamily json -o - "$app/Contents/Info.plist" || true
           plutil -extract UIApplicationSceneManifest json -o - "$app/Contents/Info.plist" || true
           ls "$app/Contents" "$app/Contents/PlugIns" 2>/dev/null || true
+          ls -l "$app/Contents/Resources/SileroVAD.bin"
 
   mac-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_snapshot }}

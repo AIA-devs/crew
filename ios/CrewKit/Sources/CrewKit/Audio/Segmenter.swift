@@ -37,18 +37,29 @@ public enum SegmentEvent: Hashable, Sendable {
     }
 }
 
+public enum VoiceSign: Hashable, Sendable {
+    case assumed
+    case heard
+    case fading
+    case absent
+}
+
 public struct HeldFrame: Hashable, Sendable {
     public var frame: [Float]
     public var probability: Double
 }
 
 public final class Segmenter {
+    static let unprovenFrames: Int = 12
     public private(set) var options: SegmenterOptions
     public private(set) var speaking: Bool = false
     private var buffer: [(frame: [Float], probability: Double, speech: Bool)] = []
     private var speechFrames: Int = 0
     private var redemption: Int = 0
     private var realStarted: Bool = false
+    private var announced: Bool = false
+    private var proven: Bool = false
+    private var spokenFrames: Int = 0
 
     public init(_ options: SegmenterOptions) {
         self.options = options
@@ -58,10 +69,10 @@ public final class Segmenter {
         self.options = options
     }
 
-    public func push(_ frame: [Float], probability: Double) -> [SegmentEvent] {
+    public func push(_ frame: [Float], probability: Double, sign: VoiceSign = .assumed) -> [SegmentEvent] {
         let options = self.options
         var events: [SegmentEvent] = []
-        let speech = probability >= options.positiveSpeechThreshold
+        let speech = probability >= options.positiveSpeechThreshold && (sign != .absent || !proven)
         buffer.append((frame, probability, speech))
         if speech {
             speechFrames += 1
@@ -69,20 +80,29 @@ public final class Segmenter {
         }
         if speech && !speaking {
             speaking = true
+            spokenFrames = 0
+        }
+        if speaking {
+            spokenFrames += 1
+            if sign == .assumed || sign == .heard { proven = true }
+        }
+        if speaking && proven && !announced {
+            announced = true
             events.append(.start)
         }
-        if speaking && !realStarted && speechFrames >= SpeechAudio.frames(ms: options.minSpeechMs) {
+        if speaking && proven && !realStarted && speechFrames >= SpeechAudio.frames(ms: options.minSpeechMs) {
             realStarted = true
             events.append(.realStart)
         }
-        if speaking && probability < options.negativeSpeechThreshold {
+        if speaking && !proven && spokenFrames > Segmenter.unprovenFrames { speaking = false }
+        if speaking && (probability < options.negativeSpeechThreshold || (proven && sign == .absent)) {
             redemption += 1
             if redemption >= SpeechAudio.frames(ms: options.redemptionMs) {
-                events.append(finish())
+                if let event = finish() { events.append(event) }
             }
         }
         if speaking && buffer.count >= SpeechAudio.frames(ms: options.maxSpeechMs) {
-            events.append(finish())
+            if let event = finish() { events.append(event) }
         }
         if !speaking {
             let pad = SpeechAudio.frames(ms: options.preSpeechPadMs)
@@ -90,6 +110,7 @@ public final class Segmenter {
                 buffer.removeFirst(buffer.count - pad)
             }
             speechFrames = 0
+            redemption = 0
         }
         return events
     }
@@ -111,17 +132,19 @@ public final class Segmenter {
         buffer = []
         speaking = false
         realStarted = false
+        announced = false
+        proven = false
         redemption = 0
         speechFrames = 0
+        spokenFrames = 0
     }
 
-    private func finish() -> SegmentEvent {
+    private func finish() -> SegmentEvent? {
         let held = buffer
-        let speech = held.reduce(0) { $0 + ($1.speech ? 1 : 0) }
+        let started = realStarted
+        let told = announced
         reset()
-        if speech < SpeechAudio.frames(ms: options.minSpeechMs) {
-            return .misfire
-        }
+        if !started { return told ? .misfire : nil }
         var audio: [Float] = []
         audio.reserveCapacity(held.count * SpeechAudio.frameSamples)
         for entry in held {
