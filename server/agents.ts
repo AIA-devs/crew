@@ -1069,8 +1069,12 @@ export class Agents {
     }
   }
 
+  steeredNow(runId: string): OutboxRow[] {
+    return this.steeredInto.get(runId) ?? [];
+  }
+
   takeSteered(runId: string): OutboxRow[] {
-    const items = this.steeredInto.get(runId) ?? [];
+    const items = this.steeredNow(runId);
     this.steeredInto.delete(runId);
     return items;
   }

@@ -374,6 +374,19 @@ describe("Subagents", () => {
     await assert.rejects(app.subs.background("alpha", "   "), /say what to do/);
   });
 
+  test("a background job whose turn holds two answers hands over both and is then done", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const started = await app.subs.background("alpha", "Посчитай строки в server/");
+    const real = (await started.started)!;
+    app.fake.answer(real, "1200 строк.");
+    app.fake.reply(real, "(silent)");
+    await app.supervisor.poll();
+    await app.agents.kick("alpha");
+    assert.equal(sentTo(app, alpha).at(-1), `[Sub-agent ${real} «${started.title}» · turn ended · completed]\n1200 строк.\n(Background job: Crew marked it done and archived its thread.)`);
+    assert.equal(app.store.sub(real)!.state, "done");
+  });
+
   test("a background job that was sent more work stays open until its latest turn ends", async () => {
     app = makeApp();
     await boot(app);

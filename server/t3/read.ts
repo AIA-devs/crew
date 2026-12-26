@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { LaunchedThread, ModelSelection, PromptType, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { groupSenders, helperOrder, IDLE_ITEMS, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -61,6 +61,9 @@ export const SENDER_SQL =
 
 export const SENT_TO_USER_SQL =
   "SELECT turn_item_id, json_extract(payload_json, '$.toolName') AS tool, json_extract(payload_json, '$.input.message') AS text, COALESCE(json_extract(payload_json, '$.completedAt'), updated_at) AS at FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'dynamic_tool' AND status = 'completed' ORDER BY ordinal";
+
+export const FINAL_ANSWERS_SQL =
+  "SELECT json_extract(payload_json, '$.messageId') AS message_id FROM orchestration_v2_projection_turn_items WHERE run_id = ? AND type = 'assistant_message' AND json_extract(payload_json, '$.phase') = 'final_answer'";
 
 export const COMPACTIONS_SQL =
   "SELECT turn_item_id, run_id, COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS at, json_extract(payload_json, '$.beforeTokenCount') AS before, json_extract(payload_json, '$.afterTokenCount') AS after FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'compaction' AND status = 'completed' ORDER BY +ordinal";
@@ -337,6 +340,16 @@ export class T3Reader {
       sql(`SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant' AND ${NOT_THINKING} ORDER BY created_at DESC, message_id DESC LIMIT 1`).get(runId),
     );
     return row ? String(row.text ?? "") : null;
+  }
+
+  finalAnswers(runId: string): T3Answer[] {
+    const marked = new Set(this.query((sql) => sql(FINAL_ANSWERS_SQL).all(runId)).map((row) => String(row.message_id)));
+    const rows = this.query((sql) =>
+      sql(`SELECT message_id, created_at, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE run_id = ? AND role = 'assistant' AND ${NOT_THINKING} ORDER BY created_at, message_id`).all(runId),
+    );
+    return rows
+      .filter((row, index) => index === rows.length - 1 || marked.has(String(row.message_id)))
+      .map((row) => ({ id: String(row.message_id), text: String(row.text ?? ""), at: String(row.created_at), marked: marked.has(String(row.message_id)) }));
   }
 
   contextTokens(threadId: string): T3ContextTokens | null {

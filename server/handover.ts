@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { limitHit } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_HEAD, loginLost } from "./logins.ts";
-import { aboveSilent, CREW_MESSAGES, TOOLS_HEAD } from "./protocol.ts";
+import { CREW_MESSAGES, TOOLS_HEAD, turnReport } from "./protocol.ts";
 import type { T3, T3Message, T3Run, T3Step } from "./t3/types.ts";
 import { COMPACT_TEXT, emptyRun, HARNESS_TAG, isTerminal } from "./t3/types.ts";
 
@@ -198,8 +198,8 @@ export function reports(t3: T3, threadId: string, after: number, stamp: (iso: st
   for (const run of t3.runs(threadId, after).reverse()) {
     if (out.length >= REPORTS) break;
     if (!isTerminal(run.status) || limitHit(t3, run) !== null || loginLost(t3, run)) continue;
-    const text = (t3.finalAssistantText(run.runId) ?? "").trim();
-    if (text && aboveSilent(text) === null) out.unshift(`[${stamp(run.completedAt ?? run.requestedAt)}]\n${clip(text, REPORT_CHARS)}`);
+    const { words, silent } = turnReport(t3.finalAnswers(run.runId), true);
+    if (words && !silent) out.unshift(`[${stamp(run.completedAt ?? run.requestedAt)}]\n${clip(words, REPORT_CHARS)}`);
   }
   return out;
 }

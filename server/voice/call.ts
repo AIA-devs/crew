@@ -461,7 +461,10 @@ export class CallManager {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
     const { said, hangup } = cleanReply(text);
-    if (isSilent(said)) return;
+    if (isSilent(said)) {
+      if (hangup && !said) this.hangUpAfterSpeech(live);
+      return;
+    }
     this.clearFiller(live);
     const turn = (runId ? live.pending.find((entry) => entry.runId === runId) : undefined) ?? live.pending[0];
     this.answer(live, { kind: "reply", text: said, language: live.language, fixed: false, turn, hangup, key, source: "early" });
@@ -471,7 +474,10 @@ export class CallManager {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return;
     const { said, hangup } = cleanReply(text);
-    if (isSilent(said)) return;
+    if (isSilent(said)) {
+      if (hangup && !said) this.hangUpAfterSpeech(live);
+      return;
+    }
     this.deliver(live, { kind: "reply", text: said, language: live.language, fixed: false, hangup, key, source: "event" });
   }
 
@@ -697,6 +703,7 @@ export class CallManager {
         this.clearFiller(live);
         if (live.phase === "thinking") this.setPhase(live, "listening");
       }
+      if (hangup && !said) this.hangUpAfterSpeech(live);
       return;
     }
     this.clearFiller(live);
@@ -1176,6 +1183,12 @@ export class CallManager {
         })),
       });
     } catch {}
+  }
+
+  private hangUpAfterSpeech(live: Live): void {
+    void live.speech.then(() => {
+      if (!live.hearing) this.scheduleHangup(live);
+    });
   }
 
   private scheduleHangup(live: Live): void {

@@ -481,6 +481,25 @@ describe("CallManager: Andrei calls", () => {
     assert.equal(h.manager.get(second.id)!.status, "active", "he said something new after the goodbye");
   });
 
+  test("a [[hangup]] that comes alone, after its goodbye was handed over, ends the call once that is played, unless he speaks", async () => {
+    const h = harness();
+    for (const [agent, end] of [["heartbit", "reply"], ["recapp", "says"], ["heartbit", "speaks"]] as const) {
+      const call = await h.begin(agent);
+      await h.manager.utterance(call.id, speech("Всё, пока."), "audio/wav");
+      h.manager.agentInterim(call.id, "Пока, до завтра!");
+      if (end === "says") h.manager.agentSays(call.id, "[[hangup]]");
+      else await h.manager.agentReply(call.id, "[[hangup]]");
+      await h.manager.settled(call.id);
+      assert.equal(h.manager.get(call.id)!.status, "active", "not before the goodbye has played");
+      if (end === "speaks") {
+        h.manager.hearing(call.id);
+        await pause(1500);
+        assert.equal(h.manager.get(call.id)!.status, "active");
+      } else await waitFor(() => h.manager.get(call.id)!.status === "ended", 4000);
+    }
+    assert.deepEqual(h.replies(), Array(3).fill("Пока, до завтра!"));
+  });
+
   test("an agent goodbye that ends with [[hangup]] ends the call after it was played, unless he speaks", async () => {
     const h = harness();
     const call = await h.begin();

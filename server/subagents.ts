@@ -8,7 +8,7 @@ import type { Chat } from "./chat.ts";
 import { instanceNames } from "./config.ts";
 import { errorText, UserError } from "./errors.ts";
 import type { QueueRow, Store, SubRow, SubState } from "./store.ts";
-import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, withFinal } from "./protocol.ts";
+import { clipLinked, CREW_MESSAGES, ownerName, quoteReserved, sentKey, sentParts, turnReport, withFinal } from "./protocol.ts";
 import { activityLine, type Park, readPark } from "./supervisor.ts";
 import { type LimitAccount, limitHit, type Limits } from "./limits.ts";
 import { loginLost, loginResumeText, type Logins, loginSwitchText } from "./logins.ts";
@@ -1277,7 +1277,7 @@ export class Subagents {
     const runs = this.deps.t3.runs(thread.threadId, 0);
     const latest = runs.at(-1) ?? null;
     const ended = latest !== null && isTerminal(latest.status);
-    const finalText = ended ? (this.deps.t3.finalAssistantText(latest.runId) ?? "").trim() : "";
+    const finalText = ended ? turnReport(this.deps.t3.finalAnswers(latest.runId), false).last : "";
     const title = opts.title?.trim() || thread.title.trim() || thread.threadId;
     const task = opts.task?.trim() || taskFromTitle(title);
     const fields: Partial<SubRow> = {
@@ -1306,7 +1306,7 @@ export class Subagents {
   private async announce(sub: SubRow): Promise<void> {
     const runId = sub.last_run_id;
     if (!runId || (sub.last_run_status !== "completed" && sub.last_run_status !== "failed")) return;
-    const text = (this.deps.t3.finalAssistantText(runId) ?? "").trim();
+    const { text } = turnReport(this.deps.t3.finalAnswers(runId), false);
     const sent = this.deps.t3.sentToUser?.(runId) ?? [];
     const body = withFinal(sentParts(sent, text, (date) => this.deps.agents.stamp(date)), clipLinked(quoteReserved(text) || "(no text)", sub.thread_id));
     const header = `[Linked thread ${sub.thread_id} «${sub.title}» · linked · last turn ended · ${sub.last_run_status}]`;

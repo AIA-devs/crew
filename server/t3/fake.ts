@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, T3, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
@@ -23,6 +23,7 @@ export class FakeT3 implements T3 {
   readonly threads = new Map<string, FakeThread>();
   readonly runList = new Map<string, FakeRun[]>();
   readonly messageList = new Map<string, T3Message[]>();
+  readonly finals = new Set<string>();
   readonly items: FakeItem[] = [];
   readonly requests: FakeRequest[] = [];
   readonly prompts: FakePrompt[] = [];
@@ -178,6 +179,12 @@ export class FakeT3 implements T3 {
       if (found.length > 0) return found[found.length - 1]!.text;
     }
     return null;
+  }
+
+  finalAnswers(runId: string): T3Answer[] {
+    this.readCheck();
+    const found = [...this.messageList.values()].flat().filter((m) => m.runId === runId && m.role === "assistant" && !isThinking(m));
+    return found.filter((m, index) => index === found.length - 1 || this.finals.has(m.id)).map((m) => ({ id: m.id, text: m.text, at: m.createdAt, marked: this.finals.has(m.id) }));
   }
 
   runUserMessage(runId: string): { text: string; createdBy: string | null } | null {
@@ -779,6 +786,12 @@ export class FakeT3 implements T3 {
     const id = opts.thinking ? `message:provider:claudeAgent:native-item:msg_${randomUUID()}%3Athinking%3A1` : randomUUID();
     this.messageList.get(threadId)!.push({ id, threadId, runId: run?.runId ?? null, role: "assistant", text, createdAt: this.iso(), streaming: opts.streaming === true });
     if (!opts.thinking) this.items.push({ threadId, runId: run?.runId ?? null, kind: "assistant", text, at: this.iso() });
+    return id;
+  }
+
+  answer(threadId: string, text: string): string {
+    const id = this.narrate(threadId, text);
+    this.finals.add(id);
     return id;
   }
 
