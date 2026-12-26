@@ -62,7 +62,7 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
 | `T3_HOME` | T3 Code's data folder. | `~/.t3` |
-| `T3_BIN` | The `t3` binary. | the newest `~/.t3/runtime/versions/*/t3`, else `t3` on `PATH` |
+| `T3_BIN` | The `t3` binary. | the one of the T3 version that runs, in `~/.t3/runtime/versions` |
 | `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
 | `CREW_PR_QUERY` | The GitHub search for the pull requests on the "Tasks" tab, run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
 | `CREW_USAGE` | The small usage indicators: how much of your Claude subscription limit and of your ElevenLabs credits is left, and the last 24 hours. Claude's comes from the Claude Code sign-in of the server's user (`~/.claude/.credentials.json`, or `CLAUDE_CONFIG_DIR`), ElevenLabs' from its key; `off` turns them off. | on |
@@ -110,7 +110,7 @@ The shared rules are `agents/SHARED.md` (super agents) and `agents/SUBAGENT.md` 
 ## 4. T3 Code
 
 - T3 runs as the same user, as its background service (`t3 up`, `t3 status`).
-- Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). After `t3 update`, restart Crew so it uses the new version.
+- Crew finds `t3` and T3's database itself (`T3_HOME`, `T3_BIN` above). It uses the `t3` of the version that runs, so `t3 update` needs no restart of Crew and a newer version T3 has only downloaded is left alone; while T3 is down it runs no `t3` command.
 - Optional, saves about 25 000 tokens per new agent context: a lighter Claude for super agents. In T3 Code's settings add a provider instance with the Claude driver, id `claudeCrew`, display name `Claude · Crew` and launch arguments `--settings <repo>/config/super-agent.settings.json`, then set `CREW_PROVIDER=claudeCrew`. The same settings turn off Claude Code's own auto memory for super agents: they keep their memory in Crew's folder only, and ask Crew before each tool call (a hook to `http://127.0.0.1:4830/hooks/pre-tool`) so that in a call the agent says a sentence before it runs anything; if your `CREW_PORT` is not 4830, change the port in that URL. Also give the instance «Auto-compact after» `570000` and set `CREW_HARD_CAP_TOKENS=330000`: Crew never changes an agent's context during a call, and with Claude Code's automatic window a long call can reach the point where Claude Code cuts the context down to a summary and the agent loses its rules (at about 367 000 tokens; with `570000` at about 537 000). In T3's `~/.t3/userdata/settings.json` it looks like this:
 
   ```json
