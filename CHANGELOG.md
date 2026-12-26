@@ -27,6 +27,7 @@ How to keep it:
 
 - Fixed: when a pause or the mute button cuts what you say in a call into several messages, you hear one answer to all of it, not one for each piece. Two separate questions are answered in one go.
 - Fixed: muting in the middle of a phrase in a call no longer loses what you had said, also with an app that does not send it itself: Crew ends the phrase about 2 seconds after the sound stops.
+- Fixed: an answer in a call that a noise cut off before you heard any of it is said after all.
 - Fixed: calling an agent that is in the middle of something is no longer met with silence. Your words reach it at once, its answers are spoken in the call, a second call right after the first starts clean, and the thinking sound goes on until you are answered. When the agent cannot answer soon, Crew says once that it is there.
 - Fixed: when T3 restarts while an agent works, the job is done once. Until now T3 went on with it and Crew sent your message again as well. Crew sends it again only when T3 does not go on.
 - Fixed: a message the agent had not read yet when T3 stopped is no longer lost or left waiting for good. It gets its answer after the restart; the same goes for messages T3 kept back after an error or a stop, as soon as a later turn has completed.

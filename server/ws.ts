@@ -129,7 +129,7 @@ export type CallActions = {
   hearing?(callId: string): void;
   muted?(callId: string): void;
   get(callId: string): { agentId: string } | null;
-  clientBound?(callId: string): void;
+  clientBound?(callId: string, moved?: boolean): void;
   clientGone?(callId: string): void;
 };
 
@@ -573,11 +573,8 @@ export class WsServer {
   private bind(callId: string, socket: WebSocket): void {
     if (!callId) return;
     const previous = this.deps.hub.bindCall(callId, socket);
-    if (previous) {
-      this.sendJson(previous, movedFrame(callId));
-      this.deps.calls().clientGone?.(callId);
-    }
-    this.deps.calls().clientBound?.(callId);
+    if (previous) this.sendJson(previous, movedFrame(callId));
+    this.deps.calls().clientBound?.(callId, previous !== null);
   }
 
   private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {

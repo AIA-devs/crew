@@ -289,7 +289,7 @@ public struct CallMachine: Sendable {
         run {
             guard let session = $0.session else { return }
             let muted = !session.muted
-            if muted, let callId = session.callId { $0.send(.callMuted(callId: callId)) }
+            if muted, let callId = session.callId, $0.answering != callId { $0.send(.callMuted(callId: callId)) }
             $0.effects.append(.setMuted(muted))
             if muted {
                 $0.effects.append(.duck(false))

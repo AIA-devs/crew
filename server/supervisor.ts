@@ -985,8 +985,8 @@ export class Supervisor {
     const messages = this.deps.t3.messages(threadId, { runId: run.runId });
     const parts = this.callParts(run, messages);
     const calls = this.callsIn(run.runId, messages);
-    const answerCalls = async (text: string, except: string | null = null) => {
-      for (const callId of calls) if (callId !== except) await this.reply(callId, text, run);
+    const answerCalls = async (text: string, except: string | null = null, key: string | null = null) => {
+      for (const callId of calls) if (callId !== except) await this.reply(callId, text, run, key);
     };
     const direct = this.direct.get(run.runId);
     this.direct.delete(run.runId);
@@ -1041,7 +1041,7 @@ export class Supervisor {
       const spoken = goodbye ? `${rest}\n[[hangup]]`.trim() : rest;
       if (part?.words) await this.reply(part.callId, spoken || SILENT, run, last!.id);
       else if (part && spoken) this.says(part.callId, spoken, last!.id, run.runId);
-      await answerCalls(SILENT, part?.words ? part.callId : null);
+      await answerCalls(SILENT, part?.words ? part.callId : null, last?.id);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent: silent && answered === null, topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;
     }
