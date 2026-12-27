@@ -51,6 +51,7 @@ public struct HeldFrame: Hashable, Sendable {
 
 public final class Segmenter {
     static let unprovenFrames: Int = 12
+    static let waitingFrames: Int = 40
     public private(set) var options: SegmenterOptions
     public private(set) var speaking: Bool = false
     private var buffer: [(frame: [Float], probability: Double, speech: Bool)] = []
@@ -69,7 +70,7 @@ public final class Segmenter {
         self.options = options
     }
 
-    public func push(_ frame: [Float], probability: Double, sign: VoiceSign = .assumed) -> [SegmentEvent] {
+    public func push(_ frame: [Float], probability: Double, sign: VoiceSign = .assumed, allowed: Bool = true) -> [SegmentEvent] {
         let options = self.options
         var events: [SegmentEvent] = []
         let speech = probability >= options.positiveSpeechThreshold && (sign != .absent || !proven)
@@ -86,15 +87,16 @@ public final class Segmenter {
             spokenFrames += 1
             if sign == .assumed || sign == .heard { proven = true }
         }
-        if speaking && proven && !announced {
+        if speaking && proven && !announced && allowed {
             announced = true
             events.append(.start)
         }
-        if speaking && proven && !realStarted && speechFrames >= SpeechAudio.frames(ms: options.minSpeechMs) {
+        if speaking && proven && !realStarted && allowed && speechFrames >= SpeechAudio.frames(ms: options.minSpeechMs) {
             realStarted = true
             events.append(.realStart)
         }
         if speaking && !proven && spokenFrames > Segmenter.unprovenFrames { speaking = false }
+        if speaking && !announced && !allowed && spokenFrames > Segmenter.waitingFrames { letGo() }
         if speaking && (probability < options.negativeSpeechThreshold || (proven && sign == .absent)) {
             redemption += 1
             if redemption >= SpeechAudio.frames(ms: options.redemptionMs) {
@@ -140,6 +142,13 @@ public final class Segmenter {
         proven = false
         redemption = 0
         speechFrames = 0
+        spokenFrames = 0
+    }
+
+    private func letGo() {
+        speaking = false
+        announced = false
+        proven = false
         spokenFrames = 0
     }
 

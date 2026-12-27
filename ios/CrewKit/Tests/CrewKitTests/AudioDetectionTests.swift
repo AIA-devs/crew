@@ -108,6 +108,19 @@ final class AudioSegmenterTests: XCTestCase {
         XCTAssertEqual(run(segmenter, repeated(0, 40)).events, [])
     }
 
+    func testASegmentThatMayNotInterruptIsNeitherAnnouncedNorStartedNorKeptForLong() {
+        let segmenter = Segmenter(options)
+        func push(_ count: Int, _ allowed: Bool) -> [String] {
+            (0..<count).flatMap { _ in segmenter.push([Float](repeating: 0, count: SpeechAudio.frameSamples), probability: 0.9, allowed: allowed).map(\.name) }
+        }
+        XCTAssertEqual(push(20, false), [])
+        XCTAssertEqual(push(1, true), ["start", "real-start"], "the speech so far counts as soon as it may")
+        segmenter.reset()
+        XCTAssertEqual(push(200, false), [])
+        XCTAssertLessThanOrEqual(segmenter.heldCount, 60, "what others said long before is not sent with his words")
+        XCTAssertEqual(push(1, true).first, "start")
+    }
+
     func testTheWebRulesInFrames() {
         XCTAssertEqual(SpeechAudio.frameMs, 32)
         XCTAssertEqual(SpeechAudio.frames(ms: SegmenterOptions.normal.minSpeechMs), 7)

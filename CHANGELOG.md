@@ -16,8 +16,8 @@ How to keep it:
 
 ### iPhone
 
-- Fixed: on the iPhone and the Mac, a call in a noisy place works. Clatter, street noise, music and people talking farther away no longer interrupt the agent, hold its answer back or keep your sentence open, and you can still interrupt it by speaking. In a quiet place a quiet voice and a short "yes" count as before. Somebody speaking nearly as loud as you is still taken for you.
 - Pressing mute in the middle of a phrase in a call sends what you had said at once, whichever way you mute: the button, the system's call screen or a headset. If you had said nothing, it only mutes. The Mac app does the same.
+- Fixed: on the iPhone and the Mac, a call in a noisy place works. Clatter, street noise, music and people talking farther away no longer interrupt the agent, hold its answer back or keep your sentence open, and you can still interrupt it by speaking. Where people talk around you, it no longer stops at every word of theirs; it waits for a voice about as loud as yours. In a quiet place a quiet voice and a short "yes" count as before. Somebody speaking nearly as loud as you is still taken for you.
 
 ### Mac
 

@@ -106,11 +106,11 @@ final class AudioHearingTests: XCTestCase {
         return { time in Signal.noise(time % 40 < 14 ? db : -58, state) }
     }
 
-    func voices(_ db: Double) -> (Int) -> [Float] {
+    func voices(_ db: Double, pause: Int = 0, noise: Double = -65) -> (Int) -> [Float] {
         let gain = Float(pow(10, db / 20))
         let state = NoiseState(3)
-        let spoken = Array(Speech.phrase[0..<78])
-        return { time in zip(spoken[time % spoken.count], Signal.noise(-65, state)).map { $0 * gain + $1 } }
+        let spoken = Array(Speech.phrase[0..<78]) + [[Float]](repeating: Signal.silence(), count: pause)
+        return { time in zip(spoken[time % spoken.count], Signal.noise(noise, state)).map { $0 * gain + $1 } }
     }
 
     func testClatterStartsNoSpeechAndHisPhraseIsStillHeardInIt() {
@@ -250,6 +250,26 @@ final class AudioHearingTests: XCTestCase {
         place.wait(200)
         XCTAssertEqual(place.starts.count, starts)
         XCTAssertTrue(place.pipeline.near.noisy)
+    }
+
+    func testOverTheAgentsVoiceOnlyAVoiceAsLoudAsHisInterruptsAtOnceWhereOthersTalk() {
+        let playing = EchoGuard(loud: true, any: true)
+        let place = Place(neural: true, sound: voices(-11.5, pause: 20, noise: -55))
+        place.wait(120)
+        for _ in 0..<2 {
+            place.hear(Speech.phrase)
+            place.wait(60)
+        }
+        place.wait(120, echo: playing)
+        let before = (starts: place.starts.count, maybes: place.maybes.count)
+        place.wait(480, echo: playing)
+        XCTAssertEqual(place.starts.count - before.starts, 0, "his neighbours do not stop the agent")
+        XCTAssertLessThanOrEqual(place.maybes.count - before.maybes, 1, "nor turn it down at every word")
+        let from = place.time
+        let starts = place.starts.count
+        place.hear(Speech.word, echo: playing)
+        XCTAssertEqual(place.starts.count, starts + 1, "his own short word does")
+        XCTAssertLessThan((place.starts.last ?? 999) - from, 16)
     }
 
     func testUntilHisVoiceIsKnownALoudPlaceDoesNotShutHimOut() {
