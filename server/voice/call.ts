@@ -8,6 +8,7 @@ import { MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider, waitPhr
 import { Prefetch, single } from "./stream.ts";
 import { WAV_MIME, wavMs } from "./wav.ts";
 import type { LiveTranscription } from "./live.ts";
+import { isNoise, type PhraseSound } from "./stray.ts";
 
 export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[]; notice?: boolean };
 
@@ -46,11 +47,12 @@ type Phase = "listening" | "thinking" | "speaking";
 type Kind = "greeting" | "reason" | "reply" | "filler" | "apology" | "notice";
 type Outcome = "done" | "cut" | "failed";
 type Part = { text: string; fixed: boolean };
-type Item = { id: number; kind: Kind; text: string; spoken: string[]; starts: number[]; line: number | null; cut: boolean; ends: number; key: string | null; request: Request };
+type Item = { id: number; kind: Kind; text: string; parts: Part[]; spoken: string[]; starts: number[]; line: number | null; cut: boolean; ends: number; key: string | null; request: Request };
 type Said = { line: number | null; language: string | null };
 type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean; runId: string | null; over: Turn | null; answered: "spoke" | "silent" | null; busy: boolean; queued: boolean; told: boolean };
 type Source = Kind | "early" | "event";
-type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; runId?: string | null; hangup?: boolean; key?: string | null; source?: Source; handedAt?: number; held?: boolean; returned?: boolean };
+type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; runId?: string | null; hangup?: boolean; key?: string | null; source?: Source; handedAt?: number; held?: boolean; returned?: boolean; rest?: Rest };
+type Rest = { of: Item; parts: Part[]; tries: number };
 type PartTimes = { chars: number; mime: string | null; requestedAt: number; firstAt: number | null; doneAt: number | null; audioMs: number; chunks: number };
 type Say = { started: number; firstSent: number | null; lastSent: number | null; audioMs: number; clientEnd: number | null; stalls: number; lateMs: number; buffered: number; rate: number; parts: PartTimes[] };
 type Heard = { heard: { text: string; language: string | null; turnProbability?: number } | null; error: Error | null; via?: "live" | "batch" };
@@ -133,6 +135,7 @@ const PENDING_RECHECK_MS = 5000;
 const CALL_OUTS = ["алло", "ало", "але", "алле", "ты тут", "ты здесь", "ты меня слышишь", "ты слышишь меня", "ты слышишь", "меня слышишь", "слышишь меня", "hello", "hallo", "allo", "alo", "are you there", "you there", "can you hear me", "do you hear me"];
 const CALLS_OUT = new RegExp(`^(?:${CALL_OUTS.join("|")})(?: (?:${CALL_OUTS.join("|")}))*$`, "u");
 const HANGUP_SLACK_MS = 600;
+const REST_TRIES = 3;
 export const NOTICE_PLAYS = 3;
 const NOTICE_RETRY_MS = 2000;
 const STALL_MS = 30;
@@ -244,6 +247,10 @@ const NOTHING_MORE: Heard = { heard: { text: "", language: null }, error: null, 
 
 function isAnswer(said: { kind: Kind }): boolean {
   return said.kind === "reply" || said.kind === "reason";
+}
+
+function withoutMark(text: string): string {
+  return text.endsWith(CUT_MARK) ? text.slice(0, -CUT_MARK.length) : text;
 }
 
 function lastWords(text: string): string {
@@ -471,7 +478,7 @@ export class CallManager {
     if (live.view.status !== "active") return;
     const draft = this.takeDraft(live)?.text ?? null;
     if (draft) live.view.transcript.push({ who: "andrei", text: draft, at: this.stamp() });
-    const unheard = !byAgent && (live.wait !== null || live.held.some((request) => request.kind === "reply" && request.turn));
+    const unheard = !byAgent && (live.wait !== null || live.held.some((request) => request.kind === "reply" && request.turn && !request.rest));
     this.finish(live, "ended");
     this.deps.broadcast({ t: "call.stopAudio", callId });
     this.save(live);
@@ -791,7 +798,7 @@ export class CallManager {
     return batch();
   }
 
-  utterance(callId: string, audio: Buffer, mime: string, streamId: string | null = null): Promise<void> {
+  utterance(callId: string, audio: Buffer, mime: string, streamId: string | null = null, sound: PhraseSound | null = null): Promise<void> {
     const live = this.calls.get(callId);
     if (!live || live.view.status !== "active") return Promise.resolve();
     this.touch(live);
@@ -802,7 +809,7 @@ export class CallManager {
     const transcribed = this.hear(live, audio, mime, streamId);
     const heardAt = Date.now();
     const epoch = live.speechEpoch;
-    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch));
+    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch, false, sound));
     live.inbound = step.catch((error: Error) => this.fail(live, "handle an utterance", error));
     return step;
   }
@@ -844,11 +851,13 @@ export class CallManager {
     this.setTimer(live, "hearing", HEARING_MAX_MS, () => this.release(live));
     const now = Date.now();
     const unheard = this.unheardItems(live, now);
+    const heardOut = via === "hearing" ? unheard.filter((item) => item.ends <= now) : [];
     live.generation += 1;
     live.abort?.abort();
     live.playbackEnd = now;
     for (const item of live.items) item.ends = Math.min(item.ends, now);
     let changed = false;
+    const rests: Request[] = [];
     const back = live.saying.filter((request) => isAnswer(request) && !request.returned && !live.items.some((item) => item.request === request && item.spoken.length > 0));
     for (const item of unheard) {
       if (!isAnswer(item) || item.cut) continue;
@@ -859,27 +868,55 @@ export class CallManager {
         back.push(item.request);
         const turn = item.request.turn;
         if (turn) turn.spoke = live.items.some((other) => other.request.turn === turn && other.spoken.length > 0);
-        if (item.line !== null && item.line === live.view.transcript.length - 1) {
-          live.view.transcript.pop();
-          if (item.key !== null) live.said.delete(item.key);
-          changed = true;
-        }
+        if (this.unsay(live, item)) changed = true;
         continue;
       }
       item.cut = true;
       live.cutItem = item;
       live.interrupted = true;
-      const line = item.line === null ? undefined : live.view.transcript[item.line];
-      if (line && !line.text.endsWith(CUT_MARK)) {
-        line.text = `${line.text}${CUT_MARK}`;
-        changed = true;
-      }
+      const rest = heardOut.includes(item) ? null : this.restFrom(item, played - 1);
+      if (rest) rests.push(rest);
+      if (this.markCut(live, item)) changed = true;
     }
-    for (const request of back) request.returned = true;
-    live.held.unshift(...back.map((request) => ({ ...request, returned: false, held: true })).sort((a, b) => a.handedAt! - b.handedAt!));
+    for (const request of back) {
+      request.returned = true;
+      if (!request.rest) continue;
+      live.cutItem = request.rest.of;
+      live.interrupted = true;
+    }
+    live.held.unshift(...[...rests, ...back].map((request) => ({ ...request, returned: false, held: true })).sort((a, b) => a.handedAt! - b.handedAt!));
     if (changed) this.save(live);
     this.deps.broadcast({ t: "call.stopAudio", callId });
     this.setPhase(live, "listening");
+  }
+
+  private restFrom(item: Item, index: number): Request | null {
+    const before = item.request.rest;
+    const tries = before && index === 0 ? before.tries + 1 : 1;
+    if (tries > REST_TRIES) return null;
+    const parts = item.parts.slice(index);
+    return { ...item.request, text: parts.map((part) => part.text).join(" "), rest: { of: item, parts, tries } };
+  }
+
+  private markCut(live: Live, item: Item): boolean {
+    const line = item.line === null ? undefined : live.view.transcript[item.line];
+    if (!line || line.text.endsWith(CUT_MARK)) return false;
+    line.text = `${line.text}${CUT_MARK}`;
+    return true;
+  }
+
+  private unsay(live: Live, item: Item): boolean {
+    if (item.request.rest) return this.markCut(live, item);
+    if (item.line === null || item.line !== live.view.transcript.length - 1) return false;
+    const line = live.view.transcript[item.line]!;
+    const whole = withoutMark(line.text);
+    if (whole !== item.text && whole.endsWith(` ${item.text}`)) {
+      line.text = `${whole.slice(0, -item.text.length - 1)}${line.text.slice(whole.length)}`;
+      return true;
+    }
+    live.view.transcript.pop();
+    if (item.key !== null) live.said.delete(item.key);
+    return true;
   }
 
   async agentReply(callId: string, text: string, run: RunTimes | null = null, key: string | null = null): Promise<void> {
@@ -990,12 +1027,13 @@ export class CallManager {
     }
   }
 
-  private async receive(live: Live, transcribed: Promise<Heard>, heardAt: number, epoch: number, whole = false): Promise<void> {
+  private async receive(live: Live, transcribed: Promise<Heard>, heardAt: number, epoch: number, whole = false, sound: PhraseSound | null = null): Promise<void> {
     const outcome = await transcribed;
     const heardTextAt = Date.now();
     if (live.view.status !== "active") return;
     const again = live.hearing && live.speechEpoch !== epoch;
     if (!outcome.heard) {
+      live.held = live.held.filter((request) => !request.rest);
       if (live.hearing && !again) this.release(live);
       const message = outcome.error?.message ?? "unknown error";
       console.error(`call ${live.view.id}: transcription failed: ${message}`);
@@ -1010,7 +1048,10 @@ export class CallManager {
     }
     this.setBanner("voice-stt", null);
     const text = outcome.heard.text.trim();
-    if (!meaningful(text) || this.isEcho(live, text)) {
+    const nothing = !meaningful(text) || this.isEcho(live, text);
+    const noise = !nothing && isNoise(text, sound, this.spokenInCall(live));
+    if (sound && !nothing) this.noteSpeech(live, noise ? "dropped" : "phrase", { ...(noise ? { reason: "noise", text: text.slice(0, 200) } : { chars: text.length }), ...sound });
+    if (nothing || noise) {
       if (live.hearing && !again) this.release(live);
       return;
     }
@@ -1072,7 +1113,7 @@ export class CallManager {
   }
 
   private dropHeld(live: Live): Request[] {
-    const dropped = live.held.splice(0).filter(isAnswer);
+    const dropped = live.held.splice(0).filter((request) => isAnswer(request) && !request.rest);
     for (const request of dropped) if (request.turn) this.logTurn(live, request.turn, null, "dropped");
     return dropped;
   }
@@ -1149,6 +1190,11 @@ export class CallManager {
         if (live.phase === "thinking") this.setPhase(live, "listening");
       }
     }
+  }
+
+  private spokenInCall(live: Live): string[] {
+    const lines = live.view.transcript;
+    return lines.some((line) => line.who === "andrei") ? [...lines.map((line) => line.text), this.lastAgentText(live.view.agentId) ?? ""] : [];
   }
 
   private isEcho(live: Live, text: string): boolean {
@@ -1287,8 +1333,9 @@ export class CallManager {
 
   private async speakNow(live: Live, request: Request, generation: number): Promise<void> {
     if (live.view.status !== "active") return;
-    const parts = request.fixed ? [{ text: request.text, fixed: true }] : plan(request.text);
-    const item: Item = { id: (live.itemSeq += 1), kind: request.kind, text: parts.map((part) => part.text).join(" "), spoken: [], starts: [], line: null, cut: false, ends: Date.now(), key: request.key ?? null, request };
+    const { rest } = request;
+    const parts = rest?.parts ?? (request.fixed ? [{ text: request.text, fixed: true }] : plan(request.text));
+    const item: Item = { id: (live.itemSeq += 1), kind: request.kind, text: parts.map((part) => part.text).join(" "), parts, spoken: [], starts: [], line: null, cut: false, ends: Date.now(), key: request.key ?? null, request };
     const say: Say = { started: Date.now(), firstSent: null, lastSent: null, audioMs: 0, clientEnd: null, stalls: 0, lateMs: 0, buffered: 0, rate: this.rate(), parts: [] };
     let outcome: Outcome = "done";
     try {
@@ -1301,6 +1348,11 @@ export class CallManager {
       const language = said?.language && !/\p{Script=Cyrillic}/u.test(request.text) ? said.language : own;
       if (said) said.language = language;
       if (parts.length === 0) return;
+      if (rest) {
+        live.interrupted = false;
+        live.cutItem = null;
+        this.noteSpeech(live, "goes-on", { chars: item.text.length, tries: rest.tries });
+      }
       this.track(live, item);
       this.setPhase(live, "speaking");
       outcome = await this.speakParts(live, item, parts, language, generation, request.kind === "notice" ? null : this.voiceFor(live.view.agentId), say, request.turn);
@@ -1390,8 +1442,13 @@ export class CallManager {
       const said = item.key === null ? undefined : live.said.get(item.key);
       const last = live.view.transcript.length - 1;
       const line = said && said.line === last ? live.view.transcript[last] : undefined;
-      if (line) {
-        const before = line.text.endsWith(CUT_MARK) ? line.text.slice(0, -CUT_MARK.length) : line.text;
+      const rest = item.request.rest;
+      const goesOn = rest && rest.of.line !== null ? live.view.transcript[rest.of.line] : undefined;
+      if (rest && goesOn) {
+        item.line = rest.of.line;
+        if (outcome === "done" && !cut) goesOn.text = withoutMark(goesOn.text);
+      } else if (line) {
+        const before = withoutMark(line.text);
         line.text = `${before} ${item.text}${cut || before !== line.text ? CUT_MARK : ""}`;
         item.line = last;
       } else {
@@ -1453,6 +1510,7 @@ export class CallManager {
         textMs: rounded(handedAt - sentAt),
         waitMs: rounded(say.started - handedAt),
         held: request.held === true,
+        rest: request.rest !== undefined,
         firstMs: since(say.firstSent, say.started),
         sendMs: since(say.lastSent, say.started),
         audioMs: rounded(say.audioMs),

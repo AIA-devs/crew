@@ -1,5 +1,21 @@
 import Foundation
 
+public struct PhraseSound: Hashable, Sendable {
+    public var level: Double?
+    public var usual: Double?
+    public var background: Double
+    public var voices: Double
+    public var voiced: Bool
+
+    public init(level: Double?, usual: Double?, background: Double, voices: Double, voiced: Bool) {
+        self.level = level
+        self.usual = usual
+        self.background = background
+        self.voices = voices
+        self.voiced = voiced
+    }
+}
+
 public final class NearVoice {
     static let noisyDb: Double = -48
     static let marginDb: Double = 3
@@ -24,7 +40,7 @@ public final class NearVoice {
     static let voiceFadeDb: Double = 0.0032
     static let chatterRate: Double = 0.005
     static let chatterShare: Double = 0.25
-    static let usualDb: Double = -24
+    static let unknownUsualDb: Double = -24
     static let usualPhrases: Int = 4
     static let knownPhrases: Int = 2
     static let usualBelowDb: Double = 5
@@ -78,6 +94,14 @@ public final class NearVoice {
         return min(backgroundDb + NearVoice.marginDb, voiceDb - NearVoice.ownBelowDb)
     }
 
+    public var phraseSound: PhraseSound {
+        PhraseSound(level: phraseTop, usual: usualDb, background: backgroundDb, voices: chatter, voiced: phraseVoiced)
+    }
+
+    private var usualDb: Double? {
+        phraseLevels.count >= NearVoice.knownPhrases ? phraseLevels.max() : nil
+    }
+
     public func continues(db: Double, probability: Double) -> Bool {
         noisy && probability >= NearVoice.speechProbability && db >= barDb - NearVoice.tailDb
     }
@@ -89,7 +113,7 @@ public final class NearVoice {
             return true
         }
         let voiced = probability >= NearVoice.heardProbability
-        let usual = phraseLevels.count >= NearVoice.knownPhrases ? phraseLevels.max() ?? NearVoice.usualDb : NearVoice.usualDb
+        let usual = usualDb ?? NearVoice.unknownUsualDb
         near.append(voiced && db >= min(usual - NearVoice.usualBelowDb, backgroundDb + NearVoice.aboveChatterDb))
         if near.count > NearVoice.nearWindow { near.removeFirst() }
         let louder = voiced && db >= backgroundDb + NearVoice.marginDb

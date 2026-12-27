@@ -59,6 +59,7 @@ final class AudioHearingTests: XCTestCase {
         private(set) var starts: [Int] = []
         private(set) var maybes: [Int] = []
         private(set) var ends: [Int] = []
+        private(set) var sounds: [PhraseSound] = []
         private(set) var busy: Int = 0
         private(set) var reports: [String] = []
         private var sound: (Int) -> [Float]
@@ -86,7 +87,9 @@ final class AudioHearingTests: XCTestCase {
                 switch event {
                 case .speechMaybe: maybes.append(time)
                 case .speechStart: starts.append(time)
-                case .utterance: ends.append(time)
+                case .utterance:
+                    ends.append(time)
+                    if let sound = pipeline.phraseSound { sounds.append(sound) }
                 case .diag("hearing", let detail): reports.append(detail)
                 default: break
                 }
@@ -168,6 +171,12 @@ final class AudioHearingTests: XCTestCase {
         place.wait(100)
         XCTAssertEqual(place.starts.count, 4, "a short quiet word")
         XCTAssertEqual(place.ends.count, 4)
+        guard place.sounds.count == 4, let level = place.sounds[0].level, let quiet = place.sounds[1].level else { return XCTFail("every phrase comes with its figures") }
+        XCTAssertEqual(quiet, level - 20, accuracy: 2)
+        XCTAssertNil(place.sounds[1].usual, "one phrase is not enough to know him by")
+        XCTAssertEqual(place.sounds[2].usual ?? 0, level, accuracy: 0.01)
+        XCTAssertTrue(place.sounds.allSatisfy(\.voiced))
+        XCTAssertLessThan(place.sounds[3].background, -48)
     }
 
     func testAShortWordIsHeardInClatter() {
