@@ -47,6 +47,9 @@ public final class NearVoice {
     static let aboveChatterDb: Double = 11
     static let nearWindow: Int = 16
     static let nearFrames: Int = 3
+    static let clearBelowDb: Double = 4
+    static let clearFrames: Int = 7
+    static let talkFrames: Int = 200
     static let lastingFrames: Double = 30
     static let quietDb: Double = -60
     static let lowestVoiceDb: Double = -45
@@ -79,7 +82,8 @@ public final class NearVoice {
     private var voiceless: Int = 0
     private var fading: Int = 0
     private var ownLeft: Int = 0
-    private var near: [Bool] = []
+    private var near: [Double] = []
+    private var talk: Int = 0
     private var lasting: Double = 0
     public private(set) var chatter: Double = 0
     private var phraseLevels: [Double] = []
@@ -88,6 +92,8 @@ public final class NearVoice {
     public init() {}
 
     public var noisy: Bool { backgroundDb > NearVoice.noisyDb }
+
+    private var othersTalk: Bool { noisy && talk >= NearVoice.talkFrames }
 
     public var barDb: Double {
         guard let voiceDb else { return min(backgroundDb + NearVoice.marginDb, NearVoice.unknownVoiceDb) }
@@ -107,24 +113,22 @@ public final class NearVoice {
     }
 
     public func interrupts(db: Double, probability: Double) -> Bool {
-        guard noisy, chatter >= NearVoice.chatterShare else {
-            near = []
-            lasting = 0
-            return true
-        }
         let voiced = probability >= NearVoice.heardProbability
         let usual = usualDb ?? NearVoice.unknownUsualDb
-        near.append(voiced && db >= min(usual - NearVoice.usualBelowDb, backgroundDb + NearVoice.aboveChatterDb))
+        let bar = min(usual - NearVoice.usualBelowDb, backgroundDb + NearVoice.aboveChatterDb)
+        near.append(voiced ? db : -.infinity)
         if near.count > NearVoice.nearWindow { near.removeFirst() }
         let louder = voiced && db >= backgroundDb + NearVoice.marginDb
         lasting = louder ? min(NearVoice.lastingFrames, lasting + 1) : max(0, lasting - 0.5)
-        return near.filter { $0 }.count >= NearVoice.nearFrames || lasting >= NearVoice.lastingFrames
+        let close = near.filter { $0 >= bar }.count >= NearVoice.nearFrames || near.filter { $0 >= bar - NearVoice.clearBelowDb }.count >= NearVoice.clearFrames
+        return !othersTalk || close || lasting >= NearVoice.lastingFrames
     }
 
     public func reset() {
         near = []
         lasting = 0
         chatter = 0
+        talk = 0
         phraseLevels = []
         backgroundDb = NearVoice.quietDb
         voiceDb = nil
@@ -165,6 +169,7 @@ public final class NearVoice {
             let heard: Double = probability >= NearVoice.speechProbability && db > NearVoice.noisyDb ? 1 : 0
             chatter += NearVoice.chatterRate * (heard - chatter)
         }
+        talk = chatter >= NearVoice.chatterShare ? talk + 1 : 0
         follow(level, speech: speech, source, inPhrase: inPhrase, playing: playing)
     }
 
@@ -246,7 +251,7 @@ public final class NearVoice {
             voiceDb = max(NearVoice.lowestVoiceDb, known + step * (usual - known))
         } else if speech, source == .background {
             voiceDb = max(NearVoice.lowestVoiceDb, known + NearVoice.distantFall * (level - known))
-        } else if phraseFrames == 0 && !playing {
+        } else if phraseFrames == 0 && !(playing && othersTalk) {
             voiceDb = max(NearVoice.lowestVoiceDb, known - NearVoice.voiceFadeDb)
         }
     }

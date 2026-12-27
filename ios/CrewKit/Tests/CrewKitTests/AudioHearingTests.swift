@@ -281,6 +281,28 @@ final class AudioHearingTests: XCTestCase {
         XCTAssertLessThan((place.starts.last ?? 999) - from, 16)
     }
 
+    func testHisClearWordInterruptsAlsoWithFewPeaksAndWhenOthersAreNoticedInTheMiddleOfIt() throws {
+        func others(_ frames: Int) -> NearVoice {
+            let near = NearVoice()
+            for _ in 0..<frames { near.learn(db: -40, probability: 0.9, loud: false, speaking: false, inPhrase: false) }
+            return near
+        }
+        func says(_ levels: [Double], _ near: NearVoice) -> Bool {
+            var allowed = false
+            for db in levels {
+                allowed = near.interrupts(db: db, probability: 0.9)
+                near.learn(db: db, probability: 0.9, loud: true, speaking: true, inPhrase: true, playing: true)
+            }
+            return allowed
+        }
+        XCTAssertTrue(others(100).interrupts(db: -40, probability: 0.9), "a few seconds of quiet speech are not yet others talking")
+        let first = try XCTUnwrap((1...600).first { !others($0).interrupts(db: -40, probability: 0.9) })
+        XCTAssertTrue(says([-20, -20, -20, -20, -34, -34], others(first - 3)), "what he said before that counts")
+        XCTAssertFalse(says([-34, -34, -34, -34, -34, -34], others(first - 3)))
+        XCTAssertTrue(says([-28, -31, -32, -31, -28, -32, -31], others(first)), "two peaks and a clear voice around them")
+        XCTAssertFalse(says([-35, -35, -35, -35, -35, -35, -35], others(first)))
+    }
+
     func testUntilHisVoiceIsKnownALoudPlaceDoesNotShutHimOut() {
         let near = NearVoice()
         for _ in 0..<400 { near.learn(db: -25, probability: 0.02, loud: false, speaking: false, inPhrase: false) }
