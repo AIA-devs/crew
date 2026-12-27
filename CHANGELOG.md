@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### iPhone
+
+- Fixed: on the iPhone and the Mac, a call in a noisy place works. Clatter, street noise, music and people talking farther away no longer interrupt the agent, hold its answer back or keep your sentence open, and you can still interrupt it by speaking. In a quiet place a quiet voice and a short "yes" count as before. Somebody speaking nearly as loud as you is still taken for you.
+
 ### Mac
 
 - ⌘F searches the open chat's whole history, also messages from weeks ago, voice messages and calls: Return goes to the older match, ⇧Return to the newer one, Esc closes. ⇧⌘F searches the chat list.

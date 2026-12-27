@@ -38,6 +38,8 @@ public final class EnergyDetector {
     static let spanDb: Double = 20
     static let smoothFrames: Int = 5
     static let digitalSilenceDb: Double = -90
+    static let startDb: Double = 12
+    static let startWhilePlayingDb: Double = 18
 
     private var history: [Double] = [Double](repeating: 0, count: EnergyDetector.windowFrames)
     private var filled: Int = 0
@@ -68,10 +70,21 @@ public final class EnergyDetector {
         floor = max(floor ?? lowest, EnergyDetector.quietFloorDb)
     }
 
+    static func aboveFloorDb(playing: Bool) -> Double {
+        playing ? startWhilePlayingDb : startDb
+    }
+
+    public func speechDb(playing: Bool) -> Double {
+        (playing ? max(floorDb, EnergyDetector.playingFloorDb) : floorDb) + EnergyDetector.aboveFloorDb(playing: playing)
+    }
+
     public func process(_ frame: [Float], playing: Bool) -> Double {
-        let db = AudioLevel.frameDb(frame)
+        process(db: AudioLevel.frameDb(frame), playing: playing)
+    }
+
+    public func process(db: Double, playing: Bool, barDb: Double = -.infinity) -> Double {
         if db > EnergyDetector.digitalSilenceDb { track(db) }
-        let floor = playing ? max(floorDb, EnergyDetector.playingFloorDb) : floorDb
+        let floor = max(speechDb(playing: playing), barDb) - EnergyDetector.aboveFloorDb(playing: playing)
         scores[scored % EnergyDetector.smoothFrames] = min(1, max(0, (db - floor - EnergyDetector.offsetDb) / EnergyDetector.spanDb))
         scored += 1
         return scores.reduce(0, +) / Double(EnergyDetector.smoothFrames)

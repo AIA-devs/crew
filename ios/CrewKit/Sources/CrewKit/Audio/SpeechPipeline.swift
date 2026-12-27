@@ -48,8 +48,9 @@ public enum PipelineEvent: Hashable, Sendable {
 }
 
 public final class SpeechPipeline {
-    public let detector: String = "energy"
     public let energy = EnergyDetector()
+    public let near = NearVoice()
+    private let voice: (([Float]) -> Double)?
     public private(set) var speechStarts: Int = 0
     public private(set) var utterances: Int = 0
     public private(set) var misfires: Int = 0
@@ -58,8 +59,13 @@ public final class SpeechPipeline {
     public private(set) var inSpeech: Bool = false
     private let segmenter = Segmenter(.normal)
     private var streamed: Int = 0
+    private var report = HearingReport()
 
-    public init() {}
+    public init(voice: (([Float]) -> Double)? = nil) {
+        self.voice = voice
+    }
+
+    public var detector: String { voice == nil ? "energy" : "silero" }
 
     public var speaking: Bool { segmenter.speaking }
 
@@ -70,13 +76,20 @@ public final class SpeechPipeline {
     }
 
     public func feed(_ frame: [Float], guard echo: EchoGuard) -> [PipelineEvent] {
-        let probability = energy.process(frame, playing: echo.any)
+        let db = AudioLevel.frameDb(frame)
+        let voiced = voice?(frame)
+        var probability = energy.process(db: db, playing: echo.any, barDb: voiced == nil ? -.infinity : near.barDb)
+        if let voiced, segmenter.speaking, !inSpeech, near.continues(db: db, probability: voiced) { probability = 1 }
         if echo.any != guarded {
             guarded = echo.any
             segmenter.setOptions(guarded ? .whilePlaying : .normal)
         }
         if probability > maxSpeech { maxSpeech = probability }
-        var out = handle(segmenter.push(frame, probability: probability))
+        var out = handle(segmenter.push(frame, probability: probability, sign: voiced.map { near.sign($0) } ?? .assumed))
+        if let voiced { learn(db: db, probability: voiced, loud: probability >= SegmenterOptions.normal.positiveSpeechThreshold) }
+        if let detail = report.take(starts: speechStarts, utterances: utterances, misfires: misfires) {
+            out.append(.diag(event: "hearing", detail: "\(detail) \(levels)"))
+        }
         if inSpeech {
             let held = segmenter.heldCount
             if held > streamed {
@@ -85,6 +98,20 @@ public final class SpeechPipeline {
             }
         }
         return out
+    }
+
+    public var levels: String {
+        let floor = String(format: "%.1f", energy.floorDb)
+        if voice == nil { return "floor=\(floor)dB detector=\(detector)" }
+        let known = near.voiceDb.map { String(format: "%.0fdB", $0) } ?? "unknown"
+        let background = String(format: "%.0f", near.backgroundDb)
+        let bar = String(format: "%.0f", max(near.barDb, energy.speechDb(playing: guarded)))
+        return "floor=\(floor)dB background=\(background)dB voice=\(known) bar=\(bar)dB detector=\(detector)"
+    }
+
+    private func learn(db: Double, probability: Double, loud: Bool) {
+        near.learn(db: db, probability: probability, loud: loud, speaking: segmenter.speaking, inPhrase: inSpeech)
+        report.note(db: db, probability: probability, heldBack: !segmenter.speaking && db >= energy.speechDb(playing: guarded), noisy: near.noisy)
     }
 
     private func handle(_ events: [SegmentEvent]) -> [PipelineEvent] {

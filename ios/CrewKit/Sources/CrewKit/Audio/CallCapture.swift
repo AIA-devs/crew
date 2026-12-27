@@ -18,7 +18,7 @@ public final class CallCapture {
     public static let noAudioSeconds: TimeInterval = 8
     public static let levelReportSeconds: TimeInterval = 8
 
-    public let pipeline = SpeechPipeline()
+    public let pipeline: SpeechPipeline
     public private(set) var frames: Int = 0
     public private(set) var maxLevel: Double = 0
     public private(set) var inputRate: Double = 0
@@ -30,9 +30,11 @@ public final class CallCapture {
     private var stalled: Bool = false
     private var failed: Bool = false
     private var downsampler: Downsampler?
+    private var route: String?
 
-    public init(startedAt: TimeInterval) {
+    public init(startedAt: TimeInterval, voice: (([Float]) -> Double)? = nil) {
         self.startedAt = startedAt
+        pipeline = SpeechPipeline(voice: voice)
     }
 
     public func ms(_ now: TimeInterval) -> Int {
@@ -54,6 +56,11 @@ public final class CallCapture {
         guard rate > 0, rate != inputRate else { return }
         inputRate = rate
         downsampler = Downsampler(inputRate: rate)
+    }
+
+    public func setRoute(_ route: String) {
+        if let known = self.route, known != route { pipeline.near.reset() }
+        self.route = route
     }
 
     public func setMuted(_ muted: Bool) {
@@ -94,8 +101,7 @@ public final class CallCapture {
     }
 
     public func levels(_ now: TimeInterval) -> String {
-        let floor = String(format: "%.1f", pipeline.energy.floorDb)
-        return "frames=\(frames) maxLevel=\(String(format: "%.3f", maxLevel)) maxSpeech=\(String(format: "%.2f", pipeline.maxSpeech)) floor=\(floor)dB detector=\(pipeline.detector) starts=\(pipeline.speechStarts) utterances=\(pipeline.utterances) misfires=\(pipeline.misfires) rate=\(Int(inputRate)) muted=\(muted) ms=\(ms(now))"
+        return "frames=\(frames) maxLevel=\(String(format: "%.3f", maxLevel)) maxSpeech=\(String(format: "%.2f", pipeline.maxSpeech)) \(pipeline.levels) starts=\(pipeline.speechStarts) utterances=\(pipeline.utterances) misfires=\(pipeline.misfires) rate=\(Int(inputRate)) muted=\(muted) ms=\(ms(now))"
     }
 
     private func onFrame(_ frame: [Float], guard echo: EchoGuard, now: TimeInterval) -> [Event] {
@@ -104,7 +110,7 @@ public final class CallCapture {
         if frames == 1 {
             firstFrameAt = now
             events.append(.diag(event: "first-frame", detail: "ms=\(ms(now)) rate=\(Int(inputRate)) detector=\(pipeline.detector)"))
-            events.append(.diag(event: "detector", detail: "\(pipeline.detector) reason=ios ms=\(ms(now))"))
+            events.append(.diag(event: "detector", detail: "\(pipeline.detector) reason=\(pipeline.detector == "energy" ? "no-model" : "ios") ms=\(ms(now))"))
             events.append(.firstFrame)
         }
         let current = muted ? 0 : AudioLevel.micLevel(frame)
