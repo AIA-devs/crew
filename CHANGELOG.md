@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (69) - 2026-12-27
+
 ### Web and iPhone
 
 - Any file you attach can be up to 500 MB, instead of 25 MB.
