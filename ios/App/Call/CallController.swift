@@ -438,7 +438,7 @@ final class CallController {
             case .speechFrames(let samples, let first):
                 apply(machine.speechFrames(samples, first: first))
             case .utterance(let wav):
-                apply(machine.utterance(wav))
+                apply(machine.utterance(wav, sound: capture.pipeline.phraseSound))
             case .diag(let name, let detail):
                 apply(machine.diag(name, detail))
             case .stall(let note):

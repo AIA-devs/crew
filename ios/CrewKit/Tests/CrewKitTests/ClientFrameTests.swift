@@ -37,6 +37,8 @@ final class ClientFrameTests: XCTestCase {
         XCTAssertEqual(object(.callUtterance(callId: "c1", mime: "audio/wav"))["mime"] as? String, "audio/wav")
         XCTAssertEqual(ClientFrame.callUtterance(callId: "c1", mime: "audio/wav").encoded(), #"{"callId":"c1","mime":"audio/wav","t":"call.utterance"}"#)
         XCTAssertEqual(ClientFrame.callUtterance(callId: "c1", mime: "audio/wav", stream: "s9").encoded(), #"{"callId":"c1","mime":"audio/wav","stream":"s9","t":"call.utterance"}"#)
+        XCTAssertEqual(ClientFrame.callUtterance(callId: "c1", mime: "audio/wav", sound: PhraseSound(level: -31.234, usual: -20, background: -44.5, voices: 0.256, voiced: true)).encoded(), #"{"callId":"c1","mime":"audio/wav","sound":{"background":-44.5,"level":-31.23,"usual":-20,"voiced":true,"voices":0.26},"t":"call.utterance"}"#)
+        XCTAssertEqual(ClientFrame.callUtterance(callId: "c1", mime: "audio/wav", sound: PhraseSound(level: nil, usual: nil, background: -60, voices: 0, voiced: false)).encoded(), #"{"callId":"c1","mime":"audio/wav","sound":{"background":-60,"voiced":false,"voices":0},"t":"call.utterance"}"#)
         XCTAssertEqual(ClientFrame.callStream(callId: "c1", stream: "s9").encoded(), #"{"callId":"c1","stream":"s9","t":"call.stream"}"#)
         XCTAssertEqual(object(.callBargeIn(callId: "c1"))["t"] as? String, "call.bargein")
         XCTAssertEqual(object(.read(agentId: "rvn"))["t"] as? String, "read")

@@ -59,6 +59,7 @@ final class AudioHearingTests: XCTestCase {
         private(set) var starts: [Int] = []
         private(set) var maybes: [Int] = []
         private(set) var ends: [Int] = []
+        private(set) var sounds: [PhraseSound] = []
         private(set) var busy: Int = 0
         private(set) var reports: [String] = []
         private var sound: (Int) -> [Float]
@@ -86,7 +87,9 @@ final class AudioHearingTests: XCTestCase {
                 switch event {
                 case .speechMaybe: maybes.append(time)
                 case .speechStart: starts.append(time)
-                case .utterance: ends.append(time)
+                case .utterance:
+                    ends.append(time)
+                    if let sound = pipeline.phraseSound { sounds.append(sound) }
                 case .diag("hearing", let detail): reports.append(detail)
                 default: break
                 }
@@ -106,11 +109,11 @@ final class AudioHearingTests: XCTestCase {
         return { time in Signal.noise(time % 40 < 14 ? db : -58, state) }
     }
 
-    func voices(_ db: Double) -> (Int) -> [Float] {
+    func voices(_ db: Double, pause: Int = 0, noise: Double = -65) -> (Int) -> [Float] {
         let gain = Float(pow(10, db / 20))
         let state = NoiseState(3)
-        let spoken = Array(Speech.phrase[0..<78])
-        return { time in zip(spoken[time % spoken.count], Signal.noise(-65, state)).map { $0 * gain + $1 } }
+        let spoken = Array(Speech.phrase[0..<78]) + [[Float]](repeating: Signal.silence(), count: pause)
+        return { time in zip(spoken[time % spoken.count], Signal.noise(noise, state)).map { $0 * gain + $1 } }
     }
 
     func testClatterStartsNoSpeechAndHisPhraseIsStillHeardInIt() {
@@ -168,6 +171,12 @@ final class AudioHearingTests: XCTestCase {
         place.wait(100)
         XCTAssertEqual(place.starts.count, 4, "a short quiet word")
         XCTAssertEqual(place.ends.count, 4)
+        guard place.sounds.count == 4, let level = place.sounds[0].level, let quiet = place.sounds[1].level else { return XCTFail("every phrase comes with its figures") }
+        XCTAssertEqual(quiet, level - 20, accuracy: 2)
+        XCTAssertNil(place.sounds[1].usual, "one phrase is not enough to know him by")
+        XCTAssertEqual(place.sounds[2].usual ?? 0, level, accuracy: 0.01)
+        XCTAssertTrue(place.sounds.allSatisfy(\.voiced))
+        XCTAssertLessThan(place.sounds[3].background, -48)
     }
 
     func testAShortWordIsHeardInClatter() {
@@ -250,6 +259,48 @@ final class AudioHearingTests: XCTestCase {
         place.wait(200)
         XCTAssertEqual(place.starts.count, starts)
         XCTAssertTrue(place.pipeline.near.noisy)
+    }
+
+    func testOverTheAgentsVoiceOnlyAVoiceAsLoudAsHisInterruptsAtOnceWhereOthersTalk() {
+        let playing = EchoGuard(loud: true, any: true)
+        let place = Place(neural: true, sound: voices(-11.5, pause: 20, noise: -55))
+        place.wait(120)
+        for _ in 0..<2 {
+            place.hear(Speech.phrase)
+            place.wait(60)
+        }
+        place.wait(120, echo: playing)
+        let before = (starts: place.starts.count, maybes: place.maybes.count)
+        place.wait(480, echo: playing)
+        XCTAssertEqual(place.starts.count - before.starts, 0, "his neighbours do not stop the agent")
+        XCTAssertLessThanOrEqual(place.maybes.count - before.maybes, 1, "nor turn it down at every word")
+        let from = place.time
+        let starts = place.starts.count
+        place.hear(Speech.word, echo: playing)
+        XCTAssertEqual(place.starts.count, starts + 1, "his own short word does")
+        XCTAssertLessThan((place.starts.last ?? 999) - from, 16)
+    }
+
+    func testHisClearWordInterruptsAlsoWithFewPeaksAndWhenOthersAreNoticedInTheMiddleOfIt() throws {
+        func others(_ frames: Int) -> NearVoice {
+            let near = NearVoice()
+            for _ in 0..<frames { near.learn(db: -40, probability: 0.9, loud: false, speaking: false, inPhrase: false) }
+            return near
+        }
+        func says(_ levels: [Double], _ near: NearVoice) -> Bool {
+            var allowed = false
+            for db in levels {
+                allowed = near.interrupts(db: db, probability: 0.9)
+                near.learn(db: db, probability: 0.9, loud: true, speaking: true, inPhrase: true, playing: true)
+            }
+            return allowed
+        }
+        XCTAssertTrue(others(100).interrupts(db: -40, probability: 0.9), "a few seconds of quiet speech are not yet others talking")
+        let first = try XCTUnwrap((1...600).first { !others($0).interrupts(db: -40, probability: 0.9) })
+        XCTAssertTrue(says([-20, -20, -20, -20, -34, -34], others(first - 3)), "what he said before that counts")
+        XCTAssertFalse(says([-34, -34, -34, -34, -34, -34], others(first - 3)))
+        XCTAssertTrue(says([-28, -31, -32, -31, -28, -32, -31], others(first)), "two peaks and a clear voice around them")
+        XCTAssertFalse(says([-35, -35, -35, -35, -35, -35, -35], others(first)))
     }
 
     func testUntilHisVoiceIsKnownALoudPlaceDoesNotShutHimOut() {

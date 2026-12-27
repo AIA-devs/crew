@@ -549,14 +549,14 @@ describe("WebSocket protocol", () => {
     const callMessage = await client.find((f) => f.t === "message" && f.message.kind === "call");
     assert.equal(callMessage.message.body.callId, callId);
     assert.equal(callMessage.message.role, "andrei");
-    client.send({ t: "call.utterance", callId, mime: "audio/wav" }, Buffer.from("[Andrei · call]\nчто нового"));
+    client.send({ t: "call.utterance", callId, mime: "audio/wav", sound: { level: "loud", voiced: true } }, Buffer.from("[Andrei · call]\nчто нового"));
     client.send({ t: "call.stream", callId, stream: "s1" }, Buffer.alloc(3200));
-    client.send({ t: "call.utterance", callId, mime: "audio/wav", stream: "s1" }, Buffer.from("[Andrei · call]\nи ещё"));
+    client.send({ t: "call.utterance", callId, mime: "audio/wav", stream: "s1", sound: { level: -31.2, background: -44, voices: 0.3, voiced: true } }, Buffer.from("[Andrei · call]\nи ещё"));
     client.send({ t: "call.bargein", callId });
     client.send({ t: "call.hearing", callId });
     client.send({ t: "call.end", callId });
     await waitFor(() => app.stub.log.includes(`end ${callId}`));
-    assert.deepEqual(app.stub.log, ["start alpha", `utterance ${callId} audio/wav [Andrei · call]\nчто нового`, `stream ${callId} s1 3200`, `utterance ${callId} audio/wav [Andrei · call]\nи ещё stream s1`, `bargein ${callId}`, `hearing ${callId}`, `end ${callId}`]);
+    assert.deepEqual(app.stub.log, ["start alpha", `utterance ${callId} audio/wav [Andrei · call]\nчто нового`, `stream ${callId} s1 3200`, `utterance ${callId} audio/wav [Andrei · call]\nи ещё stream s1 sound {"level":-31.2,"usual":null,"background":-44,"voices":0.3,"voiced":true}`, `bargein ${callId}`, `hearing ${callId}`, `end ${callId}`]);
     app.hub.sendAudio(callId, { t: "call.audio", callId, seq: 1, mime: "audio/mpeg" }, Buffer.from("mp3-bytes"));
     await waitFor(() => client.binary.length === 1);
     const index = client.order.lastIndexOf("binary");

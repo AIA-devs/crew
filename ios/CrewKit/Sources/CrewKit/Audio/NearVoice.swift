@@ -1,5 +1,21 @@
 import Foundation
 
+public struct PhraseSound: Hashable, Sendable {
+    public var level: Double?
+    public var usual: Double?
+    public var background: Double
+    public var voices: Double
+    public var voiced: Bool
+
+    public init(level: Double?, usual: Double?, background: Double, voices: Double, voiced: Bool) {
+        self.level = level
+        self.usual = usual
+        self.background = background
+        self.voices = voices
+        self.voiced = voiced
+    }
+}
+
 public final class NearVoice {
     static let noisyDb: Double = -48
     static let marginDb: Double = 3
@@ -22,6 +38,19 @@ public final class NearVoice {
     static let voiceFall: Double = 0.05
     static let distantFall: Double = 0.0015
     static let voiceFadeDb: Double = 0.0032
+    static let chatterRate: Double = 0.005
+    static let chatterShare: Double = 0.25
+    static let unknownUsualDb: Double = -24
+    static let usualPhrases: Int = 4
+    static let knownPhrases: Int = 2
+    static let usualBelowDb: Double = 5
+    static let aboveChatterDb: Double = 11
+    static let nearWindow: Int = 16
+    static let nearFrames: Int = 3
+    static let clearBelowDb: Double = 4
+    static let clearFrames: Int = 7
+    static let talkFrames: Int = 200
+    static let lastingFrames: Double = 30
     static let quietDb: Double = -60
     static let lowestVoiceDb: Double = -45
     static let smoothFrames: Int = 5
@@ -53,21 +82,54 @@ public final class NearVoice {
     private var voiceless: Int = 0
     private var fading: Int = 0
     private var ownLeft: Int = 0
+    private var near: [Double] = []
+    private var talk: Int = 0
+    private var lasting: Double = 0
+    public private(set) var chatter: Double = 0
+    private var phraseLevels: [Double] = []
+    private var phraseTop: Double? = nil
 
     public init() {}
 
     public var noisy: Bool { backgroundDb > NearVoice.noisyDb }
+
+    private var othersTalk: Bool { noisy && talk >= NearVoice.talkFrames }
 
     public var barDb: Double {
         guard let voiceDb else { return min(backgroundDb + NearVoice.marginDb, NearVoice.unknownVoiceDb) }
         return min(backgroundDb + NearVoice.marginDb, voiceDb - NearVoice.ownBelowDb)
     }
 
+    public var phraseSound: PhraseSound {
+        PhraseSound(level: phraseTop, usual: usualDb, background: backgroundDb, voices: chatter, voiced: phraseVoiced)
+    }
+
+    private var usualDb: Double? {
+        phraseLevels.count >= NearVoice.knownPhrases ? phraseLevels.max() : nil
+    }
+
     public func continues(db: Double, probability: Double) -> Bool {
         noisy && probability >= NearVoice.speechProbability && db >= barDb - NearVoice.tailDb
     }
 
+    public func interrupts(db: Double, probability: Double) -> Bool {
+        let voiced = probability >= NearVoice.heardProbability
+        let usual = usualDb ?? NearVoice.unknownUsualDb
+        let bar = min(usual - NearVoice.usualBelowDb, backgroundDb + NearVoice.aboveChatterDb)
+        near.append(voiced ? db : -.infinity)
+        if near.count > NearVoice.nearWindow { near.removeFirst() }
+        let louder = voiced && db >= backgroundDb + NearVoice.marginDb
+        lasting = louder ? min(NearVoice.lastingFrames, lasting + 1) : max(0, lasting - 0.5)
+        let close = near.filter { $0 >= bar }.count >= NearVoice.nearFrames || near.filter { $0 >= bar - NearVoice.clearBelowDb }.count >= NearVoice.clearFrames
+        return !othersTalk || close || lasting >= NearVoice.lastingFrames
+    }
+
     public func reset() {
+        near = []
+        lasting = 0
+        chatter = 0
+        talk = 0
+        phraseLevels = []
         backgroundDb = NearVoice.quietDb
         voiceDb = nil
         background = []
@@ -86,7 +148,7 @@ public final class NearVoice {
         return fading > 0 ? .fading : .absent
     }
 
-    public func learn(db: Double, probability: Double, loud: Bool, speaking: Bool, inPhrase: Bool) {
+    public func learn(db: Double, probability: Double, loud: Bool, speaking: Bool, inPhrase: Bool, playing: Bool = false) {
         powers.append(pow(10, db / 10))
         if powers.count > NearVoice.smoothFrames { powers.removeFirst() }
         let level = 10 * log10(powers.reduce(0, +) / Double(powers.count) + 1e-12)
@@ -103,10 +165,19 @@ public final class NearVoice {
         let speech = loud && probability >= NearVoice.speechProbability
         let source = judge(level, speech: speech)
         listen(db, source)
-        follow(level, speech: speech, source, inPhrase: inPhrase)
+        if source != .own {
+            let heard: Double = probability >= NearVoice.speechProbability && db > NearVoice.noisyDb ? 1 : 0
+            chatter += NearVoice.chatterRate * (heard - chatter)
+        }
+        talk = chatter >= NearVoice.chatterShare ? talk + 1 : 0
+        follow(level, speech: speech, source, inPhrase: inPhrase, playing: playing)
     }
 
     private func endPhrase() {
+        if let phraseTop {
+            phraseLevels.append(phraseTop)
+            if phraseLevels.count > NearVoice.usualPhrases { phraseLevels.removeFirst() }
+        }
         voiceless = phraseVoiced ? max(0, voiceless - 1) : voiceless + 1
         if voiceless >= NearVoice.voicelessSounds { doubted.forEach { keep($0) } }
         forgetPhrase()
@@ -114,6 +185,7 @@ public final class NearVoice {
 
     private func forgetPhrase() {
         phrase = []
+        phraseTop = nil
         phraseFrames = 0
         phraseHadOwn = false
         phraseBeganQuiet = true
@@ -159,10 +231,14 @@ public final class NearVoice {
         backgroundDb = max(backgroundDb, NearVoice.rank(background, share: NearVoice.backgroundShare))
     }
 
-    private func follow(_ level: Double, speech: Bool, _ source: Source, inPhrase: Bool) {
+    private func follow(_ level: Double, speech: Bool, _ source: Source, inPhrase: Bool, playing: Bool) {
         if speech {
             phrase.append(level)
             if phrase.count > NearVoice.phraseFrames { phrase.removeFirst() }
+        }
+        if speech, inPhrase, phrase.count >= NearVoice.judgedFrames {
+            let usual = NearVoice.rank(phrase, share: NearVoice.voiceShare)
+            phraseTop = max(phraseTop ?? usual, usual)
         }
         if source == .own && inPhrase && voiceDb != nil { phraseHadOwn = true }
         guard let known = voiceDb else {
@@ -175,7 +251,7 @@ public final class NearVoice {
             voiceDb = max(NearVoice.lowestVoiceDb, known + step * (usual - known))
         } else if speech, source == .background {
             voiceDb = max(NearVoice.lowestVoiceDb, known + NearVoice.distantFall * (level - known))
-        } else if phraseFrames == 0 {
+        } else if phraseFrames == 0 && !(playing && othersTalk) {
             voiceDb = max(NearVoice.lowestVoiceDb, known - NearVoice.voiceFadeDb)
         }
     }

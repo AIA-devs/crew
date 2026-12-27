@@ -57,6 +57,7 @@ public final class SpeechPipeline {
     public private(set) var maxSpeech: Double = 0
     public private(set) var guarded: Bool = false
     public private(set) var inSpeech: Bool = false
+    public private(set) var phraseSound: PhraseSound? = nil
     private let segmenter = Segmenter(.normal)
     private var streamed: Int = 0
     private var report = HearingReport()
@@ -89,7 +90,8 @@ public final class SpeechPipeline {
             segmenter.setOptions(guarded ? .whilePlaying : .normal)
         }
         if probability > maxSpeech { maxSpeech = probability }
-        var out = handle(segmenter.push(frame, probability: probability, sign: voiced.map { near.sign($0) } ?? .assumed))
+        let allowed = guarded ? voiced.map { near.interrupts(db: db, probability: $0) } ?? true : true
+        var out = handle(segmenter.push(frame, probability: probability, sign: voiced.map { near.sign($0) } ?? .assumed, allowed: allowed))
         if let voiced { learn(db: db, probability: voiced, loud: probability >= SegmenterOptions.normal.positiveSpeechThreshold) }
         if let detail = report.take(starts: speechStarts, utterances: utterances, misfires: misfires) {
             out.append(.diag(event: "hearing", detail: "\(detail) \(levels)"))
@@ -110,11 +112,11 @@ public final class SpeechPipeline {
         let known = near.voiceDb.map { String(format: "%.0fdB", $0) } ?? "unknown"
         let background = String(format: "%.0f", near.backgroundDb)
         let bar = String(format: "%.0f", max(near.barDb, energy.speechDb(playing: guarded)))
-        return "floor=\(floor)dB background=\(background)dB voice=\(known) bar=\(bar)dB detector=\(detector)"
+        return "floor=\(floor)dB background=\(background)dB voice=\(known) bar=\(bar)dB voices=\(String(format: "%.2f", near.chatter)) detector=\(detector)"
     }
 
     private func learn(db: Double, probability: Double, loud: Bool) {
-        near.learn(db: db, probability: probability, loud: loud, speaking: segmenter.speaking, inPhrase: inSpeech)
+        near.learn(db: db, probability: probability, loud: loud, speaking: segmenter.speaking, inPhrase: inSpeech, playing: guarded)
         report.note(db: db, probability: probability, heldBack: !segmenter.speaking && db >= energy.speechDb(playing: guarded), noisy: near.noisy)
     }
 
@@ -134,6 +136,7 @@ public final class SpeechPipeline {
                 inSpeech = false
                 streamed = 0
                 utterances += 1
+                phraseSound = voice == nil ? nil : near.phraseSound
                 if utterances <= 3 {
                     let seconds = String(format: "%.1f", Double(audio.count) / Double(SpeechAudio.sampleRate))
                     out.append(.diag(event: "utterance", detail: "n=\(utterances) seconds=\(seconds) detector=\(detector) guarded=\(guarded)"))

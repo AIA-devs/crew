@@ -129,6 +129,7 @@ public struct CallMachine: Sendable {
     private struct Phrase: Hashable, Sendable {
         var wav: Data
         var stream: String?
+        var sound: PhraseSound?
     }
 
     public static let maxQueued = 6
@@ -306,7 +307,7 @@ public struct CallMachine: Sendable {
         if muted, let capture {
             for event in capture.finish(now: uptime) {
                 switch event {
-                case .utterance(let wav): produced += utterance(wav, now: now)
+                case .utterance(let wav): produced += utterance(wav, sound: capture.pipeline.phraseSound, now: now)
                 case .speechGone: produced += speechGone()
                 case .diag(let name, let detail): produced += diag(name, detail)
                 default: break
@@ -381,7 +382,7 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func utterance(_ wav: Data, now: Date = Date()) -> [CallEffect] {
+    public mutating func utterance(_ wav: Data, sound: PhraseSound? = nil, now: Date = Date()) -> [CallEffect] {
         run {
             $0.bargedIn = false
             $0.flushStream()
@@ -389,7 +390,7 @@ public struct CallMachine: Sendable {
             $0.stream = nil
             guard let session = $0.session, !session.muted else { return }
             $0.greetingOpen = false
-            $0.buffered.append(Phrase(wav: wav, stream: stream))
+            $0.buffered.append(Phrase(wav: wav, stream: stream, sound: sound))
             if $0.buffered.count > CallMachine.maxQueued { $0.buffered.removeFirst() }
             $0.flushUtterances(now: now)
         }
@@ -650,7 +651,7 @@ public struct CallMachine: Sendable {
     private mutating func flushUtterances(now: Date) {
         if let callId = session?.callId, answering != callId {
             while let first = buffered.first, connected {
-                send(.callUtterance(callId: callId, mime: Wav.mime, stream: first.stream), first.wav)
+                send(.callUtterance(callId: callId, mime: Wav.mime, stream: first.stream, sound: first.sound), first.wav)
                 buffered.removeFirst()
                 cues.utteranceSent(now: now.timeIntervalSince1970)
             }
