@@ -46,7 +46,10 @@ export const TALIA: T3Host = {
 };
 
 export function hostOf(value: string | undefined): T3Host {
-  return value?.trim().toLowerCase() === TALIA.id ? TALIA : T3_CODE;
+  const name = value?.trim().toLowerCase() ?? "";
+  if (name === TALIA.id) return TALIA;
+  if (["", T3_CODE.id, "fake"].includes(name)) return T3_CODE;
+  throw new Error(`CREW_T3: expected "talia", or nothing for T3 Code, not ${JSON.stringify(value)}`);
 }
 
 let current = T3_CODE;

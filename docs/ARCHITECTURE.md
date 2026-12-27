@@ -155,7 +155,7 @@ Settings file: at start the server (`server/main.ts`) and the `crew` CLI read `<
 | t3Bin | `T3_BIN` | none: the `t3` of the version that runs, looked up at every command (section 4, "Which `t3`"); with Talia the installed `~/.local/share/talia-app/talia`, else `talia` on `PATH` |
 | t3Db | `T3_DB` | `<t3Home>/userdata/statev2.sqlite` |
 | t3Mode | `CREW_T3` | `real` (`talia` = Talia, `fake` = in-memory fake T3) |
-| t3Host | `CREW_T3` | T3 Code; `talia` = Talia (section 4, "T3 Code or Talia") |
+| t3Host | `CREW_T3` | T3 Code; `talia` = Talia (section 4, "T3 Code or Talia"); Crew does not start with an unknown value |
 | claudeTranscripts | `CLAUDE_CONFIG_DIR` | `~/.claude`, plus `/projects`: Claude Code's session transcripts; the pre-tool hook reads only files under it (section 12.3) |
 | voiceMode | `CREW_VOICE` | `elevenlabs` (`fake` = fake provider) |
 | voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (River); used only when an agent has no voice (empty catalogue) |

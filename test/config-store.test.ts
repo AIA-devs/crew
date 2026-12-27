@@ -137,6 +137,7 @@ describe("config", () => {
     assert.equal(talia.t3Db, join(homedir(), ".talia/userdata/statev2.sqlite"));
     assert.equal(loadConfig({ CREW_T3: "talia", T3_HOME: join(dir, "own") }).t3Home, join(dir, "own"));
     for (const env of [{}, { CREW_T3: "" }, { CREW_T3: "real" }, { CREW_T3: "fake" }, { T3_HOME: join(homedir(), ".talia") }]) assert.equal(loadConfig(env).t3Host, T3_CODE);
+    assert.throws(() => loadConfig({ CREW_T3: "tailia" }), /CREW_T3: expected "talia", or nothing for T3 Code, not "tailia"/);
   });
 
   test("a missing agents file stops the start with a pointer to the example", () => {
