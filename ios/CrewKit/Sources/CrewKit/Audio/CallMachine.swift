@@ -289,6 +289,7 @@ public struct CallMachine: Sendable {
         run {
             guard let session = $0.session else { return }
             let muted = !session.muted
+            if muted, let callId = session.callId, $0.answering != callId { $0.send(.callMuted(callId: callId)) }
             $0.effects.append(.setMuted(muted))
             if muted {
                 $0.effects.append(.duck(false))
@@ -299,9 +300,20 @@ public struct CallMachine: Sendable {
         }
     }
 
-    public mutating func setMuted(_ muted: Bool) -> [CallEffect] {
+    public mutating func setMuted(_ muted: Bool, ending capture: CallCapture? = nil, uptime: TimeInterval = 0, now: Date = Date()) -> [CallEffect] {
         guard let session, session.muted != muted else { return [] }
-        return toggleMute()
+        var produced: [CallEffect] = []
+        if muted, let capture {
+            for event in capture.finish(now: uptime) {
+                switch event {
+                case .utterance(let wav): produced += utterance(wav, now: now)
+                case .speechGone: produced += speechGone()
+                case .diag(let name, let detail): produced += diag(name, detail)
+                default: break
+                }
+            }
+        }
+        return produced + toggleMute()
     }
 
     public mutating func micOpened(token: Int) -> [CallEffect] {

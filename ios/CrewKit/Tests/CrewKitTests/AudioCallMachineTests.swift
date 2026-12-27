@@ -520,7 +520,7 @@ final class AudioCallMachineTests: XCTestCase {
 
     func testMuteStopsSendingAndShowsMuted() {
         var machine = linked()
-        XCTAssertEqual(machine.toggleMute(), [.setMuted(true), .duck(false)])
+        XCTAssertEqual(machine.toggleMute(), [.send(.callMuted(callId: "c7"), nil), .setMuted(true), .duck(false)])
         XCTAssertEqual(CallStagePhase.of(machine.session!, phase: .listening, offline: false), .muted)
         XCTAssertEqual(CallStagePhase.of(machine.session!, phase: .thinking, offline: false), .thinking)
         XCTAssertEqual(CallStagePhase.subtitle(machine.session!), "Your microphone is off")
@@ -661,10 +661,51 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertFalse(machine.hasPendingDeclines)
     }
 
+    func testMutingInTheMiddleOfAPhraseSendsWhatWasSaid() throws {
+        for (speech, sent) in [(40, true), (3, false), (0, false)] {
+            var machine = linked()
+            let capture = CallCapture(startedAt: 0)
+            capture.captureStarted(inputRate: 16000, now: 0)
+            let noise = NoiseState(3)
+            var stream: String?
+            var streamed = 0
+            for index in 0..<(40 + speech) {
+                let frame = index < 40 ? Signal.noise(-70, noise) : Signal.tone(-20, seed: index)
+                for event in capture.push(frame, rate: 16000, guard: .none, now: Double(index) * 0.032) {
+                    var effects: [CallEffect] = []
+                    if case .speechStart = event { effects = machine.speechStarted(playing: false) }
+                    if case .speechFrames(let samples, let first) = event { effects = machine.speechFrames(samples, first: first, streamId: "s1") }
+                    for case .send(.callStream(_, let id), let pcm) in effects {
+                        stream = id
+                        streamed += pcm?.count ?? 0
+                    }
+                }
+            }
+            var effects = machine.setMuted(true, ending: capture, uptime: 3)
+            XCTAssertEqual(Array(effects.suffix(3)), [.send(.callMuted(callId: "c7"), nil), .setMuted(true), .duck(false)])
+            effects.removeLast(3)
+            let phrases = effects.compactMap { effect -> (stream: String?, wav: Data?)? in
+                if case .send(.callUtterance(_, _, let stream), let wav) = effect { return (stream, wav) }
+                return nil
+            }
+            XCTAssertEqual(phrases.count, sent ? 1 : 0)
+            for case .send(.callStream(_, _), let pcm) in effects { streamed += pcm?.count ?? 0 }
+            if let phrase = phrases.first {
+                XCTAssertEqual(phrase.stream, stream)
+                let audio = try XCTUnwrap(phrase.wav.flatMap(Wav.decode))
+                XCTAssertGreaterThan(audio.duration, 1.2)
+                XCTAssertEqual(streamed, audio.samples.count * 2)
+            }
+            capture.setMuted(true)
+            XCTAssertEqual(capture.finish(now: 4), [])
+            XCTAssertEqual(machine.setMuted(false, ending: capture), [.setMuted(false)])
+        }
+    }
+
     func testSetMutedChangesOnlyWhatDiffers() {
         var machine = linked()
         XCTAssertEqual(machine.setMuted(false), [])
-        XCTAssertEqual(machine.setMuted(true), [.setMuted(true), .duck(false)])
+        XCTAssertEqual(machine.setMuted(true), [.send(.callMuted(callId: "c7"), nil), .setMuted(true), .duck(false)])
         XCTAssertEqual(machine.setMuted(true), [])
         XCTAssertEqual(machine.session?.muted, true)
         var idle = CallMachine()

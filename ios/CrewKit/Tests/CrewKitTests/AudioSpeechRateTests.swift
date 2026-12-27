@@ -67,6 +67,9 @@ final class AudioSpeechRateTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rate["rate"] as? Double), 1.2, accuracy: 1e-9)
         XCTAssertEqual(rate.count, 2)
         XCTAssertNil(ClientFrame.settingsSpeechRate(rate: 1.2).clientId)
+        let muted = jsonObject(ClientFrame.callMuted(callId: "c7").encoded())
+        XCTAssertEqual(muted["t"] as? String, "call.muted")
+        XCTAssertEqual(muted["callId"] as? String, "c7")
         let hearing = jsonObject(ClientFrame.callHearing(callId: "c7").encoded())
         XCTAssertEqual(hearing as? [String: String], ["t": "call.hearing", "callId": "c7"])
     }

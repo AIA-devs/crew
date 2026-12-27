@@ -63,6 +63,10 @@ public final class CallCapture {
         self.route = route
     }
 
+    public func finish(now: TimeInterval) -> [Event] {
+        pipeline.finish().map { event($0, now: now) }
+    }
+
     public func setMuted(_ muted: Bool) {
         self.muted = muted
         if muted { pipeline.reset() }
@@ -117,22 +121,20 @@ public final class CallCapture {
         if current > maxLevel { maxLevel = current }
         events.append(.level(current))
         if muted { return events }
-        for event in pipeline.feed(frame, guard: echo) {
-            switch event {
-            case .speechMaybe:
-                events.append(.speechMaybe)
-            case .speechGone:
-                events.append(.speechGone)
-            case .speechStart:
-                events.append(.speechStart)
-            case .speechFrames(let frames, let first):
-                events.append(.speechFrames(frames.flatMap { $0 }, first: first))
-            case .utterance(let audio):
-                events.append(.utterance(Wav.encode(audio)))
-            case .diag(let name, let detail):
-                events.append(.diag(event: name, detail: "\(detail) ms=\(ms(now))"))
-            }
+        for heard in pipeline.feed(frame, guard: echo) {
+            events.append(event(heard, now: now))
         }
         return events
+    }
+
+    private func event(_ heard: PipelineEvent, now: TimeInterval) -> Event {
+        switch heard {
+        case .speechMaybe: return .speechMaybe
+        case .speechGone: return .speechGone
+        case .speechStart: return .speechStart
+        case .speechFrames(let frames, let first): return .speechFrames(frames.flatMap { $0 }, first: first)
+        case .utterance(let audio): return .utterance(Wav.encode(audio))
+        case .diag(let name, let detail): return .diag(event: name, detail: "\(detail) ms=\(ms(now))")
+        }
     }
 }

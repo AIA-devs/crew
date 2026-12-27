@@ -506,6 +506,10 @@ export class RealT3 implements T3 {
     return { dbOk, dbError: dbOk ? null : this.reader.lastError, cliOk: this.cli.lastError === null, cliError: this.cli.lastError, cliErrorAt: this.cli.lastErrorAt };
   }
 
+  channelError(): string | null {
+    return this.organizer.failedWithin(CHANNEL_COOLDOWN_MS) ? this.organizer.lastError : null;
+  }
+
   async close(): Promise<void> {
     this.cli.dropWarm();
     try {

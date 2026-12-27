@@ -109,12 +109,13 @@ for (const finishes of [false, true]) {
       const told = () => app.fake.steered.at(-1)!.message;
       assert.match(told(), /In this call he has heard nothing of what you wrote above; from here on everything you write is said aloud to him/);
       await say(id, "Что с тестами?");
-      assert.match(told(), finishes ? /that stands finished above is said aloud in full/ : /nothing you wrote for his earlier words was said aloud/);
+      assert.match(told(), /nothing you wrote for his earlier words was said aloud, nor will it be, even where it stands finished above/);
       assert.doesNotMatch(told(), /In this call he has heard nothing/, "said once a call");
       await answers("Зелёные.");
       await manager().settled(id);
       await say(id, "А релиз?");
-      assert.doesNotMatch(told(), /kept talking|nothing you wrote|has heard nothing/);
+      assert.match(told(), /\(he heard you up to «Зелёные\.»; nothing you wrote after that was said aloud, nor will it be\. Answer what is still open of his earlier words and these together, in one reply\)\nА релиз\?/);
+      assert.doesNotMatch(told(), /kept talking|has heard nothing/);
       manager().end(id);
       const over = app.store.outbox("alpha").filter((item) => item.source === "call-control").map((item) => item.text);
       assert.match(over[0]!, /He hung up before any answer to his last words was said aloud/, "the first ones were answered, the last ones were not");
@@ -170,6 +171,62 @@ for (const finishes of [false, true]) {
       assert.deepEqual(texts(id), [GREETING, "Зелёные."]);
     });
 
+    for (const heard of [false, true]) {
+      test(`two questions, the second while the agent answers the first${heard ? " and has said that it is on it" : ""}: he hears one answer to both, the agent is told what he has not heard, and its first line before a tool is said at once`, async () => {
+        await busy(0, false);
+        const id = await call();
+        await say(id, "Запусти проверку.");
+        const line = "Да, запускаю в фоне.";
+        const said = heard ? [GREETING, line] : [GREETING];
+        if (heard) {
+          app.fake.narrate(alpha, line);
+          await poll();
+          await manager().settled(id);
+          assert.deepEqual(texts(id), said);
+        }
+        app.fake.steersUnread = true;
+        app.clock.advance(1000);
+        await say(id, "Когда релиз?");
+        assert.match(app.fake.steered.at(-1)!.message, heard ? /he heard you up to «Да, запускаю в фоне\.»; nothing you wrote after that was said aloud, nor will it be\. Answer what is still open/ : /nothing you wrote for his earlier words was said aloud, nor will it be, even where it stands finished above\. Answer his earlier words and these together/);
+        app.clock.advance(1000);
+        if (finishes) await answers("Проверка прошла.");
+        else app.fake.narrate(alpha, "Проверка прошла. Ошибок не");
+        app.clock.advance(1000);
+        app.fake.readSteers();
+        app.clock.advance(1000);
+        app.fake.narrate(alpha, "Смотрю релиз.");
+        await poll();
+        await manager().settled(id);
+        assert.deepEqual(texts(id), [...said, "Смотрю релиз."]);
+        await answers("Проверка прошла, релиз завтра.", true);
+        await manager().settled(id);
+        assert.deepEqual(texts(id), [...said, "Смотрю релиз.", "Проверка прошла, релиз завтра."]);
+        assert.equal(chat().at(-1), "Проверка прошла, релиз завтра.");
+        assert.equal(phase, "listening");
+      });
+    }
+
+    for (const end of [null, "[[topic: general]]\n(silent)"]) test(`an answer after which the agent wrote ${end === null ? "nothing more" : "only (silent)"} is said, though it was written before his last words were read`, async () => {
+      await busy(0, false);
+      const id = await call();
+      await say(id, "Запусти проверку.");
+      app.fake.steersUnread = true;
+      app.clock.advance(1000);
+      await say(id, "Ну что там?");
+      app.clock.advance(1000);
+      app.fake.answer(alpha, "Проверка прошла.");
+      await poll();
+      await manager().settled(id);
+      assert.deepEqual(texts(id), [GREETING]);
+      app.clock.advance(1000);
+      app.fake.readSteers();
+      app.clock.advance(1000);
+      app.fake.reply(alpha, end);
+      await poll();
+      await manager().settled(id);
+      assert.deepEqual([texts(id), phase], [[GREETING, "Проверка прошла."], "listening"]);
+    });
+
     test("without an answer Crew says once that the agent is there; that is no message of the agent", async () => {
       await busy(40);
       const id = await call();
@@ -203,6 +260,21 @@ for (const finishes of [false, true]) {
         assert.doesNotMatch(sentTo(app, alpha).at(-1)!, /nothing you wrote|kept talking/);
       });
     }
+
+    test("call words that take longer than 3 s to reach the agent are logged with what they waited for", async () => {
+      await busy();
+      const id = await call();
+      await say(id, "Что с тестами?");
+      assert.equal(app.store.lastEvent("alpha", "call-delivery-slow"), null);
+      const steer = app.fake.steer.bind(app.fake);
+      app.fake.steer = async (threadId, message) => {
+        app.clock.advance(4000);
+        return steer(threadId, message);
+      };
+      await say(id, "И что с релизом?");
+      const into = app.fake.activeRun(alpha)!.runId;
+      assert.deepEqual(app.store.lastEvent("alpha", "call-delivery-slow")!.detail, { callId: id, runId: into, ms: 4000, queueMs: 0, steerMs: 4000, sendMs: null, attempts: 1, channelError: null });
+    });
 
     test("words that waited in Crew while T3 was down reach one turn, and its answer is said", async () => {
       await busy();
