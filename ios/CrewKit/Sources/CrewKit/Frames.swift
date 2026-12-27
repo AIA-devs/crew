@@ -250,6 +250,16 @@ public enum SecretAnswer: Hashable, Sendable {
     }
 }
 
+extension PhraseSound {
+    var json: JSONValue {
+        let rounded = { (value: Double) in JSONValue.number((value * 100).rounded() / 100) }
+        var object: [String: JSONValue] = ["background": rounded(background), "voices": rounded(voices), "voiced": .bool(voiced)]
+        if let level { object["level"] = rounded(level) }
+        if let usual { object["usual"] = rounded(usual) }
+        return .object(object)
+    }
+}
+
 public enum ClientFrame: Hashable, Sendable {
     case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil, attachments: [String] = [])
     case answer(agentId: String, questionId: String, value: String, clientId: String)
@@ -258,7 +268,7 @@ public enum ClientFrame: Hashable, Sendable {
     case callAccept(callId: String)
     case callDecline(callId: String)
     case callEnd(callId: String)
-    case callUtterance(callId: String, mime: String, stream: String? = nil)
+    case callUtterance(callId: String, mime: String, stream: String? = nil, sound: PhraseSound? = nil)
     case callStream(callId: String, stream: String)
     case callBargeIn(callId: String)
     case callHearing(callId: String)
@@ -358,9 +368,10 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "call.decline", "callId": .string(callId)]
         case .callEnd(let callId):
             return ["t": "call.end", "callId": .string(callId)]
-        case .callUtterance(let callId, let mime, let stream):
+        case .callUtterance(let callId, let mime, let stream, let sound):
             var object: [String: JSONValue] = ["t": "call.utterance", "callId": .string(callId), "mime": .string(mime)]
             if let stream { object["stream"] = .string(stream) }
+            if let sound { object["sound"] = sound.json }
             return .object(object)
         case .callStream(let callId, let stream):
             return ["t": "call.stream", "callId": .string(callId), "stream": .string(stream)]

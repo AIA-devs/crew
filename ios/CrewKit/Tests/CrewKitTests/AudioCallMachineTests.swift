@@ -407,7 +407,8 @@ final class AudioCallMachineTests: XCTestCase {
         XCTAssertEqual(machine.utterance(wav), [.send(.callUtterance(callId: "c7", mime: Wav.mime), wav)])
         XCTAssertEqual(machine.speechFrames(frame(), first: false), [])
         _ = machine.speechFrames(frame(), first: true, streamId: "s2")
-        XCTAssertEqual(calls(machine.utterance(wav)), [.callStream(callId: "c7", stream: "s2"), .callUtterance(callId: "c7", mime: Wav.mime, stream: "s2")])
+        let sound = PhraseSound(level: -30, usual: -20, background: -45, voices: 0.3, voiced: true)
+        XCTAssertEqual(calls(machine.utterance(wav, sound: sound)), [.callStream(callId: "c7", stream: "s2"), .callUtterance(callId: "c7", mime: Wav.mime, stream: "s2", sound: sound)])
     }
 
     func testNothingIsStreamedWhileMutedBeforeTheCallHasAnIdOrOffline() {
@@ -685,7 +686,7 @@ final class AudioCallMachineTests: XCTestCase {
             XCTAssertEqual(Array(effects.suffix(3)), [.send(.callMuted(callId: "c7"), nil), .setMuted(true), .duck(false)])
             effects.removeLast(3)
             let phrases = effects.compactMap { effect -> (stream: String?, wav: Data?)? in
-                if case .send(.callUtterance(_, _, let stream), let wav) = effect { return (stream, wav) }
+                if case .send(.callUtterance(_, _, let stream, _), let wav) = effect { return (stream, wav) }
                 return nil
             }
             XCTAssertEqual(phrases.count, sent ? 1 : 0)

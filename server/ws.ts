@@ -17,6 +17,7 @@ import type { AgentView } from "./supervisor.ts";
 import { type TodoChange, type TodoItem, validTitle } from "./todos.ts";
 import { type CrewTree, TREE_POLL_MS, treeKey } from "./tree.ts";
 import type { UsageMeter } from "./usage.ts";
+import { type PhraseSound, readSound } from "./voice/stray.ts";
 import type { VoiceView } from "./voice/voices.ts";
 
 export type Level = "info" | "error";
@@ -123,7 +124,7 @@ export type CallActions = {
   accept(callId: string): Promise<void>;
   decline(callId: string): void;
   end(callId: string): void;
-  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null): Promise<void>;
+  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null, sound?: PhraseSound | null): Promise<void>;
   streamAudio?(callId: string, streamId: string, pcm: Buffer): void;
   bargeIn(callId: string): void;
   hearing?(callId: string): void;
@@ -829,7 +830,7 @@ export class WsServer {
       case "call.utterance":
         if (bytes) {
           this.bind(callId, socket);
-          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null);
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound));
         }
         return;
       case "call.stream":

@@ -57,6 +57,7 @@ public final class SpeechPipeline {
     public private(set) var maxSpeech: Double = 0
     public private(set) var guarded: Bool = false
     public private(set) var inSpeech: Bool = false
+    public private(set) var phraseSound: PhraseSound? = nil
     private let segmenter = Segmenter(.normal)
     private var streamed: Int = 0
     private var report = HearingReport()
@@ -135,6 +136,7 @@ public final class SpeechPipeline {
                 inSpeech = false
                 streamed = 0
                 utterances += 1
+                phraseSound = voice == nil ? nil : near.phraseSound
                 if utterances <= 3 {
                     let seconds = String(format: "%.1f", Double(audio.count) / Double(SpeechAudio.sampleRate))
                     out.append(.diag(event: "utterance", detail: "n=\(utterances) seconds=\(seconds) detector=\(detector) guarded=\(guarded)"))
