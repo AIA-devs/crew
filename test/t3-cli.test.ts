@@ -5,8 +5,9 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { T3Cli, T3CliError, t3ErrorReason } from "../server/t3/cli.ts";
+import { setT3Host, T3_CODE, TALIA } from "../server/t3/host.ts";
 import { RealT3 } from "../server/t3/real.ts";
-import { tempDir } from "./helpers.ts";
+import { fixture, makeApp, tempDir } from "./helpers.ts";
 
 const dir = tempDir();
 const log = join(dir, "calls.jsonl");
@@ -147,6 +148,53 @@ describe("T3 CLI wrapper", () => {
       running();
       t3.close();
     }
+  });
+
+  test("with Talia every command names the data folder, as Talia reads no T3CODE_HOME; T3 Code's commands stay as they were", async () => {
+    rmSync(log, { force: true });
+    const home = join(dir, "talia-home");
+    const talia = new RealT3({ db: join(home, "userdata", "statev2.sqlite"), bin, runtimeFile, host: TALIA, home });
+    const plain = new RealT3({ db: join(home, "userdata", "statev2.sqlite"), bin, runtimeFile });
+    try {
+      for (const t3 of [talia, plain]) {
+        await t3.cli.send("th", "m");
+        await t3.startThread({ projectRoot: "/p", message: "m", title: "t" });
+        t3.cli.prewarm("th");
+        await t3.cli.send("th", "warm");
+      }
+      const args = calls().map((call) => call.args);
+      const own = args.slice(3);
+      assert.equal(own.length, 3);
+      assert.deepEqual([talia.finishesAnswers(), plain.finishesAnswers()], [true, false], "Talia behaves like T3 0.1.18 and names 0.1.17");
+      assert.ok(own.every((list: string[]) => !list.includes("--base-dir")));
+      assert.deepEqual(args.slice(0, 3), own.map((list: string[]) => [...list, "--base-dir", home]));
+    } finally {
+      talia.close();
+      plain.close();
+    }
+  });
+
+  test("CREW_T3=talia reaches the commands Crew runs and the health answer", async () => {
+    rmSync(log, { force: true });
+    const home = join(dir, "own-talia");
+    mkdirSync(join(home, "userdata"), { recursive: true });
+    writeFileSync(join(home, "userdata", "server-runtime.json"), JSON.stringify({ pid: process.pid, serverVersion: "0.1.17" }));
+    const app = makeApp({ fx: fixture({ CREW_T3: "talia", T3_HOME: home, T3_BIN: bin, T3_DB: "" }), overrides: { t3: undefined } });
+    try {
+      const port = await app.listen();
+      const health = (await (await fetch(`http://127.0.0.1:${port}/healthz`)).json()) as { t3: { mode: string } };
+      assert.equal(health.t3.mode, "talia");
+      await (app.t3 as RealT3).cli.send("th", "m");
+      assert.deepEqual(calls().find((call) => call.args[1] === "send")!.args, ["thread", "send", "--json", "th", "-", "--base-dir", home]);
+    } finally {
+      await app.cleanup();
+      setT3Host(T3_CODE);
+    }
+  });
+
+  test("without T3_BIN Talia's own program runs, never a t3 from T3 Code's versions", () => {
+    const versions = join(dir, "home", "runtime", "versions");
+    assert.match(TALIA.bin(versions, "0.1.10"), /(^|\/)talia$/);
   });
 
   test("RealT3 fills the link from the environment id when start does not return one", async () => {

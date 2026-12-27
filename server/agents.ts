@@ -21,6 +21,7 @@ import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } 
 import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, SteerBody, SteerRow, Store } from "./store.ts";
+import { t3Host } from "./t3/host.ts";
 import type { ModelSelection, SteerFate, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
 import { COMPACT_TEXT, currentRun, isTerminal, openItem, steerPlan, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { taskSection } from "./taskState.ts";
@@ -148,6 +149,10 @@ export function cleanProfile(alias: string | null, persona: string | null): Prof
   const character = (persona ?? "").trim();
   if (name.length > ALIAS_MAX || character.length > PERSONA_MAX) return null;
   return { alias: name || null, persona: character || null };
+}
+
+export function withHostRules(rules: string): string {
+  return [rules.trimEnd(), t3Host().rules].filter(Boolean).join("\n\n");
 }
 
 export function withProfile(rules: string, profile: Profile, projectName: string): string {
@@ -470,7 +475,8 @@ export class Agents {
       .replaceAll("{{provider}}", this.provider(agent.id))
       .replaceAll("{{subProvider}}", agent.subProvider?.[0] ?? (this.deps.cfg.subProvider || "claudeAgent"))
       .replaceAll("{{crewMaintainer}}", other)
-      .replaceAll("{{owner}}", ownerName());
+      .replaceAll("{{owner}}", ownerName())
+      .replace(/\{\{t3:(\w+)\}\}/g, (_, tool: string) => t3Host().tool(tool));
   }
 
   ownInstances(agentId: string, role: Role): string[] {
@@ -594,14 +600,14 @@ export class Agents {
 
   renderRules(agent: AgentConfig): string {
     const { shared, identity } = this.ruleSources(agent);
-    return withProfile(this.fill(agent, `${shared.trimEnd()}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
+    return withProfile(this.fill(agent, `${withHostRules(shared)}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
   }
 
   rulesVersion(agent: AgentConfig): string {
     const { shared, identity } = this.ruleSources(agent);
     const maintainer = this.crewMaintainer();
     const crew = maintainer === null ? "" : maintainer === agent.id ? "\0maintains Crew" : `\0Crew: ${maintainer}`;
-    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).digest("hex").slice(0, 16);
+    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).update(t3Host().rules).digest("hex").slice(0, 16);
   }
 
   writeRules(agent: AgentConfig): void {
@@ -611,7 +617,7 @@ export class Agents {
 
   subagentPreamble(agentId: string): string {
     const agent = this.config(agentId);
-    return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n")).trim();
+    return this.fill(agent, withHostRules(this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n"))).trim();
   }
 
   moveOldMemory(agentId: string): void {

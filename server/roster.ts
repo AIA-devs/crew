@@ -10,6 +10,7 @@ import { AGENT_ID, type AgentConfig, appAgentFile, appAreaFile, type Config, rea
 import { errorText, UserError } from "./errors.ts";
 import { CREW_MESSAGES, ownerHeader, ownerName } from "./protocol.ts";
 import type { Store } from "./store.ts";
+import { t3Host } from "./t3/host.ts";
 import { type T3, threadGone } from "./t3/types.ts";
 import { AGENT_ERRORS } from "./texts.ts";
 import { giveToAgent, toolMessage } from "./toolMessages.ts";
@@ -120,7 +121,7 @@ const THREAD_LINK_ERROR = "Paste a T3 Code thread link from this Crew server's T
 export function threadReference(link: string): { environmentId: string; threadId: string } | null {
   try {
     const url = new URL(link);
-    if (url.origin !== "https://app.t3.codes" || url.username || url.password) return null;
+    if (!t3Host().origins.includes(url.origin) || url.username || url.password) return null;
     const parts = url.pathname.replace(/^\/threads\//, "/").split("/");
     if (parts.length !== 3) return null;
     const environmentId = decodeURIComponent(parts[1]!);

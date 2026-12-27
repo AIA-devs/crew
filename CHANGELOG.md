@@ -14,6 +14,10 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Crew can work with [Talia](https://github.com/talialabs/talia) instead of T3 Code: set `CREW_T3=talia` in `crew.env`. Agents then know Talia's tools by their names, and thread links open Talia. Without the setting nothing changes.
+
 ## 0.1.0 (69) - 2026-12-27
 
 ### Web and iPhone

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { WebSocketServer } from "ws";
+import { TALIA } from "../server/t3/host.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -143,6 +144,15 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     assert.deepEqual(commands.map((c) => [c.type, c.threadId, c.text, c.dispatchMode.type]), [["message.dispatch", "th-1", "[Andrei · call]\nну что там?", "queue_after_active"]]);
     assert.deepEqual(sent, { runId: "run:th-1:1", delivery: "queued" });
     assert.deepEqual(threadCli(), []);
+  });
+
+  test("with Talia the session of the WebSocket is asked for and ended with the data folder too", async () => {
+    const talia = new RealT3({ db: dbPath, bin, runtimeFile, organizeTimeoutMs: 3000, host: TALIA, home: "/talia-home" });
+    await talia.settle("th-1", "r");
+    await talia.close();
+    const auth = cli().filter((call) => call.args[0] === "auth");
+    assert.deepEqual(auth.map((call) => call.args[2]), ["issue", "revoke"]);
+    for (const call of auth) assert.deepEqual(call.args.slice(-2), ["--base-dir", "/talia-home"]);
   });
 
   test("without T3's WebSocket a message is sent by the CLI", async () => {

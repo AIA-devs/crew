@@ -98,5 +98,6 @@ export function renderRules(policy: Policy, vars: { memoryDir: string; crew: str
     .replaceAll("{{projectRoot}}", "/home/orchestrator/projects/trailbook")
     .replaceAll("{{memoryDir}}", vars.memoryDir)
     .replaceAll("{{crew}}", vars.crew)
-    .replaceAll("{{owner}}", "Andrei");
+    .replaceAll("{{owner}}", "Andrei")
+    .replace(/\{\{t3:(\w+)\}\}/g, "t3_$1");
 }

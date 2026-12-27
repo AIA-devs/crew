@@ -8,6 +8,7 @@ import { repoRoot } from "../server/config.ts";
 import { type ContextInput, decideContext, sizeLimit } from "../server/context.ts";
 import { CREW_MESSAGES, formatStamp, inQuietHours, parseTopic, setOwnerName, stampHeader, stripControl } from "../server/protocol.ts";
 import { repositoryNow } from "../server/repo.ts";
+import { T3_CODE, TALIA } from "../server/t3/host.ts";
 import { boot, BOOT_INPUT, Clock, fixture, makeApp, sentTo, type TestApp, unstamp, userMessages, startSub } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -436,6 +437,26 @@ describe("new contexts", () => {
     assert.equal(app.fake.runs(thread).length, 2);
     const start = app.fake.calls.find((entry) => entry.kind === "start");
     assert.equal(start && start.kind === "start" ? start.input.effort : null, "medium", "the new context's first turn in a call starts at the call's effort");
+  });
+
+  test("CREW_T3 decides how T3's tools are called in the rules, the sub-agent's preamble and Crew's messages; the rules' version follows", async () => {
+    const written = (host: typeof T3_CODE) => {
+      const fx = fixture({ CREW_RULES_DIR: join(repoRoot, "agents") });
+      app = makeApp({ fx: { ...fx, cfg: { ...fx.cfg, t3Host: host } } });
+      const alpha = app.agents.config("alpha");
+      return { rules: app.agents.renderRules(alpha), sub: app.agents.subagentPreamble("alpha"), version: app.agents.rulesVersion(alpha), messages: [CREW_MESSAGES.checkpoint, CREW_MESSAGES.prepare, CREW_MESSAGES.archivePrevious("th-1")] };
+    };
+    const talia = written(TALIA);
+    const t3 = written(T3_CODE);
+    for (const tool of ["thread_interrupt", "thread_organize", "thread_configure"]) {
+      assert.ok(t3.rules.includes(`t3_${tool}`), tool);
+      assert.ok(talia.rules.includes(tool) && !talia.rules.includes(`t3_${tool}`), tool);
+    }
+    for (const text of t3.messages) assert.match(text, /T3 tool t3_thread_organize, action "archive"/);
+    for (const text of talia.messages) assert.match(text, /T3 tool thread_organize, action "archive"/);
+    for (const text of [t3.rules, t3.sub]) assert.doesNotMatch(text, /talia|\{\{t3:/i);
+    for (const text of [talia.rules, talia.sub]) assert.equal(text.split("## T3 is Talia here").length, 2);
+    assert.notEqual(t3.version, talia.version);
   });
 
   test("CREW_PROVIDER starts super agent threads on that T3 provider instance and names it in the rules and every message's model selection; sub-agents keep the default", async () => {
