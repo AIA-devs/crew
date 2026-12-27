@@ -216,8 +216,8 @@ public enum AudioFiles {
 
 public enum AttachmentLimits {
     public static let maxPerMessage: Int = 10
-    public static let maxFileBytes: Int = 25 * 1024 * 1024
-    public static let maxAudioBytes: Int = 500 * 1024 * 1024
+    public static let maxFileBytes: Int = 500 * 1024 * 1024
+    public static let maxMemoryBytes: Int = 25 * 1024 * 1024
     public static let maxVideoBytes: Int = 2 * 1024 * 1024 * 1024
     public static let imageMaxSide: Int = 2000
     public static let imageSoftMaxBytes: Int = 3_670_016
@@ -225,15 +225,11 @@ public enum AttachmentLimits {
     public static let inlineImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
     public static func maxBytes(mime: String, name: String) -> Int {
-        if AudioFiles.isAudio(mime: mime, name: name) { return maxAudioBytes }
-        if VideoFiles.isVideo(mime: mime, name: name) { return maxVideoBytes }
-        return maxFileBytes
+        VideoFiles.isVideo(mime: mime, name: name) ? maxVideoBytes : maxFileBytes
     }
 
     public static func tooLargeText(mime: String, name: String) -> String {
-        if AudioFiles.isAudio(mime: mime, name: name) { return "Larger than 500 MB" }
-        if VideoFiles.isVideo(mime: mime, name: name) { return "Larger than 2 GB" }
-        return "Larger than 25 MB"
+        VideoFiles.isVideo(mime: mime, name: name) ? "Larger than 2 GB" : "Larger than 500 MB"
     }
 
     public static func problem(size: Int, mime: String, name: String) -> String? {
@@ -243,7 +239,7 @@ public enum AttachmentLimits {
     }
 
     public static func uploadsFromDisk(mime: String, name: String, size: Int) -> Bool {
-        AudioFiles.isAudio(mime: mime, name: name) || VideoFiles.isVideo(mime: mime, name: name) || size > maxFileBytes
+        AudioFiles.isAudio(mime: mime, name: name) || VideoFiles.isVideo(mime: mime, name: name) || size > maxMemoryBytes
     }
 }
 

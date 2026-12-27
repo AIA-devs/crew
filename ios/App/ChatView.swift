@@ -261,7 +261,7 @@ struct ChatView: View {
         let calendar: Calendar = Calendar.current
         let key = ChatRowsCache.Key(
             messages: state.messages(for: agentId),
-            pending: CrewState.chatPending(outbox, agentId: agentId),
+            pending: CrewState.chatPending(model.chatOutbox, agentId: agentId),
             typing: state.wantsTyping(agentId: agentId, outbox: outbox, now: now),
             divider: currentDivider,
             day: ChatDay.key(now, calendar: calendar),

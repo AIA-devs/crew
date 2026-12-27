@@ -1,3 +1,4 @@
+import CrewKit
 import UIKit
 
 @MainActor
@@ -17,12 +18,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         cards.install()
         callKit.install()
         BackgroundFileUploader.shared.start()
+        model.shares.handOver = { [weak self] (package: SharePackage, files: [Attachment]) async -> Bool in
+            await self?.push.deliver(package, files: files) ?? false
+        }
+        model.shares.start()
         #endif
         return true
     }
 
     #if !targetEnvironment(macCatalyst)
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        if model.shares.handleEvents(identifier: identifier, completion: completionHandler) { return }
         BackgroundFileUploader.shared.handleEvents(identifier: identifier, completion: completionHandler)
     }
     #endif

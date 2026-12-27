@@ -101,7 +101,7 @@ final class AttachmentDraftTests: XCTestCase {
         XCTAssertEqual(drafts.draft("a")?.state, .failed)
         XCTAssertEqual(drafts.draft("a")?.error, "The file is empty")
         XCTAssertFalse(drafts.prepared("b", name: "archive.zip", mime: "application/zip", size: AttachmentLimits.maxFileBytes + 1))
-        XCTAssertEqual(drafts.draft("b")?.error, "Larger than 25 MB")
+        XCTAssertEqual(drafts.draft("b")?.error, "Larger than 500 MB")
         XCTAssertEqual(drafts.draft("b")?.size, AttachmentLimits.maxFileBytes + 1)
         XCTAssertTrue(drafts.prepared("c", name: "IMG.jpg", mime: "image/jpeg", size: AttachmentLimits.maxFileBytes))
         let ready = drafts.draft("c")
@@ -218,10 +218,10 @@ final class AttachmentDraftTests: XCTestCase {
         uploads.prepared(id, data: Data(repeating: 2, count: 2048), name: "report.pdf", mime: "application/pdf")
         let first = await eventually { fake.count == 1 }
         XCTAssertTrue(first)
-        fake.fail(0, UploadFailure.server("The file is larger than 25 MB."))
+        fake.fail(0, UploadFailure.server("The file is larger than 500 MB."))
         let failed = await eventually { @MainActor in uploads.list(for: "rvn").first?.state == .failed }
         XCTAssertTrue(failed)
-        XCTAssertEqual(uploads.list(for: "rvn").first?.error, "The file is larger than 25 MB.")
+        XCTAssertEqual(uploads.list(for: "rvn").first?.error, "The file is larger than 500 MB.")
         XCTAssertEqual(uploads.readiness(for: "rvn"), .failed)
 
         uploads.retry(id)

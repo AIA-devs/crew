@@ -120,6 +120,22 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
         return result
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func deliver(_ package: SharePackage, files: [Attachment]) async -> Bool {
+        guard model.serverURL == package.server else { return false }
+        model.keepShare(package, files: files)
+        let submit = { (connection: CrewConnection) async -> String in
+            await connection.sendText(agentId: package.agentId, text: package.text, attachments: files, clientId: package.id)
+        }
+        if UIApplication.shared.applicationState == .background {
+            await deliver(submit)
+        } else {
+            _ = await submit(model.connection)
+        }
+        return true
+    }
+    #endif
+
     static func categories() -> Set<UNNotificationCategory> {
         let yes = UNNotificationAction(identifier: PushActionID.yes, title: "Yes", options: [])
         let answer = UNTextInputNotificationAction(identifier: PushActionID.answer, title: "Answer", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")

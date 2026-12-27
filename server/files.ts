@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -7,10 +7,13 @@ import type { FileRow, Store, TranscriptInfo } from "./store.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import { clock, describeVideo, FRAMES_FILE, POSTER_FILE, SOUND_FILE, type VideoTools } from "./video.ts";
 
-export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const FILE_MAX_BYTES = 500 * 1024 * 1024;
 export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
 export const ATTACH_MAX = 10;
 export const UNUSED_FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const DISK_RESERVE_BYTES = 1024 * 1024 * 1024;
+const DISK_CHECK_BYTES = 32 * 1024 * 1024;
+const IMAGE_HEAD_BYTES = 8 * 1024 * 1024;
 const PARTIAL_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD = ".upload";
 export const NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -158,6 +161,26 @@ export function sniffImage(bytes: Buffer): { mime: string; width: number; height
     }
   }
   return null;
+}
+
+function sniffImageFile(path: string, size: number): ReturnType<typeof sniffImage> {
+  const fd = openSync(path, "r");
+  try {
+    const start = readAt(fd, 0, Math.min(size, 64 * 1024));
+    const jpeg = start[0] === 0xff && start[1] === 0xd8;
+    return sniffImage(start) ?? (jpeg && size > start.length ? sniffImage(readAt(fd, 0, Math.min(size, IMAGE_HEAD_BYTES))) : null);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function imageMime(image: { mime: string } | null, declared: string): string {
+  return image ? image.mime : NATIVE_IMAGE_MIMES.has(declared) ? "application/octet-stream" : declared;
+}
+
+function freeBytes(dir: string): number {
+  const disk = statfsSync(dir);
+  return disk.bavail * disk.bsize;
 }
 
 export function normalizeMime(raw: string | null | undefined, name: string): string {
@@ -335,13 +358,25 @@ export class Files {
   private readonly store: Store;
   private readonly clock: () => Date;
   private readonly log: (kind: string, detail: object) => void;
+  private readonly free: (dir: string) => number;
 
-  constructor(opts: { home: string; store: Store; clock: () => Date; video?: VideoTools | null; log?: (kind: string, detail: object) => void }) {
+  constructor(opts: { home: string; store: Store; clock: () => Date; video?: VideoTools | null; log?: (kind: string, detail: object) => void; free?: (dir: string) => number }) {
     this.dir = join(opts.home, "files");
     this.store = opts.store;
     this.clock = opts.clock;
     this.video = opts.video ?? null;
     this.log = opts.log ?? (() => {});
+    this.free = opts.free ?? freeBytes;
+  }
+
+  hasRoom(bytes: number): boolean {
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      return this.free(this.dir) - bytes >= DISK_RESERVE_BYTES;
+    } catch (error) {
+      this.log("disk-check-failed", { error: (error as Error).message });
+      return true;
+    }
   }
 
   pathOf(file: { id: string; name: string }): string {
@@ -373,7 +408,7 @@ export class Files {
   save(agentId: string, rawName: string, rawMime: string | null, bytes: Buffer): Attachment {
     const image = sniffImage(bytes);
     const declared = normalizeMime(rawMime, rawName);
-    const mime = image ? image.mime : declared.startsWith("image/") && NATIVE_IMAGE_MIMES.has(declared) ? "application/octet-stream" : declared;
+    const mime = imageMime(image, declared);
     const name = safeName(rawName, mime);
     const id = `f${randomBytes(10).toString("hex")}`;
     const folder = join(this.dir, id);
@@ -382,20 +417,25 @@ export class Files {
     return toAttachment(this.store.addFile({ id, agentId, name, mime, size: bytes.length, width: image?.width ?? null, height: image?.height ?? null }));
   }
 
-  async saveStream(agentId: string, rawName: string, rawMime: string | null, body: AsyncIterable<Buffer>, max: number): Promise<Attachment | "too-large" | "empty"> {
-    const mime = normalizeMime(rawMime, rawName);
-    const name = safeName(rawName, mime);
+  async saveStream(agentId: string, rawName: string, rawMime: string | null, body: AsyncIterable<Buffer>, max: number): Promise<Attachment | "too-large" | "empty" | "no-space"> {
+    const declared = normalizeMime(rawMime, rawName);
     const id = `f${randomBytes(10).toString("hex")}`;
     const folder = join(this.dir, id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const part = join(folder, PARTIAL_UPLOAD);
     let size = 0;
-    let tooLarge = false;
+    let checked = 0;
+    let refused: "too-large" | "no-space" | null = null;
+    const full = () => !this.hasRoom(0);
     const limit = new Transform({
       transform(chunk: Buffer, _encoding, done) {
         size += chunk.length;
-        if (size > max) tooLarge = true;
-        done(null, tooLarge ? undefined : chunk);
+        if (refused === null && size > max) refused = "too-large";
+        if (refused === null && size - checked >= DISK_CHECK_BYTES) {
+          checked = size;
+          if (full()) refused = "no-space";
+        }
+        done(null, refused ? undefined : chunk);
       },
     });
     try {
@@ -404,10 +444,13 @@ export class Files {
       rmSync(folder, { recursive: true, force: true });
       throw error;
     }
-    if (tooLarge || size === 0) {
+    if (refused || size === 0) {
       rmSync(folder, { recursive: true, force: true });
-      return tooLarge ? "too-large" : "empty";
+      return refused ?? "empty";
     }
+    const image = sniffImageFile(part, size);
+    const mime = imageMime(image, declared);
+    const name = safeName(rawName, mime);
     const path = join(folder, name);
     renameSync(part, path);
     if (isVideo(mime, name)) {
@@ -419,7 +462,7 @@ export class Files {
       return toAttachment(row);
     }
     const duration = isAudio(mime, name) ? audioDuration(path) : null;
-    return toAttachment(this.store.addFile({ id, agentId, name, mime, size, width: null, height: null, duration }));
+    return toAttachment(this.store.addFile({ id, agentId, name, mime, size, width: image?.width ?? null, height: image?.height ?? null, duration }));
   }
 
   saveText(agentId: string, rawName: string, text: string, messageId: number | null): FileRow {
@@ -434,6 +477,13 @@ export class Files {
 
   get(id: string): FileRow | null {
     return /^f[0-9a-f]{20}$/.test(id) ? this.store.file(id) : null;
+  }
+
+  remove(id: string): void {
+    const row = this.get(id);
+    if (!row || row.messageId !== null) return;
+    rmSync(join(this.dir, row.id), { recursive: true, force: true });
+    this.store.deleteFile(row.id);
   }
 
   claim(agentId: string, raw: unknown): AttachedFile[] | { error: string } {

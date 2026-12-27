@@ -31,6 +31,18 @@ function raw(port: number, path: string, headers: Record<string, string> = {}): 
   });
 }
 
+function declare(port: number, name: string, type: string, length: number): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, method: "POST", path: `/api/files?agent=alpha&name=${name}`, headers: { "content-type": type, "content-length": String(length) } }, (res) => {
+      let body = "";
+      res.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("error", reject);
+    req.write(Buffer.alloc(1024));
+  });
+}
+
 describe("HTTP server", () => {
   let app: TestApp;
   afterEach(async () => {
@@ -339,9 +351,12 @@ describe("HTTP server", () => {
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { ok: false, error: "No such agent." });
     assert.equal((await upload("agent=alpha&name=x.txt", "")).status, 400);
-    const big = await upload("agent=alpha&name=big.bin", new Uint8Array(25 * 1024 * 1024 + 1));
-    assert.equal(big.status, 413);
-    assert.deepEqual(await big.json(), { ok: false, error: "The file is larger than 25 MB." });
+    const big = await declare(port, "big.zip", "application/zip", 500 * 1024 * 1024 + 1);
+    assert.deepEqual([big.status, JSON.parse(big.body)], [413, { ok: false, error: "The file is larger than 500 MB." }]);
+    const archive = await upload("agent=alpha&name=all.zip", new Uint8Array(26 * 1024 * 1024), { "content-type": "application/zip" });
+    assert.equal(archive.status, 200, "an ordinary file over 25 MB is taken");
+    const liar = await upload("agent=alpha&name=x.png", "no picture", { "content-type": "image/png" });
+    assert.equal(((await liar.json()) as { file: { mime: string } }).file.mime, "application/octet-stream");
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha`)).status, 405);
     assert.equal(app.store.events("upload-origin-rejected").length, 1);
   });
@@ -358,17 +373,25 @@ describe("HTTP server", () => {
     assert.deepEqual(readdirSync(join(app.fx.home, "files", file.id)), ["Новая запись 12.m4a"]);
     const byName = await fetch(`http://127.0.0.1:${port}/api/files?agent=alpha&name=memo.m4a`, { method: "POST", body: new Uint8Array(m4a(61)) });
     assert.equal(((await byName.json()) as { file: { duration: number } }).file.duration, 61, "a recording without a type is known by its extension");
-    const refused = await new Promise<{ status: number; body: string }>((resolve, reject) => {
-      const req = request({ host: "127.0.0.1", port, method: "POST", path: "/api/files?agent=alpha&name=long.m4a", headers: { "content-type": "audio/mp4", "content-length": String(500 * 1024 * 1024 + 1) } }, (res) => {
-        let body = "";
-        res.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-      });
-      req.on("error", reject);
-      req.write(Buffer.alloc(1024));
-    });
+    const refused = await declare(port, "long.m4a", "audio/mp4", 500 * 1024 * 1024 + 1);
     assert.equal(refused.status, 413);
     assert.deepEqual(JSON.parse(refused.body), { ok: false, error: "The recording is larger than 500 MB." });
+  });
+
+  test("a file the disk has no room for is refused before its bytes are read, and one that fills the disk on the way leaves nothing behind", async () => {
+    let free = 3 * 1024 ** 3;
+    app = makeApp({ overrides: { diskFree: () => free } });
+    const port = await app.listen();
+    const post = (bytes: number) => fetch(`http://127.0.0.1:${port}/api/files?agent=alpha&name=a.zip`, { method: "POST", body: new Uint8Array(bytes) });
+    assert.equal((await post(1000)).status, 200);
+    free = 1024 ** 3 + 400 * 1024 * 1024;
+    const early = await declare(port, "b.zip", "application/zip", 450 * 1024 * 1024);
+    assert.deepEqual([early.status, JSON.parse(early.body)], [507, { ok: false, error: "The server’s disk has no room for this file." }]);
+    let asked = 0;
+    app.files.hasRoom = () => (asked += 1) < 2;
+    assert.equal((await post(40 * 1024 * 1024)).status, 507);
+    assert.equal(readdirSync(join(app.fx.home, "files")).length, 1);
+    assert.equal(app.store.events("upload-no-space").length, 2);
   });
 
   test("GET /files/<id> serves pictures, PDFs and text inline and anything else as a download, never sniffed or scripted", async () => {

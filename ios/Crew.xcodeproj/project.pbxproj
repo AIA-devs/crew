@@ -11,7 +11,9 @@
 		72BA51B956577651E89F4B86 /* CrewCards.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 52AD7E8BB4AFECD6A0A061B2 /* CrewCards.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		781051DEBBF0C991B59B0696 /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = B93C8D19B4CCDE8587624CC7 /* CrewKit */; };
 		83857B2F474B85F71617D07E /* CrewNotification.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CC8D9FE3138C30BC0838E7AA /* CrewNotification.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8C9CA0844A120B95E0599CF6 /* CrewShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5E3649F380E9F8658A0E41E5 /* CrewShare.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A075BD3F04C992E70DAD9BBF /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = 41F8C2614BE486F3E8B7B199 /* CrewKit */; };
+		F2661B13ABB2B303DB915B88 /* CrewKit in Frameworks */ = {isa = PBXBuildFile; productRef = 36F01EE7BCD4BBF34A018BE6 /* CrewKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +38,13 @@
 			remoteGlobalIDString = DB1DDEE5424994CF84D20D5F;
 			remoteInfo = CrewCards;
 		};
+		EC8FD8474911DC531C57DA9F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3A33FA42F96C28B4CB84FD6E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 52375B0500895EF551F4943C;
+			remoteInfo = CrewShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -47,6 +56,7 @@
 			files = (
 				72BA51B956577651E89F4B86 /* CrewCards.appex in Embed Foundation Extensions */,
 				83857B2F474B85F71617D07E /* CrewNotification.appex in Embed Foundation Extensions */,
+				8C9CA0844A120B95E0599CF6 /* CrewShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -56,6 +66,7 @@
 /* Begin PBXFileReference section */
 		0870C5EE89A44F83250838B7 /* Crew.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Crew.xcconfig; sourceTree = "<group>"; };
 		52AD7E8BB4AFECD6A0A061B2 /* CrewCards.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CrewCards.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E3649F380E9F8658A0E41E5 /* CrewShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CrewShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		827ED833F616C1E55BA8A150 /* Crew.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Crew.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		88223245465E9571DD8F9320 /* CrewKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CrewKit; path = CrewKit; sourceTree = SOURCE_ROOT; };
 		97521005D2BD5789C322A085 /* CrewUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CrewUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -108,6 +119,24 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
+		B3D40C7DECEABFE3B27AF236 /* Sharing */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Sharing;
+			sourceTree = "<group>";
+		};
+		D0FC988C343FA1CDEB58DFBE /* CrewShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = CrewShare;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -124,6 +153,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				781051DEBBF0C991B59B0696 /* CrewKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		57B20258B079DBFC89CA4712 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F2661B13ABB2B303DB915B88 /* CrewKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -146,7 +183,9 @@
 				381D679DB9501472A6764102 /* Config */,
 				5105F952ABB29C992E0BFDE7 /* CrewCards */,
 				03EFB97369A202830AAC63AD /* CrewNotification */,
+				D0FC988C343FA1CDEB58DFBE /* CrewShare */,
 				774852CFA0263DA18A7062FB /* Shared */,
+				B3D40C7DECEABFE3B27AF236 /* Sharing */,
 				A11F6E071A9EF443469BF181 /* UITests */,
 				2C037C643978E114C2513150 /* Products */,
 			);
@@ -158,6 +197,7 @@
 				827ED833F616C1E55BA8A150 /* Crew.app */,
 				52AD7E8BB4AFECD6A0A061B2 /* CrewCards.appex */,
 				CC8D9FE3138C30BC0838E7AA /* CrewNotification.appex */,
+				5E3649F380E9F8658A0E41E5 /* CrewShare.appex */,
 				97521005D2BD5789C322A085 /* CrewUITests.xctest */,
 			);
 			name = Products;
@@ -220,6 +260,31 @@
 			productReference = CC8D9FE3138C30BC0838E7AA /* CrewNotification.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		52375B0500895EF551F4943C /* CrewShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EB0AB9D57AEEF2B63D5AB4B2 /* Build configuration list for PBXNativeTarget "CrewShare" */;
+			buildPhases = (
+				BFB571540BF5768A51742564 /* Sources */,
+				0D3BC25B7A19F5E7DC9302D8 /* Resources */,
+				57B20258B079DBFC89CA4712 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D0FC988C343FA1CDEB58DFBE /* CrewShare */,
+				774852CFA0263DA18A7062FB /* Shared */,
+				B3D40C7DECEABFE3B27AF236 /* Sharing */,
+			);
+			name = CrewShare;
+			packageProductDependencies = (
+				36F01EE7BCD4BBF34A018BE6 /* CrewKit */,
+			);
+			productName = CrewShare;
+			productReference = 5E3649F380E9F8658A0E41E5 /* CrewShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		CC93C24CF23B8F456819F3FB /* Crew */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 969CFD4B96EF643F934C3563 /* Build configuration list for PBXNativeTarget "Crew" */;
@@ -234,10 +299,12 @@
 			dependencies = (
 				1A130EB0C4E75DD04C8576D0 /* PBXTargetDependency */,
 				C83A3EB984D682C20549B723 /* PBXTargetDependency */,
+				FA828E3B154C4E1B75B9D310 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				745D21815A528ACBDCB759A8 /* App */,
 				774852CFA0263DA18A7062FB /* Shared */,
+				B3D40C7DECEABFE3B27AF236 /* Sharing */,
 			);
 			name = Crew;
 			packageProductDependencies = (
@@ -289,6 +356,10 @@
 						DevelopmentTeam = KMW2MBWU83;
 						ProvisioningStyle = Automatic;
 					};
+					52375B0500895EF551F4943C = {
+						DevelopmentTeam = KMW2MBWU83;
+						ProvisioningStyle = Automatic;
+					};
 					CC93C24CF23B8F456819F3FB = {
 						DevelopmentTeam = KMW2MBWU83;
 						ProvisioningStyle = Automatic;
@@ -319,12 +390,20 @@
 				CC93C24CF23B8F456819F3FB /* Crew */,
 				DB1DDEE5424994CF84D20D5F /* CrewCards */,
 				3E1B93CBB6C51BE141A42AF3 /* CrewNotification */,
+				52375B0500895EF551F4943C /* CrewShare */,
 				34671939BCCB44CC4704FA03 /* CrewUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		0D3BC25B7A19F5E7DC9302D8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		20282B517BD6FDBC97241CCC /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -384,6 +463,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BFB571540BF5768A51742564 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -403,6 +489,12 @@
 			platformFilter = ios;
 			target = 3E1B93CBB6C51BE141A42AF3 /* CrewNotification */;
 			targetProxy = 8B47A3F8B1DDCBFFE752C8C2 /* PBXContainerItemProxy */;
+		};
+		FA828E3B154C4E1B75B9D310 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 52375B0500895EF551F4943C /* CrewShare */;
+			targetProxy = EC8FD8474911DC531C57DA9F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -483,6 +575,33 @@
 				TEST_TARGET_NAME = Crew;
 			};
 			name = Debug;
+		};
+		4783A4C6A462448982D176A1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/CrewShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = KMW2MBWU83;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/CrewShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Crew;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CREW_BUNDLE_ID).share";
+				PRODUCT_NAME = CrewShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
 		};
 		5D2C3B24B0E3DDDFC99CE0AC /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -591,6 +710,33 @@
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
+		};
+		86685B35C525F47DE67F6CC9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/CrewShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = KMW2MBWU83;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/CrewShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Crew;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CREW_BUNDLE_ID).share";
+				PRODUCT_NAME = CrewShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
 		};
 		A481F60F7F0998660279213E /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -814,6 +960,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		EB0AB9D57AEEF2B63D5AB4B2 /* Build configuration list for PBXNativeTarget "CrewShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				86685B35C525F47DE67F6CC9 /* Debug */,
+				4783A4C6A462448982D176A1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -824,6 +979,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		36F01EE7BCD4BBF34A018BE6 /* CrewKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CrewKit;
+		};
 		41F8C2614BE486F3E8B7B199 /* CrewKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CrewKit;
