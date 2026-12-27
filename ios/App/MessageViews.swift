@@ -706,6 +706,8 @@ struct PendingBubble: View {
             }
             if item.failed {
                 failedLine
+            } else if let status = model.shareStatus(item.clientId) {
+                waitingLine(status)
             }
         }
         .sheet(isPresented: $selecting) {
@@ -766,6 +768,21 @@ struct PendingBubble: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func waitingLine(_ status: String) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: status + " · ")
+                .monospacedDigit()
+            Button("Delete") {
+                model.discard(item.clientId)
+            }
+        }
+        .font(.crew(.caption))
+        .foregroundStyle(Palette.text2)
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+    }
+
     static func failedText(_ item: OutboxItem) -> String {
         if let error = item.error, !error.isEmpty { return "Not delivered: \(error)" }
         return "Not delivered"
@@ -792,7 +809,7 @@ struct PendingBubble: View {
                 Label("Select Text", systemImage: "character.cursor.ibeam")
             }
         }
-        if item.failed {
+        if item.failed || model.shareStatus(item.clientId) != nil {
             Divider()
             Button(role: .destructive) {
                 model.discard(item.clientId)

@@ -3,8 +3,7 @@ import { toast } from "./toast.ts";
 import type { Attachment } from "./types.ts";
 
 export const ATTACH_MAX = 10;
-export const FILE_MAX_BYTES = 25 * 1024 * 1024;
-export const AUDIO_MAX_BYTES = 500 * 1024 * 1024;
+export const FILE_MAX_BYTES = 500 * 1024 * 1024;
 const AUDIO_EXTENSIONS = new Set(["m4a", "mp3", "wav", "aac", "caf", "ogg", "oga", "opus", "flac", "amr", "aif", "aiff", "weba"]);
 export const IMAGE_MAX_SIDE = 2000;
 const IMAGE_SOFT_MAX_BYTES = 3.5 * 1024 * 1024;
@@ -164,9 +163,8 @@ export async function prepareImage(file: File): Promise<Prepared> {
 function upload(agentId: string, key: string): void {
   const prepared = blobs.get(key);
   if (!prepared) return;
-  const audio = isAudio({ mime: prepared.mime, name: prepared.name });
-  if (prepared.blob.size > (audio ? AUDIO_MAX_BYTES : FILE_MAX_BYTES)) {
-    patch(agentId, key, { state: "failed", error: audio ? "Larger than 500 MB" : "Larger than 25 MB" });
+  if (prepared.blob.size > FILE_MAX_BYTES) {
+    patch(agentId, key, { state: "failed", error: "Larger than 500 MB" });
     return;
   }
   if (prepared.blob.size === 0) {

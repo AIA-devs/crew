@@ -515,6 +515,11 @@ export class Store {
     return row ? this.toMessage(row) : null;
   }
 
+  messageOfClient(agentId: string, clientId: string): Message | null {
+    const row = this.db.prepare("SELECT * FROM messages WHERE agent_id = ? AND role = 'andrei' AND kind = 'text' AND json_extract(body_json, '$.clientId') = ? ORDER BY id DESC LIMIT 1").get(agentId, clientId);
+    return row ? this.toMessage(row) : null;
+  }
+
   recentMessages(agentId: string, limit: number): Message[] {
     return this.db
       .prepare("SELECT * FROM (SELECT * FROM messages WHERE agent_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC")
@@ -784,6 +789,10 @@ export class Store {
 
   updateClientFrame(clientId: string, ack: Record<string, unknown>): void {
     this.db.prepare("UPDATE client_frames SET ack_json = ? WHERE client_id = ?").run(JSON.stringify(ack), clientId);
+  }
+
+  deleteClientFrame(clientId: string): void {
+    this.db.prepare("DELETE FROM client_frames WHERE client_id = ?").run(clientId);
   }
 
   pruneClientFrames(before: string): void {

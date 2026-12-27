@@ -47,6 +47,9 @@ final class CrewModel {
     private let snapshots: SnapshotStore?
     #if targetEnvironment(macCatalyst)
     let desk: DeskSession = DeskSession()
+    #else
+    let shares: ShareOutbox = ShareOutbox()
+    @ObservationIgnored private var shareContext: ShareContext?
     #endif
 
     init() {
@@ -137,6 +140,10 @@ final class CrewModel {
         }
         switch event {
         case .changed(let snapshot):
+            #if !targetEnvironment(macCatalyst)
+            let opened: Bool = state.connection != .open && snapshot.state.connection == .open
+            shares.note(snapshot.state)
+            #endif
             state = snapshot.state
             let outboxChanged: Bool = snapshot.outbox != outbox
             outbox = snapshot.outbox
@@ -147,6 +154,11 @@ final class CrewModel {
                 noteDraftChange()
             }
             scheduleSave()
+            #if !targetEnvironment(macCatalyst)
+            if opened {
+                shares.refresh()
+            }
+            #endif
             if cardSweep.shouldEnd(snapshot.state) {
                 onCardsIdle?()
             }
@@ -223,6 +235,9 @@ final class CrewModel {
         if let agentId {
             markRead(agentId)
         }
+        #if !targetEnvironment(macCatalyst)
+        shares.refresh()
+        #endif
     }
 
     @discardableResult
@@ -339,13 +354,53 @@ final class CrewModel {
         }
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func keepShare(_ package: SharePackage, files: [Attachment]) {
+        sending.append(PendingSend(clientId: package.id, agentId: package.agentId, text: package.text, attachments: files, createdAt: package.createdAt))
+        saveDrafts(wait: true)
+    }
+
+    private func saveShareContext() {
+        guard let store = SharedGroup.store, let serverURL else { return }
+        let theme: String = UserDefaults.standard.string(forKey: CrewTheme.key) ?? CrewTheme.system.rawValue
+        guard let next = ShareContext(state: state, server: serverURL, theme: theme), next != shareContext else { return }
+        shareContext = next
+        Task.detached(priority: .utility) {
+            store.setContext(next)
+        }
+    }
+    #endif
+
+    var chatOutbox: [OutboxItem] {
+        #if targetEnvironment(macCatalyst)
+        outbox
+        #else
+        shares.pending(server: serverURL) + outbox
+        #endif
+    }
+
+    func shareStatus(_ clientId: String) -> String? {
+        #if targetEnvironment(macCatalyst)
+        nil
+        #else
+        shares.status(clientId, online: state.connection == .open)
+        #endif
+    }
+
     func fileURL(_ fileId: String) -> URL? {
+        if ShareFileID.parse(fileId) != nil {
+            #if targetEnvironment(macCatalyst)
+            return nil
+            #else
+            return shares.fileURL(fileId)
+            #endif
+        }
         guard let serverURL else { return nil }
         return FileEndpoint.download(socket: serverURL, fileId: fileId)
     }
 
     func posterURL(_ fileId: String) -> URL? {
-        guard let serverURL else { return nil }
+        guard let serverURL, ShareFileID.parse(fileId) == nil else { return nil }
         return FileEndpoint.poster(socket: serverURL, fileId: fileId)
     }
 
@@ -476,14 +531,29 @@ final class CrewModel {
         Task.detached(priority: .utility) {
             try? store.save(current, server: server)
         }
+        #if !targetEnvironment(macCatalyst)
+        saveShareContext()
+        #endif
     }
 
     func retry(_ clientId: String) {
+        #if !targetEnvironment(macCatalyst)
+        if shares.holds(clientId) {
+            shares.retry(clientId)
+            return
+        }
+        #endif
         let connection = self.connection
         Task { await connection.retry(clientId: clientId) }
     }
 
     func discard(_ clientId: String) {
+        #if !targetEnvironment(macCatalyst)
+        if shares.holds(clientId) {
+            shares.delete(clientId)
+            return
+        }
+        #endif
         let connection = self.connection
         Task { await connection.discard(clientId: clientId) }
     }
@@ -621,6 +691,10 @@ final class CrewModel {
         saveTask = nil
         cachedState = nil
         snapshots?.clear()
+        #if !targetEnvironment(macCatalyst)
+        shareContext = nil
+        SharedGroup.store?.setContext(nil)
+        #endif
         let restored: ServerDrafts = savedDrafts.drafts(for: url.absoluteString).restorable(now: Date())
         restoreDrafts(restored)
         let connection = self.connection

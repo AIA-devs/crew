@@ -758,35 +758,7 @@ final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
     }
 }
 
-struct PreparedFile: Sendable {
-    var data: Data
-    var name: String
-    var mime: String
-    var preview: Data?
-}
-
-enum AttachmentPreparer {
-    static func mime(for type: UTType?, name: String) -> String {
-        if let mime = type?.preferredMIMEType {
-            return mime.lowercased()
-        }
-        let ext: String = (name as NSString).pathExtension
-        if !ext.isEmpty, let guessed = UTType(filenameExtension: ext)?.preferredMIMEType {
-            return guessed.lowercased()
-        }
-        if let audio = AudioFiles.mime(forName: name) {
-            return audio
-        }
-        if let video = VideoFiles.mime(forName: name) {
-            return video
-        }
-        return "application/octet-stream"
-    }
-
-    static func isImage(_ mime: String) -> Bool {
-        mime.lowercased().hasPrefix("image/")
-    }
-
+extension AttachmentPreparer {
     static func prepare(data: Data, name: String, mime: String) -> PreparedFile {
         guard isImage(mime) else {
             return PreparedFile(data: data, name: name, mime: mime, preview: nil)
@@ -825,58 +797,6 @@ enum AttachmentPreparer {
         }
         guard CGImageDestinationFinalize(destination) else { return nil }
         return output as Data
-    }
-
-    static func shrink(data: Data, name: String, mime: String) -> PreparedFile {
-        let original = PreparedFile(data: data, name: name, mime: mime, preview: nil)
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else {
-            return original
-        }
-        var plan: ImagePlan = ImageShrink.plan(mime: mime, name: name, width: width, height: height, bytes: data.count)
-        if plan.format == .original {
-            return original
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(plan.width, plan.height),
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return original
-        }
-        var best: PreparedFile? = nil
-        for _ in 0..<6 {
-            guard let encoded = encode(image, plan: plan) else { break }
-            best = PreparedFile(data: encoded, name: plan.name, mime: plan.mime, preview: nil)
-            guard let next = ImageShrink.next(after: plan, encodedBytes: encoded.count) else { break }
-            plan = next
-        }
-        return best ?? original
-    }
-
-    static func encode(_ image: CGImage, plan: ImagePlan) -> Data? {
-        let picture = UIImage(cgImage: image)
-        switch plan.format {
-        case .png:
-            return picture.pngData()
-        case .jpeg:
-            let size = CGSize(width: image.width, height: image.height)
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = true
-            let renderer = UIGraphicsImageRenderer(size: size, format: format)
-            return renderer.jpegData(withCompressionQuality: CGFloat(plan.quality)) { (context: UIGraphicsImageRendererContext) in
-                UIColor.white.setFill()
-                context.fill(CGRect(origin: .zero, size: size))
-                picture.draw(in: CGRect(origin: .zero, size: size))
-            }
-        case .original:
-            return nil
-        }
     }
 }
 

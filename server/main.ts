@@ -26,6 +26,7 @@ import { type GitRun, Roster } from "./roster.ts";
 import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
 import { Peers } from "./peers.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
+import { Shares } from "./shares.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
@@ -78,6 +79,7 @@ export type AppOverrides = {
   git?: GitRun;
   treePollMs?: number;
   videoTools?: VideoTools | null;
+  diskFree?: (dir: string) => number;
 };
 
 export type App = {
@@ -89,6 +91,7 @@ export type App = {
   chat: Chat;
   files: Files;
   transcripts: Transcripts;
+  shares: Shares;
   agents: Agents;
   subs: Subagents;
   actions: Actions;
@@ -243,7 +246,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     push?.observe(msg);
   };
   const chat = new Chat(store, broadcast);
-  const files = new Files({ home: cfg.home, store, clock, video: overrides.videoTools === undefined ? FfmpegTools.find() : overrides.videoTools, log: (kind, detail) => store.addEvent(kind, null, detail) });
+  const files = new Files({ home: cfg.home, store, clock, video: overrides.videoTools === undefined ? FfmpegTools.find() : overrides.videoTools, log: (kind, detail) => store.addEvent(kind, null, detail), free: overrides.diskFree });
   const sleep = new Sleep({ store, clock, broadcast });
   const todos = new Todos({ store, broadcast });
   let supervisor: Supervisor | null = null;
@@ -394,6 +397,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const memory = new Memory({ store, clock, dir: (agentId) => agents.memoryDir(agentId), has: (agentId) => agents.has(agentId), log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
   let ws: WsServer | null = null;
   const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
+  const shares = new Shares(cfg.home, { store, files, actions, clock, log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
@@ -584,6 +588,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     api,
     ws: wsServer,
     files,
+    shares,
     store,
     serverFiles: () => serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
@@ -611,6 +616,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const prune = () => {
     try {
       const removed = files.prune();
+      shares.prune();
       if (removed > 0) store.addEvent("files-pruned", null, { removed });
     } catch (error) {
       log("files-prune-failed", null, { error: errorText(error) });
@@ -630,6 +636,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     chat,
     files,
     transcripts,
+    shares,
     agents,
     subs,
     actions,
@@ -682,6 +689,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       prune();
       void tempFolders.kick();
       transcripts.resume();
+      shares.resume();
       void loginAlarm.prepare();
       keeping = setInterval(() => void keeper.tick().catch((error) => log("memory-pass-error", null, { error: errorText(error) })), KEEPER_POLL_MS);
       keeping.unref?.();
@@ -701,6 +709,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       watchdog.stop();
       schedules!.stop();
       await transcripts.stop();
+      await shares.idle();
       await tempFolders.stop();
       await supervisor!.idle();
       await logins.settled();

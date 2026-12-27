@@ -203,8 +203,8 @@ final class AttachmentTests: XCTestCase {
     func testUploadResponses() {
         let ok = Data(#"{"ok":true,"file":{"id":"f1","name":"a.png","mime":"image/png","size":10,"width":2,"height":3}}"#.utf8)
         XCTAssertEqual(UploadResponse.parse(status: 200, body: ok), .success(Attachment(id: "f1", name: "a.png", mime: "image/png", size: 10, width: 2, height: 3)))
-        let tooBig = Data(#"{"ok":false,"error":"The file is larger than 25 MB."}"#.utf8)
-        XCTAssertEqual(UploadResponse.parse(status: 413, body: tooBig), .failure(.server("The file is larger than 25 MB.")))
+        let tooBig = Data(#"{"ok":false,"error":"The file is larger than 500 MB."}"#.utf8)
+        XCTAssertEqual(UploadResponse.parse(status: 413, body: tooBig), .failure(.server("The file is larger than 500 MB.")))
         XCTAssertEqual(UploadResponse.parse(status: 502, body: Data("<html>Bad gateway</html>".utf8)), .failure(.status(502)))
         XCTAssertEqual(UploadResponse.parse(status: 200, body: Data(#"{"ok":true}"#.utf8)), .failure(.status(200)))
         XCTAssertEqual(UploadResponse.parse(status: 200, body: Data(#"{"ok":false,"file":{"id":"f1","name":"a","mime":"text/plain"}}"#.utf8)), .failure(.status(200)))
@@ -219,8 +219,8 @@ final class AttachmentTests: XCTestCase {
 
     func testLimits() {
         XCTAssertEqual(AttachmentLimits.maxPerMessage, 10)
-        XCTAssertEqual(AttachmentLimits.maxFileBytes, 26_214_400)
-        XCTAssertEqual(AttachmentLimits.maxAudioBytes, 524_288_000)
+        XCTAssertEqual(AttachmentLimits.maxFileBytes, 524_288_000)
+        XCTAssertEqual(AttachmentLimits.maxMemoryBytes, 26_214_400)
         XCTAssertEqual(AttachmentLimits.imageSoftMaxBytes, Int(3.5 * 1024 * 1024))
         XCTAssertEqual(AttachmentLimits.agentImageMaxBytes, Int(3.75 * 1024 * 1024))
         XCTAssertEqual(ImageShrink.resizable, ["image/png", "image/jpeg", "image/webp"])
@@ -342,11 +342,11 @@ final class AttachmentTests: XCTestCase {
         XCTAssertNil(AttachmentLimits.problem(size: audioLimit, mime: "audio/mp4", name: "a.m4a"))
         XCTAssertEqual(AttachmentLimits.problem(size: audioLimit + 1, mime: "audio/mp4", name: "a.m4a"), "Larger than 500 MB")
         XCTAssertNil(AttachmentLimits.problem(size: AttachmentLimits.maxFileBytes, mime: "application/pdf", name: "a.pdf"))
-        XCTAssertEqual(AttachmentLimits.problem(size: AttachmentLimits.maxFileBytes + 1, mime: "application/pdf", name: "a.pdf"), "Larger than 25 MB")
+        XCTAssertEqual(AttachmentLimits.problem(size: AttachmentLimits.maxFileBytes + 1, mime: "application/pdf", name: "a.pdf"), "Larger than 500 MB")
         XCTAssertEqual(AttachmentLimits.problem(size: 0, mime: "audio/mp4", name: "a.m4a"), "The file is empty")
         XCTAssertTrue(AttachmentLimits.uploadsFromDisk(mime: "audio/mp4", name: "a.m4a", size: 10))
-        XCTAssertTrue(AttachmentLimits.uploadsFromDisk(mime: "application/zip", name: "a.zip", size: AttachmentLimits.maxFileBytes + 1))
-        XCTAssertFalse(AttachmentLimits.uploadsFromDisk(mime: "application/pdf", name: "a.pdf", size: AttachmentLimits.maxFileBytes))
+        XCTAssertTrue(AttachmentLimits.uploadsFromDisk(mime: "application/zip", name: "a.zip", size: AttachmentLimits.maxMemoryBytes + 1))
+        XCTAssertFalse(AttachmentLimits.uploadsFromDisk(mime: "application/pdf", name: "a.pdf", size: AttachmentLimits.maxMemoryBytes))
 
         var drafts = AttachmentDrafts()
         drafts.add(agentId: "rvn", name: "Meeting.m4a", mime: "audio/mp4", id: "long")
@@ -357,8 +357,8 @@ final class AttachmentTests: XCTestCase {
         XCTAssertEqual(drafts.draft("long")?.isAudio, true)
         XCTAssertFalse(drafts.prepared("huge", name: "Huge.m4a", mime: "audio/mp4", size: audioLimit + 1))
         XCTAssertEqual(drafts.draft("huge")?.error, "Larger than 500 MB")
-        XCTAssertFalse(drafts.prepared("movie", name: "slides.key", mime: "application/octet-stream", size: 30 * 1024 * 1024))
-        XCTAssertEqual(drafts.draft("movie")?.error, "Larger than 25 MB")
+        XCTAssertTrue(drafts.prepared("movie", name: "slides.key", mime: "application/octet-stream", size: 30 * 1024 * 1024))
+        XCTAssertEqual(drafts.draft("movie")?.state, .uploading)
         XCTAssertEqual(drafts.draft("movie")?.isAudio, false)
     }
 

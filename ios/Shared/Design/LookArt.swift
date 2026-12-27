@@ -18,7 +18,8 @@ final class LookArt {
 
     init() {
         memory.countLimit = 300
-        folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("crew-art", isDirectory: true)
+        let caches: URL? = SharedGroup.container?.appendingPathComponent("Library/Caches", isDirectory: true) ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        folder = caches?.appendingPathComponent("crew-art", isDirectory: true)
     }
 
     func setURLs(_ next: [String: URL]) {

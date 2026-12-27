@@ -15,41 +15,8 @@
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Audio recording</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.audio</string>
-				<string>com.apple.m4a-audio</string>
-				<string>public.mpeg-4-audio</string>
-				<string>public.mp3</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Video</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.movie</string>
-				<string>public.mpeg-4</string>
-				<string>com.apple.quicktime-movie</string>
-				<string>com.apple.m4v-video</string>
-			</array>
-		</dict>
-	</array>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<false/>
+	<key>CrewAppGroup</key>
+	<string>$(CREW_APP_GROUP)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Unbounded-Title.ttf</string>

@@ -221,7 +221,7 @@ The TestFlight build is signed by its publisher's Apple team, bundle id `dev.aia
 
 The Mac app is the same app built for the Mac (Mac Catalyst, `docs/MAC.md`): install TestFlight from the Mac App Store, then Crew from the same invitation, with Tailscale on the Mac and the same server address. It needs no APNs key: it shows its own notifications while it runs, and while you use it the phone's pushes are held back as with the web page.
 
-Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
+Your own build instead of TestFlight: `ios/README.md`. Put your team in `ios/project.yml` (`DEVELOPMENT_TEAM`) and your bundle id in `ios/Config/Crew.xcconfig`, register the App Group `group.<your bundle id>` for the app and its share extension (sharing from other apps needs it), regenerate the project with `xcodegen`, set `CREW_IOS_BUNDLE_ID` to that bundle id and use an APNs key of your own team.
 
 ## Updating
 

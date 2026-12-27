@@ -3,10 +3,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
-import { AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, isVideo, NATIVE_IMAGE_MIMES, normalizeMime } from "./files.ts";
+import { ATTACH_MAX, AUDIO_MAX_BYTES, FILE_MAX_BYTES, type Files, isAudio, isVideo, NATIVE_IMAGE_MIMES, normalizeMime } from "./files.ts";
 import { ART_PATH, ArtCache } from "./art.ts";
 import { handleChatHistory } from "./chatSearch.ts";
 import { type FilePolicy, handleServerFile, handleServerWorkspace, parseRange } from "./serverFiles.ts";
+import { shareId, sharePart, type Shares } from "./shares.ts";
 import type { Store } from "./store.ts";
 import { INTAKE_ERRORS } from "./texts.ts";
 import { VIDEO_MAX_BYTES } from "./video.ts";
@@ -47,6 +48,7 @@ export type HttpDeps = {
   allowedOrigins?: string[];
   environments?: { name: string; url: string }[];
   files?: Files;
+  shares?: Shares;
   store?: Store;
   agentIds?(): string[];
   serverFiles?: FilePolicy | null | (() => FilePolicy | null);
@@ -206,38 +208,36 @@ async function servePreview(deps: HttpDeps, res: ServerResponse, voiceId: string
   res.end(head ? undefined : audio);
 }
 
-function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let over = false;
-    req.on("data", (chunk: Buffer) => {
-      if (over) return;
-      size += chunk.length;
-      if (size > max) {
-        over = true;
-        chunks.length = 0;
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(over ? null : Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
+function foreign(deps: HttpDeps, req: IncomingMessage, res: ServerResponse): boolean {
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  if (originAllowed(origin, req.headers.host, deps.allowedOrigins)) return false;
+  deps.log("upload-origin-rejected", { origin });
+  req.resume();
+  sendJson(res, 403, { ok: false, error: "forbidden" });
+  return true;
+}
+
+async function drained(req: IncomingMessage): Promise<void> {
+  for await (const _chunk of req);
 }
 
 async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
-  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-  if (!originAllowed(origin, req.headers.host, deps.allowedOrigins)) {
-    deps.log("upload-origin-rejected", { origin });
-    req.resume();
-    return sendJson(res, 403, { ok: false, error: "forbidden" });
-  }
+  if (foreign(deps, req, res)) return;
   const agentId = url.searchParams.get("agent") ?? "";
   if (!deps.files || !(deps.agentIds?.() ?? []).includes(agentId)) {
     req.resume();
     return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.unknownAgent });
+  }
+  const share = url.searchParams.has("share") ? { id: shareId(url.searchParams.get("share")), part: sharePart(url.searchParams.get("part")) } : null;
+  if (share && (!deps.shares || share.id === null || share.part === null || !deps.shares.accepts(share.id, agentId))) {
+    req.resume();
+    return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.shareUnreadable });
+  }
+  const known = share ? deps.shares!.file(share.id!, share.part!) : null;
+  if (known) {
+    await drained(req);
+    return sendJson(res, 200, { ok: true, file: known, share: deps.shares!.settle(share!.id!) });
   }
   const name = url.searchParams.get("name") ?? "";
   const type = header(req.headers["content-type"]) ?? null;
@@ -250,19 +250,40 @@ async function uploadFile(deps: HttpDeps, req: IncomingMessage, res: ServerRespo
     req.resume();
     return sendJson(res, 413, { ok: false, error: tooLarge });
   }
-  if (audio || video) {
-    const saved = await deps.files.saveStream(agentId, name, type, req, max);
-    if (saved === "too-large") return sendJson(res, 413, { ok: false, error: tooLarge });
-    if (saved === "empty") return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
-    deps.log("file-uploaded", { agentId, id: saved.id, mime: saved.mime, size: saved.size, ...(saved.duration ? { duration: saved.duration } : {}), ...(saved.width ? { width: saved.width, height: saved.height } : {}) });
-    return sendJson(res, 200, { ok: true, file: saved });
+  const noSpace = () => {
+    deps.log("upload-no-space", { agentId, name, size: Number.isFinite(declared) ? declared : null });
+    return sendJson(res, 507, { ok: false, error: INTAKE_ERRORS.noSpace });
+  };
+  if (!deps.files.hasRoom(Number.isFinite(declared) ? declared : 0)) {
+    req.resume();
+    return noSpace();
   }
-  const bytes = await readBytes(req, FILE_MAX_BYTES);
-  if (bytes === null) return sendJson(res, 413, { ok: false, error: INTAKE_ERRORS.fileTooLarge });
-  if (bytes.length === 0) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
-  const file = deps.files.save(agentId, name, type, bytes);
-  deps.log("file-uploaded", { agentId, id: file.id, mime: file.mime, size: file.size });
-  sendJson(res, 200, { ok: true, file });
+  const saved = await deps.files.saveStream(agentId, name, type, req, max);
+  if (saved === "too-large") return sendJson(res, 413, { ok: false, error: tooLarge });
+  if (saved === "no-space") return noSpace();
+  if (saved === "empty") return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.fileEmpty });
+  deps.log("file-uploaded", { agentId, id: saved.id, mime: saved.mime, size: saved.size, ...(saved.duration ? { duration: saved.duration } : {}), ...((audio || video) && saved.width ? { width: saved.width, height: saved.height } : {}) });
+  if (share) return sendJson(res, 200, { ok: true, ...deps.shares!.addFile(share.id!, agentId, share.part!, saved) });
+  sendJson(res, 200, { ok: true, file: saved });
+}
+
+async function handleShare(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (req.method !== "POST" && req.method !== "GET") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+  if (foreign(deps, req, res)) return;
+  if (!deps.shares) return sendJson(res, 404, { ok: false, error: "not found" });
+  if (req.method === "GET") {
+    const id = shareId(url.searchParams.get("id"));
+    return id ? sendJson(res, 200, { ok: true, share: deps.shares.settle(id) }) : sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.shareUnreadable });
+  }
+  const body = await readBody(req).catch(() => null);
+  const id = shareId(body?.id);
+  const agentId = typeof body?.agentId === "string" ? body.agentId : "";
+  const total = body?.files === ATTACH_MAX ? ATTACH_MAX : sharePart(body?.files);
+  if (!body || id === null || total === null || typeof body.text !== "string") return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.shareUnreadable });
+  if (!(deps.agentIds?.() ?? []).includes(agentId)) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.unknownAgent });
+  if (!deps.shares.accepts(id, agentId)) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.shareUnreadable });
+  if (total === 0 && !body.text.trim()) return sendJson(res, 400, { ok: false, error: INTAKE_ERRORS.emptyMessage });
+  sendJson(res, 200, { ok: true, share: deps.shares.addMessage(id, agentId, body.text, total) });
 }
 
 function serveArt(art: ArtCache, res: ServerResponse, version: string, key: string, head: boolean): void {
@@ -332,6 +353,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/diag") return deps.api.diag(req, res);
       if (path === "/api/app-log") return deps.api.appLog(req, res);
       if (path === "/api/files") return uploadFile(deps, req, res, url);
+      if (path === "/api/share") return handleShare(deps, req, res, url);
       if (path === "/api/fs" || path === "/api/fs/raw") return handleServerFile(serverFiles(), req, res, url, { raw: path === "/api/fs/raw", allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path === "/api/fs/workspace") return handleServerWorkspace(serverFiles(), req, res, { allowedOrigins: deps.allowedOrigins, log: deps.log });
       if (path === "/api/chat/search") return handleChatHistory(deps, req, res, url, "search");

@@ -82,7 +82,7 @@ final class VideoAttachmentTests: XCTestCase {
         XCTAssertEqual(AttachmentLimits.maxVideoBytes, gigabytes)
         XCTAssertEqual(AttachmentLimits.maxBytes(mime: "video/mp4", name: "clip.mp4"), gigabytes)
         XCTAssertEqual(AttachmentLimits.maxBytes(mime: "application/octet-stream", name: "a.mkv"), gigabytes)
-        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "audio/mp4", name: "a.mp4"), AttachmentLimits.maxAudioBytes)
+        XCTAssertEqual(AttachmentLimits.maxBytes(mime: "audio/mp4", name: "a.mp4"), AttachmentLimits.maxFileBytes)
         XCTAssertEqual(AttachmentLimits.maxBytes(mime: "application/pdf", name: "a.pdf"), AttachmentLimits.maxFileBytes)
         XCTAssertEqual(AttachmentLimits.tooLargeText(mime: "video/quicktime", name: "IMG.MOV"), "Larger than 2 GB")
         XCTAssertEqual(AttachmentLimits.tooLargeText(mime: "audio/mp4", name: "a.m4a"), "Larger than 500 MB")
