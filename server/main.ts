@@ -39,6 +39,7 @@ import { Sleep } from "./sleep.ts";
 import { claudeTempRoot, TempFolders } from "./tempFolders.ts";
 import { Todos } from "./todos.ts";
 import { FakeT3 } from "./t3/fake.ts";
+import { setT3Host } from "./t3/host.ts";
 import { RealT3 } from "./t3/real.ts";
 import { CLAUDE_DRIVER, isTerminal, type T3 } from "./t3/types.ts";
 import { FAKE_CLAUDE_CREDENTIALS, fakeUsageFetch, type Fetcher, Usage } from "./usage.ts";
@@ -232,12 +233,13 @@ function packageVersion(repoRoot: string): string {
 export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const clock = overrides.clock ?? (() => new Date());
   setOwnerName(cfg.ownerName);
+  setT3Host(cfg.t3Host);
   mkdirSync(join(cfg.home, "agents"), { recursive: true });
   mkdirSync(join(cfg.home, "audio-cache"), { recursive: true });
   const store = new Store(join(cfg.home, "crew.sqlite"), clock);
   const token = ensureToken(cfg.home);
   const fake = overrides.t3 ? (overrides.t3 instanceof FakeT3 ? overrides.t3 : null) : cfg.t3Mode === "fake" ? new FakeT3({ now: clock }) : null;
-  const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin, versionsDir: join(cfg.t3Home, "runtime", "versions") });
+  const t3: T3 = overrides.t3 ?? fake ?? new RealT3({ db: cfg.t3Db, bin: cfg.t3Bin, versionsDir: join(cfg.t3Home, "runtime", "versions"), host: cfg.t3Host, home: cfg.t3Home });
   const hub = new Hub();
   const banner = (key: string, level: "info" | "error", text: string | null) => hub.setBanner(key, level, text);
   let push: Push | null = null;
@@ -602,7 +604,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
         version,
         startedAt,
         uptimeSec: Math.round((clock().getTime() - Date.parse(startedAt)) / 1000),
-        t3: { mode: fake ? "fake" : "real", dbReadable: health.dbOk, cliOk: health.cliOk },
+        t3: { mode: fake ? "fake" : cfg.t3Host.id, dbReadable: health.dbOk, cliOk: health.cliOk },
         voice: cfg.voiceMode,
         agents: agents.list.length,
         clients: hub.clients.size,

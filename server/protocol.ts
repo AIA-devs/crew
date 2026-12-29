@@ -1,4 +1,5 @@
 import { cleanOwnerName, DEFAULT_OWNER_NAME } from "./config.ts";
+import { t3Host } from "./t3/host.ts";
 
 let owner = DEFAULT_OWNER_NAME;
 
@@ -35,7 +36,7 @@ export function clipLinked(text: string, threadId: string): string {
 export const EVENT_SOURCES: ReadonlySet<string> = new Set(["subagent-event", "watchdog", "external", "peer", "profile", "schedule", "schedule-removed", "created"]);
 export const ANDREI_SOURCES: ReadonlySet<string> = new Set(["andrei-text", "andrei-voice", "andrei-call", "answer", "andrei-memory"]);
 
-const ARCHIVE_LINE = 'Then archive this thread: T3 tool t3_thread_organize, action "archive", no threadId.';
+const archiveLine = () => `Then archive this thread: T3 tool ${t3Host().tool("thread_organize")}, action "archive", no threadId.`;
 
 const CUT_OFF = `Tool calls just above that read "The user doesn't want to take this action" or "interrupted" were cut off by this delivery, refused by nobody: check what took effect, then repeat what is still needed`;
 const FINISHED_ABOVE = {
@@ -47,12 +48,16 @@ const FINISHED_ABOVE = {
 export const TOOLS_HEAD = "(From local tools, handed to you by Crew:";
 
 export const CREW_MESSAGES = {
-  checkpoint: [
-    "[Crew · checkpoint]",
-    "The conversation has paused and this context is about to be dropped. Crew goes over the whole conversation afterwards and writes down what was said and found, so do not retell it. Put into your memory files only what is not in the conversation: what you know from your own work in this context and have not said, and the exact State of a task in the middle of work. Then reply (silent).",
-    ARCHIVE_LINE,
-  ].join("\n"),
-  prepare: ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", ARCHIVE_LINE].join("\n"),
+  get checkpoint() {
+    return [
+      "[Crew · checkpoint]",
+      "The conversation has paused and this context is about to be dropped. Crew goes over the whole conversation afterwards and writes down what was said and found, so do not retell it. Put into your memory files only what is not in the conversation: what you know from your own work in this context and have not said, and the exact State of a task in the middle of work. Then reply (silent).",
+      archiveLine(),
+    ].join("\n");
+  },
+  get prepare() {
+    return ["[Crew · prepare for context refresh]", "Bring every memory file up to date and reply (silent).", archiveLine()].join("\n");
+  },
   get callStarting() {
     return ["[Crew · call starting]", `${owner} is calling you; Crew rings while this context starts and greets him when you are ready. Reply (silent) and do nothing else; his words come next.`].join("\n");
   },
@@ -71,7 +76,7 @@ export const CREW_MESSAGES = {
   lostWhy: "This ran in the background of your previous context and ended with it, unfinished: nobody works on it now, whatever your memory says. If it is still needed, start it again with crew sub start.",
   olderChat: (count: number) => `(${count} older messages did not fit here; crew recall <slug> --messages N prints those of one topic)`,
   archivePrevious: (threadId: string) =>
-    `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool t3_thread_organize, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
+    `Your previous thread ${threadId} is closed. Archive it in this turn: T3 tool ${t3Host().tool("thread_organize")}, action "archive", threadId "${threadId}". If the message below is a live call, do it in the ${ownerHeader("call ended")} turn instead.`,
   stoppedHead: "## Your turn that the usage limit stopped",
   stoppedLoginHead: "## Your turn that a lost Claude login stopped",
   keepPrevious: (threadId: string) => `Your previous thread ${threadId} stays open: leave it as it is, Crew may bring you back to it.`,

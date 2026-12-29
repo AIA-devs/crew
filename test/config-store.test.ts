@@ -7,6 +7,7 @@ import { applyEnvFile, cleanOwnerName, loadAgents, loadAppAgents, loadConfig, re
 import { lookKey } from "../web/src/brand/bird.ts";
 import { fakeReply } from "../server/main.ts";
 import { setOwnerName } from "../server/protocol.ts";
+import { T3_CODE, TALIA } from "../server/t3/host.ts";
 import { Store } from "../server/store.ts";
 import { type TodoItem, Todos } from "../server/todos.ts";
 import { Clock, tempDir } from "./helpers.ts";
@@ -128,6 +129,17 @@ describe("config", () => {
     assert.deepEqual(example[0]!.baseLook, { shape: "tri", color: "indigo", crest: "tuft" });
   });
 
+  test("CREW_T3=talia chooses Talia with its own data folder; without it T3 Code stays, whatever else is set", () => {
+    const talia = loadConfig({ CREW_T3: " Talia ", T3CODE_HOME: join(dir, "t3code") });
+    assert.equal(talia.t3Host, TALIA);
+    assert.equal(talia.t3Mode, "talia");
+    assert.equal(talia.t3Home, join(homedir(), ".talia"), "Talia does not read T3CODE_HOME, which a T3 thread's shell has set");
+    assert.equal(talia.t3Db, join(homedir(), ".talia/userdata/statev2.sqlite"));
+    assert.equal(loadConfig({ CREW_T3: "talia", T3_HOME: join(dir, "own") }).t3Home, join(dir, "own"));
+    for (const env of [{}, { CREW_T3: "" }, { CREW_T3: "real" }, { CREW_T3: "fake" }, { T3_HOME: join(homedir(), ".talia") }]) assert.equal(loadConfig(env).t3Host, T3_CODE);
+    assert.throws(() => loadConfig({ CREW_T3: "tailia" }), /CREW_T3: expected "talia", or nothing for T3 Code, not "tailia"/);
+  });
+
   test("a missing agents file stops the start with a pointer to the example", () => {
     assert.throws(() => loadAgents(loadConfig({ CREW_CONFIG_DIR: join(dir, "empty-install") })), /no agents file at .*empty-install\/agents\.json: copy config\/agents\.example\.json/);
   });
@@ -138,6 +150,7 @@ describe("config", () => {
       assert.doesNotMatch(text, /Andrei|Андре|claude-box|tail44dc01|orchestrator|Tbilisi|recapp|KMW2MBWU83/i, file);
     }
     assert.deepEqual(readdirSync(join(repoRoot, "agents")).sort(), ["SHARED.md", "SUBAGENT.md"]);
+    for (const file of ["agents/SHARED.md", "agents/SUBAGENT.md"]) assert.doesNotMatch(readFileSync(join(repoRoot, file), "utf8"), /\bt3_/, `${file}: a tool is written {{t3:thread_read}}, so that it has the name the agent sees`);
     assert.match(readFileSync(join(repoRoot, "agents/SHARED.md"), "utf8"), /^# You are \{\{name\}\}, one of \{\{owner\}\}'s super agents in Crew$/m);
     assert.match(readFileSync(join(repoRoot, "agents/SUBAGENT.md"), "utf8"), /You never talk to \{\{owner\}\}[^\n]* never into `send_to_user`/);
   });

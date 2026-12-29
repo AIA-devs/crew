@@ -6,6 +6,7 @@ import { parseEnv } from "node:util";
 import { type Look, lookFromKey } from "../web/src/brand/bird.ts";
 import { JUST_LEFT_MS, type JustLeftMode, parseJustLeft } from "./push/policy.ts";
 import { DEFAULT_PR_QUERY } from "./prs.ts";
+import { hostOf, type T3Host } from "./t3/host.ts";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,7 +52,8 @@ export type Config = {
   t3Home: string;
   t3Bin: string | null;
   t3Db: string;
-  t3Mode: "real" | "fake";
+  t3Mode: T3Host["id"] | "fake";
+  t3Host: T3Host;
   claudeHome: string;
   claudeTranscripts: string;
   voiceMode: "elevenlabs" | "fake";
@@ -250,7 +252,8 @@ export function fileRoots(value: string | undefined): string[] | null {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = configDir(env);
-  const t3Home = absolute(env.T3_HOME || env.T3CODE_HOME || "~/.t3", process.cwd());
+  const t3Host = hostOf(env.CREW_T3);
+  const t3Home = absolute(t3Host.home(env), process.cwd());
   const claudeDir = absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd());
   return {
     configDir: config,
@@ -263,7 +266,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Home,
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : null,
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
-    t3Mode: env.CREW_T3 === "fake" ? "fake" : "real",
+    t3Mode: env.CREW_T3 === "fake" ? "fake" : t3Host.id,
+    t3Host,
     claudeHome: claudeDir,
     claudeTranscripts: join(claudeDir, "projects"),
     voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
