@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, SteerFate, SteerOutcome, T3, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Continuation, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, SteerFate, SteerOutcome, T3, T3Answer, T3BackgroundTask, T3Call, T3Compaction, T3ContextTokens, T3Continuation, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null; messageId?: string; held?: boolean; continues?: string; cut?: "due" | "refused" };
 type FakeRequest = T3Request & { threadId: string; status: "pending" | "resolved" };
 type FakeItem = { threadId: string; runId: string | null; kind: string; text: string; at: string; status?: string; promptId?: string; toolName?: string | null; command?: string | null; path?: string | null };
-type FakePrompt = T3Prompt & { waiting: boolean };
+type FakePrompt = T3Prompt & { waiting: boolean; call: T3Call | null };
 type FakeHelper = T3Helper & { ordinal: number };
 type FakeTask = T3BackgroundTask & { threadId: string };
 export type HelperInput = { title: string; origin?: string; status?: string; progress?: string | null; result?: string | null; child?: boolean; startedAt?: string };
@@ -385,7 +385,12 @@ export class FakeT3 implements T3 {
 
   waitingPrompts(): T3Prompt[] {
     this.readCheck();
-    return this.prompts.filter((p) => p.waiting).map(({ waiting: _waiting, ...prompt }) => ({ ...prompt, payload: { ...prompt.payload } }));
+    return this.prompts.filter((p) => p.waiting).map(({ waiting: _waiting, call: _call, ...prompt }) => ({ ...prompt, payload: { ...prompt.payload } }));
+  }
+
+  askedCall(promptId: string): T3Call | null {
+    this.readCheck();
+    return this.prompts.find((p) => p.id === promptId)?.call ?? null;
   }
 
   secretRequest(threadId: string, id: string): T3Secret | null {
@@ -949,10 +954,10 @@ export class FakeT3 implements T3 {
     return id;
   }
 
-  addPrompt(threadId: string, type: PromptType, payload: Record<string, unknown>, opts: { requestId?: string | null } = {}): string {
+  addPrompt(threadId: string, type: PromptType, payload: Record<string, unknown>, opts: { requestId?: string | null; call?: T3Call } = {}): string {
     const run = this.activeRun(threadId) ?? (this.runList.get(threadId) ?? []).at(-1) ?? null;
     const id = `turn-item:fake:${type}:${randomUUID()}`;
-    this.prompts.push({ id, threadId, runId: run?.runId ?? null, type, startedAt: this.iso(), requestId: opts.requestId ?? null, payload: { ...payload }, waiting: true });
+    this.prompts.push({ id, threadId, runId: run?.runId ?? null, type, startedAt: this.iso(), requestId: opts.requestId ?? null, payload: { ...payload }, waiting: true, call: opts.call ?? null });
     if (run) this.items.push({ threadId, runId: run.runId, kind: type, text: "", at: this.iso(), status: "waiting", promptId: id });
     return id;
   }

@@ -4,7 +4,7 @@ import { DEFAULT_MODEL, isReadError, MISSING_GRACE_MS } from "./agents.ts";
 import type { Chat } from "./chat.ts";
 import type { Config } from "./config.ts";
 import { BACKGROUND_CAP_MS } from "./context.ts";
-import type { Prompts, WaitingKind } from "./prompts.ts";
+import { promptDetails, type Prompts, type WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
 import { accountTitle, type Fallback, limitSwitchText, type LimitMove, movedResumeText } from "./fallback.ts";
 import { wordsBeforeTools } from "./handover.ts";
@@ -124,6 +124,7 @@ export const RESUME_TEXT = "[Crew] Your previous run was interrupted (probably a
 export const MAX_RESUMES = 3;
 export const RESENDS_AFTER_RESTART = 3;
 export const ASLEEP_MS = 2 * 60_000;
+const PROMPT_ITEM_WAIT_MS = 5000;
 export const NUDGE_HEAD = "[Crew] Your last turn ended (silent),";
 
 export function nudgeText(why: "gone" | "none" | "long"): string {
@@ -217,11 +218,6 @@ function kindOf(sub: SubRow): string {
 export function summaryText(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > 260 ? `${flat.slice(0, 259)}…` : flat;
-}
-
-function summarise(payload: unknown): string {
-  const text = JSON.stringify(payload ?? {});
-  return text.length > 1200 ? `${text.slice(0, 1199)}…` : text;
 }
 
 const GONE_WORDS: Record<string, string> = { "thread archived": "archived", "thread deleted": "deleted", "thread missing": "missing from T3" };
@@ -1706,13 +1702,17 @@ export class Supervisor {
   }
 
   private async forwardRequests(threadId: string): Promise<void> {
-    const store = this.deps.store;
-    for (const request of this.deps.t3.pendingRequests(threadId)) {
+    const { store, t3, clock } = this.deps;
+    const requests = t3.pendingRequests(threadId).filter((request) => !store.isProcessed(`request:${request.id}`));
+    if (requests.length === 0) return;
+    const prompts = t3.waitingPrompts();
+    for (const request of requests) {
       const key = `request:${request.id}`;
-      if (store.isProcessed(key)) continue;
       const sub = store.sub(threadId);
       if (!sub) return;
-      const text = [`[${subHeader(sub)} · blocked on a T3 prompt]`, `Kind: ${request.kind}`, `Payload: ${summarise(request.payload)}`, `It waits in T3 until someone answers: ${sub.link}`].join("\n");
+      const prompt = prompts.find((item) => item.requestId === request.id) ?? null;
+      if (!prompt && clock().getTime() - Date.parse(request.createdAt) < PROMPT_ITEM_WAIT_MS) continue;
+      const text = [`[${subHeader(sub)} · blocked on a T3 prompt]`, `Kind: ${request.kind}`, ...promptDetails(prompt, prompt?.type === "approval_request" ? t3.askedCall(prompt.id) : null), `It waits in T3 until someone answers: ${sub.link}`].join("\n");
       const result = await this.deps.agents.sendToAgent(sub.agent_id, text, "subagent-event", { payload: { subThreadId: threadId, requestId: request.id }, summary: `${kindOf(sub)} ${threadId} «${sub.title}» is blocked on a T3 prompt (${request.kind})` });
       if (result.ok) {
         store.markProcessed(key, threadId);

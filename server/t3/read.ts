@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { ContinuationFacts } from "./continuation.ts";
-import type { LaunchedThread, ModelSelection, PromptType, SteerFate, T3Answer, T3BackgroundTask, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
+import type { LaunchedThread, ModelSelection, PromptType, SteerFate, T3Answer, T3BackgroundTask, T3Call, T3Compaction, T3ContextTokens, T3Helper, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Limit, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
 import { groupSenders, helperOrder, IDLE_ITEMS, selectionOf, SEND_TO_USER, STEP_TYPES, T3ReadError, textOrNull, threadLink, toSecret } from "./types.ts";
 
 export { T3ReadError };
@@ -31,6 +31,11 @@ const HIDDEN_ITEM_KEYS = new Set(["id", "threadId", "runId", "nodeId", "provider
 
 export const WAITING_PROMPTS_SQL =
   "SELECT turn_item_id, thread_id, run_id, type, ordinal, payload_json FROM orchestration_v2_projection_turn_items WHERE status IN ('pending', 'running', 'waiting') AND type IN ('secret_request', 'approval_request', 'user_input_request', 'link_request')";
+
+export const ASKED_CALL_SQL = `SELECT i.type, i.payload_json FROM orchestration_v2_projection_turn_items a
+JOIN orchestration_v2_projection_turn_items i ON i.thread_id = a.thread_id AND i.type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'subagent') AND i.status IN ('pending', 'running', 'waiting')
+  AND json_extract(i.payload_json, '$.nativeItemRef.nativeId') = json_extract(a.payload_json, '$.nativeItemRef.nativeId')
+WHERE a.turn_item_id = ? LIMIT 1`;
 
 export const BACKGROUND_TASKS_SQL = `SELECT COUNT(DISTINCT task) AS n FROM (
   SELECT json_extract(roster.value, '$.taskId') AS task
@@ -444,6 +449,14 @@ export class T3Reader {
     }
     prompts.sort((a, b) => (a.startedAt === b.startedAt ? a.ordinal - b.ordinal : a.startedAt < b.startedAt ? -1 : 1));
     return prompts.map(({ ordinal: _ordinal, ...prompt }) => prompt);
+  }
+
+  askedCall(promptId: string): T3Call | null {
+    const row = this.query((sql) => sql(ASKED_CALL_SQL).get(promptId));
+    if (!row) return null;
+    const type = String(row.type);
+    const payload = json(row.payload_json) ?? {};
+    return { type, tool: str(payload.toolName), label: str(payload.input?.label), text: stepText(type, payload) };
   }
 
   secretRequest(threadId: string, id: string): T3Secret | null {

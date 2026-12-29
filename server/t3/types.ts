@@ -55,6 +55,8 @@ export type SecretStatus = "pending" | "saved" | "declined" | "cancelled";
 
 export type T3Prompt = { id: string; threadId: string; runId: string | null; type: PromptType; startedAt: string; requestId: string | null; payload: Record<string, unknown> };
 
+export type T3Call = { type: string; tool: string | null; label: string | null; text: string };
+
 export type T3Secret = { id: string; threadId: string; runId: string | null; label: string; reason: string; url: string | null; placeholder: string | null; delivery: "file" | "ref"; status: SecretStatus; startedAt: string };
 
 export type SecretAnswer = { type: "save"; secret: string } | { type: "decline" };
@@ -177,6 +179,7 @@ export interface T3 {
   lastActivity(threadId: string): { at: string; text: string } | null;
   pendingRequests(threadId: string): T3Request[];
   waitingPrompts(): T3Prompt[];
+  askedCall(promptId: string): T3Call | null;
   secretRequest(threadId: string, id: string): T3Secret | null;
   answerSecret?(threadId: string, id: string, answer: SecretAnswer): Promise<void>;
   warmSecretAnswer?(): void;

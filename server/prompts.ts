@@ -1,9 +1,10 @@
 import type { Chat } from "./chat.ts";
 import { errorText } from "./errors.ts";
 import type { InboxPrompt } from "./inbox.ts";
+import { quoteReserved } from "./protocol.ts";
 import type { Message, Store, SubRow } from "./store.ts";
 import { T3NotSentError, T3OrganizeError, T3RefusedError } from "./t3/organize.ts";
-import type { PromptType, SecretStatus, T3, T3Prompt } from "./t3/types.ts";
+import type { PromptType, SecretStatus, T3, T3Call, T3Prompt } from "./t3/types.ts";
 import { toSecret } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 
@@ -47,6 +48,11 @@ const NOTICE_KINDS: Record<PromptType, string> = { secret_request: "secret", app
 const MAX_DEPTH = 5;
 export const MAX_SECRET_LENGTH = 65_536;
 const NOTICE_MAX = 200;
+const ASKED_MAX = 1200;
+const REASON_MAX = 500;
+const CALL_NAMES: Record<string, string> = { file_change: "File", web_search: "Web" };
+const SECRET_TOOL = /(?:^|__)request_secret$/;
+const SECRET_CALL = /^\S*request_secret:/;
 
 function flat(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -69,6 +75,47 @@ function promptWhat(prompt: T3Prompt): string {
   }
   const label = typeof payload.label === "string" ? flat(payload.label) : "";
   return label ? `to link another machine: ${label}` : "to link another machine";
+}
+
+function asked(label: string, text: string, item: string): string {
+  if (text.length <= ASKED_MAX) return `${label}:\n${quoteReserved(text)}`;
+  const shown = text.slice(0, ASKED_MAX).replace(/[\uD800-\uDBFF]$/, "");
+  return `${label} (the first ${ASKED_MAX} of ${text.length} characters; all of it: T3 tool t3_thread_read, view "activity", maxCharsPerItem 20000, item ${item}):\n${quoteReserved(shown)}`;
+}
+
+function questionText(question: any, number: string): string {
+  const text = typeof question === "string" ? question : String(question?.question ?? "");
+  const options = Array.isArray(question?.options) ? question.options : [];
+  return [`${number}${text.trim()}`, ...options.map((option: any) => `- ${[option?.label, option?.description].filter(Boolean).join(": ")}`)].join("\n");
+}
+
+function approvalText(prompt: T3Prompt, call: T3Call | null): string[] {
+  const payload = prompt.payload as Record<string, any>;
+  const text = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+  if (SECRET_TOOL.test(call?.tool ?? "") || (!call && SECRET_CALL.test(text))) return [call?.label ? `Tool: request_secret, “${flat(call.label)}”` : "Tool: request_secret"];
+  const command = call ? call.type === "command_execution" : payload.requestKind === "command";
+  return [
+    ...(text ? [asked(command ? "Command" : "Asks", text, prompt.type)] : []),
+    ...(call && !command && call.text.trim() ? [asked(CALL_NAMES[call.type] ?? "Tool", call.text.trim(), call.type)] : []),
+  ];
+}
+
+export function promptDetails(prompt: T3Prompt | null, call: T3Call | null): string[] {
+  const payload = (prompt?.payload ?? {}) as Record<string, any>;
+  if (prompt?.type === "user_input_request" && Array.isArray(payload.questions) && payload.questions.length > 0) {
+    const many = payload.questions.length > 1;
+    return [asked(many ? "Questions" : "Question", payload.questions.map((question, i) => questionText(question, many ? `${i + 1}. ` : "")).join("\n"), prompt.type)];
+  }
+  if (prompt?.type === "approval_request") {
+    const reason = typeof payload.reason === "string" ? flat(payload.reason) : "";
+    const lines = [
+      ...(typeof payload.appName === "string" && payload.appName ? [`App: ${flat(payload.appName)}`] : []),
+      ...(reason ? [`Reason: ${clip(reason, REASON_MAX)}`] : []),
+      ...approvalText(prompt, call),
+    ];
+    if (lines.length > 0) return lines;
+  }
+  return ["T3 has not recorded what it asks."];
 }
 
 function refusal(error: unknown): string {

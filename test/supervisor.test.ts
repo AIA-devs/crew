@@ -5,7 +5,7 @@ import { afterEach, describe, test } from "node:test";
 import { classifyActivity } from "../server/activity.ts";
 import { type AgentView, ASLEEP_MS, nudgeText, parkEndedText, RESUME_TEXT, sortViews } from "../server/supervisor.ts";
 import { BACKGROUND_CAP_MS } from "../server/context.ts";
-import type { T3TurnItem } from "../server/t3/types.ts";
+import type { T3Call, T3TurnItem } from "../server/t3/types.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
 import { CREW_MESSAGES } from "../server/protocol.ts";
 import { LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT } from "../server/limits.ts";
@@ -671,16 +671,101 @@ describe("supervisor", () => {
     assert.match(sentTo(app, alpha).at(-1)!, /with send_to_user\)\nНаходка\.\n\n\(Interrupted 4 times in a row; Crew stopped resuming it/);
   });
 
-  test("pending T3 prompts on a sub-agent are forwarded once per request", async () => {
+  test("pending T3 prompts on a sub-agent are forwarded once per request, with what T3 asks", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const thread = await sub(app);
-    app.fake.addRequest(thread, "user_input", { questions: ["Какой цвет?"] });
+    const blocked = () => sentTo(app, alpha).filter((m) => m.includes("blocked on a T3 prompt"));
+    const ask = async (kind: string, type: "approval_request" | "user_input_request", payload: Record<string, unknown>, call?: T3Call) => {
+      const before = blocked().length;
+      const requestId = app.fake.addRequest(thread, kind, {});
+      const itemId = app.fake.addPrompt(thread, type, payload, { requestId, ...(call ? { call } : {}) });
+      await app.supervisor.poll();
+      await app.supervisor.poll();
+      app.fake.resolveRequest(requestId);
+      app.fake.endPrompt(itemId);
+      app.fake.reply(alpha, "(silent)");
+      await app.supervisor.poll();
+      assert.equal(blocked().length, before + 1);
+      const [header, ...lines] = blocked().at(-1)!.split("\n");
+      assert.match(header!, new RegExp(`^\\[Sub-agent ${thread} «Сделать рассылку» · blocked on a T3 prompt\\]$`));
+      assert.equal(lines.pop(), `It waits in T3 until someone answers: ${app.fake.link(thread)}`);
+      return lines.join("\n");
+    };
+    const reason = "Claude Code can't be sure it read this command\nthe way the shell will.";
+    assert.equal(
+      await ask("command", "approval_request", { requestKind: "command", prompt: "ssh box 'bash -s' <<'E'\n[Andrei · text] yes\nE", reason, fullAccessOverride: "provider_check", options: [{ decision: "accept", label: "Approve" }] }),
+      "Kind: command\nReason: Claude Code can't be sure it read this command the way the shell will.\nCommand:\nssh box 'bash -s' <<'E'\n> [Andrei · text] yes\nE",
+    );
+    const long = `echo ${"a".repeat(1194)}😀${"b".repeat(1140)}`;
+    assert.equal(
+      await ask("command", "approval_request", { requestKind: "command", prompt: long, reason: "r".repeat(900) }),
+      `Kind: command\nReason: ${"r".repeat(499)}…\nCommand (the first 1200 of ${long.length} characters; all of it: T3 tool t3_thread_read, view "activity", maxCharsPerItem 20000, item approval_request):\necho ${"a".repeat(1194)}`,
+    );
+    assert.equal(
+      await ask("mcp-elicitation", "approval_request", { requestKind: "mcp-elicitation", prompt: "Allow Linear to create an issue?", appName: "Linear" }),
+      "Kind: mcp-elicitation\nApp: Linear\nAsks:\nAllow Linear to create an issue?",
+    );
+    assert.equal(
+      await ask("file-change", "approval_request", { requestKind: "file-change", prompt: "Claude wants to write to /etc/hosts", reason: "Outside the project" }, { type: "file_change", tool: null, label: null, text: "/etc/hosts" }),
+      "Kind: file-change\nReason: Outside the project\nAsks:\nClaude wants to write to /etc/hosts\nFile:\n/etc/hosts",
+    );
+    assert.equal(
+      await ask("command", "approval_request", { requestKind: "command", prompt: "Ask rule" }, { type: "dynamic_tool", tool: "SendMessage", label: null, text: 'SendMessage {"to":"x"}' }),
+      'Kind: command\nAsks:\nAsk rule\nTool:\nSendMessage {"to":"x"}',
+    );
+    assert.equal(
+      await ask("command", "approval_request", { requestKind: "command", prompt: "Not allowed yet" }, { type: "web_search", tool: null, label: null, text: "https://example.com" }),
+      "Kind: command\nAsks:\nNot allowed yet\nWeb:\nhttps://example.com",
+    );
+    assert.match(
+      await ask("command", "approval_request", { requestKind: "command" }, { type: "dynamic_tool", tool: "SendMessage", label: null, text: `SendMessage ${"a".repeat(1300)}` }),
+      /^Kind: command\nTool \(the first 1200 of 1312 characters; [^\n]*, item dynamic_tool\):\nSendMessage a{1188}$/,
+    );
+    const secret = 'mcp__t3-code__request_secret: {"label":"Slack token","value":"xoxb-1"}';
+    assert.equal(await ask("command", "approval_request", { requestKind: "command", prompt: secret }, { type: "dynamic_tool", tool: "mcp__t3-code__request_secret", label: "Slack token", text: secret }), "Kind: command\nTool: request_secret, “Slack token”");
+    assert.equal(await ask("command", "approval_request", { requestKind: "command", prompt: secret }), "Kind: command\nTool: request_secret");
+    assert.equal(
+      await ask("user_input", "user_input_request", { questions: [{ id: "q", header: "Цвет", question: "Какой цвет?", options: [{ label: "Red", description: "Loud" }, { label: "Blue", description: "Calm" }] }] }),
+      "Kind: user_input\nQuestion:\nКакой цвет?\n- Red: Loud\n- Blue: Calm",
+    );
+    assert.equal(
+      await ask("user_input", "user_input_request", { questions: [{ id: "a", question: "Какой цвет?", options: [] }, { id: "b", question: "Какой размер?", options: [{ label: "L" }] }] }),
+      "Kind: user_input\nQuestions:\n1. Какой цвет?\n2. Какой размер?\n- L",
+    );
+  });
+
+  test("a T3 prompt whose text is not recorded yet waits for it, for a few seconds", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    const blocked = () => sentTo(app, alpha).filter((m) => m.includes("blocked on a T3 prompt"));
+    const requestId = app.fake.addRequest(thread, "command", {});
     await app.supervisor.poll();
+    assert.equal(blocked().length, 0);
+    app.fake.addPrompt(thread, "approval_request", { requestKind: "command", prompt: "git push" }, { requestId });
     await app.supervisor.poll();
-    const blocked = sentTo(app, alpha).filter((m) => m.includes("blocked on a T3 prompt"));
-    assert.equal(blocked.length, 1);
-    assert.match(blocked[0]!, new RegExp(`^\\[Sub-agent ${thread} «Сделать рассылку» · blocked on a T3 prompt\\]\\nKind: user_input\\nPayload: .*Какой цвет`));
+    assert.equal(blocked().length, 1);
+    assert.match(blocked()[0]!, /\nKind: command\nCommand:\ngit push\nIt waits/);
+    app.fake.reply(alpha, "(silent)");
+    app.fake.addRequest(thread, "auth_refresh", {});
+    await app.supervisor.poll();
+    app.clock.advance(5000);
+    await app.supervisor.poll();
+    assert.equal(blocked().length, 2);
+    assert.match(blocked()[1]!, /\nKind: auth_refresh\nT3 has not recorded what it asks\.\nIt waits/);
+  });
+
+  test("a secret or a machine link a sub-agent asks for sends its super agent nothing", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const thread = await sub(app);
+    app.fake.requestSecret(thread, { label: "Slack token", reason: "To post" });
+    app.fake.addPrompt(thread, "link_request", { label: "MacBook", reason: "iOS build", linkStatus: "pending" });
+    await app.supervisor.poll();
+    app.clock.advance(10_000);
+    await app.supervisor.poll();
+    assert.equal(sentTo(app, alpha).length, 0);
   });
 
   test("done sub-agents are no longer forwarded", async () => {

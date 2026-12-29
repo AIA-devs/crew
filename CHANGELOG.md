@@ -14,6 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+### Server and agents
+
+- Fixed: when a sub-agent stops on a permission prompt or a question in T3 Code, its agent sees at once what is asked: the command, or the tool and its input, and the reason, or the question with its options. Until now it learned only that there was a prompt.
+- Sub-agents write long scripts to a file instead of nesting them in a command, so Claude Code's safety check stops them less often.
+
 ## 0.1.0 (69) - 2026-12-27
 
 ### Web and iPhone

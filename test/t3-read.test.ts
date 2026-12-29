@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
-import { BACKGROUND_TASK_LIST_SQL, HELPER_ITEMS_SQL, ITEM_PAYLOAD_SQL, SENDER_ITEMS_SQL, SENDER_SQL, T3Reader, T3ReadError, WAITING_PROMPTS_SQL } from "../server/t3/read.ts";
+import { ASKED_CALL_SQL, BACKGROUND_TASK_LIST_SQL, HELPER_ITEMS_SQL, ITEM_PAYLOAD_SQL, SENDER_ITEMS_SQL, SENDER_SQL, T3Reader, T3ReadError, WAITING_PROMPTS_SQL } from "../server/t3/read.ts";
 import { RealT3 } from "../server/t3/real.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -127,6 +127,16 @@ function build(): void {
   item.run("l1-u2", "l1", "l1-r2", 2000001, "user_message", "2026-12-01T11:10:00.000Z", JSON.stringify({ text: "later", senderThreadId: "someone-else" }));
   thread.run("c1", "p1", "Child of t1", "2026-12-01T10:04:30.000Z", null, null, JSON.stringify({ lineage: { parentThreadId: "t1", rootThreadId: "t1" } }));
   const prompt = db.prepare("INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, updated_at, payload_json, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const toolCall = (id: string, type: string, status: string, nativeId: string, extra: Record<string, unknown>) =>
+    prompt.run(id, "asks", "asks-r1", 1, type, "2026-12-01T10:04:00.000Z", JSON.stringify({ type, status, nativeItemRef: { driver: "claudeAgent", nativeId, strength: "strong" }, ...extra }), status);
+  toolCall("call-command", "command_execution", "running", "toolu_1", { input: "npm run e2e" });
+  toolCall("ask-command", "approval_request", "cancelled", "toolu_1", { prompt: "npm run e2e" });
+  toolCall("call-tool", "dynamic_tool", "running", "toolu_2", { toolName: "SendMessage", input: { to: "x", label: "Build" } });
+  toolCall("ask-tool", "approval_request", "cancelled", "toolu_2", { prompt: "Ask rule" });
+  toolCall("call-file", "file_change", "running", "toolu_3", { fileName: "/etc/hosts" });
+  toolCall("ask-file", "approval_request", "cancelled", "toolu_3", {});
+  toolCall("call-done", "command_execution", "completed", "toolu_4", { input: "ls" });
+  toolCall("ask-done", "approval_request", "cancelled", "toolu_4", {});
   const hidden = (id: string, thread: string, run: string, type: string, startedAt: string) => ({ id, threadId: thread, runId: run, nodeId: "n", providerThreadId: "pt", providerTurnId: "ptu", nativeItemRef: null, parentItemId: null, ordinal: 1, title: "t", startedAt, completedAt: null, updatedAt: startedAt, type });
   prompt.run("s1", "t1", "rp", 4000001, "secret_request", "2026-12-01T10:04:50.000Z", JSON.stringify({ ...hidden("s1", "t1", "rp", "secret_request", "2026-12-01T10:04:50.000Z"), status: "waiting", label: "APNs key", reason: "For push to the iPhone.", url: "https://developer.apple.com/account/resources/authkeys/list", placeholder: "-----BEGIN PRIVATE KEY----- ...", delivery: "file", secretStatus: "pending" }), "waiting");
   prompt.run("s2", "t1", "r1", 1000002, "secret_request", "2026-12-01T10:00:20.000Z", JSON.stringify({ ...hidden("s2", "t1", "r1", "secret_request", "2026-12-01T10:00:10.000Z"), status: "completed", label: "Old key", reason: "", url: "javascript:alert(1)", secretStatus: "saved" }), "completed");
@@ -428,6 +438,8 @@ describe("T3Reader on a fixture database", () => {
       const plan = (sql: string) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array((sql.match(/\?/g) ?? []).length).fill("x")).map((row) => String(row.detail)).join(" | ");
       assert.match(plan(HELPER_ITEMS_SQL), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_thread_type_idx \(thread_id=\? AND type=\?\)/);
       assert.doesNotMatch(plan(HELPER_ITEMS_SQL), /thread_ordinal_idx|SCAN/);
+      assert.match(plan(ASKED_CALL_SQL), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_\w+ \(thread_id=\?/);
+      assert.doesNotMatch(plan(ASKED_CALL_SQL), /SCAN/);
       assert.match(plan(ITEM_PAYLOAD_SQL), /SEARCH .* USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1/);
       assert.match(plan(BACKGROUND_TASK_LIST_SQL), /SEARCH p USING INDEX orchestration_v2_projection_provider_threads_thread_idx/);
       assert.match(plan(SENDER_ITEMS_SQL), /USING COVERING INDEX orchestration_v2_projection_turn_items_user_message_idx \(thread_id=\? AND ordinal>\?\)/);
@@ -435,6 +447,15 @@ describe("T3Reader on a fixture database", () => {
     } finally {
       db.close();
     }
+  });
+
+  test("the tool call an approval stops: a command, a tool with its input, a file; none when T3 has no such call", () => {
+    assert.deepEqual(reader.askedCall("ask-command"), { type: "command_execution", tool: null, label: null, text: "npm run e2e" });
+    assert.deepEqual(reader.askedCall("ask-tool"), { type: "dynamic_tool", tool: "SendMessage", label: "Build", text: 'SendMessage {"to":"x","label":"Build"}' });
+    assert.deepEqual(reader.askedCall("ask-file"), { type: "file_change", tool: null, label: null, text: "/etc/hosts" });
+    assert.equal(reader.askedCall("ask-done"), null);
+    assert.equal(reader.askedCall("s3"), null);
+    assert.equal(reader.askedCall("none"), null);
   });
 
   test("waiting T3 prompts of every thread, oldest first, without T3's ids, and one secret request by id", () => {
@@ -565,6 +586,7 @@ describe("live T3 database (read-only)", { skip: !existsSync(liveDb) }, () => {
       assert.match(find, /SEARCH t USING INDEX/);
       assert.match(plan(WAITING_PROMPTS_SQL), /USING INDEX orchestration_v2_projection_turn_items_active_run_idx/);
       assert.match(plan(HELPER_ITEMS_SQL, "x"), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_thread_type_idx \(thread_id=\? AND type=\?\)/);
+      assert.match(plan(ASKED_CALL_SQL, "x"), /SEARCH i USING INDEX orchestration_v2_projection_turn_items_\w+ \(thread_id=\?/);
       assert.match(plan(ITEM_PAYLOAD_SQL, "x"), /USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1 \(turn_item_id=\?\)/);
       assert.match(plan(BACKGROUND_TASK_LIST_SQL, "x", "x"), /SEARCH p USING INDEX orchestration_v2_projection_provider_threads_thread_idx/);
       assert.match(plan(SENDER_ITEMS_SQL, "x", "0"), /USING COVERING INDEX orchestration_v2_projection_turn_items_user_message_idx \(thread_id=\? AND ordinal>\?\)/);

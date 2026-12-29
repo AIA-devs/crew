@@ -753,7 +753,8 @@ describe("delivery order", () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const sub = await startSub(app, "alpha", { title: "Спрашивает", brief: "b" });
-    app.fake.addRequest(sub, "user_input", { questions: ["Да?"] });
+    const requestId = app.fake.addRequest(sub, "user_input", {});
+    app.fake.addPrompt(sub, "user_input_request", { questions: [{ id: "q", question: "Да?", options: [] }] }, { requestId });
     app.fake.cliError = "connection refused";
     await app.supervisor.poll();
     await app.supervisor.poll();
